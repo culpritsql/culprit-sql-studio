@@ -21,6 +21,7 @@ pub fn explain_frame(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusR
         session_census::explain::<Own, _, _, _>(frame)
     }
 
+    #[cfg(engine_owns = "session")]
     fn census_of<Own: OwnSession>(engine: EngineId) -> (EngineId, Census)
     where
         SessionNativeContext: Lends<Own>,
@@ -28,7 +29,7 @@ pub fn explain_frame(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusR
         (engine, recorded_by::<Own>)
     }
 
-    let own = culprit_knowledge_roster::each_engine!(session, census_of);
+    let own: [(EngineId, Census); _] = culprit_knowledge_roster::each_engine!(session, census_of);
     let engine = frame.context().target.engine();
     let census = own.into_iter().find(|(id, _)| *id == engine).map(|(_, census)| census);
     census.unwrap_or(recorded_by::<Infallible>)(frame)

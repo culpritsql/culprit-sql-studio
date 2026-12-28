@@ -14,6 +14,9 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
+from boundary_engines import (
+    PROVIDER_CONTRACT, PROVIDER_ROSTER, binding_owner, engine_owners, verify_producer_paths, verify_selections,
+)
 from boundary_archive import verify_archive_http, verify_archive_presentation
 from boundary_cargo import MODEL_PACKAGE, dependency_entries, resolve_spec, resolved_dependency_entries
 from boundary_native import verify_native_spec_boundary
@@ -377,7 +380,7 @@ def verify_foundation_dependencies(*, include_knowledge=True):
     verify("culprit-check-kit", ALL_FEATURES, PORTABLE_FORBIDDEN, target="all", edges="normal,build,dev")
 
     if include_knowledge:
-        verify_knowledge_consumers("culprit-mssql", {"culprit-core", KNOWLEDGE_ROSTER, "culprit-mssql-provider"})
+        verify_knowledge_consumers("culprit-mssql", {KNOWLEDGE_ROSTER, PROVIDER_ROSTER, "culprit-mssql-provider", "culprit-mssql-host"})
         verify_knowledge_consumers(KNOWLEDGE_ROSTER, {"culprit-core"})
 
 
@@ -408,7 +411,7 @@ def final_knowledge_rules(root):
         if owner == family:
             consumers = {packages[client] for client in FAMILY_CLIENTS}
         else:
-            consumers = {"culprit-core", KNOWLEDGE_ROSTER, f"culprit-{owner}-provider", f"culprit-{owner}-host"}
+            consumers = {KNOWLEDGE_ROSTER, PROVIDER_ROSTER, f"culprit-{owner}-provider", f"culprit-{owner}-host"}
             if owner in FAMILY_CLIENTS:
                 allowed |= {packages[family], scopes[family]}
         yield owner, package, allowed, consumers
@@ -425,32 +428,40 @@ READER_ADAPTER_PREFIXES = ("culprit-store-", "culprit-blob-", "culprit-auth-")
 NATIVE_APPLICATIONS = frozenset({"culprit-app", "culprit-cli", "culprit-mcp"})
 
 
-PROVIDER_CONTRACT = "culprit-provider-contract"  # The traits that an engine's adapter implements, and their data.
-HOST_TESTERS = {"culprit-workspace", "culprit-mcp"}  # Their tests bind a driver that they built themselves.
+HOST_TESTERS = {PROVIDER_ROSTER}  # Integration tests exercise the observation hooks on native drivers.
 
 
 def host_packages(workspace):
-    """The package that joins an engine's provider to Core, for each engine that has one."""
+    """The owner of each installed driver and its typed native results."""
     return {package: path.parts[2] for package, path in workspace.manifests.items() if path.match("crates/engines/*/host/Cargo.toml")}
 
 
 def verify_host_packages(workspace, manifest=BUILTIN_MANIFEST):
-    """Only a host package stands above Core, it knows no engine but its own, and Workspace reaches it through the list."""
+    """A native host knows only its own engine. Only composition sees the application unions."""
     hosts = host_packages(workspace)
     declared = {f"culprit-{owner.tag}-host": owner.tag for owner in manifest.owners if owner.host}
     if unknown := declared.items() ^ hosts.items():
         raise RuntimeError(f"engines.toml and crates/engines/*/host disagree about {', '.join(sorted(name for name, _ in unknown))}")
-    engine_of = {package: path.parts[2] for package, path in workspace.manifests.items() if path.parts[:2] == ("crates", "engines")}
+    engine_of = engine_owners(workspace)
     for package in sorted({*engine_of, PROVIDER_CONTRACT}):
         own = {hosts.get(package), FAMILY_PATH.parent.name if hosts.get(package) in FAMILY_CLIENTS else None, None}
         direct = workspace.dependencies(package, include_dev=True).items()
         for dependency in {declaration.get("package", alias) for alias, declarations in direct for declaration in declarations}:
-            if package == PROVIDER_CONTRACT and dependency in engine_of:
-                raise RuntimeError(f"{package} depends on {dependency}, but it may name no engine")
-            if package in engine_of and package not in hosts and dependency in {"culprit-core", PROVIDER_CONTRACT}:
+            if package == PROVIDER_CONTRACT and dependency.startswith("culprit-") and dependency not in {
+                "culprit-model", "culprit-protocol", "culprit-read",
+            }:
+                raise RuntimeError(f"{package} depends on {dependency}, but it may name no engine or application package")
+            if package in engine_of and dependency == "culprit-core":
+                raise RuntimeError(f"{package} depends on {dependency}, a consumer of native evidence")
+            if package in engine_of and package not in hosts and dependency == PROVIDER_CONTRACT:
                 raise RuntimeError(f"{package} depends on {dependency}, which only an engine's host package may do")
             if package in hosts and engine_of.get(dependency) not in own:
                 raise RuntimeError(f"{package} depends on {dependency}, a package of another engine")
+    verify_producer_paths(workspace, engine_of, FAMILY_PATH.parent.name, FAMILY_CLIENTS)
+
+
+def verify_engine_subsets(workspace, *, resolve=None):
+    verify_selections(workspace, host_packages(workspace), FAMILY_PATH.parent.name, FAMILY_CLIENTS, resolve=resolve)
 
 
 def verify_direct_owner_dependencies(workspace, knowledge_rules):
@@ -458,8 +469,10 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
     hosts = host_packages(workspace)
     # Native paging and connection lifecycle belong to live readers. Cancellation
     # alone must never make evidence, notifications or storage import those readers.
-    allowed_consumers["culprit-read"] = SOURCES | set(hosts) | {PROVIDER_CONTRACT, "culprit-workspace", NATIVE_COLLECTOR, "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
-    allowed_consumers |= {PROVIDER_CONTRACT: {"culprit-workspace", *hosts}, **{host: {"culprit-workspace"} for host in hosts}}
+    allowed_consumers["culprit-read"] = SOURCES | set(hosts) | {PROVIDER_CONTRACT, PROVIDER_ROSTER, "culprit-workspace", NATIVE_COLLECTOR, "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
+    allowed_consumers[PROVIDER_CONTRACT] = {PROVIDER_ROSTER, *hosts}
+    allowed_consumers[PROVIDER_ROSTER] = {"culprit-workspace"}
+    allowed_consumers.update({host: {PROVIDER_ROSTER} for host in hosts})
     allowed_consumers[DRIVER_STREAM] = STREAM_CONSUMERS
     allowed_consumers["culprit-workspace"] = NATIVE_APPLICATIONS
     allowed_consumers[KNOWLEDGE_ROSTER] = {"culprit-core"}
@@ -475,18 +488,18 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
             allowed_consumers[owner] = {"culprit-workspace"}
         elif owner != STORE_REGISTRY and owner.startswith(READER_ADAPTER_PREFIXES):
             allowed_consumers[owner] = {"culprit-workspace", STORE_REGISTRY}
+    core_forbidden = PORTABLE_ENGINE_PACKAGES | {"culprit-mssql"} | {f"culprit-{owner}-knowledge" for owner in (*ENGINE_DIRS, "postgres-family")}
     for consumer in workspace.packages:
         for alias, declarations in workspace.dependencies(consumer).items():
             for dependency in declarations:
                 owner = dependency.get("package", alias)
-                if owner in allowed_consumers and consumer not in allowed_consumers[owner]:
+                if (owner in allowed_consumers and consumer not in allowed_consumers[owner]) or (consumer == "culprit-core" and owner in core_forbidden):
                     raise RuntimeError(f"{consumer} directly depends on {owner} outside its composition boundary")
         for site, kind, alias, declaration in dependency_entries(workspace.packages[consumer]):
             spec = resolve_spec(workspace.workspace, alias, declaration, f"{consumer}: {site}")
             if kind == "dev-dependencies" and spec.get("package", alias) in hosts and (
                     consumer not in HOST_TESTERS or set(spec.get("features", [])) != {"test-support"}):
                 raise RuntimeError(f"{consumer} [{site}]: only the tests of {sorted(HOST_TESTERS)} may name a host, for its test-support")
-    # Core binds SQL Server's plans, but only their owner parses the XML.
     if "culprit-core" in workspace.packages:
         for alias, declarations in workspace.dependencies("culprit-core", include_dev=True).items():
             for dependency in declarations:
@@ -626,6 +639,7 @@ def verify_final_graphs(root=ROOT):
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(workspace_guard, workspace)
     verify_provider_graphs(root)
+    verify_engine_subsets(workspace, resolve=dependencies)
     for features, target in FINAL_SELECTIONS:
         transport = ISOLATED_SOURCE_DEPENDENCIES[PGWIRE_HOST]
         verify(PGWIRE_HOST, features, set(), target=target, allowed_workspace=transport)
@@ -666,6 +680,19 @@ def verify_final_source(root, rust, knowledge_rules):
         if sites := list(foundation_engine_sites(root, directory, rust, owners=accepted)):
             raise RuntimeError("\n".join(sites))
     verify_final_engine_sources(root, rust)
+    verify_provider_bindings(root, rust)
+
+
+def verify_provider_bindings(root, rust):
+    bindings = root / "crates" / PROVIDER_ROSTER / "src"
+    for path, body in rust.under(bindings):
+        if path == bindings / "bindings.rs":
+            continue  # Generated module index, verified by engine-roster.py.
+        relative = path.relative_to(root)
+        owner = binding_owner(relative, ENGINE_DIRS)
+        for match in ENGINE_NAME.finditer(without_doc_attributes(body)):
+            if engine_tag(match[0]) != owner:
+                raise RuntimeError(f"foreign engine in provider projection: {location(relative, body, match.start(), match[0])}")
 
 
 def verify_warehouse_compositions(guard):
@@ -1163,28 +1190,12 @@ PORTABLE_OBSERVATION_BODIES = {
     "StatementPopulation",
     "StatementWork",
 }
-STRUCTURAL_SOURCE_OBSERVATIONS = {
-    "Activity",
-    "CollectorConnection",
-    "DerivedDiagnosis",
-    "Diagnostics",
-    "EventHistory",
-    "PagedSnapshot",
-    "QueryHistory",
-    "SampleHistory",
-    "Snapshot",
+SHARED_OBSERVATIONS = {
+    "Activity", "CollectorConnection", "DerivedDiagnosis", "Diagnostics", "EventHistory",
+    "PagedSnapshot", "QueryHistory", "SampleHistory",
 }
-STRUCTURAL_OBSERVATION_ENVELOPES = {
-    "Activity",
-    "CollectorConnection",
-    "DerivedDiagnosis",
-    "Diagnostics",
-    "EventHistory",
-    "PagedSnapshot",
-    "QueryHistory",
-    "SampleHistory",
-    "StateSnapshot",
-}
+STRUCTURAL_SOURCE_OBSERVATIONS = SHARED_OBSERVATIONS | {"Snapshot"}
+STRUCTURAL_OBSERVATION_ENVELOPES = SHARED_OBSERVATIONS | {"StateSnapshot"}
 STRUCTURAL_COLLECTION_SELECTIONS = {
     "Activity",
     "CollectorConnection",
@@ -2349,7 +2360,7 @@ def verify_plan_manifests(root=ROOT):
             if package != "culprit-wasm":
                 continue
             target_model = dependency == MODEL_PACKAGE and location.startswith('target.cfg(target_arch = "wasm32").')
-            expected = {"browser-catalog"} if target_model else {"plan-codecs"} if dependency == ROSTER_PACKAGE else set()
+            expected = {"browser-catalog"} if target_model else {"all-engines", "plan-codecs"} if dependency == ROSTER_PACKAGE else set()
             if (kind != "dependencies" or spec.get("optional") or (location.startswith("target.") and not target_model)
                     or set(spec.get("features", ())) != expected):
                 raise RuntimeError(f"{package}: {location} changed standalone dependency/feature selection")
@@ -2378,6 +2389,19 @@ def portables_with_workspace_edges(manifest):
     return direct
 
 
+def verify_portable_selection(path, features, owners, selectable):
+    """Only explicit owner features may install optional engines. Codecs add to that selection."""
+    if selectable.keys() != {owner.package for owner in owners}:
+        raise RuntimeError(f"{path}: every portable engine must be an optional dependency")
+    if features.get("default") != ["all-engines"] or set(features.get("all-engines", ())) != {o.tag for o in owners}:
+        raise RuntimeError(f"{path}: all-engines must be the default and select every portable owner")
+    for owner in owners:
+        if features.get(owner.tag) != [f"dep:{selectable[owner.package]}"]:
+            raise RuntimeError(f"{path}: {owner.tag} must select only its own portable package")
+    if set(features.get("plan-codecs", ())) != {f"{alias}?/plan-codecs" for alias in selectable.values()}:
+        raise RuntimeError(f"{path}: plan-codecs must forward only to selected portable owners")
+
+
 def verify_portable_manifests(root, manifest):
     verify_roster_sources(root, manifest)
     paths = portable_package_manifests(manifest)
@@ -2394,6 +2418,7 @@ def verify_portable_manifests(root, manifest):
         if data.get("package", {}).get("name") != package:
             raise RuntimeError(f"{path}: expected package {package}")
         normal = set()
+        selectable = {}
         for location, kind, alias, dependency, spec, dependency_path in resolved_dependency_entries(root, path):
             if dependency in KNOWLEDGE_IO or (dependency.startswith("culprit-") and dependency not in allowed):
                 raise RuntimeError(f"{path}: {location} admits forbidden dependency {dependency}")
@@ -2403,17 +2428,26 @@ def verify_portable_manifests(root, manifest):
                 raise RuntimeError(f"{path}: {location} must point to {paths[dependency]}")
             if package != MODEL_PACKAGE and spec.get("default-features") is not False:
                 raise RuntimeError(f"{path}: {location} must disable default features")
-            if kind == "dependencies" and not location.startswith("target.") and not spec.get("optional"):
-                normal.add((alias, dependency))
+            if kind == "dependencies" and not location.startswith("target."):
+                if spec.get("optional"):
+                    selectable[dependency] = alias
+                else:
+                    normal.add((alias, dependency))
         # Keep the host-only derive contract with the resolved incoming-edge check.
-        if allowed != {dependency for _, dependency in normal}:
-            raise RuntimeError(f"{path}: required unconditional dependencies are {sorted(allowed)}")
+        required = {MODEL_PACKAGE} if package == ROSTER_PACKAGE else allowed
+        if required != {dependency for _, dependency in normal}:
+            raise RuntimeError(f"{path}: required unconditional dependencies are {sorted(required)}")
         if package == MODEL_PACKAGE:
             continue
         features = data.get("features", {})
         forwarding = {f"{alias}/native-profile" for alias, _ in normal}
-        if set(features.get("native-profile", ())) != forwarding or features.get("default", []):
-            raise RuntimeError(f"{path}: native-profile must forward {sorted(forwarding)} with empty defaults")
+        if package == ROSTER_PACKAGE:
+            verify_portable_selection(path, features, manifest.owners, selectable)
+            forwarding.update(f"{alias}?/native-profile" for alias in selectable.values())
+        elif features.get("default", []):
+            raise RuntimeError(f"{path}: portable owner defaults must be empty")
+        if set(features.get("native-profile", ())) != forwarding:
+            raise RuntimeError(f"{path}: native-profile must forward {sorted(forwarding)}")
 
 
 def verify_portable_owner_dependencies(root=ROOT, manifest=None):
@@ -2720,7 +2754,7 @@ def raw_process_spawn_sites(root, rust):
 
 def verify_test_support(manifest, relative, inherited):
     """Only a dev-dependency can enable the test launcher, or the way past the usual start of an engine's host package."""
-    guarded = {"culprit-process", *(f"culprit-{owner.tag}-host" for owner in BUILTIN_MANIFEST.owners if owner.host)}
+    guarded = {"culprit-process", PROVIDER_ROSTER, *(f"culprit-{owner.tag}-host" for owner in BUILTIN_MANIFEST.owners if owner.host)}
     toggles = {"test-support"} if manifest.get("package", {}).get("name") in guarded else set()
     workspace = manifest.get("workspace", {}).get("dependencies", {})
     entries = [(f"workspace.dependencies.{alias}", "workspace", alias, spec) for alias, spec in workspace.items()]
@@ -2866,7 +2900,6 @@ def verify_dropped_reads(root, rust):
                                                   "report what is missing (Coverage::read_rows, SourceFailure)") for at in sorted(found)))
 
 
-ADAPTER_CAPTURE_USERS = re.compile(r"crates/(?:culprit-core|engines/[^/]+/host)/")
 ADAPTER_CAPTURE_PASSED_ON = re.compile(r"\bpub(?:\s*\([^)]*\))?\s+use\b[^;]*\badapter_capture\b")
 
 
@@ -2877,9 +2910,10 @@ def verify_adapter_capture(root):
         if "target" in relative.parts or "adapter_capture" not in (text := path.read_text(encoding="utf-8")):
             continue
         syntax = mask_tokens(text, literals=True)
-        foreign = None if ADAPTER_CAPTURE_USERS.match(relative.as_posix()) else re.search(r"\badapter_capture\b", syntax)
+        permitted = relative.parts[:2] == ("crates", "culprit-core") or binding_owner(relative, ENGINE_DIRS)
+        foreign = None if permitted else re.search(r"\badapter_capture\b", syntax)
         if match := foreign or ADAPTER_CAPTURE_PASSED_ON.search(syntax):
-            raise RuntimeError(location(relative, syntax, match.start(), "only an engine's host package uses culprit_core::adapter_capture"))
+            raise RuntimeError(location(relative, syntax, match.start(), "only Core and registered provider projections use culprit_core::adapter_capture"))
 
 
 # What only some files may say in code that ships, those files, and what everybody else does instead.
@@ -3599,47 +3633,33 @@ def _collector_cycle_sites(edges):
     return sites
 
 
+def glob_imports(root, directory):
+    for path in sorted(directory.rglob("*.rs")):
+        syntax = mask_tokens(path.read_text(), literals=True)
+        for declaration in USE.finditer(syntax):
+            end = syntax.find(";", declaration.end())
+            tree = syntax[declaration.end():end] if end >= 0 else ""
+            if "*" in tree:
+                for parts, _ in import_paths(tree):
+                    if parts[-1] == "*":
+                        site = location(path.relative_to(root), syntax, declaration.start(), "::".join(parts))
+                        yield declaration[1], parts[:-1], site
+
+
 def adapter_glob_ceilings(root):
     for area in ADAPTER_GLOB_AREAS:
-        directory = root / "crates" / area
-        globs = []
-        if directory.is_dir():
-            for path in sorted(directory.rglob("*.rs")):
-                syntax = mask_tokens(path.read_text(), literals=True)
-                for declaration in USE.finditer(syntax):
-                    end = syntax.find(";", declaration.end())
-                    if end < 0:
-                        continue
-                    tree = syntax[declaration.end():end]
-                    if "*" not in tree:
-                        continue
-                    for parts, _ in import_paths(tree):
-                        if parts[-1] != "*":
-                            continue
-                        globs.append(location(path.relative_to(root), syntax, declaration.start(), "::".join(parts)))
+        globs = [site for _, _, site in glob_imports(root, root / "crates" / area)]
         yield "glob import", f"crates/{area}", ADAPTER_GLOB_CEILING, globs
 
 
 def core_namespace_ceilings(root):
     public_globs = []
     parent_globs = []
-    for path in sorted((root / "crates/culprit-core/src").rglob("*.rs")):
-        syntax = mask_tokens(path.read_text(), literals=True)
-        for declaration in USE.finditer(syntax):
-            end = syntax.find(";", declaration.end())
-            if end < 0:
-                continue
-            tree = syntax[declaration.end():end]
-            if "*" not in tree:
-                continue
-            for parts, _ in import_paths(tree):
-                if parts[-1] != "*":
-                    continue
-                site = location(path.relative_to(root), syntax, declaration.start(), "::".join(parts))
-                if declaration[1]:
-                    public_globs.append(site)
-                if parts[:-1] and all(part == "super" for part in parts[:-1]):
-                    parent_globs.append(site)
+    for public, prefix, site in glob_imports(root, root / "crates/culprit-core/src"):
+        if public:
+            public_globs.append(site)
+        if prefix and all(part == "super" for part in prefix):
+            parent_globs.append(site)
     yield "glob re-export", "culprit-core", CORE_PUBLIC_GLOB_CEILING, public_globs
     yield "parent glob import", "culprit-core", CORE_PARENT_GLOB_CEILING, parent_globs
 
@@ -4822,6 +4842,12 @@ def engine_fact_patterns():
     return engine_fact_pattern(), {owner: engine_fact_pattern(owner) for owner in ENGINE_DIRS}
 
 
+def verify_owned_facts(rel, body, owner, foreign):
+    for lineno, line in enumerate(body.splitlines(), 1):
+        if match := foreign.search(line):
+            raise RuntimeError(f"{rel}:{lineno} ({owner}) references foreign engine fact {match.group(0)}")
+
+
 def verify_engine_neutral_checks(root, rust):
     # Zero <Engine>Fact leaks outside <engine>/ directories in culprit-checks.
     engine_fact_re, other_engine_fact_res = engine_fact_patterns()
@@ -4831,13 +4857,7 @@ def verify_engine_neutral_checks(root, rust):
         rel_checks = path.relative_to(checks_src)
         rel = path.relative_to(root).as_posix()
         if owner := engine_path_owner(rel_checks):
-            foreign_re = other_engine_fact_res[owner]
-            for lineno, line in enumerate(body.splitlines(), 1):
-                match = foreign_re.search(line)
-                if match:
-                    raise RuntimeError(
-                        f"{rel}:{lineno} ({owner}) references foreign engine fact {match.group(0)}"
-                    )
+            verify_owned_facts(rel, body, owner, other_engine_fact_res[owner])
             continue
         for lineno, code in enumerate(body.splitlines(), 1):
             if engine_fact_re.search(code):
@@ -4886,13 +4906,7 @@ def verify_native_dispatch_sites(root, rust, native_selector):
         rel_core = path.relative_to(core_src)
         rel = path.relative_to(root).as_posix()
         if owner := engine_path_owner(rel_core):
-            foreign_re = other_engine_fact_res[owner]
-            for lineno, line in enumerate(body.splitlines(), 1):
-                match = foreign_re.search(line)
-                if match:
-                    raise RuntimeError(
-                        f"{rel}:{lineno} ({owner}) references foreign engine fact {match.group(0)}"
-                    )
+            verify_owned_facts(rel, body, owner, other_engine_fact_res[owner])
             continue
         if rel == "crates/culprit-core/src/engines/mod.rs":
             for lineno, line in enumerate(body.splitlines(), 1):
@@ -4943,17 +4957,16 @@ def verify_typed_capture_envelopes(root, rust):
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureAnalysisKind",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "ConnectionOutcomes",
           "Jobs", "Replication", "CurrentRequestWork", "StatementWork", "MaintenanceProgress", "Storage",
-          "Blocking", "SessionCensus", "WaitCounters", "CatalogObjects", "CatalogMeasurements", "Engine"}
-         | ENGINE_VARIANTS),
+          "Blocking", "SessionCensus", "WaitCounters", "CatalogObjects", "CatalogMeasurements", "Engine"}),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureReadPlan",
          {"IncidentHistory", "SourceOverhead", "ResourceSamples", "Replication", "Activity", "QueryRuntime",
           "QueryWaits", "Snapshot", "Blocking"}),
         ("crates/culprit-workspace/src/local_captures.rs", "LocalCapturedAnalysis",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "Replication",
-          "Snapshot", "Blocking", "SessionCensus", "WaitCounters", "Catalog", "History"} | ENGINE_VARIANTS),
+          "Snapshot", "Blocking", "SessionCensus", "WaitCounters", "Catalog", "History", "Settings", "QueryHistory"}),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalSnapshotReport",
          {"ConnectionOutcomes", "Jobs", "CurrentRequestWork", "StatementWork", "MaintenanceProgress",
-          "Storage", "Engine"} | ENGINE_VARIANTS),
+          "Storage", "Engine"}),
         ("crates/culprit-protocol/src/capture.rs", "SourceCompletionFields", STRUCTURAL_SOURCE_COMPLETIONS),
         ("crates/culprit-protocol/src/capture.rs", "ObservationFrame", {"Snapshot", "History"}),
         ("crates/culprit-protocol/src/capture.rs", "CollectionReadFields", {"Page", "Stopped"}),
@@ -5120,6 +5133,7 @@ def verify_source_only(*, overlay=None):
     workspace = guard["Workspace"](ROOT, overlay)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
     verify_host_packages(workspace)
+    verify_engine_subsets(workspace)
     verify_isolated_source_manifests(workspace)
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(guard, workspace)

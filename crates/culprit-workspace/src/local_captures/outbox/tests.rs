@@ -33,22 +33,39 @@ fn section(analysis: &LocalSnapshotAnalysis) -> &culprit_model::GenericSection {
     crate::capture_fixtures::own_reports::labels(report)
 }
 
-async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalPageServerReads> {
+const PAGE_SERVER_READS: LocalCaptureAnalysisKind = LocalCaptureAnalysisKind::Engine(
+    culprit_core::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::PageServerReads),
+);
+const QUERY_WAIT_FRAGMENTS: LocalCaptureAnalysisKind = LocalCaptureAnalysisKind::Engine(
+    culprit_core::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::QueryWaitFragments),
+);
+const RUNTIME_FRAGMENTS: LocalCaptureAnalysisKind = LocalCaptureAnalysisKind::Engine(
+    culprit_core::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::RuntimeFragments),
+);
+
+fn page_reads(
+    result: &LocalOwnQueryHistory,
+) -> &culprit_mssql::query_store::page_server_reads::report::CapturedPageServerReadReport {
+    let culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::PageServerReads(report)) =
+        result.report()
+    else {
+        panic!("expected page-server reads report")
+    };
+    report
+}
+
+async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalOwnQueryHistory> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
             route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
-            ),
+            analysis: PAGE_SERVER_READS,
             operation: guard.handle(),
         })
         .await?;
-    let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::PageServerReads(result)) = result else {
-        panic!("requested page-server analysis")
-    };
+    let LocalCapturedAnalysis::QueryHistory(result) = result else { panic!("requested page-server analysis") };
     Ok(*result)
 }
 
@@ -66,7 +83,7 @@ async fn one_canonical_local_capture_reuses_the_archive_view_and_preserves_every
         )
         .unwrap();
         let result = read(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
-        let report = result.report();
+        let report = page_reads(&result);
         assert!(report.read_complete, "{name}");
         assert_eq!(
             report.selected_rows,
@@ -89,7 +106,7 @@ async fn one_canonical_local_capture_reuses_the_archive_view_and_preserves_every
         if name == "native_fragment" {
             assert_eq!(report.entries[0].executions, "9007199254740993");
             assert!(matches!(&report.entries[0].identity,
-                culprit_core::page_server_read_report::PageServerReadEntryIdentity::RuntimeFragment { reference, .. }
+                culprit_mssql::query_store::page_server_reads::report::CapturedPageServerReadEntryIdentity::RuntimeFragment { reference, .. }
                 if reference.is_informational()));
         }
         if name == "single_fragment_with_definitions" {
@@ -124,7 +141,7 @@ async fn only_an_exact_original_definition_binding_may_provide_a_bounded_redacte
     )
     .unwrap();
     let result = read(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
-    let statement = result.report().entries[0].statement.as_ref().unwrap();
+    let statement = page_reads(&result).entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Captured);
     let preview = statement.preview.as_deref().unwrap();
     assert!(preview.chars().count() <= 512);
@@ -146,14 +163,14 @@ async fn canonical_verification_and_projection_preserve_the_requested_language_w
     let result =
         culprit_model::i18n::scope_async("fr", read(&reader, &fixture.manifest.capture.observation_id)).await.unwrap();
     assert_eq!(
-        result.report().title,
+        page_reads(&result).title,
         culprit_model::i18n::scope("fr", || culprit_model::t!("view.page_server_reads.title"))
     );
     assert_ne!(
-        result.report().title,
+        page_reads(&result).title,
         culprit_model::i18n::scope("en", || culprit_model::t!("view.page_server_reads.title"))
     );
-    assert_eq!(result.report().entries[0].executions, "9007199254740993");
+    assert_eq!(page_reads(&result).entries[0].executions, "9007199254740993");
 }
 
 #[tokio::test]
@@ -173,7 +190,7 @@ async fn startup_directory_is_lazy_and_never_bypasses_an_existing_owner() {
     assert_eq!(error.message, culprit_model::i18n::scope("fr", || culprit_model::t!("outbox.locked")));
     drop(fixture.outbox.take());
     let result = read(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
-    assert_eq!(result.report().observed_rows, 1);
+    assert_eq!(page_reads(&result).observed_rows, 1);
     let missing = fixture.directory.join("not-created-by-construction");
     let _reader = OutboxCaptureReader::directory(
         missing.clone(),
@@ -211,7 +228,7 @@ async fn observed_window_and_unknown_population_metadata_never_become_a_complete
         .unwrap();
         let result = read(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
         assert_eq!(result.population_membership(), expected.as_ref());
-        assert_eq!(result.report().entries[0].executions, "9007199254740993");
+        assert_eq!(page_reads(&result).entries[0].executions, "9007199254740993");
     }
 }
 
@@ -231,9 +248,7 @@ async fn journal_scope_and_queued_cancellation_cannot_return_another_connections
             route: Some(fixture_route("different-connection")),
             connection: "different-connection",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
-            ),
+            analysis: PAGE_SERVER_READS,
             operation: guard.handle(),
         })
         .await
@@ -247,9 +262,7 @@ async fn journal_scope_and_queued_cancellation_cannot_return_another_connections
             route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
-            ),
+            analysis: PAGE_SERVER_READS,
             operation,
         })
         .await
@@ -553,17 +566,15 @@ async fn an_observed_revocation_survives_restoring_the_capture_owners_files() {
 
 #[tokio::test]
 async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_all_nine_read_plans() {
-    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-
     // Cover every one of the 9 `LocalCaptureReadPlan` arms plus MSSQL/Catalog/WaitCounters variants.
     let kinds = [
         LocalCaptureAnalysisKind::IncidentHistory,
         LocalCaptureAnalysisKind::SourceOverhead,
         crate::capture_fixtures::own_reports::managed_instance_resources::ANALYSIS,
         LocalCaptureAnalysisKind::Replication,
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::PageServerReads),
-        LocalCaptureAnalysisKind::RuntimeFragments,
-        LocalCaptureAnalysisKind::QueryWaitFragments,
+        PAGE_SERVER_READS,
+        RUNTIME_FRAGMENTS,
+        QUERY_WAIT_FRAGMENTS,
         LocalCaptureAnalysisKind::WaitCounters,
         LocalCaptureAnalysisKind::CatalogObjects,
         crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS,
@@ -673,7 +684,6 @@ async fn assert_scoped_admission(
 
 #[tokio::test]
 async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_roster_and_engine_admission() {
-    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
     use std::sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -699,10 +709,10 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
     // Variants whose `captured_engine()` previously returned `None` (R41-H8) plus Complete SourceOverhead.
     let kinds = [
         LocalCaptureAnalysisKind::WaitCounters,
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::PageServerReads),
+        PAGE_SERVER_READS,
         LocalCaptureAnalysisKind::IncidentHistory,
-        LocalCaptureAnalysisKind::QueryWaitFragments,
-        LocalCaptureAnalysisKind::RuntimeFragments,
+        QUERY_WAIT_FRAGMENTS,
+        RUNTIME_FRAGMENTS,
         LocalCaptureAnalysisKind::CatalogObjects,
         LocalCaptureAnalysisKind::Blocking,
         LocalCaptureAnalysisKind::SessionCensus,
@@ -808,8 +818,11 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
             .unwrap();
         let custom = DefaultAuthorizedReader { calls: AtomicUsize::new(0), next: Mutex::new(Some(read_once().await)) };
         let guard = OperationGuard::new(custom.timeout()).unwrap();
+        let connections = ws.connections();
+        let other_conn = connections.select("other-conn").unwrap();
         let err = ws
             .analyze_local_capture(
+                &other_conn,
                 &custom,
                 LocalCaptureRequest {
                     connection: "other-conn",
@@ -843,8 +856,11 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
     let ws_pg_only = crate::Workspace::open_in(home.path(), pg_only);
     let custom = DefaultAuthorizedReader { calls: AtomicUsize::new(0), next: Mutex::new(None) };
     let guard = OperationGuard::new(custom.timeout()).unwrap();
+    let connections = ws_pg_only.connections();
+    let mssql_conn = connections.select("mssql-conn").unwrap();
     let err = ws_pg_only
         .analyze_local_capture(
+            &mssql_conn,
             &custom,
             LocalCaptureRequest {
                 connection: "mssql-conn",

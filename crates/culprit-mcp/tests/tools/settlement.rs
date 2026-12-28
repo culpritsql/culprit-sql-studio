@@ -198,7 +198,7 @@ impl ReadSteps {
 }
 
 #[async_trait]
-impl ProviderReads for PausedRead {
+impl culprit_workspace::ScanSource for PausedRead {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -213,17 +213,15 @@ impl ProviderReads for PausedRead {
     }
 }
 
+impl ProviderReads for PausedRead {}
+
 #[async_trait]
-impl Provider for PausedRead {
+impl culprit_workspace::QuerySession for PausedRead {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         self.replay.explain(sql, mode).await
     }
     async fn live(&self) -> Result<LiveState> {
         self.replay.live().await
-    }
-    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_workspace::ServerStatement>>> {
-        self.steps.classifications.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.replay.statement_types(sql).await
     }
     async fn run(&self, sql: &str, rows: usize) -> Result<ResultSet> {
         self.steps.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -236,6 +234,14 @@ impl Provider for PausedRead {
         let mut result = self.replay.run(sql, rows).await?;
         result.messages.push("private-result".repeat(8192));
         Ok(result)
+    }
+}
+
+#[async_trait]
+impl Provider for PausedRead {
+    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_workspace::ServerStatement>>> {
+        self.steps.classifications.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.replay.statement_types(sql).await
     }
 }
 

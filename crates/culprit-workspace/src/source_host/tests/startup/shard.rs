@@ -654,7 +654,7 @@ pub(super) async fn during_at_most<T>(
 ) -> T {
     let accepted = || config.inventory.targets.iter().map(|target| log.accepted(&target.id)).collect::<Vec<_>>();
     let (cancellation, before) = (CancellationToken::new(), accepted());
-    let log = EveryAnalysis(log);
+    let log = EveryAnalysis { log, shutdown: &cancellation };
     let run = runtime.run(config, SourceMode::Collect, &cancellation, None, &log);
     tokio::pin!(run);
     let result = tokio::select! {
@@ -705,7 +705,7 @@ pub(super) async fn everything_is_delivered(
     log: &impl ServiceReporter,
 ) {
     let stop = CancellationToken::new();
-    let log = EveryAnalysis(log);
+    let log = EveryAnalysis { log, shutdown: &stop };
     let deliver = runtime.run(config, SourceMode::DeliveryOnly, &stop, None, &log);
     let wait = async {
         tokio::time::sleep(Duration::from_secs(900)).await;

@@ -5,14 +5,14 @@ pub mod capture_fixtures;
 #[path = "support/recordings.rs"]
 mod recordings;
 
-use crate::capture_fixtures::instance_resources::InstanceResourceCase;
-use crate::capture_fixtures::instance_resources::ProcessCpuCase;
-use crate::capture_fixtures::instance_resources::instance_resource_cpu_evidence;
-use crate::capture_fixtures::instance_resources::instance_resource_evidence;
-use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
-use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
+use crate::capture_fixtures::mssql_instance_resources::InstanceResourceCase;
+use crate::capture_fixtures::mssql_instance_resources::ProcessCpuCase;
+use crate::capture_fixtures::mssql_instance_resources::instance_resource_cpu_evidence;
+use crate::capture_fixtures::mssql_instance_resources::instance_resource_evidence;
+use crate::capture_fixtures::mssql_instance_resources::schedulers::SchedulerCase;
+use crate::capture_fixtures::mssql_instance_resources::schedulers::instance_resource_scheduler_evidence;
 use crate::capture_fixtures::{
-    instance_resources::process_cpu_profile::{
+    mssql_instance_resources::process_cpu_profile::{
         ProcessCpuIntervalCase, process_cpu_interval, process_cpu_interval_originals,
     },
     numa_nodes::{NumaNodeCase, numa_node_evidence},
@@ -80,7 +80,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         let (source, rows) = instance_resource_cpu_evidence(case);
         let read = kept(&source, &rows)?;
-        let report = own_reports::instance_resources::explained(&source, &rows);
+        let report = own_reports::mssql_instance_resources::explained(&source, &rows);
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
     for (name, case) in [
@@ -99,7 +99,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         let (source, rows) = instance_resource_scheduler_evidence(case);
         let read = kept(&source, &rows)?;
-        let report = own_reports::instance_resources::explained(&source, &rows);
+        let report = own_reports::mssql_instance_resources::explained(&source, &rows);
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
     for (name, case) in [

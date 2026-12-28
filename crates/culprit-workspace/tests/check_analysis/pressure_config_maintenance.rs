@@ -1,6 +1,7 @@
 //! False flags in the pressure, configuration and maintenance checks, through the whole pipeline: what each check may
 //! claim from the data a scan has, and the refine rules that keep one finding per cause.
 
+use crate::capture_fixtures::mssql_test_ext::SnapshotMssqlTestExt;
 use std::sync::Arc;
 
 use culprit_core::{Check, Finding, Pressure, Report, SnapshotDraft as Snapshot, WaitStat};

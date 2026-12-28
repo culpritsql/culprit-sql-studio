@@ -2,7 +2,7 @@
 use crate::facts::PostgresFact;
 use culprit_model::{Result, i18n::Message, message};
 use culprit_protocol::{
-    CollectionSubject, DatasetFields, OperationalWindowRead, RetainedPointFamily, TelemetryStream,
+    CollectionSubject, DatasetFields, RetainedPointFamily, TelemetryStream,
     own_datasets::{OwnDatasets, OwnQuestions, ReadHeader},
     source_observation::CollectionSource,
     source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows},
@@ -39,10 +39,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnDatasets
 
     fn admits_incident_original(_: PostgresDataset) -> bool {
         false
-    }
-
-    fn window_read(_: PostgresDataset) -> Option<OperationalWindowRead> {
-        None
     }
 
     fn names_spilled_statements(_: PostgresDataset) -> bool {

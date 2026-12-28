@@ -1,10 +1,10 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{CachedRuntimeRead, MssqlFact};
 use crate::reports::fixtures::{ReportFixture, set_section};
-use crate::reports::mssql::CompletedSpillReference;
-use culprit_core::telemetry::NativeDataset;
+use culprit_check_kit::own_waits::{OwnWaits as _, WaitReportContext};
 use culprit_core::telemetry::{
-    CachedRuntimeRead, CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, ExportedRecord, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use culprit_model::Counter;
 use culprit_model::{
@@ -18,15 +18,18 @@ use culprit_model::{
 use culprit_model::{coverage::SourceState, error::ErrorCode, identity::DatabaseIdentity};
 use culprit_mssql::plan_cache::runtime::read::{CachedRuntimeReadOrigin, cached_statement_read_id};
 use culprit_mssql::{
+    own_reports::completed_spills::try_shown,
     plan_cache::runtime::{
         CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
     },
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+    presentation::CompletedSpillReference,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 
+const ENTRY_LIMIT: usize = 5;
 const SOURCE: &str = "private-completed-spill-source-canary";
 const EXACT_COUNT: &str = "9007199254740993";
 const FROM: &str = "2026-11-13T10:00:00.000000001Z";
@@ -91,7 +94,7 @@ fn data(count: usize) -> Box<Report> {
                 SOURCE,
                 point.context.identity.row_name().unwrap().into_text(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedRuntime(Box::new(point)),
+                    MssqlFact::MssqlCachedRuntime(Box::new(point)),
                 )),
             )
         })
@@ -138,8 +141,14 @@ fn redacted_policy() -> SqlDisclosure {
 }
 
 fn compact(data: &Report) -> Value {
+    let sections: Vec<_> = data.sections.engine_reports().cloned().collect();
+    let context = WaitReportContext { scan_id: &data.snapshot.id, policy: redacted_policy(), sections: &sections };
     let mut response = json!({});
-    attach(&mut response, data, redacted_policy());
+    for (key, value) in MssqlFact::beside_reports(&data.snapshot, &context).unwrap() {
+        if key.starts_with("completed_spills") {
+            response[key] = value;
+        }
+    }
     response
 }
 
@@ -156,7 +165,7 @@ fn header(data: &mut Report) -> &mut StateSnapshotDescription {
 fn compact_native_read_keeps_exact_counts_clocks_and_opaque_positions_with_five_entries() {
     let data = data(ENTRY_LIMIT + 3);
     let original = serde_json::to_vec(&culprit_mssql::facts::scan::cached_runtime(&data.snapshot)).unwrap();
-    let response = super::super::render_redacted_fixture_report(&data).unwrap();
+    let response = super::render_redacted_fixture_report(&data).unwrap();
     let view = &response["completed_spills"];
     assert_eq!(view["entries_retained"], ENTRY_LIMIT + 3);
     assert_eq!(view["entries_presented"], ENTRY_LIMIT);
@@ -223,9 +232,9 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
     assert_eq!(value["completed_spills"]["entries"], json!([]));
     let mut zero = data(1);
     let row = &mut culprit_mssql::facts::scan::cached_runtime_mut(&mut zero.snapshot).unwrap().observations[0];
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedRuntime(sample),
-    )) = &mut row.body
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(
+        sample,
+    ))) = &mut row.body
     else {
         panic!()
     };
@@ -243,9 +252,9 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
     assert_eq!(value["completed_spills"]["entries"][0]["metrics"][0]["text"], "0");
     let mut missing = data(1);
     let row = &mut culprit_mssql::facts::scan::cached_runtime_mut(&mut missing.snapshot).unwrap().observations[0];
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedRuntime(sample),
-    )) = &mut row.body
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(
+        sample,
+    ))) = &mut row.body
     else {
         panic!()
     };
@@ -270,7 +279,7 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
         foreign.snapshot.identity.as_ref(),
     )
     .unwrap();
-    set_section!(foreign, Native::CompletedSpills, section.map(Box::new));
+    set_section!(foreign, Mssql::CompletedSpills, section.map(Box::new));
     let CollectionTarget::Database(database) =
         &mut culprit_mssql::facts::scan::cached_runtime_mut(&mut foreign.snapshot).unwrap().description.target
     else {
@@ -287,7 +296,7 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
         derived_only.snapshot.identity.as_ref(),
     )
     .unwrap();
-    set_section!(derived_only, Native::CompletedSpills, section.map(Box::new));
+    set_section!(derived_only, Mssql::CompletedSpills, section.map(Box::new));
     culprit_mssql::facts::scan::set_cached_runtime(&mut derived_only.snapshot, None).unwrap();
     for input in [&foreign, &duplicate, &derived_only] {
         let value = compact(input);
@@ -309,7 +318,7 @@ fn valid_native_input_is_explained_once_without_trusting_a_stale_precomputed_vie
     .unwrap();
     stale.summary = "stale-derived-summary-canary".into();
     stale.entries[0].metrics[0].text = Some("42".into());
-    data.put_native_fixture(culprit_core::NativeDetail::CompletedSpills(Box::new(stale)));
+    data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::CompletedSpills(Box::new(stale)));
     let value = compact(&data);
     assert_eq!(value["completed_spills"]["entries"][0]["metrics"][0]["text"], EXACT_COUNT);
     assert!(!serde_json::to_string(&value).unwrap().contains("stale-derived-summary-canary"));
@@ -344,30 +353,30 @@ fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native
         ExportedRecord::new(source, &capture, TelemetryRecord::Operational(read.observations[0].clone())).unwrap();
     let receipt = DiagnosticEvidenceRef::from_export(source, &digest(b"original-manifest"), &record, 0).unwrap();
     receipt.validate_canonical_record(source, &record.record).unwrap();
-    let mut entry = culprit_mssql::own_reports::completed_spills::explain(
+    let mut report = culprit_mssql::own_reports::completed_spills::explain(
         &data.snapshot,
         &data.snapshot.server,
         data.snapshot.identity.as_ref(),
     )
     .unwrap()
-    .unwrap()
-    .entries
-    .remove(0);
+    .unwrap();
     let policy = redacted_policy();
-    let native = point(&entry, policy).unwrap();
-    entry.observation = CompletedSpillReference::Captured { reference: Box::new(receipt.clone()) };
-    entry.statement_preview = Some("SELECT private_spill_sql_canary".into());
-    let captured = point(&entry, policy).unwrap();
+    let native = try_shown(&report, policy).unwrap()["entries"][0].take();
+    report.entries[0].observation = CompletedSpillReference::Captured { reference: Box::new(receipt.clone()) };
+    report.entries[0].statement_preview = Some("SELECT private_spill_sql_canary".into());
+    let captured = try_shown(&report, policy).unwrap()["entries"][0].take();
     assert_eq!(captured["reference"], json!({ "kind": "captured", "reference": receipt.key().unwrap() }));
     assert_ne!(captured["reference"], native["reference"]);
     let body = serde_json::to_string(&captured).unwrap();
     for private in [SOURCE, "private_spill_sql_canary", "native_key", "manifest_sha256", "outbox_id"] {
         assert!(!body.contains(private));
     }
-    let shown_for = |change: fn(&mut DiagnosticEvidenceRef)| {
+    let mut shown_for = |change: fn(&mut DiagnosticEvidenceRef)| {
         let mut other = receipt.clone();
         change(&mut other);
-        (reference(&CompletedSpillReference::Captured { reference: Box::new(other.clone()) }, policy).unwrap(), other)
+        report.entries[0].observation = CompletedSpillReference::Captured { reference: Box::new(other.clone()) };
+        let shown = try_shown(&report, policy).unwrap()["entries"][0]["reference"].take();
+        (shown, other)
     };
     let (another_row, _) = shown_for(|row| row.row_ordinal += 1);
     let (another_capture, _) = shown_for(|row| row.capture.revision.as_mut().unwrap().sequence = "2".into());

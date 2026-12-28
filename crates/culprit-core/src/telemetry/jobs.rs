@@ -4,13 +4,12 @@ use crate::{Observation, facts::EngineFact};
 use culprit_model::Result;
 use culprit_model::error_detail::CollectionStop;
 
-mod mssql;
+#[cfg(test)]
+pub(in crate::telemetry) mod mssql;
 #[cfg(test)]
 mod postgres;
 #[cfg(test)]
 mod tests;
-
-pub use mssql::MssqlAgentJobsSnapshot;
 
 pub(in crate::telemetry::jobs) fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

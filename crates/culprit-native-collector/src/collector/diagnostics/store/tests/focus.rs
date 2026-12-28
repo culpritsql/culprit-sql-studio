@@ -1,7 +1,11 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{
+    ActivityWaitFocusMssqlTestExt, ActivityWaitFocusResult, DiagnosticFocusMssqlTestExt, MssqlDiagnosticSignal,
+    PageWaitObservation,
+};
 use culprit_core::telemetry::EngineDiagnosis;
+use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest, time::SourceContinuity};
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
@@ -88,7 +92,7 @@ pub(super) fn admitted_intent(input: &DiagnosticInput) -> DiagnosticInvestigatio
     let question = focus(input);
     let episode = page_episode(input, &question).into_history();
     let mut intent = crate::capture_fixtures::investigations::investigation_fixture().intent;
-    intent.focus = question.into();
+    intent.focus = question.into_diagnostic_focus();
     intent.episode_id = episode.id;
     intent.episode_revision = episode.revision;
     intent.qualification.measured_mut().unwrap().scope = RecipeCostScope::Activity(episode.scope);
@@ -190,9 +194,9 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
                 records: 0,
                 sources: vec![StateSourceCoverage::observed("page wait targets".into(), 0, false)],
             },
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result: Box::new(result),
-            }),
+            culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+            ),
         ),
     };
     let mut writer =
@@ -234,10 +238,9 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     let SourceObservation::Snapshot {
         snapshot,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result,
-                ..
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { result, .. },
+            )),
         ..
     } = &reopened.manifest().source.observation
     else {
@@ -246,7 +249,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     assert_eq!(snapshot.records, 0);
     assert!(!snapshot.sources[0].complete_scope);
     assert_eq!(result.request, PageWaitRequestState::Missing);
-    assert!(retained.matches_intent(&result.focus.clone().into(), &intent));
+    assert!(retained.matches_intent(&result.focus.clone().into_diagnostic_focus(), &intent));
     let mut wrong_source = reopened.manifest().clone();
     wrong_source.source.target = culprit_model::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::MSSQL,
@@ -555,9 +558,9 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
             },
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result: Box::new(result),
-            }),
+            culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+            ),
         ),
     };
     let requested = request(question.clone());
@@ -573,7 +576,7 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
         page.source.clone(),
         page.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+            crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWait(Box::new(page)),
         )),
     ));
     assert!(writer.write_page(0, &[record]).unwrap().is_none());
@@ -673,9 +676,9 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
                 records: 0,
                 sources: vec![StateSourceCoverage::not_applicable("page wait targets".into())],
             },
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result: Box::new(result),
-            }),
+            culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+            ),
         ),
     };
     let capture = reservation.entry.identity.clone();

@@ -467,6 +467,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
             culprit_model::resources::SignalRule::SESSIONS_ABANDONED,
             culprit_model::resources::SignalRule::NEW_CONNECTIONS,
         ],
+        check_words: &culprit_model::CheckWords::NONE,
         constraints: Some(&CONSTRAINT_GUIDANCE),
         scoped_signal_label: family::scoped_signal_label,
         storage_file_label: profile::storage_file_name,

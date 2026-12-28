@@ -462,11 +462,12 @@ mod leak {
         engines, is_written, marked_snapshot, marked_snapshot_with_sql, markup_probe, with_passwords,
     };
     use super::shared_report::LISTED;
+    use crate::capture_fixtures::mssql_test_ext::{MssqlFact, TaskSpaceSnapshot};
     use culprit_core::{
         ChangeEvent, LiveState, Observation, ObservationBody, QueryProgress, SnapshotDraft,
-        facts::{EngineFact, MssqlFact},
+        facts::EngineFact,
         telemetry::{
-            CollectionDescription, TaskSpaceSnapshot, TelemetryRecord,
+            CollectionDescription, TelemetryRecord,
             fixture::cases::{
                 CdcCase, ChangeFeedCase, FullTextPopulationCase, GaleraCase, GroupReplicationCase,
                 IndexConfigurationCase, IndexedViewsCase, MssqlAgentJobsCase, NumaNodeCase, TableMemoryCase,

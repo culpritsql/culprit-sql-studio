@@ -13,7 +13,9 @@ use std::time::Duration;
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 const TARGET_FIELDS: &str = "SELECT TOP(5) f.name,CONVERT(nvarchar(4000),f.value) AS value FROM sys.server_event_sessions c JOIN sys.server_event_session_targets t ON t.event_session_id=c.event_session_id JOIN sys.server_event_session_fields f ON f.event_session_id=c.event_session_id AND f.object_id=t.target_id WHERE c.name=N'system_health' AND t.name=N'event_file' AND t.package=N'package0'";
-const NATIVE_SETUP: &str = "SELECT CONVERT(nvarchar(4000),SERVERPROPERTY('ErrorLogFileName')) AS error_log,CASE WHEN EXISTS(SELECT 1 FROM sys.dm_xe_sessions WHERE name=N'system_health') THEN 1 ELSE 0 END AS running";
+const NATIVE_SETUP: &str = "SELECT CONVERT(nvarchar(4000),SERVERPROPERTY('ErrorLogFileName')) AS error_log,
+    CASE WHEN EXISTS(SELECT 1 FROM sys.dm_xe_sessions WHERE name=N'system_health') THEN 1 ELSE 0 END AS running,
+    max_dispatch_latency AS dispatch_ms FROM sys.server_event_sessions WHERE name=N'system_health'";
 const STOP: &str = "IF EXISTS(SELECT 1 FROM sys.dm_xe_sessions WHERE name=N'system_health') ALTER EVENT SESSION [system_health] ON SERVER STATE=STOP;";
 const DROP_TARGET: &str = "IF EXISTS(SELECT 1 FROM sys.server_event_sessions c JOIN sys.server_event_session_targets t ON t.event_session_id=c.event_session_id WHERE c.name=N'system_health' AND t.name=N'event_file') ALTER EVENT SESSION [system_health] ON SERVER DROP TARGET package0.event_file;";
 const START: &str = "ALTER EVENT SESSION [system_health] ON SERVER STATE=START;";
@@ -27,6 +29,7 @@ struct OriginalTarget {
     options: TargetOptions,
     directory: String,
     running: bool,
+    dispatch_seconds: u32,
 }
 impl OriginalTarget {
     async fn read(fixture: &OwnedSourceFixture) -> Result<Self> {
@@ -51,7 +54,12 @@ impl OriginalTarget {
             1 => true,
             _ => return Err(invalid_data()),
         };
-        Ok(Self { options, directory, running })
+        // The catalog stores milliseconds. ALTER EVENT SESSION only accepts whole seconds.
+        let millis = u32::try_from(integer(metadata, "dispatch_ms")?).map_err(|_| invalid_data())?;
+        if !millis.is_multiple_of(1000) {
+            return Err(invalid_data());
+        }
+        Ok(Self { options, directory, running, dispatch_seconds: millis / 1000 })
     }
 
     fn install_sql(&self, path: &str) -> String {
@@ -63,11 +71,20 @@ impl OriginalTarget {
 
     fn restore_sql(&self) -> String {
         let resume = if self.running { START } else { "" };
+        let dispatch = dispatch_sql(self.dispatch_seconds);
         format!(
-            "{STOP}{DROP_TARGET}ALTER EVENT SESSION [system_health] ON SERVER ADD TARGET package0.event_file(SET {});{resume}DROP TABLE IF EXISTS {TABLE};",
+            "{STOP}{DROP_TARGET}{dispatch}ALTER EVENT SESSION [system_health] ON SERVER ADD TARGET package0.event_file(SET {});{resume}DROP TABLE IF EXISTS {TABLE};",
             self.options.with_filename(&self.options.filename)
         )
     }
+}
+
+fn dispatch_sql(seconds: u32) -> String {
+    let latency = match seconds {
+        0 => "INFINITE".to_owned(),
+        seconds => format!("{seconds} SECONDS"),
+    };
+    format!("ALTER EVENT SESSION [system_health] ON SERVER WITH (MAX_DISPATCH_LATENCY={latency});")
 }
 
 async fn administrative_client(fixture: &OwnedSourceFixture) -> Result<MsClient> {
@@ -182,9 +199,11 @@ impl Fixture {
         self.batch(&format!("{STOP}{START}{STOP}")).await
     }
 
-    /// Another deadlock, whose report stays in SQL Server's memory until the server flushes the session.
+    /// Keep a second graph in memory. A read of the live target would still flush it,
+    /// but the server's dispatch timer cannot race the scan.
     #[cfg(feature = "native-test-support")]
     pub async fn deadlock_in_memory(&self) -> Result<()> {
+        self.batch(&format!("{STOP}{}{START}", dispatch_sql(0))).await?;
         collide(&self.admitted).await
     }
 
@@ -236,7 +255,12 @@ pub async fn run<T>(
     let directory = receipt_directory();
     let admitted = OwnedSourceFixture::open("culprit").await?;
     let original = OriginalTarget::read(&admitted).await?;
-    let stem = format!("{}_configured_deadlock", admitted.database);
+    // SQL Server keeps the old files when the target is removed. Wildcard reads
+    // must not include another case that ran in the same disposable database.
+    if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) {
+        return Err(invalid_data());
+    }
+    let stem = format!("{}_{name}", admitted.database);
     let file_stem = format!("{}{stem}", original.directory);
     let (path, readable) = match file {
         EventFile::Absolute => (format!("{file_stem}.xel"), true),

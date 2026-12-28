@@ -1,5 +1,8 @@
 use super::fixture::Fixture;
-use crate::capture_fixtures::completed_spills::completed_spill_evidence_cases;
+use crate::capture_fixtures::{
+    completed_spills::completed_spill_evidence_cases, mssql_test_ext::MssqlFact, own_reports,
+};
+use culprit_core::retained_synthesis::collected_resources::ReportCompanions;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -12,7 +15,20 @@ use culprit_model::{
 use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
 use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::collected_resources;
+
+fn completed_spills(
+    capture: &culprit_core::evidence::EvidenceCapture,
+    definitions: Option<&culprit_core::evidence::EvidenceCapture>,
+) -> culprit_model::Result<
+    crate::capture_fixtures::own_reports::UnwrappedEngineReport<
+        culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport,
+    >,
+> {
+    own_reports::completed_spills::unpacked_with(
+        capture,
+        ReportCompanions { object_definitions: definitions, ..Default::default() },
+    )
+}
 
 const RUNTIME: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 const DEFINITIONS: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
@@ -33,9 +49,9 @@ async fn spill_counters_cannot_join_definitions_from_the_same_capture_under_anot
     let conflicting = read(sequence).await;
     assert_ne!(runtime.range_id(), conflicting.range_id());
     assert_eq!(runtime.capture(), conflicting.capture());
-    assert!(collected_resources::completed_spills(&runtime, Some(&independent)).is_ok());
+    assert!(completed_spills(&runtime, Some(&independent)).is_ok());
     assert_eq!(
-        collected_resources::completed_spills(&runtime, Some(&conflicting)).err().and_then(|error| error.detail),
+        completed_spills(&runtime, Some(&conflicting)).err().and_then(|error| error.detail),
         Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
     );
 }
@@ -58,7 +74,7 @@ async fn completed_spills_use_native_incarnations_and_keep_each_original_context
             Some(fixture) => Some(fixture.read_families(DEFINITIONS).await),
             None => None,
         };
-        let result = collected_resources::completed_spills(&capture, definitions.as_ref()).unwrap();
+        let result = completed_spills(&capture, definitions.as_ref()).unwrap();
         assert_eq!(result.context.source, case.runtime.0, "{}", case.name);
         assert_eq!(result.context.capture, *capture.capture());
         if let Some(definitions) = &definitions {
@@ -130,7 +146,7 @@ async fn missing_runtime_and_definition_rows_preserve_gaps_without_false_zero_or
         }
         let capture = runtime.read_families(RUNTIME).await;
         let definitions = definition.read_families(DEFINITIONS).await;
-        let result = collected_resources::completed_spills(&capture, Some(&definitions)).unwrap();
+        let result = completed_spills(&capture, Some(&definitions)).unwrap();
         if missing_runtime {
             assert_eq!((result.report.native_rows, result.report.observed_rows), (1, 0));
             assert!(result.report.entries.is_empty());
@@ -160,9 +176,8 @@ async fn a_short_multibyte_warehouse_preview_is_never_mistaken_for_complete_stat
     assert_eq!(runtime.recovery_object_reads(), runtime_opens);
     let (source, records) = case.definitions.unwrap();
     let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!() };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
-    )) = &record.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlCachedDefinition(native))) =
+        &record.fact
     else {
         panic!()
     };
@@ -173,7 +188,7 @@ async fn a_short_multibyte_warehouse_preview_is_never_mistaken_for_complete_stat
     let preview = definition.read_families(DEFINITIONS).await;
     assert!(!preview.is_read_complete());
     assert!(preview.records().is_empty());
-    let result = collected_resources::completed_spills(&capture, Some(&preview)).unwrap();
+    let result = completed_spills(&capture, Some(&preview)).unwrap();
     assert_eq!(result.report.entries[0].statement_binding, CompletedSpillStatementBinding::DefinitionNotObserved);
     assert!(result.report.entries[0].statement_preview.is_none());
     assert!(!result.definition_context.as_ref().unwrap().read_gaps.is_empty());
@@ -184,7 +199,7 @@ async fn a_short_multibyte_warehouse_preview_is_never_mistaken_for_complete_stat
         .read_families_with_recovery(DEFINITIONS, RecoveryPayloadBudget { max_objects: 1, max_bytes: batch.bytes })
         .await;
     assert!(hydrated.is_read_complete());
-    let result = collected_resources::completed_spills(&capture, Some(&hydrated)).unwrap();
+    let result = completed_spills(&capture, Some(&hydrated)).unwrap();
     let entry = &result.report.entries[0];
     assert_eq!(entry.statement_binding, CompletedSpillStatementBinding::Matched);
     assert!(entry.statement_preview.is_some());
@@ -201,9 +216,9 @@ async fn completed_original_capture_produces_distinct_cache_incarnations_without
     let TelemetryRecord::Operational(culprit_core::Observation {
         key,
         body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
-            )),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(
+                runtime,
+            ))),
         ..
     }) = &mut second
     else {
@@ -227,7 +242,7 @@ async fn completed_original_capture_produces_distinct_cache_incarnations_without
     let capture = fixture.read_families(RUNTIME).await;
     let opens = fixture.recovery_object_reads();
     let original = serde_json::to_value(capture.records()).unwrap();
-    let analyzed = collected_resources::completed_spills(&capture, None).unwrap();
+    let analyzed = completed_spills(&capture, None).unwrap();
     assert_eq!(analyzed.report.entries.len(), 2);
     assert_eq!(
         analyzed.report.entries.iter().filter(|entry| entry.state == CompletedSpillState::RecordedSpills).count(),

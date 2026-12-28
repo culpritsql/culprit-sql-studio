@@ -51,7 +51,7 @@ pub async fn all_native_holder_points_keep_exact_receipts_unknowns_and_clocks_th
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageTaskHolders(point),
+                    crate::capture_fixtures::MssqlFact::PageTaskHolders(point),
                 )),
             ..
         }) = &capture.records()[0].row().record
@@ -62,7 +62,7 @@ pub async fn all_native_holder_points_keep_exact_receipts_unknowns_and_clocks_th
         let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageTaskHoldersScope {
                     focus,
                     ..
                 })),

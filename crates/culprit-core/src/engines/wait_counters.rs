@@ -2,20 +2,16 @@
 //!
 //! The generated list names them. A capture of any other engine can't hold such counters.
 
-use crate::{
-    facts::EngineFact,
-    telemetry::{NativeDataset, SnapshotDataset},
-};
+#[cfg(engine_answers = "wait_counters")]
+use crate::telemetry::NativeDataset;
+use crate::{facts::EngineFact, telemetry::SnapshotDataset};
 use culprit_model::{EngineId, i18n::Message};
 use culprit_protocol::{
-    CollectionTarget, DatasetFields, ObservationReadContext,
-    own_rows::Lends,
-    wait_semantics::{
-        WaitCounterObservation,
-        counters::WaitCounterRead,
-        snapshot::{OwnWaitCounters, WaitCounterScope},
-    },
+    CollectionTarget, ObservationReadContext,
+    wait_semantics::{WaitCounterObservation, counters::WaitCounterRead, snapshot::WaitCounterScope},
 };
+#[cfg(engine_answers = "wait_counters")]
+use culprit_protocol::{DatasetFields, own_rows::Lends, wait_semantics::snapshot::OwnWaitCounters};
 use std::sync::LazyLock;
 
 type Scope<'a> = Option<&'a EngineFact>;
@@ -64,6 +60,7 @@ fn engines() -> &'static [WaitCounterEngine] {
     &ENGINES
 }
 
+#[cfg(engine_answers = "wait_counters")]
 fn answers_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> WaitCounterEngine
 where
     Own: OwnWaitCounters + 'static,
@@ -80,6 +77,7 @@ where
 }
 
 /// `None` for the scope of another engine, which refuses the read. No scope at all is for the engine to judge.
+#[cfg(engine_answers = "wait_counters")]
 fn own_scope<Own>(scope: Scope<'_>) -> Option<Option<&Own>>
 where
     EngineFact: Lends<Own>,

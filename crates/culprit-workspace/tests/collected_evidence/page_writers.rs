@@ -1,6 +1,9 @@
 use super::fixture::Fixture;
-use crate::capture_fixtures::page_writers::PageWriterCase;
-use crate::capture_fixtures::page_writers::page_writer_evidence;
+use crate::capture_fixtures::{
+    mssql_test_ext::{MssqlFact, PageWaitWriterFocus, PageWaitWriterObservation},
+    own_reports,
+    page_writers::{PageWriterCase, page_writer_evidence},
+};
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -14,7 +17,6 @@ use culprit_model::{
 use culprit_mssql::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation};
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{SourcePartition, TelemetryStream};
-use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
@@ -26,7 +28,7 @@ async fn original_writer_replay_keeps_end_leaf_insert_candidates_separate_from_l
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::PageWaitWriters(row),
+                        MssqlFact::PageWaitWriters(row),
                     )),
                 ..
             }) = &mut records[0]
@@ -41,7 +43,7 @@ async fn original_writer_replay_keeps_end_leaf_insert_candidates_separate_from_l
         let fixture = Fixture::new(source.clone(), records).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
         let result =
-            collected_resources::page_wait_writers(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+            own_reports::page_wait_writers::unpacked_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert!(result.context.read_gaps.is_empty());
         assert_eq!(result.report.original_page, focus.page);
         assert_eq!(result.report.entries[0].parent, focus.candidates[0].parent);
@@ -104,7 +106,7 @@ async fn authenticated_writer_rosters_replay_the_same_native_access_relationship
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
         let result =
-            collected_resources::page_wait_writers(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+            own_reports::page_wait_writers::unpacked_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.context.source, source, "{case:?}");
         assert_eq!(result.context.records.len(), 1);
         assert!(result.context.read_gaps.is_empty());
@@ -241,7 +243,7 @@ async fn preview_and_missing_writer_rows_preserve_original_header_but_never_manu
         assert!(!capture.is_read_complete());
         assert_eq!(fixture.recovery_object_reads(), opens);
         let result =
-            collected_resources::page_wait_writers(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+            own_reports::page_wait_writers::unpacked_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.context.source, source);
         assert!(result.context.records.is_empty());
         assert_eq!(result.report.original_page, focus.page);
@@ -279,7 +281,7 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 let SourceObservation::Snapshot {
                     header: None,
                     scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitWritersScope {
                             database_writable,
                             ..
                         })),
@@ -293,11 +295,7 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
             "parent" => {
                 let SourceObservation::Snapshot {
                     header: None,
-                    scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                            focus,
-                            ..
-                        })),
+                    scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. })),
                     ..
                 } = &mut changed.observation
                 else {
@@ -314,11 +312,7 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
             "file" => {
                 let SourceObservation::Snapshot {
                     header: None,
-                    scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                            focus,
-                            ..
-                        })),
+                    scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. })),
                     ..
                 } = &mut changed.observation
                 else {
@@ -330,10 +324,7 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 let SourceObservation::Snapshot {
                     snapshot,
                     header: None,
-                    scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                            ..
-                        })),
+                    scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitWritersScope { .. })),
                 } = &mut changed.observation
                 else {
                     unreachable!()
@@ -349,7 +340,7 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 key: name,
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::PageWaitWriters(row),
+                        MssqlFact::PageWaitWriters(row),
                     )),
                 ..
             }) = &mut record
@@ -373,10 +364,7 @@ fn native<'a>(
 ) -> (&'a PageWaitWriterFocus, &'a PageWaitWriterObservation) {
     let SourceObservation::Snapshot {
         header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                focus, ..
-            })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. })),
         ..
     } = &source.observation
     else {
@@ -384,9 +372,7 @@ fn native<'a>(
     };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWaitWriters(row),
-            )),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitWriters(row))),
         ..
     }) = &records[0]
     else {

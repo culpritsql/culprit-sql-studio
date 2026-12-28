@@ -3,7 +3,7 @@ use super::{
     CollectionDescription, DiagnosticCheckpointPart, ObjectDefinitionFact, Observation, ObservationBody,
     PagedCaptureHeader, PagedSnapshotDescription, Result, RowRules, SnapshotCaptureHeader, SourceObservation,
     StateSnapshotDescription, TelemetryRecord, invalid_page,
-    own_rows::{require_entry, require_own_dataset, require_permitted_source},
+    own_rows::{require_entry, require_own_dataset},
     require_rule, unscoped_operational_row_fits,
 };
 use crate::{
@@ -45,8 +45,7 @@ impl TelemetryRecord {
         require_rule(self.definition_payloads().all(|field| field.payload.is_valid()), || {
             locate_error!(invalid_page(), "telemetry.export.definition_payloads_valid")
         })?;
-        require_permitted_source(source)?;
-        crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, self)
+        super::check_read(source)
     }
 
     pub(super) fn normalize_for_source(
@@ -71,7 +70,7 @@ impl TelemetryRecord {
             }
             Self::Operational(row) => row.body.redact_sample(profile),
             Self::ObjectDefinition(row) => row.normalize_for_export(profile)?,
-            Self::Tuning(row) => row.fact.redact_for_grammar(grammar),
+            Self::Tuning(row) => row.redact_for_grammar(grammar),
             Self::QueryRuntime(row) => row
                 .canonicalize_instants()
                 .map_err(|error| locate_error!(error, "telemetry.export.runtime_instants_valid"))?,

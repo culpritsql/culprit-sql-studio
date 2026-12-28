@@ -129,7 +129,7 @@ async fn original_optimizer_statistics_metadata_survives_recovery_without_curren
         panic!("a statement of SQL Server")
     };
     assert!(fact.cached_statement(&source).is_ok());
-    let culprit_core::facts::MssqlFact::MssqlRetainedPlan(native) = fact else { panic!("original retained plan") };
+    let crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native) = fact else { panic!("original retained plan") };
     let DefinitionPayload::Available { text, .. } = &native.batch_plan.payload else {
         panic!("authenticated original body")
     };
@@ -241,12 +241,12 @@ fn verify_plan(
         return;
     }
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+        crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
     )) = &definition(&records[0]).fact
     else {
         panic!()
     };
-    let direct = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, source).unwrap();
+    let direct = crate::capture_fixtures::mssql_plan_capture::parse_retained_definition(native, source).unwrap();
     let plan = entry.plan.as_ref().unwrap();
     assert_eq!(plan.facts().parameter_context, direct.facts().parameter_context, "{case:?}");
     if let Some(proof) = &native.parameter_context_proof {
@@ -306,7 +306,7 @@ fn verify_plan(
 fn scalar_proof_cannot_move_to_another_scope_statement_node_or_native_body() {
     let (source, records) = parameter_evidence(Case::AccessMismatch);
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+        crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
     )) = &definition(&records[0]).fact
     else {
         panic!()
@@ -338,7 +338,7 @@ fn scalar_proof_cannot_move_to_another_scope_statement_node_or_native_body() {
             _ => unreachable!(),
         }
         let error =
-            culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap_err();
+            crate::capture_fixtures::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap_err();
         assert_eq!(
             error.detail,
             Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
@@ -466,7 +466,7 @@ async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_la
         for row in &mut rows {
             let TelemetryRecord::Operational(observed) = row else { unreachable!() };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
             )) = &mut observed.body
             else {
                 unreachable!()
@@ -500,7 +500,7 @@ async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_la
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                            crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                         )),
                     ..
                 }) if grant.state == ExecutionGrantState::Waiting => Some(grant.as_ref()),

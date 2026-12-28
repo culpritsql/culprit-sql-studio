@@ -10,6 +10,7 @@ use culprit_protocol::derived_diagnosis::{
     DerivedCase,
     participants::{DerivedParticipant, DerivedStatement, DerivedWhen},
 };
+use culprit_workspace::ScanSource;
 use culprit_workspace::reports::fixtures::ReportFixture;
 use std::sync::{Mutex, mpsc};
 
@@ -48,7 +49,7 @@ struct LiveReplay {
 }
 
 #[async_trait]
-impl ProviderReads for LiveReplay {
+impl ScanSource for LiveReplay {
     fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }
@@ -57,9 +58,6 @@ impl ProviderReads for LiveReplay {
     }
     async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.inner.acquire(name, options).await
-    }
-    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
-        Ok(None)
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         // Live has already validated the native route. Finalization still precedes MCP publication.
@@ -71,7 +69,14 @@ impl ProviderReads for LiveReplay {
 }
 
 #[async_trait]
-impl Provider for LiveReplay {
+impl ProviderReads for LiveReplay {
+    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl culprit_workspace::QuerySession for LiveReplay {
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.inner.run(sql, limit).await
     }
@@ -97,6 +102,8 @@ impl Provider for LiveReplay {
         Ok(live)
     }
 }
+
+impl Provider for LiveReplay {}
 
 fn disclosure_fixture(tag: &str, gate: Option<Arc<ReadGate>>) -> Fixture {
     disclosure_fixture_with_plan(tag, gate, |_| {})
@@ -1507,7 +1514,7 @@ fn deadlock_advice_sql(body: &Value) -> &str {
 }
 
 #[async_trait]
-impl ProviderReads for CanarySweepProvider {
+impl ScanSource for CanarySweepProvider {
     fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }
@@ -1520,6 +1527,10 @@ impl ProviderReads for CanarySweepProvider {
     async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.inner.acquire(name, options).await
     }
+}
+
+#[async_trait]
+impl ProviderReads for CanarySweepProvider {
     async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
         self.inner.stored_plan(query_id, plan_id).await
     }
@@ -1532,6 +1543,7 @@ impl ProviderReads for CanarySweepProvider {
             identity::{NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
             workload::StatementOrigin,
         };
+        use culprit_mssql::plan_cache::{retained::RetainedPlanProvenance, runtime::CachedStatementContext};
         use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
         use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
         request.validate()?;
@@ -1587,22 +1599,21 @@ impl ProviderReads for CanarySweepProvider {
             created_without_offset: "2026-10-09T06:00:00.003".into(),
             plan_generation: "1".into(),
         };
-        let provenance = serde_json::from_value(json!({
-            "read":read,
-            "statement":{
-                "identity":identity,
-                "database_id":7,
-                "query_hash":null,
-                "origin":StatementOrigin::Application,
-                "monitoring_template_id":null,
-                "source_text_bytes":null,
-                "source_text_complete":false
+        let provenance = RetainedPlanProvenance {
+            read,
+            statement: CachedStatementContext {
+                identity,
+                database_id: 7,
+                query_hash: None,
+                origin: StatementOrigin::Application,
+                monitoring_template_id: None,
+                source_text_bytes: None,
+                source_text_complete: false,
             },
-            "query":query,
-            "native_plan":request.expected_plan,
-        }))
-        .expect("valid retained plan provenance");
-        Ok(RetainedActualPlan { plan, provenance })
+            query: Some(query),
+            native_plan: request.expected_plan.clone(),
+        };
+        Ok(RetainedActualPlan { plan, provenance: provenance.into() })
     }
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         Ok(culprit_core::WaitSample {
@@ -1797,7 +1808,7 @@ impl ProviderReads for CanarySweepProvider {
 }
 
 #[async_trait]
-impl Provider for CanarySweepProvider {
+impl culprit_workspace::QuerySession for CanarySweepProvider {
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.inner.run(sql, limit).await
     }
@@ -1837,6 +1848,8 @@ impl Provider for CanarySweepProvider {
         Ok(live)
     }
 }
+
+impl Provider for CanarySweepProvider {}
 
 struct CanaryFindingCheck;
 
@@ -1984,17 +1997,18 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
         source.reason = Some(culprit_model::LocalizedText::engine("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
     }
     base.snapshot.tables[0].native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
-    base.snapshot.tables[0].mssql_mut().unwrap().full_text = serde_json::from_value(json!({
-        "availability":culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability::Available,
-        "index":{
-            "unique_index_id":1,
-            "catalog_id":2,
-            "enabled":true,
-            "change_tracking":"automatic",
-            "last_crawl_completed":true
-        }
-    }))
-    .expect("valid native full-text configuration");
+    base.snapshot.tables[0].own_mut::<culprit_mssql::catalog::projection::MssqlTableExt>().unwrap().full_text =
+        serde_json::from_value(json!({
+            "availability":culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability::Available,
+            "index":{
+                "unique_index_id":1,
+                "catalog_id":2,
+                "enabled":true,
+                "change_tracking":"automatic",
+                "last_crawl_completed":true
+            }
+        }))
+        .expect("valid native full-text configuration");
     let table_name = base.snapshot.tables[0].qualified();
     let replay_report = Arc::new(base.clone());
     let factory: culprit_workspace::ProviderFactory =
@@ -2498,7 +2512,7 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
         report_path: PathBuf,
     }
     #[async_trait]
-    impl ProviderReads for CorruptDuringLive {
+    impl ScanSource for CorruptDuringLive {
         fn engine(&self) -> culprit_model::Engine {
             self.inner.engine()
         }
@@ -2511,13 +2525,17 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
         async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             self.inner.acquire(name, options).await
         }
+    }
+
+    #[async_trait]
+    impl ProviderReads for CorruptDuringLive {
         async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
             self.inner.stored_plan(query_id, plan_id).await
         }
     }
 
     #[async_trait]
-    impl Provider for CorruptDuringLive {
+    impl culprit_workspace::QuerySession for CorruptDuringLive {
         async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
             self.inner.run(sql, limit).await
         }
@@ -2530,6 +2548,8 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
             self.inner.live().await
         }
     }
+
+    impl Provider for CorruptDuringLive {}
 
     let path_slot: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
     let slot = path_slot.clone();
@@ -2577,7 +2597,7 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         period_calls: Arc<AtomicUsize>,
     }
     #[async_trait]
-    impl ProviderReads for CountingChangesProvider {
+    impl ScanSource for CountingChangesProvider {
         fn engine(&self) -> culprit_model::Engine {
             self.inner.engine()
         }
@@ -2590,6 +2610,10 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             self.inner.acquire(name, options).await
         }
+    }
+
+    #[async_trait]
+    impl ProviderReads for CountingChangesProvider {
         async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
             self.inner.stored_plan(query_id, plan_id).await
         }
@@ -2605,7 +2629,7 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
     }
 
     #[async_trait]
-    impl Provider for CountingChangesProvider {
+    impl culprit_workspace::QuerySession for CountingChangesProvider {
         async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
             self.inner.run(sql, limit).await
         }
@@ -2616,6 +2640,8 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
             self.inner.live().await
         }
     }
+
+    impl Provider for CountingChangesProvider {}
 
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_ref = calls.clone();
@@ -2651,7 +2677,7 @@ async fn query_progress_on_stats_reads_only_a_session_that_is_there() {
         progress_calls: Arc<AtomicUsize>,
     }
     #[async_trait]
-    impl ProviderReads for CountingProgressProvider {
+    impl ScanSource for CountingProgressProvider {
         fn engine(&self) -> culprit_model::Engine {
             self.inner.engine()
         }
@@ -2664,6 +2690,10 @@ async fn query_progress_on_stats_reads_only_a_session_that_is_there() {
         async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             self.inner.acquire(name, options).await
         }
+    }
+
+    #[async_trait]
+    impl ProviderReads for CountingProgressProvider {
         async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
             self.inner.stored_plan(query_id, plan_id).await
         }
@@ -2678,7 +2708,7 @@ async fn query_progress_on_stats_reads_only_a_session_that_is_there() {
     }
 
     #[async_trait]
-    impl Provider for CountingProgressProvider {
+    impl culprit_workspace::QuerySession for CountingProgressProvider {
         async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
             self.inner.run(sql, limit).await
         }
@@ -2702,6 +2732,8 @@ async fn query_progress_on_stats_reads_only_a_session_that_is_there() {
             Ok(live)
         }
     }
+
+    impl Provider for CountingProgressProvider {}
 
     let live_calls = Arc::new(AtomicUsize::new(0));
     let progress_calls = Arc::new(AtomicUsize::new(0));

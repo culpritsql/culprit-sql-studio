@@ -11,8 +11,8 @@ use culprit_model::finding::{
 };
 use culprit_model::resources::{REPLICA_BEHIND_BYTES, Replica, ReplicaCondition, ReplicaRole};
 use culprit_model::{
-    Engine, EngineRefusal, Fix, LocalizedText, ReplicaLagKind, Result, ServerInfo, Severity, Unit, format, key,
-    message, t,
+    CheckWords, Engine, EngineRefusal, Fix, LocalizedText, ReplicaLagKind, Result, ServerInfo, Severity, Unit, format,
+    key, message, t,
 };
 
 const FAR_BEHIND: f64 = REPLICA_BEHIND_BYTES as f64;
@@ -63,7 +63,7 @@ impl Diagnosis for ReplicaLagDiagnosis {
         verdict(case)
     }
     fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case, self.advice)
+        words(case, self.owner.spec().check_words(), self.advice)
     }
 }
 
@@ -310,11 +310,11 @@ fn decision(case: Lagging<'_>) -> Decision<Lagging<'_>> {
     }
 }
 
-fn words(case: &Lagging<'_>, advice: LagAdvice) -> Words {
+fn words(case: &Lagging<'_>, check_words: &CheckWords, advice: LagAdvice) -> Words {
     let mut words = match case {
         Lagging::Replica { replica, status, kind, .. } => replica_words(replica, *status, *kind, advice),
-        Lagging::Slot(slot) => slot_words(slot, advice),
-        Lagging::LostSlot(slot) => lost_slot_words(slot, advice),
+        Lagging::Slot(slot) => slot_words(slot, check_words, advice),
+        Lagging::LostSlot(slot) => lost_slot_words(slot, check_words, advice),
     };
     words.metric_labels = metrics(case)
         .iter()
@@ -405,7 +405,7 @@ fn replica_words(r: &Replica, status: ReplicaStatus, lag_kind: ReplicaLagKind, a
 }
 
 /// An inactive replication slot that keeps WAL.
-fn slot_words(slot: &InactiveSlot<'_>, advice: LagAdvice) -> Words {
+fn slot_words(slot: &InactiveSlot<'_>, check_words: &CheckWords, advice: LagAdvice) -> Words {
     let InactiveSlot { slot: r, kept, logical, capped, cap_known, can_cap, .. } = *slot;
     let mut words = Words {
         title: if logical {
@@ -424,14 +424,17 @@ fn slot_words(slot: &InactiveSlot<'_>, advice: LagAdvice) -> Words {
     } else {
         t!("check.replica_lag.summary.slot_physical")
     });
-    summary.push(match (capped, cap_known, can_cap) {
+    match (capped, cap_known, can_cap) {
         (true, _, _) => {
-            t!("check.replica_lag.summary.slot_capped", left = format::bytes(r.safe_wal_bytes.unwrap_or(0.0)))
+            summary.push(t!(
+                "check.replica_lag.summary.slot_capped",
+                left = format::bytes(r.safe_wal_bytes.unwrap_or(0.0))
+            ));
         }
-        (false, true, _) => t!("check.replica_lag.summary.slot_uncapped"),
-        (false, false, true) => t!("check.replica_lag.summary.slot_cap_unknown"),
-        (false, false, false) => t!("check.replica_lag.summary.slot_cannot_cap"),
-    });
+        (false, true, _) => summary.push(t!("check.replica_lag.summary.slot_uncapped")),
+        (false, false, true) => summary.push(t!("check.replica_lag.summary.slot_cap_unknown")),
+        (false, false, false) => summary.extend(check_words.slot_cannot_cap.map(|word| word())),
+    }
     words.summary = summary.join(" ");
 
     let sql = advice.inspect_slot.map(|sql| culprit_model::SuggestedSql::advice(sql(&r.name)));
@@ -449,9 +452,9 @@ fn slot_words(slot: &InactiveSlot<'_>, advice: LagAdvice) -> Words {
     words
 }
 
-fn lost_slot_words(slot: &Replica, advice: LagAdvice) -> Words {
+fn lost_slot_words(slot: &Replica, check_words: &CheckWords, advice: LagAdvice) -> Words {
     let mut words = Words { title: t!("check.replica_lag.title.lost_slot", name = &slot.name), ..Words::default() };
-    words.summary = t!("check.replica_lag.summary.lost_slot");
+    words.summary = check_words.lost_slot_summary.map_or_else(String::new, |word| word());
     words.impact_label = t!("check.replica_lag.impact.lost_slot");
 
     words.fix = Some(Fix {

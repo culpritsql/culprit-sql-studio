@@ -1,6 +1,8 @@
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticSignal;
 use culprit_checks::case::CasePart;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_core::telemetry::EngineSignal;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::Counter;
 use culprit_model::plan::digest;
@@ -277,7 +279,7 @@ fn project_at(
 fn read_for(poll: &NativeProjection<'_>, mut pages: CollectionDescription) -> CollectionDescription {
     let SourceObservation::Snapshot {
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageWaitTargetsScope {
                 original_activity,
                 ..
             })),
@@ -295,7 +297,7 @@ fn task_episode(original: &NativeProjection<'_>, page: &NativeProjection<'_>) ->
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWait(point),
+                crate::capture_fixtures::MssqlFact::PageWait(point),
             )),
         ..
     }) = &page.records()[0].row().record
@@ -447,7 +449,7 @@ async fn temporary(
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::TaskSpace(task),
+                    crate::capture_fixtures::MssqlFact::TaskSpace(task),
                 )),
             ..
         }) = record
@@ -639,7 +641,7 @@ async fn tempdb_answer_cannot_promote_an_unchecked_or_missing_request_by_asserti
         .iter()
         .position(|row| {
             matches!(&row.row().record,
-        TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TaskSpace(task))), .. })
+        TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::TaskSpace(task))), .. })
         if task.request_context()!=TaskRequestContext::CheckedAtBounds)
         })
         .unwrap();
@@ -691,7 +693,7 @@ async fn request_memory_candidates_preserve_native_session_context_without_bypas
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                 )),
             ..
         }) = &mut records[0]
@@ -702,7 +704,7 @@ async fn request_memory_candidates_preserve_native_session_context_without_bypas
         let captured = retained(source, records, 870_001).await;
         let original = captured.verified_original().unwrap();
         let position = original.records().iter().position(|row| matches!(&row.row().record,
-            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(grant))), .. }) if grant.state==ExecutionGrantState::Waiting)).unwrap();
+            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::ExecutionGrant(grant))), .. }) if grant.state==ExecutionGrantState::Waiting)).unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let explanation = request_memory(
             &original,
@@ -727,7 +729,7 @@ async fn holder_candidates_retain_the_same_native_caller_but_task_only_points_do
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageTaskHolders(holder),
+                    crate::capture_fixtures::MssqlFact::PageTaskHolders(holder),
                 )),
             ..
         }) = &mut records[0]
@@ -763,7 +765,7 @@ async fn selected_writers_keep_native_caller_context_as_candidates_even_when_tar
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWaitWriters(observation),
+                    crate::capture_fixtures::MssqlFact::PageWaitWriters(observation),
                 )),
             ..
         }) = &mut records[0]
@@ -899,6 +901,4 @@ mod native_output_blocking;
 #[cfg(feature = "postgres-native-tests")]
 mod native_transaction_metadata;
 
-use culprit_core::retained_synthesis::checks_synthesis::explanations::mssql::{
-    compilation, holders, request_memory, writers,
-};
+use crate::checks_synthesis::test_support::mssql_explanations::{compilation, holders, request_memory, writers};

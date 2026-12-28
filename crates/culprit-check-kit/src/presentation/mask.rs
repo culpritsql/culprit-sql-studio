@@ -41,6 +41,37 @@ pub fn is_exact_measurement(value: &str) -> bool {
     digits > 0 && prev_was_digit
 }
 
+/// Whether a scan ID is only the time of the scan, so it can be shown.
+pub fn is_timestamp_scan_id(value: &str) -> bool {
+    if is_valid_timestamp(value) {
+        return true;
+    }
+    let bytes = value.as_bytes();
+    if !(16..=26).contains(&bytes.len()) || bytes[8] != b'T' || *bytes.last().unwrap() != b'Z' {
+        return false;
+    }
+    if !bytes[..8].iter().chain(&bytes[9..15]).all(u8::is_ascii_digit) {
+        return false;
+    }
+    let fraction = &value[15..value.len() - 1];
+    match fraction.as_bytes() {
+        [] => {}
+        [b'.', b'0'..=b'9', rest @ ..] if rest.iter().all(u8::is_ascii_digit) => {}
+        _ => return false,
+    }
+    let iso = format!(
+        "{}-{}-{}T{}:{}:{}{}Z",
+        &value[0..4],
+        &value[4..6],
+        &value[6..8],
+        &value[9..11],
+        &value[11..13],
+        &value[13..15],
+        fraction
+    );
+    is_valid_timestamp(&iso)
+}
+
 /// Write the text again from its recipe. One that has none is hidden.
 pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure) {
     if policy.allows_original() {
@@ -121,6 +152,30 @@ mod tests {
 
     fn public_copy() -> SqlDisclosure {
         SqlDisclosure::redacted(ScanFixture::healthy().admit().engine())
+    }
+
+    #[test]
+    fn only_scan_ids_with_a_complete_clock_are_safe_to_show() {
+        for id in ["2026-03-08T11:15:29Z", "20260308T111529Z", "20260308T111529.1Z", "20260308T111529.123456789Z"] {
+            assert!(is_timestamp_scan_id(id), "{id:?}");
+        }
+        for id in [
+            "",
+            "20260229T111529Z",
+            "20260308X111529Z",
+            "20260308T111529X",
+            "20260308T111529.Z",
+            "20260308T1115291Z",
+            "20260308T111529.x1Z",
+            "20260308T111529.1éZ",
+            "20260308T111529 Z",
+            "20260308T111529.1 Z",
+            "20260308T111529.1234567890Z",
+            "20260308T111529.secretZ",
+            "20260308T11152éZ",
+        ] {
+            assert!(!is_timestamp_scan_id(id), "{id:?}");
+        }
     }
 
     #[test]

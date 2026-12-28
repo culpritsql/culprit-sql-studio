@@ -1,6 +1,6 @@
+use super::compilation_helpers::{explain_native, measured_recompile, native};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::test_own_run;
-use crate::analysis::views::compilation::{policy::tests::measured_recompile, tests::native};
 use crate::{QueryCosts, telemetry::*};
 use culprit_model::Counter;
 use culprit_model::coverage::{SourceOutcome, SourceState};
@@ -89,11 +89,7 @@ fn the_compiler_finding_and_report_preserve_identical_native_timings_and_memory(
     timings.optimization.average_duration_us = Some(12.5);
 
     let read = culprit_mssql::facts::scan::query_compilation(&snapshot).unwrap();
-    let report = crate::analysis::views::compilation::tests::explain_native(
-        &[&read.observations[0]],
-        snapshot.source_outcome(&read.source),
-    )
-    .unwrap();
+    let report = explain_native(&[&read.observations[0]], snapshot.source_outcome(&read.source)).unwrap();
     let entry = &report.entries[0];
     let finding = test_own_run(&compilation_policy::DECLARATION, &snapshot).remove(0);
     assert_eq!(finding.title, entry.title);

@@ -26,6 +26,44 @@ pub fn uses_database_performance_identity(profile: Option<&str>) -> bool {
     profile == Some(DATABASE_PERFORMANCE_COUNTER_PROFILE)
 }
 
+pub fn prepare_operational(row: &impl culprit_protocol::own_rows::StoredRow, document: &mut Value) -> Result<()> {
+    if let Some(culprit_protocol::own_rows::SharedBody::Counters(sample)) = row.shared_body()
+        && uses_database_performance_identity(
+            sample
+                .properties
+                .get(crate::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY)
+                .map(String::as_str),
+        )
+    {
+        *document.pointer_mut("/record/data/body/data/identity").ok_or_else(|| {
+            locate_error!(DeliveryProblem::Integrity.error(), "evidence.operational_projection.counter_identity")
+        })? = database_reference(&sample.identity, culprit_model::time::valid_local_time)?;
+    }
+    Ok(())
+}
+
+pub fn restore_operational(source: &impl OwnSource, kind: &str, details: &mut Value) -> Result<()> {
+    if is_page_wait(kind) {
+        restore_page_target(details, source)?;
+    }
+    if kind == "counter-set" {
+        restore_database_counter(details, source)?;
+    }
+    Ok(())
+}
+
+impl<Source: OwnSource> culprit_protocol::required_answers::OwnPublication<Source>
+    for crate::facts::snapshot::FactIn<Source::Row>
+{
+    fn prepare_operational(row: &Source::Row, document: &mut Value) -> Result<()> {
+        prepare_operational(row, document)
+    }
+
+    fn restore_operational(source: &Source, kind: &str, details: &mut Value) -> Result<()> {
+        restore_operational(source, kind, details)
+    }
+}
+
 /// A generic counter projection requests an original database proof only for the selected profile.
 pub fn restore_database_counter(details: &mut Value, source: &impl OwnSource) -> Result<()> {
     let profile = details

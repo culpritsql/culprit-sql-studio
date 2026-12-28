@@ -815,7 +815,7 @@ async fn malformed_saved_plan_keeps_its_value_out_of_the_stats_response_and_audi
 struct DeadlockDocument;
 
 #[async_trait]
-impl ProviderReads for DeadlockDocument {
+impl culprit_workspace::ScanSource for DeadlockDocument {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -828,6 +828,10 @@ impl ProviderReads for DeadlockDocument {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         unreachable!("the fixture only reads a deadlock document")
     }
+}
+
+#[async_trait]
+impl ProviderReads for DeadlockDocument {
     async fn deadlocks_in(
         &self,
         since_hours: f64,
@@ -842,7 +846,7 @@ impl ProviderReads for DeadlockDocument {
 }
 
 #[async_trait]
-impl Provider for DeadlockDocument {
+impl culprit_workspace::QuerySession for DeadlockDocument {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!("the fixture only reads a deadlock document")
     }
@@ -853,6 +857,8 @@ impl Provider for DeadlockDocument {
         unreachable!("the fixture only reads a deadlock document")
     }
 }
+
+impl Provider for DeadlockDocument {}
 
 #[tokio::test]
 async fn deadlock_parser_failure_is_safe_in_the_stats_response() {

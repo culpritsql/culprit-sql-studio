@@ -8,7 +8,7 @@ fn page_server_reads_selects_only_runtime_under_the_original_single_action_budge
         &["--max-queries", "7", "--max-rows", "11", "--timeout-ms", "1234"],
     ));
     let selection = EvidenceSelection::from_command(command).unwrap();
-    assert!(selection.plan.analysis == Some(Analysis::PageServerReads));
+    assert_eq!(selection.plan.analysis, culprit_workspace::evidence::archive_analysis_named("page-server-reads"));
     assert_eq!(selection.plan.families, [EvidenceFamily::QueryRuntime]);
     let request = selection.common.request(selection.plan.families, Format::Json).unwrap();
     assert_eq!(request.budget.max_queries, 7);

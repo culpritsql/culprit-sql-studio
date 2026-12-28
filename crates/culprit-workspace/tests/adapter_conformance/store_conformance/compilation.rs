@@ -57,7 +57,7 @@ pub async fn compilation_policy_requires_complete_authenticated_sql_and_rejects_
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+                crate::capture_fixtures::MssqlFact::MssqlQueryCompilation(native),
             )),
         ..
     }) = &capture.records()[0].row().record

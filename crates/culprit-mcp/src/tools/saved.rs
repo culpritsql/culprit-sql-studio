@@ -114,10 +114,8 @@ impl CulpritMcp {
         let source = self.start_agent_read(connections, &a.connection)?;
         let report = source.report(window, a.report_id.as_deref())?;
         let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
-        let owner = self.roster().require(&source.read.engine())?;
-        Ok(source.disclose_scan(&admitted, |policy| match a.table.as_deref() {
-            Some(table) => view::table_at_publication(&admitted, table, owner, policy),
-            None => view::tables(&admitted, policy),
+        Ok(source.disclose_scan(&admitted, |policy| {
+            view::schema(&admitted, a.table.as_deref(), &source.read.engine(), policy)
         })?)
     }
 

@@ -1,7 +1,7 @@
 //! Compile counters out of a saved capture. It names its queries, and their statements were saved with a query history.
 use super::{
     MssqlQueryCompilation,
-    capture::{CompilationSample, CompilationSnapshot},
+    capture::{CompilationSnapshot, EditableCompilationSample},
     report::bind_cases,
     view::{invalid, lacks_its_statement},
 };
@@ -21,7 +21,7 @@ pub(crate) fn read<'a, Row, Source>(
     statements: Option<QueryDefinitionEvidence<'a, Source>>,
 ) -> Result<(CompilationSnapshot<Row>, SourceOutcome)>
 where
-    Row: CompilationSample + Clone + 'a,
+    Row: EditableCompilationSample + Clone + 'a,
     Source: HistorySource<Record: From<&'a QueryDefinition>> + DefinitionSource,
 {
     let saved = statements.map(|saved| DefinitionIndex::for_compiler(saved, Some(&context))).transpose()?;
@@ -39,7 +39,7 @@ where
 }
 
 /// The saved row itself, with the statement that belongs to its counters.
-fn completed<Row: CompilationSample + Clone>(row: &Row, counted: MssqlQueryCompilation) -> Result<Row> {
+fn completed<Row: EditableCompilationSample + Clone>(row: &Row, counted: MssqlQueryCompilation) -> Result<Row> {
     let mut row = row.clone();
     *row.compilation_mut().ok_or_else(|| locate_error!(invalid()))? = counted;
     if row.is_valid() { Ok(row) } else { Err(locate_error!(invalid())) }

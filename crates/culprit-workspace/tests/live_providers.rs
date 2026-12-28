@@ -46,7 +46,7 @@ fn connection() -> ConnectionSpec {
     spec
 }
 
-fn expected_opt_in_sources(engine: &EngineId, opt_in: SnapshotOptIn) -> &'static [&'static str] {
+fn expected_opt_in_sources(engine: &EngineId, opt_in: &SnapshotOptIn) -> &'static [&'static str] {
     use culprit_core::source_id::{CURRENT_REQUEST_MEMORY, NATIVE_FAILURES, SHARED_RESOURCE_DETAILS};
     use culprit_mssql::{
         agent_jobs::{
@@ -71,10 +71,10 @@ fn expected_opt_in_sources(engine: &EngineId, opt_in: SnapshotOptIn) -> &'static
         ("mssql" | "postgres" | "mysql" | "yugabyte" | "sqlite", SnapshotOptIn::RequestMemory) => {
             &[CURRENT_REQUEST_MEMORY]
         }
-        ("mysql", SnapshotOptIn::SessionMemory) => &[SESSION_MEMORY.name],
-        ("mssql", SnapshotOptIn::PageWaitTargets) => &[PAGE_WAIT_TARGETS.id],
-        ("mssql", SnapshotOptIn::TaskSpace) => &[TASK_SPACE.id],
-        ("mssql", SnapshotOptIn::MemoryFailures) => &[MEMORY_FAILURES.id],
+        ("mysql", SnapshotOptIn::Own(source)) if source == SESSION_MEMORY.name => &[SESSION_MEMORY.name],
+        ("mssql", SnapshotOptIn::Own(source)) if source == PAGE_WAIT_TARGETS.id => &[PAGE_WAIT_TARGETS.id],
+        ("mssql", SnapshotOptIn::Own(source)) if source == TASK_SPACE.id => &[TASK_SPACE.id],
+        ("mssql", SnapshotOptIn::Own(source)) if source == MEMORY_FAILURES.id => &[MEMORY_FAILURES.id],
         ("mssql", SnapshotOptIn::NativeFailures) => &[
             NATIVE_FAILURES,
             MSSQL_AGENT_JOBS_SOURCE,
@@ -90,16 +90,22 @@ fn expected_opt_in_sources(engine: &EngineId, opt_in: SnapshotOptIn) -> &'static
     }
 }
 
-fn opt_in_request_cases() -> [(SnapshotOptIn, SnapshotOptions); 7] {
-    [
-        (SnapshotOptIn::RequestMemory, SnapshotOptions { collect_request_memory: true, ..Default::default() }),
-        (SnapshotOptIn::SessionMemory, SnapshotOptions { collect_session_memory: true, ..Default::default() }),
-        (SnapshotOptIn::PageWaitTargets, SnapshotOptions { collect_page_wait_targets: true, ..Default::default() }),
-        (SnapshotOptIn::TaskSpace, SnapshotOptions { collect_task_space: true, ..Default::default() }),
-        (SnapshotOptIn::MemoryFailures, SnapshotOptions { collect_memory_failures: true, ..Default::default() }),
-        (SnapshotOptIn::NativeFailures, SnapshotOptions { collect_native_failures: true, ..Default::default() }),
-        (SnapshotOptIn::SharedResources, SnapshotOptions { collect_shared_resources: true, ..Default::default() }),
-    ]
+fn opt_in_request_cases() -> Vec<(SnapshotOptIn, SnapshotOptions)> {
+    SnapshotOptIn::declared()
+        .into_iter()
+        .map(|opt_in| {
+            let mut options = SnapshotOptions::default();
+            match &opt_in {
+                SnapshotOptIn::RequestMemory => options.collect_request_memory = true,
+                SnapshotOptIn::NativeFailures => options.collect_native_failures = true,
+                SnapshotOptIn::SharedResources => options.collect_shared_resources = true,
+                SnapshotOptIn::Own(source) => {
+                    options.optional_sources.insert(source.clone());
+                }
+            }
+            (opt_in, options)
+        })
+        .collect()
 }
 
 fn assert_requested_outcomes(
@@ -131,7 +137,7 @@ fn assert_requested_outcomes(
     }
     let mut expected_outcomes = Vec::new();
     let mut expected_fallbacks = Vec::new();
-    for &opt_in in requested {
+    for opt_in in requested {
         let sources = expected_opt_in_sources(&engine, opt_in);
         assert_eq!(opt_in.sources_of(&engine), sources, "{engine:?} {opt_in:?}");
         if sources.is_empty() {
@@ -164,14 +170,19 @@ fn clickhouse_live_comparison_rejects_an_unlisted_opt_in_outcome_beside_the_fall
     });
     snapshot.notes.push(culprit_model::CollectorNote::recorded(source, reason));
     let known = Default::default();
-    assert_requested_outcomes(&baseline, &snapshot, &[opt_in], &known);
+    assert_requested_outcomes(&baseline, &snapshot, std::slice::from_ref(&opt_in), &known);
 
     snapshot.sources.push(culprit_model::coverage::SourceOutcome {
         source: culprit_model::SourceId::parse("fixture-new-shared-detail").expect("a valid source identifier"),
         state: SourceState::Empty,
         reason: None,
     });
-    assert!(std::panic::catch_unwind(|| assert_requested_outcomes(&baseline, &snapshot, &[opt_in], &known)).is_err());
+    assert!(
+        std::panic::catch_unwind(|| {
+            assert_requested_outcomes(&baseline, &snapshot, std::slice::from_ref(&opt_in), &known)
+        })
+        .is_err()
+    );
 }
 
 async fn scan_opt_ins(workspace: &Workspace, mut options: SnapshotOptions) -> Box<Snapshot> {
@@ -192,28 +203,28 @@ async fn scan_opt_ins(workspace: &Workspace, mut options: SnapshotOptions) -> Bo
 async fn assert_collector_opt_ins(workspace: &Workspace, engine: EngineId) {
     let baseline = scan_opt_ins(workspace, SnapshotOptions::default()).await;
     assert_eq!(baseline.server.engine, engine);
+    let declared = SnapshotOptIn::declared();
     let cases = opt_in_request_cases();
-    assert_eq!(cases.each_ref().map(|(opt_in, _)| *opt_in).as_slice(), SnapshotOptIn::ALL);
-    let collector_sources = SnapshotOptIn::ALL
-        .iter()
-        .flat_map(|&opt_in| expected_opt_in_sources(&engine, opt_in).iter().copied())
-        .collect();
+    assert_eq!(cases.iter().map(|(opt_in, _)| opt_in).collect::<Vec<_>>(), declared.iter().collect::<Vec<_>>());
+    let collector_sources =
+        declared.iter().flat_map(|opt_in| expected_opt_in_sources(&engine, opt_in).iter().copied()).collect();
     for (opt_in, options) in cases {
         let snapshot = scan_opt_ins(workspace, options).await;
-        assert_requested_outcomes(&baseline, &snapshot, &[opt_in], &collector_sources);
+        assert_requested_outcomes(&baseline, &snapshot, std::slice::from_ref(&opt_in), &collector_sources);
     }
-    let all = SnapshotOptions {
+    let mut all = SnapshotOptions {
         collect_request_memory: true,
-        collect_session_memory: true,
-        collect_page_wait_targets: true,
-        collect_task_space: true,
-        collect_memory_failures: true,
         collect_native_failures: true,
         collect_shared_resources: true,
         ..Default::default()
     };
+    for opt_in in &declared {
+        if let SnapshotOptIn::Own(source) = opt_in {
+            all.optional_sources.insert(source.clone());
+        }
+    }
     let snapshot = scan_opt_ins(workspace, all).await;
-    assert_requested_outcomes(&baseline, &snapshot, SnapshotOptIn::ALL, &collector_sources);
+    assert_requested_outcomes(&baseline, &snapshot, &declared, &collector_sources);
 }
 
 #[tokio::test]
@@ -691,8 +702,15 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
             selection: selection.clone(),
             budget: CollectionBudget { page_rows: 2, max_snapshot_rows: 10000, max_pages: 1000, ..Default::default() },
         };
-        let manifest =
-            workspace.collect_into_outbox("native", request, &mut outbox, &CancellationToken::new()).await.unwrap();
+        let manifest = workspace
+            .collect_into_outbox(
+                &workspace.connections().select("native").unwrap(),
+                request,
+                &mut outbox,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
         assert_eq!(manifest.status, CollectionStatus::Complete, "{selection:?}: {manifest:?}");
         drop(outbox);
         outbox = Outbox::open(workspace.shared_roster(), &path).unwrap();

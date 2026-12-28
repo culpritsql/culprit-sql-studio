@@ -194,7 +194,7 @@ mod tests {
     struct ComparisonProvider(Arc<ComparisonCalls>);
 
     #[async_trait::async_trait]
-    impl culprit_workspace::ProviderReads for ComparisonProvider {
+    impl culprit_workspace::ScanSource for ComparisonProvider {
         fn engine(&self) -> culprit_model::Engine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::POSTGRES)).unwrap()
         }
@@ -211,6 +211,10 @@ mod tests {
         ) -> Result<culprit_core::SnapshotAcquisition> {
             panic!("comparison must not scan")
         }
+    }
+
+    #[async_trait::async_trait]
+    impl culprit_workspace::ProviderReads for ComparisonProvider {
         async fn stored_plan(&self, query: &str, plan: &str) -> Result<Option<Plan>> {
             if (query, plan) == ("provider-query", "retained-plan") {
                 let mut retained = fixture_plan(
@@ -229,7 +233,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl culprit_workspace::Provider for ComparisonProvider {
+    impl culprit_workspace::QuerySession for ComparisonProvider {
         async fn live(&self) -> Result<culprit_core::LiveState> {
             panic!("comparison must not open live view")
         }
@@ -241,6 +245,8 @@ mod tests {
             fixture_plan(r#"{"Plan":{"Node Type":"Index Scan","Relation Name":"orders","Total Cost":17}}"#)
         }
     }
+
+    impl culprit_workspace::Provider for ComparisonProvider {}
 
     fn comparison_workspace(directory: &Path, calls: Arc<ComparisonCalls>) -> Workspace {
         let ws = Workspace::open_in(directory, Arc::new(culprit_portable_roster::builtin_roster()))

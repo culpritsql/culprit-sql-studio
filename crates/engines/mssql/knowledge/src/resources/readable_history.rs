@@ -36,6 +36,12 @@ impl MssqlResourceReplicaRole {
     }
 }
 
+impl culprit_protocol::own_rows::Lends<Self> for MssqlResourceReplicaRole {
+    fn lend(&self) -> Option<&Self> {
+        Some(self)
+    }
+}
+
 pub const MSSQL_READABLE_RESOURCE_HISTORY_SOURCE: &str = "azure-readable-resource-history";
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,14 +78,15 @@ impl MssqlReadableResourceHistory {
             && (self.observed_role.is_some() || self.history.expected_samples == 0)
     }
 
-    pub fn accepts_point<Role: Copy + Into<MssqlResourceReplicaRole>>(
+    pub fn accepts_point<Role: culprit_protocol::own_rows::Lends<MssqlResourceReplicaRole>>(
         &self,
         point: &ResourceMeasurement<Role>,
     ) -> bool {
         self.is_valid()
             && point.is_valid()
             && point.replica_id.is_none()
-            && point.replica_role.map(Into::into) == self.observed_role
+            && point.replica_role.as_ref().and_then(culprit_protocol::own_rows::Lends::lend).copied()
+                == self.observed_role
             && self.observed_role.is_some()
             && point
                 .metrics
@@ -160,6 +167,28 @@ pub(crate) mod tests {
             }),
             observed_role: Some(MssqlResourceReplicaRole::HighAvailabilitySecondary),
         }
+    }
+
+    #[test]
+    fn only_a_measurement_of_the_observed_role_belongs_to_a_readable_history() {
+        use crate::resources::reads::history::{Sample, fixture};
+        let history = valid_history();
+        let sample = Sample::decode(&fixture::row(&history.history.from)).unwrap();
+        let mut point = ResourceMeasurement {
+            data_io_accounting: sample.data_io_accounting,
+            at: sample.at.clone(),
+            replica_id: None,
+            replica_role: history.observed_role,
+            metrics: sample.metrics(),
+        };
+        assert!(history.accepts_point(&point));
+        point.replica_id = Some("unproven-member".into());
+        assert!(!history.accepts_point(&point));
+        point.replica_id = None;
+        point.replica_role = Some(MssqlResourceReplicaRole::NamedReplica);
+        assert!(!history.accepts_point(&point));
+        point.replica_role = None;
+        assert!(!history.accepts_point(&point));
     }
 
     #[test]

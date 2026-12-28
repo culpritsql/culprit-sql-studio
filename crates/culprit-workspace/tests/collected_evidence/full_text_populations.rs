@@ -38,11 +38,11 @@ fn target_generation_role_scope_or_original_point_changes_cannot_borrow_an_authe
                 snapshot,
                 header: None,
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
-                        target,
-                        database_writable,
-                        ..
-                    })),
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        crate::capture_fixtures::MssqlFact::FullTextPopulationsScope {
+                            target, database_writable, ..
+                        },
+                    )),
             } = &mut altered.observation
             else {
                 panic!()

@@ -2,6 +2,7 @@
 //! can't explain, native temporary work whose cost remains unknown, a wait that reads can't explain, and fixes the server can run. Each test
 //! plants one condition on a demo snapshot, with the case that must be flagged next to the ones that must not.
 
+use crate::capture_fixtures::mssql_test_ext::SnapshotMssqlTestExt;
 use culprit_core::{Finding, PlanVariant, QueryStat, SnapshotDraft as Snapshot, WaitStat};
 use culprit_model::{
     Counter, Severity, Unit,

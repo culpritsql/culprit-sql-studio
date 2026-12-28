@@ -339,3 +339,76 @@ pub fn tuning(
         item.sources.iter().try_for_each(|source| sources.outcome(source))
     })
 }
+
+pub fn cache_entry_memory(
+    item: &culprit_mssql_portable::reports::cache_memory::CacheEntryMemoryReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    const TITLE: culprit_check_kit::sections::SectionTitle =
+        culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.cache_entry_memory.title"));
+    let declared = TITLE.display();
+    if item.title != declared.as_str() {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
+    section.report(TITLE, &declared, |sources| {
+        sources.record(crate::read_sources::query_store::CACHE_ENTRY_MEMORY.id, item.source_state, None)
+    })
+}
+
+pub fn statement_grants(
+    item: &culprit_mssql_portable::reports::statements::StatementGrantReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    const TITLE: culprit_check_kit::sections::SectionTitle =
+        culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.statement_grants.title"));
+    let title = culprit_model::i18n::ReportText::from(item.title.clone());
+    section.report(TITLE, &title, |sources| sources.outcomes(&item.sources))
+}
+
+pub fn page_task_holders(
+    item: &crate::request_work::page_waits::report::holders::PageTaskHolderReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    const TITLE: culprit_check_kit::sections::SectionTitle =
+        culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.page_holders.title"));
+    let source = match &item.original_page.native_key {
+        culprit_protocol::NativeRecordIdentity::Operational { source, .. } => source.as_str(),
+        _ => crate::read_sources::activity::PAGE_WAIT_TARGETS.id,
+    };
+    section.report(TITLE, &item.title, |sources| sources.record(source, item.source_state, None))
+}
+
+pub fn page_wait_writers(
+    item: &crate::request_work::page_waits::report::writers::PageWaitWriterReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    const TITLE: culprit_check_kit::sections::SectionTitle =
+        culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.page_writers.title"));
+    let source = match &item.original_page.native_key {
+        culprit_protocol::NativeRecordIdentity::Operational { source, .. } => source.as_str(),
+        _ => crate::read_sources::activity::PAGE_WAIT_TARGETS.id,
+    };
+    section.report(TITLE, &item.title, |sources| sources.record(source, item.source_state, None))
+}
+
+pub fn query_wait_fragments<Ref, Read>(
+    item: &crate::query_store::wait_fragments::QueryWaitFragmentReport<Ref, Read>,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    section.measured(item.observed_rows).report(
+        crate::query_store::wait_fragments::REPORT_TITLE,
+        &item.title,
+        |sources| sources.record(&item.source, item.source_state, item.source_reason.as_ref()),
+    )
+}
+
+pub fn runtime_fragments<Ref, Read>(
+    item: &culprit_mssql_portable::reports::fragments::QueryRuntimeFragmentReport<Ref, Read>,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    section.measured(item.observed_rows).report(
+        crate::query_store::runtime_fragments::REPORT_TITLE,
+        &item.title,
+        |sources| sources.record(&item.source, item.source_state, item.source_reason.as_ref()),
+    )
+}

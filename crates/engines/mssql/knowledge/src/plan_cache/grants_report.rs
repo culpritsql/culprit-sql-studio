@@ -83,3 +83,22 @@ fn render(snapshot_key: &str, grant: GrantEntry<'_>) -> StatementGrantExplanatio
 fn invalid() -> Error {
     Error::invalid(t!("view.statement_grants.invalid"))
 }
+
+pub fn explain_captured<Source: crate::facts::snapshot::OwnSource + StatementSource + Clone>(
+    capture: &culprit_model::CaptureIdentity,
+    description: &Source,
+    rows: &[&Source::Row],
+    outcome: SourceOutcome,
+    read_complete: bool,
+) -> Result<StatementGrantReport> {
+    use crate::facts::{MssqlFact, snapshot::SnapshotSample as _};
+    let observations = rows
+        .iter()
+        .map(|row| match row.native_fact() {
+            Some(MssqlFact::MssqlStatementGrants(grant)) => Ok(grant.as_ref().clone()),
+            _ => Err(locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let snapshot = StatementGrantSnapshot { capture: capture.clone(), description: description.clone(), observations };
+    explain(&[snapshot], &[outcome], read_complete)
+}

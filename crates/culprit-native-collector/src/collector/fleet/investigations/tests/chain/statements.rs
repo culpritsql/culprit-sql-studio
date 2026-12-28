@@ -2,8 +2,9 @@
 use super::{
     Frame, Runtime, incident, investigation_fixture, run, session, waits_behind_the_blocker, with_lock_recipe,
 };
+use crate::capture_fixtures::mssql_test_ext::MssqlFact;
 use crate::collector::{diagnostics::analyze_pending, fleet::scheduler::Outcome};
-use culprit_core::{facts::MssqlFact, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::{
     ErrorCode,
     error_detail::CollectionStop,

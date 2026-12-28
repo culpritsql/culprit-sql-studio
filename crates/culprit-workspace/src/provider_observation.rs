@@ -1,7 +1,7 @@
 //! Bind the provider observer to the installed native read authority.
 use culprit_core::telemetry::{NativeSessionReadWork, NativeSessionSummary};
 pub use culprit_core::{ProviderAcquisitionSummary, ProviderReaderSummary};
-pub use culprit_provider_contract::{ProviderReadContext, ProviderReadObservation};
+pub use culprit_provider_roster::{ProviderReadContext, ProviderReadObservation};
 use culprit_read::provider_observation as observation;
 
 pub type ProviderOperationObservation = observation::ProviderOperationObservation<NativeSessionReadWork>;

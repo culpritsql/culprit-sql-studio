@@ -131,7 +131,7 @@ impl TelemetryProvider for FixtureProvider {
     }
 }
 #[async_trait]
-impl ProviderReads for FixtureProvider {
+impl crate::ScanSource for FixtureProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster()
             .require(&(self.0.engine.clone().unwrap_or(engine_ids::POSTGRES)))
@@ -153,6 +153,14 @@ impl ProviderReads for FixtureProvider {
             serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap(),
         )
     }
+    async fn probe(&self) -> Result<ServerInfo> {
+        self.work(OBSERVE_TIMEOUT).await?;
+        Err(unused())
+    }
+}
+
+#[async_trait]
+impl ProviderReads for FixtureProvider {
     async fn recorded_changes_in(
         &self,
         _: &str,
@@ -167,10 +175,6 @@ impl ProviderReads for FixtureProvider {
             return Err(Error::new(ErrorCode::PermissionDenied, "change history unavailable"));
         }
         Ok(vec![])
-    }
-    async fn probe(&self) -> Result<ServerInfo> {
-        self.work(OBSERVE_TIMEOUT).await?;
-        Err(unused())
     }
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
         Ok(self.0.plan.lock().unwrap().clone())
@@ -194,16 +198,10 @@ impl ProviderReads for FixtureProvider {
 }
 
 #[async_trait]
-impl Provider for FixtureProvider {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
+impl crate::QuerySession for FixtureProvider {
     async fn explain(&self, _: &str, mode: ExplainMode) -> Result<Plan> {
         self.0.explains.fetch_add(1, Ordering::Relaxed);
         self.work(if mode == ExplainMode::Analyze { QUERY_TIMEOUT } else { OBSERVE_TIMEOUT }).await?;
-        self.0.plan.lock().unwrap().clone().ok_or_else(unused)
-    }
-    async fn explain_hypothetical(&self, _: &str, _: &[String]) -> Result<Plan> {
         self.0.plan.lock().unwrap().clone().ok_or_else(unused)
     }
     async fn live(&self) -> Result<LiveState> {
@@ -211,13 +209,6 @@ impl Provider for FixtureProvider {
             return Err(Error::new(ErrorCode::Timeout, "unconfirmed fixture timeout"));
         }
         Err(unused())
-    }
-    async fn statement_types(&self, _: &str) -> Result<Option<Vec<ServerStatement>>> {
-        if self.0.pause_classification.load(Ordering::Acquire) {
-            self.0.classification_entered.notify_one();
-            self.0.classification_release.notified().await;
-        }
-        Ok(None)
     }
     async fn preview(&self, _: &str, _: usize) -> Result<ResultSet> {
         self.0.reads.fetch_add(1, Ordering::Relaxed);
@@ -228,6 +219,23 @@ impl Provider for FixtureProvider {
         self.0.reads.fetch_add(1, Ordering::Relaxed);
         self.work(QUERY_TIMEOUT).await?;
         Err(unused())
+    }
+}
+
+#[async_trait]
+impl Provider for FixtureProvider {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
+    }
+    async fn explain_hypothetical(&self, _: &str, _: &[String]) -> Result<Plan> {
+        self.0.plan.lock().unwrap().clone().ok_or_else(unused)
+    }
+    async fn statement_types(&self, _: &str) -> Result<Option<Vec<ServerStatement>>> {
+        if self.0.pause_classification.load(Ordering::Acquire) {
+            self.0.classification_entered.notify_one();
+            self.0.classification_release.notified().await;
+        }
+        Ok(None)
     }
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
         self.0.writes.fetch_add(1, Ordering::Relaxed);
@@ -260,7 +268,10 @@ async fn a_statement_stopped_at_its_limit_leaves_the_connection_usable() {
         state.outlasts_limit.store(true, Ordering::Release);
         let error = match call {
             "read" => execution.run_read("pilot", sql, 10).await.map(drop),
-            "preview" => execution.read_on("pilot", None, sql, 10, true).await.map(drop),
+            "preview" => {
+                let route = pilot.route().unwrap();
+                execution.read_on(&route, sql, 10, true).await.map(drop)
+            }
             "change" => execution.run("pilot", "UPDATE orders SET status = 1", 10, true).await.map(drop),
             "estimated plan" => execution.explain(&pilot, sql, ExplainMode::Estimated).await.map(drop),
             _ => execution.explain(&pilot, sql, ExplainMode::Analyze).await.map(drop),
@@ -464,7 +475,7 @@ async fn an_answer_is_withheld_when_its_connection_changed_while_settling() {
             "waits" => execution.wait_sample(&shown, 1).await.err(),
             "progress" => execution.query_progress(&shown, "7", false).await.err(),
             "deadlocks" => execution.deadlocks(&shown, 1.0).await.err(),
-            _ => ws.discover_resources("pilot", &resources).await.err(),
+            _ => ws.discover_resources(&shown, &resources).await.err(),
         };
         assert!(state.while_settling.lock().unwrap().is_none(), "{call} never reached the server");
         let expected = match call {
@@ -993,7 +1004,10 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     let mut occupied = gate.acquire().await.unwrap();
     occupied.begin().unwrap();
     let admitted = discovery_admission(&workspace, "pilot");
-    let failure = workspace.discover_intervals_admitted("pilot", &discovery_request(), &admitted).await.unwrap_err();
+    let failure = workspace
+        .discover_intervals_admitted(&workspace.connections().select("pilot").unwrap(), &discovery_request(), &admitted)
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::AdmissionExpired);
     assert_eq!(failure.source_work, Some(culprit_protocol::SourceWorkState::NotStarted));
     assert!(tokio::time::Instant::now() >= admitted.start.window().unwrap().start_before());
@@ -1025,7 +1039,10 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
         .unwrap();
     drop(journal);
     let fresh = discovery_admission(&workspace, "pilot");
-    let failure = workspace.discover_intervals_admitted("pilot", &discovery_request(), &fresh).await.unwrap_err();
+    let failure = workspace
+        .discover_intervals_admitted(&workspace.connections().select("pilot").unwrap(), &discovery_request(), &fresh)
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::SourceUnavailable);
     assert_eq!(failure.error.message, CollectionStop::CancellationUnconfirmed.error().message);
     // This one, that is. The record still names the older read, and its server is held for that.
@@ -1043,14 +1060,15 @@ async fn discovery_validates_before_authentication_and_clears_ownership_only_aft
     let workspace = configured(home.path(), &state);
     let mut request = discovery_request();
     request.limit = 0;
-    assert!(workspace.discover_intervals("pilot", &request).await.is_err());
+    assert!(workspace.discover_intervals(&workspace.connections().select("pilot").unwrap(), &request).await.is_err());
     assert_eq!(state.factories.load(Ordering::Relaxed), 0);
     request.limit = 2;
-    let page = workspace.discover_intervals("pilot", &request).await.unwrap();
+    let page = workspace.discover_intervals(&workspace.connections().select("pilot").unwrap(), &request).await.unwrap();
     assert_eq!(page.intervals[0].from, "2026-11-10T06:00:00Z");
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
     state.malformed_discovery.store(true, Ordering::Release);
-    let error = workspace.discover_intervals("pilot", &request).await.err().unwrap();
+    let error =
+        workspace.discover_intervals(&workspace.connections().select("pilot").unwrap(), &request).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }
@@ -1060,7 +1078,11 @@ async fn discovery_cannot_return_success_or_admit_a_scan_after_unknown_native_sh
     let state = Arc::new(State::default());
     let workspace = configured(home.path(), &state);
     state.uncertain.store(true, Ordering::Release);
-    let error = workspace.discover_intervals("pilot", &discovery_request()).await.err().unwrap();
+    let error = workspace
+        .discover_intervals(&workspace.connections().select("pilot").unwrap(), &discovery_request())
+        .await
+        .err()
+        .unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(
         crate::tests::observe_provider(&workspace, ProviderReadKind::Scan, async |operation| workspace
@@ -1078,12 +1100,21 @@ async fn dropping_discovery_preserves_the_same_durable_native_debt_as_a_dropped_
     state.stop_discovery.store(true, Ordering::Release);
     let workspace = Arc::new(configured(home.path(), &state));
     let reader = workspace.clone();
-    let task = tokio::spawn(async move { reader.discover_intervals("pilot", &discovery_request()).await });
+    let task = tokio::spawn(async move {
+        let connections = reader.connections();
+        let pilot = connections.select("pilot").unwrap();
+        reader.discover_intervals(&pilot, &discovery_request()).await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(2), state.entered.notified()).await.unwrap();
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
-    assert!(workspace.discover_intervals("pilot", &discovery_request()).await.is_err());
+    assert!(
+        workspace
+            .discover_intervals(&workspace.connections().select("pilot").unwrap(), &discovery_request())
+            .await
+            .is_err()
+    );
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
 }
 /// Dropped work can't say what became of its connection. Somebody who cancels a connection test or a preview stays until
@@ -1147,7 +1178,11 @@ async fn uncertain_primary_scan_stops_enrichment_and_blocks_capture_before_and_a
     assert!(ws.reports().latest("pilot", Default::default()).unwrap().is_none());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     let capture = home.path().join("capture");
-    assert!(ws.collect_once("pilot", request(), &capture, &CancellationToken::new()).await.is_err());
+    assert!(
+        ws.collect_once(&ws.connections().select("pilot").unwrap(), request(), &capture, &CancellationToken::new())
+            .await
+            .is_err()
+    );
     assert!(!capture.exists());
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
     drop(ws);
@@ -1159,7 +1194,17 @@ async fn uncertain_primary_scan_stops_enrichment_and_blocks_capture_before_and_a
         .await
         .is_err()
     );
-    assert!(restarted.collect_once("pilot", request(), &capture, &CancellationToken::new()).await.is_err());
+    assert!(
+        restarted
+            .collect_once(
+                &restarted.connections().select("pilot").unwrap(),
+                request(),
+                &capture,
+                &CancellationToken::new()
+            )
+            .await
+            .is_err()
+    );
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
 }
 #[tokio::test]
@@ -1313,7 +1358,12 @@ async fn offline_analysis_neither_holds_native_admission_nor_opens_database_sess
     tokio::time::timeout(std::time::Duration::from_secs(3), analysis.entered.notified()).await.unwrap();
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
     let error = ws
-        .collect_once("pilot", request(), &home.path().join("during-analysis"), &CancellationToken::new())
+        .collect_once(
+            &ws.connections().select("pilot").unwrap(),
+            request(),
+            &home.path().join("during-analysis"),
+            &CancellationToken::new(),
+        )
         .await
         .unwrap_err();
     assert_eq!(
@@ -1693,26 +1743,27 @@ async fn displayed_endpoint_binds_cached_reports_and_first_scan_before_provider_
         serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     crate::reports::save_for_connection(&ws, "pilot", &saved).unwrap();
     let id = saved.snapshot.id.as_str();
+    let connections = ws.connections();
     for selection in
         [crate::ReportTarget::Latest(crate::ReportOptions::window(Some(10080))), crate::ReportTarget::Exact(id)]
     {
-        let refusal = ws.report_for_target("pilot", &original.preference_scope, selection).unwrap_err();
+        let refusal = connections.displayed_target("pilot", &original.preference_scope).err().unwrap();
         assert_eq!(CollectionStop::from_error(&refusal), CollectionStop::SourceChanged);
-        let report = ws.report_for_target("pilot", &current.preference_scope, selection).unwrap().unwrap();
+        let selected = connections.displayed_target("pilot", &current.preference_scope).unwrap();
+        let report = ws.report_for_target(&selected, selection).unwrap().unwrap();
         assert_eq!(report.snapshot.id, id);
     }
-    let (attempt, retry) = ws
-        .observed_scan_for_target("pilot", &original.preference_scope, &SnapshotOptions::default(), None)
-        .await
-        .unwrap();
+    let (attempt, retry) = match connections.displayed_target("pilot", &original.preference_scope) {
+        Ok(selected) => ws.observed_scan_for(&selected, &SnapshotOptions::default(), None).await.unwrap(),
+        Err(error) => (ws.failed_scan_attempt(error).unwrap(), None),
+    };
     let culprit_core::ObservedScanAttempt::Failed { error, .. } = attempt else {
         panic!("a replaced alias must refuse before provider setup");
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert!(retry.is_none());
 
-    let options = crate::VerifyOptions { report_id: Some(id), finding_ids: &[] };
-    let refusal = ws.verify_for_target("pilot", &original.preference_scope, options).await.unwrap_err();
+    let refusal = ws.connections().displayed_target("pilot", &original.preference_scope).err().unwrap();
     assert_eq!(CollectionStop::from_error(&refusal), CollectionStop::SourceChanged);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
@@ -1740,7 +1791,11 @@ fn an_ssh_retarget_hides_only_the_interactive_cache_and_card_until_the_first_sca
     assert_ne!(original.preference_scope, changed.preference_scope);
     assert!(changed.last_report.is_none());
     assert!(connections.list().unwrap()[0].last_report.is_none());
-    let read = |target| ws.report_for_target("pilot", &changed.preference_scope, target);
+    let read = |target| {
+        let connections = ws.connections();
+        let selected = connections.displayed_target("pilot", &changed.preference_scope)?;
+        ws.report_for_target(&selected, target)
+    };
     let window = crate::ReportTarget::Latest(crate::ReportOptions::window(Some(10080)));
     assert!(read(crate::ReportTarget::default()).unwrap().is_none());
     assert!(read(window).unwrap().is_none());
@@ -1791,7 +1846,11 @@ fn rotating_only_the_ssh_identity_preserves_preferences_but_detaches_the_previou
     assert_eq!(rotated.preference_scope, original.preference_scope);
     assert!(rotated.last_report.is_none());
     assert!(connections.get("pilot").unwrap().last_report.is_none());
-    let read = |target| ws.report_for_target("pilot", &rotated.preference_scope, target);
+    let read = |target| {
+        let connections = ws.connections();
+        let selected = connections.displayed_target("pilot", &rotated.preference_scope)?;
+        ws.report_for_target(&selected, target)
+    };
     assert!(read(crate::ReportTarget::default()).unwrap().is_none());
     let refusal = read(crate::ReportTarget::Exact(id)).unwrap_err();
     assert!(crate::agent::AgentRead::report_scope_denied(&refusal));
@@ -1808,7 +1867,11 @@ fn a_latest_pointer_without_an_owner_never_borrows_ownership_from_the_report() {
         serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     crate::reports::save_for_connection(&ws, "pilot", &saved).unwrap();
     let current = ws.connections().get("pilot").unwrap();
-    let read = |target| ws.report_for_target("pilot", &current.preference_scope, target);
+    let read = |target| {
+        let connections = ws.connections();
+        let selected = connections.displayed_target("pilot", &current.preference_scope)?;
+        ws.report_for_target(&selected, target)
+    };
     assert_eq!(current.last_report.unwrap().id, saved.snapshot.id);
     assert_eq!(read(crate::ReportTarget::default()).unwrap().unwrap().snapshot.id, saved.snapshot.id);
 
@@ -1851,9 +1914,9 @@ fn a_replacement_between_saved_route_selection_and_replay_cannot_publish_the_old
         add_pilot(&writer);
     });
 
-    let refusal = ws
-        .report_for_target("pilot", &original.preference_scope, crate::ReportTarget::Exact(&saved.snapshot.id))
-        .unwrap_err();
+    let connections = ws.connections();
+    let selected = connections.displayed_target("pilot", &original.preference_scope).unwrap();
+    let refusal = ws.report_for_target(&selected, crate::ReportTarget::Exact(&saved.snapshot.id)).unwrap_err();
     assert_eq!(refusal.detail, Some(culprit_model::error::ErrorDetail::SessionActionChanged));
     assert_ne!(ws.connections().get("pilot").unwrap().preference_scope, original.preference_scope);
 }
@@ -2060,7 +2123,7 @@ async fn downgrading_query_access_during_classification_refuses_the_read() {
     route.require_query();
     state.pause_classification.store(true, Ordering::Release);
     let execution = ws.execution();
-    let read = execution.read_on("pilot", Some(&route), "SELECT 1", 1, false);
+    let read = execution.read_on(&route, "SELECT 1", 1, false);
     tokio::pin!(read);
     tokio::select! {
         _ = state.classification_entered.notified() => {}
@@ -2575,7 +2638,21 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
 
     let displayed_scope = second.stored.preference_scope();
     let options = SnapshotOptions::default();
-    let (attempt, target) = ws.observed_scan_for_target("orders", &displayed_scope, &options, None).await.unwrap();
+    async fn observed_for_target(
+        ws: &Workspace,
+        name: &str,
+        scope: &str,
+        options: &SnapshotOptions,
+        retry: Option<&crate::ScanRecoveryRoute>,
+    ) -> culprit_model::Result<(ObservedScanAttempt, Option<crate::ScanRecoveryRoute>)> {
+        let connections = ws.connections();
+        let selected = match connections.displayed_target(name, scope) {
+            Ok(selected) => selected,
+            Err(error) => return Ok((ws.failed_scan_attempt(error)?, retry.cloned())),
+        };
+        ws.observed_scan_for(&selected, options, retry).await
+    }
+    let (attempt, target) = observed_for_target(&ws, "orders", &displayed_scope, &options, None).await.unwrap();
     let error = match attempt {
         ObservedScanAttempt::Failed { error, .. } | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. } => error,
         _ => panic!("a fenced route cannot start a scan"),
@@ -2617,7 +2694,11 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
         ("moved", ws.connections().get("moved").unwrap().preference_scope),
         ("missing", displayed_scope),
     ] {
-        let (attempt, retry) = ws.observed_scan_for_target(name, &scope, &options, Some(&target)).await.unwrap();
+        let options = SnapshotOptions::default();
+        let (attempt, retry) = match ws.connections().displayed_target(name, &scope) {
+            Ok(selected) => ws.observed_scan_for(&selected, &options, Some(&target)).await.unwrap(),
+            Err(error) => (ws.failed_scan_attempt(error).unwrap(), Some(target.clone())),
+        };
         let ObservedScanAttempt::Failed { error, .. } = attempt else {
             panic!("a stale recovery action must refuse before provider setup");
         };
@@ -2677,7 +2758,9 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
     let ws = workspace(home.path(), &state);
     let options = SnapshotOptions::default();
     let scope = ws.connections().get("pilot").unwrap().preference_scope;
-    let (fenced, target) = ws.observed_scan_for_target("pilot", &scope, &options, None).await.unwrap();
+    let connections = ws.connections();
+    let pilot = connections.displayed_target("pilot", &scope).unwrap();
+    let (fenced, target) = ws.observed_scan_for(&pilot, &options, None).await.unwrap();
     let error = match fenced {
         ObservedScanAttempt::Failed { error, .. } | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. } => error,
         _ => panic!("a retargeted route with outstanding work must stay fenced"),
@@ -2708,7 +2791,7 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
     assert!(!verified.record.status.source_quiescence_required);
     assert!(!verified.can_retry);
 
-    let (stale, retry) = ws.observed_scan_for_target("pilot", &scope, &options, Some(&first_binding)).await.unwrap();
+    let (stale, retry) = ws.observed_scan_for(&pilot, &options, Some(&first_binding)).await.unwrap();
     let ObservedScanAttempt::Failed { error, .. } = stale else {
         panic!("an outdated retry must fail before provider setup");
     };
@@ -2716,7 +2799,7 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
     assert_eq!(retry.as_ref(), Some(&first_binding));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 
-    let (fresh, captured) = ws.observed_scan_for_target("pilot", &scope, &options, None).await.unwrap();
+    let (fresh, captured) = ws.observed_scan_for(&pilot, &options, None).await.unwrap();
     assert!(matches!(fresh, ObservedScanAttempt::Complete { .. }), "{fresh:?}");
     assert_eq!(captured.as_ref(), Some(&latest));
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
@@ -2887,11 +2970,25 @@ async fn a_fenced_saved_route_cannot_run_scheduled_discovery_but_another_route_c
     drop(operation);
 
     let admission = |name| discovery_admission(&ws, name);
-    let blocked = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission("pilot")).await.unwrap_err();
+    let blocked = ws
+        .discover_intervals_admitted(
+            &ws.connections().select("pilot").unwrap(),
+            &discovery_request(),
+            &admission("pilot"),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&blocked.error), CollectionStop::SourceUnavailable);
     assert_eq!(blocked.source_work, Some(culprit_protocol::SourceWorkState::NotStarted));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    let other = ws.discover_intervals_admitted("other", &discovery_request(), &admission("other")).await.unwrap();
+    let other = ws
+        .discover_intervals_admitted(
+            &ws.connections().select("other").unwrap(),
+            &discovery_request(),
+            &admission("other"),
+        )
+        .await
+        .unwrap();
     assert_eq!(other.intervals.len(), 1);
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
@@ -2934,13 +3031,19 @@ async fn history_denial_carries_settlement_only_after_the_native_owner_confirms_
     let state = Arc::new(State { discovery_denied: AtomicBool::new(true), ..Default::default() });
     let ws = configured(home.path(), &state);
     let admission = || discovery_admission(&ws, "pilot");
-    let refused = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap_err();
+    let refused = ws
+        .discover_intervals_admitted(&ws.connections().select("pilot").unwrap(), &discovery_request(), &admission())
+        .await
+        .unwrap_err();
     assert_eq!(refused.error.code, ErrorCode::PermissionDenied);
     assert_eq!(refused.source_work, Some(culprit_protocol::SourceWorkState::Quiescent));
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
 
     state.uncertain_after_discovery.store(true, Ordering::Release);
-    let uncertain = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap_err();
+    let uncertain = ws
+        .discover_intervals_admitted(&ws.connections().select("pilot").unwrap(), &discovery_request(), &admission())
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&uncertain.error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(uncertain.source_work, None);
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
@@ -2952,9 +3055,14 @@ async fn a_peer_acknowledgement_cannot_reuse_a_cached_provider_with_uncertain_sh
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
     let admission = || discovery_admission(&ws, "pilot");
-    ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap();
+    ws.discover_intervals_admitted(&ws.connections().select("pilot").unwrap(), &discovery_request(), &admission())
+        .await
+        .unwrap();
     state.uncertain_after_discovery.store(true, Ordering::SeqCst);
-    let failure = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap_err();
+    let failure = ws
+        .discover_intervals_admitted(&ws.connections().select("pilot").unwrap(), &discovery_request(), &admission())
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(failure.source_work, None);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "quiet work reused its cached provider");
@@ -2962,6 +3070,8 @@ async fn a_peer_acknowledgement_cannot_reuse_a_cached_provider_with_uncertain_sh
     let peer = workspace(home.path(), &state);
     peer.acknowledge_collection_quiescence(&id).await.unwrap();
     state.uncertain.store(false, Ordering::SeqCst);
-    ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap();
+    ws.discover_intervals_admitted(&ws.connections().select("pilot").unwrap(), &discovery_request(), &admission())
+        .await
+        .unwrap();
     assert_eq!(state.factories.load(Ordering::SeqCst), 2, "uncertain work must retire its cached provider");
 }

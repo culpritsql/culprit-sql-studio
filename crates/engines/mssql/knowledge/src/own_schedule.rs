@@ -43,6 +43,13 @@ where
         Ok(runs)
     }
 
+    fn active_window_event(job: &str) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
+        Some((
+            culprit_model::message!("view.jobs.execution.event.active_title", job = job),
+            culprit_model::message!("view.jobs.execution.event.active_detail"),
+        ))
+    }
+
     fn report(read: &ScheduleRead<'_, MssqlAgentJobsMetadata, Row>, scope: &ReportScope<'_>) -> Result<ScheduleReport> {
         report::present(read, scope.limit)
     }

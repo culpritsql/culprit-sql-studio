@@ -2,16 +2,140 @@
 //! never substitute an Activity frame for the one the page capture declared.
 use super::Lookup;
 use crate::{
-    facts::MssqlFact,
-    request_work::page_waits::{focus::ActivityWaitFocusResult, invalid},
-};
-use culprit_model::{ActivityScopeBasis, ObservationBounds, Result};
-use culprit_protocol::{
-    NativeReadContext,
-    activity::{
-        ActivityFrameEvidence, ActivityFrameSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession,
+    dataset::MssqlDataset,
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, OwnSource, RequestIn},
+    },
+    request_work::page_waits::{
+        MAX_PAGE_WAIT_OBSERVATIONS, PageWaitObservation,
+        focus::{ActivityWaitFocusResult, page_fits_source},
+        invalid,
     },
 };
+use culprit_model::{ActivityScopeBasis, ObservationBounds, Result, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::{
+    DatasetFields, NativeReadContext,
+    activity::{
+        ActivityFocusSource, ActivityFrameEvidence, ActivityFrameSource, ActivityLock, ActivityRequestFocus,
+        RequestPoint, RequestSession,
+    },
+};
+
+pub enum PageWaitActivityEvidence<'a, Source, Request> {
+    Focused {
+        source: &'a Source,
+        original: &'a ActivityRequestFocus<Request>,
+        frame: &'a ActivityFrameEvidence<'a, Request, Source>,
+    },
+    Tasks {
+        source: &'a Source,
+        frame: &'a ActivityFrameEvidence<'a, Request, Source>,
+    },
+}
+
+impl<Source, Request> Clone for PageWaitActivityEvidence<'_, Source, Request> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Source, Request> Copy for PageWaitActivityEvidence<'_, Source, Request> {}
+
+impl<'a, Source, Request> PageWaitActivityEvidence<'a, Source, Request> {
+    pub fn frame(self) -> &'a ActivityFrameEvidence<'a, Request, Source> {
+        match self {
+            Self::Focused { frame, .. } | Self::Tasks { frame, .. } => frame,
+        }
+    }
+}
+
+pub fn focused_page_wait<Source: OwnSource>(
+    source: &Source,
+) -> Option<&ActivityWaitFocusResult<RequestIn<Source::Row>>> {
+    let snapshot = source.operational_header()?;
+    let fact: &FactIn<Source::Row> = source.lend()?;
+    let result = fact.page_wait_focus_result()?;
+    fact.snapshot_scope_covers_request(snapshot).then_some(result)
+}
+
+pub fn check_captured_scope<Source: OwnSource + ActivityFocusSource>(
+    description: &Source,
+) -> Result<Option<&ActivityWaitFocusResult<RequestIn<Source::Row>>>> {
+    let focused = if description.operational_header().is_some() {
+        let scope: Option<&FactIn<Source::Row>> = description.lend();
+        scope.and_then(MssqlFact::page_wait_focus_result)
+    } else {
+        None
+    };
+    if focused.is_some_and(|result| !result.focus.matches_capture_scope(description)) {
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    }
+    Ok(focused)
+}
+
+impl<'a, Source> PageWaitActivityEvidence<'a, Source, RequestIn<Source::Row>>
+where
+    Source: OwnSource + ActivityFrameSource<RequestIn<Source::Row>>,
+    Source::Record: From<RequestIn<Source::Row>>,
+    RequestIn<Source::Row>: Clone + PartialEq,
+{
+    /// The caller has already compared the supplied capture header and the declared parent.
+    pub fn from_frame(
+        source: &'a Source,
+        frame: &'a ActivityFrameEvidence<'a, RequestIn<Source::Row>, Source>,
+    ) -> Self {
+        match focused_page_wait(source) {
+            Some(result) => Self::Focused { source, original: result.focus.participant(), frame },
+            None => Self::Tasks { source, frame },
+        }
+    }
+
+    /// Storage authenticates the supplied capture, including an empty or partial body, before this comparison.
+    pub fn validate(self) -> Result<()> {
+        self.lookup().map(drop)
+    }
+
+    fn lookup(self) -> Result<Lookup<'a>> {
+        let (source, original, frame) = match self {
+            Self::Focused { source, original, frame } => (source, Some(original), frame),
+            Self::Tasks { source, frame } => (source, None, frame),
+        };
+        let snapshot = source.operational_header().ok_or_else(invalid)?;
+        if snapshot.dataset != DatasetFields::Native(MssqlDataset::PageWaitTargets.into()) || !source.covers_request() {
+            return Err(invalid());
+        }
+        let scope: &FactIn<Source::Row> = source.lend().ok_or_else(invalid)?;
+        scope.page_activity_lookup(source, &source.operational_context()?, original, frame)
+    }
+
+    /// Keep source membership and native receipt authentication at the capture boundary.
+    /// The SQL Server owner interprets only the admitted rows and their original request.
+    pub fn admit(self, pages: &[&PageWaitObservation<RequestIn<Source::Row>>]) -> Result<Lookup<'a>> {
+        let lookup = self.lookup()?;
+        if pages.len() > MAX_PAGE_WAIT_OBSERVATIONS {
+            return Err(invalid());
+        }
+        let source = match self {
+            Self::Focused { source, .. } | Self::Tasks { source, .. } => source,
+        };
+        let snapshot = source.operational_header().ok_or_else(invalid)?;
+        let focused = focused_page_wait(source);
+        for page in pages {
+            let source_accepted = snapshot.sources.iter().any(|coverage| {
+                coverage.source == page.source && coverage.records <= snapshot.records && coverage.admits_row()
+            });
+            if !source_accepted
+                || !page_fits_source(page, source)
+                || focused.is_some_and(|result| !result.accepts_observation(page))
+                || matches!(self, Self::Focused { original, .. } if !page.matches_waiter(original))
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(lookup)
+    }
+}
 
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     pub fn page_wait_focus_result(&self) -> Option<&ActivityWaitFocusResult<Request>> {

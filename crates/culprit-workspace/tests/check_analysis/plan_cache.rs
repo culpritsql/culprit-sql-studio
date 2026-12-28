@@ -1,5 +1,6 @@
 //! The single-use plan finding's fix is something the reader can run where the server lives.
 
+use crate::capture_fixtures::mssql_test_ext::SnapshotMssqlTestExt;
 use culprit_core::SnapshotDraft as Snapshot;
 use culprit_model::platform::Platform;
 use culprit_mssql::plan_cache::PlanCacheUse;

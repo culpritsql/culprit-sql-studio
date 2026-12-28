@@ -359,3 +359,20 @@ impl<Dataset, Settings, Request, Blocking, Scope, Fact>
 
 #[cfg(test)]
 mod state_read_tests;
+
+impl<D, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
+{
+    /// Opening timestamp of a valid operational paged snapshot (plain or scoped source read).
+    pub fn opening_operational_window(&self) -> Option<&str> {
+        match self {
+            Self::PagedSnapshot { snapshot, header: None, scope: None }
+            | Self::PagedSnapshot { snapshot, header: Some(PagedCaptureHeader::SourceRead(_)), scope: Some(_) }
+                if matches!(snapshot.dataset, DatasetFields::Operational) && snapshot.is_valid() =>
+            {
+                Some(snapshot.observed_from.as_str())
+            }
+            _ => None,
+        }
+    }
+}

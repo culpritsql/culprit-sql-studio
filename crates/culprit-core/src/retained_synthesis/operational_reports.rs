@@ -1,11 +1,8 @@
 //! Family adapters borrow the one canonical original read; native acquisition and local ownership are elsewhere.
 
 mod engine;
-mod mssql;
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::native_operations::DeclaredCapture;
 use crate::{LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
-use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_evidence::original_projection::{
     admit_originals_in,
     state::{CapturedRows, SnapshotEnvelope, reports::SnapshotSources},
@@ -14,11 +11,16 @@ use culprit_model::{Engine, engine_access::EngineAccess, error::Error, locate_er
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 #[cfg(test)]
 pub(crate) use engine::explain_captured;
-pub use engine::{explain_history, keep_original};
-pub(super) use engine::{explain_original, explain_original_history, require_dataset};
+pub(crate) use engine::explain_original;
+pub(super) use engine::{
+    OriginalScratch, explain_original_history, lend_original, lend_prepared_original, prepare_original_scratch,
+    require_dataset,
+};
+pub use engine::{
+    explain_captured_settings, explain_history, explain_query_history, keep_original, keep_original_settings,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use engine::{explain_rows, explain_setting_rows};
-pub(super) use mssql::{memory_failures, task_space};
 
 pub fn explain_in(
     kind: LocalCaptureAnalysisKind,
@@ -32,7 +34,7 @@ pub fn explain_in(
     if !kind.accepts_snapshot_dataset(header.dataset) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    let context = read.context()?;
+    read.context()?;
     let claims = culprit_model::roster::collect_claims(read).map_err(|_| locate_error!(invalid()))?;
     let access = source.admitted_access(owner, roster)?;
     culprit_model::roster::admit_claims(claims, |id| roster.resolve(id).map(|_| ()))?;
@@ -69,8 +71,6 @@ pub fn explain_in(
         LocalCaptureAnalysisKind::IncidentHistory
         | LocalCaptureAnalysisKind::SourceOverhead
         | LocalCaptureAnalysisKind::Replication
-        | LocalCaptureAnalysisKind::RuntimeFragments
-        | LocalCaptureAnalysisKind::QueryWaitFragments
         | LocalCaptureAnalysisKind::SessionCensus
         | LocalCaptureAnalysisKind::WaitCounters
         | LocalCaptureAnalysisKind::CatalogObjects
@@ -79,7 +79,6 @@ pub fn explain_in(
         LocalCaptureAnalysisKind::Engine(own) => {
             engine::explain_local(own, verified, access).map(LocalSnapshotReport::Engine)
         }
-        LocalCaptureAnalysisKind::Mssql(own) => own.explain_retained_read(verified, context, access),
     }
 }
 
@@ -90,11 +89,6 @@ pub(super) struct SingleSource<'a> {
 }
 
 impl<'a> SingleSource<'a> {
-    /// The local dispatcher has already authenticated the captured read and its owner.
-    fn local(read: &'a VerifiedOperationalRead) -> Result<Self> {
-        CapturedRows::from_single_read(read).map(|input| Self { input })
-    }
-
     pub(super) fn original(original: &'a NativeProjection<'a>, owner: Engine, roster: &Roster) -> Result<Self> {
         let input = CapturedRows::from_single_original(original)
             .map_err(|cause| super::remap_integrity(&cause, |error| locate_error!(error)))?;
@@ -107,27 +101,43 @@ impl<'a> SingleSource<'a> {
         owner: Engine,
         roster: &Roster,
     ) -> Result<EngineAccess> {
-        match admit_declared(original, owner, roster)? {
-            (access, None) => Ok(access),
-            // A registered read keeps its own interpretation and cannot be relabelled
-            // as a request snapshot by one of the direct typed entry points.
-            (_, Some(_)) => Err(DeliveryProblem::UnsupportedSchema.error()),
-        }
+        admit_originals_in(&[original], roster)?;
+        original.source().admitted_access(owner, roster)
     }
-}
-
-/// The owner of a capture, and the read that it is registered as, if it is one.
-fn admit_declared<'a>(
-    original: &'a NativeProjection<'_>,
-    owner: Engine,
-    roster: &Roster,
-) -> Result<(EngineAccess, Option<DeclaredCapture<'a>>)> {
-    let description = original.source();
-    admit_originals_in(&[original], roster)?;
-    let access = description.admitted_access(owner, roster)?;
-    Ok((access, DeclaredCapture::admit(description, owner)?))
 }
 
 fn invalid() -> Error {
     DeliveryProblem::Integrity.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::explain_original;
+    use crate::{
+        EngineReportKind,
+        evidence::OriginalProjectionRecord,
+        retained_synthesis::RetainedAccess,
+        test_support::captures::{self, ReadOnlyFixture},
+    };
+    use culprit_evidence::analytical::evidence::EvidenceFamily;
+    use culprit_mssql::own_reports::MssqlReportKind;
+    use culprit_portable_roster::engine_ids::MSSQL;
+
+    #[tokio::test]
+    async fn a_row_that_claims_the_place_of_another_refuses_the_report() {
+        let (source, rows) = captures::storage();
+        let at = source.observation.snapshot().unwrap().observed_from.clone();
+        let family = [EvidenceFamily::OperationalSamples];
+        let capture = ReadOnlyFixture::capture_selected(source, rows, 479, &at, &family).await;
+        let original = capture.verified_original().unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let access = RetainedAccess::resolve(&roster, MSSQL).unwrap();
+        let kind = EngineReportKind::Mssql(MssqlReportKind::Storage);
+        assert!(explain_original(kind, &original, access).is_ok());
+        let mut repeated = original.clone();
+        let (first, second) = (&original.rows[0], &original.rows[1]);
+        let digest = second.native_payload_sha256().into();
+        repeated.rows[1] = OriginalProjectionRecord::new(second.row(), first.row_ordinal(), digest);
+        assert!(explain_original(kind, &repeated, access).is_err());
+    }
 }

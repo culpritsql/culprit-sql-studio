@@ -1,5 +1,6 @@
 //! The index advisor and the checks behind it, on the three demo snapshots with planted conditions.
 
+use crate::capture_fixtures::mssql_test_ext::SnapshotMssqlTestExt;
 use culprit_core::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::reports::advice::{CleanupKind, TableAdviceKind};
 use culprit_model::{

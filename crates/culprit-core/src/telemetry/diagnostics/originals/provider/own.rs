@@ -1,25 +1,31 @@
 //! Ask the engine of a capture which incidents it holds.
 use super::{EngineIncident, OriginalObservationVerdict, ProviderIncidentSource};
+#[cfg(engine_owns = "incidents")]
+use crate::telemetry::ReplicationFact;
 use crate::{
     Observation,
     evidence::NativeProjection,
+    telemetry::{CollectionDescription, TelemetryRecord},
+};
+#[cfg(any(engine_owns = "incidents", engine_owns = "conditions"))]
+use crate::{
     facts::EngineFact,
-    telemetry::{
-        CollectionDescription, NativeDataset, ReplicationFact, SnapshotCaptureHeader, SourceObservation,
-        TelemetryRecord,
-    },
+    telemetry::{NativeDataset, SnapshotCaptureHeader, SourceObservation},
 };
-use culprit_check_kit::{
-    incident_limit::Extent,
-    own_incidents::{CaptureContext, IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
-};
+#[cfg(any(engine_owns = "incidents", engine_owns = "conditions"))]
+use culprit_check_kit::own_incidents::{IncidentRead, Recorded};
+#[cfg(engine_owns = "incidents")]
+use culprit_check_kit::own_incidents::{IncidentRow, OwnIncidents, ReplicaSample};
+use culprit_check_kit::{incident_limit::Extent, own_incidents::CaptureContext};
 use culprit_model::{EngineId, MeasurementScope, i18n::Message};
-use culprit_protocol::{
-    diagnostic_revision::{Moment, WorkRow},
-    own_incidents::{IncidentFamily, OwnIncident},
-    own_rows::{FactOwner, Lends, RowView},
-};
-use std::{collections::BTreeMap, marker::PhantomData, sync::LazyLock};
+use culprit_protocol::diagnostic_revision::{Moment, WorkRow};
+#[cfg(engine_owns = "incidents")]
+use culprit_protocol::own_incidents::{IncidentFamily, OwnIncident};
+#[cfg(any(engine_owns = "incidents", engine_owns = "conditions"))]
+use culprit_protocol::own_rows::{FactOwner, Lends, RowView};
+#[cfg(engine_owns = "incidents")]
+use std::marker::PhantomData;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 /// The incidents of a capture by the source and the key of their rows.
 pub(in crate::telemetry::diagnostics::originals) type ByRow<'a> = BTreeMap<(&'a str, &'a str), EngineIncident>;
@@ -88,6 +94,7 @@ pub(crate) fn capture_context<'a>(original: &'a NativeProjection<'a>) -> Option<
     rules_of(&original.source().target.engine())?.context(original)
 }
 
+#[cfg(engine_owns = "incidents")]
 fn placed<Own: 'static>(engine: EngineId, _: fn(Own) -> EngineFact) -> (EngineId, Box<dyn IncidentRules>)
 where
     Of<Own>: IncidentRules,
@@ -96,6 +103,7 @@ where
 }
 
 /// The capture as this engine sees it.
+#[cfg(any(engine_owns = "incidents", engine_owns = "conditions"))]
 pub(in crate::telemetry::diagnostics::originals) fn read_of<Own: FactOwner>(
     source: &CollectionDescription,
 ) -> Option<IncidentRead<'_, Own, CollectionDescription>>
@@ -117,6 +125,7 @@ where
     Some(IncidentRead { source, dataset: snapshot.dataset.try_map_native(Option::from)?, recorded })
 }
 
+#[cfg(any(engine_owns = "incidents", engine_owns = "conditions"))]
 pub(in crate::telemetry::diagnostics::originals) fn view_of<Own>(row: &Observation) -> RowView<'_, Own, Observation>
 where
     EngineFact: Lends<Own>,
@@ -124,11 +133,15 @@ where
     RowView { own: row.body.engine_fact().and_then(Lends::lend), row }
 }
 
+#[cfg(engine_owns = "incidents")]
 struct Of<Own>(PhantomData<fn() -> Own>);
 
+#[cfg(engine_owns = "incidents")]
 type Incident<Own> = <Own as OwnIncidents<CollectionDescription, Observation>>::Incident;
+#[cfg(engine_owns = "incidents")]
 type Family<Own> = <Incident<Own> as OwnIncident>::Family;
 
+#[cfg(engine_owns = "incidents")]
 impl<Own> Of<Own>
 where
     Own: OwnIncidents<CollectionDescription, Observation>,
@@ -150,6 +163,7 @@ where
     }
 }
 
+#[cfg(engine_owns = "incidents")]
 impl<Own> IncidentRules for Of<Own>
 where
     Own: OwnIncidents<CollectionDescription, Observation> + 'static,

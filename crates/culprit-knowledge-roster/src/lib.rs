@@ -3,212 +3,276 @@
 //! The one place that names every engine's own facts. A union over the host's rows has to be declared by the host,
 //! so this package gives it the declaration and the full `match`. The host names no engine.
 
+#[cfg(feature = "clickhouse")]
 #[doc(hidden)]
 pub use culprit_clickhouse_knowledge as clickhouse;
+#[cfg(feature = "mssql")]
 #[doc(hidden)]
 pub use culprit_mssql as mssql;
+#[cfg(feature = "mysql")]
 #[doc(hidden)]
 pub use culprit_mysql_knowledge as mysql;
+#[cfg(feature = "postgres")]
 #[doc(hidden)]
 pub use culprit_postgres_knowledge as postgres;
+#[cfg(feature = "sqlite")]
 #[doc(hidden)]
 pub use culprit_sqlite_knowledge as sqlite;
+#[cfg(feature = "yugabyte")]
 #[doc(hidden)]
 pub use culprit_yugabyte_knowledge as yugabyte;
 
-/// What each engine answers about itself, in the order in which the engines are presented.
-pub static ENGINES: &[&culprit_check_kit::own_policies::OwnEngine] = &[
-    &mssql::own_policies::ENGINE,
-    &postgres::own_policies::ENGINE,
-    &yugabyte::own_policies::ENGINE,
-    &mysql::own_policies::ENGINE,
-    &sqlite::own_policies::ENGINE,
-    &clickhouse::own_policies::ENGINE,
-];
+#[doc(hidden)]
+pub use culprit_check_kit::own_policies::OwnEngine;
+
+/// Select policies at the call site like the unions, even when another crate enables more roster features.
+#[macro_export]
+macro_rules! engine_policies {
+    (static $engines:ident) => {
+        static $engines: &[&$crate::OwnEngine] = &[
+            #[cfg(feature = "mssql")]
+            &$crate::mssql::own_policies::ENGINE,
+            #[cfg(feature = "postgres")]
+            &$crate::postgres::own_policies::ENGINE,
+            #[cfg(feature = "yugabyte")]
+            &$crate::yugabyte::own_policies::ENGINE,
+            #[cfg(feature = "mysql")]
+            &$crate::mysql::own_policies::ENGINE,
+            #[cfg(feature = "sqlite")]
+            &$crate::sqlite::own_policies::ENGINE,
+            #[cfg(feature = "clickhouse")]
+            &$crate::clickhouse::own_policies::ENGINE,
+        ];
+    };
+}
 
 /// The one engine whose server counts what a statement read from the machines that keep its data.
+#[cfg(feature = "mssql")]
 pub type RemoteReads = mssql::query_store::page_server_reads::PageServers;
 
 /// What the one engine records whose server counts what the session of a read did.
+#[cfg(feature = "mssql")]
 pub type SessionWork = mssql::resources::session_read::qualification::accounting::RecordedSessionWork;
 
 /// Declare the closed union of what the engines recorded, one variant for each of them.
 #[macro_export]
 macro_rules! engine_facts {
     ($(#[$meta:meta])* $vis:vis enum $union:ident {
-        Activity = $Activity:ident,
-        BlockingFocus = $BlockingFocus:ident,
-        CounterSet = $CounterSet:ident,
-        FocusedRequest = $FocusedRequest:ident,
-        MaintenanceRead = $MaintenanceRead:ident,
-        ReplicaSample = $ReplicaSample:ident,
-        RequestFocus = $RequestFocus:ident,
-        Row = $Row:ident,
-        SnapshotRead = $SnapshotRead:ident,
-        Source = $Source:ident,
+        Activity = $Activity:ty,
+        BlockingFocus = $BlockingFocus:ty,
+        CounterSet = $CounterSet:ty,
+        FocusedRequest = $FocusedRequest:ty,
+        MaintenanceRead = $MaintenanceRead:ty,
+        ReplicaSample = $ReplicaSample:ty,
+        RequestFocus = $RequestFocus:ty,
+        Row = $Row:ty,
+        SnapshotRead = $SnapshotRead:ty,
+        Source = $Source:ty,
     } kinds $kinds:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>),
+            #[cfg(feature = "yugabyte")]
             Yugabyte($crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>),
+            #[cfg(feature = "sqlite")]
             Sqlite($crate::sqlite::evidence::SqliteFact),
+            #[cfg(feature = "clickhouse")]
             Clickhouse($crate::clickhouse::evidence::ClickhouseFact),
         }
 
         /// Which of an engine's facts it is, without what the fact says.
         #[derive(Clone, Copy, PartialEq, Eq, Hash)]
         $vis enum $kinds {
+            #[cfg(feature = "mssql")]
             Mssql(::std::mem::Discriminant<$crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>>),
+            #[cfg(feature = "postgres")]
             Postgres(::std::mem::Discriminant<$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>>),
+            #[cfg(feature = "yugabyte")]
             Yugabyte(::std::mem::Discriminant<$crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>>),
+            #[cfg(feature = "mysql")]
             Mysql(::std::mem::Discriminant<$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>>),
+            #[cfg(feature = "sqlite")]
             Sqlite(::std::mem::Discriminant<$crate::sqlite::evidence::SqliteFact>),
+            #[cfg(feature = "clickhouse")]
             Clickhouse(::std::mem::Discriminant<$crate::clickhouse::evidence::ClickhouseFact>),
         }
 
         impl $union {
             $vis fn kind(&self) -> $kinds {
-                match self {
-                    Self::Mssql(fact) => $kinds::Mssql(::std::mem::discriminant(fact)),
-                    Self::Postgres(fact) => $kinds::Postgres(::std::mem::discriminant(fact)),
-                    Self::Yugabyte(fact) => $kinds::Yugabyte(::std::mem::discriminant(fact)),
-                    Self::Mysql(fact) => $kinds::Mysql(::std::mem::discriminant(fact)),
-                    Self::Sqlite(fact) => $kinds::Sqlite(::std::mem::discriminant(fact)),
-                    Self::Clickhouse(fact) => $kinds::Clickhouse(::std::mem::discriminant(fact)),
+                match *self {
+                    #[cfg(feature = "mssql")]
+                    Self::Mssql(ref fact) => $kinds::Mssql(::std::mem::discriminant(fact)),
+                    #[cfg(feature = "postgres")]
+                    Self::Postgres(ref fact) => $kinds::Postgres(::std::mem::discriminant(fact)),
+                    #[cfg(feature = "yugabyte")]
+                    Self::Yugabyte(ref fact) => $kinds::Yugabyte(::std::mem::discriminant(fact)),
+                    #[cfg(feature = "mysql")]
+                    Self::Mysql(ref fact) => $kinds::Mysql(::std::mem::discriminant(fact)),
+                    #[cfg(feature = "sqlite")]
+                    Self::Sqlite(ref fact) => $kinds::Sqlite(::std::mem::discriminant(fact)),
+                    #[cfg(feature = "clickhouse")]
+                    Self::Clickhouse(ref fact) => $kinds::Clickhouse(::std::mem::discriminant(fact)),
                 }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> for $union {
             fn from(fact: $crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>) -> Self {
                 Self::Mssql(fact)
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> for $union {
             fn lend(&self) -> Option<&$crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> {
                 if let Self::Mssql(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> {
                 if let Self::Mssql(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>> for $union {
             type Own = $crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>;
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> for $union {
             fn from(fact: $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>) -> Self {
                 Self::Postgres(fact)
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> for $union {
             fn lend(&self) -> Option<&$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> {
                 if let Self::Postgres(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> {
                 if let Self::Postgres(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>> for $union {
             type Own = $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>;
         }
 
+        #[cfg(feature = "yugabyte")]
         impl From<$crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> for $union {
             fn from(fact: $crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>) -> Self {
                 Self::Yugabyte(fact)
             }
         }
 
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> for $union {
             fn lend(&self) -> Option<&$crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> {
                 if let Self::Yugabyte(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> {
                 if let Self::Yugabyte(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::Holds<$crate::yugabyte::evidence::YugabyteFact<()>> for $union {
             type Own = $crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>;
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> for $union {
             fn from(fact: $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>) -> Self {
                 Self::Mysql(fact)
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> for $union {
             fn lend(&self) -> Option<&$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> {
                 if let Self::Mysql(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> {
                 if let Self::Mysql(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>> for $union {
             type Own = $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>;
         }
 
+        #[cfg(feature = "sqlite")]
         impl From<$crate::sqlite::evidence::SqliteFact> for $union {
             fn from(fact: $crate::sqlite::evidence::SqliteFact) -> Self {
                 Self::Sqlite(fact)
             }
         }
 
+        #[cfg(feature = "sqlite")]
         impl ::culprit_protocol::own_rows::Lends<$crate::sqlite::evidence::SqliteFact> for $union {
             fn lend(&self) -> Option<&$crate::sqlite::evidence::SqliteFact> {
                 if let Self::Sqlite(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "sqlite")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::sqlite::evidence::SqliteFact> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::sqlite::evidence::SqliteFact> {
                 if let Self::Sqlite(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "sqlite")]
         impl ::culprit_protocol::own_rows::Holds<$crate::sqlite::evidence::SqliteFact> for $union {
             type Own = $crate::sqlite::evidence::SqliteFact;
         }
 
+        #[cfg(feature = "clickhouse")]
         impl From<$crate::clickhouse::evidence::ClickhouseFact> for $union {
             fn from(fact: $crate::clickhouse::evidence::ClickhouseFact) -> Self {
                 Self::Clickhouse(fact)
             }
         }
 
+        #[cfg(feature = "clickhouse")]
         impl ::culprit_protocol::own_rows::Lends<$crate::clickhouse::evidence::ClickhouseFact> for $union {
             fn lend(&self) -> Option<&$crate::clickhouse::evidence::ClickhouseFact> {
                 if let Self::Clickhouse(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "clickhouse")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::clickhouse::evidence::ClickhouseFact> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::clickhouse::evidence::ClickhouseFact> {
                 if let Self::Clickhouse(fact) = self { Some(fact) } else { None }
             }
         }
 
+        #[cfg(feature = "clickhouse")]
         impl ::culprit_protocol::own_rows::Holds<$crate::clickhouse::evidence::ClickhouseFact> for $union {
             type Own = $crate::clickhouse::evidence::ClickhouseFact;
         }
@@ -221,21 +285,33 @@ macro_rules! engine_facts {
 macro_rules! ask_engines {
     (every, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "yugabyte")]
             $($union)+::Yugabyte($fact) => $answer,
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
+            #[cfg(feature = "sqlite")]
             $($union)+::Sqlite($fact) => $answer,
+            #[cfg(feature = "clickhouse")]
             $($union)+::Clickhouse($fact) => $answer,
+            #[cfg(not(any(feature = "mssql", feature = "postgres", feature = "yugabyte", feature = "mysql", feature = "sqlite", feature = "clickhouse")))] empty => match *empty {},
         }
     };
     // Rows sampled again and again, each with its own time and proof.
     (samples, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "yugabyte")]
             $($union)+::Yugabyte($fact) => $answer,
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
+            #[cfg(feature = "clickhouse")]
             $($union)+::Clickhouse($fact) => $answer,
             _ => $none,
         }
@@ -243,9 +319,13 @@ macro_rules! ask_engines {
     // Statements running now.
     (request_work, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
+            #[cfg(feature = "clickhouse")]
             $($union)+::Clickhouse($fact) => $answer,
             _ => $none,
         }
@@ -253,8 +333,11 @@ macro_rules! ask_engines {
     // Scheduled jobs and their last runs.
     (jobs, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
             _ => $none,
         }
@@ -262,8 +345,11 @@ macro_rules! ask_engines {
     // Failures the engine wrote to its own log.
     (failures, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
             _ => $none,
         }
@@ -271,8 +357,11 @@ macro_rules! ask_engines {
     // A question about the source that a read of the current state answers.
     (questions, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
             _ => $none,
         }
@@ -280,8 +369,11 @@ macro_rules! ask_engines {
     // Counters and files whose state is a health verdict.
     (health, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
+            #[cfg(feature = "sqlite")]
             $($union)+::Sqlite($fact) => $answer,
             _ => $none,
         }
@@ -289,7 +381,9 @@ macro_rules! ask_engines {
     // What holds cleanup back.
     (cleanup, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
             _ => $none,
         }
@@ -297,8 +391,11 @@ macro_rules! ask_engines {
     // Whatever writes to the log, and what limits it.
     (commits, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "yugabyte")]
             $($union)+::Yugabyte($fact) => $answer,
             _ => $none,
         }
@@ -306,7 +403,9 @@ macro_rules! ask_engines {
     // Progress of vacuums and index builds.
     (maintenance, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "yugabyte")]
             $($union)+::Yugabyte($fact) => $answer,
             _ => $none,
         }
@@ -314,7 +413,9 @@ macro_rules! ask_engines {
     // Requests canceled on a readable secondary.
     (recovery, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
             _ => $none,
         }
@@ -322,7 +423,9 @@ macro_rules! ask_engines {
     // Failure files opened without a server.
     (failure_files, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
             _ => $none,
         }
@@ -330,7 +433,9 @@ macro_rules! ask_engines {
     // Text recorded in one language and shown in the reader's.
     (wording, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "yugabyte")]
             $($union)+::Yugabyte($fact) => $answer,
             _ => $none,
         }
@@ -338,6 +443,7 @@ macro_rules! ask_engines {
     // Definitions of modules and tables.
     (definitions, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
             _ => $none,
         }
@@ -345,6 +451,7 @@ macro_rules! ask_engines {
     // Statements that the server still had together with their plans.
     (cached_statements, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
             _ => $none,
         }
@@ -352,6 +459,7 @@ macro_rules! ask_engines {
     // Reads that follow one finding, session or request.
     (investigations, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
             _ => $none,
         }
@@ -359,9 +467,13 @@ macro_rules! ask_engines {
     // What a read recorded about itself, and which request it answers.
     (scopes, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
+            #[cfg(feature = "clickhouse")]
             $($union)+::Clickhouse($fact) => $answer,
             _ => $none,
         }
@@ -369,7 +481,9 @@ macro_rules! ask_engines {
     // What a request selects beyond a whole dataset.
     (selections, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "clickhouse")]
             $($union)+::Clickhouse($fact) => $answer,
             _ => $none,
         }
@@ -377,7 +491,9 @@ macro_rules! ask_engines {
     // What a read of a request's sessions recorded about itself.
     (activity_scopes, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
             _ => $none,
         }
@@ -385,6 +501,7 @@ macro_rules! ask_engines {
     // A read of the engine's own that finds out who stands in the queue for a lock.
     (lock_reads, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
             _ => $none,
         }
@@ -392,6 +509,7 @@ macro_rules! ask_engines {
     // Replicas and their links.
     (replication, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
             _ => $none,
         }
@@ -399,7 +517,9 @@ macro_rules! ask_engines {
     // What a scan lacks before the shared checks can judge it.
     (gaps, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "yugabyte")]
             $($union)+::Yugabyte($fact) => $answer,
             _ => $none,
         }
@@ -407,6 +527,7 @@ macro_rules! ask_engines {
     // A read of the settings that the engine's own checks need whole.
     (settings_reads, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
             _ => $none,
         }
@@ -414,6 +535,7 @@ macro_rules! ask_engines {
     // Settings from a source of their own, beside those of a server.
     (settings_sources, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
             _ => $none,
         }
@@ -421,6 +543,7 @@ macro_rules! ask_engines {
     // How often the server repeated a statement by itself.
     (retries, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "yugabyte")]
             $($union)+::Yugabyte($fact) => $answer,
             _ => $none,
         }
@@ -428,6 +551,9 @@ macro_rules! ask_engines {
     // What the engine records about waiting that no other engine does.
     (waits, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
+            $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "yugabyte")]
             $($union)+::Yugabyte($fact) => $answer,
             _ => $none,
         }
@@ -435,6 +561,7 @@ macro_rules! ask_engines {
     // The exact counters of its waits, and whose they are.
     (wait_counters, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
             _ => $none,
         }
@@ -442,6 +569,7 @@ macro_rules! ask_engines {
     // What the machines below the server had left, for an engine that measures them.
     (machines, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "yugabyte")]
             $($union)+::Yugabyte($fact) => $answer,
             _ => $none,
         }
@@ -449,7 +577,9 @@ macro_rules! ask_engines {
     // Troubles that only this engine sees in a request which a poll showed.
     (request_signals, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
             _ => $none,
         }
@@ -457,6 +587,7 @@ macro_rules! ask_engines {
     // Members of a replication group, each in a capture that was read on one of them.
     (members, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
             _ => $none,
         }
@@ -464,6 +595,7 @@ macro_rules! ask_engines {
     // What the server counted for the session that a read ran in.
     (session_work, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
             _ => $none,
         }
@@ -471,6 +603,55 @@ macro_rules! ask_engines {
     // How much the engine's log grew around a wait, and whose transaction wrote it.
     (log_growth, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            #[cfg(feature = "mssql")]
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // Which histories of statements and of database failures stay with one database.
+    (diagnostic_inputs, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            #[cfg(feature = "mssql")]
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // Incident rows from a dataset of the engine's own, and what its saved report says about one.
+    (incident_datasets, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            #[cfg(feature = "mssql")]
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // What a direct wait for a lock can mean beyond the row or table.
+    (lock_guidance, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            #[cfg(feature = "mssql")]
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // Resource sampling clocks and the server's own worker queue.
+    (pressure, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            #[cfg(feature = "mssql")]
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // References that a row gets in the archive and gives back when read again.
+    (publication, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            #[cfg(feature = "mssql")]
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // Rows of a state that only this engine keeps in its own facts.
+    (own_state, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            #[cfg(feature = "mssql")]
             $($union)+::Mssql($fact) => $answer,
             _ => $none,
         }
@@ -484,139 +665,227 @@ macro_rules! ask_engines {
 macro_rules! each_engine {
     (request_work, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
+            #[cfg(feature = "mysql")]
             $each($crate::mysql::ID, $($union)+::Mysql),
+            #[cfg(feature = "clickhouse")]
             $each($crate::clickhouse::ID, $($union)+::Clickhouse),
         ]
     };
     (failures, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
+            #[cfg(feature = "mysql")]
             $each($crate::mysql::ID, $($union)+::Mysql),
         ]
     };
     (questions, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
+            #[cfg(feature = "mysql")]
             $each($crate::mysql::ID, $($union)+::Mysql),
         ]
     };
     (cleanup, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
         ]
     };
     (failure_files, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
         ]
     };
     (gaps, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
+            #[cfg(feature = "yugabyte")]
             $each($crate::yugabyte::ID, $($union)+::Yugabyte),
         ]
     };
     (settings_reads, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
         ]
     };
     (retries, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "yugabyte")]
             $each($crate::yugabyte::ID, $($union)+::Yugabyte),
         ]
     };
     (waits, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
+            $each($crate::mssql::ID, $($union)+::Mssql),
+            #[cfg(feature = "yugabyte")]
             $each($crate::yugabyte::ID, $($union)+::Yugabyte),
         ]
     };
     (machines, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "yugabyte")]
             $each($crate::yugabyte::ID, $($union)+::Yugabyte),
         ]
     };
     (maintenance, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
+            #[cfg(feature = "yugabyte")]
             $each($crate::yugabyte::ID, $($union)+::Yugabyte),
         ]
     };
     (request_signals, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
         ]
     };
     (wait_counters, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
         ]
     };
     (investigations, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
         ]
     };
     (session_work, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
         ]
     };
     (settings_sources, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
         ]
     };
     (log_growth, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (diagnostic_inputs, [$($union:tt)+], $each:ident) => {
+        [
+            #[cfg(feature = "mssql")]
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (incident_datasets, [$($union:tt)+], $each:ident) => {
+        [
+            #[cfg(feature = "mssql")]
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (lock_guidance, [$($union:tt)+], $each:ident) => {
+        [
+            #[cfg(feature = "mssql")]
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (pressure, [$($union:tt)+], $each:ident) => {
+        [
+            #[cfg(feature = "mssql")]
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (publication, [$($union:tt)+], $each:ident) => {
+        [
+            #[cfg(feature = "mssql")]
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (own_state, [$($union:tt)+], $each:ident) => {
+        [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
         ]
     };
     (incidents, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
+            #[cfg(feature = "yugabyte")]
             $each($crate::yugabyte::ID, $($union)+::Yugabyte),
+            #[cfg(feature = "mysql")]
             $each($crate::mysql::ID, $($union)+::Mysql),
         ]
     };
     (conditions, [$($union:tt)+], $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each($crate::mssql::ID, $($union)+::Mssql),
+            #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
+            #[cfg(feature = "mysql")]
             $each($crate::mysql::ID, $($union)+::Mysql),
+            #[cfg(feature = "clickhouse")]
             $each($crate::clickhouse::ID, $($union)+::Clickhouse),
         ]
     };
     (counted, $each:ident) => {
         [
+            #[cfg(feature = "postgres")]
             $each::<$crate::postgres::synthesis::statement_counters::Statements>(),
+            #[cfg(feature = "yugabyte")]
             $each::<$crate::yugabyte::statement_report::NodeStatements>(),
+            #[cfg(feature = "mysql")]
             $each::<$crate::mysql::digest_history::CountedDigests>(),
         ]
     };
     (session, $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each::<$crate::mssql::activity::session_context::MssqlSessionContext>($crate::mssql::ID),
+            #[cfg(feature = "postgres")]
             $each::<$crate::postgres::family::activity_point::BackendSample>($crate::postgres::ID),
-            $each::<$crate::postgres::family::activity_point::BackendSample>($crate::yugabyte::ID),
+            #[cfg(feature = "yugabyte")]
+            $each::<$crate::yugabyte::family::activity_point::BackendSample>($crate::yugabyte::ID),
+            #[cfg(feature = "mysql")]
             $each::<$crate::mysql::session_context::MysqlSessionContext>($crate::mysql::ID),
         ]
     };
     (catalog, $each:ident) => {
         [
+            #[cfg(feature = "mssql")]
             $each::<$crate::mssql::own_catalog::Catalog>($crate::mssql::ID),
+            #[cfg(feature = "postgres")]
             $each::<$crate::postgres::own_catalog::Catalog>($crate::postgres::ID),
+            #[cfg(feature = "yugabyte")]
             $each::<$crate::yugabyte::own_catalog::Catalog>($crate::yugabyte::ID),
+            #[cfg(feature = "mysql")]
             $each::<$crate::mysql::own_catalog::Catalog>($crate::mysql::ID),
+            #[cfg(feature = "sqlite")]
             $each::<$crate::sqlite::own_catalog::Catalog>($crate::sqlite::ID),
+            #[cfg(feature = "clickhouse")]
             $each::<$crate::clickhouse::own_catalog::Catalog>($crate::clickhouse::ID),
         ]
     };
@@ -625,29 +894,44 @@ macro_rules! each_engine {
 /// Declare the closed union of the reports that only their own engine has, and what they answer.
 #[macro_export]
 macro_rules! engine_reports {
-    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident, kept in $scan:ident as $read:ident,
+    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident,
+     kept in $scan:ident as $read:ident, settings as $settings:ident,
+     query_histories on $history_source:ident with $history_statistics:ident,
      $(#[$kinds_meta:meta])* kinds $kinds:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::own_reports::MssqlReport),
+            #[cfg(feature = "yugabyte")]
             Yugabyte($crate::yugabyte::own_reports::YugabyteReport),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::own_reports::MysqlReport),
         }
 
         $(#[$kinds_meta])*
         $vis enum $kinds {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::own_reports::MssqlReportKind),
+            #[cfg(feature = "yugabyte")]
             Yugabyte($crate::yugabyte::own_reports::YugabyteReportKind),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::own_reports::MysqlReportKind),
         }
 
         impl ::culprit_check_kit::own_reports::OwnReport for $union {
             fn ids() -> impl Iterator<Item = &'static str> {
-                ::std::iter::empty().chain(<$crate::mssql::own_reports::MssqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids()).chain(<$crate::yugabyte::own_reports::YugabyteReport as ::culprit_check_kit::own_reports::OwnReport>::ids()).chain(<$crate::mysql::own_reports::MysqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids())
+                let ids = ::std::iter::empty();
+                #[cfg(feature = "mssql")]
+                let ids = ids.chain(<$crate::mssql::own_reports::MssqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids());
+                #[cfg(feature = "yugabyte")]
+                let ids = ids.chain(<$crate::yugabyte::own_reports::YugabyteReport as ::culprit_check_kit::own_reports::OwnReport>::ids());
+                #[cfg(feature = "mysql")]
+                let ids = ids.chain(<$crate::mysql::own_reports::MysqlReport as ::culprit_check_kit::own_reports::OwnReport>::ids());
+                ids
             }
 
             fn into_labels(self) -> ::culprit_model::Result<Box<::culprit_model::GenericSection>, Self> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::into_labels(own).map_err(Self::Mssql), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::into_labels(own).map_err(Self::Yugabyte), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::into_labels(own).map_err(Self::Mysql), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::into_labels(own).map_err(Self::Mssql), #[cfg(feature = "yugabyte")] Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::into_labels(own).map_err(Self::Yugabyte), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::into_labels(own).map_err(Self::Mysql), }
             }
 
             fn id(&self) -> &'static str {
@@ -658,38 +942,52 @@ macro_rules! engine_reports {
                 &self,
                 section: ::culprit_check_kit::sections::DetailSection<'_>,
             ) -> ::culprit_model::Result<::culprit_model::SectionHeader> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::own_reports::OwnReport::header(own, section), }
             }
 
             fn serialize_body<S: ::serde::Serializer>(&self, serializer: S) -> ::std::result::Result<S::Ok, S::Error> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), }
             }
 
             fn serialize_only<S: ::serde::Serializer>(&self, serializer: S) -> ::std::result::Result<S::Ok, S::Error> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), }
             }
 
             fn text(&self) -> ::culprit_check_kit::own_reports::Said<String> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::text(own), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::text(own), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::text(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_reports::OwnReport::text(own), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => ::culprit_check_kit::own_reports::OwnReport::text(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::own_reports::OwnReport::text(own), }
             }
 
             fn shown(
                 &self,
                 policy: ::culprit_model::disclosure::SqlDisclosure,
             ) -> ::culprit_check_kit::own_reports::Said<::serde_json::Value> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), }
+            }
+
+            fn try_shown(
+                &self,
+                policy: ::culprit_model::disclosure::SqlDisclosure,
+            ) -> ::culprit_model::Result<::culprit_check_kit::own_reports::Said<::serde_json::Value>> {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_reports::OwnReport::try_shown(own, policy), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => ::culprit_check_kit::own_reports::OwnReport::try_shown(own, policy), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::own_reports::OwnReport::try_shown(own, policy), }
             }
         }
 
         impl $kinds {
             /// Every report of every engine.
             $vis fn all() -> impl Iterator<Item = Self> {
-                ::std::iter::empty().chain($crate::mssql::own_reports::MssqlReportKind::ALL.iter().copied().map(Self::Mssql)).chain($crate::yugabyte::own_reports::YugabyteReportKind::ALL.iter().copied().map(Self::Yugabyte)).chain($crate::mysql::own_reports::MysqlReportKind::ALL.iter().copied().map(Self::Mysql))
+                let kinds = ::std::iter::empty();
+                #[cfg(feature = "mssql")]
+                let kinds = kinds.chain($crate::mssql::own_reports::MssqlReportKind::ALL.iter().copied().map(Self::Mssql));
+                #[cfg(feature = "yugabyte")]
+                let kinds = kinds.chain($crate::yugabyte::own_reports::YugabyteReportKind::ALL.iter().copied().map(Self::Yugabyte));
+                #[cfg(feature = "mysql")]
+                let kinds = kinds.chain($crate::mysql::own_reports::MysqlReportKind::ALL.iter().copied().map(Self::Mysql));
+                kinds
             }
 
             /// The name of the section that holds the report. The kind is written with the same one.
             $vis fn id(self) -> &'static str {
-                match self { Self::Mssql(own) => own.id(), Self::Yugabyte(own) => own.id(), Self::Mysql(own) => own.id(), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => own.id(), #[cfg(feature = "yugabyte")] Self::Yugabyte(own) => own.id(), #[cfg(feature = "mysql")] Self::Mysql(own) => own.id(), }
             }
 
             /// How a later scan keeps a whole capture of this dataset for this report. `None` if no scan does.
@@ -697,27 +995,114 @@ macro_rules! engine_reports {
                 -> Option<::culprit_protocol::saved_report::Keep<$scan, $read>>
             {
                 match self {
+                    #[cfg(feature = "mssql")]
                     Self::Mssql(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None }, own, dataset),
+                    #[cfg(feature = "yugabyte")]
                     Self::Yugabyte(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None }, own, dataset),
+                    #[cfg(feature = "mysql")]
                     Self::Mysql(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None }, own, dataset),
+                }
+            }
+
+            /// How a later scan keeps a whole capture of settings for this report. `None` if no scan does.
+            $vis fn keep_settings(self) -> Option<::culprit_protocol::saved_report::Keep<$scan, $settings>> {
+                match self {
+                    #[cfg(feature = "mssql")]
+                    Self::Mssql(own) => ::culprit_protocol::saved_report::keep_settings(|fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None }, own),
+                    #[cfg(feature = "yugabyte")]
+                    Self::Yugabyte(own) => ::culprit_protocol::saved_report::keep_settings(|fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None }, own),
+                    #[cfg(feature = "mysql")]
+                    Self::Mysql(own) => ::culprit_protocol::saved_report::keep_settings(|fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None }, own),
                 }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::own_reports::MssqlReport> for $union {
             fn from(own: $crate::mssql::own_reports::MssqlReport) -> Self {
                 Self::Mssql(own)
             }
         }
 
+        #[cfg(feature = "mssql")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::own_reports::MssqlReport> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::own_reports::MssqlReport> {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[cfg(feature = "mssql")]
+        impl From<$union> for Option<$crate::mssql::own_reports::MssqlReport> {
+            fn from(made: $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match made { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[cfg(feature = "mssql")]
+        impl From<$crate::mssql::own_reports::MssqlReportKind> for $kinds {
+            fn from(own: $crate::mssql::own_reports::MssqlReportKind) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        #[cfg(feature = "yugabyte")]
         impl From<$crate::yugabyte::own_reports::YugabyteReport> for $union {
             fn from(own: $crate::yugabyte::own_reports::YugabyteReport) -> Self {
                 Self::Yugabyte(own)
             }
         }
 
+        #[cfg(feature = "yugabyte")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::own_reports::YugabyteReport> for $union {
+            fn lend(&self) -> Option<&$crate::yugabyte::own_reports::YugabyteReport> {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match self { Self::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        #[cfg(feature = "yugabyte")]
+        impl From<$union> for Option<$crate::yugabyte::own_reports::YugabyteReport> {
+            fn from(made: $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match made { $union::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        #[cfg(feature = "yugabyte")]
+        impl From<$crate::yugabyte::own_reports::YugabyteReportKind> for $kinds {
+            fn from(own: $crate::yugabyte::own_reports::YugabyteReportKind) -> Self {
+                Self::Yugabyte(own)
+            }
+        }
+
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::own_reports::MysqlReport> for $union {
             fn from(own: $crate::mysql::own_reports::MysqlReport) -> Self {
+                Self::Mysql(own)
+            }
+        }
+
+        #[cfg(feature = "mysql")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mysql::own_reports::MysqlReport> for $union {
+            fn lend(&self) -> Option<&$crate::mysql::own_reports::MysqlReport> {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match self { Self::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[cfg(feature = "mysql")]
+        impl From<$union> for Option<$crate::mysql::own_reports::MysqlReport> {
+            fn from(made: $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match made { $union::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[cfg(feature = "mysql")]
+        impl From<$crate::mysql::own_reports::MysqlReportKind> for $kinds {
+            fn from(own: $crate::mysql::own_reports::MysqlReportKind) -> Self {
                 Self::Mysql(own)
             }
         }
@@ -725,7 +1110,18 @@ macro_rules! engine_reports {
         #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
         impl $union {
             $vis fn kind(&self) -> $kinds {
-                match self { Self::Mssql(own) => $kinds::Mssql(own.kind()), Self::Yugabyte(own) => $kinds::Yugabyte(own.kind()), Self::Mysql(own) => $kinds::Mysql(own.kind()), }
+                self.for_kind(::std::convert::identity)
+            }
+
+            fn for_kind<T>(&self, _lookup: fn($kinds) -> T) -> T {
+                match *self {
+                    #[cfg(feature = "mssql")]
+                    Self::Mssql(ref own) => _lookup($kinds::Mssql(own.kind())),
+                    #[cfg(feature = "yugabyte")]
+                    Self::Yugabyte(ref own) => _lookup($kinds::Yugabyte(own.kind())),
+                    #[cfg(feature = "mysql")]
+                    Self::Mysql(ref own) => _lookup($kinds::Mysql(own.kind())),
+                }
             }
 
             /// The reports that this engine makes of a scan, in the places its owner chose.
@@ -733,18 +1129,21 @@ macro_rules! engine_reports {
                 engine: &::culprit_model::EngineId,
             ) -> Vec<::culprit_check_kit::preparation::PreparationStep<::culprit_check_kit::own_reports::ReportRun<$scan, Self>>> {
                 let mut steps = Vec::new();
+                #[cfg(feature = "mssql")]
                 if *engine == $crate::mssql::ID {
                     steps.extend(::culprit_check_kit::own_reports::bind_reports::<_, $scan, _, _>(
                         |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
                         Self::Mssql,
                     ));
                 }
+                #[cfg(feature = "yugabyte")]
                 if *engine == $crate::yugabyte::ID {
                     steps.extend(::culprit_check_kit::own_reports::bind_reports::<_, $scan, _, _>(
                         |fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None },
                         Self::Yugabyte,
                     ));
                 }
+                #[cfg(feature = "mysql")]
                 if *engine == $crate::mysql::ID {
                     steps.extend(::culprit_check_kit::own_reports::bind_reports::<_, $scan, _, _>(
                         |fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None },
@@ -755,8 +1154,16 @@ macro_rules! engine_reports {
             }
 
             /// What every engine makes of one saved capture.
-            $vis fn saved() -> Vec<::culprit_protocol::saved_report::SavedReport<$facts, $kinds, $datasets, Self>> {
+            $vis fn saved() -> Vec<::culprit_protocol::saved_report::SavedReport<
+                $facts,
+                $kinds,
+                $datasets,
+                Self,
+                <$read as ::culprit_protocol::saved_report::CaptureReadSource>::Source,
+                <$read as ::culprit_protocol::saved_report::CaptureReadRequest>::Request,
+            >> {
                 let mut reports = Vec::new();
+                #[cfg(feature = "mssql")]
                 reports.extend(::culprit_protocol::saved_report::bind_saved_reports(
                     ::culprit_protocol::saved_report::Place {
                         engine: $crate::mssql::ID,
@@ -766,6 +1173,7 @@ macro_rules! engine_reports {
                         own_report: |made: &Self| match made { Self::Mssql(own) => Some(own), _ => None },
                     },
                 ));
+                #[cfg(feature = "yugabyte")]
                 reports.extend(::culprit_protocol::saved_report::bind_saved_reports(
                     ::culprit_protocol::saved_report::Place {
                         engine: $crate::yugabyte::ID,
@@ -775,6 +1183,7 @@ macro_rules! engine_reports {
                         own_report: |made: &Self| match made { Self::Yugabyte(own) => Some(own), _ => None },
                     },
                 ));
+                #[cfg(feature = "mysql")]
                 reports.extend(::culprit_protocol::saved_report::bind_saved_reports(
                     ::culprit_protocol::saved_report::Place {
                         engine: $crate::mysql::ID,
@@ -782,6 +1191,32 @@ macro_rules! engine_reports {
                         kind: $kinds::Mysql,
                         report: Self::Mysql,
                         own_report: |made: &Self| match made { Self::Mysql(own) => Some(own), _ => None },
+                    },
+                ));
+                reports
+            }
+
+            /// What every engine makes of one saved query history.
+            $vis fn query_histories()
+                -> Vec<::culprit_protocol::saved_report::SavedQueryHistoryReport<
+                    $history_source,
+                    $history_statistics,
+                    $kinds,
+                    Self,
+                    $facts,
+                    $datasets,
+                    <$read as ::culprit_protocol::saved_report::CaptureReadRequest>::Request,
+                >>
+            {
+                let mut reports = Vec::new();
+                #[cfg(feature = "mssql")]
+                reports.extend(::culprit_protocol::saved_report::bind_saved_query_histories::<_, $facts, $datasets, _, _, _, _>(
+                    ::culprit_protocol::saved_report::Place {
+                        engine: $crate::mssql::ID,
+                        fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
+                        kind: $kinds::Mssql,
+                        report: Self::Mssql,
+                        own_report: |made: &Self| match made { Self::Mssql(own) => Some(own), _ => None },
                     },
                 ));
                 reports
@@ -798,11 +1233,19 @@ macro_rules! engine_places {
      placed by $place:ident) => {
         #[derive(Default)]
         $vis struct $prepared<'s> {
+            #[cfg(not(any(feature = "mssql", feature = "postgres", feature = "yugabyte", feature = "mysql", feature = "sqlite", feature = "clickhouse")))]
+            _scan: ::core::marker::PhantomData<&'s ()>,
+            #[cfg(feature = "mssql")]
             mssql: $crate::mssql::own_checks::MssqlPrepared<'s>,
+            #[cfg(feature = "postgres")]
             postgres: $crate::postgres::own_checks::PostgresPrepared<'s>,
+            #[cfg(feature = "yugabyte")]
             yugabyte: $crate::yugabyte::own_checks::YugabytePrepared<'s>,
+            #[cfg(feature = "mysql")]
             mysql: $crate::mysql::own_checks::MysqlPrepared<'s>,
+            #[cfg(feature = "sqlite")]
             sqlite: $crate::sqlite::own_checks::SqlitePrepared<'s>,
+            #[cfg(feature = "clickhouse")]
             clickhouse: $crate::clickhouse::own_checks::ClickhousePrepared<'s>,
         }
 
@@ -810,6 +1253,7 @@ macro_rules! engine_places {
         impl $prepared<'_> {
             $vis fn engines() -> Vec<Box<dyn $place>> {
                 vec![
+                    #[cfg(feature = "mssql")]
                     Box::new(Place {
                         engine: $crate::mssql::ID,
                         fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
@@ -820,6 +1264,7 @@ macro_rules! engine_places {
                         planned: |fact: &$planned| match fact { $planned::Mssql(own) => Some(own), _ => None },
                         prepared: |prepared| &prepared.mssql,
                     }),
+                    #[cfg(feature = "postgres")]
                     Box::new(Place {
                         engine: $crate::postgres::ID,
                         fact: |fact: &$facts| match fact { $facts::Postgres(own) => Some(own), _ => None },
@@ -830,6 +1275,7 @@ macro_rules! engine_places {
                         planned: |_| None,
                         prepared: |prepared| &prepared.postgres,
                     }),
+                    #[cfg(feature = "yugabyte")]
                     Box::new(Place {
                         engine: $crate::yugabyte::ID,
                         fact: |fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None },
@@ -840,6 +1286,7 @@ macro_rules! engine_places {
                         planned: |fact: &$planned| match fact { $planned::Yugabyte(own) => Some(own), _ => None },
                         prepared: |prepared| &prepared.yugabyte,
                     }),
+                    #[cfg(feature = "mysql")]
                     Box::new(Place {
                         engine: $crate::mysql::ID,
                         fact: |fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None },
@@ -850,6 +1297,7 @@ macro_rules! engine_places {
                         planned: |_| None,
                         prepared: |prepared| &prepared.mysql,
                     }),
+                    #[cfg(feature = "sqlite")]
                     Box::new(Place {
                         engine: $crate::sqlite::ID,
                         fact: |fact: &$facts| match fact { $facts::Sqlite(own) => Some(own), _ => None },
@@ -860,6 +1308,7 @@ macro_rules! engine_places {
                         planned: |_| None,
                         prepared: |prepared| &prepared.sqlite,
                     }),
+                    #[cfg(feature = "clickhouse")]
                     Box::new(Place {
                         engine: $crate::clickhouse::ID,
                         fact: |fact: &$facts| match fact { $facts::Clickhouse(own) => Some(own), _ => None },
@@ -882,73 +1331,76 @@ macro_rules! engine_datasets {
     ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::dataset::MssqlDataset),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::source_question::PostgresDataset),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::capture_dataset::MysqlCaptureDataset),
         }
 
         impl $union {
             fn owner(&self) -> Option<::culprit_model::EngineId> {
-                match self { Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => Some($crate::mssql::ID), #[cfg(feature = "postgres")] Self::Postgres(_) => Some($crate::postgres::ID), #[cfg(feature = "mysql")] Self::Mysql(_) => Some($crate::mysql::ID), }
             }
 
             $vis fn admits_incident_original(self) -> bool {
-                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), }
-            }
-
-            $vis fn window_read(self) -> Option<::culprit_protocol::OperationalWindowRead> {
-                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::window_read(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::window_read(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::window_read(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), }
             }
 
             $vis fn names_spilled_statements(self) -> bool {
-                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), }
             }
 
             $vis fn holds_cached_statements(self) -> bool {
-                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), }
             }
 
             $vis fn place_fits(self, source: &impl ::culprit_protocol::source_observation::CollectionSource, read: ::culprit_protocol::own_datasets::ReadHeader<'_, Self>) -> Option<bool> {
-                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), }
             }
         }
 
         impl ::culprit_protocol::NativeDatasetRules for $union {
             fn validate_plain_subject(self, subject: &::culprit_protocol::CollectionSubject) -> ::culprit_model::Result<()> {
-                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), }
             }
 
             fn streams(self) -> &'static [::culprit_protocol::TelemetryStream] {
-                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), }
             }
 
             fn permits_plain_capture(self) -> bool {
-                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), }
             }
 
             fn retained_point_family(self) -> Option<::culprit_protocol::RetainedPointFamily> {
-                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::dataset::MssqlDataset> for $union {
             fn from(own: $crate::mssql::dataset::MssqlDataset) -> Self {
                 Self::Mssql(own)
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::source_question::PostgresDataset> for $union {
             fn from(own: $crate::postgres::source_question::PostgresDataset) -> Self {
                 Self::Postgres(own)
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::capture_dataset::MysqlCaptureDataset> for $union {
             fn from(own: $crate::mysql::capture_dataset::MysqlCaptureDataset) -> Self {
                 Self::Mysql(own)
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$union> for Option<$crate::mssql::dataset::MssqlDataset> {
             fn from(any: $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have datasets")]
@@ -956,6 +1408,7 @@ macro_rules! engine_datasets {
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$union> for Option<$crate::postgres::source_question::PostgresDataset> {
             fn from(any: $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have datasets")]
@@ -963,6 +1416,7 @@ macro_rules! engine_datasets {
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$union> for Option<$crate::mysql::capture_dataset::MysqlCaptureDataset> {
             fn from(any: $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have datasets")]
@@ -993,66 +1447,91 @@ macro_rules! engine_questions {
         $(#[$meta])*
         $vis enum $union {
             $($shared,)*
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::source_read::MssqlQuestion),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::source_question::PostgresQuestion),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::source_question::MysqlQuestion),
         }
 
         impl $union {
-            $vis const COUNT: usize = [$(Self::$shared,)*].len() + <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.len() + <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.len() + <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.len();
+            $vis const COUNT: usize = {
+                let count = [$(Self::$shared,)*].len();
+                #[cfg(feature = "mssql")]
+                let count = count + <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.len();
+                #[cfg(feature = "postgres")]
+                let count = count + <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.len();
+                #[cfg(feature = "mysql")]
+                let count = count + <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.len();
+                count
+            };
 
             $vis fn all() -> impl Iterator<Item = Self> {
-                [$(Self::$shared,)*].into_iter().chain(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.iter().copied().map(Self::Mssql)).chain(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.iter().copied().map(Self::Postgres)).chain(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.iter().copied().map(Self::Mysql))
+                let questions = [$(Self::$shared,)*].into_iter();
+                #[cfg(feature = "mssql")]
+                let questions = questions.chain(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.iter().copied().map(Self::Mssql));
+                #[cfg(feature = "postgres")]
+                let questions = questions.chain(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.iter().copied().map(Self::Postgres));
+                #[cfg(feature = "mysql")]
+                let questions = questions.chain(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::QUESTIONS.iter().copied().map(Self::Mysql));
+                questions
             }
 
             fn owner(&self) -> Option<::culprit_model::EngineId> {
-                match self { $(Self::$shared => None,)* Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
+                match *self { $(Self::$shared => None,)* #[cfg(feature = "mssql")] Self::Mssql(_) => Some($crate::mssql::ID), #[cfg(feature = "postgres")] Self::Postgres(_) => Some($crate::postgres::ID), #[cfg(feature = "mysql")] Self::Mysql(_) => Some($crate::mysql::ID), }
             }
 
             fn definition(self) -> ::culprit_protocol::source_read::QuestionDefinition<::culprit_protocol::DatasetFields<$datasets>> {
-                match self { $(Self::$shared => <$owner as ::culprit_protocol::own_datasets::OwnQuestions>::definition(()).map_dataset(|dataset| dataset.map_native($datasets::from)),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), }
+                match self { $(Self::$shared => <$owner as ::culprit_protocol::own_datasets::OwnQuestions>::definition(()).map_dataset(|dataset| dataset.map_native($datasets::from)),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::definition(own).map_dataset(|dataset| dataset.map_native($datasets::from)), }
             }
 
             fn asked_first(self) -> Option<Self> {
-                match self { $(Self::$shared => <$owner as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(()).map(|()| Self::$shared),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Mssql), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Postgres), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Mysql), }
+                match self { $(Self::$shared => <$owner as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(()).map(|()| Self::$shared),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Mssql), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Postgres), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::admit_before(own).map(Self::Mysql), }
             }
 
             /// What a report says when an earlier answer to this question was used again: a label and two details.
             $vis fn history_reuse(self) -> Option<(::culprit_model::i18n::Message, [::culprit_model::i18n::Message; 2])> {
-                match self { $(Self::$shared => <$owner as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(()),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), }
+                match self { $(Self::$shared => <$owner as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(()),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnQuestions>::history_reuse(own), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::source_read::MssqlQuestion> for $union {
             fn from(own: $crate::mssql::source_read::MssqlQuestion) -> Self {
                 Self::Mssql(own)
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::source_question::PostgresQuestion> for $union {
             fn from(own: $crate::postgres::source_question::PostgresQuestion) -> Self {
                 Self::Postgres(own)
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::source_question::MysqlQuestion> for $union {
             fn from(own: $crate::mysql::source_question::MysqlQuestion) -> Self {
                 Self::Mysql(own)
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::source_read::MssqlQuestion> for $union {
             fn lend(&self) -> Option<&$crate::mssql::source_read::MssqlQuestion> {
                 if let Self::Mssql(own) = self { Some(own) } else { None }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::source_question::PostgresQuestion> for $union {
             fn lend(&self) -> Option<&$crate::postgres::source_question::PostgresQuestion> {
                 if let Self::Postgres(own) = self { Some(own) } else { None }
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mysql::source_question::MysqlQuestion> for $union {
             fn lend(&self) -> Option<&$crate::mysql::source_question::MysqlQuestion> {
                 if let Self::Mysql(own) = self { Some(own) } else { None }
@@ -1072,36 +1551,42 @@ macro_rules! engine_followups {
         $(#[$proof_meta])*
         $proof_vis enum $proofs {
             $($proof($(#[$proof_field])* <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),)*
+            #[cfg(feature = "mssql")]
             Mssql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
+            #[cfg(feature = "postgres")]
             Postgres(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
+            #[cfg(feature = "mysql")]
             Mysql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
         }
 
         impl $proofs {
             fn owner(&self) -> Option<::culprit_model::EngineId> {
-                match self { $(Self::$proof(_) => None,)* Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
+                match self { $(Self::$proof(_) => None,)* #[cfg(feature = "mssql")] Self::Mssql(_) => Some($crate::mssql::ID), #[cfg(feature = "postgres")] Self::Postgres(_) => Some($crate::postgres::ID), #[cfg(feature = "mysql")] Self::Mysql(_) => Some($crate::mysql::ID), }
             }
 
             fn own(&self) -> &dyn ::culprit_protocol::own_followups::RecordedProof<$host> {
-                match self { $(Self::$proof(own) => own,)* Self::Mssql(own) => own, Self::Postgres(own) => own, Self::Mysql(own) => own, }
+                match self { $(Self::$proof(own) => own,)* #[cfg(feature = "mssql")] Self::Mssql(own) => own, #[cfg(feature = "postgres")] Self::Postgres(own) => own, #[cfg(feature = "mysql")] Self::Mysql(own) => own, }
             }
         }
 
         $(#[$answer_meta])*
         $answer_vis enum $answers {
             $($answer(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),)*
+            #[cfg(feature = "mssql")]
             Mssql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
+            #[cfg(feature = "postgres")]
             Postgres(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
+            #[cfg(feature = "mysql")]
             Mysql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
         }
 
         impl $answers {
             fn owner(&self) -> Option<::culprit_model::EngineId> {
-                match self { $(Self::$answer(_) => None,)* Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
+                match self { $(Self::$answer(_) => None,)* #[cfg(feature = "mssql")] Self::Mssql(_) => Some($crate::mssql::ID), #[cfg(feature = "postgres")] Self::Postgres(_) => Some($crate::postgres::ID), #[cfg(feature = "mysql")] Self::Mysql(_) => Some($crate::mysql::ID), }
             }
 
             fn own(&self) -> &dyn ::culprit_protocol::own_followups::RecordedAnswer<$host> {
-                match self { $(Self::$answer(own) => own,)* Self::Mssql(own) => own, Self::Postgres(own) => own, Self::Mysql(own) => own, }
+                match self { $(Self::$answer(own) => own,)* #[cfg(feature = "mssql")] Self::Mssql(own) => own, #[cfg(feature = "postgres")] Self::Postgres(own) => own, #[cfg(feature = "mysql")] Self::Mysql(own) => own, }
             }
         }
 
@@ -1110,23 +1595,26 @@ macro_rules! engine_followups {
             /// none either.
             fn explaining(cause: &::culprit_protocol::own_followups::FollowupCause<'_>, engine: &::culprit_model::EngineId) -> Option<Self> {
                 $(if let Some(()) = <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).first() { return Some(Self::$question) })*
+                #[cfg(feature = "mssql")]
                 if *engine == $crate::mssql::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).first().map(Self::Mssql) }
+                #[cfg(feature = "postgres")]
                 if *engine == $crate::postgres::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).first().map(Self::Postgres) }
+                #[cfg(feature = "mysql")]
                 if *engine == $crate::mysql::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).first().map(Self::Mysql) }
                 None
             }
 
             /// Whether its owner has this question about such a trouble.
             fn is_asked_about(self, cause: &::culprit_protocol::own_followups::FollowupCause<'_>) -> bool {
-                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(()),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(own), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(own), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(own), }
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(()),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::questions_about(cause).includes(own), }
             }
 
             fn nominate(self, incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident) -> Option<$proofs> {
-                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate((), incident).map($proofs::$proof),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Mssql), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Postgres), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Mysql), }
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate((), incident).map($proofs::$proof),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Mssql), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Postgres), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Mysql), }
             }
 
             fn origin(self, incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident) -> Option<::culprit_protocol::source_read::FollowupOrigin<'_>> {
-                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin((), incident),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), }
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin((), incident),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), }
             }
 
             fn from_input(
@@ -1136,7 +1624,7 @@ macro_rules! engine_followups {
                 source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture,
                 row: (&::culprit_protocol::DiagnosticEvidenceRef, &::culprit_protocol::ExportedRecord<<$host as ::culprit_protocol::own_followups::FollowupHost>::Record>),
             ) -> ::culprit_model::Result<Option<::culprit_protocol::own_followups::Nomination<$proofs>>> {
-                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input((), origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::$proof))),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Mssql))), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Postgres))), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Mysql))), }
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input((), origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::$proof))),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Mssql))), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Postgres))), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Mysql))), }
             }
 
             fn from_asked(
@@ -1144,11 +1632,11 @@ macro_rules! engine_followups {
                 incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident,
                 asked: &::culprit_protocol::activity::ActivityRequestFocus<<$host as ::culprit_protocol::own_followups::FollowupHost>::Activity>,
             ) -> ::culprit_model::Result<Option<::culprit_protocol::own_followups::Nomination<$proofs>>> {
-                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_asked((), incident, asked).map(|found| found.map(|own| own.map($proofs::$proof))),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_asked(own, incident, asked).map(|found| found.map(|own| own.map($proofs::Mssql))), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_asked(own, incident, asked).map(|found| found.map(|own| own.map($proofs::Postgres))), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_asked(own, incident, asked).map(|found| found.map(|own| own.map($proofs::Mysql))), }
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_asked((), incident, asked).map(|found| found.map(|own| own.map($proofs::$proof))),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_asked(own, incident, asked).map(|found| found.map(|own| own.map($proofs::Mssql))), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_asked(own, incident, asked).map(|found| found.map(|own| own.map($proofs::Postgres))), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_asked(own, incident, asked).map(|found| found.map(|own| own.map($proofs::Mysql))), }
             }
 
             fn asked(proof: &$proofs) -> Self {
-                match proof { $($proofs::$proof(_) => Self::$question,)* $proofs::Mssql(own) => Self::Mssql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), $proofs::Postgres(own) => Self::Postgres(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), $proofs::Mysql(own) => Self::Mysql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), }
+                match proof { $($proofs::$proof(_) => Self::$question,)* #[cfg(feature = "mssql")] $proofs::Mssql(own) => Self::Mssql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), #[cfg(feature = "postgres")] $proofs::Postgres(own) => Self::Postgres(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), #[cfg(feature = "mysql")] $proofs::Mysql(own) => Self::Mysql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), }
             }
 
             fn continues(
@@ -1158,67 +1646,70 @@ macro_rules! engine_followups {
                 source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture,
                 row: (&::culprit_protocol::DiagnosticEvidenceRef, &::culprit_protocol::ExportedRecord<<$host as ::culprit_protocol::own_followups::FollowupHost>::Record>),
             ) -> ::culprit_model::Result<Option<::culprit_protocol::own_followups::Nomination<$proofs>>> {
-                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues((), &answered.iter().filter_map(|one| match one { ($proofs::$proof(proof), $answers::$answer(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::$proof))),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues(own, &answered.iter().filter_map(|one| match one { ($proofs::Mssql(proof), $answers::Mssql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::Mssql))), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues(own, &answered.iter().filter_map(|one| match one { ($proofs::Postgres(proof), $answers::Postgres(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::Postgres))), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues(own, &answered.iter().filter_map(|one| match one { ($proofs::Mysql(proof), $answers::Mysql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::Mysql))), }
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues((), &answered.iter().filter_map(|one| match one { ($proofs::$proof(proof), $answers::$answer(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::$proof))),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues(own, &answered.iter().filter_map(|one| match one { ($proofs::Mssql(proof), $answers::Mssql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::Mssql))), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues(own, &answered.iter().filter_map(|one| match one { ($proofs::Postgres(proof), $answers::Postgres(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::Postgres))), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues(own, &answered.iter().filter_map(|one| match one { ($proofs::Mysql(proof), $answers::Mysql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::Mysql))), }
             }
 
             fn answer(self, proof: &$proofs, read: ::culprit_protocol::own_followups::FreshRead<'_, $host>) -> Option<::culprit_model::Result<$answers>> {
-                match (self, proof) { $((Self::$question, $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer((), proof, read).map($answers::$answer)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, read).map($answers::Mssql)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, read).map($answers::Postgres)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, read).map($answers::Mysql)), _ => None }
+                match (self, proof) { $((Self::$question, $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer((), proof, read).map($answers::$answer)),)* #[cfg(feature = "mssql")] (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, read).map($answers::Mssql)), #[cfg(feature = "postgres")] (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, read).map($answers::Postgres)), #[cfg(feature = "mysql")] (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, read).map($answers::Mysql)), _ => None }
             }
 
             fn answered(answer: &$answers) -> Self {
-                match answer { $($answers::$answer(_) => Self::$question,)* $answers::Mssql(own) => Self::Mssql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), $answers::Postgres(own) => Self::Postgres(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), $answers::Mysql(own) => Self::Mysql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), }
+                match answer { $($answers::$answer(_) => Self::$question,)* #[cfg(feature = "mssql")] $answers::Mssql(own) => Self::Mssql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), #[cfg(feature = "postgres")] $answers::Postgres(own) => Self::Postgres(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), #[cfg(feature = "mysql")] $answers::Mysql(own) => Self::Mysql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), }
             }
         }
 
         impl $proofs {
             fn matches_original(&self, original: (&::culprit_protocol::DiagnosticEvidenceRef, &::culprit_protocol::CollectionTarget), source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture, record: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Record) -> bool {
-                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record), }
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record), }
             }
 
             fn matches_input(&self, original: (&::culprit_protocol::DiagnosticEvidenceRef, &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture, &<$host as ::culprit_protocol::own_followups::FollowupHost>::Record), source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture, rows: &[::culprit_protocol::DiagnosticOriginalRow<'_, <$host as ::culprit_protocol::own_followups::FollowupHost>::Record>]) -> bool {
-                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), }
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), }
             }
 
             fn nominated_by(&self, source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture, row: &::culprit_protocol::DiagnosticOriginalRow<'_, <$host as ::culprit_protocol::own_followups::FollowupHost>::Record>) -> bool {
-                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row), }
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row), }
             }
 
             fn fits_incident(&self, basis: &::culprit_protocol::DiagnosticEvidenceRef, incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident) -> bool {
-                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), }
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), }
             }
 
             fn matches_scope(&self, scope: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact) -> bool {
-                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope), }
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope), }
             }
 
             fn keeps(&self, record: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Record) -> bool {
-                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record), }
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record), }
             }
 
             fn follows(&self, answered: &[(&$proofs, &$answers)]) -> bool {
-                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::$proof(proof), $answers::$answer(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::Mssql(proof), $answers::Mssql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::Postgres(proof), $answers::Postgres(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::Mysql(proof), $answers::Mysql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()), }
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::$proof(proof), $answers::$answer(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::Mssql(proof), $answers::Mssql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::Postgres(proof), $answers::Postgres(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::Mysql(proof), $answers::Mysql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()), }
             }
 
             fn is_due(&self, answered: &[(&$proofs, &$answers)], cooldown_seconds: u32) -> bool {
-                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::$proof(proof), $answers::$answer(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::Mssql(proof), $answers::Mssql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::Postgres(proof), $answers::Postgres(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::Mysql(proof), $answers::Mysql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds), }
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::$proof(proof), $answers::$answer(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds),)* #[cfg(feature = "mssql")] Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::Mssql(proof), $answers::Mssql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds), #[cfg(feature = "postgres")] Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::Postgres(proof), $answers::Postgres(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds), #[cfg(feature = "mysql")] Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::Mysql(proof), $answers::Mysql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds), }
             }
         }
 
         impl $answers {
             fn belongs_to(&self, proof: &$proofs) -> bool {
-                match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)), _ => None }.unwrap_or(false)
+                match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)),)* #[cfg(feature = "mssql")] (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)), #[cfg(feature = "postgres")] (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)), #[cfg(feature = "mysql")] (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)), _ => None }.unwrap_or(false)
             }
 
             fn compared_with(&self, proof: &$proofs, read: ::culprit_protocol::own_followups::VerifiedRead<'_, $host>, complete: bool) -> Option<::culprit_model::Result<()>> {
-                match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), _ => None }
+                match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)),)* #[cfg(feature = "mssql")] (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), #[cfg(feature = "postgres")] (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), #[cfg(feature = "mysql")] (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), _ => None }
             }
 
             /// The row that spares another question of the same incident its own read. `None` for the proof of another owner.
             fn input_for(&self, proof: &$proofs, basis: &::culprit_protocol::DiagnosticEvidenceRef) -> Option<&::culprit_protocol::DiagnosticEvidenceRef> {
                 match (self, proof) {
                     $((Self::$answer(own), $proofs::$proof(proof)) => ::culprit_protocol::own_followups::earlier_input::<$host, $owner>(proof, basis, own),)*
+                    #[cfg(feature = "mssql")]
                     (Self::Mssql(own), $proofs::Mssql(proof)) => ::culprit_protocol::own_followups::earlier_input::<$host, <<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own>(proof, basis, own),
+                    #[cfg(feature = "postgres")]
                     (Self::Postgres(own), $proofs::Postgres(proof)) => ::culprit_protocol::own_followups::earlier_input::<$host, <<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own>(proof, basis, own),
+                    #[cfg(feature = "mysql")]
                     (Self::Mysql(own), $proofs::Mysql(proof)) => ::culprit_protocol::own_followups::earlier_input::<$host, <<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own>(proof, basis, own),
                     _ => None,
                 }
@@ -1228,8 +1719,11 @@ macro_rules! engine_followups {
             pub(crate) fn explained(&self, reopened: &::culprit_protocol::own_explanations::Reopened<'_, $host, $proofs, $answers>) -> Option<::culprit_model::Result<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation>> {
                 match (self, reopened.proof) {
                     $((Self::$answer(own), $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_explanations::ExplainsAnswers<$host>>::explain(own, &reopened.for_owner(proof, |one| match one { $proofs::$proof(own) => Some(own), _ => None }, |one| match one { $answers::$answer(own) => Some(own), _ => None }))),)*
+                    #[cfg(feature = "mssql")]
                     (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_explanations::ExplainsAnswers<$host>>::explain(own, &reopened.for_owner(proof, |one| match one { $proofs::Mssql(own) => Some(own), _ => None }, |one| match one { $answers::Mssql(own) => Some(own), _ => None }))),
+                    #[cfg(feature = "postgres")]
                     (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_explanations::ExplainsAnswers<$host>>::explain(own, &reopened.for_owner(proof, |one| match one { $proofs::Postgres(own) => Some(own), _ => None }, |one| match one { $answers::Postgres(own) => Some(own), _ => None }))),
+                    #[cfg(feature = "mysql")]
                     (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_explanations::ExplainsAnswers<$host>>::explain(own, &reopened.for_owner(proof, |one| match one { $proofs::Mysql(own) => Some(own), _ => None }, |one| match one { $answers::Mysql(own) => Some(own), _ => None }))),
                     _ => None,
                 }
@@ -1245,17 +1739,21 @@ macro_rules! engine_histories {
     ($families:ident find $incidents:ident; $vis:vis enum $series:ident, $readings:ident, $change:ident<'a>) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         $vis enum $series {
+            #[cfg(feature = "postgres")]
             Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Series),
+            #[cfg(feature = "mysql")]
             Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Series),
         }
 
         impl $series {
             $vis fn of(family: $families) -> Option<Self> {
-                match family { $families::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series_of(own).map(Self::Postgres), $families::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series_of(own).map(Self::Mysql), _ => None, }
+                match family { #[cfg(feature = "postgres")] $families::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series_of(own).map(Self::Postgres), #[cfg(feature = "mysql")] $families::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series_of(own).map(Self::Mysql), _ => None, }
             }
 
             $vis fn of_unknown_server(target: &::culprit_protocol::CollectionTarget, source: &str) -> Option<Self> {
+                #[cfg(feature = "postgres")]
                 if target.engine() == $crate::postgres::ID { return <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series_of_unknown_server(target, source).map(Self::Postgres) }
+                #[cfg(feature = "mysql")]
                 if target.engine() == $crate::mysql::ID { return <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series_of_unknown_server(target, source).map(Self::Mysql) }
                 None
             }
@@ -1263,23 +1761,25 @@ macro_rules! engine_histories {
 
         impl ::culprit_protocol::counter_history::CounterHistoryFamily for $series {
             fn depth(self) -> u32 {
-                match self { Self::Postgres(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::depth(own), Self::Mysql(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::depth(own), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::depth(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::depth(own), }
             }
 
             fn namespace(self) -> &'static str {
-                match self { Self::Postgres(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::namespace(own), Self::Mysql(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::namespace(own), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::namespace(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::namespace(own), }
             }
         }
 
         #[derive(Clone, Debug)]
         $vis enum $readings {
+            #[cfg(feature = "postgres")]
             Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings),
+            #[cfg(feature = "mysql")]
             Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings),
         }
 
         impl $readings {
             $vis fn of<Dataset>(series: $series, capture: &::culprit_protocol::own_histories::HistoryCapture<'_, Dataset>, rows: &[::culprit_protocol::own_histories::HistoryRow<'_>]) -> ::culprit_model::Result<Option<Self>> {
-                match series { $series::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::readings(own, capture, rows).map(|found| found.map(Self::Postgres)), $series::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::readings(own, capture, rows).map(|found| found.map(Self::Mysql)), }
+                match series { #[cfg(feature = "postgres")] $series::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::readings(own, capture, rows).map(|found| found.map(Self::Postgres)), #[cfg(feature = "mysql")] $series::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::readings(own, capture, rows).map(|found| found.map(Self::Mysql)), }
             }
         }
 
@@ -1288,60 +1788,70 @@ macro_rules! engine_histories {
             type Change = $incidents;
 
             fn changes_after(&self, before: &[&Self]) -> Vec<$incidents> {
-                match self { Self::Postgres(now) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Postgres(own) => Some(own), _ => None }).collect(); before.map_or(Vec::new(), |before| <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::incidents(now, &before).into_iter().map($incidents::Postgres).collect()) } Self::Mysql(now) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Mysql(own) => Some(own), _ => None }).collect(); before.map_or(Vec::new(), |before| <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::incidents(now, &before).into_iter().map($incidents::Mysql).collect()) } }
+                match *self { #[cfg(feature = "postgres")] Self::Postgres(ref now) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Postgres(own) => Some(own), _ => None }).collect(); before.map_or(Vec::new(), |before| <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::incidents(now, &before).into_iter().map($incidents::Postgres).collect()) } #[cfg(feature = "mysql")] Self::Mysql(ref now) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Mysql(own) => Some(own), _ => None }).collect(); before.map_or(Vec::new(), |before| <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::incidents(now, &before).into_iter().map($incidents::Mysql).collect()) } }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::own_histories::Readings> for $readings {
             fn from(own: $crate::postgres::own_histories::Readings) -> Self {
                 Self::Postgres(own)
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::own_histories::Readings> for $readings {
             fn from(own: $crate::mysql::own_histories::Readings) -> Self {
                 Self::Mysql(own)
             }
         }
 
+        #[cfg(not(any(feature = "postgres", feature = "mysql")))]
+        #[derive(Clone, Copy)]
+        $vis enum NoCounterChanges {}
+        #[cfg(not(any(feature = "postgres", feature = "mysql")))]
+        $vis type $change<'a> = NoCounterChanges;
+        #[cfg(any(feature = "postgres", feature = "mysql"))]
         #[derive(Clone, Copy)]
         $vis enum $change<'a> {
+            #[cfg(feature = "postgres")]
             Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Change<'a>),
+            #[cfg(feature = "mysql")]
             Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Change<'a>),
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may compare its counters")]
         impl<'a> $change<'a> {
             $vis fn of(incident: &'a $incidents) -> Option<Self> {
-                match incident { $incidents::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::change(own).map(Self::Postgres), $incidents::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::change(own).map(Self::Mysql), _ => None, }
+                match incident { #[cfg(feature = "postgres")] $incidents::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::change(own).map(Self::Postgres), #[cfg(feature = "mysql")] $incidents::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::change(own).map(Self::Mysql), _ => None, }
             }
 
             $vis fn series(self) -> Option<$series> {
-                match self { Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series(own).map($series::Postgres), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series(own).map($series::Mysql), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series(own).map($series::Postgres), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series(own).map($series::Mysql), }
             }
 
             pub fn evidence(self) -> ::culprit_protocol::counter_history::CounterEvidence<'a> {
-                match self { Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::evidence(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::evidence(own), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::evidence(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::evidence(own), }
             }
 
             $vis fn happened(self) -> ::culprit_model::Result<Option<::culprit_protocol::diagnostic_revision::Moment>> {
-                match self { Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::happened(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::happened(own), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::happened(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::happened(own), }
             }
 
             $vis fn follow_up<'b>(self, now: &'b $readings, before: &'b $readings) -> Option<::culprit_protocol::own_histories::FollowUp<'b>> {
-                match (self, now, before) { (Self::Postgres(own), $readings::Postgres(now), $readings::Postgres(before)) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::follow_up(own, now, before), (Self::Mysql(own), $readings::Mysql(now), $readings::Mysql(before)) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::follow_up(own, now, before), _ => None, }
+                match (self, now, before) { #[cfg(feature = "postgres")] (Self::Postgres(own), $readings::Postgres(now), $readings::Postgres(before)) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::follow_up(own, now, before), #[cfg(feature = "mysql")] (Self::Mysql(own), $readings::Mysql(now), $readings::Mysql(before)) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::follow_up(own, now, before), _ => None, }
             }
 
             $vis fn lies_between(self, now: &$readings, before: &[&$readings]) -> bool {
-                match (self, now) { (Self::Postgres(own), $readings::Postgres(now)) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Postgres(own) => Some(own), _ => None }).collect(); before.map_or(false, |before| <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::lies_between(own, now, &before)) } (Self::Mysql(own), $readings::Mysql(now)) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Mysql(own) => Some(own), _ => None }).collect(); before.map_or(false, |before| <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::lies_between(own, now, &before)) } _ => false, }
+                match (self, now) { #[cfg(feature = "postgres")] (Self::Postgres(own), $readings::Postgres(now)) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Postgres(own) => Some(own), _ => None }).collect(); before.map_or(false, |before| <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::lies_between(own, now, &before)) } #[cfg(feature = "mysql")] (Self::Mysql(own), $readings::Mysql(now)) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Mysql(own) => Some(own), _ => None }).collect(); before.map_or(false, |before| <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::lies_between(own, now, &before)) } _ => false, }
             }
 
             $vis fn ends_in(self, now: &$readings) -> bool {
-                match (self, now) { (Self::Postgres(own), $readings::Postgres(now)) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::ends_in(own, now), (Self::Mysql(own), $readings::Mysql(now)) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::ends_in(own, now), _ => false, }
+                match (self, now) { #[cfg(feature = "postgres")] (Self::Postgres(own), $readings::Postgres(now)) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::ends_in(own, now), #[cfg(feature = "mysql")] (Self::Mysql(own), $readings::Mysql(now)) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::ends_in(own, now), _ => false, }
             }
 
             $vis fn confirms<Dataset>(self, capture: &::culprit_protocol::own_histories::HistoryCapture<'_, Dataset>, row: &::culprit_protocol::own_histories::HistoryRow<'_>) -> bool {
-                match self { Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::confirms(own, capture, row), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::confirms(own, capture, row), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::confirms(own, capture, row), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::confirms(own, capture, row), }
             }
         }
     };
@@ -1355,31 +1865,37 @@ macro_rules! engine_captures {
         #[allow(unreachable_patterns, reason = "One engine alone may have such facts")]
         $vis fn $captures() -> Vec<(::culprit_model::EngineId, Box<dyn $answers>)> {
             vec![
+                #[cfg(feature = "mssql")]
                 ($crate::mssql::ID, Box::new($place {
                     fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
                     dataset: |asked: $datasets| match asked { $datasets::Mssql(own) => Some(own), _ => None },
                     question: |asked: $questions| match asked { $questions::Mssql(own) => Some(own), _ => None },
                 })),
+                #[cfg(feature = "postgres")]
                 ($crate::postgres::ID, Box::new($place {
                     fact: |fact: &$facts| match fact { $facts::Postgres(own) => Some(own), _ => None },
                     dataset: |asked: $datasets| match asked { $datasets::Postgres(own) => Some(own), _ => None },
                     question: |asked: $questions| match asked { $questions::Postgres(own) => Some(own), _ => None },
                 })),
+                #[cfg(feature = "yugabyte")]
                 ($crate::yugabyte::ID, Box::new($place {
                     fact: |fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None },
                     dataset: |_| None::<::std::convert::Infallible>,
                     question: |_| None::<::std::convert::Infallible>,
                 })),
+                #[cfg(feature = "mysql")]
                 ($crate::mysql::ID, Box::new($place {
                     fact: |fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None },
                     dataset: |asked: $datasets| match asked { $datasets::Mysql(own) => Some(own), _ => None },
                     question: |asked: $questions| match asked { $questions::Mysql(own) => Some(own), _ => None },
                 })),
+                #[cfg(feature = "sqlite")]
                 ($crate::sqlite::ID, Box::new($place {
                     fact: |fact: &$facts| match fact { $facts::Sqlite(own) => Some(own), _ => None },
                     dataset: |_| None::<::std::convert::Infallible>,
                     question: |_| None::<::std::convert::Infallible>,
                 })),
+                #[cfg(feature = "clickhouse")]
                 ($crate::clickhouse::ID, Box::new($place {
                     fact: |fact: &$facts| match fact { $facts::Clickhouse(own) => Some(own), _ => None },
                     dataset: |_| None::<::std::convert::Infallible>,
@@ -1396,42 +1912,51 @@ macro_rules! engine_incidents {
     ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $incidents:ident; $(#[$verdict_meta:meta])* $verdict_vis:vis enum $verdicts:ident) => {
         $(#[$family_meta])*
         $family_vis enum $families {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::diagnostic_incident::MssqlIncidentFamily),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::incident_history::PostgresIncidentFamily),
+            #[cfg(feature = "yugabyte")]
             Yugabyte($crate::yugabyte::diagnostic_incident::YugabyteIncidentFamily),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::incidents::MysqlIncidentFamily),
         }
 
         impl ::culprit_protocol::own_incidents::IncidentFamily for $families {
             fn measurement(self, target: &::culprit_protocol::CollectionTarget, partition: &::culprit_protocol::SourcePartition, source: &str) -> Option<::culprit_model::MeasurementScope> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), Self::Postgres(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), Self::Yugabyte(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), Self::Mysql(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), #[cfg(feature = "yugabyte")] Self::Yugabyte(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::own_incidents::IncidentFamily::measurement(own, target, partition, source), }
             }
         }
 
         impl $families {
             fn owner(&self) -> Option<::culprit_model::EngineId> {
-                match self { Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Yugabyte(_) => Some($crate::yugabyte::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => Some($crate::mssql::ID), #[cfg(feature = "postgres")] Self::Postgres(_) => Some($crate::postgres::ID), #[cfg(feature = "yugabyte")] Self::Yugabyte(_) => Some($crate::yugabyte::ID), #[cfg(feature = "mysql")] Self::Mysql(_) => Some($crate::mysql::ID), }
             }
         }
 
         $(#[$meta])*
         $vis enum $incidents {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::diagnostic_incident::MssqlDiagnosticIncident),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::diagnostic_incident::PostgresDiagnosticIncident),
+            #[cfg(feature = "yugabyte")]
             Yugabyte($crate::yugabyte::diagnostic_incident::YugabyteDiagnosticIncident),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::diagnostic_incident::MysqlDiagnosticIncident),
         }
 
         impl $incidents {
             fn known(&self) -> &dyn ::culprit_check_kit::own_incidents::KnownIncident {
-                match self { Self::Mssql(own) => own, Self::Postgres(own) => own, Self::Yugabyte(own) => own, Self::Mysql(own) => own, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => own, #[cfg(feature = "postgres")] Self::Postgres(ref own) => own, #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => own, #[cfg(feature = "mysql")] Self::Mysql(ref own) => own, }
             }
 
             fn family(&self) -> $families {
-                match self { Self::Mssql(own) => $families::Mssql(::culprit_protocol::own_incidents::OwnIncident::family(own)), Self::Postgres(own) => $families::Postgres(::culprit_protocol::own_incidents::OwnIncident::family(own)), Self::Yugabyte(own) => $families::Yugabyte(::culprit_protocol::own_incidents::OwnIncident::family(own)), Self::Mysql(own) => $families::Mysql(::culprit_protocol::own_incidents::OwnIncident::family(own)), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => $families::Mssql(::culprit_protocol::own_incidents::OwnIncident::family(own)), #[cfg(feature = "postgres")] Self::Postgres(ref own) => $families::Postgres(::culprit_protocol::own_incidents::OwnIncident::family(own)), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => $families::Yugabyte(::culprit_protocol::own_incidents::OwnIncident::family(own)), #[cfg(feature = "mysql")] Self::Mysql(ref own) => $families::Mysql(::culprit_protocol::own_incidents::OwnIncident::family(own)), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::diagnostic_incident::MssqlIncidentFamily> for $families {
             fn from(own: $crate::mssql::diagnostic_incident::MssqlIncidentFamily) -> Self {
                 Self::Mssql(own)
@@ -1439,6 +1964,7 @@ macro_rules! engine_incidents {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mssql")]
         impl<'a> From<&'a $families> for Option<&'a $crate::mssql::diagnostic_incident::MssqlIncidentFamily> {
             fn from(any: &'a $families) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1446,6 +1972,7 @@ macro_rules! engine_incidents {
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::incident_history::PostgresIncidentFamily> for $families {
             fn from(own: $crate::postgres::incident_history::PostgresIncidentFamily) -> Self {
                 Self::Postgres(own)
@@ -1453,6 +1980,7 @@ macro_rules! engine_incidents {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "postgres")]
         impl<'a> From<&'a $families> for Option<&'a $crate::postgres::incident_history::PostgresIncidentFamily> {
             fn from(any: &'a $families) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1460,6 +1988,7 @@ macro_rules! engine_incidents {
             }
         }
 
+        #[cfg(feature = "yugabyte")]
         impl From<$crate::yugabyte::diagnostic_incident::YugabyteIncidentFamily> for $families {
             fn from(own: $crate::yugabyte::diagnostic_incident::YugabyteIncidentFamily) -> Self {
                 Self::Yugabyte(own)
@@ -1467,6 +1996,7 @@ macro_rules! engine_incidents {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "yugabyte")]
         impl<'a> From<&'a $families> for Option<&'a $crate::yugabyte::diagnostic_incident::YugabyteIncidentFamily> {
             fn from(any: &'a $families) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1474,6 +2004,7 @@ macro_rules! engine_incidents {
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::incidents::MysqlIncidentFamily> for $families {
             fn from(own: $crate::mysql::incidents::MysqlIncidentFamily) -> Self {
                 Self::Mysql(own)
@@ -1481,6 +2012,7 @@ macro_rules! engine_incidents {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mysql")]
         impl<'a> From<&'a $families> for Option<&'a $crate::mysql::incidents::MysqlIncidentFamily> {
             fn from(any: &'a $families) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1488,6 +2020,7 @@ macro_rules! engine_incidents {
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::diagnostic_incident::MssqlDiagnosticIncident> for $incidents {
             fn from(own: $crate::mssql::diagnostic_incident::MssqlDiagnosticIncident) -> Self {
                 Self::Mssql(own)
@@ -1495,6 +2028,7 @@ macro_rules! engine_incidents {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mssql")]
         impl<'a> From<&'a $incidents> for Option<&'a $crate::mssql::diagnostic_incident::MssqlDiagnosticIncident> {
             fn from(any: &'a $incidents) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1502,6 +2036,7 @@ macro_rules! engine_incidents {
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::diagnostic_incident::PostgresDiagnosticIncident> for $incidents {
             fn from(own: $crate::postgres::diagnostic_incident::PostgresDiagnosticIncident) -> Self {
                 Self::Postgres(own)
@@ -1509,6 +2044,7 @@ macro_rules! engine_incidents {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "postgres")]
         impl<'a> From<&'a $incidents> for Option<&'a $crate::postgres::diagnostic_incident::PostgresDiagnosticIncident> {
             fn from(any: &'a $incidents) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1516,6 +2052,7 @@ macro_rules! engine_incidents {
             }
         }
 
+        #[cfg(feature = "yugabyte")]
         impl From<$crate::yugabyte::diagnostic_incident::YugabyteDiagnosticIncident> for $incidents {
             fn from(own: $crate::yugabyte::diagnostic_incident::YugabyteDiagnosticIncident) -> Self {
                 Self::Yugabyte(own)
@@ -1523,6 +2060,7 @@ macro_rules! engine_incidents {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "yugabyte")]
         impl<'a> From<&'a $incidents> for Option<&'a $crate::yugabyte::diagnostic_incident::YugabyteDiagnosticIncident> {
             fn from(any: &'a $incidents) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1530,6 +2068,7 @@ macro_rules! engine_incidents {
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::diagnostic_incident::MysqlDiagnosticIncident> for $incidents {
             fn from(own: $crate::mysql::diagnostic_incident::MysqlDiagnosticIncident) -> Self {
                 Self::Mysql(own)
@@ -1537,6 +2076,7 @@ macro_rules! engine_incidents {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mysql")]
         impl<'a> From<&'a $incidents> for Option<&'a $crate::mysql::diagnostic_incident::MysqlDiagnosticIncident> {
             fn from(any: &'a $incidents) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1546,9 +2086,11 @@ macro_rules! engine_incidents {
 
         $(#[$verdict_meta])*
         $verdict_vis enum $verdicts {
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::incidents::MysqlVerdict),
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::incidents::MysqlVerdict> for $verdicts {
             fn from(own: $crate::mysql::incidents::MysqlVerdict) -> Self {
                 Self::Mysql(own)
@@ -1556,6 +2098,7 @@ macro_rules! engine_incidents {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mysql")]
         impl<'a> From<&'a $verdicts> for Option<&'a $crate::mysql::incidents::MysqlVerdict> {
             fn from(any: &'a $verdicts) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1577,7 +2120,7 @@ macro_rules! engine_incidents {
 
         impl $incidents {
             fn explained_by(&self, verdict: &$verdicts) -> Option<::culprit_protocol::own_incidents::IncidentDetail> {
-                match self { Self::Mssql(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), Self::Postgres(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), Self::Yugabyte(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), Self::Mysql(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), #[cfg(feature = "postgres")] Self::Postgres(ref own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), #[cfg(feature = "mysql")] Self::Mysql(ref own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), }
             }
         }
     };
@@ -1589,71 +2132,82 @@ macro_rules! engine_conditions {
     ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $conditions:ident) => {
         $(#[$family_meta])*
         $family_vis enum $families {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::dataset::IncidentFamily),
+            #[cfg(feature = "clickhouse")]
             Clickhouse($crate::clickhouse::own_conditions::ClickhouseConditionFamily),
         }
 
         impl $families {
             pub(super) fn qualify(self, target: &::culprit_protocol::CollectionTarget, partition: &::culprit_protocol::SourcePartition, source: &str) -> Result<::culprit_model::MeasurementScope, ::culprit_protocol::DiagnosticInputIneligibility> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_conditions::ConditionFamily::qualify(own, target, partition, source), Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::ConditionFamily::qualify(own, target, partition, source), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_check_kit::own_conditions::ConditionFamily::qualify(own, target, partition, source), #[cfg(feature = "clickhouse")] Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::ConditionFamily::qualify(own, target, partition, source), }
             }
 
             pub(crate) fn names_executions(self, target: &::culprit_protocol::CollectionTarget, source: &str) -> bool {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_conditions::ConditionFamily::names_executions(own, target, source), Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::ConditionFamily::names_executions(own, target, source), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_check_kit::own_conditions::ConditionFamily::names_executions(own, target, source), #[cfg(feature = "clickhouse")] Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::ConditionFamily::names_executions(own, target, source), }
             }
 
             fn owner(&self) -> Option<::culprit_model::EngineId> {
-                match self { Self::Mssql(_) => Some($crate::mssql::ID), Self::Clickhouse(_) => Some($crate::clickhouse::ID), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => Some($crate::mssql::ID), #[cfg(feature = "clickhouse")] Self::Clickhouse(_) => Some($crate::clickhouse::ID), }
             }
         }
 
         $(#[$meta])*
         $vis enum $conditions {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::diagnostic_signal::original::MssqlOriginalCondition),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::own_conditions::PostgresOriginalCondition),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::own_conditions::MysqlOriginalCondition),
+            #[cfg(feature = "clickhouse")]
             Clickhouse($crate::clickhouse::own_conditions::ClickhouseCondition),
         }
 
         impl $conditions {
             pub(super) fn known(&self) -> &dyn ::culprit_check_kit::own_conditions::KnownCondition {
-                match self { Self::Mssql(own) => own, Self::Postgres(own) => own, Self::Mysql(own) => own, Self::Clickhouse(own) => own, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => own, #[cfg(feature = "postgres")] Self::Postgres(ref own) => own, #[cfg(feature = "mysql")] Self::Mysql(ref own) => own, #[cfg(feature = "clickhouse")] Self::Clickhouse(ref own) => own, }
             }
 
             /// `None` for an entry of a server's log, which the host qualifies.
             pub(super) fn family(&self) -> Option<$families> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), Self::Postgres(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), Self::Mysql(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), #[cfg(feature = "clickhouse")] Self::Clickhouse(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), }
             }
 
             pub(super) fn owner(&self) -> ::culprit_model::EngineId {
-                match self { Self::Mssql(_) => $crate::mssql::ID, Self::Postgres(_) => $crate::postgres::ID, Self::Mysql(_) => $crate::mysql::ID, Self::Clickhouse(_) => $crate::clickhouse::ID, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => $crate::mssql::ID, #[cfg(feature = "postgres")] Self::Postgres(_) => $crate::postgres::ID, #[cfg(feature = "mysql")] Self::Mysql(_) => $crate::mysql::ID, #[cfg(feature = "clickhouse")] Self::Clickhouse(_) => $crate::clickhouse::ID, }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::diagnostic_signal::original::MssqlOriginalCondition> for $conditions {
             fn lend(&self) -> Option<&$crate::mssql::diagnostic_signal::original::MssqlOriginalCondition> {
                 if let Self::Mssql(own) = self { Some(own) } else { None }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::own_conditions::PostgresOriginalCondition> for $conditions {
             fn lend(&self) -> Option<&$crate::postgres::own_conditions::PostgresOriginalCondition> {
                 if let Self::Postgres(own) = self { Some(own) } else { None }
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mysql::own_conditions::MysqlOriginalCondition> for $conditions {
             fn lend(&self) -> Option<&$crate::mysql::own_conditions::MysqlOriginalCondition> {
                 if let Self::Mysql(own) = self { Some(own) } else { None }
             }
         }
 
+        #[cfg(feature = "clickhouse")]
         impl ::culprit_protocol::own_rows::Lends<$crate::clickhouse::own_conditions::ClickhouseCondition> for $conditions {
             fn lend(&self) -> Option<&$crate::clickhouse::own_conditions::ClickhouseCondition> {
                 if let Self::Clickhouse(own) = self { Some(own) } else { None }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::dataset::IncidentFamily> for $families {
             fn from(own: $crate::mssql::dataset::IncidentFamily) -> Self {
                 Self::Mssql(own)
@@ -1661,6 +2215,7 @@ macro_rules! engine_conditions {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mssql")]
         impl<'a> From<&'a $families> for Option<&'a $crate::mssql::dataset::IncidentFamily> {
             fn from(any: &'a $families) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1668,6 +2223,7 @@ macro_rules! engine_conditions {
             }
         }
 
+        #[cfg(feature = "clickhouse")]
         impl From<$crate::clickhouse::own_conditions::ClickhouseConditionFamily> for $families {
             fn from(own: $crate::clickhouse::own_conditions::ClickhouseConditionFamily) -> Self {
                 Self::Clickhouse(own)
@@ -1675,6 +2231,7 @@ macro_rules! engine_conditions {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "clickhouse")]
         impl<'a> From<&'a $families> for Option<&'a $crate::clickhouse::own_conditions::ClickhouseConditionFamily> {
             fn from(any: &'a $families) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1694,6 +2251,7 @@ macro_rules! engine_conditions {
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::diagnostic_signal::original::MssqlOriginalCondition> for $conditions {
             fn from(own: $crate::mssql::diagnostic_signal::original::MssqlOriginalCondition) -> Self {
                 Self::Mssql(own)
@@ -1701,6 +2259,7 @@ macro_rules! engine_conditions {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mssql")]
         impl<'a> From<&'a $conditions> for Option<&'a $crate::mssql::diagnostic_signal::original::MssqlOriginalCondition> {
             fn from(any: &'a $conditions) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1708,6 +2267,7 @@ macro_rules! engine_conditions {
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::own_conditions::PostgresOriginalCondition> for $conditions {
             fn from(own: $crate::postgres::own_conditions::PostgresOriginalCondition) -> Self {
                 Self::Postgres(own)
@@ -1715,6 +2275,7 @@ macro_rules! engine_conditions {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "postgres")]
         impl<'a> From<&'a $conditions> for Option<&'a $crate::postgres::own_conditions::PostgresOriginalCondition> {
             fn from(any: &'a $conditions) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1722,6 +2283,7 @@ macro_rules! engine_conditions {
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::own_conditions::MysqlOriginalCondition> for $conditions {
             fn from(own: $crate::mysql::own_conditions::MysqlOriginalCondition) -> Self {
                 Self::Mysql(own)
@@ -1729,6 +2291,7 @@ macro_rules! engine_conditions {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mysql")]
         impl<'a> From<&'a $conditions> for Option<&'a $crate::mysql::own_conditions::MysqlOriginalCondition> {
             fn from(any: &'a $conditions) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1736,6 +2299,7 @@ macro_rules! engine_conditions {
             }
         }
 
+        #[cfg(feature = "clickhouse")]
         impl From<$crate::clickhouse::own_conditions::ClickhouseCondition> for $conditions {
             fn from(own: $crate::clickhouse::own_conditions::ClickhouseCondition) -> Self {
                 Self::Clickhouse(own)
@@ -1743,6 +2307,7 @@ macro_rules! engine_conditions {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "clickhouse")]
         impl<'a> From<&'a $conditions> for Option<&'a $crate::clickhouse::own_conditions::ClickhouseCondition> {
             fn from(any: &'a $conditions) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -1758,21 +2323,27 @@ macro_rules! engine_kept {
     (scan, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql(Box<$crate::mssql::snapshot_facts::MssqlSnapshotFacts>),
         }
 
         impl ::culprit_model::own_facts::ShareOwn for $union {
             fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
-                match self { Self::Mssql(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
             }
         }
 
         impl ::culprit_model::own_facts::DescribesScan for $union {
             fn validate(&self, server: &::culprit_model::ServerInfo, identity: Option<&::culprit_model::DatabaseIdentity>) -> ::culprit_model::Result<()> {
-                match self { Self::Mssql(own) => ::culprit_model::own_facts::DescribesScan::validate(&**own, server, identity), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_model::own_facts::DescribesScan::validate(&**own, server, identity), }
+            }
+
+            fn has_plan_cache(&self) -> bool {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_model::own_facts::DescribesScan::has_plan_cache(&**own), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::snapshot_facts::MssqlSnapshotFacts> for $union {
             fn from(own: $crate::mssql::snapshot_facts::MssqlSnapshotFacts) -> Self {
                 Self::Mssql(Box::new(own))
@@ -1780,6 +2351,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl From<$union> for Option<$crate::mssql::snapshot_facts::MssqlSnapshotFacts> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Mssql(own) => Some(*own), _ => None }
@@ -1787,6 +2359,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::snapshot_facts::MssqlSnapshotFacts> for $union {
             fn lend(&self) -> Option<&$crate::mssql::snapshot_facts::MssqlSnapshotFacts> {
                 match self { Self::Mssql(own) => Some(own), _ => None }
@@ -1794,6 +2367,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::mssql::snapshot_facts::MssqlSnapshotFacts> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::mssql::snapshot_facts::MssqlSnapshotFacts> {
                 match self { Self::Mssql(own) => Some(own), _ => None }
@@ -1803,23 +2377,27 @@ macro_rules! engine_kept {
     (table, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql(Box<$crate::mssql::catalog::projection::MssqlTableExt>),
+            #[cfg(feature = "postgres")]
             Postgres(Box<$crate::postgres::timescale::HypertableStorage>),
+            #[cfg(feature = "yugabyte")]
             Yugabyte(Box<$crate::yugabyte::catalog_scan::DocdbTable>),
         }
 
         impl ::culprit_model::own_facts::ShareOwn for $union {
             fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
-                match self { Self::Mssql(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Postgres(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Yugabyte(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), #[cfg(feature = "postgres")] Self::Postgres(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
             }
         }
 
         impl ::culprit_model::own_facts::OwnTable for $union {
             fn parts(&self) -> Vec<(&str, &str)> {
-                match self { Self::Mssql(own) => ::culprit_model::own_facts::OwnTable::parts(&**own), Self::Postgres(own) => ::culprit_model::own_facts::OwnTable::parts(&**own), Self::Yugabyte(own) => ::culprit_model::own_facts::OwnTable::parts(&**own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_model::own_facts::OwnTable::parts(&**own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_model::own_facts::OwnTable::parts(&**own), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => ::culprit_model::own_facts::OwnTable::parts(&**own), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::catalog::projection::MssqlTableExt> for $union {
             fn from(own: $crate::mssql::catalog::projection::MssqlTableExt) -> Self {
                 Self::Mssql(Box::new(own))
@@ -1827,6 +2405,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl From<$union> for Option<$crate::mssql::catalog::projection::MssqlTableExt> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Mssql(own) => Some(*own), _ => None }
@@ -1834,6 +2413,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::catalog::projection::MssqlTableExt> for $union {
             fn lend(&self) -> Option<&$crate::mssql::catalog::projection::MssqlTableExt> {
                 match self { Self::Mssql(own) => Some(own), _ => None }
@@ -1841,12 +2421,14 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::mssql::catalog::projection::MssqlTableExt> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::mssql::catalog::projection::MssqlTableExt> {
                 match self { Self::Mssql(own) => Some(own), _ => None }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::timescale::HypertableStorage> for $union {
             fn from(own: $crate::postgres::timescale::HypertableStorage) -> Self {
                 Self::Postgres(Box::new(own))
@@ -1854,6 +2436,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl From<$union> for Option<$crate::postgres::timescale::HypertableStorage> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Postgres(own) => Some(*own), _ => None }
@@ -1861,6 +2444,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::timescale::HypertableStorage> for $union {
             fn lend(&self) -> Option<&$crate::postgres::timescale::HypertableStorage> {
                 match self { Self::Postgres(own) => Some(own), _ => None }
@@ -1868,12 +2452,14 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::postgres::timescale::HypertableStorage> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::postgres::timescale::HypertableStorage> {
                 match self { Self::Postgres(own) => Some(own), _ => None }
             }
         }
 
+        #[cfg(feature = "yugabyte")]
         impl From<$crate::yugabyte::catalog_scan::DocdbTable> for $union {
             fn from(own: $crate::yugabyte::catalog_scan::DocdbTable) -> Self {
                 Self::Yugabyte(Box::new(own))
@@ -1881,6 +2467,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl From<$union> for Option<$crate::yugabyte::catalog_scan::DocdbTable> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Yugabyte(own) => Some(*own), _ => None }
@@ -1888,6 +2475,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::catalog_scan::DocdbTable> for $union {
             fn lend(&self) -> Option<&$crate::yugabyte::catalog_scan::DocdbTable> {
                 match self { Self::Yugabyte(own) => Some(own), _ => None }
@@ -1895,6 +2483,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::catalog_scan::DocdbTable> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::catalog_scan::DocdbTable> {
                 match self { Self::Yugabyte(own) => Some(own), _ => None }
@@ -1904,16 +2493,19 @@ macro_rules! engine_kept {
     (index, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql(Box<$crate::mssql::catalog::projection::MssqlIndexExt>),
+            #[cfg(feature = "yugabyte")]
             Yugabyte(Box<$crate::yugabyte::catalog_scan::DocdbIndex>),
         }
 
         impl ::culprit_model::own_facts::ShareOwn for $union {
             fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
-                match self { Self::Mssql(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Yugabyte(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::catalog::projection::MssqlIndexExt> for $union {
             fn from(own: $crate::mssql::catalog::projection::MssqlIndexExt) -> Self {
                 Self::Mssql(Box::new(own))
@@ -1921,6 +2513,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl From<$union> for Option<$crate::mssql::catalog::projection::MssqlIndexExt> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Mssql(own) => Some(*own), _ => None }
@@ -1928,6 +2521,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::catalog::projection::MssqlIndexExt> for $union {
             fn lend(&self) -> Option<&$crate::mssql::catalog::projection::MssqlIndexExt> {
                 match self { Self::Mssql(own) => Some(own), _ => None }
@@ -1935,12 +2529,14 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::mssql::catalog::projection::MssqlIndexExt> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::mssql::catalog::projection::MssqlIndexExt> {
                 match self { Self::Mssql(own) => Some(own), _ => None }
             }
         }
 
+        #[cfg(feature = "yugabyte")]
         impl From<$crate::yugabyte::catalog_scan::DocdbIndex> for $union {
             fn from(own: $crate::yugabyte::catalog_scan::DocdbIndex) -> Self {
                 Self::Yugabyte(Box::new(own))
@@ -1948,6 +2544,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl From<$union> for Option<$crate::yugabyte::catalog_scan::DocdbIndex> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Yugabyte(own) => Some(*own), _ => None }
@@ -1955,6 +2552,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::catalog_scan::DocdbIndex> for $union {
             fn lend(&self) -> Option<&$crate::yugabyte::catalog_scan::DocdbIndex> {
                 match self { Self::Yugabyte(own) => Some(own), _ => None }
@@ -1962,6 +2560,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::catalog_scan::DocdbIndex> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::catalog_scan::DocdbIndex> {
                 match self { Self::Yugabyte(own) => Some(own), _ => None }
@@ -1971,17 +2570,27 @@ macro_rules! engine_kept {
     (query, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql(Box<$crate::mssql::query_store::compilation::CompileHistory>),
+            #[cfg(feature = "yugabyte")]
             Yugabyte(Box<$crate::yugabyte::statement_metrics::DocdbStatementMetrics>),
+            #[cfg(feature = "clickhouse")]
             Clickhouse(Box<$crate::clickhouse::evidence::ClickHouseQueryResources>),
         }
 
         impl ::culprit_model::own_facts::ShareOwn for $union {
             fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
-                match self { Self::Mssql(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Yugabyte(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Clickhouse(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), #[cfg(feature = "clickhouse")] Self::Clickhouse(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
             }
         }
 
+        impl ::culprit_model::own_facts::OwnQuery for $union {
+            fn compilation_memory(&self) -> ::std::option::Option<::culprit_model::resources::CompilationMemory> {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_model::own_facts::OwnQuery::compilation_memory(&**own), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => ::culprit_model::own_facts::OwnQuery::compilation_memory(&**own), #[cfg(feature = "clickhouse")] Self::Clickhouse(ref own) => ::culprit_model::own_facts::OwnQuery::compilation_memory(&**own), }
+            }
+        }
+
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::query_store::compilation::CompileHistory> for $union {
             fn from(own: $crate::mssql::query_store::compilation::CompileHistory) -> Self {
                 Self::Mssql(Box::new(own))
@@ -1989,6 +2598,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl From<$union> for Option<$crate::mssql::query_store::compilation::CompileHistory> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Mssql(own) => Some(*own), _ => None }
@@ -1996,6 +2606,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::query_store::compilation::CompileHistory> for $union {
             fn lend(&self) -> Option<&$crate::mssql::query_store::compilation::CompileHistory> {
                 match self { Self::Mssql(own) => Some(own), _ => None }
@@ -2003,12 +2614,14 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::mssql::query_store::compilation::CompileHistory> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::mssql::query_store::compilation::CompileHistory> {
                 match self { Self::Mssql(own) => Some(own), _ => None }
             }
         }
 
+        #[cfg(feature = "yugabyte")]
         impl From<$crate::yugabyte::statement_metrics::DocdbStatementMetrics> for $union {
             fn from(own: $crate::yugabyte::statement_metrics::DocdbStatementMetrics) -> Self {
                 Self::Yugabyte(Box::new(own))
@@ -2016,6 +2629,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl From<$union> for Option<$crate::yugabyte::statement_metrics::DocdbStatementMetrics> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Yugabyte(own) => Some(*own), _ => None }
@@ -2023,6 +2637,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::statement_metrics::DocdbStatementMetrics> for $union {
             fn lend(&self) -> Option<&$crate::yugabyte::statement_metrics::DocdbStatementMetrics> {
                 match self { Self::Yugabyte(own) => Some(own), _ => None }
@@ -2030,12 +2645,14 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::statement_metrics::DocdbStatementMetrics> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::statement_metrics::DocdbStatementMetrics> {
                 match self { Self::Yugabyte(own) => Some(own), _ => None }
             }
         }
 
+        #[cfg(feature = "clickhouse")]
         impl From<$crate::clickhouse::evidence::ClickHouseQueryResources> for $union {
             fn from(own: $crate::clickhouse::evidence::ClickHouseQueryResources) -> Self {
                 Self::Clickhouse(Box::new(own))
@@ -2043,6 +2660,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "clickhouse")]
         impl From<$union> for Option<$crate::clickhouse::evidence::ClickHouseQueryResources> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Clickhouse(own) => Some(*own), _ => None }
@@ -2050,6 +2668,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "clickhouse")]
         impl ::culprit_protocol::own_rows::Lends<$crate::clickhouse::evidence::ClickHouseQueryResources> for $union {
             fn lend(&self) -> Option<&$crate::clickhouse::evidence::ClickHouseQueryResources> {
                 match self { Self::Clickhouse(own) => Some(own), _ => None }
@@ -2057,6 +2676,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "clickhouse")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::clickhouse::evidence::ClickHouseQueryResources> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::clickhouse::evidence::ClickHouseQueryResources> {
                 match self { Self::Clickhouse(own) => Some(own), _ => None }
@@ -2066,15 +2686,17 @@ macro_rules! engine_kept {
     (retries, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "yugabyte")]
             Yugabyte(Box<$crate::yugabyte::retries::StatementRetryCounts>),
         }
 
         impl ::culprit_model::own_facts::ShareOwn for $union {
             fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
-                match self { Self::Yugabyte(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+                match *self { #[cfg(feature = "yugabyte")] Self::Yugabyte(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
             }
         }
 
+        #[cfg(feature = "yugabyte")]
         impl From<$crate::yugabyte::retries::StatementRetryCounts> for $union {
             fn from(own: $crate::yugabyte::retries::StatementRetryCounts) -> Self {
                 Self::Yugabyte(Box::new(own))
@@ -2082,6 +2704,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl From<$union> for Option<$crate::yugabyte::retries::StatementRetryCounts> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Yugabyte(own) => Some(*own), _ => None }
@@ -2089,6 +2712,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::retries::StatementRetryCounts> for $union {
             fn lend(&self) -> Option<&$crate::yugabyte::retries::StatementRetryCounts> {
                 match self { Self::Yugabyte(own) => Some(own), _ => None }
@@ -2096,6 +2720,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "yugabyte")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::retries::StatementRetryCounts> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::retries::StatementRetryCounts> {
                 match self { Self::Yugabyte(own) => Some(own), _ => None }
@@ -2105,15 +2730,19 @@ macro_rules! engine_kept {
     (command, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "postgres")]
             Postgres(Box<$crate::postgres::family::maintenance_command::MaintenanceCommand>),
+            #[cfg(all(feature = "yugabyte", not(feature = "postgres")))]
+            Postgres(Box<$crate::yugabyte::family::maintenance_command::MaintenanceCommand>),
         }
 
         impl ::culprit_model::own_facts::ShareOwn for $union {
             fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
-                match self { Self::Postgres(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+                match *self { #[cfg(feature = "postgres")] Self::Postgres(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::family::maintenance_command::MaintenanceCommand> for $union {
             fn from(own: $crate::postgres::family::maintenance_command::MaintenanceCommand) -> Self {
                 Self::Postgres(Box::new(own))
@@ -2121,6 +2750,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl From<$union> for Option<$crate::postgres::family::maintenance_command::MaintenanceCommand> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Postgres(own) => Some(*own), _ => None }
@@ -2128,6 +2758,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::family::maintenance_command::MaintenanceCommand> for $union {
             fn lend(&self) -> Option<&$crate::postgres::family::maintenance_command::MaintenanceCommand> {
                 match self { Self::Postgres(own) => Some(own), _ => None }
@@ -2135,8 +2766,40 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::postgres::family::maintenance_command::MaintenanceCommand> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::postgres::family::maintenance_command::MaintenanceCommand> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        #[cfg(all(feature = "yugabyte", not(feature = "postgres")))]
+        impl From<$crate::yugabyte::family::maintenance_command::MaintenanceCommand> for $union {
+            fn from(own: $crate::yugabyte::family::maintenance_command::MaintenanceCommand) -> Self {
+                Self::Postgres(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(all(feature = "yugabyte", not(feature = "postgres")))]
+        impl From<$union> for Option<$crate::yugabyte::family::maintenance_command::MaintenanceCommand> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Postgres(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(all(feature = "yugabyte", not(feature = "postgres")))]
+        impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::family::maintenance_command::MaintenanceCommand> for $union {
+            fn lend(&self) -> Option<&$crate::yugabyte::family::maintenance_command::MaintenanceCommand> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(all(feature = "yugabyte", not(feature = "postgres")))]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::family::maintenance_command::MaintenanceCommand> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::family::maintenance_command::MaintenanceCommand> {
                 match self { Self::Postgres(own) => Some(own), _ => None }
             }
         }
@@ -2144,15 +2807,17 @@ macro_rules! engine_kept {
     (wait, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "postgres")]
             Postgres(Box<$crate::postgres::maintenance_progress::PostgresIndexBuildWait>),
         }
 
         impl ::culprit_model::own_facts::ShareOwn for $union {
             fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
-                match self { Self::Postgres(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+                match *self { #[cfg(feature = "postgres")] Self::Postgres(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::maintenance_progress::PostgresIndexBuildWait> for $union {
             fn from(own: $crate::postgres::maintenance_progress::PostgresIndexBuildWait) -> Self {
                 Self::Postgres(Box::new(own))
@@ -2160,6 +2825,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl From<$union> for Option<$crate::postgres::maintenance_progress::PostgresIndexBuildWait> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Postgres(own) => Some(*own), _ => None }
@@ -2167,6 +2833,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::maintenance_progress::PostgresIndexBuildWait> for $union {
             fn lend(&self) -> Option<&$crate::postgres::maintenance_progress::PostgresIndexBuildWait> {
                 match self { Self::Postgres(own) => Some(own), _ => None }
@@ -2174,6 +2841,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::postgres::maintenance_progress::PostgresIndexBuildWait> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::postgres::maintenance_progress::PostgresIndexBuildWait> {
                 match self { Self::Postgres(own) => Some(own), _ => None }
@@ -2183,15 +2851,17 @@ macro_rules! engine_kept {
     (conflict, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "postgres")]
             Postgres(Box<$crate::postgres::secondary_recovery::RecoveryConflictChange>),
         }
 
         impl ::culprit_model::own_facts::ShareOwn for $union {
             fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
-                match self { Self::Postgres(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+                match *self { #[cfg(feature = "postgres")] Self::Postgres(ref mut own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::secondary_recovery::RecoveryConflictChange> for $union {
             fn from(own: $crate::postgres::secondary_recovery::RecoveryConflictChange) -> Self {
                 Self::Postgres(Box::new(own))
@@ -2199,6 +2869,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl From<$union> for Option<$crate::postgres::secondary_recovery::RecoveryConflictChange> {
             fn from(kept: $union) -> Self {
                 match kept { $union::Postgres(own) => Some(*own), _ => None }
@@ -2206,6 +2877,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::secondary_recovery::RecoveryConflictChange> for $union {
             fn lend(&self) -> Option<&$crate::postgres::secondary_recovery::RecoveryConflictChange> {
                 match self { Self::Postgres(own) => Some(own), _ => None }
@@ -2213,6 +2885,7 @@ macro_rules! engine_kept {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::LendsMut<$crate::postgres::secondary_recovery::RecoveryConflictChange> for $union {
             fn lend_mut(&mut self) -> Option<&mut $crate::postgres::secondary_recovery::RecoveryConflictChange> {
                 match self { Self::Postgres(own) => Some(own), _ => None }
@@ -2227,46 +2900,50 @@ macro_rules! engine_signals {
     ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, shown by $Fact:ident, read from $Source:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::diagnostic_signal::MssqlDiagnosticSignal),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::diagnostic_signal::PostgresDiagnosticSignal),
         }
 
         impl ::culprit_check_kit::own_signals::OwnSignal for $union {
             fn is_valid(&self) -> bool {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::is_valid(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::is_valid(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::is_valid(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::is_valid(own), }
             }
             fn activity_key(&self) -> &::culprit_model::ActivityKey {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::activity_key(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::activity_key(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::activity_key(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::activity_key(own), }
             }
             fn name(&self) -> ::culprit_check_kit::own_signals::SignalName {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::name(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::name(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::name(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::name(own), }
             }
             fn general_question(&self) -> ::culprit_check_kit::own_signals::GeneralQuestion {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), }
             }
             fn seen_by_read(&self) -> ::std::option::Option<::culprit_protocol::own_focus::SeenByRead<'_>> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::seen_by_read(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::seen_by_read(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::seen_by_read(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::seen_by_read(own), }
             }
             fn after_restart(&self) -> ::culprit_protocol::diagnostic_revision::AfterRestart {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::after_restart(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::after_restart(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::after_restart(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::after_restart(own), }
             }
             fn fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), }
             }
             fn unanswered<Details: ::culprit_protocol::activity::NativeSessionDetails, Lock: ::culprit_protocol::activity::ActivityLock, Origin>(&self, case: ::culprit_check_kit::own_signals::Unexplained<'_>, seen: ::std::option::Option<::culprit_check_kit::own_signals::SeenInPoll<'_, Details, Lock, Origin>>) -> ::culprit_model::Result<::culprit_check_kit::own_signals::OwnWords> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::unanswered(own, case, seen), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::unanswered(own, case, seen), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::unanswered(own, case, seen), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::unanswered(own, case, seen), }
             }
             fn missing_right(&self) -> ::std::option::Option<::culprit_model::i18n::Message> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::missing_right(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::missing_right(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::missing_right(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::missing_right(own), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::diagnostic_signal::MssqlDiagnosticSignal> for $union {
             fn lend(&self) -> Option<&$crate::mssql::diagnostic_signal::MssqlDiagnosticSignal> {
                 if let Self::Mssql(own) = self { Some(own) } else { None }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::diagnostic_signal::PostgresDiagnosticSignal> for $union {
             fn lend(&self) -> Option<&$crate::postgres::diagnostic_signal::PostgresDiagnosticSignal> {
                 if let Self::Postgres(own) = self { Some(own) } else { None }
@@ -2275,22 +2952,23 @@ macro_rules! engine_signals {
 
         impl ::culprit_check_kit::incident_limit::Trouble for $union {
             fn responsible(&self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility {
-                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::responsible(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::responsible(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::incident_limit::Trouble::responsible(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::incident_limit::Trouble::responsible(own), }
             }
             fn trigger(&self) -> ::culprit_protocol::recipes::Trigger {
-                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::trigger(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::trigger(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::incident_limit::Trouble::trigger(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::incident_limit::Trouble::trigger(own), }
             }
             fn incident_limit(&self) -> ::std::option::Option<::culprit_check_kit::incident_limit::IncidentLimit> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::incident_limit(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::incident_limit(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::incident_limit::Trouble::incident_limit(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::incident_limit::Trouble::incident_limit(own), }
             }
             fn shared_trouble(&self) -> ::std::option::Option<::std::borrow::Cow<'_, str>> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::shared_trouble(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::shared_trouble(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::incident_limit::Trouble::shared_trouble(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::incident_limit::Trouble::shared_trouble(own), }
             }
             fn contended(&self) -> ::std::option::Option<::culprit_protocol::blocking::Contended> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::incident_limit::Trouble::contended(own), Self::Postgres(own) => ::culprit_check_kit::incident_limit::Trouble::contended(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::incident_limit::Trouble::contended(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::incident_limit::Trouble::contended(own), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::diagnostic_signal::MssqlDiagnosticSignal> for $union {
             fn from(own: $crate::mssql::diagnostic_signal::MssqlDiagnosticSignal) -> Self {
                 Self::Mssql(own)
@@ -2298,6 +2976,7 @@ macro_rules! engine_signals {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mssql")]
         impl<'a> From<&'a $union> for Option<&'a $crate::mssql::diagnostic_signal::MssqlDiagnosticSignal> {
             fn from(any: &'a $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -2305,6 +2984,7 @@ macro_rules! engine_signals {
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::diagnostic_signal::PostgresDiagnosticSignal> for $union {
             fn from(own: $crate::postgres::diagnostic_signal::PostgresDiagnosticSignal) -> Self {
                 Self::Postgres(own)
@@ -2312,6 +2992,7 @@ macro_rules! engine_signals {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "postgres")]
         impl<'a> From<&'a $union> for Option<&'a $crate::postgres::diagnostic_signal::PostgresDiagnosticSignal> {
             fn from(any: &'a $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -2321,22 +3002,23 @@ macro_rules! engine_signals {
 
         impl ::culprit_protocol::own_focus::BuildsOn for $union {
             fn built_from(&self) -> Option<::culprit_protocol::own_focus::BuiltFrom<'_>> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::BuildsOn::built_from(own), Self::Postgres(_) => None, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::BuildsOn::built_from(own), #[cfg(feature = "postgres")] Self::Postgres(_) => None, }
             }
         }
 
         impl ::culprit_protocol::own_focus::Provable<$Source, $Request, $Fact> for $union {
             fn is_shown_by_poll(&self, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>) -> ::culprit_model::Result<bool> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll), Self::Postgres(_) => Ok(false), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll), #[cfg(feature = "postgres")] Self::Postgres(_) => Ok(false), }
             }
 
             fn is_shown_by_row(&self, row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_own_row::<_, $Request, _, _>(own, row), Self::Postgres(_) => false, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::is_shown_by_own_row::<_, $Request, _, _>(own, row), #[cfg(feature = "postgres")] Self::Postgres(_) => false, }
             }
         }
 
         impl ::culprit_protocol::own_focus::FromLaterRow<$Source, $Request, $Fact> for $union {
             fn from_later_row(row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>) -> ::culprit_model::Result<::culprit_protocol::diagnostic_revision::FocusPlan<Self>> {
+                #[cfg(feature = "mssql")]
                 if let Some(plan) = ::culprit_protocol::own_focus::from_own_row::<_, _, _, _, $crate::mssql::diagnostic_signal::MssqlDiagnosticSignal>(row, poll)? { return Ok(plan.bind(|own| Self::Mssql(*own))); }
                 Ok(::culprit_protocol::diagnostic_revision::FocusPlan::NotRequired)
             }
@@ -2350,74 +3032,105 @@ macro_rules! engine_sessions {
     ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::activity::session_context::MssqlSessionContext),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::family::activity_point::BackendSample),
+            #[cfg(all(feature = "yugabyte", not(feature = "postgres")))]
+            Postgres($crate::yugabyte::family::activity_point::BackendSample),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::session_context::MysqlSessionContext),
         }
 
         // A key alone never says which engine it belongs to. So the union leaves that answer out, and it stays a no.
         impl ::culprit_protocol::activity::NativeSessionDetails for $union {
             fn fits_engine(&self, engine: &::culprit_model::EngineId) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::fits_engine(own, engine), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::fits_engine(own, engine), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::fits_engine(own, engine), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::fits_engine(own, engine), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::fits_engine(own, engine), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::fits_engine(own, engine), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::fits_engine(own, engine), }
             }
             fn is_valid_in<Host>(&self, context: &::culprit_protocol::activity::ActivitySessionContext<Host>, key: &::culprit_model::ActivityKey, idle: bool) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::is_valid_in(own, context, key, idle), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::is_valid_in(own, context, key, idle), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::is_valid_in(own, context, key, idle), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::is_valid_in(own, context, key, idle), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::is_valid_in(own, context, key, idle), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::is_valid_in(own, context, key, idle), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::is_valid_in(own, context, key, idle), }
             }
             fn has_established_generation(&self, key: &::culprit_model::ActivityKey) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::has_established_generation(own, key), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::has_established_generation(own, key), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::has_established_generation(own, key), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::has_established_generation(own, key), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::has_established_generation(own, key), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::has_established_generation(own, key), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::has_established_generation(own, key), }
             }
             fn open_transaction(&self) -> ::std::option::Option<&str> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::open_transaction(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::open_transaction(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::open_transaction(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::open_transaction(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::open_transaction(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::open_transaction(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::open_transaction(own), }
             }
             fn last_request(&self) -> ::std::option::Option<(&str, &str)> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), }
             }
             fn transaction_began_with_request(&self) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_began_with_request(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_began_with_request(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_began_with_request(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_began_with_request(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_began_with_request(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_began_with_request(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_began_with_request(own), }
             }
             fn counted_waiters(&self) -> ::std::option::Option<::culprit_protocol::activity::CountedWaiters> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), }
             }
             fn unnamed_waiters(&self) -> ::std::option::Option<::culprit_protocol::activity::UnnamedWaiters> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::unnamed_waiters(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::unnamed_waiters(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::unnamed_waiters(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::unnamed_waiters(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::unnamed_waiters(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::unnamed_waiters(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::unnamed_waiters(own), }
             }
             fn unseen_owner(&self, owner: &str) -> ::std::option::Option<&::culprit_model::derived_diagnosis::DerivedUnseen> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, owner), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, owner), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, owner), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, owner), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, owner), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, owner), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, owner), }
             }
             fn history_name(&self) -> ::std::option::Option<::culprit_model::NativeIdentity> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::history_name(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::history_name(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::history_name(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::history_name(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::history_name(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::history_name(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::history_name(own), }
             }
             fn remembers_ended_work(&self) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::remembers_ended_work(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::remembers_ended_work(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::remembers_ended_work(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::remembers_ended_work(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::remembers_ended_work(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::remembers_ended_work(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::remembers_ended_work(own), }
             }
             fn plan_id(&self) -> ::std::option::Option<&str> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::plan_id(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::plan_id(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::plan_id(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::plan_id(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::plan_id(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::plan_id(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::plan_id(own), }
             }
             fn run_keys(&self, request: ::culprit_protocol::activity::RunningRequest<'_>) -> Vec<::culprit_protocol::activity::RunKey> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), }
             }
             fn query_memory(&self) -> ::std::option::Option<&[::culprit_protocol::activity::QueryMemory]> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::query_memory(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::query_memory(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::query_memory(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::query_memory(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::query_memory(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::query_memory(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::query_memory(own), }
             }
             fn transaction_log(&self) -> ::std::option::Option<::culprit_protocol::activity::TransactionLog> {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), }
             }
             fn hide_for_sharing(&mut self) {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::hide_for_sharing(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::hide_for_sharing(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::hide_for_sharing(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref mut own) => ::culprit_protocol::activity::NativeSessionDetails::hide_for_sharing(own), #[cfg(feature = "postgres")] Self::Postgres(ref mut own) => ::culprit_protocol::activity::NativeSessionDetails::hide_for_sharing(own), #[cfg(all(feature = "yugabyte", not(feature = "postgres")))] Self::Postgres(ref mut own) => ::culprit_protocol::activity::NativeSessionDetails::hide_for_sharing(own), #[cfg(feature = "mysql")] Self::Mysql(ref mut own) => ::culprit_protocol::activity::NativeSessionDetails::hide_for_sharing(own), }
             }
         }
+        #[cfg(feature = "mssql")]
+        impl From<$crate::mssql::activity::session_context::MssqlSessionContext> for $union {
+            fn from(native: $crate::mssql::activity::session_context::MssqlSessionContext) -> Self { Self::Mssql(native) }
+        }
+        #[cfg(feature = "mssql")]
 
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::activity::session_context::MssqlSessionContext> for $union {
             fn lend(&self) -> Option<&$crate::mssql::activity::session_context::MssqlSessionContext> {
                 match self { Self::Mssql(own) => Some(own), _ => None }
             }
         }
+        #[cfg(feature = "postgres")]
+        impl From<$crate::postgres::family::activity_point::BackendSample> for $union {
+            fn from(native: $crate::postgres::family::activity_point::BackendSample) -> Self { Self::Postgres(native) }
+        }
+        #[cfg(feature = "postgres")]
 
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::family::activity_point::BackendSample> for $union {
             fn lend(&self) -> Option<&$crate::postgres::family::activity_point::BackendSample> {
                 match self { Self::Postgres(own) => Some(own), _ => None }
             }
         }
+        #[cfg(all(feature = "yugabyte", not(feature = "postgres")))]
+        impl From<$crate::yugabyte::family::activity_point::BackendSample> for $union {
+            fn from(native: $crate::yugabyte::family::activity_point::BackendSample) -> Self { Self::Postgres(native) }
+        }
+        #[cfg(all(feature = "yugabyte", not(feature = "postgres")))]
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::family::activity_point::BackendSample> for $union {
+            fn lend(&self) -> Option<&$crate::yugabyte::family::activity_point::BackendSample> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+        #[cfg(feature = "mysql")]
+        impl From<$crate::mysql::session_context::MysqlSessionContext> for $union {
+            fn from(native: $crate::mysql::session_context::MysqlSessionContext) -> Self { Self::Mysql(native) }
+        }
+        #[cfg(feature = "mysql")]
 
         impl ::culprit_protocol::own_rows::Lends<$crate::mysql::session_context::MysqlSessionContext> for $union {
             fn lend(&self) -> Option<&$crate::mysql::session_context::MysqlSessionContext> {
@@ -2439,14 +3152,17 @@ macro_rules! engine_settings {
     ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::catalog::settings::MssqlSettingsFormat),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::settings::cohort::PostgresSettingsFormat),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::settings::MysqlSettingsFormat),
         }
 
         impl $union {
             $vis fn engine(self) -> ::culprit_model::EngineId {
-                match self { Self::Mssql(_) => $crate::mssql::ID, Self::Postgres(_) => $crate::postgres::ID, Self::Mysql(_) => $crate::mysql::ID, }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(_) => $crate::mssql::ID, #[cfg(feature = "postgres")] Self::Postgres(_) => $crate::postgres::ID, #[cfg(feature = "mysql")] Self::Mysql(_) => $crate::mysql::ID, }
             }
 
             fn owner(&self) -> Option<::culprit_model::EngineId> {
@@ -2456,37 +3172,40 @@ macro_rules! engine_settings {
 
         impl ::culprit_check_kit::own_settings::OwnSettings for $union {
             fn project(self, row: &::culprit_protocol::settings::SettingObservation) -> Option<::culprit_model::catalog::Setting> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::project(own, row), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::project(own, row), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::project(own, row), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::project(own, row), #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::project(own, row), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::project(own, row), }
             }
             fn product_version(self, version: &str) -> Option<(&'static str, String)> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_version(own, version), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::product_version(own, version), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_version(own, version), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_version(own, version), #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::product_version(own, version), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_version(own, version), }
             }
             fn product_label(self, product: &::culprit_model::products::ProductDescriptor, version: &str) -> String {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_label(own, product, version), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::product_label(own, product, version), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_label(own, product, version), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_label(own, product, version), #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::product_label(own, product, version), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::product_label(own, product, version), }
             }
             fn platform(self) -> Option<::culprit_model::Platform> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::platform(own), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::platform(own), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::platform(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::platform(own), #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::platform(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::platform(own), }
             }
             fn partition(self, read: &::culprit_protocol::NativeReadContext) -> Option<&::culprit_protocol::SourcePartition> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::partition(own, read), }
             }
             fn governs(self, row: &::culprit_protocol::settings::SettingObservation, database_writable: Option<bool>) -> Option<bool> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::governs(own, row, database_writable), Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::governs(own, row, database_writable), Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::governs(own, row, database_writable), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_check_kit::own_settings::OwnSettings::governs(own, row, database_writable), #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_check_kit::own_settings::OwnSettings::governs(own, row, database_writable), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_check_kit::own_settings::OwnSettings::governs(own, row, database_writable), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::catalog::settings::MssqlSettingsFormat> for $union {
             fn from(own: $crate::mssql::catalog::settings::MssqlSettingsFormat) -> Self {
                 Self::Mssql(own)
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::settings::cohort::PostgresSettingsFormat> for $union {
             fn from(own: $crate::postgres::settings::cohort::PostgresSettingsFormat) -> Self {
                 Self::Postgres(own)
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::settings::MysqlSettingsFormat> for $union {
             fn from(own: $crate::mysql::settings::MysqlSettingsFormat) -> Self {
                 Self::Mysql(own)
@@ -2502,21 +3221,27 @@ macro_rules! engine_locks {
     ($(#[$meta:meta])* $vis:vis enum $union:ident; $(#[$about:meta])* $seen:vis enum $resource:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::activity::locks::MssqlActivityLock),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::relation_locks::PostgresLockPoint),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::metadata_locks::MysqlMetadataLockPoint),
         }
 
         $(#[$about])*
         $seen enum $resource {
+            #[cfg(feature = "mssql")]
             Mssql(<$crate::mssql::activity::locks::MssqlActivityLock as ::culprit_protocol::blocking::queue::QueueLock>::Resource),
+            #[cfg(feature = "postgres")]
             Postgres(<$crate::postgres::relation_locks::PostgresLockPoint as ::culprit_protocol::blocking::queue::QueueLock>::Resource),
+            #[cfg(feature = "mysql")]
             Mysql(<$crate::mysql::metadata_locks::MysqlMetadataLockPoint as ::culprit_protocol::blocking::queue::QueueLock>::Resource),
         }
 
         impl ::culprit_protocol::activity::ActivityLock for $union {
             fn is_valid_for_lock<Native>(&self, key: &::culprit_model::ActivityKey, lock: &::culprit_protocol::activity::LockWait<Native>) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::activity::ActivityLock::is_valid_for_lock(own, key, lock), Self::Postgres(own) => ::culprit_protocol::activity::ActivityLock::is_valid_for_lock(own, key, lock), Self::Mysql(own) => ::culprit_protocol::activity::ActivityLock::is_valid_for_lock(own, key, lock), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::activity::ActivityLock::is_valid_for_lock(own, key, lock), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::activity::ActivityLock::is_valid_for_lock(own, key, lock), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::activity::ActivityLock::is_valid_for_lock(own, key, lock), }
             }
         }
 
@@ -2524,7 +3249,7 @@ macro_rules! engine_locks {
             type Resource = $resource;
 
             fn queue_point(&self) -> ::std::option::Option<::culprit_protocol::blocking::queue::QueuePoint<$resource>> {
-                match self { Self::Mssql(own) => ::culprit_protocol::blocking::queue::QueueLock::queue_point(own).map(|point| point.map_resource($resource::Mssql)), Self::Postgres(own) => ::culprit_protocol::blocking::queue::QueueLock::queue_point(own).map(|point| point.map_resource($resource::Postgres)), Self::Mysql(own) => ::culprit_protocol::blocking::queue::QueueLock::queue_point(own).map(|point| point.map_resource($resource::Mysql)), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::blocking::queue::QueueLock::queue_point(own).map(|point| point.map_resource($resource::Mssql)), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::blocking::queue::QueueLock::queue_point(own).map(|point| point.map_resource($resource::Postgres)), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::blocking::queue::QueueLock::queue_point(own).map(|point| point.map_resource($resource::Mysql)), }
             }
         }
 
@@ -2532,76 +3257,85 @@ macro_rules! engine_locks {
             type Relation = $resource;
 
             fn output_for(&self, owner: &::culprit_protocol::activity::ActivityWaitOwner) -> ::std::result::Result<::std::option::Option<::culprit_protocol::blocking::output::OutputPoint<'_, $resource>>, ::culprit_model::blocking::OutputBlockingIssue> {
-                match self { Self::Mssql(own) => ::culprit_protocol::blocking::output::OutputLock::output_for(own, owner).map(|found| found.map(|point| point.map_relation($resource::Mssql))), Self::Postgres(own) => ::culprit_protocol::blocking::output::OutputLock::output_for(own, owner).map(|found| found.map(|point| point.map_relation($resource::Postgres))), Self::Mysql(own) => ::culprit_protocol::blocking::output::OutputLock::output_for(own, owner).map(|found| found.map(|point| point.map_relation($resource::Mysql))), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::blocking::output::OutputLock::output_for(own, owner).map(|found| found.map(|point| point.map_relation($resource::Mssql))), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::blocking::output::OutputLock::output_for(own, owner).map(|found| found.map(|point| point.map_relation($resource::Postgres))), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::blocking::output::OutputLock::output_for(own, owner).map(|found| found.map(|point| point.map_relation($resource::Mysql))), }
             }
         }
 
         impl ::culprit_protocol::blocking::own_lock::OwnLock for $union {
             fn waiter(&self) -> &::culprit_model::ActivityKey {
-                match self { Self::Mssql(own) => ::culprit_protocol::blocking::own_lock::OwnLock::waiter(own), Self::Postgres(own) => ::culprit_protocol::blocking::own_lock::OwnLock::waiter(own), Self::Mysql(own) => ::culprit_protocol::blocking::own_lock::OwnLock::waiter(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::blocking::own_lock::OwnLock::waiter(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::blocking::own_lock::OwnLock::waiter(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::blocking::own_lock::OwnLock::waiter(own), }
             }
             fn fits_read(&self, read: &::culprit_protocol::blocking::own_lock::LockRead<'_>) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::blocking::own_lock::OwnLock::fits_read(own, read), Self::Postgres(own) => ::culprit_protocol::blocking::own_lock::OwnLock::fits_read(own, read), Self::Mysql(own) => ::culprit_protocol::blocking::own_lock::OwnLock::fits_read(own, read), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::blocking::own_lock::OwnLock::fits_read(own, read), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_protocol::blocking::own_lock::OwnLock::fits_read(own, read), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_protocol::blocking::own_lock::OwnLock::fits_read(own, read), }
             }
         }
 
         impl ::culprit_check_kit::lock_advice::OwnLockResource for $resource {
             fn subject(&self) -> ::culprit_check_kit::lock_advice::QueueSubject<'_> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::lock_advice::OwnLockResource::subject(own), Self::Postgres(own) => ::culprit_check_kit::lock_advice::OwnLockResource::subject(own), Self::Mysql(own) => ::culprit_check_kit::lock_advice::OwnLockResource::subject(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::lock_advice::OwnLockResource::subject(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::lock_advice::OwnLockResource::subject(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::lock_advice::OwnLockResource::subject(own), }
             }
             fn redacted(&self, policy: ::culprit_model::disclosure::SqlDisclosure) -> ::serde_json::Value {
-                match self { Self::Mssql(own) => ::culprit_check_kit::lock_advice::OwnLockResource::redacted(own, policy), Self::Postgres(own) => ::culprit_check_kit::lock_advice::OwnLockResource::redacted(own, policy), Self::Mysql(own) => ::culprit_check_kit::lock_advice::OwnLockResource::redacted(own, policy), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::lock_advice::OwnLockResource::redacted(own, policy), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::lock_advice::OwnLockResource::redacted(own, policy), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::lock_advice::OwnLockResource::redacted(own, policy), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::activity::locks::MssqlActivityLock> for $union {
             fn from(own: $crate::mssql::activity::locks::MssqlActivityLock) -> Self {
                 Self::Mssql(own)
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::activity::locks::MssqlActivityLock> for $union {
             fn lend(&self) -> Option<&$crate::mssql::activity::locks::MssqlActivityLock> {
                 match self { Self::Mssql(own) => Some(own), _ => None }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::blocking::own_lock::HostLock<$crate::mssql::activity::locks::MssqlActivityLock> for $union {
             fn resource(own: <$crate::mssql::activity::locks::MssqlActivityLock as ::culprit_protocol::blocking::queue::QueueLock>::Resource) -> $resource {
                 $resource::Mssql(own)
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::relation_locks::PostgresLockPoint> for $union {
             fn from(own: $crate::postgres::relation_locks::PostgresLockPoint) -> Self {
                 Self::Postgres(own)
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::relation_locks::PostgresLockPoint> for $union {
             fn lend(&self) -> Option<&$crate::postgres::relation_locks::PostgresLockPoint> {
                 match self { Self::Postgres(own) => Some(own), _ => None }
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl ::culprit_protocol::blocking::own_lock::HostLock<$crate::postgres::relation_locks::PostgresLockPoint> for $union {
             fn resource(own: <$crate::postgres::relation_locks::PostgresLockPoint as ::culprit_protocol::blocking::queue::QueueLock>::Resource) -> $resource {
                 $resource::Postgres(own)
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::metadata_locks::MysqlMetadataLockPoint> for $union {
             fn from(own: $crate::mysql::metadata_locks::MysqlMetadataLockPoint) -> Self {
                 Self::Mysql(own)
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl ::culprit_protocol::own_rows::Lends<$crate::mysql::metadata_locks::MysqlMetadataLockPoint> for $union {
             fn lend(&self) -> Option<&$crate::mysql::metadata_locks::MysqlMetadataLockPoint> {
                 match self { Self::Mysql(own) => Some(own), _ => None }
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl ::culprit_protocol::blocking::own_lock::HostLock<$crate::mysql::metadata_locks::MysqlMetadataLockPoint> for $union {
             fn resource(own: <$crate::mysql::metadata_locks::MysqlMetadataLockPoint as ::culprit_protocol::blocking::queue::QueueLock>::Resource) -> $resource {
                 $resource::Mysql(own)
@@ -2617,10 +3351,12 @@ macro_rules! engine_cached_statements {
     ($(#[$meta:meta])* $vis:vis enum $union:ident { $($shared:tt)* }) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::plan_cache::runtime::CachedStatementIdentity),
             $($shared)*
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::plan_cache::runtime::CachedStatementIdentity> for $union {
             fn from(own: $crate::mssql::plan_cache::runtime::CachedStatementIdentity) -> Self {
                 Self::Mssql(own)
@@ -2635,28 +3371,30 @@ macro_rules! engine_gauges {
     ($(#[$meta:meta])* $vis:vis enum $union:ident found in $families:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::replication::PostgresReplicationGauge),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::replication_trends::MysqlReplicationGauge),
         }
 
         impl ::culprit_protocol::replication_pressure::ReplicationMeasurement for $union {
             fn accepts_identity(self, identity: &::culprit_protocol::NativeRecordIdentity) -> bool {
-                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_identity(own, identity), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_identity(own, identity), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_identity(own, identity), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_identity(own, identity), }
             }
             fn accepts_empty_subject(self) -> bool {
-                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_empty_subject(own), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_empty_subject(own), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_empty_subject(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_empty_subject(own), }
             }
             fn minimum_growth(self) -> u64 {
-                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::minimum_growth(own), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::minimum_growth(own), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::minimum_growth(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::minimum_growth(own), }
             }
             fn change(self, subject: &str, before: u64, after: u64) -> ::culprit_model::i18n::Message {
-                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::change(own, subject, before, after), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::change(own, subject, before, after), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::change(own, subject, before, after), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::change(own, subject, before, after), }
             }
             fn verification(self) -> ::culprit_model::i18n::Message {
-                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::verification(own), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::verification(own), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::verification(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::verification(own), }
             }
             fn responsible(self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility {
-                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::responsible(own), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::responsible(own), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::responsible(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::responsible(own), }
             }
         }
 
@@ -2664,27 +3402,31 @@ macro_rules! engine_gauges {
             type Family = $families;
 
             fn incident_family(self) -> $families {
-                match self { Self::Postgres(own) => $families::Postgres(::culprit_check_kit::replication::OwnGauge::incident_family(own)), Self::Mysql(own) => $families::Mysql(::culprit_check_kit::replication::OwnGauge::incident_family(own)), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => $families::Postgres(::culprit_check_kit::replication::OwnGauge::incident_family(own)), #[cfg(feature = "mysql")] Self::Mysql(own) => $families::Mysql(::culprit_check_kit::replication::OwnGauge::incident_family(own)), }
             }
             fn incident_limit(self) -> ::culprit_check_kit::incident_limit::IncidentLimit {
-                match self { Self::Postgres(own) => ::culprit_check_kit::replication::OwnGauge::incident_limit(own), Self::Mysql(own) => ::culprit_check_kit::replication::OwnGauge::incident_limit(own), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_check_kit::replication::OwnGauge::incident_limit(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_check_kit::replication::OwnGauge::incident_limit(own), }
             }
             fn typed_value(self, value: u64) -> ::culprit_model::i18n::MessageValue {
-                match self { Self::Postgres(own) => ::culprit_check_kit::replication::OwnGauge::typed_value(own, value), Self::Mysql(own) => ::culprit_check_kit::replication::OwnGauge::typed_value(own, value), }
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_check_kit::replication::OwnGauge::typed_value(own, value), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_check_kit::replication::OwnGauge::typed_value(own, value), }
             }
             fn of_channel(measurement: &::culprit_check_kit::replication::ChannelMeasurement) -> Option<(Self, u64)> {
+                #[cfg(feature = "postgres")]
                 if let Some((own, value)) = <$crate::postgres::replication::PostgresReplicationGauge as ::culprit_check_kit::replication::OwnGauge>::of_channel(measurement) { return Some((Self::Postgres(own), value)) }
+                #[cfg(feature = "mysql")]
                 if let Some((own, value)) = <$crate::mysql::replication_trends::MysqlReplicationGauge as ::culprit_check_kit::replication::OwnGauge>::of_channel(measurement) { return Some((Self::Mysql(own), value)) }
                 None
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::replication::PostgresReplicationGauge> for $union {
             fn from(own: $crate::postgres::replication::PostgresReplicationGauge) -> Self {
                 Self::Postgres(own)
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::replication_trends::MysqlReplicationGauge> for $union {
             fn from(own: $crate::mysql::replication_trends::MysqlReplicationGauge) -> Self {
                 Self::Mysql(own)
@@ -2701,25 +3443,26 @@ macro_rules! engine_intervals {
      reported as $reports:ident of $kinds:ident, with $facts:ident kept in $scan:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql(Box<$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample>),
         }
 
         impl ::culprit_protocol::own_intervals::OwnInterval for $union {
             fn at(&self) -> &str {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_intervals::OwnInterval::at(&**own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_intervals::OwnInterval::at(&**own), }
             }
             fn measurement<Role>(&self) -> ::culprit_model::resources::ResourceMeasurement<Role> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_intervals::OwnInterval::measurement(&**own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_intervals::OwnInterval::measurement(&**own), }
             }
             fn is_valid(&self) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_intervals::OwnInterval::is_valid(&**own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_intervals::OwnInterval::is_valid(&**own), }
             }
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may have such intervals")]
         impl ::culprit_protocol::own_intervals::IntervalsOf<$source> for $union {
             fn belongs_to(&self, source: &$source) -> ::culprit_model::Result<()> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_intervals::IntervalsOf::<$source>::belongs_to(&**own, source), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_intervals::IntervalsOf::<$source>::belongs_to(&**own, source), }
             }
             fn check_all<'a>(
                 source: &'a $source,
@@ -2728,6 +3471,7 @@ macro_rules! engine_intervals {
             ) -> ::culprit_model::Result<()> {
                 let unreadable = || ::culprit_model::locate_error!(::culprit_protocol::CollectionStop::InvalidPage.error());
                 let engine = ::culprit_protocol::source_observation::CollectionSource::target_partition(source).0.engine();
+                #[cfg(feature = "mssql")]
                 if engine == $crate::mssql::ID {
                     let rows = rows.into_iter().map(|row| match row { $union::Mssql(own) => Some(&**own), _ => None });
                     let rows: Vec<&$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample> = rows.collect::<Option<_>>().ok_or_else(unreadable)?;
@@ -2749,6 +3493,7 @@ macro_rules! engine_intervals {
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl ::culprit_protocol::captured_snapshot::CapturedPopulation<$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample> for $source {
             type Members<'a> = Vec<&'a $crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample>;
 
@@ -2761,12 +3506,14 @@ macro_rules! engine_intervals {
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample> for $union {
             fn from(own: $crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample) -> Self {
                 Self::Mssql(Box::new(own))
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample> for $record {
             fn from(own: $crate::mssql::resources::managed_instance::MssqlManagedInstanceResourceSample) -> Self {
                 Self::from($union::from(own))
@@ -2778,6 +3525,7 @@ macro_rules! engine_intervals {
             /// What every engine makes of a saved history of its own.
             $vis fn reports() -> Vec<::culprit_protocol::saved_report::SavedHistoryReport<$facts, Self, $kinds, $reports>> {
                 let mut reports = Vec::new();
+                #[cfg(feature = "mssql")]
                 reports.extend(::culprit_protocol::saved_report::bind_saved_histories(
                     ::culprit_protocol::saved_report::Place {
                         engine: $crate::mssql::ID,
@@ -2797,6 +3545,7 @@ macro_rules! engine_intervals {
                 read: Box<::culprit_protocol::captured_snapshot::CapturedSnapshotRead<$source, Self>>,
             ) -> ::culprit_model::Result<()> {
                 let engine = ::culprit_protocol::source_observation::CollectionSource::target_partition(&read.description).0.engine();
+                #[cfg(feature = "mssql")]
                 if engine == $crate::mssql::ID {
                     let read = ::culprit_protocol::own_intervals::own_intervals(*read, |row: Self| match row { $union::Mssql(own) => Some(*own), _ => None })?;
                     return ::culprit_protocol::saved_report::keep_history(|fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None }, scan, Box::new(read));
@@ -2816,16 +3565,31 @@ macro_rules! engine_recipes {
         $vis enum $union {
             $($shared,)*
             #[serde(untagged)]
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::focused_recipe::MssqlFocusedRecipeKind),
         }
 
         impl $union {
             pub(crate) fn rules(self) -> ::culprit_protocol::own_recipes::RecipeRules {
-                match self { $(Self::$ruled => $rules,)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_recipes::OwnRecipes>::rules(own), }
+                match self { $(Self::$ruled => $rules,)* #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_recipes::OwnRecipes>::rules(own), }
             }
 
             fn owner(&self) -> Option<::culprit_model::EngineId> {
-                match self { $(Self::$shared => None,)* Self::Mssql(_) => Some($crate::mssql::ID), }
+                match self { $(Self::$shared => None,)* #[cfg(feature = "mssql")] Self::Mssql(_) => Some($crate::mssql::ID), }
+            }
+        }
+
+        #[cfg(feature = "mssql")]
+        impl From<$crate::mssql::focused_recipe::MssqlFocusedRecipeKind> for $union {
+            fn from(own: $crate::mssql::focused_recipe::MssqlFocusedRecipeKind) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        #[cfg(feature = "mssql")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::focused_recipe::MssqlFocusedRecipeKind> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::focused_recipe::MssqlFocusedRecipeKind> {
+                if let Self::Mssql(own) = self { Some(own) } else { None }
             }
         }
     };
@@ -2837,75 +3601,79 @@ macro_rules! engine_focuses {
     ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, asked by $Incident:ident, selected from $Dataset:ident with $Recipe:ident as $Selection:ident, answered by $Fact:ident, read from $Source:ident, found as $Answer:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>),
         }
 
         impl $union {
             fn owner(&self) -> ::culprit_model::EngineId {
-                match self { Self::Mssql(_) => $crate::mssql::ID, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => $crate::mssql::ID, }
             }
 
             pub(crate) fn recipe(&self) -> $Recipe {
-                match self { Self::Mssql(own) => $Recipe::Mssql(::culprit_protocol::own_focus::FocusedQuestion::recipe(own)), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => $Recipe::Mssql(::culprit_protocol::own_focus::FocusedQuestion::recipe(own)), }
             }
 
             pub(crate) fn is_valid(&self) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::is_valid(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::FocusedQuestion::is_valid(own), }
             }
 
             pub(crate) fn participant(&self) -> &::culprit_protocol::activity::ActivityRequestFocus<$Request> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::participant(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::FocusedQuestion::participant(own), }
             }
 
             pub(crate) fn participant_mut(&mut self) -> &mut ::culprit_protocol::activity::ActivityRequestFocus<$Request> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::participant_mut(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref mut own) => ::culprit_protocol::own_focus::FocusedQuestion::participant_mut(own), }
             }
 
             pub(crate) fn whole_poll(&self) -> Option<&::culprit_protocol::NativeReadContext> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::whole_poll(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::FocusedQuestion::whole_poll(own), }
             }
 
             pub(crate) fn references(&self) -> Vec<&::culprit_protocol::DiagnosticEvidenceRef> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::references(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::FocusedQuestion::references(own), }
             }
 
             pub(crate) fn with_participants(self, others: ::culprit_protocol::activity::AskedChain) -> Option<Self> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::with_participants(own, others).map(Self::Mssql), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::with_participants(own, others).map(Self::Mssql), }
             }
 
             pub(crate) fn missing_right(&self) -> Option<::culprit_model::i18n::Message> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::missing_right(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::FocusedQuestion::missing_right(own), }
             }
 
             pub(crate) fn finding(&self, found: Option<u32>) -> Option<::culprit_model::i18n::Message> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::finding(own, found), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::FocusedQuestion::finding(own, found), }
             }
 
             pub(crate) fn is_asked_by(&self, incident: &$Incident) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::is_asked_by(own, incident), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::FocusedQuestion::is_asked_by(own, incident), }
             }
 
             pub(crate) fn next(engine: &::culprit_model::EngineId, incident: &$Incident) -> Vec<$Recipe> {
+                #[cfg(feature = "mssql")]
                 if *engine == $crate::mssql::ID { return <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::FocusedQuestion>::next(incident).into_iter().map($Recipe::Mssql).collect(); }
                 Vec::new()
             }
 
             pub(crate) fn about_request(engine: &::culprit_model::EngineId, incident: &$Incident, request: ::std::result::Result<::culprit_protocol::activity::ActivityRequestFocus<$Request>, ::culprit_protocol::collector_fleet::MissingIdentity>, seen: &$Request, poll: Option<&::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>>) -> ::culprit_model::Result<::culprit_protocol::diagnostic_revision::FocusPlan<Self>> {
+                #[cfg(feature = "mssql")]
                 if *engine == $crate::mssql::ID { return Ok(<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::FocusedQuestion>::about_request(incident, request, seen, poll)?.bind(|own| Self::Mssql(*own))); }
                 Ok(::culprit_protocol::diagnostic_revision::FocusPlan::NotRequired)
             }
 
             pub(crate) fn selection(&self, partition: Option<&::culprit_protocol::SourcePartition>) -> Option<$Selection> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::QuestionRead::selection(own, partition, $Fact::Mssql), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::QuestionRead::selection(own, partition, $Fact::Mssql), }
             }
 
             pub(crate) fn found(&self, sources: &[::culprit_model::StateSourceCoverage], rows: &[&$Fact]) -> ::culprit_model::Result<Option<u32>> {
-                match self { Self::Mssql(own) => { let own_rows: Vec<_> = rows.iter().filter_map(|fact| match fact { $Fact::Mssql(own) => Some(own), _ => None }).collect(); ::culprit_protocol::own_focus::QuestionRead::found(own, sources, &own_rows) }, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => { let own_rows: Vec<_> = rows.iter().filter_map(|fact| match fact { $Fact::Mssql(own) => Some(own), _ => None }).collect(); ::culprit_protocol::own_focus::QuestionRead::found(own, sources, &own_rows) }, }
             }
 
             pub(crate) fn of_request(dataset: $Dataset, focus: &::culprit_protocol::activity::SnapshotSelectionFocus<$Request>, partition: Option<&::culprit_protocol::SourcePartition>) -> Option<Self> {
                 #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
                 match dataset {
+                    #[cfg(feature = "mssql")]
                     $Dataset::Mssql(own) => <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::FocusedQuestion>::of_request(own, focus, partition).map(Self::Mssql),
                     _ => None,
                 }
@@ -2914,6 +3682,7 @@ macro_rules! engine_focuses {
             pub(crate) fn recipe_of_request(dataset: $Dataset, focus: &::culprit_protocol::activity::SnapshotSelectionFocus<$Request>, partition: Option<&::culprit_protocol::SourcePartition>) -> Option<$Recipe> {
                 #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
                 match dataset {
+                    #[cfg(feature = "mssql")]
                     $Dataset::Mssql(own) => <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::FocusedQuestion>::recipe_of_request(own, focus, partition).map($Recipe::Mssql),
                     _ => None,
                 }
@@ -2923,6 +3692,7 @@ macro_rules! engine_focuses {
             pub(crate) fn admit_request(dataset: $Dataset, focus: &::culprit_protocol::activity::SnapshotSelectionFocus<$Request>, partition: Option<&::culprit_protocol::SourcePartition>, subject: &::culprit_protocol::CollectionSubject) -> Option<::culprit_model::Result<()>> {
                 #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
                 match dataset {
+                    #[cfg(feature = "mssql")]
                     $Dataset::Mssql(own) => Some(<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::FocusedQuestion>::admit_request(own, focus, partition, subject)),
                     _ => None,
                 }
@@ -2931,6 +3701,7 @@ macro_rules! engine_focuses {
             pub(crate) fn of_target(target: &$Fact, dataset: ::culprit_protocol::DatasetFields<$Dataset>) -> Option<Self> {
                 #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
                 match target {
+                    #[cfg(feature = "mssql")]
                     $Fact::Mssql(own) => <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::QuestionRead<_>>::of_target(own, dataset.try_map_native(|dataset| match dataset { $Dataset::Mssql(own) => Some(own), _ => None })?).map(Self::Mssql),
                     _ => None,
                 }
@@ -2939,6 +3710,7 @@ macro_rules! engine_focuses {
             pub(crate) fn of_answer(scope: &$Fact) -> Option<Self> {
                 #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
                 match scope {
+                    #[cfg(feature = "mssql")]
                     $Fact::Mssql(own) => <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::QuestionRead<_>>::of_answer(own).map(Self::Mssql),
                     _ => None,
                 }
@@ -2947,6 +3719,7 @@ macro_rules! engine_focuses {
             pub(crate) fn finds_incidents(scope: &$Fact) -> Option<bool> {
                 #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
                 match scope {
+                    #[cfg(feature = "mssql")]
                     $Fact::Mssql(own) => Some(<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::QuestionRead<_>>::finds_incidents(own)),
                     _ => None,
                 }
@@ -2956,6 +3729,7 @@ macro_rules! engine_focuses {
             pub(crate) fn read<'a>(scope: &'a $Fact, read: &::culprit_protocol::own_focus::AnswerRead<'a, $Source, $Request>) -> Option<::culprit_model::Result<::culprit_protocol::own_focus::AnswerOf<'a, $Request, $Answer>>> {
                 #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
                 match scope {
+                    #[cfg(feature = "mssql")]
                     $Fact::Mssql(own) => Some(<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::ReadsAnswer<$Source, _>>::read(own, read).map(|answer| ::culprit_protocol::own_focus::AnswerOf { found: answer.found.map($Answer::Mssql), texts: answer.texts })),
                     _ => None,
                 }
@@ -2965,6 +3739,7 @@ macro_rules! engine_focuses {
             pub(crate) fn has_rows_of(scope: &$Fact, read: &::culprit_protocol::own_focus::AnswerRead<'_, $Source, $Request>, saved: &$Answer) -> bool {
                 #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
                 match (scope, saved) {
+                    #[cfg(feature = "mssql")]
                     ($Fact::Mssql(own), $Answer::Mssql(saved)) => <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::ReadsAnswer<$Source, _>>::has_rows_of(own, read, saved),
                     _ => false,
                 }
@@ -2973,18 +3748,21 @@ macro_rules! engine_focuses {
             /// Whether a saved answer can be about a row, as far as the row alone shows it. No proof of the answer.
             pub(crate) fn is_about(row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>, saved: &$Answer) -> bool {
                 #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
-                match saved {
-                    $Answer::Mssql(saved) => row.of().is_some_and(|own| <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::ReadsAnswer<$Source, _>>::is_about(&own, saved)),
+                match *saved {
+                    #[cfg(feature = "mssql")]
+                    $Answer::Mssql(ref saved) => row.of().is_some_and(|own| <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::ReadsAnswer<$Source, _>>::is_about(&own, saved)),
                     _ => false,
                 }
             }
 
             pub(crate) fn called_for_by(row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>) -> Option<$Recipe> {
+                #[cfg(feature = "mssql")]
                 if let Some(own) = row.of() { return <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::ReadsAnswer<$Source, _>>::called_for_by(&own).map($Recipe::Mssql); }
                 None
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>> for $union {
             fn from(own: $crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>) -> Self {
                 Self::Mssql(own)
@@ -2992,6 +3770,7 @@ macro_rules! engine_focuses {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mssql")]
         impl<'a> From<&'a $union> for Option<&'a $crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>> {
             fn from(any: &'a $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -3001,38 +3780,39 @@ macro_rules! engine_focuses {
 
         impl ::culprit_protocol::own_focus::BuildsOn for $union {
             fn built_from(&self) -> Option<::culprit_protocol::own_focus::BuiltFrom<'_>> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::BuildsOn::built_from(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::BuildsOn::built_from(own), }
             }
         }
 
         impl ::culprit_protocol::own_focus::Provable<$Source, $Request, $Fact> for $union {
             fn is_shown_by_poll(&self, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>) -> ::culprit_model::Result<bool> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll), }
             }
 
             fn is_shown_by_row(&self, row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_own_row::<_, $Request, _, _>(own, row), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::is_shown_by_own_row::<_, $Request, _, _>(own, row), }
             }
         }
 
         impl ::culprit_protocol::own_focus::BuildsOn for $Fact {
             fn built_from(&self) -> Option<::culprit_protocol::own_focus::BuiltFrom<'_>> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::BuildsOn::built_from(own), Self::Postgres(_) | Self::Yugabyte(_) | Self::Mysql(_) | Self::Sqlite(_) | Self::Clickhouse(_) => None, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::BuildsOn::built_from(own), #[cfg(feature = "postgres")] Self::Postgres(_) => None, #[cfg(feature = "yugabyte")] Self::Yugabyte(_) => None, #[cfg(feature = "mysql")] Self::Mysql(_) => None, #[cfg(feature = "sqlite")] Self::Sqlite(_) => None, #[cfg(feature = "clickhouse")] Self::Clickhouse(_) => None, }
             }
         }
 
         impl ::culprit_protocol::own_focus::Provable<$Source, $Request, $Fact> for $Fact {
             fn is_shown_by_poll(&self, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>) -> ::culprit_model::Result<bool> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll), Self::Postgres(_) | Self::Yugabyte(_) | Self::Mysql(_) | Self::Sqlite(_) | Self::Clickhouse(_) => Ok(false), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll), #[cfg(feature = "postgres")] Self::Postgres(_) => Ok(false), #[cfg(feature = "yugabyte")] Self::Yugabyte(_) => Ok(false), #[cfg(feature = "mysql")] Self::Mysql(_) => Ok(false), #[cfg(feature = "sqlite")] Self::Sqlite(_) => Ok(false), #[cfg(feature = "clickhouse")] Self::Clickhouse(_) => Ok(false), }
             }
 
             fn is_shown_by_row(&self, row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_own_row::<_, $Request, _, _>(own, row), Self::Postgres(_) | Self::Yugabyte(_) | Self::Mysql(_) | Self::Sqlite(_) | Self::Clickhouse(_) => false, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::is_shown_by_own_row::<_, $Request, _, _>(own, row), #[cfg(feature = "postgres")] Self::Postgres(_) => false, #[cfg(feature = "yugabyte")] Self::Yugabyte(_) => false, #[cfg(feature = "mysql")] Self::Mysql(_) => false, #[cfg(feature = "sqlite")] Self::Sqlite(_) => false, #[cfg(feature = "clickhouse")] Self::Clickhouse(_) => false, }
             }
         }
 
         impl ::culprit_protocol::own_focus::FromLaterRow<$Source, $Request, $Fact> for $union {
             fn from_later_row(row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>) -> ::culprit_model::Result<::culprit_protocol::diagnostic_revision::FocusPlan<Self>> {
+                #[cfg(feature = "mssql")]
                 if let Some(plan) = ::culprit_protocol::own_focus::from_own_row::<_, _, _, _, $crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>>(row, poll)? { return Ok(plan.bind(|own| Self::Mssql(*own))); }
                 Ok(::culprit_protocol::diagnostic_revision::FocusPlan::NotRequired)
             }
@@ -3043,21 +3823,22 @@ macro_rules! engine_focuses {
 /// Declare the closed union of what the questions of each engine found. An answer never counts for another engine's signal.
 #[macro_export]
 macro_rules! engine_diagnoses {
-    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Signal:ident) => {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Signal:ident from $Source:ident and $Request:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::diagnostic_report::MssqlDiagnosticReport),
         }
 
         impl ::culprit_protocol::diagnostic_revision::NativeAnswer for $union {
             fn inputs(&self) -> ::culprit_protocol::DiagnosticInputs<'_> {
-                match self { Self::Mssql(own) => ::culprit_protocol::diagnostic_revision::NativeAnswer::inputs(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::diagnostic_revision::NativeAnswer::inputs(own), }
             }
             fn roles_are_valid(&self) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::diagnostic_revision::NativeAnswer::roles_are_valid(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::diagnostic_revision::NativeAnswer::roles_are_valid(own), }
             }
             fn came_in_time(&self) -> bool {
-                match self { Self::Mssql(own) => ::culprit_protocol::diagnostic_revision::NativeAnswer::came_in_time(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::diagnostic_revision::NativeAnswer::came_in_time(own), }
             }
         }
 
@@ -3067,24 +3848,37 @@ macro_rules! engine_diagnoses {
             fn answers(&self, signal: &$Signal) -> bool {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match (self, signal) {
+                    #[cfg(feature = "mssql")]
                     (Self::Mssql(own), $Signal::Mssql(signal)) => ::culprit_protocol::own_focus::OwnAnswer::answers(own, signal),
                     _ => false,
                 }
             }
 
             fn leads_on_from(&self) -> ::std::option::Option<&::culprit_protocol::DiagnosticEvidenceRef> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::OwnAnswer::leads_on_from(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::OwnAnswer::leads_on_from(own), }
             }
 
             fn following(self, earlier: &Self) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match (self, earlier) {
+                    #[cfg(feature = "mssql")]
                     (Self::Mssql(own), Self::Mssql(earlier)) => Self::Mssql(::culprit_protocol::own_focus::OwnAnswer::following(own, earlier)),
                     (own, _) => own,
                 }
             }
         }
 
+        impl ::culprit_protocol::own_focus::ExplainsDiagnosis<$Source, $Request> for $union {
+            fn needs_poll(&self) -> bool {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::ExplainsDiagnosis::<$Source, $Request>::needs_poll(own), }
+            }
+
+            fn explain(&self, read: &::culprit_protocol::own_focus::DiagnosisRead<'_, $Source, $Request>) -> ::culprit_model::Result<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::ExplainsDiagnosis::<$Source, $Request>::explain(own, read), }
+            }
+        }
+
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::diagnostic_report::MssqlDiagnosticReport> for $union {
             fn from(own: $crate::mssql::diagnostic_report::MssqlDiagnosticReport) -> Self {
                 Self::Mssql(own)
@@ -3092,6 +3886,7 @@ macro_rules! engine_diagnoses {
         }
 
         /// Its own, if it is this engine's.
+        #[cfg(feature = "mssql")]
         impl<'a> From<&'a $union> for Option<&'a $crate::mssql::diagnostic_report::MssqlDiagnosticReport> {
             fn from(any: &'a $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
@@ -3107,29 +3902,35 @@ macro_rules! engine_runs {
     (identity: $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::agent_jobs::recorded::AgentRunIdentity),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::timescale::jobs::recorded::TimescaleRunIdentity),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::jobs::recorded::EventRunIdentity),
         }
 
         impl ::culprit_model::reports::jobs::NativeJobIdentity for $union {
             fn subject(&self) -> ::std::option::Option<::culprit_model::reports::jobs::JobSubject<'_>> {
-                match self { Self::Mssql(own) => ::culprit_model::reports::jobs::NativeJobIdentity::subject(own), Self::Postgres(own) => ::culprit_model::reports::jobs::NativeJobIdentity::subject(own), Self::Mysql(own) => ::culprit_model::reports::jobs::NativeJobIdentity::subject(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_model::reports::jobs::NativeJobIdentity::subject(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_model::reports::jobs::NativeJobIdentity::subject(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_model::reports::jobs::NativeJobIdentity::subject(own), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::agent_jobs::recorded::AgentRunIdentity> for $union {
             fn from(own: $crate::mssql::agent_jobs::recorded::AgentRunIdentity) -> Self {
                 Self::Mssql(own)
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::timescale::jobs::recorded::TimescaleRunIdentity> for $union {
             fn from(own: $crate::postgres::timescale::jobs::recorded::TimescaleRunIdentity) -> Self {
                 Self::Postgres(own)
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::jobs::recorded::EventRunIdentity> for $union {
             fn from(own: $crate::mysql::jobs::recorded::EventRunIdentity) -> Self {
                 Self::Mysql(own)
@@ -3139,22 +3940,26 @@ macro_rules! engine_runs {
     (time in $whole:ident: $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::agent_jobs::recorded::AgentRunTime),
+            #[cfg(feature = "mysql")]
             Mysql($crate::mysql::jobs::recorded::EventRunTime),
         }
 
         impl ::culprit_model::reports::jobs::OwnRunTime for $union {
             fn active_window(&self) -> ::std::option::Option<(&str, &str)> {
-                match self { Self::Mssql(own) => ::culprit_model::reports::jobs::OwnRunTime::active_window(own), Self::Mysql(own) => ::culprit_model::reports::jobs::OwnRunTime::active_window(own), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_model::reports::jobs::OwnRunTime::active_window(own), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_model::reports::jobs::OwnRunTime::active_window(own), }
             }
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::agent_jobs::recorded::AgentRunTime> for $whole {
             fn from(own: $crate::mssql::agent_jobs::recorded::AgentRunTime) -> Self {
                 Self::Engine($union::Mssql(own))
             }
         }
 
+        #[cfg(feature = "mysql")]
         impl From<$crate::mysql::jobs::recorded::EventRunTime> for $whole {
             fn from(own: $crate::mysql::jobs::recorded::EventRunTime) -> Self {
                 Self::Engine($union::Mysql(own))
@@ -3164,19 +3969,143 @@ macro_rules! engine_runs {
     (diagnostics in $whole:ident: $(#[$meta:meta])* $vis:vis enum $union:ident) => {
         $(#[$meta])*
         $vis enum $union {
+            #[cfg(feature = "mssql")]
             Mssql($crate::mssql::agent_jobs::recorded::AgentRunDiagnostics),
+            #[cfg(feature = "postgres")]
             Postgres($crate::postgres::timescale::jobs::recorded::TimescaleRunDiagnostics),
         }
 
+        #[cfg(feature = "mssql")]
         impl From<$crate::mssql::agent_jobs::recorded::AgentRunDiagnostics> for $whole {
             fn from(own: $crate::mssql::agent_jobs::recorded::AgentRunDiagnostics) -> Self {
                 Self::Engine($union::Mssql(own))
             }
         }
 
+        #[cfg(feature = "postgres")]
         impl From<$crate::postgres::timescale::jobs::recorded::TimescaleRunDiagnostics> for $whole {
             fn from(own: $crate::postgres::timescale::jobs::recorded::TimescaleRunDiagnostics) -> Self {
                 Self::Engine($union::Postgres(own))
+            }
+        }
+    };
+}
+
+/// Declare the closed union of the replica roles that an engine's own resource history records.
+#[macro_export]
+macro_rules! engine_replica_roles {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            #[cfg(feature = "mssql")]
+            Mssql($crate::mssql::resources::readable_history::MssqlResourceReplicaRole),
+        }
+
+        impl $union {
+            $vis fn engine(&self) -> ::culprit_model::EngineId {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => $crate::mssql::ID, }
+            }
+
+            fn owner(&self) -> ::std::option::Option<::culprit_model::EngineId> {
+                Some(self.engine())
+            }
+        }
+
+        #[cfg(feature = "mssql")]
+        impl From<$crate::mssql::resources::readable_history::MssqlResourceReplicaRole> for $union {
+            fn from(own: $crate::mssql::resources::readable_history::MssqlResourceReplicaRole) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        #[cfg(feature = "mssql")]
+        impl<'a> From<&'a $union> for Option<&'a $crate::mssql::resources::readable_history::MssqlResourceReplicaRole> {
+            fn from(any: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have such replica roles")]
+        #[cfg(feature = "mssql")]
+        impl From<$union> for Option<$crate::mssql::resources::readable_history::MssqlResourceReplicaRole> {
+            fn from(any: $union) -> Self {
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have such replica roles")]
+        #[cfg(feature = "mssql")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::resources::readable_history::MssqlResourceReplicaRole> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::resources::readable_history::MssqlResourceReplicaRole> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+    };
+}
+
+/// Declare the closed union of the point and statement provenance that an engine records for a retained actual plan.
+#[macro_export]
+macro_rules! engine_retained_plans {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            #[cfg(feature = "mssql")]
+            Mssql($crate::mssql::plan_cache::retained::RetainedPlanProvenance),
+        }
+
+        impl $union {
+            $vis fn engine(&self) -> ::culprit_model::EngineId {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => $crate::mssql::ID, }
+            }
+
+            fn owner(&self) -> ::std::option::Option<::culprit_model::EngineId> {
+                Some(self.engine())
+            }
+        }
+
+        impl ::culprit_protocol::OwnRetainedPlan for $union {
+            fn owner(&self) -> ::culprit_model::EngineId {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::OwnRetainedPlan::owner(own), }
+            }
+            fn is_valid(&self) -> bool {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::OwnRetainedPlan::is_valid(own), }
+            }
+            fn matches_request(&self, request: &::culprit_protocol::RetainedActualPlanRequest) -> bool {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::OwnRetainedPlan::matches_request(own, request), }
+            }
+        }
+
+        #[cfg(feature = "mssql")]
+        impl From<$crate::mssql::plan_cache::retained::RetainedPlanProvenance> for $union {
+            fn from(own: $crate::mssql::plan_cache::retained::RetainedPlanProvenance) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        #[cfg(feature = "mssql")]
+        impl<'a> From<&'a $union> for Option<&'a $crate::mssql::plan_cache::retained::RetainedPlanProvenance> {
+            fn from(any: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have retained plans")]
+        #[cfg(feature = "mssql")]
+        impl From<$union> for Option<$crate::mssql::plan_cache::retained::RetainedPlanProvenance> {
+            fn from(any: $union) -> Self {
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have retained plans")]
+        #[cfg(feature = "mssql")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::plan_cache::retained::RetainedPlanProvenance> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::plan_cache::retained::RetainedPlanProvenance> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
             }
         }
     };

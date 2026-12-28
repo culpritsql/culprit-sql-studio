@@ -15,7 +15,11 @@ async fn original_selected_populations_explain_additional_set_context_without_cr
     let current = after.read_families(FAMILY).await;
     assert_ne!(previous.range_id(), current.range_id(), "the comparison needs two independent original captures");
     assert!(previous.is_read_complete() && current.is_read_complete());
-    let analysis = collected_resources::cache_entry_memory(&current, Some(&previous)).unwrap();
+    let analysis = own_reports::cache_entry_memory::unpacked_with(
+        &current,
+        ReportCompanions { baseline: Some(&previous), ..Default::default() },
+    )
+    .unwrap();
     assert_eq!(analysis.context.source, after_source);
     let baseline = analysis.baseline_context.as_ref().unwrap();
     assert_eq!(baseline.source, before_source);
@@ -50,11 +54,7 @@ async fn missing_or_unpublished_baseline_body_and_foreign_native_process_never_l
             *epoch = Some(digest(b"another-native-process"));
             let SourceObservation::Snapshot {
                 header: None,
-                scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
-                        focus,
-                        ..
-                    })),
+                scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::CacheEntryMemoryScope { focus, .. })),
                 ..
             } = &mut source.observation
             else {
@@ -64,11 +64,7 @@ async fn missing_or_unpublished_baseline_body_and_foreign_native_process_never_l
         } else if gap == "role" {
             let SourceObservation::Snapshot {
                 header: None,
-                scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
-                        focus,
-                        ..
-                    })),
+                scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::CacheEntryMemoryScope { focus, .. })),
                 ..
             } = &mut source.observation
             else {
@@ -87,7 +83,11 @@ async fn missing_or_unpublished_baseline_body_and_foreign_native_process_never_l
         let recovery_reads = (before.recovery_object_reads(), after.recovery_object_reads());
         let previous = before.read_families(FAMILY).await;
         let current = after.read_families(FAMILY).await;
-        let analysis = collected_resources::cache_entry_memory(&current, Some(&previous)).unwrap();
+        let analysis = own_reports::cache_entry_memory::unpacked_with(
+            &current,
+            ReportCompanions { baseline: Some(&previous), ..Default::default() },
+        )
+        .unwrap();
         assert!(analysis.report.comparison.is_none(), "{gap}");
         assert_eq!(analysis.report.entries.len(), 2, "{gap}: retain current positive entry facts");
         assert!(analysis.baseline_context.is_some());
@@ -110,10 +110,15 @@ async fn publishing_one_cache_capture_to_two_destinations_cannot_create_a_second
     assert_ne!(current.range_id(), mirror.range_id());
     assert_eq!(current.capture(), mirror.capture());
     assert_eq!(current.source(), mirror.source());
-    assert!(collected_resources::cache_entry_memory(&current, None).is_ok());
-    assert!(collected_resources::cache_entry_memory(&mirror, None).is_ok());
+    assert!(own_reports::cache_entry_memory::unpacked(&current).is_ok());
+    assert!(own_reports::cache_entry_memory::unpacked(&mirror).is_ok());
     assert_eq!(
-        collected_resources::cache_entry_memory(&current, Some(&mirror)).err().and_then(|error| error.detail),
+        own_reports::cache_entry_memory::unpacked_with(
+            &current,
+            ReportCompanions { baseline: Some(&mirror), ..Default::default() }
+        )
+        .err()
+        .and_then(|error| error.detail),
         Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
     );
 }
@@ -123,10 +128,15 @@ async fn a_baseline_is_explicit_distinct_and_of_the_original_cache_entry_dataset
     let [_, (source, rows)] = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_comparison_evidence();
     let fixture = Fixture::new(source, rows).await;
     let current = fixture.read_families(FAMILY).await;
-    let ordinary = collected_resources::cache_entry_memory(&current, None).unwrap();
-    assert!(ordinary.report.comparison.is_none() && ordinary.baseline_context.is_none());
+    let ordinary = own_reports::cache_entry_memory::unpacked(&current).unwrap();
+    assert!(ordinary.report.comparison.is_none());
     assert_eq!(
-        collected_resources::cache_entry_memory(&current, Some(&current)).unwrap_err().detail,
+        own_reports::cache_entry_memory::unpacked_with(
+            &current,
+            ReportCompanions { baseline: Some(&current), ..Default::default() }
+        )
+        .unwrap_err()
+        .detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
     );
     let (source, rows) = crate::capture_fixtures::statement_grants::statement_grant_evidence(
@@ -135,7 +145,12 @@ async fn a_baseline_is_explicit_distinct_and_of_the_original_cache_entry_dataset
     let unrelated = Fixture::with_sequence(source, rows, 100_230).await;
     let baseline = unrelated.read_families(FAMILY).await;
     assert_eq!(
-        collected_resources::cache_entry_memory(&current, Some(&baseline)).unwrap_err().detail,
+        own_reports::cache_entry_memory::unpacked_with(
+            &current,
+            ReportCompanions { baseline: Some(&baseline), ..Default::default() }
+        )
+        .unwrap_err()
+        .detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
     );
 }

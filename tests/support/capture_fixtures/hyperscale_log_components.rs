@@ -48,7 +48,7 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
                     HYPERSCALE_LOG_COMPONENTS_SOURCE,
                     point.key().unwrap(),
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::HyperscaleLogComponent(Box::new(point)),
+                        crate::capture_fixtures::MssqlFact::HyperscaleLogComponent(Box::new(point)),
                     )),
                 ))
             })

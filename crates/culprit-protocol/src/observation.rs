@@ -144,6 +144,11 @@ impl<'a> ObservedSample<'a> {
         Self { source, key, scope, identity: None, window: None, coverage: None }
     }
 
+    /// Counts and coverage use the source recorded on the sample, independent of the row key.
+    pub(crate) fn is_from(&self, source: &str) -> bool {
+        self.source == source
+    }
+
     /// The typed point already owns its native identity and clock. No second acquisition
     /// context can be silently discarded when reopening it.
     pub fn is_plain(&self) -> bool {

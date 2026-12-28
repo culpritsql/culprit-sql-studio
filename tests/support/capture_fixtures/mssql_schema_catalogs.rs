@@ -42,7 +42,7 @@ pub fn mssql_schema_catalog_evidence(
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTable(table),
+                crate::capture_fixtures::MssqlFact::MssqlTable(table),
             )),
         ..
     }) = &rows[0]
@@ -131,7 +131,7 @@ impl CatalogFacts {
                 vec![record(
                     culprit_model::coverage::sources::FOREIGN_KEYS,
                     ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(self.foreign_key)),
+                        crate::capture_fixtures::MssqlFact::MssqlForeignKey(Box::new(self.foreign_key)),
                     )),
                 )],
             ),
@@ -141,7 +141,7 @@ impl CatalogFacts {
                 vec![record(
                     culprit_model::coverage::sources::CHECK_CONSTRAINTS,
                     ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlCheckConstraint(Box::new(self.check)),
+                        crate::capture_fixtures::MssqlFact::MssqlCheckConstraint(Box::new(self.check)),
                     )),
                 )],
             ),
@@ -151,7 +151,7 @@ impl CatalogFacts {
                 vec![record(
                     culprit_mssql::read_sources::catalog::TRIGGERS.id,
                     ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlDmlTrigger(Box::new(self.trigger)),
+                        crate::capture_fixtures::MssqlFact::MssqlDmlTrigger(Box::new(self.trigger)),
                     )),
                 )],
             ),
@@ -164,7 +164,7 @@ impl CatalogFacts {
                         record(
                             culprit_mssql::read_sources::catalog::OBJECTS.id,
                             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::MssqlObject(Box::new(object)),
+                                crate::capture_fixtures::MssqlFact::MssqlObject(Box::new(object)),
                             )),
                         )
                     })
@@ -179,7 +179,7 @@ impl CatalogFacts {
                         record(
                             culprit_mssql::read_sources::catalog::PARTITIONS.id,
                             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::MssqlPartitionBoundary(Box::new(value)),
+                                crate::capture_fixtures::MssqlFact::MssqlPartitionBoundary(Box::new(value)),
                             )),
                         )
                     })

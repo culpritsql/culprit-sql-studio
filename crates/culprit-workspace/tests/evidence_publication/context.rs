@@ -90,7 +90,7 @@ mod table_memory_tests {
                 snapshot,
                 header: None,
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::TableMemoryScope {
                         target,
                         metadata,
                         database_writable,
@@ -241,7 +241,7 @@ mod readable_resource_tests {
         };
         let native = SourceObservation::engine_retained_samples(
             history.clone(),
-            culprit_core::facts::MssqlFact::MssqlReadableResources(Box::new(MssqlReadableResourceHistory {
+            crate::capture_fixtures::MssqlFact::MssqlReadableResources(Box::new(MssqlReadableResourceHistory {
                 history,
                 current_reader: Box::new(NativeReadContext {
                     target: database.clone().into(),

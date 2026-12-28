@@ -5,6 +5,7 @@ use crate::reports::fixtures::ReportFixture;
 use culprit_model::{
     ActivityKey, NativeActivityIdentity,
     coverage::SourceState,
+    i18n::ReportText,
     plan::{ActivityClient, DefinitionPayload},
 };
 use culprit_mssql::own_reports::MssqlReport;

@@ -91,7 +91,7 @@ pub(super) fn native_table() -> MssqlTableSnapshot {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTable(table),
+                crate::capture_fixtures::MssqlFact::MssqlTable(table),
             )),
         ..
     }) = rows.into_iter().next().unwrap()
@@ -110,7 +110,7 @@ pub(super) fn table_rows(
         culprit_model::coverage::sources::TABLES,
         table.identity.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTable(Box::new(table)),
+            crate::capture_fixtures::MssqlFact::MssqlTable(Box::new(table)),
         )),
     ))];
     (
@@ -144,7 +144,7 @@ pub(super) fn index_rows(
     let table = native_table();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlIndex(index),
+        crate::capture_fixtures::MssqlFact::MssqlIndex(index),
     )) = &mut row.body
     else {
         panic!()
@@ -202,7 +202,7 @@ pub(super) fn column_rows(primary: &NativeProjection<'_>, at: &str) -> (Collecti
         ObjectDefinitionRecord::new(
             culprit_model::coverage::sources::COLUMNS.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlColumn(Box::new(column)),
+                crate::capture_fixtures::MssqlFact::MssqlColumn(Box::new(column)),
             )),
         )
         .unwrap(),
@@ -243,7 +243,7 @@ pub(super) fn statistics_rows(
         culprit_model::coverage::sources::STATISTICS,
         statistic.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlStatistics(Box::new(statistic)),
+            crate::capture_fixtures::MssqlFact::MssqlStatistics(Box::new(statistic)),
         )),
     ))];
     let source = source(

@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{ActivityWaitFocusResult, PageWaitObservation};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, plan::digest,
@@ -60,7 +61,7 @@ fn change_elapsed(record: &mut TelemetryRecord) {
         TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(page),
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWait(page),
                 )),
             ..
         }) => {
@@ -196,7 +197,7 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
             page.source.clone(),
             page.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWait(Box::new(page)),
             )),
         ))]
     } else {
@@ -215,9 +216,9 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
                 records: rows.len() as u32,
                 sources: vec![StateSourceCoverage::observed("native-page-point".into(), rows.len() as u32, false)],
             },
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result: Box::new(result),
-            }),
+            culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+            ),
         ),
     };
     shared::seal(
@@ -275,9 +276,9 @@ fn missing_changed_and_empty_focus_results_remain_exact_empty_points_not_origina
         let SourceObservation::Snapshot {
             snapshot,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result,
-                })),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { result },
+                )),
             ..
         } = &input.source.observation
         else {

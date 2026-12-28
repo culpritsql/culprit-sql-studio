@@ -2,6 +2,7 @@
 //! tuning-advice (SQL Server's own recommendations, forced plans and hints). Their messages come from
 //! locales/en.json.
 
+use crate::capture_fixtures::mssql_test_ext::SnapshotMssqlTestExt;
 use crate::check_analysis::pins::{fixture, info, pin, pin_text, run};
 use culprit_core::SnapshotDraft as Snapshot;
 use culprit_model::{platform::Platform, workload::QueryFamily};

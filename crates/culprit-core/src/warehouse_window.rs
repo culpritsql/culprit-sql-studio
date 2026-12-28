@@ -111,16 +111,6 @@ pub type WindowActivityPoint = culprit_protocol::WindowActivityPoint<crate::Bloc
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
-pub struct WindowSpillPoint {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-    pub read_complete: bool,
-    pub report: culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
 pub struct WindowSchemaCatalog {
     /// Whose tables they are. A window is about one database.
     pub engine: EngineId,
@@ -175,13 +165,11 @@ pub struct WindowTelemetry {
     pub activity: Vec<WindowActivityPoint>,
     pub deadlocks: Vec<culprit_model::deadlock::Deadlock>,
     pub replication: Vec<WindowReplicationPoint>,
-    /// What only one engine has, such as how full SQL Server's files are.
+    /// What only one engine has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub engine_reports: Vec<WindowEngineReport<crate::EngineReport>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory_grants: Vec<WindowMemoryGrantPoint>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub spills: Vec<WindowSpillPoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<WindowJobsPoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,7 +187,6 @@ impl WindowTelemetry {
             && self.replication.is_empty()
             && self.engine_reports.is_empty()
             && self.memory_grants.is_empty()
-            && self.spills.is_empty()
             && self.jobs.is_empty()
             && self.schema.as_ref().is_none_or(WindowSchemaCatalog::is_empty)
     }

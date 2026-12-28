@@ -37,7 +37,7 @@ pub fn readable_resource_history_case(member: Option<&str>) -> (CollectionDescri
     source.continuity = SourceContinuity::Unverified;
     source.observation = SourceObservation::engine_retained_samples(
         history.clone(),
-        culprit_core::facts::MssqlFact::MssqlReadableResources(Box::new(MssqlReadableResourceHistory {
+        crate::capture_fixtures::MssqlFact::MssqlReadableResources(Box::new(MssqlReadableResourceHistory {
             history,
             current_reader: Box::new(reader),
             observed_role: Some(MssqlResourceReplicaRole::HighAvailabilitySecondary),
@@ -48,8 +48,7 @@ pub fn readable_resource_history_case(member: Option<&str>) -> (CollectionDescri
             panic!()
         };
         row.replica_id = None;
-        row.replica_role =
-            Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::HighAvailabilitySecondary));
+        row.replica_role = Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::HighAvailabilitySecondary));
     }
     assert!(source.partition_is_consistent());
     (source, records)

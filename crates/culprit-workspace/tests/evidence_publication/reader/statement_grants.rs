@@ -58,7 +58,7 @@ async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masque
     );
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlStatementGrants(grant),
+        crate::capture_fixtures::MssqlFact::MssqlStatementGrants(grant),
     )) = &mut observation.body
     else {
         panic!()

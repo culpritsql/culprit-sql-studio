@@ -1,6 +1,7 @@
 //! The engines that count something about a statement which no other engine does.
 
 use crate::NativeStatementRetries;
+#[cfg(engine_answers = "retries")]
 use culprit_check_kit::own_statement_counts::OwnStatementCounts;
 use culprit_model::{EngineId, Metric};
 use culprit_protocol::StatementPoint;
@@ -20,6 +21,7 @@ fn counting() -> &'static [(EngineId, Count)] {
     &ENGINES
 }
 
+#[cfg(engine_answers = "retries")]
 fn counter<Own: OwnStatementCounts + 'static>(
     engine: EngineId,
     kept: fn(Box<Own>) -> NativeStatementRetries,

@@ -63,9 +63,6 @@ fn present_selected(
         None => view.original(),
         Some(Analysis::SourceOverhead) => Err(DeliveryProblem::InvalidContract.error()),
         Some(Analysis::Blocking) => view.blocking(),
-        Some(Analysis::PageWaits) => view.page_waits(captures.activity.as_ref()),
-        Some(Analysis::PageWaitWriters) => view.page_wait_writers(),
-        Some(Analysis::PageTaskHolders) => view.page_task_holders(),
         Some(Analysis::CurrentRequestWork) => view.current_request_work(),
         Some(Analysis::SessionCensus) => view.session_census(),
         Some(Analysis::Maintenance) => view.maintenance(),
@@ -73,14 +70,7 @@ fn present_selected(
         Some(Analysis::MaintenanceBlocking) => view.maintenance_blocking(captures.blocking.as_ref()),
         Some(Analysis::Queries) => view.queries(plan.population.as_ref(), pipeline),
         Some(Analysis::StatementWork) => view.statement_work(),
-        Some(Analysis::CompletedSpills) => view.completed_spills(captures.definitions.as_ref()),
-        Some(Analysis::RuntimeFragments) => view.runtime_fragments(),
-        Some(Analysis::QueryWaitFragments) => view.query_wait_fragments(),
-        Some(Analysis::PageServerReads) => view.page_server_reads(captures.definitions.as_ref()),
-        Some(Analysis::StatementGrants) => view.statement_grants(),
-        Some(Analysis::CacheEntryMemory) => view.cache_entry_memory(captures.baseline.as_ref()),
         Some(Analysis::CachedPlans) => view.cached_plans(),
-        Some(Analysis::Compilation) => view.compilation(captures.baseline.as_ref(), captures.definitions.as_ref()),
         Some(Analysis::IncidentHistory) => view.incident_history(),
         Some(Analysis::NativeFailures) => view.native_failures(),
         Some(Analysis::Jobs) => view.jobs(),
@@ -88,7 +78,7 @@ fn present_selected(
         Some(Analysis::WaitCounters) => view.wait_counters(),
         Some(Analysis::Cleanup) => view.cleanup(),
         Some(Analysis::ConnectionOutcomes) => view.connection_outcomes(),
-        Some(Analysis::Report(asked)) => view.engine_report(asked),
+        Some(Analysis::Report(asked)) => view.engine_report(asked, captures),
     }
 }
 

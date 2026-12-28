@@ -3,8 +3,7 @@ import english from "../../locales/en.json" with { type: "json" };
 import type { MemoryParticipantsReport } from "../src/gen/MemoryParticipantsReport";
 import type { SessionMemorySnapshot } from "../src/gen/SessionMemorySnapshot";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
-import type { State } from "../src/lib/store";
-import { openConnection } from "./demo";
+import { openConnection, showSourceReport, waitForReport } from "./demo";
 import { requestMemoryCase } from "../src/test/memory-participants";
 import { exactTime, openAbout, openEvidence } from "./evidence";
 
@@ -49,28 +48,14 @@ function explanation(evidence: SessionMemorySnapshot): MemoryParticipantsReport 
 }
 
 async function inject(page: Page, evidence: SessionMemorySnapshot | null, view: MemoryParticipantsReport | null, source: SourceOutcome) {
-  await expect.poll(async () => page.evaluate(async (path) => {
-    const { getState } = await import(path) as { getState: () => State };
-    const report = getState().report;
-    return report.status === "ready" && !report.scanning;
-  }, "/src/lib/store.ts")).toBe(true);
-  await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
-    const state = getState();
-    if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
-    const report = structuredClone(state.report.report);
-    if (!report.snapshot.scan_request) throw new Error("The fixture scan options must be present");
-    report.snapshot.scan_request.collect_session_memory = true;
-    report.snapshot.pressure = null;
-    report.snapshot.resources = [];
-    report.snapshot.observations = evidence
+  await showSourceReport(page, {
+    source,
+    observations: evidence
       ? [{ source: evidence.source, scope: "server", body: { kind: "engine", data: { engine: "mysql", fact: { kind: "session-memory-snapshot", data: evidence } } } }]
-      : [];
-    report.snapshot.sources = [source];
-    removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory");
-    if (view) setOwn(report, { engine: "mysql", report: { kind: "session_memory", body: view } });
-    setState({ report: { ...state.report, report } });
-  }, { path: "/e2e/report-store.ts", evidence, view, source });
+      : [],
+    replace: ["memory_failures", "native_failures", "request_memory", "session_memory"],
+    detail: view ? { engine: "mysql", report: { kind: "session_memory", body: view } } : null,
+  });
 }
 
 test("memory participants stay collapsed and page exact typed native references without promoting context to an owner", async ({ page }, info) => {
@@ -119,11 +104,7 @@ test("memory participants stay collapsed and page exact typed native references 
 test("original grant output-wait details use the shared qualified request and withdraw negative MARS context", async ({ page }, info) => {
   await page.setViewportSize({ width: 560, height: 850 });
   await openConnection(page, "mssql-demo");
-  await expect.poll(async () => page.evaluate(async (path) => {
-    const { getState } = await import(path) as { getState: () => State };
-    const report = getState().report;
-    return report.status === "ready" && !report.scanning;
-  }, "/src/lib/store.ts")).toBe(true);
+  await waitForReport(page);
   for (const name of ["qualified", "negative_mars_peer"] as const) {
     const { evidence, report } = requestMemoryCase(name);
     await page.evaluate(async ({ path, evidence, view }) => {

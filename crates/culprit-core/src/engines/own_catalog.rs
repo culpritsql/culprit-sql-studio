@@ -1,11 +1,12 @@
 //! Finds what an engine says about its own tables and indexes, and lends it what the scan keeps of them.
 
-use crate::{IndexStat, NativeIndexFacts, NativeTableFacts, TableStat};
+use crate::{IndexStat, NativeIndexFacts, NativeTableFacts, ResolvedSnapshot, SnapshotDraft, TableStat};
+pub use culprit_check_kit::own_catalog::{OwnIndexCatalogJson, OwnTableCatalogJson};
 use culprit_check_kit::{
     index_definition::KeyLayout,
     own_catalog::{Kept, KeptIndex, KeptTable, OwnCatalog},
 };
-use culprit_model::{EngineId, catalog::TableDdlSource};
+use culprit_model::{EngineId, Result, SourceOutcome, catalog::TableDdlSource, disclosure::SqlDisclosure};
 use culprit_protocol::own_rows::Lends;
 use std::{convert::Infallible, marker::PhantomData, sync::LazyLock};
 
@@ -13,6 +14,18 @@ pub(crate) trait EngineCatalog: Send + Sync {
     fn definition_of(&self, table: &TableStat, primary_key: Option<&IndexStat>) -> TableDdlSource;
     fn key_layout<'a>(&self, index: &'a IndexStat) -> KeyLayout<'a>;
     fn accepts_index(&self, table: Option<&TableStat>, index: &IndexStat) -> bool;
+    fn project_index_json(
+        &self,
+        sources: &[SourceOutcome],
+        index: &IndexStat,
+        policy: SqlDisclosure,
+    ) -> Result<OwnIndexCatalogJson>;
+    fn project_table_json(
+        &self,
+        sources: &[SourceOutcome],
+        table: &TableStat,
+        policy: SqlDisclosure,
+    ) -> Result<OwnTableCatalogJson>;
 }
 
 struct Host<Own>(PhantomData<fn() -> Own>);
@@ -22,6 +35,7 @@ type Entry = (EngineId, &'static dyn EngineCatalog);
 static ENGINES: LazyLock<Vec<Entry>> =
     LazyLock::new(|| culprit_knowledge_roster::each_engine!(catalog, catalog_of_engine).into());
 
+#[cfg(engine_answers = "every")]
 fn catalog_of_engine<Own: OwnCatalog>(id: EngineId) -> Entry
 where
     NativeTableFacts: Lends<Own::Table>,
@@ -50,6 +64,51 @@ where
 
     fn accepts_index(&self, table: Option<&TableStat>, index: &IndexStat) -> bool {
         Own::accepts_index(table.map(kept_table::<Own>), kept_index::<Own>(index))
+    }
+
+    fn project_index_json(
+        &self,
+        sources: &[SourceOutcome],
+        index: &IndexStat,
+        policy: SqlDisclosure,
+    ) -> Result<OwnIndexCatalogJson> {
+        Own::project_index_json(sources, kept_index::<Own>(index), policy)
+    }
+
+    fn project_table_json(
+        &self,
+        sources: &[SourceOutcome],
+        table: &TableStat,
+        policy: SqlDisclosure,
+    ) -> Result<OwnTableCatalogJson> {
+        Own::project_table_json(sources, kept_table::<Own>(table), policy)
+    }
+}
+
+/// A single request for engine-specific fields from an admitted snapshot.
+/// Row positions refer to the original scan, even if publication hides a row's identity.
+pub struct NativeCatalog<'a> {
+    snapshot: &'a SnapshotDraft,
+    owner: &'static dyn EngineCatalog,
+    policy: SqlDisclosure,
+}
+
+impl<'a> ResolvedSnapshot<'a> {
+    pub fn native_catalog(&self, policy: SqlDisclosure) -> NativeCatalog<'a> {
+        let engine = self.engine();
+        NativeCatalog { snapshot: self.wire(), owner: own_catalog(&engine.id()), policy: policy.for_owner(engine) }
+    }
+}
+
+impl NativeCatalog<'_> {
+    pub fn table(&self, position: usize) -> Result<OwnTableCatalogJson> {
+        let table = self.snapshot.tables.get(position).ok_or_else(super::inputs::invalid_source)?;
+        self.owner.project_table_json(&self.snapshot.sources, table, self.policy)
+    }
+
+    pub fn index(&self, position: usize) -> Result<OwnIndexCatalogJson> {
+        let index = self.snapshot.indexes.get(position).ok_or_else(super::inputs::invalid_source)?;
+        self.owner.project_index_json(&self.snapshot.sources, index, self.policy)
     }
 }
 

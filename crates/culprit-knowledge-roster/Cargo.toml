@@ -7,11 +7,21 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["all-engines"]
+all-engines = ["clickhouse", "mssql", "mysql", "postgres", "sqlite", "yugabyte"]
+clickhouse = ["dep:culprit-clickhouse-knowledge"]
+mssql = ["dep:culprit-mssql"]
+mysql = ["dep:culprit-mysql-knowledge"]
+postgres = ["dep:culprit-postgres-knowledge"]
+sqlite = ["dep:culprit-sqlite-knowledge"]
+yugabyte = ["dep:culprit-yugabyte-knowledge"]
+
 [dependencies]
 culprit-check-kit = { path = "../culprit-check-kit", default-features = false }
-culprit-clickhouse-knowledge = { path = "../engines/clickhouse/knowledge" }
-culprit-mssql = { path = "../engines/mssql/knowledge" }
-culprit-mysql-knowledge = { path = "../engines/mysql/knowledge" }
-culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
-culprit-sqlite-knowledge = { path = "../engines/sqlite/knowledge" }
-culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
+culprit-clickhouse-knowledge = { path = "../engines/clickhouse/knowledge", optional = true }
+culprit-mssql = { path = "../engines/mssql/knowledge", optional = true }
+culprit-mysql-knowledge = { path = "../engines/mysql/knowledge", optional = true }
+culprit-postgres-knowledge = { path = "../engines/postgres/knowledge", optional = true }
+culprit-sqlite-knowledge = { path = "../engines/sqlite/knowledge", optional = true }
+culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge", optional = true }

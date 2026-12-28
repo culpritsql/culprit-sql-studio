@@ -1,5 +1,6 @@
 //! Automatic question planning/capture/CAS over controlled originals; no cost/native qualification.
 
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationGap, QueryCompilationSelection};
 
 use super::archive::Archive;

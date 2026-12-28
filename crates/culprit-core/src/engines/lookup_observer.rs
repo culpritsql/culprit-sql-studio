@@ -10,7 +10,7 @@ fn observation_covers_roster_and_admitted_profile_access() {
             assert_eq!(roster.resolve_tag("postgres").unwrap().id(), id);
             assert!(roster.engines().any(|entry| entry == owner));
             let _ = owner.spec();
-            let _ = crate::engines::native_spec_for_id(&id);
+            let _ = crate::engines::own_policies(&id);
         }),
         ((), 2, 1, 1)
     );

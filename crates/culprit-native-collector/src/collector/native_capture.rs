@@ -2,10 +2,7 @@
 
 use std::sync::Arc;
 
-use culprit_core::{
-    retained_synthesis::collected_evidence::native_operations::DeclaredCapture,
-    telemetry::{CollectionDescription, TelemetryRecord, check_read},
-};
+use culprit_core::telemetry::{CollectionDescription, TelemetryRecord, check_read};
 use culprit_model::{Engine, EngineId, Roster, error::Result};
 use culprit_protocol::CaptureFileAdmission;
 
@@ -25,19 +22,13 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
     }
 
     fn check_description(&self, source: &CollectionDescription) -> Result<()> {
-        let owner = self.require(&source.target.engine())?;
-        if let Some(read) = DeclaredCapture::admit(source, owner)? {
-            return read.check_description();
-        }
+        self.require(&source.target.engine())?;
         check_read(source)
     }
 
     fn check_record(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-        let owner = self.require(&source.target.engine())?;
-        if let Some(read) = DeclaredCapture::admit(source, owner)? {
-            return read.check_record(record);
-        }
-        Ok(())
+        self.require(&source.target.engine())?;
+        record.validate_retained_native_row(source)
     }
 }
 

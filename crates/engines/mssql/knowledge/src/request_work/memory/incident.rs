@@ -68,6 +68,19 @@ pub fn reservations<N: NativeSessionDetails, L: ActivityLock>(
     Ok(incident)
 }
 
+pub fn explain_recorded<Source: crate::facts::snapshot::OwnSource>(
+    description: &Source,
+    affected: &str,
+    coverage: &StateSourceCoverage,
+    complete: bool,
+    entries: &[(culprit_protocol::DiagnosticEvidenceRef, &Source::Row)],
+    engine: EngineAccess,
+) -> Result<IncidentExplanation> {
+    let context = super::recorded_context(description)?;
+    let grants = super::receipts::recorded_grants(entries)?;
+    reservations(affected, &context, coverage, complete, &grants, engine)
+}
+
 /// A concurrent reservation may be inspected, but is not a cause of the
 /// original request waiting for its client to consume results.
 pub(crate) fn output_wait<N: NativeSessionDetails, L: ActivityLock>(

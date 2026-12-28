@@ -501,6 +501,28 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
 };
 
 #[cfg(feature = "native-profile")]
+static MSSQL_CHECK_WORDS: culprit_model::CheckWords = culprit_model::CheckWords {
+    counted_deadlocks_title: None,
+    parent_cold_updates: None,
+    compressed_large_values: None,
+    compress_log_images: None,
+    slot_cannot_cap: None,
+    lost_slot_summary: None,
+    memory_grant_feedback: Some(|| t!("insight.memory_grant_feedback.detail")),
+    missing_statistics_summary: Some(|| t!("check.plan_warnings.summary.statistics")),
+    stale_statistics_since_many: Some(stale_statistics_since_many),
+};
+
+#[cfg(feature = "native-profile")]
+fn stale_statistics_since_many(name: &str, date: Option<String>, others: usize) -> String {
+    let others = culprit_model::format::digits(others.to_string());
+    match date {
+        Some(date) => t!("check.stale_stats.since.many_on", name = name, date = date, others = others),
+        None => t!("check.stale_stats.since.many", name = name, others = others),
+    }
+}
+
+#[cfg(feature = "native-profile")]
 static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
     server_planner_setting: None,
     title: catalog_key!("check.untrusted_constraint.title.untrusted"),
@@ -539,6 +561,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
         signal_rules: super::signal_rules::SIGNAL_RULES,
+        check_words: &MSSQL_CHECK_WORDS,
         constraints: Some(&CONSTRAINT_GUIDANCE),
         scoped_signal_label,
         storage_file_label,

@@ -5,12 +5,11 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, memory::request_memory_investigation_fixture,
     observe_diagnostic_activity,
 };
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticSignal;
+use crate::capture_fixtures::mssql_test_ext::{ActivityCompilationAdmissionFocusResult, CompilerWaiterObservation};
+use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{
-    ActivityCompilationAdmissionFocusResult, CollectionRequest, CompilerWaiterObservation, DiagnosticFocusPlan,
-    DiagnosticSignal,
-};
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_core::telemetry::{CollectionRequest, DiagnosticFocusPlan, DiagnosticSignal};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -104,7 +103,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
         culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
         waiter.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter)),
+            crate::capture_fixtures::MssqlFact::CompilerWaiter(Box::new(waiter)),
         )),
     ))];
     for (pool, gate, active, waiting, threshold) in
@@ -169,7 +168,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
                     records.len() as u32,
                 )],
             },
-            culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+            crate::capture_fixtures::MssqlFact::FocusedCompilationAdmissionScope {
                 result: Box::new(ActivityCompilationAdmissionFocusResult {
                     focus: focus.clone(),
                     observed_from: at.into(),

@@ -5,10 +5,9 @@ use crate::{
     telemetry::{SnapshotDataset, TelemetryCollection},
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_protocol::{OperationalWindowRead, WarehouseIncidentReplies, WarehouseProjection};
+use culprit_protocol::{WarehouseIncidentReplies, WarehouseProjection};
 
 mod archive;
-mod mssql;
 mod operational;
 mod published;
 mod telemetry;
@@ -36,11 +35,6 @@ pub struct BuiltinWarehouseProjection;
 
 impl WarehouseProjection for BuiltinWarehouseProjection {
     type Dataset = SnapshotDataset;
-
-    fn operational_read(&self, dataset: Self::Dataset) -> Option<OperationalWindowRead> {
-        let SnapshotDataset::Native(own) = dataset else { return None };
-        own.window_read()
-    }
 
     fn spill_definitions(&self, dataset: Self::Dataset) -> bool {
         match dataset {

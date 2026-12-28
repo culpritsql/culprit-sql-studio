@@ -105,18 +105,19 @@ pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureF
             );
             LocalCaptureFixture::activity(source, rows).await
         }
-        LocalCaptureAnalysisKind::RuntimeFragments => {
-            let (source, records) = crate::capture_fixtures::queries::query_runtime_fragment_evidence(true);
+        RUNTIME_FRAGMENTS => {
+            let (source, records) = crate::capture_fixtures::queries::query_runtime_fragments_for(
+                culprit_portable_roster::engine_ids::MSSQL,
+                true,
+            );
             LocalCaptureFixture::query_history(source, records).await
         }
-        LocalCaptureAnalysisKind::QueryWaitFragments => {
-            let (source, records) = crate::capture_fixtures::queries::query_wait_fragment_evidence();
+        QUERY_WAIT_FRAGMENTS => {
+            let (source, records) =
+                crate::capture_fixtures::queries::query_wait_fragments_for(culprit_portable_roster::engine_ids::MSSQL);
             LocalCaptureFixture::query_history(source, records).await
         }
-        LocalCaptureAnalysisKind::SourceOverhead
-        | LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
-        ) => {
+        LocalCaptureAnalysisKind::SourceOverhead | PAGE_SERVER_READS => {
             let case = page_server_read_evidence_cases().remove(0);
             LocalCaptureFixture::query_history(case.source, case.records).await
         }
@@ -134,7 +135,9 @@ pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureF
             );
             LocalCaptureFixture::with_shutdown(source, rows, SourceShutdown::Quiescent).await
         }
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings) => {
+        LocalCaptureAnalysisKind::Engine(culprit_core::EngineReportKind::Mssql(
+            culprit_mssql::own_reports::MssqlReportKind::PoolSettings,
+        )) => {
             let (source, rows) = crate::capture_fixtures::pool_settings::pool_settings_evidence(
                 crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,
             );

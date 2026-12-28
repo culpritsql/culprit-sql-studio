@@ -17,7 +17,7 @@ use culprit_workspace::evidence::EvidenceRequest;
 #[cfg(test)]
 use culprit_workspace::evidence::EvidenceRuntime;
 #[cfg(test)]
-use culprit_workspace::evidence::RetainedDefinition;
+use culprit_workspace::evidence::{CompanionBinding, RetainedDefinition};
 use culprit_workspace::evidence::{
     EvidenceService,
     capture::{ReadCaptures, ReadPlan, read_captures},

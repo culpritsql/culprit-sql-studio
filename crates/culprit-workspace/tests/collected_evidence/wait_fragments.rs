@@ -1,16 +1,18 @@
 use super::fixture::Fixture;
-use crate::capture_fixtures::queries::query_wait_evidence_cases;
-use crate::capture_fixtures::queries::query_wait_fragment_evidence;
+use crate::capture_fixtures::{
+    own_reports,
+    queries::{query_wait_evidence_cases_for, query_wait_fragments_for},
+};
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_protocol::TelemetryStream;
 #[tokio::test]
 async fn original_wait_fragment_details_replay_from_the_canonical_family_without_provider_or_recovery_reads() {
-    for (source, records) in query_wait_evidence_cases() {
+    for (source, records) in query_wait_evidence_cases_for(culprit_portable_roster::engine_ids::MSSQL) {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::QueryWaits]).await;
-        let report = culprit_workspace::collected_resources::query_wait_fragments(&capture).unwrap();
+        let report = own_reports::query_wait_fragments::unpacked(&capture).unwrap().report;
         let expected = records
             .iter()
             .filter_map(|row| match row {
@@ -25,7 +27,8 @@ async fn original_wait_fragment_details_replay_from_the_canonical_family_without
             assert_eq!(entry.category_description, wait.category_description);
             assert_eq!(entry.unit, wait.unit);
         }
-        assert_eq!(report.description.as_deref(), Some(&source));
+        assert_eq!(report.source, source.source);
+        assert_eq!(report.history_interval.as_ref(), Some(&source.query_history().unwrap().interval));
         assert_eq!(report.capture, source.query_history().unwrap().waits.as_ref().map(|semantics| semantics.capture));
         assert_eq!(
             report.interval_coverage,
@@ -37,12 +40,12 @@ async fn original_wait_fragment_details_replay_from_the_canonical_family_without
 }
 #[tokio::test]
 async fn missing_wait_body_keeps_original_selected_count_and_never_becomes_a_zero_wait_distribution() {
-    let (source, records) = query_wait_fragment_evidence();
+    let (source, records) = query_wait_fragments_for(culprit_portable_roster::engine_ids::MSSQL);
     let fixture = Fixture::new(source, records).await;
     fixture.remove_row(TelemetryStream::QueryWaits, 1);
     let capture = fixture.read_families(&[EvidenceFamily::QueryWaits]).await;
     assert!(!capture.is_read_complete());
-    let report = culprit_workspace::collected_resources::query_wait_fragments(&capture).unwrap();
+    let report = own_reports::query_wait_fragments::unpacked(&capture).unwrap().report;
     assert_eq!(report.selected_rows, Some(2));
     assert_eq!(report.observed_rows, 1);
     assert!(!report.read_complete);
@@ -50,8 +53,8 @@ async fn missing_wait_body_keeps_original_selected_count_and_never_becomes_a_zer
 }
 #[tokio::test]
 async fn wrong_native_family_cannot_supply_wait_fragment_identity_or_details() {
-    let (source, records) = query_wait_fragment_evidence();
+    let (source, records) = query_wait_fragments_for(culprit_portable_roster::engine_ids::MSSQL);
     let fixture = Fixture::new(source, records).await;
     let runtime = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
-    assert!(culprit_workspace::collected_resources::query_wait_fragments(&runtime).is_err());
+    assert!(own_reports::query_wait_fragments::unpacked(&runtime).is_err());
 }

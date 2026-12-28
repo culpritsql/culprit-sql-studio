@@ -42,6 +42,24 @@ impl QueryCompilationAnswer {
         Ok(incident)
     }
 
+    pub fn explain_reopened<'a, Row: crate::query_store::compilation::capture::CompilationSample + 'a>(
+        &self,
+        context: &culprit_protocol::NativeReadContext,
+        observations: &[&'a Row],
+        outcome: &culprit_model::SourceOutcome,
+        selected_present: bool,
+        engine: culprit_model::engine_access::EngineAccess,
+    ) -> Result<IncidentExplanation> {
+        use crate::query_store::compilation::report::evidence::BoundCompilation;
+        let report = BoundCompilation::without_definitions(Some(context), observations.iter().copied(), Some(outcome))?
+            .qualify(engine)?
+            .explain(None)?;
+        if matches!(self.selection, QueryCompilationSelection::Observed { .. }) && !selected_present {
+            return Ok(IncidentExplanation::default());
+        }
+        self.retained_explanation(report, outcome.state)
+    }
+
     pub fn incident_history_words(&self) -> Vec<Message> {
         let mut reasons = Vec::new();
         reasons.push(match &self.selection {

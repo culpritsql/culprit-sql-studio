@@ -65,7 +65,7 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
                 .map(|record| {
                     let TelemetryRecord::Operational(observation) = record else { panic!("native fixture") };
                     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
+                        crate::capture_fixtures::MssqlFact::MssqlOutOfMemory(failure),
                     )) = &observation.body
                     else {
                         panic!("OOM fixture")
@@ -131,7 +131,7 @@ async fn physical_batch_order_does_not_change_capture_positions_or_compare_nativ
     let (source, mut records) = memory_failure_evidence();
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
+        crate::capture_fixtures::MssqlFact::MssqlOutOfMemory(failure),
     )) = &mut observation.body
     else {
         panic!()
@@ -143,7 +143,7 @@ async fn physical_batch_order_does_not_change_capture_positions_or_compare_nativ
     let analysis = memory_failures(&capture);
     assert_eq!(analysis.report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [0, 1]);
     assert!(analysis.context.records.iter().any(|record| {
-        matches!(&record.row.record, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure))), .. }) if failure.event_time_without_offset == "2099-01-01T00:00:00.003")
+        matches!(&record.row.record, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::MssqlOutOfMemory(failure))), .. }) if failure.event_time_without_offset == "2099-01-01T00:00:00.003")
     }));
 }
 

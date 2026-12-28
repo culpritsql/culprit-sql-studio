@@ -41,7 +41,7 @@ pub trait NativeQualificationSource: Send + Sync {
         capture: &'a CaptureIdentity,
     ) -> Box<dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> + 'a>;
     /// The queue has to know whose read this was if nobody can confirm its end.
-    fn saved_route(&self) -> CaptureRoute<'_>;
+    fn capture_route(&self) -> CaptureRoute<'_>;
     fn assess(&self, evidence: NativeQualificationEvidence<'_>) -> Result<NativeQualificationDecision>;
 }
 

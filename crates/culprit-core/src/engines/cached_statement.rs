@@ -8,7 +8,9 @@ use culprit_checks::plan_presentation::cached;
 use culprit_model::{EngineId, Result};
 use culprit_plans::PlanReadError;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, lift_plan};
-use culprit_protocol::own_cached_statements::{CachedStatement, OwnCachedStatements as _};
+use culprit_protocol::own_cached_statements::CachedStatement;
+#[cfg(engine_answers = "cached_statements")]
+use culprit_protocol::own_cached_statements::OwnCachedStatements as _;
 
 pub(crate) type Presentation<'a> = cached::Presentation<'a, AnyNativePlan, ExtendedEventsBatch>;
 
@@ -45,13 +47,13 @@ impl EngineFact {
     /// `None` if it isn't such a statement. An error if its proofs don't fit the read.
     pub(crate) fn cached_statement(
         &self,
-        source: &CollectionDescription,
+        _source: &CollectionDescription,
     ) -> Result<Option<Box<dyn BoundStatement + '_>>> {
         ask!(
             cached_statements,
             self,
             |fact| Ok(fact
-                .cached_statement(source)?
+                .cached_statement(_source)?
                 .map(|statement| Box::new(statement) as Box<dyn BoundStatement + '_>)),
             Ok(None)
         )

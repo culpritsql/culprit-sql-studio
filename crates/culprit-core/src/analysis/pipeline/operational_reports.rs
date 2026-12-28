@@ -1,10 +1,9 @@
 //! Assemble concrete sections in admitted evidence order, before checks read the snapshot.
 
 use crate::{
-    EngineReport, JobsReport, NativeDetail, ReportSection, ResolvedSnapshot, SectionSet, SharedDetail,
-    SnapshotDraft as Snapshot,
+    EngineReport, JobsReport, ReportSection, ResolvedSnapshot, SectionSet, SharedDetail, SnapshotDraft as Snapshot,
 };
-use culprit_check_kit::own_reports::{Explained, Refused, ReportContext, ReportRun};
+use culprit_check_kit::own_reports::{Explained, ReportContext, ReportRun};
 use culprit_check_kit::preparation::{PreparationSlot, PreparationStep, ordered};
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::{
@@ -25,12 +24,6 @@ pub(super) trait Contribution {
 }
 
 impl Contribution for SharedDetail {
-    fn section(self, origin: SectionProvenance) -> Result<ReportSection> {
-        self.bind(origin)
-    }
-}
-
-impl Contribution for NativeDetail {
     fn section(self, origin: SectionProvenance) -> Result<ReportSection> {
         self.bind(origin)
     }
@@ -68,40 +61,6 @@ impl ReportPreparation<'_> {
         }
         if let Some(report) = report {
             self.sections.push(report.bind(self.origin.clone()));
-        }
-    }
-
-    /// What doesn't hold up is said under the source that it came from.
-    fn admit<R>(&mut self, explained: std::result::Result<R, Refused>) -> Option<R> {
-        explained.map_err(|refused| self.snapshot.record_unavailable_evidence(&refused.source, refused.reason)).ok()
-    }
-
-    /// The reports that an engine makes of the scan, in the place of a section that Core still lists itself. One that
-    /// doesn't hold up takes none of the others with it.
-    fn admitted<R: EngineOwners<EngineId>, Said: IntoIterator<Item = std::result::Result<R, Refused>>>(
-        &mut self,
-        explain: fn(&ReportContext<'_>, &Snapshot) -> Said,
-    ) -> Vec<R> {
-        if R::FIXED_OWNER.is_some_and(|owner| owner != self.engine) {
-            return Vec::new();
-        }
-        let explained = explain(&context(self.snapshot, self.access), self.snapshot);
-        explained.into_iter().filter_map(|report| self.admit(report)).collect()
-    }
-
-    /// Each report is a section of its own.
-    pub(super) fn scanned<R, Said, Body, D>(
-        &mut self,
-        explain: fn(&ReportContext<'_>, &Snapshot) -> Said,
-        detail: fn(Body) -> D,
-    ) where
-        R: EngineOwners<EngineId>,
-        Said: IntoIterator<Item = std::result::Result<R, Refused>>,
-        Body: From<R>,
-        D: Contribution,
-    {
-        for report in self.admitted(explain) {
-            self.sections.push(detail(report.into()).section(self.origin.clone()));
         }
     }
 
@@ -156,13 +115,8 @@ const SHARED: &[Step] = &[
         .bind(|report| report.project(|snapshot, _| crate::engines::cleanup::explain(snapshot), SharedDetail::Cleanup)),
 ];
 
-static STEPS: LazyLock<Vec<PreparationStep<Contribute>>> = LazyLock::new(|| {
-    SHARED
-        .iter()
-        .chain(super::mssql::operational_sections::STEPS)
-        .map(|step| step.map(|run| Arc::new(run) as Contribute))
-        .collect()
-});
+static STEPS: LazyLock<Vec<PreparationStep<Contribute>>> =
+    LazyLock::new(|| SHARED.iter().map(|step| step.map(|run| Arc::new(run) as Contribute)).collect());
 
 /// The shared sections and the engine's own ones, each in the place that its owner chose.
 fn steps(engine: &EngineId) -> std::result::Result<Vec<Contribute>, EngineRefusal> {

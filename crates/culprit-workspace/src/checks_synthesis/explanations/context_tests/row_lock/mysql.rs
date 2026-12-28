@@ -1,8 +1,8 @@
 //! MySQL's poll sees that somebody waits. Who holds the row stands in a list that only the question reads.
 use super::*;
-use culprit_mysql_host::test_support::bind_mysql_frozen;
 use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, reads::capture::recipes::DECLARED};
 use culprit_mysql_provider::native_test_support::{RowHolder, acquire_row_lock_fixture};
+use culprit_provider_roster::mysql::test_support::bind_mysql_frozen;
 
 async fn told_of(held_by: RowHolder, sequence: u64) -> Told {
     let (polled, held) = acquire_row_lock_fixture(held_by).await.unwrap();

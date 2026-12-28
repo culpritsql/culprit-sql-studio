@@ -56,7 +56,7 @@ pub(crate) fn project_into(
         TelemetryRecord::Activity(row) => Activity::project(row, &native.payloads, output),
         TelemetryRecord::Operational(row) => prepared::operational(&mut native, row, source, output),
         TelemetryRecord::Deadlock(row) => Deadlock::from_event(row)?.append_to(output),
-        TelemetryRecord::Tuning(row) => native.fact(&row.source, &row.fact.key(), output),
+        TelemetryRecord::Tuning(row) => native.own_fact(&row.source, &row.key(), output),
         TelemetryRecord::Replication(row) => native.fact(&row.source, &row.fact.key(), output),
         TelemetryRecord::ObjectDefinition(row) => {
             native.fact(&row.source, &row.key, output)?;

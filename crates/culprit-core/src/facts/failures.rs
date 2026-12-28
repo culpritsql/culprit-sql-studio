@@ -1,13 +1,15 @@
 //! The failures that a saved capture of an engine's log holds, bound to the read that proves them.
-use super::{EngineFact, ask, native_failure_rows};
+#[cfg(engine_answers = "failures")]
+use super::native_failure_rows;
+use super::{EngineFact, ask};
 use crate::{
     Observation,
     telemetry::{CollectionDescription, DiagnosticOriginalCondition, SourceObservation, TelemetryRecord},
 };
 use culprit_model::{EngineId, Result};
-use culprit_protocol::{
-    CollectionTarget, own_failures::OwnFailures, own_rows::Lends, source_observation::FailureAcquisition,
-};
+use culprit_protocol::{CollectionTarget, source_observation::FailureAcquisition};
+#[cfg(engine_answers = "failures")]
+use culprit_protocol::{own_failures::OwnFailures, own_rows::Lends};
 use std::sync::LazyLock;
 
 /// An engine that records its failures. The generated list names them.
@@ -25,6 +27,7 @@ impl FailureHistory {
     }
 }
 
+#[cfg(engine_answers = "failures")]
 fn failures_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> FailureHistory
 where
     Own: OwnFailures + 'static,

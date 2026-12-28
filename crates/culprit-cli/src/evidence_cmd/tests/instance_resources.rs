@@ -5,6 +5,7 @@ fn instance_resources_use_only_original_operational_bodies_and_the_existing_cumu
     let report = culprit_workspace::evidence::ArchivedReport {
         name: "instance-resources",
         family: EvidenceFamily::OperationalSamples,
+        primary: None,
     };
     for format in [Format::Json, Format::Text] {
         let args = analyze_args("instance-resources", &["--max-rows", "7", "--max-queries", "2"]);

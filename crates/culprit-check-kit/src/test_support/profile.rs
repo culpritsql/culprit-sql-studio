@@ -293,6 +293,7 @@ pub(crate) const fn reporting() -> ReportingProfile {
         signal_scope: |_, _| MeasurementScope::Database,
         native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
             signal_rules: &[],
+            check_words: &culprit_model::CheckWords::NONE,
             constraints: Some(&ConstraintGuidance {
                 title: FIXTURE_KEY,
                 title_many: FIXTURE_KEY,

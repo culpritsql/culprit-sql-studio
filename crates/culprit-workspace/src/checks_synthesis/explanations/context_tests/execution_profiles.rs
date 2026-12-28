@@ -5,6 +5,7 @@ use crate::capture_fixtures::current_execution_profile::{
     ExecutionProfileCase, ExecutionProfileFixture, current_execution_profile_fixture, current_execution_profile_result,
     same_plan::session_with_plan,
 };
+use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlPrerequisite};
 use culprit_core::telemetry::DiagnosticOriginalRow;
 use culprit_model::{StateSourceCoverage, t};
 use culprit_mssql_portable::capture::MssqlQuestion;

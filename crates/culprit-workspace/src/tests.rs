@@ -237,7 +237,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
 struct Sessions(EngineId, Arc<std::sync::Mutex<Vec<(culprit_protocol::SessionActionTarget, SessionAction)>>>);
 
 #[async_trait::async_trait]
-impl crate::ProviderReads for Sessions {
+impl crate::ScanSource for Sessions {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.0)).unwrap()
     }
@@ -250,13 +250,17 @@ impl crate::ProviderReads for Sessions {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
+}
+
+#[async_trait::async_trait]
+impl crate::ProviderReads for Sessions {
     async fn query_progress(&self, session: &str, _: bool) -> Result<culprit_core::QueryProgress> {
         Ok(culprit_core::QueryProgress::unobserved(session, self.0.clone(), "2026-10-24T00:00:00Z".into()))
     }
 }
 
 #[async_trait::async_trait]
-impl Provider for Sessions {
+impl crate::QuerySession for Sessions {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
@@ -272,6 +276,10 @@ impl Provider for Sessions {
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
+}
+
+#[async_trait::async_trait]
+impl Provider for Sessions {
     fn session_actions(&self) -> Vec<SessionAction> {
         vec![SessionAction::Cancel]
     }
@@ -320,23 +328,31 @@ async fn sessions_are_never_interrupted_on_production() {
     assert!(prod.session_actions.is_empty() && prod.session_actions_note.is_some());
     let e = ws
         .execution()
-        .interrupt_session(&session_action_support::unbound_request("shop-prod", SessionAction::Cancel))
+        .interrupt_session(
+            &ws.connections().select("shop-prod").unwrap(),
+            &session_action_support::unbound_request("shop-prod", SessionAction::Cancel),
+        )
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::PermissionDenied);
 
-    let dev = ws.execution().live(&ws.connections().select("shop-dev").unwrap()).await.unwrap().into_live();
+    let dev_conn = ws.connections();
+    let shop_dev = dev_conn.select("shop-dev").unwrap();
+    let dev = ws.execution().live(&shop_dev).await.unwrap().into_live();
     assert_eq!(dev.session_actions, vec![SessionAction::Cancel]);
     let request =
         dev.action_request_in("42", SessionAction::Cancel, crate::fixture_admission::fixture_roster()).unwrap();
     let mut unsupported = request.clone();
     unsupported.action = SessionAction::Terminate;
-    assert_eq!(ws.execution().interrupt_session(&unsupported).await.unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(
+        ws.execution().interrupt_session(&shop_dev, &unsupported).await.unwrap_err().code,
+        ErrorCode::Unsupported
+    );
     let mut unknown = request.clone();
     unknown.target.activity.session.generation.clear();
-    assert_eq!(ws.execution().interrupt_session(&unknown).await.unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(ws.execution().interrupt_session(&shop_dev, &unknown).await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(
-        ws.execution().interrupt_session(&request).await.unwrap(),
+        ws.execution().interrupt_session(&shop_dev, &request).await.unwrap(),
         culprit_protocol::SessionActionOutcome::SignalSent
     );
     assert_eq!(*calls.lock().unwrap(), vec![(request.target, SessionAction::Cancel)]);
@@ -392,9 +408,16 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
         live.action_request_in(id, SessionAction::Cancel, crate::fixture_admission::fixture_roster()).unwrap();
     let mut production = request.clone();
     production.route.connection = "yb-prod".into();
-    assert_eq!(ws.execution().interrupt_session(&production).await.unwrap_err().code, ErrorCode::PermissionDenied);
     assert_eq!(
-        ws.execution().interrupt_session(&request).await.unwrap(),
+        ws.execution()
+            .interrupt_session(&ws.connections().select("yb-prod").unwrap(), &production)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        ws.execution().interrupt_session(&ws.connections().select("yb-dev").unwrap(), &request).await.unwrap(),
         culprit_protocol::SessionActionOutcome::SignalSent
     );
     assert_eq!(request.target.activity.session.id, "3d2d9e10-555b-4ae2-a683-a8402505e416/42");

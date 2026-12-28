@@ -18,7 +18,6 @@ pub mod jobs;
 pub mod maintenance;
 pub mod maintenance_blocking;
 pub mod maintenance_progress;
-pub(crate) mod mssql;
 pub mod native_failures;
 pub mod provider_acquisition;
 pub mod readable_secondary_recovery;
@@ -29,8 +28,3 @@ pub mod sql_lint;
 pub mod statement_work;
 pub mod wait_counters;
 pub(crate) mod waits;
-
-pub use mssql::{
-    cache_entry_memory, compilation, output_grant_retention, page_waits, query_runtime_fragments, query_wait_fragments,
-    statement_grants, table_catalog,
-};

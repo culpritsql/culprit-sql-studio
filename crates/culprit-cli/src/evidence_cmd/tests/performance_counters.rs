@@ -5,6 +5,7 @@ fn performance_analysis_uses_existing_operational_evidence_without_implicit_payl
     let report = culprit_workspace::evidence::ArchivedReport {
         name: "performance-counters",
         family: EvidenceFamily::OperationalSamples,
+        primary: None,
     };
     for (options, format) in [(&["--json"][..], Format::Json), (&[][..], Format::Text)] {
         let args = analyze_args("performance-counters", options);

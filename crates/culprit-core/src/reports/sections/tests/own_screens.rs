@@ -1,7 +1,7 @@
 //! A section that is only labels and values is declared as a `GenericDecl` and needs nothing else. One that shows more
 //! has a type, a text and a screen of its own, and is listed here with what labels and values can't show. An engine's
 //! own reports say it where they are declared.
-use super::super::{NativeDetail, SharedDetail};
+use super::super::SharedDetail;
 
 const OWN_SCREENS: &[(&str, &str)] = &[
     ("source_acquisitions", "a list of reads, each with what its connection and its queries cost"),
@@ -14,18 +14,14 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("connection_outcomes", "each value has the engine's own key, a meaning and a reset"),
     ("cleanup", "each entry is joined to what holds the cleanup back"),
     ("job_history", "the context that a comparison of two scans needs"),
-    ("completed_spills", "the statement of each entry"),
-    ("page_server_reads", "the statement of each entry, and several measures per entry"),
-    ("page_waits", "each entry is joined to its recorded request and page"),
-    ("query_compilation", "the statement of each entry, and what changed since the read before"),
 ];
 
 #[test]
 fn a_section_is_labels_and_values_or_says_why_it_has_its_own_screen() {
     let listed = OWN_SCREENS.iter().map(|(id, _)| *id).collect::<Vec<_>>();
     assert_eq!(
-        [SharedDetail::IDS, NativeDetail::IDS].concat(),
-        listed,
+        SharedDetail::IDS,
+        listed.as_slice(),
         "declare a section as a `GenericDecl`, or list it with what it shows besides"
     );
 }

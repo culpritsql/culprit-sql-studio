@@ -1,6 +1,7 @@
 //! Signals that used to raise false flags, through the whole pipeline: each test is one claim a finding made that the
 //! engine's numbers didn't support, and what Culprit says now.
 
+use crate::capture_fixtures::mssql_test_ext::{IndexContentionMssqlTestExt, IndexMssqlTestExt};
 use culprit_check_kit::test_support::counted_for;
 use culprit_core::{Finding, Pressure, QueryCosts, Report, SnapshotDraft as Snapshot, WaitStat};
 use culprit_model::{
@@ -488,7 +489,7 @@ fn hot_rows_are_one_finding_per_table() {
     for i in s.indexes.iter_mut() {
         i.native = None;
         if i.table == "orders" && n < 2 {
-            i.native = Some(waits(if n == 0 { 400_000.0 } else { 300_000.0 }).into());
+            i.native = Some(waits(if n == 0 { 400_000.0 } else { 300_000.0 }).into_native());
             n += 1;
         }
     }
@@ -1104,7 +1105,7 @@ fn counts_since_the_start_rise_only_on_a_measured_rate() {
             optimize_for_sequential_key: Some(false),
             ..Default::default()
         }
-        .into(),
+        .into_native(),
     );
     let r = {
         let snapshot = s.clone();
@@ -1828,7 +1829,7 @@ fn an_escalation_lists_the_writes_to_its_own_table() {
     s.server.started_at = Some("2026-10-11T00:13:03Z".into());
     s.indexes.iter_mut().for_each(|i| i.native = None);
     let i = s.indexes.iter_mut().find(|i| i.name == "pk_order_items").unwrap();
-    i.native = Some(IndexContention { lock_escalations: 2.0, ..Default::default() }.into());
+    i.native = Some(IndexContention { lock_escalations: 2.0, ..Default::default() }.into_native());
     let w = s.workload.as_mut().unwrap();
     let exists = w.queries.iter_mut().find(|q| q.id == "7").unwrap();
     exists.text = "INSERT INTO [shop].[orders] ([customer_id]) SELECT @P1 WHERE EXISTS (SELECT 1 FROM [shop].[order_items] WHERE [order_id] = @P2)".into();
@@ -1886,7 +1887,7 @@ fn an_escalation_with_no_write_names_the_read_that_keeps_its_locks() {
     let mut s = fixture("mssql-demo");
     s.indexes.iter_mut().for_each(|i| i.native = None);
     let i = s.indexes.iter_mut().find(|i| i.name == "ix_support_tickets_priority").unwrap();
-    i.native = Some(IndexContention { lock_escalations: 5.0, ..Default::default() }.into());
+    i.native = Some(IndexContention { lock_escalations: 5.0, ..Default::default() }.into_native());
     let r = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1946,8 +1947,9 @@ fn a_total_wait_is_said_to_the_second() {
     s.server.started_at = Some("2026-10-11T00:13:03Z".into());
     s.indexes.iter_mut().for_each(|i| i.native = None);
     let i = s.indexes.iter_mut().find(|i| i.name == "pk_orders").unwrap();
-    i.native =
-        Some(IndexContention { row_lock_waits: 3_901.0, row_lock_wait_ms: 88_960.0, ..Default::default() }.into());
+    i.native = Some(
+        IndexContention { row_lock_waits: 3_901.0, row_lock_wait_ms: 88_960.0, ..Default::default() }.into_native(),
+    );
     let r = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

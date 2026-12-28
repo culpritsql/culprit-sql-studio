@@ -137,7 +137,7 @@ try {
     const proofDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(hinted)));
     const proofHash = Array.from(proofDigest, (byte) => byte.toString(16).padStart(2, "0")).join("");
     // The versioned portable wire reply, including the typed operator name.
-    ensure(proofHash === "e113a5ae630ebe3bd679d70f92e475136770a9a9aedce3451aa0682501e71d00", `the PostgreSQL ABI reply changed: ${proofHash}`);
+    ensure(proofHash === "eb347d69315666d1871948afbfda1c239ce918a31e06c4d89e532ac7cd10f55a", `the PostgreSQL ABI reply changed: ${proofHash}`);
     const proof = JSON.parse(hinted).Ok;
     ensure(binding.diffPlansJson.length === 4, "standalone comparison expects two plans and their labels");
     ensure(proof.engine === "postgres" && proof.root.object === "public.orders", "the PostgreSQL proof plan changed");

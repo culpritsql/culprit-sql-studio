@@ -233,7 +233,7 @@ async fn hyperscale_original_topology_stays_database_scoped_and_missing_archive_
         for row in &records {
             let TelemetryRecord::Replication(row) = row else { panic!() };
             let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::HyperscaleReplica(point),
+                crate::capture_fixtures::MssqlFact::HyperscaleReplica(point),
             )) = &row.fact
             else {
                 panic!()
@@ -284,7 +284,7 @@ async fn azure_local_state_replays_nullable_identity_wide_progress_and_missing_o
         for record in &records {
             let TelemetryRecord::Replication(row) = record else { panic!() };
             let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::AzureReplicaState(point),
+                crate::capture_fixtures::MssqlFact::AzureReplicaState(point),
             )) = &row.fact
             else {
                 continue;

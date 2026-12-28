@@ -41,7 +41,7 @@ async fn component_conversion_refuses_rebound_body_namespace_and_ordinal_without
             "body" => {
                 let TelemetryRecord::Operational(row) = &mut completed.records[0].record else { panic!() };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::HyperscaleLogComponent(point),
                 )) = &mut row.body
                 else {
                     panic!()

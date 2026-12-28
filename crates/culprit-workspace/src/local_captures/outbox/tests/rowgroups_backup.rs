@@ -45,10 +45,9 @@ async fn selected_rowgroups_keep_the_original_target_selection_and_every_native_
         let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                    target,
-                    ..
-                })),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::MssqlFact::ColumnstoreRowgroupsScope { target, .. },
+                )),
             ..
         } = &source.observation
         else {
@@ -58,7 +57,7 @@ async fn selected_rowgroups_keep_the_original_target_selection_and_every_native_
         let fixture = LocalCaptureFixture::snapshot(source.clone(), rows.clone()).await;
         assert_eq!(
             fixture.manifest.request.selection,
-            culprit_core::facts::mssql::columnstore_rowgroups_selection(target.clone())
+            crate::capture_fixtures::columnstore_rowgroups_selection(target.clone())
         );
         let analysis = snapshot(
             &reader(&fixture),

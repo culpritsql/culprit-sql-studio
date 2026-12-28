@@ -46,7 +46,7 @@ fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
     {
         cases.insert(name, explain(family, change_capture_multiple_errors(family, 13))?);
     }
-    let reason = culprit_model::message!("view.change_capture.history.invalid");
+    let reason = culprit_mssql::operations::cdc::invalid_history_reason();
     cases.insert("withdrawn",serde_json::json!({"marker":RecordedOperationalRead::Unavailable {reason:reason.clone()},"report":culprit_mssql::operations::cdc::unavailable(&reason)}));
     let path = recordings::folder().join("change-capture.sample.json");
     std::fs::write(path, serde_json::to_string_pretty(&cases)? + "\n")?;

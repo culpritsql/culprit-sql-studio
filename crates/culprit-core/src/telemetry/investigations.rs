@@ -140,16 +140,3 @@ impl RecipeSelector {
         )
     }
 }
-
-#[cfg(test)]
-mod owner_tests {
-    use culprit_model::EngineOwners;
-
-    #[test]
-    fn hyperscale_log_component_read_declares_mssql_fixed_owner() {
-        assert_eq!(
-            <crate::telemetry::HyperscaleLogComponentRead as EngineOwners<culprit_model::EngineId>>::FIXED_OWNER,
-            Some(culprit_portable_roster::engine_ids::MSSQL)
-        );
-    }
-}

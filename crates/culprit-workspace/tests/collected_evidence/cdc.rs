@@ -34,7 +34,7 @@ async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_wi
         for row in &analysis.context.records {
             if let TelemetryRecord::Operational(row) = &row.row.record
                 && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCdc(point),
+                    crate::capture_fixtures::MssqlFact::MssqlCdc(point),
                 )) = &row.body
             {
                 assert_eq!(point.reset, culprit_model::time::ResetMarker::Unknown);

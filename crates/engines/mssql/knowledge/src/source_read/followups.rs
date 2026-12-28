@@ -68,7 +68,7 @@ fn invalid() -> culprit_model::Error {
 }
 
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
-    fn compilation(&self) -> Option<&MssqlQueryCompilation> {
+    pub(super) fn compilation(&self) -> Option<&MssqlQueryCompilation> {
         if let Self::MssqlQueryCompilation(point) = self { Some(point) } else { None }
     }
 
@@ -80,7 +80,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         if let Self::MssqlCleanupHorizon(horizon) = self { Some(horizon) } else { None }
     }
 
-    fn task_space(&self) -> Option<&TaskSpaceObservation<Request>> {
+    pub(super) fn task_space(&self) -> Option<&TaskSpaceObservation<Request>> {
         if let Self::TaskSpace(task) = self { Some(task) } else { None }
     }
 }
@@ -91,7 +91,7 @@ where
     RequestPoint<N, L>: Clone + PartialEq,
     Self: 'static,
 {
-    fn of_record<Host: LendsFollowups<Self, N, L>>(record: &Host::Record) -> Option<&Self> {
+    pub(super) fn of_record<Host: LendsFollowups<Self, N, L>>(record: &Host::Record) -> Option<&Self> {
         record.own_fact()?.lend()
     }
 

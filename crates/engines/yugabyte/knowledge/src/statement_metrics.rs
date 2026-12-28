@@ -209,6 +209,12 @@ impl ShareOwn for DocdbStatementMetrics {
     }
 }
 
+impl culprit_model::own_facts::OwnQuery for DocdbStatementMetrics {
+    fn compilation_memory(&self) -> Option<culprit_model::resources::CompilationMemory> {
+        None
+    }
+}
+
 impl DocdbStatementMetrics {
     /// `None` if the node counted none of it for this statement.
     pub(crate) fn from_totals(totals: &[StatementCounter]) -> Option<Self> {

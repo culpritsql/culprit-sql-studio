@@ -1,5 +1,8 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::capture_fixtures::mssql_test_ext::{
+    ActivityWaitFocusResult, DiagnosticFocusMssqlTestExt, PageWaitObservation,
+};
 use crate::collector::delivery::evidence::PreparedRange;
 use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
@@ -124,7 +127,7 @@ impl CapturedInvestigation {
                     records: 1,
                     sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
                 },
-                culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
             ),
         };
         let mut capture = committed.manifest().capture.clone();
@@ -148,7 +151,7 @@ impl CapturedInvestigation {
                 page.source.clone(),
                 page.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWait(Box::new(page)),
                 )),
             ))],
         );

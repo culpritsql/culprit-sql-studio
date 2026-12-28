@@ -211,8 +211,7 @@ fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
     let options = culprit_model::snapshot_options::SnapshotOptions {
         collect_shared_resources: true,
         collect_request_memory: true,
-        collect_memory_failures: true,
-        ..options
+        ..options.with_optional_source_name("memory failures").unwrap()
     };
     assert!(!options.collect_native_failures);
     let enabled = culprit_model::snapshot_options::SnapshotOptions { collect_native_failures: true, ..options }

@@ -7,7 +7,7 @@ use culprit_mssql::resources::pool::{self, MSSQL_POOL_OPERATIONAL_SOURCES};
 use culprit_mssql::resources::pool::{
     MSSQL_POOL_OPERATIONAL_SOURCE, MssqlPoolNativeAuthority, MssqlPoolNativeMember, MssqlPoolNativeScope,
 };
-use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
+use culprit_mssql::resources::space::{MssqlOperationalSpace, StoragePopulation};
 fn native_source() -> CollectionDescription {
     let mut original = source();
     original.source = MSSQL_POOL_OPERATIONAL_SOURCE.into();
@@ -152,7 +152,7 @@ fn tempdb_row() -> crate::Observation {
     crate::Observation::engine_sample(
         crate::source_id::TEMP_CAPACITY,
         "shared-tempdb",
-        crate::facts::MssqlFact::OperationalSpace(Box::new(OperationalSpace {
+        crate::facts::MssqlFact::MssqlOperationalSpace(Box::new(MssqlOperationalSpace {
             kind: culprit_model::FileKind::Temp,
             scope: culprit_model::resources::FileScope::Server,
             population: StoragePopulation::SharedTempdbDataFiles,
@@ -332,9 +332,9 @@ fn a_selected_database_label_different_population_or_missing_pool_authority_cann
     let source = tempdb_source();
     for change in 0..7 {
         let mut row = tempdb_row();
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::OperationalSpace(
-            space,
-        ))) = &mut row.body
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlOperationalSpace(space),
+        )) = &mut row.body
         else {
             panic!()
         };

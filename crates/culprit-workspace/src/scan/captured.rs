@@ -2,13 +2,12 @@
 //! Both journal lookup paths validate before provider acquisition. The private snapshot is discarded
 //! on any attachment failure, so an incomplete set cannot reach analysis or persistence.
 
-pub(crate) mod mssql;
 mod source_acquisition;
 
-use crate::LocalCapturedAnalysis;
+use crate::{LocalCapturedAnalysis, local_captures::SettingsRead};
 use culprit_core::{
     EngineReportKind, LocalSnapshotReport, SnapshotDraft as Snapshot,
-    retained_synthesis::operational_reports::{explain_history, keep_original},
+    retained_synthesis::operational_reports::{explain_history, keep_original, keep_original_settings},
     telemetry::{CapturedHistoryRead, CapturedOperationalRead, EngineInterval},
 };
 use culprit_model::{Engine, EngineId, engine_access::EngineAccess, error::Result, error_detail::DeliveryProblem};
@@ -31,7 +30,10 @@ pub struct AttachmentOption {
 impl ScanAttachment {
     /// One option for every saved capture that a scan can carry.
     pub fn options() -> impl Iterator<Item = AttachmentOption> {
-        std::iter::once(source_acquisition::option()).chain(mssql::options())
+        std::iter::once(source_acquisition::option()).chain(
+            EngineReportKind::attachment_options()
+                .map(|(kind, option)| Self::own(kind).option(option.name, option.help)),
+        )
     }
 
     fn option(self, name: &'static str, help: &'static str) -> AttachmentOption {
@@ -94,14 +96,14 @@ impl CapturedScanEvidence {
 
 /// A declaration keeps validation and retention on the same concrete read type. Only the resulting
 /// one-shot operation crosses the shared scan boundary, without a downcast or a second dispatch.
-pub(crate) struct RegisteredRead<R> {
+struct RegisteredRead<R, V> {
     engine: EngineId,
-    validate: fn(&R, EngineAccess) -> Result<()>,
+    validate: V,
     append: fn(&mut Snapshot, Box<R>) -> Result<()>,
 }
 
-impl<R: Send + Sync + 'static> RegisteredRead<R> {
-    pub(crate) fn admit(&self, owner: Engine, read: Box<R>) -> Result<CapturedScanEvidence> {
+impl<R: Send + Sync + 'static, V: FnOnce(&R, EngineAccess) -> Result<()>> RegisteredRead<R, V> {
+    fn admit(self, owner: Engine, read: Box<R>) -> Result<CapturedScanEvidence> {
         let access = EngineAccess::admitted(owner);
         access.require_owner(&self.engine)?;
         (self.validate)(&read, access)?;
@@ -110,17 +112,24 @@ impl<R: Send + Sync + 'static> RegisteredRead<R> {
 }
 
 fn own_original(captured: LocalCapturedAnalysis, owner: Engine) -> Result<CapturedScanEvidence> {
+    let invalid = || DeliveryProblem::InvalidContract.error();
     let snapshot = match captured {
         LocalCapturedAnalysis::Snapshot(snapshot) => snapshot,
-        LocalCapturedAnalysis::History(history) => {
-            return admit_history(history.report().kind(), history.into_read(), owner);
+        LocalCapturedAnalysis::Settings(settings) => {
+            let declaration = settings.report().snapshot_declaration().ok_or_else(invalid)?;
+            return admit_settings(declaration.kind, settings.into_read(), owner);
         }
-        _ => return Err(DeliveryProblem::InvalidContract.error()),
+        LocalCapturedAnalysis::History(history) => {
+            let declaration = history.report().history_declaration().ok_or_else(invalid)?;
+            return admit_history(declaration.kind, history.into_read(), owner);
+        }
+        _ => return Err(invalid()),
     };
     let LocalSnapshotReport::Engine(report) = snapshot.report() else {
-        return Err(DeliveryProblem::InvalidContract.error());
+        return Err(invalid());
     };
-    admit_own(report.kind(), snapshot.into_read(), owner)
+    let declaration = report.snapshot_declaration().ok_or_else(invalid)?;
+    admit_own(declaration.kind, snapshot.into_read(), owner)
 }
 
 /// The report's engine says how a scan keeps the capture, or that no scan does.
@@ -130,7 +139,23 @@ fn admit_own(
     owner: Engine,
 ) -> Result<CapturedScanEvidence> {
     let keep = keep_original(kind, &read, EngineAccess::admitted(owner))?;
-    Ok(CapturedScanEvidence::authenticated(owner, read, keep))
+    RegisteredRead {
+        engine: read.description.target.engine(),
+        validate: |_: &CapturedOperationalRead, _| Ok(()),
+        append: keep,
+    }
+    .admit(owner, read)
+}
+
+/// The report's engine says how a scan keeps a settings capture, or that no scan does.
+pub(crate) fn admit_settings(
+    kind: EngineReportKind,
+    read: Box<SettingsRead>,
+    owner: Engine,
+) -> Result<CapturedScanEvidence> {
+    let keep = keep_original_settings(kind, &read, EngineAccess::admitted(owner))?;
+    RegisteredRead { engine: read.description.target.engine(), validate: |_: &SettingsRead, _| Ok(()), append: keep }
+        .admit(owner, read)
 }
 
 /// A scan holds a whole history only if its report can be made. The history's engine says where it keeps it.
@@ -139,16 +164,25 @@ pub(crate) fn admit_history(
     read: Box<CapturedHistoryRead>,
     owner: Engine,
 ) -> Result<CapturedScanEvidence> {
-    explain_history(kind, &read, EngineAccess::admitted(owner))?;
-    Ok(CapturedScanEvidence::authenticated(owner, read, EngineInterval::keep))
+    RegisteredRead {
+        engine: read.description.target.engine(),
+        validate: move |read: &CapturedHistoryRead, access| explain_history(kind, read, access).map(drop),
+        append: EngineInterval::keep,
+    }
+    .admit(owner, read)
 }
 
-pub(super) fn completed_own(
+pub(super) fn completed_own_snapshot(
     kind: EngineReportKind,
+    is_settings: bool,
     captured: CompletedSnapshot,
     owner: Engine,
 ) -> Result<CapturedScanEvidence> {
-    admit_own(kind, Box::new(captured.into_operational_read()?.into_read()), owner)
+    if is_settings {
+        admit_settings(kind, Box::new(captured.into_pool_settings_read()?), owner)
+    } else {
+        admit_own(kind, Box::new(captured.into_operational_read()?.into_read()), owner)
+    }
 }
 
 #[cfg(test)]

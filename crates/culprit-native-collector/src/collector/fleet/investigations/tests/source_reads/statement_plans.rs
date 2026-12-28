@@ -1,8 +1,9 @@
 //! The answer about query memory names statements, and so does a task that keeps too much of tempdb. One further question
 //! asks for their plans.
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlFact, MssqlPrerequisite, TaskSpaceObservation};
 use crate::capture_fixtures::temporary_resources::temporary_resource_basis;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::facts::EngineFact;
 use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::{Observation, ObservationBody};
 use culprit_mssql::{

@@ -179,7 +179,7 @@ fn prefetch_must_belong_to_the_nested_loop_feeding_the_selected_lookup() {
             </RelOp></QueryPlan></StmtSimple>
         </Statements></Batch></BatchSequence></ShowPlanXML>"#
         );
-        let mut plan = crate::analysis::mssql_plan_capture::parse(&xml).unwrap();
+        let mut plan = crate::facts::mssql::plan_capture::parse(&xml).unwrap();
         if expected {
             use culprit_model::plan::NativePlanFacts;
             use culprit_portable_roster::BuiltinPlanExt;

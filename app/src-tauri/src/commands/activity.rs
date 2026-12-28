@@ -101,7 +101,11 @@ pub(crate) async fn interrupt_session(
     asked_for: Option<bool>,
 ) -> DesktopResult<SessionActionOutcome> {
     lang.current()
-        .run_async(ws.execution().interrupt_session(&request))
+        .run_async(async {
+            let connections = ws.connections();
+            let connection = connections.session_action(&request.route)?;
+            ws.execution().interrupt_session(&connection, &request).await
+        })
         .await
         .map_err(DesktopError::for_call(asked_for))
 }

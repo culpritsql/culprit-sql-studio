@@ -39,7 +39,8 @@ async fn missing_interval_body_preserves_original_native_population_without_reco
 
 #[tokio::test]
 async fn managed_instance_history_preserves_interval_order_and_the_surviving_original_ordinal() {
-    use culprit_core::facts::{EngineFact, MssqlFact};
+    use crate::capture_fixtures::MssqlFact;
+    use culprit_core::facts::EngineFact;
 
     let (mut source, records) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
     let SourceObservation::SampleHistory {

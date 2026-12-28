@@ -24,28 +24,18 @@ use {
     culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SampleHistoryDescription, SourcePartition},
 };
 
+#[cfg(test)]
 pub(in crate::telemetry) mod mssql;
 
-/// A native role observation is independent from the identity of the member that supplied a historical row.
-/// The source tag establishes the native vocabulary; no role supplies physical-member continuity.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(tag = "source", content = "role", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
-pub enum NativeResourceReplicaRole {
-    MssqlDbResourceStats(MssqlResourceReplicaRole),
+culprit_knowledge_roster::engine_replica_roles! {
+    /// A native role observation is independent from the identity of the member that supplied a historical row.
+    /// The engine tag establishes the native vocabulary; no role supplies physical-member continuity.
+    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, culprit_model::EngineOwners)]
+    #[serde(tag = "engine", content = "role", rename_all = "lowercase", deny_unknown_fields)]
+    #[ts(export)]
+    #[engine_owners(owner = Self::owner)]
+    pub enum NativeResourceReplicaRole
 }
-
-impl NativeResourceReplicaRole {
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::MssqlDbResourceStats(_) => Some(crate::engines::admission_ids::MSSQL),
-        }
-    }
-}
-
-use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 
 pub type ResourceMeasurement = culprit_model::resources::ResourceMeasurement<NativeResourceReplicaRole>;
 
@@ -332,18 +322,18 @@ mod tests {
             (3, NamedReplica, "named-replica"),
         ] {
             assert_eq!(MssqlResourceReplicaRole::from_native_code(code), Some(expected));
-            let fact = NativeResourceReplicaRole::MssqlDbResourceStats(expected);
+            let fact = NativeResourceReplicaRole::Mssql(expected);
             let encoded = serde_json::to_value(fact).unwrap();
-            assert_eq!(encoded, serde_json::json!({"source":"mssql-db-resource-stats","role":text}));
+            assert_eq!(encoded, serde_json::json!({"engine":"mssql","role":text}));
             assert_eq!(serde_json::from_value::<NativeResourceReplicaRole>(encoded).unwrap(), fact);
         }
         for code in [-1, 4, i64::MAX] {
             assert_eq!(MssqlResourceReplicaRole::from_native_code(code), None);
         }
         for encoded in [
-            serde_json::json!({"source":"current-reader","role":"primary"}),
-            serde_json::json!({"source":"mssql-db-resource-stats","role":0}),
-            serde_json::json!({"source":"mssql-db-resource-stats","role":"secondary"}),
+            serde_json::json!({"engine":"current-reader","role":"primary"}),
+            serde_json::json!({"engine":"mssql","role":0}),
+            serde_json::json!({"engine":"mssql","role":"secondary"}),
         ] {
             assert!(serde_json::from_value::<NativeResourceReplicaRole>(encoded).is_err());
         }
@@ -374,12 +364,10 @@ mod tests {
         };
         let mut native = sample();
         native.replica_id = None;
-        native.replica_role = Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary));
+        native.replica_role = Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::Primary));
         let original = ExportedRecord::new_in(&source, &capture, TelemetryRecord::from(native.clone()), owner).unwrap();
         let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"native manifest"), &original, 0).unwrap();
-        for role in
-            [None, Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::NamedReplica))]
-        {
+        for role in [None, Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::NamedReplica))] {
             native.replica_role = role;
             let changed =
                 ExportedRecord::new_in(&source, &capture, TelemetryRecord::from(native.clone()), owner).unwrap();
@@ -409,7 +397,7 @@ mod tests {
         let mut native = sample();
         native.replica_id = None;
         ExportedRecord::new_in(&source, &capture, TelemetryRecord::from(native.clone()), postgres).unwrap();
-        native.replica_role = Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary));
+        native.replica_role = Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::Primary));
         let record = TelemetryRecord::from(native);
         let error = ExportedRecord::new_in(&source, &capture, record.clone(), postgres).unwrap_err();
         assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.owner_matches_capture"));
@@ -428,7 +416,7 @@ mod tests {
         let mut native = sample();
         native.replica_id = None;
         native.replica_role =
-            Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::HighAvailabilitySecondary));
+            Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::HighAvailabilitySecondary));
         let mut shared = native.metrics[0].clone();
         shared.scope = culprit_model::MeasurementScope::Server;
         shared.value = Some(99.0);

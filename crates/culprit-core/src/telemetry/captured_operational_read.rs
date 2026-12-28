@@ -104,6 +104,10 @@ impl HeaderSource for CollectionDescription {
     fn execution_context(&self) -> Option<&NativeReadContext> {
         self.observation.execution_context()
     }
+
+    fn query_history(&self) -> Option<&culprit_protocol::QueryHistoryDescription> {
+        self.query_history()
+    }
 }
 
 fn invalid() -> culprit_model::Error {

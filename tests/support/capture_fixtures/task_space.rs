@@ -131,7 +131,7 @@ fn record(row: TaskSpaceObservation) -> TelemetryRecord {
         row.source.clone(),
         row.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::TaskSpace(Box::new(row)),
+            crate::capture_fixtures::MssqlFact::TaskSpace(Box::new(row)),
         )),
     ))
 }

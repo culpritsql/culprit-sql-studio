@@ -1,7 +1,7 @@
 //! A whole history that an engine keeps in rows of its own, read from one saved capture. It has no header that all engines
 //! share: the engine recorded itself what the history covers.
 
-use super::{Archive, Place, ReportPlace, SavedReports, WithoutQueryGrant};
+use super::{Archive, AttachOption, Place, ReportPlace, SavedReports, WithoutQueryGrant};
 use crate::{CollectionTarget, own_scan::ScanFacts};
 use culprit_model::{EngineId, Result, disclosure::SqlDisclosure, error_detail::DeliveryProblem, locate_error};
 use serde_json::Value;
@@ -26,6 +26,7 @@ pub struct SavedHistoryDecl<Own: SavedHistories> {
     pub kind: Own::Kind,
     pub place: ReportPlace,
     pub archive: Archive,
+    pub attach_option: Option<AttachOption>,
     pub without_query_grant: WithoutQueryGrant,
     /// Its JSON on the machine that holds the capture. `None` is the operator of that machine.
     pub json: fn(&Own::Report, Option<SqlDisclosure>) -> Result<Value>,
@@ -65,6 +66,7 @@ pub struct SavedHistoryReport<Fact, Interval, Kind, Report> {
     pub engine: EngineId,
     pub kind: Kind,
     pub archive: Archive,
+    pub attach_option: Option<AttachOption>,
     pub without_query_grant: WithoutQueryGrant,
     place: ReportPlace,
     json: HostJson<Report>,
@@ -109,6 +111,7 @@ where
             engine: engine.clone(),
             kind: kind(declared.kind),
             archive: declared.archive,
+            attach_option: declared.attach_option,
             without_query_grant: declared.without_query_grant,
             place: declared.place,
             json: Box::new(move |made: &Report, policy| json(own_report(made).ok_or_else(broken)?, policy)),

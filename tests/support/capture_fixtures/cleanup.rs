@@ -179,14 +179,14 @@ fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
             culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id,
             "persistent-version-store",
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(Box::new(persistent)),
+                crate::capture_fixtures::MssqlFact::MssqlPersistentVersionStore(Box::new(persistent)),
             )),
         )),
         TelemetryRecord::Operational(culprit_core::Observation::sample(
             source_id::OPEN_TRANSACTIONS,
             "oldest-cleanup-transaction",
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+                crate::capture_fixtures::MssqlFact::MssqlCleanupHorizon(horizon),
             )),
         )),
     ];
@@ -249,7 +249,7 @@ fn local_native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecor
     source.source = "mssql-cleanup".into();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+        crate::capture_fixtures::MssqlFact::MssqlCleanupHorizon(horizon),
     )) = &mut row.body
     else {
         unreachable!()

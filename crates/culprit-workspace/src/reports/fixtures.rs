@@ -1,15 +1,26 @@
 //! Build report cases with the same coverage and provenance rules as a scan.
 //! Tests of stale presentation can also change an already bound detail in place.
-use culprit_core::{EngineReport, NativeDetail, Report, ReportSection, SharedDetail};
+use culprit_core::{EngineReport, Report, ReportSection, SharedDetail};
 use culprit_model::{GenericSection, JobEntryRow, JobsSection};
 
 // An absent optional section must also clear any copy from the loaded demo.
 // Use one variant for both operations so a fixture cannot remove a different section.
 #[cfg(test)]
 macro_rules! set_section {
-    ($report:ident, Native::$kind:ident, $value:expr $(,)?) => {
-        set_section!($report, Native, NativeDetail, put_native_fixture, $kind, $value)
-    };
+    ($report:ident, Mssql::$kind:ident, $value:expr $(,)?) => {{
+        match $value {
+            Some(body) => $report.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::$kind(body)),
+            None => $report.sections.retain_mut(|section| {
+                !matches!(
+                    section,
+                    culprit_core::ReportSection::Engine {
+                        detail: culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::$kind(_)),
+                        ..
+                    }
+                )
+            }),
+        }
+    }};
     ($report:ident, Shared::$kind:ident, $value:expr $(,)?) => {
         set_section!($report, Shared, SharedDetail, put_shared_fixture, $kind, $value)
     };
@@ -26,7 +37,6 @@ macro_rules! set_section {
 pub(crate) use set_section;
 
 pub trait ReportFixture {
-    fn put_native_fixture(&mut self, detail: NativeDetail);
     fn put_shared_fixture(&mut self, detail: SharedDetail);
     fn put_engine_fixture(&mut self, detail: impl Into<EngineReport>);
     fn set_generic(&mut self, values: Vec<GenericSection>);
@@ -45,11 +55,6 @@ fn replace(report: &mut Report, section: ReportSection) {
 }
 
 impl ReportFixture for Report {
-    fn put_native_fixture(&mut self, detail: NativeDetail) {
-        let section = detail.bind(self.snapshot.section_origin().unwrap()).unwrap();
-        replace(self, section);
-    }
-
     fn put_shared_fixture(&mut self, detail: SharedDetail) {
         let section = detail.bind(self.snapshot.section_origin().unwrap()).unwrap();
         replace(self, section);
@@ -80,9 +85,7 @@ impl ReportFixture for Report {
             let header = match section {
                 ReportSection::Generic(section) => &mut section.header,
                 ReportSection::Jobs(section) => &mut section.header,
-                ReportSection::Shared { header, .. }
-                | ReportSection::Native { header, .. }
-                | ReportSection::Engine { header, .. } => header.as_mut(),
+                ReportSection::Shared { header, .. } | ReportSection::Engine { header, .. } => header.as_mut(),
             };
             header.provenance.clone_from(&origin);
             true

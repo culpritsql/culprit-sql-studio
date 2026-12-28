@@ -11,10 +11,7 @@ use culprit_model::{
     coverage::{StateSourceCoverage, UnreadCount},
     error_detail::CollectionStop,
 };
-use culprit_protocol::secondary_recovery::{RecoveryWindow, SecondaryRecoveryPoint};
-
-pub type MssqlReadableSecondaryRecoveryPoint =
-    SecondaryRecoveryPoint<ActivityRequestFocus, culprit_mssql::replication::recovery::MssqlRecoveryEndpoint>;
+use culprit_protocol::secondary_recovery::RecoveryWindow;
 
 pub type ReadableSecondaryRecoveryReport =
     culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryReport<NativeRecoveryConflict>;
@@ -50,6 +47,10 @@ impl CollectionDescription {
     }
 }
 
+#[cfg_attr(
+    not(engine_answers = "every"),
+    expect(unreachable_code, unused_variables, reason = "EngineFact is uninhabited in a host without native engines.")
+)]
 pub fn recovery_source_read(
     point: impl Into<EngineFact>,
     focus: &SourceReadFocus,

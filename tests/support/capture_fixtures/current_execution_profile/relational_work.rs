@@ -144,7 +144,7 @@ pub fn current_execution_profile_relational_result(
     }
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+        crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
     )) = &mut row.body
     else {
         panic!()
@@ -318,7 +318,7 @@ mod tests {
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                        crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
                     )),
                 ..
             }) = &fixture.row.record

@@ -1,5 +1,6 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
+use crate::capture_fixtures::mssql_test_ext::ExecutionGrantObservation;
 use crate::capture_fixtures::observations::request_memory_evidence;
 use crate::capture_fixtures::own_reports::request_memory as own;
 use crate::capture_fixtures::request_memory::maintenance_memory_evidence_cases;
@@ -39,7 +40,7 @@ fn observations(rows: &[TelemetryRecord]) -> Vec<&ExecutionGrantObservation> {
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
             }) = row
@@ -117,7 +118,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
         state: coverage.state,
         reason: None,
     });
-    let read = RequestMemorySnapshot {
+    let read = culprit_mssql::request_work::memory::RequestMemorySnapshot {
         context: source.snapshot_read_context().unwrap(),
         source: coverage.source.clone(),
         observed_at: native.observed_from.clone(),
@@ -159,9 +160,9 @@ async fn authenticated_request_memory_reuses_scan_explanations_and_keeps_native_
         if let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
-                    result: focused,
-                })),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::MssqlFact::FocusedRequestMemoryScope { result: focused },
+                )),
             ..
         } = &source.observation
         {
@@ -224,7 +225,7 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
             }) if grant.identity == original_waiter.identity => Some(grant.as_ref()),
@@ -274,9 +275,9 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
             snapshot,
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
-                    result: focused,
-                })),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::MssqlFact::FocusedRequestMemoryScope { result: focused },
+                )),
         } = &result.context.source.observation
         else {
             panic!()
@@ -292,7 +293,7 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                            crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                         )),
                     ..
                 }) => grant.as_ref(),
@@ -364,7 +365,7 @@ async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_b
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
             }) = &mut rows[0]
@@ -398,7 +399,7 @@ async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_b
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::ExecutionGrant(retained),
+                            crate::capture_fixtures::MssqlFact::ExecutionGrant(retained),
                         )),
                     ..
                 }) = &capture.records()[0].row().record
@@ -428,7 +429,7 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                 )),
             ..
         }) = &mut rows[0]
@@ -492,7 +493,7 @@ async fn native_local_request_times_remain_independent_from_authenticated_utc_ob
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }, true);
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+        crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
     )) = &mut row.body
     else {
         panic!()

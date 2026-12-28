@@ -8,6 +8,20 @@ use std::collections::BTreeSet;
 
 pub type RecordedGrant<'a, Request> = (&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation<Request>);
 
+/// Keep each observation with its authenticated ordinal, including sparse data.
+pub fn recorded_grants<'a, Row: crate::facts::snapshot::OwnRow>(
+    entries: &'a [(DiagnosticEvidenceRef, &'a Row)],
+) -> Result<Vec<RecordedGrant<'a, crate::facts::snapshot::RequestIn<Row>>>> {
+    use crate::facts::{MssqlFact, snapshot::SnapshotSample as _};
+    entries
+        .iter()
+        .map(|(receipt, row)| match row.native_fact() {
+            Some(MssqlFact::ExecutionGrant(grant)) => Ok((receipt, grant.as_ref())),
+            _ => Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())),
+        })
+        .collect()
+}
+
 impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
     pub(super) fn matches_receipt(&self, receipt: &DiagnosticEvidenceRef) -> Result<bool> {
         Ok(matches!(&receipt.native_key, NativeRecordIdentity::Operational {source,key}

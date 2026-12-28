@@ -1,6 +1,6 @@
 //! A primary archive read and its explicitly selected companions share one budget and cancellation owner.
 use super::{ArchiveDomain, EvidenceRequest, EvidenceService};
-use crate::evidence::{Admission, Companion, CompanionReadPlan, ReadPlan, RetainedBaseline};
+use crate::evidence::{Admission, Companion, CompanionBinding, CompanionReadPlan, ReadPlan, RetainedBaseline};
 use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceFamily};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use tokio_util::sync::CancellationToken;

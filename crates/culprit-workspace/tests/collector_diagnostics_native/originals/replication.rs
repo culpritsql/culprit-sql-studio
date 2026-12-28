@@ -164,7 +164,7 @@ fn availability_group_requires_a_local_database_replica_with_suspended_movement(
         let row = TelemetryRecord::Replication(ReplicationObservation {
             source: "availability-group-state".into(),
             fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::AvailabilityGroup(Box::new(point)),
+                crate::capture_fixtures::MssqlFact::AvailabilityGroup(Box::new(point)),
             )),
         });
         assert_eq!(!observe(&header, &[row], None, "ag-movement").revisions.is_empty(), expected);

@@ -17,8 +17,10 @@ mod sequences_tests;
 mod source;
 mod verdict;
 
+pub(super) use own::ByRow;
 pub(crate) use own::capture_context;
-pub(super) use own::{ByRow, read_of, view_of};
+#[cfg(engine_owns = "conditions")]
+pub(super) use own::{read_of, view_of};
 pub(super) use source::shared_extent;
 
 culprit_knowledge_roster::engine_incidents! {
@@ -68,6 +70,10 @@ impl LimitedIncident for ProviderIncident {
     }
 }
 
+#[cfg_attr(
+    not(engine_owns = "incidents"),
+    expect(unreachable_code, reason = "The native incident family has no variants.")
+)]
 impl ProviderIncident {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         self.source().owner()

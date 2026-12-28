@@ -3,34 +3,19 @@ import english from "../../locales/en.json" with { type: "json" };
 import type { TaskSpaceReport } from "../src/gen/TaskSpaceReport";
 import type { TaskSpaceSnapshot } from "../src/views/mssql/facts";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
-import type { State } from "../src/lib/store";
 import { TASK_SOURCE, taskSpace, taskSpaceEvidence, taskSpaceReport } from "../src/test/task-space";
-import { openConnection } from "./demo";
+import { openConnection, showSourceReport } from "./demo";
 import { exactTime, openAbout, openEvidence } from "./evidence";
 
 const TITLE = english["view.task_space.title"];
 
 async function inject(page: Page, evidence: TaskSpaceSnapshot | null, view: TaskSpaceReport | null, source: SourceOutcome) {
-  await expect.poll(async () => page.evaluate(async (path) => {
-    const { getState } = await import(path) as { getState: () => State };
-    const report = getState().report;
-    return report.status === "ready" && !report.scanning;
-  }, "/src/lib/store.ts")).toBe(true);
-  await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
-    const state = getState();
-    if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
-    const report = structuredClone(state.report.report);
-    if (!report.snapshot.scan_request) throw new Error("The fixture scan options must be present");
-    report.snapshot.scan_request.collect_task_space = true;
-    report.snapshot.pressure = null;
-    report.snapshot.resources = [];
-    report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "task-space-read", data: evidence } } } }] : [];
-    report.snapshot.sources = [source];
-    removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory", "page_waits", "task_space");
-    if (view) setOwn(report, { engine: "mssql", report: { kind: "task_space", body: view } });
-    setState({ report: { ...state.report, report } });
-  }, { path: "/e2e/report-store.ts", evidence, view, source });
+  await showSourceReport(page, {
+    source,
+    observations: evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "task-space-read", data: evidence } } } }] : [],
+    replace: ["memory_failures", "native_failures", "request_memory", "session_memory", "page_waits", "task_space"],
+    detail: view ? { engine: "mssql", report: { kind: "task_space", body: view } } : null,
+  });
 }
 
 test("task tempdb counts retain exact native tuples and checked SQL context in collapsed bounded records", async ({ page }, info) => {

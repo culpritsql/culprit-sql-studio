@@ -95,7 +95,7 @@ fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavail
 fn a_scan_with_the_read_of_an_option_holds_what_the_option_asked_for() {
     use crate::SnapshotOptIn;
     let holds = |snapshot: &SnapshotDraft| -> Vec<SnapshotOptIn> {
-        SnapshotOptIn::ALL.iter().copied().filter(|option| option.has_evidence(snapshot)).collect()
+        SnapshotOptIn::declared().into_iter().filter(|option| option.has_evidence(snapshot)).collect()
     };
     let mut snapshot = snapshot_with_instance_read(private_instance_read());
     assert_eq!(holds(&snapshot), [SnapshotOptIn::SharedResources]);

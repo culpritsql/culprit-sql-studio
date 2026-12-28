@@ -1,4 +1,5 @@
 use culprit_portable_roster::engine_ids;
+use culprit_workspace::ScanSource;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -25,7 +26,7 @@ struct PlanSource {
 }
 
 #[async_trait]
-impl ProviderReads for PlanSource {
+impl ScanSource for PlanSource {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.first.engine)).unwrap()
     }
@@ -38,6 +39,10 @@ impl ProviderReads for PlanSource {
     async fn acquire(&self, connection: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         culprit_core::SnapshotAcquisition::from_snapshot(postgres_snapshot(connection, &self.first))
     }
+}
+
+#[async_trait]
+impl ProviderReads for PlanSource {
     async fn query_progress(&self, session: &str, _: bool) -> Result<QueryProgress> {
         let mut reply = QueryProgress::unobserved(session, self.engine().id(), "2026-10-10T00:00:00Z".into());
         reply.running = Some(true);
@@ -86,7 +91,7 @@ impl ProviderReads for PlanSource {
 }
 
 #[async_trait]
-impl Provider for PlanSource {
+impl culprit_workspace::QuerySession for PlanSource {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Ok(self.first.clone())
     }
@@ -97,6 +102,8 @@ impl Provider for PlanSource {
         Err(Error::invalid("unexpected execution"))
     }
 }
+
+impl Provider for PlanSource {}
 
 fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input: &str) -> Workspace {
     use std::sync::atomic::{AtomicUsize, Ordering};

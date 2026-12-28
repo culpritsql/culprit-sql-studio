@@ -25,7 +25,9 @@ mod resource_accounting_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) mod words;
+pub(crate) mod words_tests;
+#[cfg(test)]
+pub(crate) use words_tests as words;
 pub(crate) mod worker_pressure;
 
 pub(crate) use held_cleanup::HeldCleanupCheck;

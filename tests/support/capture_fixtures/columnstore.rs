@@ -81,7 +81,7 @@ pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription,
             culprit_model::coverage::sources::INDEXES,
             index.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlIndex(Box::new(index)),
+                crate::capture_fixtures::MssqlFact::MssqlIndex(Box::new(index)),
             )),
         ));
         let source = CollectionDescription {

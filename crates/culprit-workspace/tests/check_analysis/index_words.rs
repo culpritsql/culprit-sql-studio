@@ -1,6 +1,7 @@
 //! What the index checks say, word for word, in shapes the demo goldens don't reach. Their words come from the language
 //! catalog (locales/en.json); these tests hold the English to what the checks said when they wrote it in code.
 
+use crate::capture_fixtures::mssql_test_ext::SnapshotMssqlTestExt;
 use culprit_core::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::{
     catalog::{ColumnInfo, ForeignKey, MissingIndex},

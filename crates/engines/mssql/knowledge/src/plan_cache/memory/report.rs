@@ -71,6 +71,36 @@ impl<'a> CacheEntryPopulation<'a> {
         Self::observed(context, rows, Some(source), read_complete)
     }
 
+    pub fn from_source<Source: crate::facts::snapshot::OwnSource + 'a>(
+        source: &Source,
+        observations: &[&'a Source::Row],
+        outcome: SourceOutcome,
+        read_complete: bool,
+    ) -> Result<Self> {
+        use crate::facts::{MssqlFact, snapshot::SnapshotSample as _};
+        let scope: Option<&crate::facts::snapshot::FactIn<Source::Row>> =
+            source.operational_header().and_then(|_| source.lend());
+        let Some(MssqlFact::CacheEntryMemoryScope { focus }) = scope else {
+            return Err(locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
+        };
+        let context = source.operational_context()?;
+        validate_header(&context, observations.len())?;
+        let rows = observations
+            .iter()
+            .map(|&observation| {
+                let Some(MssqlFact::MssqlCacheEntryMemory(entry)) = observation.native_fact() else {
+                    return Err(locate_error!(invalid()));
+                };
+                if !observation.is_valid() {
+                    return Err(locate_error!(invalid()));
+                }
+                let sample = observation.sample_identity();
+                Ok(CacheEntryMemoryRow { source: sample.source.as_str(), key: sample.key, entry: entry.as_ref() })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Self::captured(context, focus, &rows, outcome, read_complete)
+    }
+
     pub fn explain(&self, baseline: Option<&Self>) -> Result<CacheEntryMemoryReport> {
         let report = render_population(&self.context, &self.entries, self.source.as_ref());
         match baseline {

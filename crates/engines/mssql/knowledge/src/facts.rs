@@ -31,7 +31,7 @@ use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSetti
 use crate::resources::readable_history::MssqlReadableResourceHistory;
 use crate::resources::session_read::MssqlSessionReadWork;
 use crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork;
-use crate::resources::space::OperationalSpace;
+use crate::resources::space::MssqlOperationalSpace;
 use crate::suspect_pages::SuspectPageSample;
 use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
@@ -159,9 +159,11 @@ pub enum MssqlFact<Request, Source, Row> {
     // Operational sample rows
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
     /// How much of a transaction log, of tempdb or of a filegroup is in use.
-    OperationalSpace(Box<OperationalSpace>),
+    #[serde(rename = "operational-space")]
+    MssqlOperationalSpace(Box<MssqlOperationalSpace>),
     /// What the server keeps about damaged pages of a database, with the clock and the key of its own read.
-    SuspectPages(Box<SuspectPageSample>),
+    #[serde(rename = "suspect-pages")]
+    MssqlSuspectPages(Box<SuspectPageSample>),
     DatabaseProperties(Box<DatabasePropertiesObservation>),
     MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
     MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<Request>>),
@@ -526,8 +528,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlTuningQueryHint(advice) => fields.add(Hint, "hint", &advice.hint),
             // Rows without a statement, a plan or an expression.
             Self::MssqlDatabaseFile(_)
-            | Self::OperationalSpace(_)
-            | Self::SuspectPages(_)
+            | Self::MssqlOperationalSpace(_)
+            | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlOutOfMemory(_)
@@ -651,7 +653,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlMissingIndex(index) => index.key(),
             Self::MssqlQueryCompilation(compilation) => compilation.key(),
             Self::MssqlDatabaseFile(file) => file.key(),
-            Self::SuspectPages(sample) => Ok(sample.key.clone()),
+            Self::MssqlSuspectPages(sample) => Ok(sample.key.clone()),
             Self::DatabaseProperties(point) => point.key(),
             Self::MssqlInstanceResources(point) => point.key(),
             Self::HyperscaleLogComponent(point) => point.key(),
@@ -698,7 +700,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_)
             | Self::DatabasePerformanceCounters(_)
-            | Self::OperationalSpace(_)
+            | Self::MssqlOperationalSpace(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
@@ -784,8 +786,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::FocusedRequestMemoryScope { .. }
             | Self::ReadableSecondaryRecoveryScope
             | Self::MssqlDatabaseFile(_)
-            | Self::OperationalSpace(_)
-            | Self::SuspectPages(_)
+            | Self::MssqlOperationalSpace(_)
+            | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlWorkerStarvation(_)
@@ -985,8 +987,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageTaskHoldersSelection(_) => {}
             // Names, IDs, states, clocks and counts.
             Self::MssqlDatabaseFile(_)
-            | Self::OperationalSpace(_)
-            | Self::SuspectPages(_)
+            | Self::MssqlOperationalSpace(_)
+            | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlOutOfMemory(_)
@@ -1055,7 +1057,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     }
 
     /// Only a readable secondary's history holds measurements that any engine could have.
-    pub fn history_holds<Role: Copy + Into<crate::resources::readable_history::MssqlResourceReplicaRole>>(
+    pub fn history_holds<
+        Role: culprit_protocol::own_rows::Lends<crate::resources::readable_history::MssqlResourceReplicaRole>,
+    >(
         &self,
         point: &culprit_model::resources::ResourceMeasurement<Role>,
     ) -> bool {
@@ -1124,6 +1128,18 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::DatabasePerformanceCountersScope { database_writable, .. } => PublishedSnapshot::LocalPoint(
                 LocalPointKind::DatabasePerformanceCountersContext.with_snapshot(snapshot, *database_writable),
             ),
+            Self::SuspectPagesScope { native_database, database_writable } => {
+                if !*database_writable
+                    || !crate::suspect_pages::valid_coverage(snapshot.records, &snapshot.sources)
+                    || !crate::resources::performance::validate_database_performance_identity(native_database)
+                {
+                    return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+                }
+                snapshot.observation_frame()?;
+                PublishedSnapshot::LocalPoint(
+                    LocalPointKind::SuspectPagesContext.with_snapshot(snapshot, *database_writable),
+                )
+            }
             Self::MssqlReplicationScope { database_writable, .. } => {
                 PublishedSnapshot::LocalPoint(LocalPointKind::Replication.with_snapshot(snapshot, *database_writable))
             }
@@ -1238,7 +1254,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
     fn sample_scope(&self) -> culprit_model::MeasurementScope {
         use culprit_model::MeasurementScope;
         match self {
-            Self::OperationalSpace(space) => space.scope.into(),
+            Self::MssqlOperationalSpace(space) => space.scope.into(),
             Self::MssqlInstanceResources(_)
             | Self::MssqlWorkerStarvation(_)
             | Self::MssqlOutOfMemory(_)
@@ -1261,8 +1277,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlDatabaseFile(file) => {
                 source == crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE && file.is_valid()
             }
-            Self::OperationalSpace(space) => space.matches_sample_source(source),
-            Self::SuspectPages(sample) => {
+            Self::MssqlOperationalSpace(space) => space.matches_sample_source(source),
+            Self::MssqlSuspectPages(sample) => {
                 source == crate::suspect_pages::SOURCE && crate::suspect_pages::valid_sample(sample)
             }
             Self::DatabaseProperties(point) => {
@@ -1407,9 +1423,34 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
     }
 
     fn is_named_by_its_read(&self) -> bool {
-        matches!(self, Self::OperationalSpace(_) | Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_))
+        matches!(
+            self,
+            Self::MssqlOperationalSpace(_) | Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_)
+        )
     }
 }
+
+impl<Request, Source, Row> From<MssqlExtendedEventsSnapshot> for MssqlFact<Request, Source, Row> {
+    fn from(snapshot: MssqlExtendedEventsSnapshot) -> Self {
+        Self::ExtendedEvents(Box::new(snapshot))
+    }
+}
+
+impl<Request, Source, Row> From<SecondaryRecoveryPoint<ActivityRequestFocus<Request>, MssqlRecoveryEndpoint>>
+    for MssqlFact<Request, Source, Row>
+{
+    fn from(point: SecondaryRecoveryPoint<ActivityRequestFocus<Request>, MssqlRecoveryEndpoint>) -> Self {
+        Self::ReadableSecondaryRecovery(Box::new(point))
+    }
+}
+
+impl<Request, Source, Row> culprit_protocol::own_rows::Holds<MssqlFact<(), (), ()>>
+    for MssqlFact<Request, Source, Row>
+{
+    type Own = Self;
+}
+
+pub use crate::host_ext::*;
 
 #[cfg(test)]
 mod tests;

@@ -74,10 +74,12 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
     let SourceObservation::Snapshot {
         mut snapshot,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
-                native_database,
-                database_writable,
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::MssqlFact::DatabasePerformanceCountersScope {
+                    native_database,
+                    database_writable,
+                },
+            )),
         ..
     } = source.observation
     else {
@@ -107,7 +109,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
         )
         .unwrap();
         let (source, key) = (point.source.as_str().to_owned(), point.key.clone());
-        let fact = culprit_core::facts::MssqlFact::SuspectPages(Box::new(point));
+        let fact = crate::capture_fixtures::MssqlFact::MssqlSuspectPages(Box::new(point));
         vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(source, key, fact.into()))]
     } else {
         Vec::new()
@@ -130,7 +132,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
     source.source = SUSPECT_PAGES_CAPTURE.into();
     source.observation = SourceObservation::engine_snapshot(
         snapshot,
-        culprit_core::facts::MssqlFact::SuspectPagesScope { native_database, database_writable },
+        crate::capture_fixtures::MssqlFact::SuspectPagesScope { native_database, database_writable },
     );
     assert!(source.partition_is_consistent());
     (source, rows)

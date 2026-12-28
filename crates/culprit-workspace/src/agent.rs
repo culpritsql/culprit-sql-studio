@@ -875,7 +875,7 @@ impl AgentRead<'_> {
                 self.workspace.run_approvals.consume(route, token, sql)?;
                 let mut read_route = route.clone();
                 read_route.require_query();
-                let result = execution.read_on(&read_route.name, Some(&read_route), sql, limit, false).await;
+                let result = execution.read_on(&read_route, sql, limit, false).await;
                 self.require_query_grant()?;
                 result
             })
@@ -966,13 +966,13 @@ impl Workspace {
     /// Queue `sql` for a person to approve in the desktop app and wait for the answer. Never runs anything itself.
     pub async fn request_approval(
         &self,
-        connection: &str,
+        connection: &crate::SelectedConnection<'_>,
         tool: &str,
         sql: &str,
         client: &str,
         timeout: Duration,
     ) -> Result<ApprovalOutcome> {
-        let route = self.connections().saved_route(connection)?;
+        let route = connection.route()?;
         self.request_approval_on(&route, tool, sql, client, timeout).await
     }
 
@@ -1457,7 +1457,9 @@ mod tests {
     async fn approval_needs_the_app_and_binds_to_the_text() {
         let (ws, dir) = workspace("approval");
         let ws = std::sync::Arc::new(ws);
-        let outcome = ws.request_approval("pg-demo", "run_query", "SELECT 1", "test", APPROVAL_TIMEOUT).await.unwrap();
+        let connections = ws.connections();
+        let selected = connections.select("pg-demo").unwrap();
+        let outcome = ws.request_approval(&selected, "run_query", "SELECT 1", "test", APPROVAL_TIMEOUT).await.unwrap();
         assert_eq!(outcome, ApprovalOutcome::AppNotRunning);
 
         // The app approves exactly what it shows.
@@ -1475,7 +1477,7 @@ mod tests {
                 }
             })
         };
-        let outcome = ws.request_approval("pg-demo", "run_query", "SELECT 1", "test", APPROVAL_TIMEOUT).await.unwrap();
+        let outcome = ws.request_approval(&selected, "run_query", "SELECT 1", "test", APPROVAL_TIMEOUT).await.unwrap();
         app.await.unwrap();
         assert_eq!(outcome, ApprovalOutcome::Approved);
 
@@ -1496,7 +1498,7 @@ mod tests {
                 }
             })
         };
-        let outcome = ws.request_approval("pg-demo", "run_query", "SELECT 1", "test", APPROVAL_TIMEOUT).await.unwrap();
+        let outcome = ws.request_approval(&selected, "run_query", "SELECT 1", "test", APPROVAL_TIMEOUT).await.unwrap();
         tamper.await.unwrap();
         assert_eq!(outcome, ApprovalOutcome::Changed);
 
@@ -1513,14 +1515,14 @@ mod tests {
                 }
             })
         };
-        let outcome = ws.request_approval("pg-demo", "run_query", "SELECT 1", "test", APPROVAL_TIMEOUT).await.unwrap();
+        let outcome = ws.request_approval(&selected, "run_query", "SELECT 1", "test", APPROVAL_TIMEOUT).await.unwrap();
         stale.await.unwrap();
         assert_eq!(outcome, ApprovalOutcome::Denied);
 
         // Nobody answers.
         ws.pending_approvals().unwrap();
         let outcome =
-            ws.request_approval("pg-demo", "run_query", "SELECT 1", "test", Duration::from_millis(300)).await.unwrap();
+            ws.request_approval(&selected, "run_query", "SELECT 1", "test", Duration::from_millis(300)).await.unwrap();
         assert_eq!(outcome, ApprovalOutcome::TimedOut);
         assert!(ws.pending_approvals().unwrap().is_empty(), "a timed-out request leaves nothing behind");
 

@@ -232,18 +232,21 @@ impl PlanNode {
         &mut self.facts
     }
     pub fn walk<'a>(&'a self, out: &mut Vec<&'a PlanNode>) {
+        out.extend(self.preorder());
+    }
+
+    pub(super) fn preorder(&self) -> impl Iterator<Item = &PlanNode> {
         let mut pending = vec![self];
-        while let Some(node) = pending.pop() {
-            out.push(node);
+        std::iter::from_fn(move || {
+            let node = pending.pop()?;
             pending.extend(node.children.iter().rev());
-        }
+            Some(node)
+        })
     }
 
     /// Whether this step or one below it passes the test.
     pub fn any(&self, test: &impl Fn(&PlanNode) -> bool) -> bool {
-        let mut steps = Vec::new();
-        self.walk(&mut steps);
-        steps.into_iter().any(test)
+        self.preorder().any(test)
     }
 
     /// The rows the plan estimates for one run, or `None` where it states none.

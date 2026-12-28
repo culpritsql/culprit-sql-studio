@@ -111,6 +111,10 @@ where
     fn reports(source: &str) -> bool {
         CleanupFamily::declared(source).is_some_and(CleanupFamily::explains_cleanup)
     }
+
+    fn supports_holder(row: &RowOf<Scan>, holder: &culprit_model::OpenTransaction) -> bool {
+        crate::operations::reads::cleanup::CleanupPoint::of(row).is_some_and(|point| point.supports(holder))
+    }
 }
 
 #[cfg(test)]

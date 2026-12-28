@@ -12,6 +12,7 @@ use culprit_protocol::{
 mod answers;
 pub mod current_work;
 pub mod execution_profile;
+mod explanations;
 mod followups;
 pub mod log_rate;
 pub mod logical;
@@ -28,6 +29,8 @@ pub mod temporary;
 pub mod workers;
 use crate::{dataset::MssqlDataset, facts::MssqlFact, request_work::workers::WORKER_SCOPES};
 use culprit_protocol::NativeReadContext;
+
+pub use prerequisite::{CurrentExecutionPrerequisite, MssqlPrerequisite};
 
 culprit_protocol::about_one_request!(
     log_rate::LogRateAnswer,

@@ -9,6 +9,10 @@ use culprit_evidence::original_projection::catalog::selection::CatalogInputs;
 use culprit_evidence::original_projection::catalog::{provenance::CatalogProvenance, rows::CatalogRows};
 use culprit_model::LocalizedText;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, synthesis_catalog::coverage::CatalogCoverage};
+#[cfg_attr(
+    not(engine_answers = "every"),
+    expect(dead_code, reason = "The generic native adapter has no callers in a host without native engines.")
+)]
 mod reading;
 pub use reading::{CatalogRules, ShownCatalog, catalog_section_in};
 mod selection;

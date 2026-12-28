@@ -11,7 +11,7 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, CollectionTarget, ObservationReadContext};
 
 use super::{
-    OperationalSpace, SpaceAllocationKind, StoragePopulation,
+    MssqlOperationalSpace, SpaceAllocationKind, StoragePopulation,
     allocations::{fullness, tempdb_log_explanation, tempdb_log_free_bytes},
 };
 use crate::{
@@ -181,7 +181,7 @@ fn database_file_entry(source: &str, key: &str, file: &MssqlDatabaseFile) -> Sto
     }
 }
 
-fn operational_space_entry(source: &str, key: &str, space: &OperationalSpace) -> StorageEntry {
+fn operational_space_entry(source: &str, key: &str, space: &MssqlOperationalSpace) -> StorageEntry {
     let title = if space.population == StoragePopulation::SharedTempdbTransactionLog {
         t!("view.storage.temp_log.title")
     } else {
@@ -214,7 +214,7 @@ fn boolean(key: &str, label: String, value: Option<bool>) -> StorageField {
     field(key, label, value.map(|v| if v { t!("view.storage.yes") } else { t!("view.storage.no") }))
 }
 
-fn allocation_fields(space: &OperationalSpace) -> Vec<StorageField> {
+fn allocation_fields(space: &MssqlOperationalSpace) -> Vec<StorageField> {
     let mut fields = vec![
         field("observed_at", t!("view.storage.field.observed_at"), Some(space.observed_at.clone())),
         number("total_bytes", t!("view.storage.field.total_bytes"), space.total_bytes),

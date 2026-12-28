@@ -1,4 +1,5 @@
 //! Shared evidence rules, with arbitrary application SQL and all providers. Both quiet and costly controls matter.
+use crate::capture_fixtures::mssql_test_ext::{IndexContentionMssqlTestExt, IndexMssqlTestExt, SnapshotMssqlTestExt};
 use culprit_core::{Check, Finding, SnapshotDraft as Snapshot};
 use culprit_model::{
     EngineId, Fix, Severity,
@@ -199,7 +200,7 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
         i.native = None;
     }
     s.indexes[0].native =
-        Some(IndexContention { row_lock_waits: 1.0, row_lock_wait_ms: 13_000.0, ..native_contention() }.into());
+        Some(IndexContention { row_lock_waits: 1.0, row_lock_wait_ms: 13_000.0, ..native_contention() }.into_native());
     let mut old = s.clone();
     old.taken_at = "2026-10-18T10:00:00Z".into();
     let classify = |s: Snapshot| {
@@ -261,7 +262,8 @@ fn a_known_index_reset_prevents_comparison_even_when_its_counts_grew() {
     let mut current = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     let reset = culprit_model::time::ResetMarker::At("2026-10-18T10:00:00Z".into());
     current.indexes[0].native = Some(
-        IndexContention { reset, row_lock_waits: 100.0, row_lock_wait_ms: 100_000.0, ..native_contention() }.into(),
+        IndexContention { reset, row_lock_waits: 100.0, row_lock_wait_ms: 100_000.0, ..native_contention() }
+            .into_native(),
     );
     let mut previous = current.clone();
     previous.taken_at = "2026-10-18T10:30:00Z".into();
@@ -280,12 +282,12 @@ fn a_known_index_reset_prevents_comparison_even_when_its_counts_grew() {
 fn missing_or_unowned_escalation_counters_are_unknown_and_native_qualified_zero_is_comparable() {
     let mut current = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     current.indexes.truncate(1);
-    current.indexes[0].native = Some(IndexContention::default().into());
+    current.indexes[0].native = Some(IndexContention::default().into_native());
     let mut previous = current.clone();
     previous.taken_at = "2026-10-18T10:00:00Z".into();
     assert!(current.index_baselines_from(&previous).escalations.is_none());
-    current.indexes[0].native = Some(native_contention().into());
-    previous.indexes[0].native = Some(native_contention().into());
+    current.indexes[0].native = Some(native_contention().into_native());
+    previous.indexes[0].native = Some(native_contention().into_native());
     let baseline = current.index_baselines_from(&previous).escalations.unwrap();
     let index = &current.indexes[0];
     let (schema, table) = (index.schema.clone(), index.table.clone());
@@ -488,7 +490,8 @@ fn query_lock_evidence_does_not_inherit_lifetime_wait_totals() {
     }
     let index = &mut s.indexes[0];
     index.native = Some(
-        IndexContention { row_lock_waits: 100_000.0, row_lock_wait_ms: 360_000_000.0, ..Default::default() }.into(),
+        IndexContention { row_lock_waits: 100_000.0, row_lock_wait_ms: 360_000_000.0, ..Default::default() }
+            .into_native(),
     );
     let table = format!("{}.{}", index.schema, index.table);
     let w = s.workload.as_mut().unwrap();

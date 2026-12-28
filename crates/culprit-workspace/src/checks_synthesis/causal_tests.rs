@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::ObservationBodyMssqlTestExt;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_model::Counter;
 use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole as Role};
@@ -69,7 +70,8 @@ async fn native_reported_task_holder_survives_unavailable_sql_without_promoting_
         let captured = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let original = captured.verified_original().unwrap();
         // Each of the two looks names whom it found. The case joins them.
-        let case_of_both = judged(&explanations::mssql::holders(&original, 0).unwrap());
+        let case_of_both =
+            judged(&crate::checks_synthesis::test_support::mssql_explanations::holders(&original, 0).unwrap());
         let holders = case_of_both.with(Role::Holder);
         assert_eq!(holders.len(), expected, "{case:?}");
         assert!(holders.iter().all(|holder| matches!(holder.actor, Some(DerivedActor::Activity(_)))));
@@ -96,12 +98,12 @@ async fn canonical_same_resource_reservation_is_an_explicit_contributor_and_unre
             .iter()
             .position(|record| {
                 matches!(&record.row().record,
-            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(grant))), .. })
+            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::ExecutionGrant(grant))), .. })
             if grant.state == ExecutionGrantState::Waiting)
             })
             .unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let explanation = explanations::mssql::request_memory(
+        let explanation = crate::checks_synthesis::test_support::mssql_explanations::request_memory(
             &original,
             waiter,
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
@@ -128,10 +130,8 @@ async fn canonical_same_resource_reservation_is_an_explicit_contributor_and_unre
 
 #[tokio::test]
 async fn an_unresolved_grant_statement_keeps_the_same_reservation_actor_without_publishing_its_sql() {
-    use culprit_core::{
-        Observation, ObservationBody,
-        facts::{EngineFact, MssqlFact},
-    };
+    use crate::capture_fixtures::MssqlFact;
+    use culprit_core::{Observation, ObservationBody, facts::EngineFact};
     use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
     for (relationship, granted) in [
         (GrantStatementRelationship::ObservedCurrentStatement, Some("9007199254740993")),
@@ -161,7 +161,7 @@ async fn an_unresolved_grant_statement_keeps_the_same_reservation_actor_without_
         let captured = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let original = captured.verified_original().unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let explanation = explanations::mssql::request_memory(
+        let explanation = crate::checks_synthesis::test_support::mssql_explanations::request_memory(
             &original,
             1,
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),

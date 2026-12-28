@@ -39,6 +39,12 @@ pub trait OwnSessionWork: Sized {
     /// `None` for any other fact.
     fn session_work(&self) -> Option<&Self::Work>;
     fn session_work_mut(&mut self) -> Option<&mut Self::Work>;
+    /// Whether a failed read stopped at its engine's capability check, before it opened any dataset.
+    fn is_empty_profile_probe<Native: HoldsSessionWork<Self::Work>>(
+        metrics: &super::ReadWorkMetrics<Native>,
+        first: &crate::ReadConnectionPhase,
+        code: culprit_model::ErrorCode,
+    ) -> bool;
 }
 
 /// The work of a read, with the record of the engine `Work` belongs to.

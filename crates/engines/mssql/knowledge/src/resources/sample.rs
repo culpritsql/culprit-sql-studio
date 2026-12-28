@@ -1,6 +1,6 @@
 //! Borrow the original operational point without converting counter payloads
 //! or inferring the kind of read from the name of the selected database.
-use super::{instance::MssqlInstanceResourceObservation, processor::CpuProfileRow, space::OperationalSpace};
+use super::{instance::MssqlInstanceResourceObservation, processor::CpuProfileRow, space::MssqlOperationalSpace};
 use crate::{
     facts::{
         MssqlFact,
@@ -22,7 +22,7 @@ use culprit_protocol::{
 pub enum ResourcePoint<'a> {
     Counters(&'a NativeCounterSet),
     Gauge(&'a NativeCounterSample),
-    Space(&'a OperationalSpace),
+    Space(&'a MssqlOperationalSpace),
     FileIo(&'a FileIoCounters),
     Instance(&'a MssqlInstanceResourceObservation),
 }
@@ -47,7 +47,7 @@ impl<'a> ResourcePoint<'a> {
     fn own<Request, Source, Row>(fact: &'a MssqlFact<Request, Source, Row>) -> Option<Self> {
         match fact {
             MssqlFact::FileIo(file) => Some(Self::FileIo(file)),
-            MssqlFact::OperationalSpace(space) => Some(Self::Space(space)),
+            MssqlFact::MssqlOperationalSpace(space) => Some(Self::Space(space)),
             fact => MssqlInstanceResourceObservation::select(fact).map(Self::Instance),
         }
     }

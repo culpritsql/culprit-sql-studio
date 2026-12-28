@@ -1,5 +1,6 @@
 //! Controlled reader/factory lifecycle only; these counters establish no native identity or cost proof.
 
+use crate::QuerySession;
 use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
 
 use super::*;
@@ -87,7 +88,7 @@ fn failure() -> Error {
         .with_detail(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::ByteLimit))
 }
 #[async_trait]
-impl ProviderReads for FixtureProvider {
+impl crate::ScanSource for FixtureProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
@@ -160,6 +161,10 @@ impl ProviderReads for FixtureProvider {
         snapshot.connection = name.into();
         culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
+}
+
+#[async_trait]
+impl ProviderReads for FixtureProvider {
     async fn query_progress(&self, _: &str, _: bool) -> Result<culprit_core::QueryProgress> {
         if self.state.hold_progress {
             self.state.entered.notify_one();
@@ -180,18 +185,22 @@ impl ProviderReads for FixtureProvider {
 }
 
 #[async_trait]
-impl Provider for FixtureProvider {
+impl QuerySession for FixtureProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::internal("unused"))
     }
     async fn live(&self) -> Result<LiveState> {
         self.state.live.lock().unwrap().clone().ok_or_else(|| Error::internal("no live fixture"))
     }
-    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_model::identity::DatabaseIdentity>)> {
-        Ok((self.live().await?, self.state.live_database.clone()))
-    }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::internal("unused"))
+    }
+}
+
+#[async_trait]
+impl Provider for FixtureProvider {
+    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_model::identity::DatabaseIdentity>)> {
+        Ok((self.live().await?, self.state.live_database.clone()))
     }
 }
 fn workspace(path: &std::path::Path, state: &Arc<State>, policy: ProviderConstructionPolicy) -> Workspace {
@@ -666,8 +675,13 @@ fn saved_dashboard_fixture(
     report: &culprit_core::Report,
 ) -> (culprit_model::reports::dashboard::Dashboard, String) {
     crate::reports::save(&ws.reports().directory(connection).unwrap(), report).unwrap();
-    let (board, binding) =
-        ws.execution().select_dashboard(connection, crate::ReportTarget::Exact(&report.snapshot.id)).unwrap();
+    let (board, binding) = ws
+        .execution()
+        .select_dashboard_for(
+            &ws.connections().select(connection).unwrap(),
+            crate::ReportTarget::Exact(&report.snapshot.id),
+        )
+        .unwrap();
     (board, binding.unwrap())
 }
 
@@ -772,8 +786,10 @@ async fn dashboard_refuses_an_unsaved_report_before_opening_a_provider() {
         culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
     ] {
         ws.roster = Arc::new(roster);
-        let Err(error) = ws.execution().select_dashboard("pilot", crate::ReportTarget::Exact(&report.snapshot.id))
-        else {
+        let Err(error) = ws.execution().select_dashboard_for(
+            &ws.connections().select("pilot").unwrap(),
+            crate::ReportTarget::Exact(&report.snapshot.id),
+        ) else {
             panic!("a dashboard without a saved report got a live binding");
         };
         assert!(ws.execution().dashboard_live("pilot", &report.snapshot.id, "unissued").await.is_err());

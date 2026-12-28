@@ -23,7 +23,7 @@ culprit-process.workspace = true
 culprit-auth.workspace = true
 culprit-core.workspace = true
 culprit-portable-roster = { path = "../../crates/culprit-portable-roster", default-features = false, features = ["native-profile"] }
-culprit-workspace = { workspace = true, features = ["warehouse-adx", "warehouse-clickhouse", "evidence-azure", "evidence-s3"] }
+culprit-workspace = { workspace = true, features = ["default", "warehouse-adx", "warehouse-clickhouse", "evidence-azure", "evidence-s3"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 tauri = { version = "2.13.1", features = [] }

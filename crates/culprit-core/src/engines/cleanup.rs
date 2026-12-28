@@ -2,13 +2,16 @@
 //!
 //! The generated list names them. Any other engine has nothing to add to the oldest transaction, and no such report.
 
-use crate::{Observation, SnapshotDraft, facts::EngineFact, telemetry::CollectionDescription};
-use culprit_check_kit::{
-    maintenance::{RetainedCleanup, RetentionSlotProof},
-    own_cleanup::ReadsCleanup,
-};
-use culprit_checks::views::cleanup::{explain_scan, finish_scan};
-use culprit_model::{EngineId, Result, cleanup_report::CleanupReport};
+#[cfg(engine_answers = "cleanup")]
+use crate::facts::EngineFact;
+use crate::{Observation, SnapshotDraft, telemetry::CollectionDescription};
+use culprit_check_kit::maintenance::{RetainedCleanup, RetentionSlotProof};
+#[cfg(engine_answers = "cleanup")]
+use culprit_check_kit::own_cleanup::ReadsCleanup;
+#[cfg(engine_answers = "cleanup")]
+use culprit_checks::views::cleanup::explain_scan;
+use culprit_checks::views::cleanup::finish_scan;
+use culprit_model::{EngineId, Result, cleanup_report::CleanupReport, resources::OpenTransaction};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 /// A report, or why there is none, and the sources that it refused.
@@ -25,6 +28,8 @@ pub(crate) struct CleanupEngine {
     pub(crate) check_saved: fn(&CollectionDescription, &[&Observation]) -> Result<()>,
     /// Whether the report is about this source of a saved capture.
     pub(crate) reports: fn(&str) -> bool,
+    /// Whether this operational row supports the retained oldest-transaction holder.
+    pub(crate) supports_holder: fn(&Observation, &OpenTransaction) -> bool,
 }
 
 impl CleanupEngine {
@@ -35,6 +40,7 @@ impl CleanupEngine {
     }
 }
 
+#[cfg(engine_answers = "cleanup")]
 fn cleanup_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> CleanupEngine
 where
     Own: ReadsCleanup<SnapshotDraft> + 'static,
@@ -46,6 +52,7 @@ where
         explain: |snapshot| Own::scanned(snapshot, &snapshot.server.database, &snapshot.sources).map(explain_scan),
         check_saved: |source, rows| Own::check_saved(source, rows.iter().copied()),
         reports: Own::reports,
+        supports_holder: Own::supports_holder,
     }
 }
 

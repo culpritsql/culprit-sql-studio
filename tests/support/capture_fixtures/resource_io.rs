@@ -44,7 +44,7 @@ pub fn resource_role_evidence_cases() -> Vec<(CollectionDescription, Vec<Telemet
                 unreachable!()
             };
             point.replica_id = None;
-            point.replica_role = role.map(NativeResourceReplicaRole::MssqlDbResourceStats);
+            point.replica_role = role.map(NativeResourceReplicaRole::Mssql);
             point.metrics = [
                 ("cpu", Database, Percent, Mean, Some(15_000), DatabaseLimit, Some(0.0)),
                 ("data-io", Database, Percent, Mean, Some(15_000), DatabaseLimit, Some(20.0)),

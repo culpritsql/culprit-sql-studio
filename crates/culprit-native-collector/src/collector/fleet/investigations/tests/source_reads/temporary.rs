@@ -1,5 +1,6 @@
 //! Actual controller/scheduler/Outbox ownership with controlled native facts; no test approves native source cost.
 
+use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlPrerequisite};
 use culprit_core::telemetry::EngineCondition;
 use culprit_model::Counter;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
@@ -32,7 +33,7 @@ async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) ->
         if let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlCleanupHorizon(horizon),
                 )),
             ..
         }) = record
@@ -46,7 +47,7 @@ async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) ->
             if let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(row),
+                        crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlCleanupHorizon(row),
                     )),
                 ..
             }) = record
@@ -174,7 +175,7 @@ async fn recover(runtime: &mut Runtime) {
         if let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(row),
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlCleanupHorizon(row),
                 )),
             ..
         }) = record
@@ -196,7 +197,7 @@ async fn recover(runtime: &mut Runtime) {
             record,
             TelemetryRecord::Operational(culprit_core::Observation {
                 body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlCleanupHorizon(_)
                 )),
                 ..
             })

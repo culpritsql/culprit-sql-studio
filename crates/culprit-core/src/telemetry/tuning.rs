@@ -1,6 +1,6 @@
 //! Native tuning evidence. Query/plan IDs here are unresolved native references within this observation.
 #[cfg(test)]
-export_bindings!(TuningFact, TuningObservation,);
+export_bindings!(OwnStateObservation,);
 
 use super::{Deserialize, Serialize, TS};
 #[cfg(test)]
@@ -20,53 +20,42 @@ use {
     culprit_protocol::DefinitionContentKind,
 };
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-pub enum TuningFact {
-    Engine(crate::facts::EngineFact),
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+pub struct OwnStateObservation {
+    pub source: String,
+    pub fact: crate::facts::EngineFact,
 }
 
-impl TuningFact {
+impl OwnStateObservation {
+    pub fn fact(&self) -> &crate::facts::EngineFact {
+        &self.fact
+    }
+
+    pub fn own_fact(&self) -> &crate::facts::EngineFact {
+        &self.fact
+    }
+
     pub fn key(&self) -> String {
-        match self {
-            Self::Engine(fact) => fact.tuning_evidence().map(|value| value.key()).unwrap_or_default(),
-        }
+        #[cfg(engine_answers = "own_state")]
+        use culprit_protocol::own_rows::OwnStateRow as _;
+        crate::facts::ask!(own_state, &self.fact, |own| own.state_row_key(), None).unwrap_or_default()
     }
 
     /// Native positive facts remain valid when their plan attribution is unknown; that cannot establish complete scope.
     pub fn attribution_is_complete(&self) -> bool {
-        match self {
-            Self::Engine(fact) => fact.tuning_evidence().is_some_and(|value| value.attribution_is_complete()),
-        }
+        #[cfg(engine_answers = "own_state")]
+        use culprit_protocol::own_rows::OwnStateRow as _;
+        crate::facts::ask!(own_state, &self.fact, |own| own.state_attribution_is_complete(), false)
     }
 
     pub fn redact_for_grammar(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
-        match self {
-            Self::Engine(fact) => fact.redact_sample(grammar),
-        }
+        self.fact.redact_sample(grammar);
     }
 
     pub fn is_valid(&self) -> bool {
-        match self {
-            Self::Engine(fact) => fact.tuning_evidence().is_some_and(|value| value.is_valid()),
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-pub struct TuningObservation {
-    pub source: String,
-    pub fact: TuningFact,
-}
-impl TuningObservation {
-    pub fn own_fact(&self) -> &crate::facts::EngineFact {
-        let TuningFact::Engine(fact) = &self.fact;
-        fact
-    }
-
-    pub fn is_valid(&self) -> bool {
-        self.own_fact().tuning_evidence().is_some_and(|value| value.is_valid_for(&self.source))
+        #[cfg(engine_answers = "own_state")]
+        use culprit_protocol::own_rows::OwnStateRow as _;
+        crate::facts::ask!(own_state, &self.fact, |own| own.is_valid_state_row(&self.source), false)
     }
 }
 
@@ -74,16 +63,16 @@ impl TuningObservation {
 mod tests {
     use super::{
         CaptureIdentity, CollectionDescription, DefinitionContentKind, DefinitionPayload, ExportedRecord, MssqlDataset,
-        NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, SnapshotDataset, SourceContinuity, SourceObservation,
-        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningFact, TuningObservation,
+        NativeForcedPlan, NativeQueryHint, OwnStateObservation, REDACTION_VERSION, SnapshotDataset, SourceContinuity,
+        SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
     };
     use crate::facts::{EngineFact, MssqlFact};
     use crate::telemetry::NativeDataset;
     use culprit_model::Counter;
 
-    fn hint() -> TuningFact {
+    fn hint() -> EngineFact {
         let text = "OPTION(USE HINT('private-tuning-canary'))".to_string();
-        TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
+        EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
             hint_id: "1".into(),
             query_id: "3".into(),
             scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "1".into() },
@@ -99,7 +88,7 @@ mod tests {
             native_source: Some(0),
             native_source_name: Some("USER".into()),
             reset: culprit_model::time::ResetMarker::Unknown,
-        }))))
+        })))
     }
     fn source() -> CollectionDescription {
         CollectionDescription {
@@ -131,7 +120,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let mut source = source();
         let capture = CaptureIdentity { observation_id: "fixture-capture".into(), revision: None };
-        let row = TelemetryRecord::Tuning(TuningObservation {
+        let row = TelemetryRecord::Tuning(OwnStateObservation {
             source: culprit_mssql::read_sources::query_store::QUERY_HINTS.id.into(),
             fact: hint(),
         });
@@ -152,8 +141,8 @@ mod tests {
         let doc = serde_json::json!({ "record": &exported.record });
         assert_eq!(doc.pointer(fields[0].pointer.as_ref()).unwrap(), &serde_json::to_value(fields[0].payload).unwrap());
         let mut second = row.clone();
-        let TelemetryRecord::Tuning(TuningObservation {
-            fact: TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(value))),
+        let TelemetryRecord::Tuning(OwnStateObservation {
+            fact: EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(value)),
             ..
         }) = &mut second
         else {
@@ -192,8 +181,9 @@ mod tests {
             culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "8".into() },
             culprit_mssql_portable::reports::tuning::QueryStoreScope::Unknown,
         ] {
-            let fact =
-                TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
+            let obs = OwnStateObservation {
+                source: culprit_mssql::read_sources::query_store::FORCED_PLANS.id.into(),
+                fact: EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
                     plan_scope: scope.clone(),
                     query_id: "3".into(),
                     plan_id: "9".into(),
@@ -202,20 +192,19 @@ mod tests {
                     last_execution_at: None,
                     forcing: None,
                     reset: culprit_model::time::ResetMarker::Unknown,
-                }))));
-            assert!(fact.is_valid());
+                }))),
+            };
+            assert!(obs.is_valid());
             assert_eq!(
-                fact.attribution_is_complete(),
+                obs.attribution_is_complete(),
                 scope != culprit_mssql_portable::reports::tuning::QueryStoreScope::Unknown
             );
-            assert!(keys.insert(fact.key()));
-            let encoded = serde_json::to_value(&fact).unwrap();
-            assert_eq!(encoded["data"]["fact"]["data"]["plan_scope"], serde_json::to_value(scope).unwrap());
-            assert_eq!(encoded["data"]["fact"]["data"]["failures"], "9007199254740993");
-            let mut invalid = fact;
-            let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(value))) = &mut invalid else {
-                unreachable!()
-            };
+            assert!(keys.insert(obs.key()));
+            let encoded = serde_json::to_value(&obs).unwrap();
+            assert_eq!(encoded["fact"]["fact"]["data"]["plan_scope"], serde_json::to_value(scope).unwrap());
+            assert_eq!(encoded["fact"]["fact"]["data"]["failures"], "9007199254740993");
+            let mut invalid = obs;
+            let EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(value)) = &mut invalid.fact else { unreachable!() };
             value.plan_scope =
                 culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "7; EXEC other".into() };
             assert!(!invalid.is_valid());
@@ -226,15 +215,16 @@ mod tests {
     #[test]
     fn missing_native_keys_are_rejected() {
         for field in ["hint_id", "query_id"] {
-            let mut fact = hint();
-            let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(value))) = &mut fact else {
-                panic!("hint")
+            let mut obs = OwnStateObservation {
+                source: culprit_mssql::read_sources::query_store::QUERY_HINTS.id.into(),
+                fact: hint(),
             };
+            let EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(value)) = &mut obs.fact else { panic!("hint") };
             match field {
                 "hint_id" => value.hint_id.clear(),
                 _ => value.query_id = "unknown".into(),
             }
-            assert!(!fact.is_valid());
+            assert!(!obs.is_valid());
         }
     }
 }

@@ -1,5 +1,5 @@
 //! Native workload-retention budget tests. Composed population-snapshot retention runs in `scan::populations` of
-//! `culprit-mssql-host`.
+//! `culprit-provider-roster`.
 use super::*;
 use culprit_protocol::CollectionStop;
 

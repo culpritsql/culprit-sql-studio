@@ -1,7 +1,10 @@
 //! Sealed synthetic evidence for planner and runtime admission tests; it is never a production cost qualification.
 
+use crate::capture_fixtures::mssql_test_ext::{
+    ActivityWaitFocusResult, MssqlDiagnosticFocus, MssqlPrerequisite, PageWaitObservation,
+};
 use crate::collector::{fleet::UnsettledReads, outbox::UnsettledCapture};
-use culprit_core::telemetry::MssqlDiagnosticFocus;
+
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_mssql::request_work::page_waits::{
@@ -479,7 +482,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     input: Some(SnapshotInput::Target(target)),
                 } => {
                     let culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::PageWaitTasksSelection { activity, original_context, .. },
+                        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitTasksSelection { activity, original_context, .. },
                     ) = target.as_ref()
                     else {
                         panic!("unexpected PageWaitTargets target selection")
@@ -497,7 +500,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     input: Some(SnapshotInput::Target(target)),
                 } => {
                     let culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::PageTaskHoldersSelection(focus),
+                        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageTaskHoldersSelection(focus),
                     ) = target.as_ref()
                     else {
                         panic!("unexpected PageTaskHolders target selection")
@@ -515,7 +518,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     input: Some(SnapshotInput::Target(target)),
                 } => {
                     let culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::PageWaitWritersSelection(focus),
+                        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitWritersSelection(focus),
                     ) = target.as_ref()
                     else {
                         panic!("unexpected PageWaitWriters target selection")
@@ -1116,7 +1119,7 @@ fn focused_frame(
                 source.clone(),
                 page.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWait(Box::new(page)),
                 )),
             ))
         })
@@ -1146,9 +1149,11 @@ fn focused_frame(
                     records: records.len() as u32,
                     sources: vec![StateSourceCoverage::observed(source, records.len() as u32, false)],
                 },
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result: Box::new(result),
-                }),
+                culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope {
+                        result: Box::new(result),
+                    },
+                ),
             ),
         },
         records,
@@ -1159,7 +1164,9 @@ fn focused_frame(
 fn knows_no_text(mut frame: Frame, asked: Option<&AskedChain>) -> Frame {
     let SourceObservation::Snapshot {
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { result },
+            )),
         ..
     } = &mut frame.source.observation
     else {
@@ -1208,10 +1215,12 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
             },
             SourceObservation::Snapshot {
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                        original_activity: Some(activity),
-                        ..
-                    })),
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitTargetsScope {
+                            original_activity: Some(activity),
+                            ..
+                        },
+                    )),
                 ..
             } => {
                 let original = outbox
@@ -1219,7 +1228,7 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                     .await
                     .unwrap();
                 let frame = original.activity_frame().unwrap();
-                culprit_core::facts::mssql::page_wait_tasks_selection(
+                crate::capture_fixtures::mssql_test_ext::page_wait_tasks_selection(
                     activity.clone(),
                     Box::new(frame.context().clone()),
                     MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits(),
@@ -1227,9 +1236,9 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
             }
             SourceObservation::Snapshot {
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                        ..
-                    })),
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitTargetsScope { .. },
+                    )),
                 ..
             } => CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::PageWaitTargets,
@@ -1239,9 +1248,9 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                 header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
                 scope:
                     None
-                    | Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
-                        ..
-                    }))
+                    | Some(culprit_core::facts::EngineFact::Mssql(
+                        crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlPoolCurrentScope { .. },
+                    ))
                     | Some(culprit_core::facts::EngineFact::Mysql(MysqlFact::GroupReplicationScope { .. })),
             } => CollectionSelection::plain_snapshot(snapshot.dataset),
             _ => panic!(),

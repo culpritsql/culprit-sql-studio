@@ -1,8 +1,9 @@
 //! What an ordinary busy day leaves in the reads of each engine stays in their rows. It opens no incident and asks
 //! nothing.
 use super::*;
+use crate::capture_fixtures::MssqlFact;
 use culprit_core::ObservationBody;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::facts::EngineFact;
 use culprit_model::Counter;
 use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 use culprit_mysql_knowledge::facts::MysqlFact;

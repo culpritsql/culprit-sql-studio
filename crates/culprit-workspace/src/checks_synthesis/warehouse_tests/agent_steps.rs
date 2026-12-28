@@ -14,7 +14,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { continue };
         if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlAgentHistory(step),
+            crate::capture_fixtures::MssqlFact::MssqlAgentHistory(step),
         )) = &mut row.body
         {
             let mut run = step.clone();
@@ -26,7 +26,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
                 MSSQL_AGENT_HISTORY_SOURCE,
                 run.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlAgentHistory(run),
+                    crate::capture_fixtures::MssqlFact::MssqlAgentHistory(run),
                 )),
             )));
         }
@@ -35,7 +35,8 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope { .. })),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::MssqlAgentJobsScope { .. })),
     } = &mut source.observation
     else {
         unreachable!()
@@ -76,7 +77,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     assert_eq!(receipt.capture, receipt.reference.as_ref().unwrap().capture_ref());
     let (owner, p) = ReferenceIndex::new(originals).resolve(receipt.reference.as_ref().unwrap()).unwrap().unwrap();
     assert!(
-        matches!(&owner.records()[p].row().record,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentHistory(h))) if h.instance_id=="2147483646"))
+        matches!(&owner.records()[p].row().record,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::MssqlAgentHistory(h))) if h.instance_id=="2147483646"))
     );
     assert_eq!(warehouse.work(), work);
 }

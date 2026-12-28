@@ -375,10 +375,6 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     query_history: Some(crate::query_store::QUERY_STORE),
     optional: OptionalSources {
         request_memory: &[CURRENT_REQUEST_MEMORY.name],
-        session_memory: &[],
-        page_wait_targets: &[PAGE_WAIT_TARGETS.name],
-        task_space: &[TASK_SPACE.name],
-        memory_failures: &[MEMORY_FAILURES.name],
         native_failures: &[
             NATIVE_FAILURES.name,
             AGENT_JOBS.name,
@@ -387,6 +383,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
             AGENT_CONTEXT.name,
         ],
         shared_resources: &[MEMORY_CLERKS.name, SCHEDULERS.name, INSTANCE_RESOURCES.name],
+        own: &[PAGE_WAIT_TARGETS.name, TASK_SPACE.name, MEMORY_FAILURES.name],
     },
     in_app: &[
         ("COMPILATION_GATEWAYS", crate::read_sources::query_store::COMPILATION_GATEWAYS.id),

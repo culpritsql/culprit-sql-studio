@@ -76,7 +76,9 @@ pub struct Outbox {
 
 /// Works beside the reads and the analysis, on what the archive gives back. It borrows the queue only to share it, so it
 /// can't reserve a capture and holds no evidence.
+#[cfg(feature = "analytical-delivery")]
 pub(crate) struct OutboxBeside(Outbox);
+#[cfg(feature = "analytical-delivery")]
 impl std::ops::Deref for OutboxBeside {
     type Target = Outbox;
     fn deref(&self) -> &Outbox {
@@ -91,10 +93,12 @@ pub struct OutboxDelivery {
     recovery_store_id: Option<String>,
     pub(super) root: Arc<Path>,
     room: Room,
+    #[cfg(any(test, feature = "analytical-delivery"))]
     stale_input: StaleSlot,
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
     quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
     pub(super) untold: super::unusable::Untold,
+    #[cfg(any(test, feature = "analytical-delivery"))]
     returning: Returning,
     records: ServiceRecords,
 }
@@ -185,6 +189,7 @@ impl Outbox {
             returning: Returning::default(),
         })
     }
+    #[cfg(feature = "analytical-delivery")]
     pub(crate) fn beside(&self) -> OutboxBeside {
         OutboxBeside(Self {
             files: self.files.clone(),
@@ -204,15 +209,6 @@ impl Outbox {
     }
     pub(crate) fn returning(&self) -> &Returning {
         &self.returning
-    }
-    /// Whether the archive still has something for this queue. The reads needn't wait for it, and leave the room that it
-    /// needs.
-    pub(crate) async fn restores(&self, restoring: bool) -> Result<()> {
-        let change = move |files: &mut Files| {
-            files.restores(restoring);
-            Ok(())
-        };
-        self.files.run(|| change).await
     }
     /// What failed here, and what is known about earlier runs.
     pub fn records(&self) -> &ServiceRecords {
@@ -291,10 +287,12 @@ impl Outbox {
             recovery_store_id: self.recovery_store_id.clone(),
             root: self.root.clone(),
             room: self.room.clone(),
+            #[cfg(any(test, feature = "analytical-delivery"))]
             stale_input: self.stale_input.clone(),
             refused_diagnoses: self.refused_diagnoses.clone(),
             quarantined: self.quarantined.clone(),
             untold: self.untold.clone(),
+            #[cfg(any(test, feature = "analytical-delivery"))]
             returning: self.returning.clone(),
             records: self.records.clone(),
         }
@@ -591,6 +589,7 @@ impl OutboxDelivery {
     pub fn records(&self) -> &ServiceRecords {
         &self.records
     }
+    #[cfg(any(test, feature = "analytical-delivery"))]
     pub(crate) fn returning(&self) -> &Returning {
         &self.returning
     }
@@ -609,6 +608,7 @@ impl OutboxDelivery {
         count_refused_sample(&self.refused_diagnoses, connection, refusals);
     }
     /// The input that analysis couldn't get past in its last turn, until it does.
+    #[cfg(any(test, feature = "analytical-delivery"))]
     pub(crate) async fn stale_input(&self) -> Result<Option<culprit_protocol::StaleInput>> {
         let Some((observation, moved)) = self.stale_input.borrow().clone() else { return Ok(None) };
         let collected_until_ms = self.files.run(|| move |files| files.journal.collected_until_ms(&observation)).await?;

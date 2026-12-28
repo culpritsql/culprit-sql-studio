@@ -95,6 +95,24 @@ impl TemporaryResourceAnswer {
         answer.add_limits(report.limitations);
         Ok(answer)
     }
+
+    pub fn explained_from<'r, N: NativeSessionDetails + 'r, L: ActivityLock + 'r>(
+        &self,
+        report: TaskSpaceReport,
+        mut task_at: impl FnMut(
+            &culprit_protocol::DiagnosticEvidenceRef,
+        ) -> Result<
+            Option<&'r crate::request_work::task_space::TaskSpaceObservation<RequestPoint<N, L>>>,
+        >,
+    ) -> Result<IncidentExplanation> {
+        let mut tasks = Vec::new();
+        for reference in &self.checked_task_contexts {
+            if let Some(task) = task_at(reference)? {
+                tasks.push((reference, task));
+            }
+        }
+        self.retained_explanation(report, &tasks)
+    }
 }
 
 fn contribution(value: &TemporaryResourceContribution) -> Message {

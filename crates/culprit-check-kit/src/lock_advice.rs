@@ -36,6 +36,15 @@ pub trait OwnLockResource {
     fn redacted(&self, policy: SqlDisclosure) -> serde_json::Value;
 }
 
+/// Optional explanation and next step that an engine adds for one qualified, direct blocking edge.
+pub trait OwnLockGuidance<Native> {
+    fn focused_lock_guidance(
+        head: &culprit_model::ActivityKey,
+        wait_type: &str,
+        lock: &culprit_protocol::activity::LockWait<Native>,
+    ) -> Option<(Message, Message)>;
+}
+
 pub struct LockHolder {
     pub lead: String,
     pub sql: Option<culprit_model::AdviceSql>,

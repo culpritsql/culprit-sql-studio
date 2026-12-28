@@ -60,7 +60,8 @@ pub struct MssqlPageTaskIdentity {
     pub execution_context_id: u32,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct PageTaskHolderReport<EvidenceRef, NativeContext> {
     pub source_state: Option<SourceState>,
@@ -77,13 +78,16 @@ pub struct PageTaskHolderReport<EvidenceRef, NativeContext> {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub enum PageTaskHolderBound {
     Before,
     After,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct PageTaskHolderExplanation {
     pub bound: PageTaskHolderBound,

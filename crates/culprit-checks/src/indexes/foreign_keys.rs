@@ -118,8 +118,8 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> Diagnosis for ForeignKe
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         case.verdict
     }
-    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        case.words(|case| word_fk(case, self.words))
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        case.words(|case| word_fk(case, self.words, wording.profile().check_words()))
     }
 }
 impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> culprit_check_kit::Check for ForeignKeyCheck<'a, Covered> {
@@ -171,9 +171,9 @@ fn decision<'s>(case: UnindexedFk<'s>) -> Decision<IndexCase<UnindexedFk<'s>>> {
     .finish(case)
 }
 
-fn word_fk(case: &UnindexedFk<'_>, wording: ForeignKeyWords) -> Words {
+fn word_fk(case: &UnindexedFk<'_>, wording: ForeignKeyWords, check_words: &culprit_model::CheckWords) -> Words {
     match case {
-        UnindexedFk::Key(key) => word_key(key, wording),
+        UnindexedFk::Key(key) => word_key(key, wording, check_words),
         UnindexedFk::Pattern(pattern) => word_pattern(pattern, wording),
         UnindexedFk::TypeMismatch(mismatch) => word_type_mismatch(mismatch),
         UnindexedFk::UuidText(uuid) => word_uuid_text(uuid),
@@ -773,7 +773,7 @@ fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
     decision
 }
 
-fn word_key(k: &UnindexedKey<'_>, wording: ForeignKeyWords) -> Words {
+fn word_key(k: &UnindexedKey<'_>, wording: ForeignKeyWords, check_words: &culprit_model::CheckWords) -> Words {
     let fk = k.fk;
     let child = format!("{}.{}", fk.schema, fk.table);
     let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
@@ -796,13 +796,7 @@ fn word_key(k: &UnindexedKey<'_>, wording: ForeignKeyWords) -> Words {
         ));
     }
     if let Some((cold, hot_ratio)) = k.parent_cold {
-        summary.push(t!(
-            "check.unindexed_fk.summary.parent_cold",
-            parent = &parent,
-            cold = format::count(cold),
-            hot = format::percent(hot_ratio),
-            child = &child
-        ));
+        summary.extend(check_words.parent_cold_updates.map(|word| word(&parent, cold, hot_ratio, &child)));
     }
     if let Some((deletes, days)) = k.deletes {
         summary.push(t!(

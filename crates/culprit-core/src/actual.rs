@@ -6,11 +6,11 @@ pub type QueryProgress = culprit_protocol::query_progress::QueryProgress<
     RequestPageReport,
 >;
 
-pub type RequestPageReport = culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
+pub type RequestPageReport = crate::engines::remote_reads::RequestPageReport;
 
 /// What the count of pages that a running statement read says. Nothing else goes into these sentences.
 pub fn explain_page_reads(pages: &str, engine: culprit_model::Engine) -> culprit_model::Result<RequestPageReport> {
-    crate::native_spec(engine).requests().explain_pages(pages)
+    crate::engines::remote_reads::explain_request(&engine.id(), pages)
 }
 
 /// Validate and present a live [`QueryProgress`] reply under the admitted engine and roster. `on_projection` lets a

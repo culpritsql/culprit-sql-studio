@@ -1,4 +1,4 @@
 {
-  "@culpritsql/plans": "0.10.0",
-  "@culpritsql/plan-viewer": "0.14.0"
+  "@culpritsql/plans": "0.11.0",
+  "@culpritsql/plan-viewer": "0.15.0"
 }

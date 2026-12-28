@@ -10,7 +10,6 @@ use crate::collector::{
     },
 };
 use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
-use culprit_evidence::delivery::heads::DiagnosticHead;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
 use culprit_model::{Error, Result, locate_error};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
@@ -49,26 +48,6 @@ impl Outbox {
                 return Ok(());
             }
         }
-    }
-
-    /// Whether nothing of this input has to come back from the archive.
-    pub(crate) async fn holds_diagnostic_input(&self, reference: &DiagnosticCaptureRef) -> Result<bool> {
-        self.files
-            .run(|| {
-                let reference = reference.clone();
-                move |files| files.holds_diagnostic_input(&reference)
-            })
-            .await
-    }
-
-    /// Whether the last diagnosis of this database is here, or a later one.
-    pub(crate) async fn holds_diagnosis(&self, head: &DiagnosticHead) -> Result<bool> {
-        self.files
-            .run(|| {
-                let head = head.clone();
-                move |files| files.holds_diagnosis(&head)
-            })
-            .await
     }
 
     /// The evidence stays in the queue until the step that reads it calls `finish_step`.

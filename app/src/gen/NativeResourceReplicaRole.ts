@@ -3,6 +3,6 @@ import type { MssqlResourceReplicaRole } from "./MssqlResourceReplicaRole";
 
 /**
  * A native role observation is independent from the identity of the member that supplied a historical row.
- * The source tag establishes the native vocabulary; no role supplies physical-member continuity.
+ * The engine tag establishes the native vocabulary; no role supplies physical-member continuity.
  */
-export type NativeResourceReplicaRole = { "source": "mssql-db-resource-stats", "role": MssqlResourceReplicaRole };
+export type NativeResourceReplicaRole = { "engine": "mssql", "role": MssqlResourceReplicaRole };

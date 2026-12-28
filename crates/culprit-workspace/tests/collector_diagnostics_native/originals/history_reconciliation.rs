@@ -2,11 +2,12 @@
 //! the queue or in the archive.
 use super::super::recovery::busy_recovery_probe;
 use super::*;
+use crate::capture_fixtures::MssqlFact;
 use crate::capture_fixtures::diagnostic_originals::mssql_database_errors;
 use culprit_collector_host::outbox::room::DIAGNOSIS;
 use culprit_core::ObservationBody;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::facts::EngineFact;
 use culprit_core::telemetry::{DiagnosticEpisode, DiagnosticOriginalEvidence, original_revision};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;

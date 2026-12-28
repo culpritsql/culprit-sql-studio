@@ -460,7 +460,7 @@ def binding_owners():
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
             EndedRun FinishedRuns LastRun MemoryRequests MssqlStatementPlan NamedStatement StatementShare TemporaryShare
-            CollectedPageServerReadsAnalysis MssqlTableIndexOperation
+            PageDamage SuspectPage SuspectPageRow SuspectPagesScope MssqlTableIndexOperation
             MssqlRecoveryEndpoint MssqlRedoRequest
 
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
@@ -493,7 +493,7 @@ def binding_owners():
             CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
             MssqlDatabaseFile StorageFileSizeBasis
-            OperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
+            MssqlOperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead

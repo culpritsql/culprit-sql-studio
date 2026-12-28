@@ -34,10 +34,10 @@ async fn original_index_and_heap_configuration_keeps_each_partition_and_native_a
                 .unwrap();
             let native = match &original.body {
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlIndex(index),
+                    crate::capture_fixtures::MssqlFact::MssqlIndex(index),
                 )) => index.configuration.as_ref().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlTable(table),
+                    crate::capture_fixtures::MssqlFact::MssqlTable(table),
                 )) => table.heap_configuration.as_ref().unwrap(),
                 _ => panic!(),
             };

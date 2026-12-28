@@ -20,7 +20,6 @@ use culprit_model::{
     identity::{FocusedRequestBinding, NativeIdentity},
 };
 
-pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{
@@ -456,7 +455,7 @@ culprit_knowledge_roster::engine_diagnoses! {
     /// What a question found that only its own engine asks. Its fields already say which one it is.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
     #[serde(untagged)]
-    pub enum EngineDiagnosis about EngineSignal
+    pub enum EngineDiagnosis about EngineSignal from CollectionDescription and ActivityObservation
 }
 
 enum ReportRows {

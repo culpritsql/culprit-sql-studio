@@ -3,7 +3,6 @@
 use super::{Deserialize, Serialize, TS};
 #[cfg(test)]
 use culprit_model::{coverage::SourceState, error::ErrorCode};
-use culprit_mssql_portable::capture::MssqlDataset;
 #[cfg(test)]
 use {
     super::{CollectionDescription, CollectionRequest, CollectionSelection, SourceCompletion, SourceObservation},
@@ -26,36 +25,29 @@ culprit_knowledge_roster::engine_datasets! {
 
 pub type SnapshotDataset = culprit_protocol::DatasetFields<NativeDataset>;
 
-impl NativeDataset {
-    pub fn mssql(self) -> Option<MssqlDataset> {
-        match self {
-            Self::Mssql(dataset) => Some(dataset),
-            _ => None,
-        }
-    }
-}
-
 pub type PagedSnapshotDescription = culprit_protocol::PagedSnapshotDescription<SnapshotDataset>;
 pub type StateSnapshotDescription = culprit_protocol::StateSnapshotDescription<SnapshotDataset>;
 
 #[cfg(test)]
 mod dataset_tests {
-    use super::{MssqlDataset, NativeDataset, SnapshotDataset};
+    use super::{NativeDataset, SnapshotDataset};
+    use culprit_mssql_portable::capture::MssqlDataset;
     use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset;
 
     #[test]
     fn narrowing_a_dataset_keeps_shared_and_own_native_selections_only() {
+        let mssql = |dataset: NativeDataset| match dataset {
+            NativeDataset::Mssql(own) => Some(own),
+            _ => None,
+        };
         let own = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters));
         let other = SnapshotDataset::Native(NativeDataset::Mysql(MysqlCaptureDataset::RuntimeDistributions));
         assert_eq!(
-            own.try_map_native(NativeDataset::mssql),
+            own.try_map_native(mssql),
             Some(culprit_protocol::DatasetFields::Native(MssqlDataset::WaitCounters))
         );
-        assert_eq!(
-            SnapshotDataset::Jobs.try_map_native(NativeDataset::mssql),
-            Some(culprit_protocol::DatasetFields::Jobs)
-        );
-        assert_eq!(other.try_map_native(NativeDataset::mssql), None);
+        assert_eq!(SnapshotDataset::Jobs.try_map_native(mssql), Some(culprit_protocol::DatasetFields::Jobs));
+        assert_eq!(other.try_map_native(mssql), None);
     }
 
     #[test]

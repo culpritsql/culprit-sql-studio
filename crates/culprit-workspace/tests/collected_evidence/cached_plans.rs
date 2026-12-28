@@ -63,7 +63,7 @@ async fn archived_cached_plan_uses_original_module_kind_without_manufacturing_ru
     let (source, records) = case(0);
     let original = definition(&records[0]);
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+        crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
     )) = &original.fact
     else {
         panic!()
@@ -132,7 +132,7 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
         assert_eq!(analysis.context.records.iter().filter(|row| row.row == expected).count(), 1);
         let entry = analysis.report.entries.iter().find(|entry| entry.definition_key == native_definition.key).unwrap();
         let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+            crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
         )) = &native_definition.fact
         else {
             panic!()
@@ -145,7 +145,7 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
 
         {
             let direct =
-                culprit_core::analysis::mssql_plan_capture::parse_cached_definition(native, capture.source()).unwrap();
+                crate::capture_fixtures::mssql_plan_capture::parse_cached_definition(native, capture.source()).unwrap();
             let direct_insights = {
                 let plan: &culprit_portable_roster::BuiltinPlan = &direct;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
@@ -231,7 +231,7 @@ async fn a_join_namespace_cannot_be_reconstructed_from_an_authenticated_capture_
         }
         replace_fact(&mut records[1], |fact| {
             let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
             )) = fact
             else {
                 panic!()
@@ -315,7 +315,7 @@ async fn retained_native_input_proofs_restore_exact_archived_join_kinds_and_inde
         let plan = entry.plan.as_ref().unwrap();
         let statement = match &definition(&records[0]).fact {
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+                crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
             )) => {
                 assert!(originals.insert(native.relational_input_proof.as_ref().unwrap().input_sha256.clone()));
                 assert_eq!(native.statement_executions, Some(Counter::new(9_007_199_254_740_993)));
@@ -332,7 +332,7 @@ async fn retained_native_input_proofs_restore_exact_archived_join_kinds_and_inde
                 &native.statement
             }
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
             )) => {
                 assert!(originals.insert(native.relational_input_proof.as_ref().unwrap().input_sha256.clone()));
                 assert_eq!(plan.kind, PlanKind::Estimated);
@@ -384,7 +384,7 @@ async fn omitted_proof_stays_unknown_while_a_false_self_consistent_node_proof_is
             let mut records = original.clone();
             replace_fact(&mut records[0], |fact| match fact {
                 ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                    crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
                 )) => {
                     let mut bindings = native.relational_input_proof.take().unwrap().bindings;
                     if wrong_node {
@@ -394,7 +394,7 @@ async fn omitted_proof_stays_unknown_while_a_false_self_consistent_node_proof_is
                     }
                 }
                 ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+                    crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
                 )) => {
                     let mut bindings = native.relational_input_proof.take().unwrap().bindings;
                     if wrong_node {
@@ -478,7 +478,7 @@ async fn retained_input_completion_survives_authenticated_hydration_and_requires
         let (source, mut records) = object_definition_retained_input_evidence();
         replace_fact(&mut records[0], |fact| {
             let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+                crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
             )) = fact
             else {
                 panic!()
@@ -497,12 +497,12 @@ async fn retained_input_completion_survives_authenticated_hydration_and_requires
             }
         });
         let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+            crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
         )) = &definition(&records[0]).fact
         else {
             panic!()
         };
-        let direct = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &source).unwrap();
+        let direct = crate::capture_fixtures::mssql_plan_capture::parse_retained_definition(native, &source).unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let preview = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
         assert!(!preview.is_read_complete());
@@ -739,7 +739,7 @@ async fn native_payload_availability_coverage_and_exact_empty_reads_remain_disti
 async fn malformed_mismatched_and_ambiguous_xml_remain_native_rows_with_typed_limitations() {
     let (source, rows) = case(0);
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedDefinition(original),
+        crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(original),
     )) = &definition(&rows[0]).fact
     else {
         panic!()
@@ -762,7 +762,7 @@ async fn malformed_mismatched_and_ambiguous_xml_remain_native_rows_with_typed_li
         let mut rows = rows.clone();
         replace_fact(&mut rows[0], |fact| {
             let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
             )) = fact
             else {
                 panic!()
@@ -1051,7 +1051,7 @@ async fn missing_current_metadata_withholds_optimizer_requested_index_sql_withou
     let (source, mut rows) = case(0);
     replace_fact(&mut rows[0], |fact| {
         let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+            crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
         )) = fact
         else {
             panic!()
@@ -1061,13 +1061,13 @@ async fn missing_current_metadata_withholds_optimizer_requested_index_sql_withou
         native.estimated_plan = payload(&text.replace("</QueryPlan>", &format!("{missing}</QueryPlan>")));
     });
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+        crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
     )) = &definition(&rows[0]).fact
     else {
         panic!()
     };
     let key = definition(&rows[0]).key.clone();
-    let direct = culprit_core::analysis::mssql_plan_capture::parse_cached_definition(native, &source).unwrap();
+    let direct = crate::capture_fixtures::mssql_plan_capture::parse_cached_definition(native, &source).unwrap();
     assert!(
         {
             let plan: &culprit_portable_roster::BuiltinPlan = &direct;

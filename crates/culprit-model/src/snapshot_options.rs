@@ -31,27 +31,15 @@ pub struct SnapshotOptions {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub collect_request_memory: bool,
-    /// Explicit opt-in to retained native memory-failure buffers. Absence of rows does not establish healthy history.
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub collect_memory_failures: bool,
     /// Explicit opt-in to bounded native failure diagnostics, including supported Timescale and SQL Server Agent job state/history.
     /// Free-form diagnostic messages remain omitted; each source retains its own scope and coverage.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub collect_native_failures: bool,
-    /// Explicit opt-in to native tracked session allocations, distinct from per-request execution grants.
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub collect_session_memory: bool,
-    /// Explicit opt-in to bounded page-header metadata for already observed waits; separate cost qualification.
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub collect_page_wait_targets: bool,
-    /// Explicit opt-in to current task allocation/deallocation counters, without inferring their allocating SQL.
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub collect_task_space: bool,
+    /// Explicit opt-in to engine-specific sources that require separate production load qualification.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    #[ts(as = "Option<std::collections::BTreeSet<crate::SourceId>>", optional)]
+    pub optional_sources: std::collections::BTreeSet<crate::SourceId>,
 }
 
 impl Default for SnapshotOptions {
@@ -63,11 +51,8 @@ impl Default for SnapshotOptions {
             plans: 25,
             collect_shared_resources: false,
             collect_request_memory: false,
-            collect_memory_failures: false,
             collect_native_failures: false,
-            collect_session_memory: false,
-            collect_page_wait_targets: false,
-            collect_task_space: false,
+            optional_sources: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -83,12 +68,22 @@ impl SnapshotOptions {
             population,
             collect_shared_resources: self.collect_shared_resources,
             collect_request_memory: self.collect_request_memory,
-            collect_memory_failures: self.collect_memory_failures,
             collect_native_failures: self.collect_native_failures,
-            collect_session_memory: self.collect_session_memory,
-            collect_page_wait_targets: self.collect_page_wait_targets,
-            collect_task_space: self.collect_task_space,
+            optional_sources: self.optional_sources.clone(),
         }
+    }
+
+    pub fn requests_source(&self, source: &str) -> bool {
+        self.optional_sources.contains(source)
+    }
+
+    pub fn with_optional_source(mut self, source: crate::SourceId) -> Self {
+        self.optional_sources.insert(source);
+        self
+    }
+
+    pub fn with_optional_source_name(self, source: &str) -> Result<Self> {
+        Ok(self.with_optional_source(crate::SourceId::parse(source)?))
     }
 
     /// Sources with no execution-population selection must reject an explicit selector before starting native work.
@@ -143,11 +138,8 @@ impl RecordedScanRequest {
             plans: summary.plans,
             collect_shared_resources: summary.collect_shared_resources,
             collect_request_memory: summary.collect_request_memory,
-            collect_memory_failures: summary.collect_memory_failures,
             collect_native_failures: summary.collect_native_failures,
-            collect_session_memory: summary.collect_session_memory,
-            collect_page_wait_targets: summary.collect_page_wait_targets,
-            collect_task_space: summary.collect_task_space,
+            optional_sources: summary.optional_sources,
         }))
     }
 }
@@ -184,8 +176,7 @@ mod tests {
             Some(SnapshotOptions::default()),
             Some(SnapshotOptions {
                 workload_population: Some(NativeIdentity::new("local-population")),
-                collect_task_space: true,
-                ..SnapshotOptions::default()
+                ..SnapshotOptions::default().with_optional_source_name("task space").unwrap()
             }),
         ];
         for (options, population) in cases.into_iter().zip([None, Some("default"), Some("explicit")]) {
@@ -287,17 +278,19 @@ mod tests {
         assert!(SnapshotOptions::decl(&ts_rs::Config::default()).contains("collect_request_memory?: boolean"));
     }
     #[test]
-    fn memory_failures_require_an_independent_explicit_request() {
-        assert!(!SnapshotOptions::default().collect_memory_failures);
+    fn optional_sources_require_an_independent_explicit_request() {
+        assert!(SnapshotOptions::default().optional_sources.is_empty());
+        assert!(!SnapshotOptions::default().requests_source("memory failures"));
         let mut request = serde_json::json!({
             "window_minutes":60,"top_queries":20,"plans":0,
             "collect_request_memory":true,"collect_shared_resources":true
         });
         let options: SnapshotOptions = serde_json::from_value(request.clone()).unwrap();
-        assert!(!options.collect_memory_failures, "other opt-ins do not enable another native source");
-        request["collect_memory_failures"] = true.into();
+        assert!(!options.requests_source("memory failures"), "other opt-ins do not enable another native source");
+        request["optional_sources"] = serde_json::json!(["memory failures"]);
         let options: SnapshotOptions = serde_json::from_value(request).unwrap();
-        assert!(options.with_window_minutes(90).unwrap().collect_memory_failures);
-        assert!(SnapshotOptions::decl(&ts_rs::Config::default()).contains("collect_memory_failures?: boolean"));
+        assert!(options.with_window_minutes(90).unwrap().requests_source("memory failures"));
+        assert!(SnapshotOptions::default().with_optional_source_name("bad\nsource").is_err());
+        assert!(SnapshotOptions::decl(&ts_rs::Config::default()).contains("optional_sources?: Array<SourceId>"));
     }
 }

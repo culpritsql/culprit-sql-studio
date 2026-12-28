@@ -59,7 +59,7 @@ impl Default for State {
 
 struct NativeAction(Arc<State>);
 #[async_trait]
-impl ProviderReads for NativeAction {
+impl culprit_workspace::ScanSource for NativeAction {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -74,15 +74,10 @@ impl ProviderReads for NativeAction {
     }
 }
 
+impl ProviderReads for NativeAction {}
+
 #[async_trait]
-impl Provider for NativeAction {
-    fn session_actions(&self) -> Vec<SessionAction> {
-        if self.0.supported.load(Ordering::Acquire) {
-            vec![SessionAction::Cancel, SessionAction::Terminate]
-        } else {
-            vec![]
-        }
-    }
+impl culprit_workspace::QuerySession for NativeAction {
     async fn live(&self) -> Result<LiveState> {
         if let Some(live) = &*self.0.live_override.lock().unwrap() {
             return Ok(live.clone());
@@ -91,6 +86,23 @@ impl Provider for NativeAction {
         live.sessions[0].action_target = Some(self.0.current.lock().unwrap().clone());
         live.session_actions = self.session_actions();
         Ok(live)
+    }
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        Err(unused())
+    }
+    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+        Err(unused())
+    }
+}
+
+#[async_trait]
+impl Provider for NativeAction {
+    fn session_actions(&self) -> Vec<SessionAction> {
+        if self.0.supported.load(Ordering::Acquire) {
+            vec![SessionAction::Cancel, SessionAction::Terminate]
+        } else {
+            vec![]
+        }
     }
     async fn interrupt_session(
         &self,
@@ -113,12 +125,6 @@ impl Provider for NativeAction {
         self.0.uncertain.store(self.0.uncertain_after_signal.load(Ordering::Acquire), Ordering::Release);
         // This is a recorded dispatch after precheck, never an atomic native generation-CAS claim.
         Ok(SessionActionOutcome::SignalSent)
-    }
-    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
-        Err(unused())
-    }
-    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
-        Err(unused())
     }
 }
 fn unused() -> Error {
@@ -207,7 +213,14 @@ async fn a_frozen_live_target_reaches_one_provider_attempt_and_reports_only_sign
     let workspace = workspace(directory.path(), &state);
     add(&workspace, Environment::Development, AuthKind::NONE);
     let request = request(&workspace, SessionAction::Cancel).await;
-    assert_eq!(workspace.execution().interrupt_session(&request).await.unwrap(), SessionActionOutcome::SignalSent);
+    assert_eq!(
+        workspace
+            .execution()
+            .interrupt_session(&workspace.connections().select("pilot").unwrap(), &request)
+            .await
+            .unwrap(),
+        SessionActionOutcome::SignalSent
+    );
     assert_eq!(*state.received.lock().unwrap(), vec![(request.target, SessionAction::Cancel)]);
     assert_eq!(state.signals.load(Ordering::SeqCst), 1);
     assert_eq!(
@@ -225,10 +238,15 @@ async fn invalid_or_unbound_requests_do_not_construct_a_provider_or_start_source
     add(&workspace, Environment::Development, AuthKind::NONE);
     let mut invalid = support::unbound_request("pilot", SessionAction::Cancel);
     invalid.target.activity.request = None;
-    assert_eq!(workspace.execution().interrupt_session(&invalid).await.unwrap_err().code, ErrorCode::Unsupported);
+    let connections = workspace.connections();
+    let pilot = connections.select("pilot").unwrap();
+    assert_eq!(
+        workspace.execution().interrupt_session(&pilot, &invalid).await.unwrap_err().code,
+        ErrorCode::Unsupported
+    );
     let changed = workspace
         .execution()
-        .interrupt_session(&support::unbound_request("pilot", SessionAction::Terminate))
+        .interrupt_session(&pilot, &support::unbound_request("pilot", SessionAction::Terminate))
         .await
         .unwrap_err();
     assert_eq!(changed.detail, Some(ErrorDetail::SessionActionChanged));
@@ -246,7 +264,11 @@ async fn production_refuses_before_target_validation_or_any_factory_work() {
     let mut request = support::unbound_request("pilot", SessionAction::Cancel);
     request.route.revision.clear();
     request.target.activity.session.generation.clear();
-    let error = workspace.execution().interrupt_session(&request).await.unwrap_err();
+    let error = workspace
+        .execution()
+        .interrupt_session(&workspace.connections().select("pilot").unwrap(), &request)
+        .await
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert!(error.message.contains("pilot"));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
@@ -265,7 +287,11 @@ async fn a_saved_route_change_refuses_before_credentials_factory_or_new_admissio
     let authenticated = credentials.calls.load(Ordering::SeqCst);
     let admission = debt(&workspace).await;
     workspace.connections().set_environment("pilot", Environment::Local).unwrap();
-    let error = workspace.execution().interrupt_session(&request).await.unwrap_err();
+    let error = workspace
+        .execution()
+        .interrupt_session(&workspace.connections().select("pilot").unwrap(), &request)
+        .await
+        .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::SessionActionChanged));
     assert_eq!(credentials.calls.load(Ordering::SeqCst), authenticated);
     assert_eq!(state.factories.load(Ordering::SeqCst), factories);
@@ -284,7 +310,11 @@ async fn a_route_replaced_during_credential_acquisition_cannot_reach_a_provider_
     let factories = state.factories.load(Ordering::SeqCst);
     credentials.hold.store(true, Ordering::Release);
     let running = workspace.clone();
-    let task = tokio::spawn(async move { running.execution().interrupt_session(&request).await });
+    let task = tokio::spawn(async move {
+        let connections = running.connections();
+        let pilot = connections.select("pilot").unwrap();
+        running.execution().interrupt_session(&pilot, &request).await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(2), credentials.entered.notified()).await.unwrap();
     workspace.connections().set_environment("pilot", Environment::Local).unwrap();
     credentials.release.notify_one();
@@ -327,7 +357,11 @@ async fn changed_native_source_session_request_or_statement_cannot_be_replaced_b
                 }
             }
         }
-        let error = workspace.execution().interrupt_session(&request).await.unwrap_err();
+        let error = workspace
+            .execution()
+            .interrupt_session(&workspace.connections().select("pilot").unwrap(), &request)
+            .await
+            .unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::SessionActionChanged), "field {field}");
         assert_eq!(*state.received.lock().unwrap(), vec![(request.target, SessionAction::Cancel)]);
         assert_eq!(state.signals.load(Ordering::SeqCst), 0);
@@ -343,7 +377,14 @@ async fn whole_session_termination_does_not_cancel_the_replacement_request_by_su
     add(&workspace, Environment::Development, AuthKind::NONE);
     let request = request(&workspace, SessionAction::Terminate).await;
     state.current.lock().unwrap().activity.request.as_mut().unwrap().generation = "next-native-request".into();
-    assert_eq!(workspace.execution().interrupt_session(&request).await.unwrap(), SessionActionOutcome::SignalSent);
+    assert_eq!(
+        workspace
+            .execution()
+            .interrupt_session(&workspace.connections().select("pilot").unwrap(), &request)
+            .await
+            .unwrap(),
+        SessionActionOutcome::SignalSent
+    );
     assert_eq!(*state.received.lock().unwrap(), vec![(request.target, SessionAction::Terminate)]);
     assert_eq!(state.signals.load(Ordering::SeqCst), 1);
 }
@@ -358,7 +399,11 @@ async fn unsupported_and_self_targets_send_no_signal_and_settle_their_owned_sour
         let request = request(&workspace, SessionAction::Cancel).await;
         state.supported.store(own, Ordering::Release);
         state.own_actor.store(own, Ordering::Release);
-        let error = workspace.execution().interrupt_session(&request).await.unwrap_err();
+        let error = workspace
+            .execution()
+            .interrupt_session(&workspace.connections().select("pilot").unwrap(), &request)
+            .await
+            .unwrap_err();
         assert_eq!(error.code, if own { ErrorCode::InvalidInput } else { ErrorCode::Unsupported });
         assert_eq!(state.received.lock().unwrap().len(), usize::from(own));
         assert_eq!(state.signals.load(Ordering::SeqCst), 0);
@@ -374,12 +419,20 @@ async fn a_quiet_failed_attempt_can_be_followed_by_a_new_explicit_action_without
     add(&workspace, Environment::Development, AuthKind::NONE);
     let request = request(&workspace, SessionAction::Cancel).await;
     state.fail_before_signal.store(true, Ordering::Release);
-    assert_eq!(workspace.execution().interrupt_session(&request).await.unwrap_err().code, ErrorCode::QueryFailed);
+    let connections = workspace.connections();
+    let pilot = connections.select("pilot").unwrap();
+    assert_eq!(
+        workspace.execution().interrupt_session(&pilot, &request).await.unwrap_err().code,
+        ErrorCode::QueryFailed
+    );
     assert_eq!(state.received.lock().unwrap().len(), 1);
     assert_eq!(state.signals.load(Ordering::SeqCst), 0);
     assert!(!debt(&workspace).await.source_quiescence_required);
     state.fail_before_signal.store(false, Ordering::Release);
-    assert_eq!(workspace.execution().interrupt_session(&request).await.unwrap(), SessionActionOutcome::SignalSent);
+    assert_eq!(
+        workspace.execution().interrupt_session(&pilot, &request).await.unwrap(),
+        SessionActionOutcome::SignalSent
+    );
     assert_eq!(state.received.lock().unwrap().len(), 2);
     assert_eq!(state.signals.load(Ordering::SeqCst), 1);
 }
@@ -392,15 +445,24 @@ async fn unconfirmed_shutdown_cannot_return_success_retry_or_release_native_debt
     add(&first, Environment::Development, AuthKind::NONE);
     let request = request(&first, SessionAction::Cancel).await;
     state.uncertain_after_signal.store(true, Ordering::Release);
-    let error = first.execution().interrupt_session(&request).await.unwrap_err();
+    let first_connections = first.connections();
+    let first_pilot = first_connections.select("pilot").unwrap();
+    let error = first.execution().interrupt_session(&first_pilot, &request).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.signals.load(Ordering::SeqCst), 1);
     assert!(debt(&first).await.source_quiescence_required);
     let factories = state.factories.load(Ordering::SeqCst);
-    assert!(first.execution().interrupt_session(&request).await.is_err());
+    assert!(first.execution().interrupt_session(&first_pilot, &request).await.is_err());
+    drop(first_pilot);
     drop(first);
     let restarted = workspace(directory.path(), &state);
-    assert!(restarted.execution().interrupt_session(&request).await.is_err());
+    assert!(
+        restarted
+            .execution()
+            .interrupt_session(&restarted.connections().select("pilot").unwrap(), &request)
+            .await
+            .is_err()
+    );
     assert_eq!(state.factories.load(Ordering::SeqCst), factories);
     assert_eq!(state.received.lock().unwrap().len(), 1);
     assert!(debt(&restarted).await.source_quiescence_required);
@@ -416,18 +478,34 @@ async fn dropping_an_action_future_retains_ownership_and_cannot_start_a_replacem
     state.hold_action.store(true, Ordering::Release);
     let active = workspace.clone();
     let pending = request.clone();
-    let task = tokio::spawn(async move { active.execution().interrupt_session(&pending).await });
+    let task = tokio::spawn(async move {
+        let connections = active.connections();
+        let pilot = connections.select("pilot").unwrap();
+        active.execution().interrupt_session(&pilot, &pending).await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(2), state.action_entered.notified()).await.unwrap();
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     assert!(debt(&workspace).await.source_quiescence_required);
     let factories = state.factories.load(Ordering::SeqCst);
-    assert!(workspace.execution().interrupt_session(&request).await.is_err());
+    assert!(
+        workspace
+            .execution()
+            .interrupt_session(&workspace.connections().select("pilot").unwrap(), &request)
+            .await
+            .is_err()
+    );
     assert_eq!(state.factories.load(Ordering::SeqCst), factories);
     assert_eq!(state.signals.load(Ordering::SeqCst), 0);
     drop(workspace);
     let restarted = self::workspace(directory.path(), &state);
-    assert!(restarted.execution().interrupt_session(&request).await.is_err());
+    assert!(
+        restarted
+            .execution()
+            .interrupt_session(&restarted.connections().select("pilot").unwrap(), &request)
+            .await
+            .is_err()
+    );
     assert_eq!(state.factories.load(Ordering::SeqCst), factories);
     assert!(debt(&restarted).await.source_quiescence_required);
 }

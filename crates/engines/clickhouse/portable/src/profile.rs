@@ -482,6 +482,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
         signal_rules: &[],
+        check_words: &culprit_model::CheckWords::NONE,
         constraints: None,
         scoped_signal_label: |_, _| None,
         storage_file_label: local_disks,

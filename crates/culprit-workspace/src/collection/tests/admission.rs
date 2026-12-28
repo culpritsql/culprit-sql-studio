@@ -195,7 +195,7 @@ impl TelemetryProvider for ProviderProbe {
     }
 }
 #[async_trait::async_trait]
-impl ProviderReads for ProviderProbe {
+impl crate::ScanSource for ProviderProbe {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -210,11 +210,10 @@ impl ProviderReads for ProviderProbe {
     }
 }
 
+impl ProviderReads for ProviderProbe {}
+
 #[async_trait::async_trait]
-impl Provider for ProviderProbe {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
+impl crate::QuerySession for ProviderProbe {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(unused())
     }
@@ -223,6 +222,13 @@ impl Provider for ProviderProbe {
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(unused())
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for ProviderProbe {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
     }
 }
 struct SourceProbe(Arc<Boundaries>);
@@ -351,23 +357,26 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
     let workspace = configured(&directory.path().join("workspace"), &state);
     let parent = focus.participant.parent.capture_ref();
     for selection in [
-        culprit_core::facts::mssql::page_wait_tasks_selection(
-            parent.clone(),
-            // Standalone collection must refuse even a structurally qualified context before authenticating it.
-            Box::new(
-                crate::capture_fixtures::page_task_holders::page_task_holder_fixture(
-                    crate::capture_fixtures::page_task_holders::PageTaskHolderCase::QualifiedBoth,
-                )
-                .activity_source
-                .activity_read_context()
-                .unwrap(),
-            ),
-            AskedRequests {
-                named: vec![ActivityRequestSelector {
-                    key: focus.participant.original.key.clone(),
-                    statement_identity: focus.participant.statement_identity.clone().unwrap(),
-                }],
-                left_out: 0,
+        CollectionSelection::target_snapshot(
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
+            crate::capture_fixtures::MssqlFact::PageWaitTasksSelection {
+                activity: parent.clone(),
+                // Standalone collection must refuse even a structurally qualified context before authenticating it.
+                original_context: Box::new(
+                    crate::capture_fixtures::page_task_holders::page_task_holder_fixture(
+                        crate::capture_fixtures::page_task_holders::PageTaskHolderCase::QualifiedBoth,
+                    )
+                    .activity_source
+                    .activity_read_context()
+                    .unwrap(),
+                ),
+                original_requests: AskedRequests {
+                    named: vec![ActivityRequestSelector {
+                        key: focus.participant.original.key.clone(),
+                        statement_identity: focus.participant.statement_identity.clone().unwrap(),
+                    }],
+                    left_out: 0,
+                },
             },
         ),
         CollectionSelection::Diagnostics {
@@ -379,13 +388,18 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
         let request = CollectionRequest { selection, ..baseline_request() };
         request.validate().unwrap();
         assert!(request.selection.focus().is_none(), "a capture prerequisite need not have an Activity focus");
-        for name in ["pilot", "missing-route"] {
-            let output = directory.path().join(format!("unadmitted-{name}"));
-            let error =
-                workspace.collect_once(name, request.clone(), &output, &CancellationToken::new()).await.unwrap_err();
-            assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
-            assert_no_workspace_work(&workspace, &output);
-        }
+        let output = directory.path().join("unadmitted-pilot");
+        let error = workspace
+            .collect_once(
+                &workspace.connections().select("pilot").unwrap(),
+                request,
+                &output,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+        assert_no_workspace_work(&workspace, &output);
     }
     assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
     assert_eq!(state.closes.load(Ordering::SeqCst), 0);
@@ -406,8 +420,15 @@ async fn standalone_raw_page_targets_reach_normal_route_validation_without_a_par
     };
     request.validate().unwrap();
     let output = directory.path().join("raw-page-output");
-    let error = workspace.collect_once("missing-route", request, &output, &CancellationToken::new()).await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::NotFound, "ordinary raw pages still pass the standalone selection policy");
+    let connections = workspace.connections();
+    let selected = connections.select("pilot").unwrap();
+    workspace.connections().remove("pilot").unwrap().report_retirement.unwrap();
+    let error = workspace.collect_once(&selected, request, &output, &CancellationToken::new()).await.unwrap_err();
+    assert_eq!(
+        CollectionStop::from_error(&error),
+        CollectionStop::SourceChanged,
+        "ordinary raw pages still pass the standalone selection policy"
+    );
     assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
     assert_no_source(&state);
     assert_no_workspace_work(&workspace, &output);
@@ -540,7 +561,8 @@ async fn a_read_that_waits_too_long_for_an_earlier_one_says_so_and_opens_nothing
     let _earlier = gate.acquire().await.unwrap();
     let (admission, budget) = (admitted(&workspace), baseline_request().budget);
     let connections = workspace.connections();
-    let late = connections.observed_provider_admitted("pilot", &admission, &budget, workspace.roster()).await;
+    let route = connections.saved_route("pilot").unwrap().for_collection();
+    let late = connections.observed_provider_admitted_on(&route, &admission, &budget, workspace.roster()).await;
     let error = late.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
     assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("source.admission.deadline"), "it names the step");
@@ -582,8 +604,10 @@ async fn bound_collection_rechecks_its_route_before_consuming_credentials() {
         let mut outbox =
             Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), Default::default())
                 .unwrap();
+        let connections = workspace.connections();
+        let pilot = connections.select("pilot").unwrap();
         let collection =
-            workspace.collect_into_outbox_admitted("pilot", baseline_request(), &mut outbox, &cancellation, &admission);
+            workspace.collect_into_outbox_admitted(&pilot, baseline_request(), &mut outbox, &cancellation, &admission);
         let mut collection = Box::pin(tokio::time::timeout(Duration::from_secs(60), collection));
         tokio::select! {
             _ = state.entered.notified() => {}
@@ -620,8 +644,10 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
     let admission = admitted(&workspace);
     let request = baseline_request();
     let cancellation = CancellationToken::new();
+    let connections = workspace.connections();
+    let pilot = connections.select("pilot").unwrap();
     let late = {
-        let capture = workspace.collect_into_outbox_admitted("pilot", request, &mut outbox, &cancellation, &admission);
+        let capture = workspace.collect_into_outbox_admitted(&pilot, request, &mut outbox, &cancellation, &admission);
         tokio::pin!(capture);
         tokio::select! { biased; _ = &mut capture => panic!("capture must reach the controlled authentication boundary"), _ = state.entered.notified() => {} }
         // Filesystem setup has completed. Pause only now, so real blocking I/O cannot advance this test's clock to the start deadline.
@@ -642,7 +668,7 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
     assert!(!format!("{error:?}").contains("admission-fixture-private-token"));
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
     let expired = workspace
-        .collect_into_outbox_admitted("pilot", baseline_request(), &mut outbox, &CancellationToken::new(), &admission)
+        .collect_into_outbox_admitted(&pilot, baseline_request(), &mut outbox, &CancellationToken::new(), &admission)
         .await;
     assert_eq!(expired.source_work, SourceWorkState::NotStarted);
     assert!(expired.attempt.is_none(), "an expired dispatch must not invent an allocated attempt");
@@ -664,7 +690,13 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
     let store: Arc<dyn SeenStatements> = Arc::new(NoStatements);
     let admission = FleetSourceAdmission { statements: Some(store.clone()), ..admitted(&workspace) };
     let outcome = workspace
-        .collect_into_outbox_admitted("pilot", baseline_request(), &mut outbox, &CancellationToken::new(), &admission)
+        .collect_into_outbox_admitted(
+            &workspace.connections().select("pilot").unwrap(),
+            baseline_request(),
+            &mut outbox,
+            &CancellationToken::new(),
+            &admission,
+        )
         .await;
     assert_eq!(outcome.source_work, SourceWorkState::Quiescent);
     let receipt = outcome.attempt.unwrap();
@@ -691,8 +723,15 @@ async fn a_read_that_the_server_refuses_names_the_right_that_the_provider_declar
     state.refused.store(true, Ordering::SeqCst);
     let workspace = configured(directory.path(), &state);
     let output = directory.path().join("refused");
-    let error =
-        workspace.collect_once("pilot", baseline_request(), &output, &CancellationToken::new()).await.unwrap_err();
+    let error = workspace
+        .collect_once(
+            &workspace.connections().select("pilot").unwrap(),
+            baseline_request(),
+            &output,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(state.descriptions.load(Ordering::SeqCst), 1);
     assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert_eq!(
@@ -711,7 +750,7 @@ async fn rejected_authentication_retains_allocated_manifest_before_native_descri
     let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
     let outcome = workspace
         .collect_into_outbox_admitted(
-            "pilot",
+            &workspace.connections().select("pilot").unwrap(),
             baseline_request(),
             &mut outbox,
             &CancellationToken::new(),
@@ -746,7 +785,7 @@ async fn invalid_manifest_receipt_cannot_erase_allocated_identity_or_unconfirmed
     let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
     let outcome = workspace
         .collect_into_outbox_admitted(
-            "pilot",
+            &workspace.connections().select("pilot").unwrap(),
             baseline_request(),
             &mut outbox,
             &CancellationToken::new(),
@@ -801,7 +840,9 @@ async fn interval_discovery_refuses_tls_hardening_before_authentication() {
         limit: 1,
         budget: CollectionBudget::default(),
     };
-    let result = workspace.discover_intervals_admitted("pilot", &request, &admission).await;
+    let result = workspace
+        .discover_intervals_admitted(&workspace.connections().select("pilot").unwrap(), &request, &admission)
+        .await;
     assert_eq!(workspace.store.get("pilot").unwrap().options["sslmode"], "verify-full");
     let requests = state.requests.lock().unwrap();
     assert!(requests.is_empty(), "authentication received an endpoint after its TLS policy changed");

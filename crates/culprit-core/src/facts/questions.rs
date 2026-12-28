@@ -3,6 +3,7 @@
 use super::{EngineFact, ask};
 use crate::telemetry::SourceReadQuestion;
 use culprit_model::EngineId;
+#[cfg(engine_answers = "questions")]
 use culprit_protocol::{
     own_datasets::{AskedQuestion, OwnQuestionScopes},
     own_rows::Lends,
@@ -16,8 +17,10 @@ trait QuestionScopes: Send + Sync {
 }
 
 /// How the facts of one engine become the host's.
+#[cfg(engine_answers = "questions")]
 struct Of<Own>(fn(Own) -> EngineFact);
 
+#[cfg(engine_answers = "questions")]
 impl<Own: OwnQuestionScopes> QuestionScopes for Of<Own>
 where
     SourceReadQuestion: Lends<Own::Question>,
@@ -32,6 +35,7 @@ where
 }
 
 /// `None` for a question that only another engine asks.
+#[cfg(engine_answers = "questions")]
 fn asked<Question: Copy>(question: SourceReadQuestion) -> Option<AskedQuestion<Question>>
 where
     SourceReadQuestion: Lends<Question>,
@@ -42,6 +46,7 @@ where
     }
 }
 
+#[cfg(engine_answers = "questions")]
 fn shared<Question: Into<SourceReadQuestion>>(question: AskedQuestion<Question>) -> SourceReadQuestion {
     match question {
         AskedQuestion::SecondaryRecovery => SourceReadQuestion::ReadableSecondaryRecovery,
@@ -56,6 +61,7 @@ fn scopes_of(engine: &EngineId) -> Option<&'static dyn QuestionScopes> {
     ENGINES.iter().find(|(id, _)| id == engine).map(|(_, scopes)| &**scopes)
 }
 
+#[cfg(engine_answers = "questions")]
 fn placed<Own: 'static>(engine: EngineId, fact: fn(Own) -> EngineFact) -> (EngineId, Box<dyn QuestionScopes>)
 where
     Of<Own>: QuestionScopes,

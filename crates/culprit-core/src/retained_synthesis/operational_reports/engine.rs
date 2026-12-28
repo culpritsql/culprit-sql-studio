@@ -1,14 +1,15 @@
 //! Lend a capture to the engine that owns it, which makes a report of it. Whoever asks has a kind, and learns no name.
 
-use super::{SnapshotEnvelope as _, VerifiedOperationalRead, admit_declared, admit_originals_in, invalid};
+use super::{SingleSource, SnapshotEnvelope as _, VerifiedOperationalRead, admit_originals_in, invalid};
 use crate::{
     EngineReport, EngineReportKind, Observation, SnapshotDraft,
+    engines::remote_reads::RemoteReadStatistics,
     evidence::{EvidenceCapture, NativeProjection},
     facts::EngineFact,
     retained_synthesis::{RetainedAccess, collected_resources::KeyedRow, remap_integrity},
     telemetry::{
-        self, CapturedHistoryRead, CapturedOperationalRead, CollectionDescription, EngineInterval, NativeDataset,
-        ResourceSampleRecord, SnapshotDataset, TelemetryRecord,
+        self, CapturedHistoryRead, CapturedOperationalRead, CapturedPoolSettingsRead, CollectionDescription,
+        EngineInterval, NativeDataset, ResourceSampleRecord, SnapshotDataset, TelemetryRecord,
     },
 };
 use culprit_evidence::original_projection::{references::ReferencedRows, state::CapturedRows};
@@ -17,10 +18,10 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticCaptureRef, ObservedSample, ObservedSourceId, TelemetryStream,
-    captured_snapshot::CapturedPopulation as _,
+    captured_snapshot::{CapturedPopulation as _, history::definitions::QueryDefinitionEvidence},
     own_rows::SharedBody,
     require_capture_owner,
-    saved_report::{Keep, LentRow, ReadBody, SavedHistory, SavedRead},
+    saved_report::{Keep, LentRow, ReadBody, SavedCompanions, SavedHistory, SavedQueryHistory, SavedRead},
     settings::SettingObservation,
 };
 
@@ -57,43 +58,144 @@ pub(crate) fn explain_captured(
 }
 
 fn explain_read(kind: EngineReportKind, read: &CapturedOperationalRead, access: EngineAccess) -> Result<EngineReport> {
+    let receipts = read.captured_references()?;
+    let rows = read
+        .observations
+        .iter()
+        .zip(receipts)
+        .map(|(row, receipt)| LentRow::stored(row, row.body.engine_fact()).with_receipt(receipt));
     explain(kind, &read.description, access, |only| {
-        lend(&read.description, &read.origin.capture, stored(&read.observations), read.read_complete, only)
+        lend(&read.description, &read.origin.capture, rows, read.read_complete, only)
     })
 }
 
-pub(in crate::retained_synthesis) fn explain_original(
+/// Check a saved settings read against its receipt, then ask its engine to explain it.
+pub fn explain_captured_settings(
+    kind: EngineReportKind,
+    read: &CapturedPoolSettingsRead,
+    access: EngineAccess,
+) -> Result<EngineReport> {
+    read.verified_rows()?;
+    let rows: Vec<_> = read.observations.iter().collect();
+    explain_settings(kind, &read.description, &read.origin.capture, &rows, read.read_complete, access)
+}
+
+/// How a later scan keeps a settings capture. One that can't make its own report is refused before a scan holds it.
+pub fn keep_original_settings(
+    kind: EngineReportKind,
+    read: &CapturedPoolSettingsRead,
+    access: EngineAccess,
+) -> Result<Keep<SnapshotDraft, CapturedPoolSettingsRead>> {
+    let unsupported = || DeliveryProblem::UnsupportedSchema.error();
+    let header = read.description.observation.snapshot().ok_or_else(unsupported)?;
+    if header.dataset != SnapshotDataset::Settings {
+        return Err(unsupported());
+    }
+    let keep = kind.keep_settings().ok_or_else(unsupported)?;
+    explain_captured_settings(kind, read, access)?;
+    Ok(keep)
+}
+
+/// Explain a saved query history and its statement definitions through the engine that declares the report.
+pub fn explain_query_history<'a>(
+    kind: EngineReportKind,
+    history: &SavedQueryHistory<'a, '_, CollectionDescription, RemoteReadStatistics>,
+    definitions: Option<QueryDefinitionEvidence<'a, CollectionDescription>>,
+    access: EngineAccess,
+) -> Result<EngineReport> {
+    let report = kind.query_history().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+    report.accepts(&history.source.target)?;
+    access.require_owner(&report.engine)?;
+    let companions = SavedCompanions { query_definitions: definitions, ..SavedCompanions::none().with_access(access) };
+    report.explain_with(history, &companions).map_err(broken)
+}
+
+#[derive(Default)]
+pub(in crate::retained_synthesis) struct OriginalScratch {
+    envelopes: Vec<(ObservedSourceId, String)>,
+    sources: Vec<(ObservedSourceId, SettingObservation)>,
+    operational_rows: Vec<(culprit_protocol::DiagnosticEvidenceRef, Observation)>,
+    tuning_rows: Vec<telemetry::OwnStateObservation>,
+}
+
+pub(in crate::retained_synthesis) fn prepare_original_scratch(
+    original: &NativeProjection<'_>,
+) -> Result<OriginalScratch> {
+    let mut scratch = OriginalScratch::default();
+    match original.source().observation.snapshot().map(|header| header.dataset.stream()) {
+        Some(TelemetryStream::OperationalSamples) => {
+            let rows = CapturedRows::<Observation>::verified_receipts(original).map_err(broken)?;
+            scratch.operational_rows = rows.into_iter().map(|(receipt, row)| (receipt, row.clone())).collect();
+        }
+        Some(TelemetryStream::TuningObservations) => {
+            let rows = CapturedRows::<telemetry::OwnStateObservation>::verified_points(original).map_err(broken)?;
+            scratch.envelopes = envelopes(rows.iter().map(|(_, row)| *row))?;
+            scratch.tuning_rows = rows.into_iter().map(|(_, row)| row.clone()).collect();
+        }
+        Some(TelemetryStream::SettingObservations) => {
+            let rows = CapturedRows::<SettingObservation>::verified_points(original).map_err(broken)?;
+            scratch.sources =
+                rows.into_iter().map(|(_, row)| (ObservedSourceId::new(&row.source), row.clone())).collect();
+        }
+        _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
+    }
+    Ok(scratch)
+}
+
+pub(in crate::retained_synthesis) fn lend_prepared_original<'a>(
+    original: &'a NativeProjection<'_>,
+    scratch: &'a OriginalScratch,
+    only: Option<&[&str]>,
+) -> Result<SavedRead<'a, EngineFact, NativeDataset, CollectionDescription>> {
+    let source = original.source();
+    let (capture, complete) = (original.original(), original.is_read_complete());
+    match source.observation.snapshot().map(|header| header.dataset.stream()) {
+        Some(TelemetryStream::OperationalSamples) => {
+            let rows = scratch
+                .operational_rows
+                .iter()
+                .map(|(receipt, row)| LentRow::stored(row, row.body.engine_fact()).with_receipt(receipt.clone()));
+            lend(source, capture, rows, complete, only).map_err(broken)
+        }
+        Some(TelemetryStream::TuningObservations) => {
+            let rows = scratch.tuning_rows.iter().zip(&scratch.envelopes).map(|(row, (source, key))| LentRow {
+                // What such a row says is a setting of the database that was read.
+                sample: ObservedSample::plain(source, key, MeasurementScope::Database),
+                body: Some(ReadBody::Own(row.fact())),
+                receipt: None,
+            });
+            lend(source, capture, rows, complete, only).map_err(broken)
+        }
+        Some(TelemetryStream::SettingObservations) => {
+            let rows = scratch.sources.iter().map(|(source, row)| LentRow {
+                sample: ObservedSample::plain(source, &row.name, row.scope),
+                body: Some(ReadBody::Shared(SharedBody::Setting(row))),
+                receipt: None,
+            });
+            lend(source, capture, rows, complete, only).map_err(broken)
+        }
+        _ => Err(DeliveryProblem::UnsupportedSchema.error()),
+    }
+}
+
+pub(in crate::retained_synthesis) fn lend_original<'a>(
+    original: &'a NativeProjection<'_>,
+    scratch: &'a mut OriginalScratch,
+    only: Option<&[&str]>,
+) -> Result<SavedRead<'a, EngineFact, NativeDataset, CollectionDescription>> {
+    *scratch = prepare_original_scratch(original)?;
+    lend_prepared_original(original, scratch, only)
+}
+
+pub(crate) fn explain_original(
     kind: EngineReportKind,
     original: &NativeProjection<'_>,
     access: RetainedAccess<'_>,
 ) -> Result<EngineReport> {
     let source = original.source();
-    let (capture, complete) = (original.original(), original.is_read_complete());
-    // Only its own report accepts the dataset of a registered read.
-    let admitted = || admit_declared(original, access.owner(), access.roster()).map(|(access, _)| access);
-    match source.observation.snapshot().map(|header| header.dataset.stream()) {
-        Some(TelemetryStream::OperationalSamples) => {
-            let rows = CapturedRows::<Observation>::verified_points(original).map_err(broken)?;
-            let rows = stored(rows.into_iter().map(|(_, row)| row));
-            explain(kind, source, admitted()?, |only| lend(source, capture, rows, complete, only))
-        }
-        Some(TelemetryStream::TuningObservations) => {
-            let rows = CapturedRows::<telemetry::TuningObservation>::verified_points(original).map_err(broken)?;
-            let envelopes = envelopes(rows.iter().map(|(_, row)| *row))?;
-            let rows = rows.iter().zip(&envelopes).map(|((_, row), (source, key))| LentRow {
-                // What such a row says is a setting of the database that was read.
-                sample: ObservedSample::plain(source, key, MeasurementScope::Database),
-                body: Some(ReadBody::Own(row.fact())),
-            });
-            explain(kind, source, admitted()?, |only| lend(source, capture, rows, complete, only))
-        }
-        Some(TelemetryStream::SettingObservations) => {
-            let rows = CapturedRows::<SettingObservation>::verified_points(original).map_err(broken)?;
-            let rows: Vec<_> = rows.into_iter().map(|(_, row)| row).collect();
-            explain_settings(kind, source, capture, &rows, complete, admitted()?)
-        }
-        _ => Err(DeliveryProblem::UnsupportedSchema.error()),
-    }
+    let admitted = SingleSource::admit_original(original, access.owner(), access.roster())?;
+    let mut scratch = OriginalScratch::default();
+    explain(kind, source, admitted, |only| lend_original(original, &mut scratch, only))
 }
 
 fn explain_settings(
@@ -108,6 +210,7 @@ fn explain_settings(
     let rows = rows.iter().zip(&sources).map(|(row, source)| LentRow {
         sample: ObservedSample::plain(source, &row.name, row.scope),
         body: Some(ReadBody::Shared(SharedBody::Setting(row))),
+        receipt: None,
     });
     explain(kind, source, access, |only| lend(source, capture, rows, complete, only))
 }
@@ -175,7 +278,7 @@ pub(in crate::retained_synthesis) fn require_dataset(
     match dataset.stream() {
         TelemetryStream::OperationalSamples => CapturedRows::<Observation>::declared_snapshot(capture, dataset),
         TelemetryStream::TuningObservations => {
-            CapturedRows::<telemetry::TuningObservation>::declared_snapshot(capture, dataset)
+            CapturedRows::<telemetry::OwnStateObservation>::declared_snapshot(capture, dataset)
         }
         TelemetryStream::SettingObservations => CapturedRows::<SettingObservation>::declared_snapshot(capture, dataset),
         _ => Err(DeliveryProblem::UnsupportedSchema.error()),
@@ -187,15 +290,17 @@ fn explain<'a>(
     kind: EngineReportKind,
     source: &'a CollectionDescription,
     access: EngineAccess,
-    read: impl FnOnce(Option<&[&str]>) -> Result<SavedRead<'a, EngineFact, NativeDataset>>,
+    read: impl FnOnce(Option<&[&str]>) -> Result<SavedRead<'a, EngineFact, NativeDataset, CollectionDescription>>,
 ) -> Result<EngineReport> {
     let saved = kind.saved().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     saved.accepts(&source.target, header)?;
     access.require_owner(&saved.engine)?;
-    read(saved.only_sources()).and_then(|read| saved.explain(&read)).map_err(broken)
+    let companions = SavedCompanions::none().with_access(access);
+    read(saved.only_sources()).and_then(|read| saved.explain_with(&read, &companions)).map_err(broken)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn stored<'a>(rows: impl IntoIterator<Item = &'a Observation>) -> impl Iterator<Item = LentRow<'a, EngineFact>> {
     rows.into_iter().map(|row| LentRow::stored(row, row.body.engine_fact()))
 }
@@ -206,7 +311,7 @@ fn lend<'a>(
     rows: impl IntoIterator<Item = LentRow<'a, EngineFact>>,
     complete: bool,
     only: Option<&[&str]>,
-) -> Result<SavedRead<'a, EngineFact, NativeDataset>> {
+) -> Result<SavedRead<'a, EngineFact, NativeDataset, CollectionDescription>> {
     // The header can name an engine too, and nobody has asked it about a capture without a row.
     require_capture_owner(source, &source.target.engine())?;
     SavedRead::lend(source, capture, source.recorded_scope(), rows, complete, only)

@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::MssqlPrerequisite;
 use culprit_model::{
     error_detail::CollectionStop,
     plan::{DefinitionPayload, digest},

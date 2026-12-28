@@ -3,15 +3,15 @@ use super::Declare;
 
 pub(super) const HOSTS: &[Declare] = &[
     #[cfg(feature = "mssql")]
-    culprit_mssql_host::declaration,
+    culprit_provider_roster::mssql::declaration,
     #[cfg(feature = "postgres")]
-    culprit_postgres_host::declaration,
+    culprit_provider_roster::postgres::declaration,
     #[cfg(feature = "yugabyte")]
-    culprit_yugabyte_host::declaration,
+    culprit_provider_roster::yugabyte::declaration,
     #[cfg(feature = "mysql")]
-    culprit_mysql_host::declaration,
+    culprit_provider_roster::mysql::declaration,
     #[cfg(feature = "sqlite")]
-    culprit_sqlite_host::declaration,
+    culprit_provider_roster::sqlite::declaration,
     #[cfg(feature = "clickhouse")]
-    culprit_clickhouse_host::declaration,
+    culprit_provider_roster::clickhouse::declaration,
 ];

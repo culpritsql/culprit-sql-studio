@@ -1,6 +1,9 @@
 use super::fixture::Fixture;
-use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
-use crate::capture_fixtures::page_task_holders::page_task_holder_evidence;
+use crate::capture_fixtures::{
+    mssql_test_ext::{MssqlFact, PageTaskHolderFocus, PageTaskHolderObservation},
+    own_reports,
+    page_task_holders::{PageTaskHolderCase, page_task_holder_evidence},
+};
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -9,7 +12,6 @@ use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderRelation;
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryStream};
-use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
@@ -32,7 +34,7 @@ async fn every_holder_case_replays_the_same_point_explanation_with_exact_origina
         .unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-        let actual = collected_resources::page_task_holders(&capture).unwrap();
+        let actual = own_reports::page_task_holders::unpacked(&capture).unwrap();
         assert!(capture.is_read_complete(), "{case:?}: {:?}", capture.gaps());
         assert_eq!(actual.context.source, source, "{case:?}");
         assert_eq!(actual.context.records.len(), 1);
@@ -80,7 +82,7 @@ async fn sql_preview_cannot_release_a_holder_verdict_and_exact_bounded_recovery_
         EvidenceGapReason::DetailInRecovery | EvidenceGapReason::NativeRepresentationRequired
     ));
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let report = collected_resources::page_task_holders(&preview).unwrap();
+    let report = own_reports::page_task_holders::unpacked(&preview).unwrap();
     assert!(report.report.entries.is_empty());
     assert_eq!(report.report.original_page, focus.page);
     assert!(report.report.target_state.is_none());
@@ -88,7 +90,7 @@ async fn sql_preview_cannot_release_a_holder_verdict_and_exact_bounded_recovery_
     let bytes = fixture.range.manifest().batches[0].bytes;
     let capture =
         fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes }).await;
-    let restored = collected_resources::page_task_holders(&capture).unwrap();
+    let restored = own_reports::page_task_holders::unpacked(&capture).unwrap();
     assert_eq!(restored.context.records[0].row.record, records[0]);
     assert_eq!(restored.context.source, source);
     assert_eq!(restored.context.metrics.recovery_objects, 1);
@@ -112,7 +114,7 @@ async fn a_missing_warehouse_body_is_distinct_from_an_original_partial_or_permis
         let focus = native(&source, &records).0.clone();
         let fixture = Fixture::new(source.clone(), records).await;
         let intact = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-        let report = collected_resources::page_task_holders(&intact).unwrap();
+        let report = own_reports::page_task_holders::unpacked(&intact).unwrap();
         assert_eq!(report.report.source_state, Some(SourceState::Partial));
         assert!(report.context.read_gaps.is_empty());
         assert_eq!(report.report.entries.len(), 2);
@@ -122,7 +124,7 @@ async fn a_missing_warehouse_body_is_distinct_from_an_original_partial_or_permis
         let opens = fixture.recovery_object_reads();
         fixture.remove_first_row(TelemetryStream::OperationalSamples);
         let missing = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-        let analysis = collected_resources::page_task_holders(&missing).unwrap();
+        let analysis = own_reports::page_task_holders::unpacked(&missing).unwrap();
         assert_eq!(analysis.context.source, source);
         assert!(analysis.context.records.is_empty());
         assert_eq!(analysis.report.original_page, focus.page);
@@ -148,7 +150,7 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                 let SourceObservation::Snapshot {
                     header: None,
                     scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageTaskHoldersScope {
                             database_writable,
                             ..
                         })),
@@ -182,11 +184,7 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
             "page-receipt" | "activity-receipt" => {
                 let SourceObservation::Snapshot {
                     header: None,
-                    scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                            focus,
-                            ..
-                        })),
+                    scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. })),
                     ..
                 } = &mut changed_source.observation
                 else {
@@ -204,7 +202,7 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::PageTaskHolders(row),
+                            MssqlFact::PageTaskHolders(row),
                         )),
                     ..
                 }) = &mut record
@@ -230,7 +228,7 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                 key: name,
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::PageTaskHolders(row),
+                        MssqlFact::PageTaskHolders(row),
                     )),
                 ..
             }) = &mut record
@@ -258,10 +256,7 @@ fn native<'a>(
 ) -> (&'a PageTaskHolderFocus, &'a PageTaskHolderObservation) {
     let SourceObservation::Snapshot {
         header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                focus, ..
-            })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. })),
         ..
     } = &source.observation
     else {
@@ -269,9 +264,7 @@ fn native<'a>(
     };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageTaskHolders(point),
-            )),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageTaskHolders(point))),
         ..
     }) = &records[0]
     else {

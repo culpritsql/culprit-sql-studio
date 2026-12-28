@@ -167,6 +167,7 @@ impl ScanEvidenceSource for Snapshot {
     }
 
     fn has_plan_cache(&self) -> bool {
-        self.mssql().is_some_and(|facts| facts.plan_cache.is_some())
+        use culprit_model::own_facts::DescribesScan;
+        self.native.as_ref().is_some_and(DescribesScan::has_plan_cache)
     }
 }

@@ -584,7 +584,7 @@ async fn retained_memory_failures_use_exact_operational_readback_without_inventi
         assert_eq!(actual.row_ordinal() as usize, index + 1);
         let TelemetryRecord::Operational(observation) = &actual.row().record else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlOutOfMemory(row),
+            crate::capture_fixtures::MssqlFact::MssqlOutOfMemory(row),
         )) = &observation.body
         else {
             panic!()

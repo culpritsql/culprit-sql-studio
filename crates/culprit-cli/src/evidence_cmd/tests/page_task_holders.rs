@@ -9,7 +9,7 @@ fn holder_analysis_reads_only_operational_facts_with_one_explicit_recovery_allow
         (vec!["--with-recovery-payloads", "--max-recovery-objects", "2", "--max-queries", "7"], Format::Json),
     ] {
         let args = analyze_args("page-task-holders", &options);
-        assert!(args.analysis == Analysis::PageTaskHolders);
+        assert_eq!(args.analysis, culprit_workspace::evidence::archive_analysis_named("page-task-holders").unwrap());
         args.validate_selection().unwrap();
         let request = args.common.request(args.analysis.families(), format).unwrap();
         assert_eq!(request.families, [EvidenceFamily::OperationalSamples]);

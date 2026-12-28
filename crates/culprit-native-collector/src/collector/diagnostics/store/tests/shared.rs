@@ -1,5 +1,8 @@
 use super::*;
 use crate::capture_fixtures::investigations::shared::shared_investigation_fixture;
+use crate::capture_fixtures::mssql_test_ext::{
+    ActivityWaitFocusResult, DiagnosticFocusMssqlTestExt, PageWaitObservation,
+};
 use culprit_core::telemetry::EngineConditionSource;
 use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::delivery::heads::{DiagnosticHead, DiagnosticHeadPage};
@@ -172,7 +175,7 @@ impl SharedInvestigation {
                 page.source.clone(),
                 page.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWait(Box::new(page)),
                 )),
             ))]
         };
@@ -193,9 +196,11 @@ impl SharedInvestigation {
                         false,
                     )],
                 },
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result: Box::new(result),
-                }),
+                culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope {
+                        result: Box::new(result),
+                    },
+                ),
             ),
         };
         seal(

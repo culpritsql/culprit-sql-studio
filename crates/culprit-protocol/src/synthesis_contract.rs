@@ -7,7 +7,8 @@ use ts_rs::TS;
 
 use crate::{CollectedEvidenceMetrics, EvidenceGap, TelemetryStream};
 
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct CollectedAnalysisRecord<Row> {
     pub batch_id: String,
     pub row_ordinal: u32,
@@ -16,7 +17,8 @@ pub struct CollectedAnalysisRecord<Row> {
 }
 
 /// Original read proof and rows, separate from any analysis of their meaning.
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct CollectedEvidenceContext<Description, Row> {
     pub range_id: String,
     pub recovery_manifest_sha256: OriginalDigest,

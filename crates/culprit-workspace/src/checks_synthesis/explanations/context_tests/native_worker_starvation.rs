@@ -9,6 +9,7 @@
 //! 3. Releases the blocker gate and resets `max worker threads = 0` -> captures post-intervention `Snapshot(Operational)`
 //!    (no scheduler has a waiting task) -> canonical reopen -> Gold `DerivedDiagnosis` (answered + stopped controls).
 
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 use culprit_mssql::{
     request_work::workers::WorkerContributionKind,
@@ -146,7 +147,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlWorkerStarvation(point),
+                crate::capture_fixtures::MssqlFact::MssqlWorkerStarvation(point),
             )),
         ..
     }) = &w_orig.records()[0].row().record

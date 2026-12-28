@@ -9,7 +9,8 @@ use culprit_model::MaintenanceKind;
 pub const MAX_MAINTENANCE_ENTRIES: usize = 256;
 pub const MAX_MAINTENANCE_REFERENCES_PER_ENTRY: usize = 16;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 #[serde(rename_all = "kebab-case")]
 pub enum MaintenanceClassificationIssue {
     InvalidObservation,
@@ -20,7 +21,8 @@ pub enum MaintenanceClassificationIssue {
     InvalidStatement,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum MaintenanceClassification {
     Maintenance { kind: MaintenanceKind },

@@ -1,5 +1,6 @@
 //! Saved originals come from the real local Outbox boundary; the later scan never supplies native authority.
 
+use crate::capture_fixtures::mssql_test_ext::RecordedChangeCaptureHistories;
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
     crate::LocalCaptureRoute {

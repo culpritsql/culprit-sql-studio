@@ -1,10 +1,8 @@
 //! A week without reads adds up from the captures of the indexes, because a server forgets its counters when it restarts.
 use super::super::operational_tests::after;
 use super::*;
-use culprit_core::{
-    DerivedDiagnosis, Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
-};
+use crate::capture_fixtures::MssqlFact;
+use culprit_core::{DerivedDiagnosis, Observation, ObservationBody, facts::EngineFact};
 use culprit_model::{
     ResetMarker,
     check_evidence::CheckStatus,

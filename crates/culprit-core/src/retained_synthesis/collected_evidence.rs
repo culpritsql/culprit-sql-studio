@@ -39,8 +39,11 @@ pub(super) mod crowds;
 pub(super) mod deadlocks;
 mod history;
 mod index_reads;
-pub mod native_operations;
 mod operational;
+#[cfg_attr(
+    not(engine_answers = "every"),
+    expect(dead_code, reason = "The generic native adapter has no callers in a host without native engines.")
+)]
 pub(crate) mod own;
 pub mod settings;
 pub mod statement_counters;

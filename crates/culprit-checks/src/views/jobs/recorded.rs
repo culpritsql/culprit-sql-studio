@@ -1,5 +1,5 @@
 //! What a saved read of a scheduler tells, whichever engine's it is.
-use super::{ExecutionTime, acquisition, invalid, matches_events, project};
+use super::{ActiveWindowEvent, ExecutionTime, acquisition, invalid, matches_events, project};
 use culprit_check_kit::{
     own_schedule::{OwnSchedule, ReportScope, ScheduleReport},
     sections::job_source_outcome,
@@ -22,6 +22,7 @@ pub struct RecordedRuns<'a, Row, Identity, Time, Diagnostics> {
     sources: &'a [StateSourceCoverage],
     rows: &'a [Row],
     complete: bool,
+    active_window_event: ActiveWindowEvent,
 }
 
 impl<'a, Row, Identity, Time, Diagnostics> RecordedRuns<'a, Row, Identity, Time, Diagnostics>
@@ -65,6 +66,7 @@ where
             sources: &snapshot.sources,
             rows: &snapshot.observations,
             complete: read.complete,
+            active_window_event: Own::active_window_event,
         })
     }
 
@@ -75,6 +77,7 @@ where
             self.rows.iter().map(|row| row.sample().source.as_str()),
             self.complete,
             maximum,
+            self.active_window_event,
         )
     }
 

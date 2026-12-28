@@ -22,7 +22,7 @@ fn replayed(capture: &EvidenceCapture) -> CollectedResourceAnalysis<TuningReport
 }
 
 /// What SQL Server makes of these rows without a capture around them.
-fn explained(rows: &[&TuningObservation], sources: &[SourceOutcome]) -> culprit_model::Result<TuningReport> {
+fn explained(rows: &[&OwnStateObservation], sources: &[SourceOutcome]) -> culprit_model::Result<TuningReport> {
     let evidence = rows.iter().map(|row| match row.own_fact() {
         EngineFact::Mssql(fact) => Some((row.source.as_str(), fact.tuning_evidence()?)),
         _ => None,
@@ -52,7 +52,7 @@ async fn authenticated_tuning_points_reuse_the_pure_view_without_inventing_query
         let derived = serde_json::to_string(&analysis.report).unwrap();
         assert!(!derived.contains("EXEC ") && !derived.contains("OPTION(MAXDOP"));
         for entry in &analysis.report.entries {
-            assert!(rows.iter().any(|row| row.source == entry.source && row.fact.key() == entry.observation_key));
+            assert!(rows.iter().any(|row| row.source == entry.source && row.key() == entry.observation_key));
         }
     }
 }
@@ -165,11 +165,9 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
     let original_forcing = records
         .iter()
         .find_map(|record| match record {
-            TelemetryRecord::Tuning(TuningObservation {
+            TelemetryRecord::Tuning(OwnStateObservation {
                 fact:
-                    TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
-                    )),
+                    culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::MssqlTuningForcedPlan(value)),
                 ..
             }) => Some(value),
             _ => None,

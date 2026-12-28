@@ -28,8 +28,15 @@ use std::sync::{
 };
 use tokio::sync::Notify;
 
+const fn mssql_attachment(kind: culprit_mssql::own_reports::MssqlReportKind) -> ScanAttachment {
+    ScanAttachment::own(culprit_core::EngineReportKind::Mssql(kind))
+}
+
+const MEMORY_CLERKS_ATTACHMENT: ScanAttachment =
+    mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::MemoryClerks);
+
 fn clerk_original(observation_id: &str) -> CapturedOriginal<'_> {
-    CapturedOriginal { observation_id, attachment: ScanAttachment::MEMORY_CLERKS }
+    CapturedOriginal { observation_id, attachment: MEMORY_CLERKS_ATTACHMENT }
 }
 
 fn args(values: &[&str]) -> std::result::Result<crate::ScanArgs, clap::Error> {
@@ -75,14 +82,14 @@ fn each_saved_capture_that_a_scan_can_carry_has_its_own_option() {
     let names: Vec<_> = ScanAttachment::options().map(|option| option.name).collect();
     let expected = [
         "source-overhead-capture",
-        "numa-nodes-capture",
         "cdc-capture",
         "change-feed-capture",
-        "managed-instance-resources-capture",
         "hyperscale-log-components-capture",
         "memory-clerks-capture",
-        "tempdb-metadata-memory-capture",
+        "numa-nodes-capture",
         "pool-settings-capture",
+        "tempdb-metadata-memory-capture",
+        "managed-instance-resources-capture",
     ];
     assert_eq!(names, expected);
     for option in ScanAttachment::options() {
@@ -112,7 +119,7 @@ impl Drop for PendingSnapshot {
 
 struct ScanProvider(Arc<AtomicUsize>, Option<Arc<PendingScan>>, Option<&'static str>);
 #[async_trait::async_trait]
-impl ProviderReads for ScanProvider {
+impl culprit_workspace::ScanSource for ScanProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -142,8 +149,10 @@ impl ProviderReads for ScanProvider {
     }
 }
 
+impl ProviderReads for ScanProvider {}
+
 #[async_trait::async_trait]
-impl Provider for ScanProvider {
+impl culprit_workspace::QuerySession for ScanProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         panic!("no application execution")
     }
@@ -154,6 +163,8 @@ impl Provider for ScanProvider {
         panic!("no application execution")
     }
 }
+
+impl Provider for ScanProvider {}
 async fn snapshot_on(
     workspace: &Workspace,
     source: culprit_core::telemetry::CollectionDescription,
@@ -311,7 +322,7 @@ async fn local_cli_cancellation_awaits_the_same_reader_and_preserves_unconfirmed
     let fixture = snapshot_on(&workspace, source, rows).await;
     let reader = AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) };
     let cancellation = CancellationToken::new();
-    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
+    let route = workspace.capture_local_scan("local-evidence", MEMORY_CLERKS_ATTACHMENT).unwrap();
     let reading = read(&route, &reader, &fixture.manifest.capture.observation_id, &cancellation);
     let signal = async {
         reader.started.notified().await;
@@ -351,7 +362,7 @@ async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> Local
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
+    let route = workspace.capture_local_scan("local-evidence", MEMORY_CLERKS_ATTACHMENT).unwrap();
     read(&route, &reader, &fixture.manifest.capture.observation_id, &CancellationToken::new()).await.unwrap()
 }
 
@@ -388,7 +399,7 @@ async fn cancellation_between_the_local_read_and_dispatch_does_not_construct_the
     let fixture = snapshot_on(&workspace, source, rows).await;
     let captured = original(&workspace, &fixture).await;
     assert!(matches!(captured.analysis(), LocalCapturedAnalysis::Snapshot(_)));
-    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
+    let route = workspace.capture_local_scan("local-evidence", MEMORY_CLERKS_ATTACHMENT).unwrap();
     let cancellation = CancellationToken::new();
     cancellation.cancel();
     let mut constructed = false;
@@ -513,7 +524,9 @@ async fn observed_captured_scan(
     cancellation: &CancellationToken,
 ) -> Result<Box<Report>> {
     let owner = workspace.begin_provider_read(ProviderReadKind::Scan)?;
-    let source = workspace.require_local_saved_report(&args.connection)?;
+    let connections = workspace.connections();
+    let selected = connections.select(&args.connection)?;
+    let source = workspace.local_saved_report_for(&selected)?;
     let result = super::captured_scan(&source, args, reader, original, cancellation, owner.operation()?).await;
     owner.finish_call(result).into_result()
 }
@@ -528,7 +541,9 @@ async fn observe<T>(
 
 async fn observed_scan(workspace: &Workspace, args: &crate::ScanArgs) -> Result<Box<Report>> {
     let owner = workspace.begin_provider_read(ProviderReadKind::Scan)?;
-    let mut source = workspace.require_local_saved_report(&args.connection)?;
+    let connections = workspace.connections();
+    let selected = connections.select(&args.connection)?;
+    let mut source = workspace.local_saved_report_for(&selected)?;
     let result = super::scan(workspace, &mut source, args, owner.operation()?).await;
     owner.finish_call(result).into_result()
 }
@@ -599,7 +614,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let route = workspace.capture_local_scan("renamed", ScanAttachment::MEMORY_CLERKS).unwrap();
+    let route = workspace.capture_local_scan("renamed", MEMORY_CLERKS_ATTACHMENT).unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let mut request = route.request(&fixture.manifest.capture.observation_id, guard.handle());
     request.generation = None;
@@ -643,7 +658,7 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
         })
         .unwrap();
     let captured = original(&workspace, &fixture).await;
-    let other = workspace.capture_local_scan("other", ScanAttachment::MEMORY_CLERKS).unwrap();
+    let other = workspace.capture_local_scan("other", MEMORY_CLERKS_ATTACHMENT).unwrap();
     assert_ne!(other.saved_id(), captured.saved_id());
     let options = SnapshotOptions::default();
     let attached = observe(&workspace, async |operation| other.attach(&options, None, captured, operation).await);

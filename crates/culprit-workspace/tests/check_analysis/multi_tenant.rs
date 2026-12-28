@@ -2,6 +2,7 @@
 //! every index, polling workers, document columns and a week of history spanning several deploys. Each test plants one
 //! condition on the SQL Server demo snapshot.
 
+use crate::capture_fixtures::mssql_test_ext::SnapshotMssqlTestExt;
 use culprit_core::{Finding, Pressure, SnapshotDraft as Snapshot};
 use culprit_model::reports::advice::CandidateSource;
 use culprit_model::{

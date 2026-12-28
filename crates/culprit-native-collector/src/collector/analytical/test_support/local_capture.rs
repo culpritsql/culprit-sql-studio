@@ -3,7 +3,7 @@
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
-use culprit_core::telemetry::fixture::{cases::*, recorded::*};
+use culprit_core::telemetry::fixture::{cases::*, recorded::*, scope_selection};
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, plan::digest, time::SourceContinuity};
 use culprit_protocol::source_observation::ScopeProof;
@@ -67,7 +67,7 @@ pub fn local_snapshot_evidence_cases() -> Vec<LocalSnapshotCase> {
         case("table_temporal", table_temporal_evidence(TableTemporalCase::SystemVersioned)),
         case("index_configuration", index_configuration_evidence(IndexConfigurationCase::Mixed)),
         case("indexed_views", indexed_views_evidence(IndexedViewsCase::Present)),
-        case("compilation", query_compilation_evidence()),
+        case("query_compilation", query_compilation_evidence()),
         case("configured_log_rates", configured_log_rate_original()),
         case("connection_outcomes", connection_outcome_original()),
         case("jobs", jobs_evidence(JobsCase::Failed)),
@@ -307,9 +307,6 @@ pub fn fixture_collection_selection(source: &CollectionDescription) -> Collectio
     if let Some((_, result)) = source.observation.focused_blocking_result() {
         return CollectionSelection::focused_blocking(Box::new(result.focus.clone()));
     }
-    if let Some((snapshot, result)) = source.focused_request_memory_result() {
-        return CollectionSelection::focused_request_snapshot(snapshot.dataset, Box::new(result.focus.clone()));
-    }
     if let Some((_, result)) = source.observation.maintenance_progress_result() {
         return CollectionSelection::focused_request_snapshot(
             SnapshotDataset::MaintenanceProgress,
@@ -322,50 +319,14 @@ pub fn fixture_collection_selection(source: &CollectionDescription) -> Collectio
             result.focus.clone().expect("focused native current-work fixture"),
         );
     }
+    if let Some(selection) = scope_selection::snapshot(source) {
+        return selection;
+    }
     match &source.observation {
-        SourceObservation::SampleHistory {
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-                )),
-            ..
-        } => CollectionSelection::ResourceHistory { from: history.from.clone(), until: history.until.clone() },
-        SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
-                    ..
-                })),
-            ..
-        } => culprit_core::facts::mssql::resource_pool_settings_selection(),
+        SourceObservation::SampleHistory { header, .. } => {
+            CollectionSelection::ResourceHistory { from: header.from().to_owned(), until: header.until().to_owned() }
+        }
         SourceObservation::Activity { header: None, scope: None, .. } => CollectionSelection::plain_activity(),
-        SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
-                    target,
-                    ..
-                })),
-            ..
-        } => culprit_core::facts::mssql::table_memory_selection(target.clone()),
-        SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
-                    target,
-                    ..
-                })),
-            ..
-        } => culprit_core::facts::mssql::full_text_populations_selection(target.clone()),
-        SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                    target,
-                    ..
-                })),
-            ..
-        } => culprit_core::facts::mssql::columnstore_rowgroups_selection(target.clone()),
         SourceObservation::QueryHistory(history) => CollectionSelection::QueryHistory {
             from: history.interval.from.clone(),
             until: history.interval.until.clone(),
@@ -376,6 +337,33 @@ pub fn fixture_collection_selection(source: &CollectionDescription) -> Collectio
         _ => panic!("local fixture requires an original history, Activity or snapshot read"),
     }
 }
+
+fn fixture_request(source: &CollectionDescription, selection: CollectionSelection) -> CollectionRequest {
+    CollectionRequest {
+        subject: match &source.target {
+            CollectionTarget::ConfiguredConnection(_) => panic!("native fixture cannot represent collector control"),
+            CollectionTarget::Database(_) => CollectionSubject::Database,
+            CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
+        },
+        selection,
+        budget: CollectionBudget::default(),
+    }
+}
+
+#[test]
+fn replay_uses_the_captured_source_target_and_history_bounds() {
+    for (source, _) in [
+        table_memory_evidence(TableMemoryCase::Exact),
+        full_text_population_evidence(FullTextPopulationCase::Processing),
+        columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States),
+        pool_settings_evidence(PoolSettingsCase::Exact),
+        managed_instance_resource_case(ManagedInstanceResourceCase::Complete),
+    ] {
+        let request = fixture_request(&source, fixture_collection_selection(&source));
+        source.matches_request(&request).unwrap();
+    }
+}
+
 async fn collect_original(
     outbox: &mut Outbox,
     source: CollectionDescription,
@@ -403,15 +391,7 @@ async fn collect_original_mode(
     acquisition: Option<SourceAcquisitionCase>,
     (connection, route): (&str, Option<crate::collector::outbox::CaptureRoute<'_>>),
 ) -> (PathBuf, CollectionManifest) {
-    let request = CollectionRequest {
-        subject: match &source.target {
-            CollectionTarget::ConfiguredConnection(_) => panic!("native fixture cannot represent collector control"),
-            CollectionTarget::Database(_) => CollectionSubject::Database,
-            CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
-        },
-        selection,
-        budget: CollectionBudget::default(),
-    };
+    let request = fixture_request(&source, selection);
     let closed = Arc::new(AtomicBool::new(false));
     let factory = OriginalSource { source, records, shutdown, closed: closed.clone(), acquisition };
     let mut lease = match route {
@@ -469,14 +449,10 @@ async fn retain_focused_parent_on(
             Some(focus) => asked.insert(focus.clone()),
             None => return,
         },
-        SourceObservation::Snapshot {
-            header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
-                    result,
-                })),
-            ..
-        } => &mut result.focus,
+        SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => match scope.scope_activity_focus() {
+            Some(focus) => asked.insert(focus.clone()),
+            None => return,
+        },
         SourceObservation::Snapshot {
             header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
             scope: None,
@@ -541,6 +517,9 @@ async fn retain_focused_parent_on(
         ask_again(scope, &focus);
         header.focus_key =
             metadata_lock_focus(&focus, question.expect("a captured metadata-lock question")).key().unwrap();
+    } else if let SourceObservation::Snapshot { header: None, scope: Some(scope), .. } = &mut source.observation {
+        let focus = asked.expect("a read about one request");
+        ask_again(scope, &focus);
     }
 }
 

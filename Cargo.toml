@@ -8,13 +8,7 @@ members = [
     "crates/culprit-model/engine-owners-derive",
     "crates/engines/*/host",
     "crates/engines/*/provider",
-    "crates/engines/clickhouse/knowledge",
-    "crates/engines/mssql/knowledge",
-    "crates/engines/mysql/knowledge",
-    "crates/engines/postgres/knowledge",
-    "crates/engines/postgres-family/knowledge",
-    "crates/engines/sqlite/knowledge",
-    "crates/engines/yugabyte/knowledge",
+    "crates/engines/*/knowledge",
     "crates/engines/*/portable",
     "crates/telemetry/culprit-*",
     "crates/recovery/culprit-*",
@@ -29,13 +23,7 @@ default-members = [
     "crates/culprit-workspace/store-registry",
     "crates/engines/*/host",
     "crates/engines/*/provider",
-    "crates/engines/clickhouse/knowledge",
-    "crates/engines/mssql/knowledge",
-    "crates/engines/mysql/knowledge",
-    "crates/engines/postgres/knowledge",
-    "crates/engines/postgres-family/knowledge",
-    "crates/engines/sqlite/knowledge",
-    "crates/engines/yugabyte/knowledge",
+    "crates/engines/*/knowledge",
     "crates/telemetry/culprit-*",
     "crates/recovery/culprit-*",
     "crates/authentication/culprit-*",
@@ -65,12 +53,13 @@ culprit-blob-azure = { path = "crates/recovery/culprit-blob-azure", default-feat
 culprit-blob-s3 = { path = "crates/recovery/culprit-blob-s3", default-features = false }
 culprit-store-clickhouse = { path = "crates/telemetry/culprit-store-clickhouse", default-features = false }
 zeroize = "1.9.2"
-culprit-core = { path = "crates/culprit-core" }
+culprit-core = { path = "crates/culprit-core", default-features = false }
 culprit-model = { path = "crates/culprit-model" }
 culprit-plans = { path = "crates/culprit-plans" }
 culprit-protocol = { path = "crates/culprit-protocol" }
 culprit-check-kit = { path = "crates/culprit-check-kit" }
 culprit-admission = { path = "crates/culprit-admission" }
+culprit-provider-roster = { path = "crates/culprit-provider-roster", default-features = false }
 culprit-provider-contract = { path = "crates/culprit-provider-contract" }
 culprit-read = { path = "crates/culprit-read" }
 culprit-driver-stream = { path = "crates/culprit-driver-stream" }
@@ -92,19 +81,16 @@ culprit-mssql-provider = { path = "crates/engines/mssql/provider" }
 culprit-pgwire = { path = "crates/culprit-pgwire" }
 culprit-pgwire-host = { path = "crates/culprit-pgwire-host" }
 culprit-postgres-provider = { path = "crates/engines/postgres/provider" }
-culprit-postgres-host = { path = "crates/engines/postgres/host" }
 culprit-clickhouse-host = { path = "crates/engines/clickhouse/host" }
 culprit-clickhouse-provider = { path = "crates/engines/clickhouse/provider" }
 culprit-yugabyte-provider = { path = "crates/engines/yugabyte/provider" }
-culprit-yugabyte-host = { path = "crates/engines/yugabyte/host" }
 culprit-mysql-host = { path = "crates/engines/mysql/host" }
 culprit-mysql-provider = { path = "crates/engines/mysql/provider" }
-culprit-sqlite-host = { path = "crates/engines/sqlite/host" }
 culprit-sqlite-provider = { path = "crates/engines/sqlite/provider" }
 culprit-querylog = { path = "crates/culprit-querylog" }
-culprit-workspace = { path = "crates/culprit-workspace" }
-culprit-native-collector = { path = "crates/culprit-native-collector" }
-culprit-mcp = { path = "crates/culprit-mcp" }
+culprit-workspace = { path = "crates/culprit-workspace", default-features = false }
+culprit-native-collector = { path = "crates/culprit-native-collector", default-features = false }
+culprit-mcp = { path = "crates/culprit-mcp", default-features = false }
 culprit-notify = { path = "crates/notify/culprit-notify" }
 culprit-notify-slack = { path = "crates/notify/culprit-notify-slack" }
 culprit-notify-teams = { path = "crates/notify/culprit-notify-teams" }

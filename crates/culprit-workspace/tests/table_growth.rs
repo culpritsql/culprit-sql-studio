@@ -34,7 +34,7 @@ fn demo(megabytes: u64) -> Snapshot {
 struct Replay(Arc<AtomicU64>);
 
 #[async_trait]
-impl ProviderReads for Replay {
+impl culprit_workspace::ScanSource for Replay {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -53,8 +53,10 @@ impl ProviderReads for Replay {
     }
 }
 
+impl ProviderReads for Replay {}
+
 #[async_trait]
-impl Provider for Replay {
+impl culprit_workspace::QuerySession for Replay {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("replay has no plans"))
     }
@@ -64,6 +66,10 @@ impl Provider for Replay {
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("replay runs nothing"))
     }
+}
+
+#[async_trait]
+impl Provider for Replay {
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("replay runs nothing"))
     }

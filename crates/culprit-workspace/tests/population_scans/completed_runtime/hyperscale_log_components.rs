@@ -136,11 +136,25 @@ async fn opaque_component_result_allows_a_known_native_alias_but_not_a_foreign_c
     }
     batch.validate(&options()).unwrap();
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-    let original = captured.read(ScanAttachment::HYPERSCALE_LOG_COMPONENTS).await;
-    let report = attach(&workspace, "shop", ScanAttachment::HYPERSCALE_LOG_COMPONENTS, original).await.unwrap();
+    let original =
+        captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::HyperscaleLogComponents)).await;
+    let report = attach(
+        &workspace,
+        "shop",
+        mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::HyperscaleLogComponents),
+        original,
+    )
+    .await
+    .unwrap();
     assert_original(&report, captured.source());
-    let original = captured.read(ScanAttachment::HYPERSCALE_LOG_COMPONENTS).await;
-    assert_mssql_capture_cannot_move(&workspace, ScanAttachment::HYPERSCALE_LOG_COMPONENTS, original).await;
+    let original =
+        captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::HyperscaleLogComponents)).await;
+    assert_mssql_capture_cannot_move(
+        &workspace,
+        mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::HyperscaleLogComponents),
+        original,
+    )
+    .await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
 #[tokio::test]

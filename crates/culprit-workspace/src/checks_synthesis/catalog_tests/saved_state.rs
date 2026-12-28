@@ -1,10 +1,8 @@
 //! Suggested indexes, index counters and tuning advice say little alone. They are judged beside the saved catalog.
 use super::*;
+use crate::capture_fixtures::MssqlFact;
 use crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases;
-use culprit_core::{
-    Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
-};
+use culprit_core::{Observation, ObservationBody, facts::EngineFact};
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::{ResetMarker, check_evidence::CheckStatus};
 use culprit_mssql::catalog::{
@@ -239,8 +237,8 @@ async fn saved_tuning_advice_is_judged_and_a_forced_plan_only_while_query_store_
     assert_eq!(found(&waiting, "tuning-advice"), 1, "the recommendation still waits");
 
     let mut applied = recommended;
-    let TelemetryRecord::Tuning(culprit_core::telemetry::TuningObservation {
-        fact: TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningRecommendation(advice))),
+    let TelemetryRecord::Tuning(culprit_core::telemetry::OwnStateObservation {
+        fact: EngineFact::Mssql(MssqlFact::MssqlTuningRecommendation(advice)),
         ..
     }) = &mut applied
     else {

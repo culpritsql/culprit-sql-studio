@@ -1,3 +1,4 @@
+use crate::capture_fixtures::mssql_test_ext::{IndexContentionMssqlTestExt, SnapshotMssqlTestExt};
 use culprit_portable_roster::engine_ids;
 use std::{path::PathBuf, sync::Arc};
 
@@ -168,7 +169,7 @@ fn prepared_reports_require_provenance_while_raw_snapshots_start_a_new_analysis(
 
 struct ReplicaReplay;
 #[async_trait]
-impl ProviderReads for ReplicaReplay {
+impl culprit_workspace::ScanSource for ReplicaReplay {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -183,8 +184,10 @@ impl ProviderReads for ReplicaReplay {
     }
 }
 
+impl ProviderReads for ReplicaReplay {}
+
 #[async_trait]
-impl Provider for ReplicaReplay {
+impl culprit_workspace::QuerySession for ReplicaReplay {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("replay does not explain"))
     }
@@ -195,6 +198,8 @@ impl Provider for ReplicaReplay {
         Err(Error::invalid("replay does not execute"))
     }
 }
+
+impl Provider for ReplicaReplay {}
 
 fn replica() -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
@@ -286,7 +291,7 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
             row_lock_wait_ms: 4.0,
             ..Default::default()
         }
-        .into(),
+        .into_native(),
     );
     let mut current = previous.clone();
     current.id = "20261012T000000.456Z".into();

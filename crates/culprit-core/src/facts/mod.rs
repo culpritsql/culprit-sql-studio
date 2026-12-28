@@ -1,20 +1,17 @@
 //! Closed per-engine fact catalogs across live scans, background captures, and warehouse storage.
 //!
-//! Each engine defines **one** fact enum (`MssqlFact`, `PostgresFact`, `MysqlFact`, `YugabyteFact`, `ClickhouseFact`,
-//! `SqliteFact`), carried inside [`EngineFact`]. Shared code may inspect portable [`crate::ObservationBody`] variants;
-//! only `<engine>` modules (`engines/<engine>/provider`, `checks/<engine>`, `views/<engine>`) may name or match any
-//! per-engine fact enum.
+//! Each engine defines **one** fact enum, carried inside [`EngineFact`]. Shared code inspects portable
+//! [`crate::ObservationBody`] variants and asks [`EngineFact`] through generated trait groups.
 
 #[cfg(test)]
 export_bindings!(EngineFact,);
 
 mod ask;
-pub(crate) use ask::{ask, native_fact};
+pub(crate) use ask::ask;
 mod failures;
 pub(crate) use failures::FailureHistory;
 pub use failures::NativeFailureRead;
 mod lock_reads;
-pub mod mssql;
 mod observation;
 mod request_work;
 pub(crate) use request_work::RequestWorkRules;
@@ -25,31 +22,31 @@ pub(crate) use singleton::validate_snapshot_facts;
 
 use crate::analysis::jobs;
 use crate::redact::SourceLabels;
+#[cfg(engine_answers = "jobs")]
+use culprit_check_kit::own_schedule::OwnSchedule as _;
 use culprit_check_kit::{
     incident_limit::{Extent, FailureWeight},
-    own_schedule::{OwnSchedule as _, ReportScope},
+    own_schedule::ReportScope,
     sections::failures::RecordedFailure,
 };
 use culprit_checks::views::jobs::ScheduleView;
+use culprit_protocol::SampleHistoryHeader;
 use culprit_protocol::redact::FactShareDisposition;
+#[cfg(engine_answers = "every")]
 use culprit_protocol::required_answers::RequiredAnswers;
-use culprit_protocol::{CollectionStop, SampleHistoryHeader};
-pub use mssql::MssqlFact;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::telemetry::{
-    ActivityBlockingFocusResult, ActivityObservation, ActivityRequestFocus, CapturedOperationalRead,
-    CollectionDescription, FocusedRequestResult, MaintenanceProgressSnapshot, SnapshotDataset,
-};
-use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
+use crate::telemetry::SnapshotDataset;
+use crate::{ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::catalog::IndexUsageScope;
 use culprit_model::resources::SpaceUsage;
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
 use culprit_model::workload::LoggedFailure;
-use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
-use culprit_protocol::{DefinitionReference, maintenance_progress::OwnProgress as _};
+use culprit_protocol::DefinitionReference;
+#[cfg(engine_answers = "maintenance")]
+use culprit_protocol::maintenance_progress::OwnProgress as _;
 
 culprit_knowledge_roster::engine_facts! {
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -57,16 +54,16 @@ culprit_knowledge_roster::engine_facts! {
     #[derive(culprit_model::EngineOwners)]
     #[engine_owners(owner = Self::admission_owner)]
     pub enum EngineFact {
-        Activity = ActivityObservation,
-        BlockingFocus = ActivityBlockingFocusResult,
-        CounterSet = NativeCounterSet,
-        FocusedRequest = FocusedRequestResult,
-        MaintenanceRead = MaintenanceProgressSnapshot,
-        ReplicaSample = NativeReplicationSample,
-        RequestFocus = ActivityRequestFocus,
-        Row = Observation,
-        SnapshotRead = CapturedOperationalRead,
-        Source = CollectionDescription,
+        Activity = crate::telemetry::ActivityObservation,
+        BlockingFocus = crate::telemetry::ActivityBlockingFocusResult,
+        CounterSet = culprit_model::native_counters::NativeCounterSet,
+        FocusedRequest = crate::telemetry::FocusedRequestResult,
+        MaintenanceRead = crate::telemetry::MaintenanceProgressSnapshot,
+        ReplicaSample = culprit_model::replication::NativeReplicationSample,
+        RequestFocus = crate::telemetry::ActivityRequestFocus,
+        Row = crate::Observation,
+        SnapshotRead = crate::telemetry::CapturedOperationalRead,
+        Source = crate::telemetry::CollectionDescription,
     }
     kinds EngineFactKind
 }
@@ -84,6 +81,7 @@ enum NativeSlot {
 trait NativeFact: Into<EngineFact> + culprit_model::EngineOwners<culprit_model::EngineId> {
     const ENGINE: culprit_model::EngineId = Self::FIXED_OWNER.expect("a native fact must declare its engine");
 
+    #[cfg(engine_answers = "every")]
     fn native_engine(&self) -> culprit_model::EngineId {
         Self::ENGINE
     }
@@ -104,12 +102,13 @@ impl crate::Observation {
     }
 }
 
+#[cfg(engine_answers = "failures")]
 pub(crate) fn native_failure_rows<'a, T: Clone + 'a>(
     coverage: &culprit_model::StateSourceCoverage,
     observations: impl IntoIterator<Item = &'a crate::Observation>,
     point: impl Fn(&EngineFact) -> Option<&T>,
 ) -> culprit_model::error::Result<Vec<T>> {
-    let invalid = || CollectionStop::InvalidPage.error();
+    let invalid = || culprit_protocol::CollectionStop::InvalidPage.error();
     let mut rows = Vec::new();
     for observation in observations {
         if rows.len() >= coverage.records as usize {
@@ -169,12 +168,12 @@ impl EngineFact {
 
     pub(crate) fn redact_definition(
         &mut self,
-        grammar: &culprit_model::GrammarProfile,
+        _grammar: &culprit_model::GrammarProfile,
     ) -> culprit_model::error::Result<()> {
         ask!(
             definitions,
             self,
-            |fact| fact.redact_definition(grammar),
+            |fact| fact.redact_definition(_grammar),
             Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
         )
     }
@@ -183,19 +182,23 @@ impl EngineFact {
         ask!(every, self, |fact| fact.native_engine())
     }
 
-    /// Select the physical sample owner once. SQLite currently contributes snapshot facts only.
+    /// Select the physical sample owner once. Engines without sample facts contribute snapshot facts only.
     pub(crate) fn sample_payload(&self) -> Option<&dyn culprit_protocol::SamplePayload> {
         ask!(samples, self, |fact| Some(fact), None)
     }
 
-    pub(crate) fn redact_sample(&mut self, grammar: &culprit_model::GrammarProfile) {
-        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::redact_sample(fact, grammar))
+    pub(crate) fn redact_sample(&mut self, _grammar: &culprit_model::GrammarProfile) {
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::redact_sample(fact, _grammar))
     }
 
     pub(crate) fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
         let mut fields = culprit_protocol::DefinitionFields::new(prefix);
-        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::record_definitions(fact, &mut fields));
+        self.record_definitions(&mut fields);
         fields.into_references()
+    }
+
+    fn record_definitions<'a>(&'a self, _fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::record_definitions(fact, _fields))
     }
 
     pub fn is_jobs_scope(&self) -> bool {
@@ -204,10 +207,10 @@ impl EngineFact {
 
     pub(crate) fn bind_jobs(
         &self,
-        rows: culprit_protocol::scheduler::SchedulerRows<crate::Observation>,
-        read_complete: bool,
+        _rows: culprit_protocol::scheduler::SchedulerRows<crate::Observation>,
+        _read_complete: bool,
     ) -> Option<Self> {
-        ask!(jobs, self, |fact| fact.bind_jobs(rows, read_complete).map(Self::from), None)
+        ask!(jobs, self, |fact| fact.bind_jobs(_rows, _read_complete).map(Self::from), None)
     }
 
     pub fn is_valid_jobs_read(&self) -> bool {
@@ -253,8 +256,14 @@ impl EngineFact {
     /// Slot identity is independent of the recorded source label. Different
     /// engines can supply a schedule, failure log or maintenance read, but the
     /// snapshot has just one place for each of those assessments.
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(unreachable_code, reason = "EngineFact is uninhabited in a host without native engines.")
+    )]
     fn snapshot_binding(&self) -> Option<(NativeSlot, &str, culprit_model::MeasurementScope)> {
-        let (part, (source, scope)) = ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::snapshot_slot(fact))?;
+        let slot: Option<(Option<&'static str>, (&str, culprit_model::MeasurementScope))> =
+            ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::snapshot_slot(fact));
+        let (part, (source, scope)) = slot?;
         let slot = if self.is_jobs_fact() {
             NativeSlot::Jobs
         } else if self.is_native_failures_fact() {
@@ -275,27 +284,32 @@ impl EngineFact {
         &self,
         source: &crate::telemetry::CollectionDescription,
         header: &SampleHistoryHeader,
-        row: &crate::telemetry::ResourceMeasurement,
+        _row: &crate::telemetry::ResourceMeasurement,
     ) -> bool {
-        self.source_history(source, header).is_some() && ask!(investigations, self, |own| own.history_holds(row), false)
+        self.source_history(source, header).is_some()
+            && ask!(investigations, self, |own| own.history_holds(_row), false)
     }
 
     pub(crate) fn withdraw_for_sharing(
         &mut self,
-        hidden: &mut culprit_model::redact::HiddenValues,
+        _hidden: &mut culprit_model::redact::HiddenValues,
     ) -> FactShareDisposition {
-        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::withdraw_for_sharing(fact, hidden))
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::withdraw_for_sharing(fact, _hidden))
     }
 
     pub(crate) fn redact_for_sharing(
         &mut self,
-        grammar: &culprit_model::dialect::grammar::GrammarProfile,
-        database: &culprit_model::DatabaseIdentity,
-        obs_source: &mut culprit_protocol::ObservedSourceId,
-        sources: &mut SourceLabels,
+        _grammar: &culprit_model::dialect::grammar::GrammarProfile,
+        _database: &culprit_model::DatabaseIdentity,
+        _obs_source: &mut culprit_protocol::ObservedSourceId,
+        _sources: &mut SourceLabels,
     ) -> FactShareDisposition {
         ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::redact_for_sharing(
-            fact, grammar, database, obs_source, sources
+            fact,
+            _grammar,
+            _database,
+            _obs_source,
+            _sources
         ))
     }
 
@@ -311,8 +325,8 @@ impl EngineFact {
         &self,
         context: &culprit_protocol::NativeReadContext,
         dataset: SnapshotDataset,
-        source: &str,
-        result: &crate::telemetry::FocusedRequestResult,
+        _source: &str,
+        _result: &crate::telemetry::FocusedRequestResult,
     ) -> bool {
         if self.engine() != context.target.engine() {
             return false;
@@ -321,14 +335,14 @@ impl EngineFact {
             SnapshotDataset::CurrentRequestWork => ask!(
                 request_work,
                 self,
-                |own| own.current_request_work().is_some_and(|point| result.matches_work(context, point)),
+                |own| own.current_request_work().is_some_and(|point| _result.matches_work(context, point)),
                 false
             ),
             SnapshotDataset::MaintenanceProgress => ask!(
                 maintenance,
                 self,
-                |own| own.maintenance_point_from(source).is_some_and(|point| {
-                    result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
+                |own| own.maintenance_point_from(_source).is_some_and(|point| {
+                    _result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
                 }),
                 false
             ),
@@ -338,9 +352,9 @@ impl EngineFact {
 
     pub(crate) fn redact_maintenance_statement(
         &mut self,
-        redact_fn: &dyn Fn(&mut culprit_model::identity::NativeIdentity),
+        _redact_fn: &dyn Fn(&mut culprit_model::identity::NativeIdentity),
     ) {
-        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::redact_maintenance_statement(fact, redact_fn))
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::redact_maintenance_statement(fact, _redact_fn))
     }
 
     pub(crate) fn redact_maintenance_progress_for_sharing(
@@ -437,6 +451,8 @@ impl Snapshot {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::mssql::{self, MssqlFact};
 
 mod questions;
 mod report_projection;
@@ -446,27 +462,28 @@ impl EngineFact {
         ask!(jobs, self, |fact| jobs::JobRuns::of(fact), Err(culprit_model::locate_error!(jobs::invalid())))
     }
 
-    pub(crate) fn schedule_view(&self, scope: &ReportScope<'_>) -> culprit_model::Result<ScheduleView<'_>> {
+    pub(crate) fn schedule_view(&self, _scope: &ReportScope<'_>) -> culprit_model::Result<ScheduleView<'_>> {
         ask!(
             jobs,
             self,
-            |fact| culprit_checks::views::jobs::view(fact, scope),
+            |fact| culprit_checks::views::jobs::view(fact, _scope),
             Err(culprit_model::locate_error!(jobs::invalid()))
         )
     }
 
     pub(crate) fn with_native_failures<'a, T>(
         &'a self,
-        visit: impl FnOnce(&dyn culprit_check_kit::sections::failures::NativeFailureBuffer<'a>) -> T,
+        _visit: impl FnOnce(&dyn culprit_check_kit::sections::failures::NativeFailureBuffer<'a>) -> T,
     ) -> Option<T> {
-        ask!(failures, self, |fact| Some(visit(&fact.native_failure_buffer()?)), None)
+        ask!(failures, self, |fact| Some(_visit(&fact.native_failure_buffer()?)), None)
     }
 
     fn request_work_entry(
         &self,
-        context: &culprit_protocol::NativeReadContext,
-        key: &str,
+        _context: &culprit_protocol::NativeReadContext,
+        _key: &str,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
+        #[cfg(engine_answers = "request_work")]
         use culprit_checks::views::current_request_work::entry;
         let invalid = || {
             culprit_model::locate_error!(culprit_model::Error::invalid(culprit_model::t!(
@@ -476,19 +493,19 @@ impl EngineFact {
         ask!(
             request_work,
             self,
-            |fact| entry(context, fact.current_request_work().ok_or_else(invalid)?, key),
+            |fact| entry(_context, fact.current_request_work().ok_or_else(invalid)?, _key),
             Err(invalid())
         )
     }
 
     fn maintenance_progress_entry(
         &self,
-        limitations: &mut Vec<String>,
+        _limitations: &mut Vec<String>,
     ) -> culprit_model::error::Result<crate::MaintenanceProgressEntry> {
         ask!(
             maintenance,
             self,
-            |fact| fact.progress_entry(limitations),
+            |fact| fact.progress_entry(_limitations),
             Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
                 "view.maintenance_progress.invalid"
             ))))
@@ -497,12 +514,12 @@ impl EngineFact {
 
     pub(crate) fn secondary_recovery_context(
         &self,
-        report: &mut crate::telemetry::ReadableSecondaryRecoveryReport,
+        _report: &mut crate::telemetry::ReadableSecondaryRecoveryReport,
     ) -> culprit_model::error::Result<culprit_model::identity::BlockingRequestState> {
         ask!(
             recovery,
             self,
-            |fact| fact.secondary_recovery_context(report),
+            |fact| fact.secondary_recovery_context(_report),
             Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error()))
         )
     }
@@ -515,17 +532,18 @@ impl EngineFact {
     pub fn project_unowned_native_failures(
         &mut self,
         expected_engine: &culprit_model::EngineId,
-        disclosure: culprit_model::AdviceDisclosure,
+        _disclosure: culprit_model::AdviceDisclosure,
     ) -> bool {
         if &self.engine() != expected_engine {
             return false;
         }
+        #[cfg(engine_answers = "failure_files")]
         fn share<Own>(own: &mut Own, disclosure: culprit_model::AdviceDisclosure) -> bool
         where
             Own: culprit_protocol::own_logs::OwnLogs<crate::JobExecutionIdentity>,
         {
             own.share_log_file(disclosure)
         }
-        ask!(failure_files, self, |fact| share(fact, disclosure), false)
+        ask!(failure_files, self, |fact| share(fact, _disclosure), false)
     }
 }

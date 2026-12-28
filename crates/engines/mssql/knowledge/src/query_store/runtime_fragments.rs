@@ -14,10 +14,10 @@ use culprit_mssql_portable::reports::fragments::{
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.runtime_fragments.title"));
 
-pub fn render<'a, Ref: Clone + 'a, Read, Description>(
-    read: FragmentRead<Read, Description>,
+pub fn render<'a, Ref: Clone + 'a, Read>(
+    read: FragmentRead<Read>,
     rows: impl ExactSizeIterator<Item = Result<(&'a Ref, &'a RuntimeMeasurement)>>,
-) -> Result<QueryRuntimeFragmentReport<Ref, Read, Description>> {
+) -> Result<QueryRuntimeFragmentReport<Ref, Read>> {
     let observed = rows.len();
     let source_state =
         fragments::source_state(read.selected_rows, observed, read.read_complete, read.references_complete)?;
@@ -48,9 +48,9 @@ pub fn render<'a, Ref: Clone + 'a, Read, Description>(
         read_complete: read.read_complete,
         references_complete: Some(read.references_complete),
         read: Some(read.read),
-        description: Some(read.description),
-        collected_from: Some(read.collected_from),
-        collected_until: Some(read.collected_until),
+        history_interval: read.history_interval,
+        collected_from: read.collected_from,
+        collected_until: read.collected_until,
         source_state,
         source_reason: None,
         title: REPORT_TITLE.display(),
@@ -159,9 +159,9 @@ mod tests {
     #[test]
     fn formats_clr_metric_and_partial_read_limitations() {
         assert_eq!(title(&RuntimeMetricKey::Native("mssql.clr-time".into())), t!("view.runtime_fragments.metric.clr"));
-        let empty = render::<(), _, _>(fragments::recorded(0, true, true), std::iter::empty()).unwrap();
+        let empty = render::<(), _>(fragments::recorded(0, true, true), std::iter::empty()).unwrap();
         assert_eq!(empty.source_state, SourceState::Empty);
-        let partial = render::<(), _, _>(fragments::recorded(3, false, false), std::iter::empty()).unwrap();
+        let partial = render::<(), _>(fragments::recorded(3, false, false), std::iter::empty()).unwrap();
         assert_eq!(partial.source_state, SourceState::Partial);
         assert!(partial.limitations.contains(&t!("view.runtime_fragments.limit.references")));
         assert!(partial.limitations.contains(&t!("view.runtime_fragments.limit.partial")));

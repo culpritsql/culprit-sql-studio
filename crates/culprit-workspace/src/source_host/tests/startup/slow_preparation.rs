@@ -6,7 +6,6 @@ use super::scripted_server::{Collector, Owner, Server, Wait, parsed, string};
 use super::shard::Accepted;
 use super::*;
 use culprit_admission::disk::slow::{self, Disk};
-use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionStatus, HeldCaptures};
 use std::sync::Mutex;
 use tokio::time::Instant;
@@ -106,9 +105,7 @@ async fn on(disk: Disk, waits: Vec<Vec<Wait>>, needed: usize) -> Seen {
     };
     let (asked, after, gap) = super::shard::during(&collector.runtime, &collector.config, &log, script).await;
     slow::becomes(Disk::default());
-    let mut polls = log.polls.into_inner().unwrap();
-    // The script ends the collector, maybe in the middle of a poll.
-    polls.pop_if(|last| *last == CollectionStatus::Incomplete(CollectionStop::Cancelled));
+    let polls = log.polls.into_inner().unwrap();
     Seen { asked, after, gap, polls, questions: log.questions.into_inner().unwrap() }
 }
 

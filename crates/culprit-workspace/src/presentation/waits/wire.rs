@@ -1,37 +1,39 @@
 //! Compact JSON for the `waits` tool: categories with their meaning and top queries, and the pressure signals.
 
 use crate::presentation::{
-    disclosure,
-    mask::{is_timestamp_scan_id, project_report_text},
-    reference,
-    sections::ReportSections,
-    waits::{self, WaitDetail, overview::RetainedOverview},
+    disclosure, mask::project_report_text, reference, sections::ReportSections, waits::overview::RetainedOverview,
 };
 use culprit_check_kit::{
     own_reports::OwnReport,
-    presentation::mask::{is_exact_measurement, mask_replication_field, mask_source_outcome},
+    presentation::mask::{mask_replication_field, mask_source_outcome},
 };
 #[cfg(test)]
 use culprit_core::Report;
 use culprit_core::{ResolvedReport, SnapshotDraft, WaitSample};
-use culprit_model::i18n::ReportText;
 use culprit_model::waits::{WaitSampleCategory, WaitsReport};
 use culprit_model::{disclosure::SqlDisclosure, redact::redact_native_identity};
 use culprit_model::{hide_secrets, without_secrets};
 use serde_json::{Value, json};
 
+#[cfg(test)]
 const COMPILATION_ENTRIES: usize = 5;
 const CLEANUP_ENTRIES: usize = 5;
 const CLEANUP_BOUNDARY_REFERENCES: usize = 5;
+#[cfg(test)]
 const PARTICIPANT_ENTRIES: usize = 5;
 const REPLICATION_ENTRIES: usize = 16;
 const QUERY_TEXT: usize = 160;
 
-pub mod completed_spills;
+#[cfg(test)]
+#[path = "wire/completed_spills/tests.rs"]
+mod completed_spills_tests;
 pub mod connection_outcomes;
 #[cfg(test)]
 mod jobs_tests;
-pub mod page_server_reads;
+#[cfg(test)]
+#[path = "wire/page_server_reads/tests.rs"]
+mod page_server_reads_tests;
+#[cfg(test)]
 mod page_waits;
 #[cfg(test)]
 mod section_tests;
@@ -94,10 +96,6 @@ pub fn collected_section(context: &culprit_core::collected_analysis::CollectedEv
 }
 
 /// Why a source gave nothing or only a part. An engine's own words are left out.
-fn shown_reason(reason: Option<&ReportText>, policy: SqlDisclosure) -> Option<String> {
-    policy.sentence(reason?.localized())
-}
-
 /// A displayable row may reveal text only from its full, matching workload statement.
 /// Apply the owner policy before any shortening or whitespace normalization.
 fn query_preview(
@@ -210,12 +208,16 @@ pub(crate) fn render_redacted_fixture_report(report: &Report) -> culprit_model::
 pub(crate) fn redacted_sections(report: &Report) -> Value {
     let roster = culprit_portable_roster::builtin_roster();
     let policy = SqlDisclosure::redacted(roster.require(&report.snapshot.server.engine).unwrap());
-    let mut response = json!({});
+    let reexplained = crate::resolve_report(report, &roster)
+        .ok()
+        .and_then(|admitted| admitted.beside_wait_reports(policy).ok())
+        .map_or(&[][..], |(reexplained, _)| reexplained);
+    let mut response = json!({
+        "query_compilation": Value::Null,
+        "page_waits": Value::Null,
+    });
     let sections = &report.sections;
-    response["query_compilation"] =
-        json!(sections.query_compilation().map(|report| compilation_value(report, policy).unwrap()));
-    response["page_waits"] = json!(sections.page_waits().map(|report| page_waits_value(report, policy)));
-    write_engine_reports(&mut response, sections, policy);
+    write_engine_reports(&mut response, sections, policy, reexplained);
     response["cleanup"] = json!(sections.cleanup().map(|report| cleanup_value(report, policy)));
     response
 }
@@ -255,8 +257,10 @@ impl RetainedWaits<'_> {
         let policy = disclosure::as_is(self.shown.snapshot().engine());
         let snapshot = &report.snapshot;
         statement_work::attach(response, report)?;
-        completed_spills::attach(response, report, policy);
-        page_server_reads::attach(response, report, policy)?;
+        let (reexplained, beside_reports) = self.shown.beside_wait_reports(policy)?;
+        for (key, value) in beside_reports {
+            response[key] = value;
+        }
         connection_outcomes::attach(response, report)?;
         wait_counters::attach(response, report);
         source_acquisitions::attach(response, report, policy);
@@ -271,112 +275,27 @@ impl RetainedWaits<'_> {
                 }
             }
         }
-        for detail in waits::details(self.shown) {
-            let key = detail.key();
-            match detail {
-                WaitDetail::Compilation(compilation) => response[key] = compilation_value_with(compilation, policy)?,
-                WaitDetail::PageWaits(pages) => response[key] = page_waits_value_with(pages, policy),
-                WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value_with(cleanup, policy),
-            }
+        if let Some(cleanup) = report.sections.cleanup() {
+            response["cleanup"] = cleanup_value_with(cleanup, policy);
         }
-        write_engine_reports(response, &report.sections, policy);
+        write_engine_reports(response, &report.sections, policy, reexplained);
         self.overview.write_own_json(response);
         Ok(())
     }
 }
 
-fn mask_query_identity(
-    identity: &culprit_model::identity::NativeQueryIdentity,
-    policy: SqlDisclosure,
-) -> culprit_model::identity::NativeQueryIdentity {
-    if policy.allows_original() {
-        return identity.clone();
-    }
-    culprit_model::identity::NativeQueryIdentity {
-        query_id: if is_exact_measurement(&identity.query_id) {
-            identity.query_id.clone()
-        } else {
-            without_secrets(&identity.query_id).into_owned()
-        },
-        qualifiers: identity.qualifiers.iter().map(|(k, v)| (k.clone(), without_secrets(v).into_owned())).collect(),
-    }
-}
-
-pub fn compilation_value(
-    compilation: &crate::reports::mssql::CompilationReport,
-    policy: SqlDisclosure,
-) -> culprit_model::error::Result<Value> {
-    compilation_value_with(compilation, policy)
-}
-
-pub fn compilation_value_with(
-    compilation: &crate::reports::mssql::CompilationReport,
-    policy: SqlDisclosure,
-) -> culprit_model::error::Result<Value> {
-    let mut value = json!({
-        "title": compilation.title,
-        "summary": compilation.summary,
-        "source_state": compilation.source_state,
-        "source_reason": shown_reason(compilation.source_reason.as_ref(), policy),
-        "entries_retained": compilation.entries.len(),
-        "entries": compilation.entries.iter().take(COMPILATION_ENTRIES)
-            .map(|entry| compilation_entry(entry, policy))
-            .collect::<culprit_model::error::Result<Vec<_>>>()?,
-        "limitations": compilation.limitations,
-        "comparison": compilation.comparison.as_ref().map(|comparison| json!({
-            "title":comparison.title,"summary":comparison.summary,
-            "observed_from":comparison.observed_from,"observed_until":comparison.observed_until,
-            "baseline":comparison.baseline.as_ref().map(|reference|json!({
-                "id": reference.id.as_deref().map(|id| {
-                    if policy.allows_original() || is_timestamp_scan_id(id) {
-                        id.to_owned()
-                    } else {
-                        without_secrets(id).into_owned()
-                    }
-                }),
-                "taken_at": reference.taken_at,
-            })),
-            "missing_before":comparison.missing_before,"missing_after":comparison.missing_after,
-            "issues":comparison.issues,"entries_retained":comparison.entries.len(),
-            "entries":comparison.entries.iter().take(COMPILATION_ENTRIES).map(|change| {
-                let mut change = change.clone();
-                if !policy.allows_original() {
-                    hide_secrets([&mut change.observation_key]);
-                    change.baseline_observation_key =
-                        without_secrets(&change.baseline_observation_key).into_owned();
-                    change.identity = mask_query_identity(&change.identity, policy);
-                }
-                change
-            }).collect::<Vec<_>>(),
-            "limitations":comparison.limitations,
-        })),
-    });
-    if let Some(definitions) = &compilation.definition_read {
-        value["definition_read"] = json!(definitions);
-    }
-    Ok(value)
-}
-
-pub fn page_waits_value(pages: &crate::reports::mssql::PageWaitReport, policy: SqlDisclosure) -> Value {
-    page_waits_value_with(pages, policy)
-}
-
-pub fn page_waits_value_with(pages: &crate::reports::mssql::PageWaitReport, policy: SqlDisclosure) -> Value {
-    json!({
-        "title": pages.title,
-        "summary": pages.summary,
-        "source_state": pages.source_state,
-        "source_reason": shown_reason(pages.source_reason.as_ref(), policy),
-        "recorded_incident": pages.recorded_incident.as_ref().map(|incident| page_waits::recorded_incident(incident, policy)),
-        "entries_retained": pages.entries.len(),
-        "entries": pages.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| page_waits::entry(entry, policy)).collect::<Vec<_>>(),
-        "limitations": pages.limitations,
-    })
-}
-
 /// The reports that only the scan's own engine has. Their engine words each of them.
-fn write_engine_reports(response: &mut Value, sections: &culprit_core::SectionSet, policy: SqlDisclosure) {
+fn write_engine_reports(
+    response: &mut Value,
+    sections: &culprit_core::SectionSet,
+    policy: SqlDisclosure,
+    reexplained: &[&str],
+) {
     for report in sections.engine_reports() {
+        // Re-explained directly from the admitted snapshot with their own gap fields.
+        if reexplained.contains(&report.id()) {
+            continue;
+        }
         response[report.id()] = report.shown(policy).into();
     }
 }
@@ -491,39 +410,6 @@ pub fn replication_value_with(
         "entries": entries,
         "limitations": evidence.limitations,
     })
-}
-
-fn compilation_entry(
-    entry: &crate::reports::mssql::CompilationExplanation,
-    policy: SqlDisclosure,
-) -> culprit_model::error::Result<Value> {
-    let mut value = json!({
-        "observation_key": without_secrets(&entry.observation_key).into_owned(),
-        "identity": mask_query_identity(&entry.identity, policy),
-        "title": entry.title,
-        "explanation": entry.explanation,
-        "metrics": entry.metrics,
-        "investigation": entry.investigation,
-        "verify": entry.verify,
-    });
-    if let Some(statement) = &entry.statement {
-        value["statement"] = json!({
-            "binding": statement.binding,
-            "definition_reference": statement.definition.as_ref()
-                .map(|receipt| reference(("compilation-definition-v1", receipt)))
-                .transpose()?,
-            "origin": statement.origin,
-            "monitoring_template_id": statement.monitoring_template_id,
-            // A saved prefix can end inside a literal. Stats publishes only its typed availability.
-            "preview": statement.preview.as_ref().filter(|_| policy.allows_original())
-                .map(|preview| crate::presentation::statement::bounded_text(preview, 512)),
-            "preview_truncated": statement.preview_truncated,
-            "unavailable": statement.unavailable,
-            "unavailable_explanation": statement.unavailable_explanation.as_ref().map(|text| policy.report_text(text)),
-            "explanation": policy.report_text(&statement.explanation),
-        });
-    }
-    Ok(value)
 }
 
 /// The one record of a live sample, with a row for each class of waiting.

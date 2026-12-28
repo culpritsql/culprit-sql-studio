@@ -61,7 +61,7 @@ pub use diagnostic_capture::{
     DiagnosticRecoveryProof, DiagnosticScopeKey, RefusalCause, diagnostic_checkpoint_key, named_refusals,
     qualify_history_reader,
 };
-pub use diagnostic_inputs::{DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS};
+pub use diagnostic_inputs::{DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS, OwnDiagnosticInputs};
 mod diagnostic_restore;
 pub mod diagnostic_revision;
 pub use diagnostic_revision::EpisodeRevision;
@@ -113,7 +113,7 @@ mod recorded_statement;
 pub mod redact;
 pub use recorded_statement::RecordedStatement;
 mod retained_plan;
-pub use retained_plan::RetainedActualPlanRequest;
+pub use retained_plan::{OwnRetainedPlan, RetainedActualPlanRequest};
 pub mod lost_read;
 pub mod query_definitions;
 mod query_history;

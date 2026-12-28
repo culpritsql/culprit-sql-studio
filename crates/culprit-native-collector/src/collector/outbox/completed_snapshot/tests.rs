@@ -93,7 +93,7 @@ impl Fixture {
                 let mut record = first[0].clone();
                 let TelemetryRecord::Operational(row) = &mut record else { panic!() };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedRuntime(sample),
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlCachedRuntime(sample),
                 )) = &mut row.body
                 else {
                     panic!()

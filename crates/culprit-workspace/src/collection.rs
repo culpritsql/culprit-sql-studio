@@ -9,7 +9,7 @@ mod qualification;
 pub use overhead::inspect_source_overhead;
 #[cfg(test)]
 mod tests;
-use crate::{Connections, SelectedConnection, Workspace, connection::SavedRoute, source_operation::RouteAdmission};
+use crate::{SelectedConnection, Workspace, connection::SavedRoute, source_operation::RouteAdmission};
 use culprit_admission::SourceAdmission;
 use culprit_core::telemetry::{
     CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage, TelemetryRecord, TelemetrySource,
@@ -31,31 +31,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio_util::sync::CancellationToken;
-
-/// What to collect from: a connection that is already looked up, or a name to look up when the collection starts.
-pub enum CollectFrom<'a> {
-    Named(&'a str),
-    Selected(&'a SelectedConnection<'a>),
-}
-impl<'a> From<&'a str> for CollectFrom<'a> {
-    fn from(name: &'a str) -> Self {
-        Self::Named(name)
-    }
-}
-impl<'a> From<&'a SelectedConnection<'a>> for CollectFrom<'a> {
-    fn from(connection: &'a SelectedConnection<'a>) -> Self {
-        Self::Selected(connection)
-    }
-}
-impl CollectFrom<'_> {
-    fn route(&self, connections: &Connections<'_>) -> Result<SavedRoute> {
-        let route = match self {
-            Self::Named(name) => connections.saved_route(name),
-            Self::Selected(connection) => connection.route(),
-        };
-        Ok(route?.for_collection())
-    }
-}
 
 struct AuthenticatedSource<'a> {
     workspace: &'a Workspace,
@@ -184,15 +159,21 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
     }
 }
 
+// These captures start from a selected connection. By the time admission checks
+// its identity, a deleted alias and a replacement both invalidate that selection.
+fn selected_source_error(error: culprit_model::Error) -> culprit_model::Error {
+    if crate::store::is_connection_not_found(&error) { CollectionStop::SourceChanged.error() } else { error }
+}
+
 impl Workspace {
     pub async fn discover_resources(
         &self,
-        name: &str,
+        connection: &SelectedConnection<'_>,
         request: &culprit_protocol::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         request.budget.validate()?;
         let connections = self.connections();
-        let route = connections.saved_route(name)?;
+        let route = connection.route()?;
         let observed = connections.observed_provider_at_route_in(&route, self.roster()).await?;
         let result = match observed.provider().telemetry() {
             Ok(telemetry) => telemetry.telemetry_resources(request).await,
@@ -210,26 +191,26 @@ impl Workspace {
 
     pub async fn discover_intervals(
         &self,
-        name: &str,
+        connection: &SelectedConnection<'_>,
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
     ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
-        self.read_history(name, request, None).await.map_err(|failure| failure.error)
+        self.read_history(connection, request, None).await.map_err(|failure| failure.error)
     }
     pub(crate) async fn discover_intervals_admitted(
         &self,
-        name: &str,
+        connection: &SelectedConnection<'_>,
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
         admitted: &FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
-        self.read_history(name, request, Some(admitted)).await
+        self.read_history(connection, request, Some(admitted)).await
     }
     pub(crate) async fn read_definitions_admitted(
         &self,
-        name: &str,
+        connection: &SelectedConnection<'_>,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
         admitted: &FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
-        self.read_history(name, request, Some(admitted)).await
+        self.read_history(connection, request, Some(admitted)).await
     }
     async fn settle_collection(&self, admission: &RouteAdmission<'_>) -> Result<()> {
         // Returning with admission open means the controller either never started native work or confirmed closure.
@@ -239,9 +220,9 @@ impl Workspace {
         }
         Ok(())
     }
-    pub async fn collect_once<'a>(
+    pub async fn collect_once(
         &self,
-        connection: impl Into<CollectFrom<'a>>,
+        connection: &SelectedConnection<'_>,
         request: CollectionRequest,
         output: &Path,
         cancellation: &CancellationToken,
@@ -255,9 +236,8 @@ impl Workspace {
             return Err(CollectionStop::InvalidPage.error());
         }
         let connections = self.connections();
-        let connection: CollectFrom<'_> = connection.into();
-        let route = connection.route(&connections)?;
-        let admission = connections.acquire_saved_source(&route, false).await?;
+        let route = connection.route()?.for_collection();
+        let admission = connections.acquire_saved_source(&route, false).await.map_err(selected_source_error)?;
         let identity = culprit_admission::observation_identity()?;
         let source = AuthenticatedSource {
             workspace: self,
@@ -272,28 +252,28 @@ impl Workspace {
         self.settle_collection(&admission).await?;
         result
     }
-    pub async fn collect_into_outbox<'a>(
+    pub async fn collect_into_outbox(
         &self,
-        connection: impl Into<CollectFrom<'a>>,
+        connection: &SelectedConnection<'_>,
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
     ) -> Result<CollectionManifest> {
-        self.collect_into_outbox_with_admission(connection.into(), request, outbox, cancellation, None).await.result
+        self.collect_into_outbox_with_admission(connection, request, outbox, cancellation, None).await.result
     }
     pub(crate) async fn collect_into_outbox_admitted(
         &self,
-        name: &str,
+        connection: &SelectedConnection<'_>,
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
         admitted: &FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
-        self.collect_into_outbox_with_admission(name.into(), request, outbox, cancellation, Some(admitted)).await
+        self.collect_into_outbox_with_admission(connection, request, outbox, cancellation, Some(admitted)).await
     }
     async fn collect_into_outbox_with_admission(
         &self,
-        connection: CollectFrom<'_>,
+        connection: &SelectedConnection<'_>,
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
@@ -308,7 +288,7 @@ impl Workspace {
             if request.collection() == culprit_core::telemetry::TelemetryCollection::CollectorConnections {
                 return Err(CollectionStop::InvalidPage.error());
             }
-            let route = connection.route(&self.connections())?;
+            let route = connection.route()?.for_collection();
             if let Some(profile) = admitted.and_then(|value| value.profile.as_ref()) {
                 if admitted.is_some_and(|value| value.investigation.is_some()) {
                     return Err(CollectionStop::InvalidPage.error());
@@ -350,7 +330,8 @@ impl Workspace {
                 culprit_native_collector::collector::fleet::settle_outbox(self, outbox).await?;
             }
             let connections = self.connections();
-            let admission = connections.acquire_saved_source(&route, admitted.is_some()).await?;
+            let admission =
+                connections.acquire_saved_source(&route, admitted.is_some()).await.map_err(selected_source_error)?;
             connections.require_current_route(&route)?;
             let purpose = admitted.filter(|_| !request.collection().is_local_output()).and_then(|admission| {
                 match admission.investigation {

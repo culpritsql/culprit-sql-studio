@@ -116,16 +116,18 @@ fn focused_source(
         SourceObservation::Snapshot {
             scope:
                 Some(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result, .. },
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedCompilationAdmissionScope {
+                        result, ..
+                    },
                 )),
             ..
         } => result.focus = focus.clone(),
         SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
-                    result,
-                })),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedRequestMemoryScope { result },
+                )),
             ..
         } => result.focus = focus.clone(),
         _ => panic!(),
@@ -134,10 +136,10 @@ fn focused_source(
         let TelemetryRecord::Operational(row) = record else { panic!() };
         match &mut row.body {
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::CompilerWaiter(waiter),
             )) => waiter.request = focus.original.clone(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::ExecutionGrant(grant),
             )) => grant.request = Some(focus.original.clone()),
             culprit_core::ObservationBody::CounterSet(_) => (),
             _ => panic!(),

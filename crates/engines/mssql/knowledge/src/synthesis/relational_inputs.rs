@@ -72,6 +72,25 @@ impl RelationalInputAnswer {
         Ok(explanation)
     }
 
+    pub fn explain_cached_fact<
+        Request,
+        Source: crate::plan_cache::definitions::scope::OriginalDefinitions,
+        Row,
+        F: NativePlanFacts,
+    >(
+        &self,
+        source: &Source,
+        fact: Option<&crate::facts::MssqlFact<Request, Source, Row>>,
+        view: Option<PlanView<'_, F>>,
+        limitations: Vec<CachedPlanLimitation>,
+    ) -> Result<IncidentExplanation> {
+        use culprit_protocol::own_cached_statements::OwnCachedStatements as _;
+        let Some(statement) = fact.map(|fact| fact.cached_statement(source)).transpose()?.flatten() else {
+            return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
+        };
+        self.retained_explanation(&statement, view, limitations)
+    }
+
     /// The request that was slow, with its statement as the plan cache has it. Its own plan has the problem, so nobody else
     /// had to hold it up.
     fn affected_request(&self, native: &MssqlRetainedPlanDefinition) -> Result<DerivedParticipant> {

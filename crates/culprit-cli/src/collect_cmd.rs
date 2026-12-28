@@ -90,7 +90,9 @@ impl ResourcesArgs {
         let request = culprit_protocol::ResourceDiscoveryRequest { kind: self.kind, budget: self.budget.budget() };
         request.budget.validate()?;
         let workspace = self.identity.configure(Workspace::open(roster)?)?;
-        let resources = workspace.discover_resources(&self.connection, &request).await?;
+        let connections = workspace.connections();
+        let connection = connections.select(&self.connection)?;
+        let resources = workspace.discover_resources(&connection, &request).await?;
         out.value(
             &serde_json::to_value(resources)
                 .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("collection.manifest_failed")))?,

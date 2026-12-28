@@ -21,8 +21,8 @@ fn context() -> ObservationReadContext {
     }
 }
 
-fn log_space() -> OperationalSpace {
-    OperationalSpace {
+fn log_space() -> MssqlOperationalSpace {
+    MssqlOperationalSpace {
         kind: FileKind::Log,
         population: StoragePopulation::DatabaseTransactionLog,
         observed_at: "2026-01-01T00:00:00Z".into(),

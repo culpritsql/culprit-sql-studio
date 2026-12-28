@@ -20,6 +20,9 @@ MANIFEST = ROSTER / "engines.toml"
 OWNER = Path("crates/engines/fixture-seventh/portable")
 KNOWLEDGE_ROSTER = Path("crates/culprit-knowledge-roster")
 GENERATED_RUST_AND_CARGO = {
+    Path("crates/culprit-core/build.rs"),
+    Path("crates/culprit-core/Cargo.toml"),
+    Path("crates/culprit-native-collector/Cargo.toml"),
     *(ROSTER / path for path in ("Cargo.toml", "src/entries.rs", "src/plan_entries.rs")),
     *(KNOWLEDGE_ROSTER / path for path in ("Cargo.toml", "src/lib.rs")),
 }
@@ -90,6 +93,32 @@ def authored_changes(before, after):
 
 
 class SeventhEngineTouchpoints(unittest.TestCase):
+    def assert_hostless_selection(self, root):
+        """A saved-data owner can join analysis without registering a database connection."""
+        def features(package):
+            manifest = root / "crates" / f"culprit-{package}" / "Cargo.toml"
+            return tomllib.loads(manifest.read_text(encoding="utf-8"))["features"]
+
+        tag = "fixture-seventh"
+        self.assertEqual(features("core")[tag], [
+            f"culprit-knowledge-roster/{tag}", f"culprit-portable-roster/{tag}",
+        ])
+        self.assertEqual(features("native-collector")[f"engine-{tag}"], [f"culprit-core/{tag}"])
+        for package in ("workspace", "provider-roster", "cli", "mcp"):
+            self.assertNotIn(tag, features(package))
+            self.assertNotIn(f"engine-{tag}", features(package))
+
+        build = (root / "crates/culprit-core/build.rs").read_text(encoding="utf-8")
+        self.assertIn(f'const FIXTURE_SEVENTH: bool = cfg!(feature = "{tag}");', build)
+        enabled = [line.split('"')[3] for line in build.splitlines()
+                   if line.strip().startswith("capability(") and "FIXTURE_SEVENTH" in line]
+        self.assertEqual(enabled, ["every", "samples"])
+        gate = f'#[cfg(feature = "{tag}")]'
+        facts = (root / KNOWLEDGE_ROSTER / "src/lib.rs").read_text(encoding="utf-8")
+        self.assertIn(f"{gate}\n#[doc(hidden)]\npub use culprit_fixture_seventh_knowledge as fixture_seventh;", facts)
+        self.assertIn(f"{gate}\nuse culprit_fixture_seventh_portable as owner_fixture_seventh;",
+                      (root / ROSTER / "src/entries.rs").read_text(encoding="utf-8"))
+
     def test_owner_registration_requires_no_generic_source_edits(self):
         generator = runpy.run_path(str(GENERATOR))
         with tempfile.TemporaryDirectory(prefix="culprit-seventh-engine-") as directory:
@@ -104,7 +133,8 @@ class SeventhEngineTouchpoints(unittest.TestCase):
 
             append_fixture_owner(manifest_path)
             # Generator inputs describe the owner but never read its implementation. The executable fixture lives in tests/.
-            owned_files = {OWNER / "Cargo.toml", OWNER / "src/lib.rs"}
+            owned_files = {OWNER.parent / layer / file for layer in ("portable", "knowledge")
+                           for file in ("Cargo.toml", "src/lib.rs")}
             for file in owned_files:
                 path = scratch / file
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,6 +146,7 @@ class SeventhEngineTouchpoints(unittest.TestCase):
             after = snapshot(scratch)
             self.assertEqual(changed_files(before, after), {MANIFEST, *owned_files, *GENERATED_RUST_AND_CARGO})
             self.assertEqual(authored_changes(before, after), {MANIFEST, *owned_files})
+            self.assert_hostless_selection(scratch)
             self.assertIn(b"owner_fixture_seventh::ID", (scratch / ROSTER / "src/entries.rs").read_bytes())
             self.assertIn(b"fixture-plan", (scratch / ROSTER / "src/plan_entries.rs").read_bytes())
             self.assertIn(b"culprit-fixture-seventh-portable", (scratch / ROSTER / "Cargo.toml").read_bytes())
@@ -184,7 +215,7 @@ path = {json.dumps(str(test))}
 [dependencies]
 culprit-model = {{ path = {json.dumps(str(crate / "culprit-model"))} }}
 culprit-plans = {{ path = {json.dumps(str(crate / "culprit-plans"))}, default-features = false }}
-culprit-portable-roster = {{ path = {json.dumps(str(crate / "culprit-portable-roster"))}, default-features = false, features = ["plan-codecs"] }}
+culprit-portable-roster = {{ path = {json.dumps(str(crate / "culprit-portable-roster"))}, default-features = false, features = ["plan-codecs", "sqlite"] }}
 culprit-protocol = {{ path = {json.dumps(str(crate / "culprit-protocol"))} }}
 culprit-check-kit = {{ path = {json.dumps(str(crate / "culprit-check-kit"))} }}
 culprit-checks = {{ path = {json.dumps(str(crate / "culprit-checks"))} }}

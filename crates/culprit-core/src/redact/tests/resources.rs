@@ -15,7 +15,7 @@ fn measurement() -> ResourceMeasurement {
         data_io_accounting: DataIoAccounting::DataFiles,
         at: "2020-01-01T06:00:15Z".into(),
         replica_id: Some("private-native-resource-member".into()),
-        replica_role: Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::NamedReplica)),
+        replica_role: Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::NamedReplica)),
         metrics: vec![ResourceMetricSample {
             key: "cpu".into(),
             unit: ResourceUnit::Percent,

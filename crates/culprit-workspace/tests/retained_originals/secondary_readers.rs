@@ -1,8 +1,9 @@
+use crate::capture_fixtures::MssqlFact;
 use crate::capture_fixtures::readable_secondary_recovery::{
     ReadableSecondaryCase, readable_secondary_answer, readable_secondary_evidence,
 };
 use culprit_core::ObservationBody;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::facts::EngineFact;
 use culprit_core::telemetry::{SourceObservation, TelemetryRecord};
 use culprit_protocol::DefinitionContentKind;
 

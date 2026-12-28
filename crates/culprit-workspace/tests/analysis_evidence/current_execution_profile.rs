@@ -1,5 +1,6 @@
 use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_fixture;
+use crate::capture_fixtures::mssql_test_ext::MssqlCurrentExecutionProfilePoint;
 use culprit_core::telemetry::*;
 use culprit_model::t;
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileReport;
@@ -9,7 +10,7 @@ fn point(
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
             )),
         ..
     }) = &fixture.row.record

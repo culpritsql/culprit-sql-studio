@@ -61,7 +61,7 @@ pub async fn changed_native_handles_module_metadata_fingerprints_versions_or_key
                 let TelemetryRecord::ObjectDefinition(original) = &records[0] else { panic!() };
                 let mut fact = original.fact.clone();
                 let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+                    crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(definition),
                 )) = &mut fact
                 else {
                     panic!()

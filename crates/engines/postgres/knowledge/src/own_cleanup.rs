@@ -99,6 +99,10 @@ where
     fn reports(_: &str) -> bool {
         true
     }
+
+    fn supports_holder(_row: &RowOf<Scan>, _holder: &culprit_model::OpenTransaction) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

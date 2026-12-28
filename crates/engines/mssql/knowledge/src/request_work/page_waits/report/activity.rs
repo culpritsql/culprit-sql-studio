@@ -14,6 +14,30 @@ use culprit_protocol::{
 use std::collections::BTreeSet;
 
 mod source;
+pub use source::{PageWaitActivityEvidence, check_captured_scope, focused_page_wait};
+
+pub fn explain<'a, Source>(
+    observations: &[&PageWaitObservation<crate::facts::snapshot::RequestIn<Source::Row>>],
+    source: Option<&culprit_model::SourceOutcome>,
+    activity: Option<PageWaitActivityEvidence<'a, Source, crate::facts::snapshot::RequestIn<Source::Row>>>,
+    engine: culprit_model::engine_access::EngineAccess,
+) -> Result<super::PageWaitReport>
+where
+    Source: crate::facts::snapshot::OwnSource
+        + culprit_protocol::activity::ActivityFrameSource<crate::facts::snapshot::RequestIn<Source::Row>>,
+    Source::Record: From<crate::facts::snapshot::RequestIn<Source::Row>>,
+    crate::facts::snapshot::RequestIn<Source::Row>: Clone + PartialEq,
+{
+    let verified =
+        activity.map(|evidence| evidence.admit(observations).map(|lookup| (lookup, evidence.frame()))).transpose()?;
+    let activity = if let Some((lookup, frame)) = verified {
+        engine.require_owner(frame.source().target_partition().0.engine())?;
+        Some(PageActivity { lookup, frame, grammar: engine.grammar() })
+    } else {
+        None
+    };
+    super::explain_observations(observations, source, activity)
+}
 
 pub enum Lookup<'a> {
     Focused { waiter: &'a ActivityKey, resource: Option<&'a ObservedWaitResource> },

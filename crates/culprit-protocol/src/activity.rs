@@ -78,6 +78,7 @@ pub use session_progress::SessionProgressContext;
 mod wait;
 pub use wait::{ActivityLock, ActivityWait};
 mod point;
+pub use culprit_model::plan::ActivityClient;
 pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, SingleEngineSession};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

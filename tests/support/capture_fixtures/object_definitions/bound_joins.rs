@@ -78,14 +78,14 @@ fn bound_join(sql: &str, raw_xml: &str, retained: bool) -> (CollectionDescriptio
         retained.relational_input_proof = Some(bind_retained_relational_inputs(&source, &retained, bindings).unwrap());
         retained.current_type_schema = Some(current_schema);
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
+            crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
         ))
     } else {
         definition.relational_input_proof =
             Some(bind_cached_relational_inputs(&source, &definition, bindings).unwrap());
         definition.current_type_schema = Some(current_schema);
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
+            crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
         ))
     };
     let record = TelemetryRecord::ObjectDefinition(

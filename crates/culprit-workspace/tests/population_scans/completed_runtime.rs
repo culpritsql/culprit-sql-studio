@@ -51,6 +51,21 @@ fn mysql_snapshots() -> PopulationSnapshots {
     snapshots_from(include_str!("../../../../fixtures/mysql-demo.json"))
 }
 
+const fn mssql_attachment(kind: culprit_mssql::own_reports::MssqlReportKind) -> ScanAttachment {
+    ScanAttachment::own(culprit_core::EngineReportKind::Mssql(kind))
+}
+
+fn completed_spills(
+    sections: &culprit_core::SectionSet,
+) -> Option<&culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport> {
+    sections.engine_reports().find_map(|own| match own {
+        culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::CompletedSpills(v)) => {
+            Some(v.as_ref())
+        }
+        _ => None,
+    })
+}
+
 async fn attach(
     workspace: &Workspace,
     name: &str,
@@ -298,9 +313,12 @@ impl Captured {
         )
         .unwrap();
         let guard = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+        let connections = self.issuer.workspace.connections();
+        let selected = connections.select(&self.connection).unwrap();
         self.issuer
             .workspace
             .analyze_local_capture(
+                &selected,
                 &reader,
                 LocalCaptureRequest {
                     route: Some(LocalCaptureRoute { id: &self.route.id, generation: &self.route.generation }),
@@ -321,8 +339,8 @@ impl Captured {
     ) -> CompletedCaptureScanInput<'a> {
         CompletedCaptureScanInput {
             delivery,
-            analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::CompletedSpills,
+            analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Engine(
+                culprit_core::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::CompletedSpills),
             )),
             attempt: &self.attempt,
             budget: CompletedCaptureBudget::default(),
@@ -355,7 +373,7 @@ fn assert_captured(report: &culprit_core::Report, original: &Captured) {
     assert!(matches!(read.origin, CachedRuntimeReadOrigin::Captured(_)));
     assert_eq!(read.description, *original.source());
     assert_eq!(read.captured_references().unwrap(), Some(vec![original.reference()]));
-    let view = report.sections.completed_spills().unwrap();
+    let view = completed_spills(&report.sections).unwrap();
     assert_eq!(view.entries[0].observation.captured(), Some(&original.reference()));
     assert_eq!(view.entries[0].state, CompletedSpillState::RecordedSpills);
     assert_eq!(view.entries[0].metrics[0].text.as_deref(), Some("9007199254740993"));
@@ -403,7 +421,7 @@ async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_su
             .unwrap()
             .unwrap();
         assert!(culprit_mssql::facts::scan::cached_runtime(&selected.snapshot).is_none());
-        assert!(selected.sections.completed_spills().is_none());
+        assert!(completed_spills(&selected.sections).is_none());
     }
 }
 
@@ -427,13 +445,13 @@ async fn the_population_api_attaches_a_partial_native_population_once_without_co
     let read = culprit_mssql::facts::scan::cached_runtime(&reports.requested.snapshot).unwrap();
     assert!(read.read_complete);
     assert_eq!(read.description.observation.snapshot().unwrap().sources[0].state, SourceState::Partial);
-    let view = reports.requested.sections.completed_spills().unwrap();
+    let view = completed_spills(&reports.requested.sections).unwrap();
     assert!(view.read_complete);
     assert_eq!(view.sources[0].state, SourceState::Partial);
     assert_eq!(reports.populations.len(), 2);
     assert!(
         reports.populations.iter().all(|report| culprit_mssql::facts::scan::cached_runtime(&report.snapshot).is_none()
-            && report.sections.completed_spills().is_none())
+            && completed_spills(&report.sections).is_none())
     );
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }
@@ -521,19 +539,22 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
 #[tokio::test]
 async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authenticated_capture() {
     let captured = Captured::new(false).await;
-    let existing = captured
-        .outbox
-        .delivery()
-        .completed_snapshot(
-            &captured.attempt,
-            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
-            CompletedCaptureBudget::default(),
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .into_cached_runtime_read()
-        .unwrap();
+    let existing = culprit_mssql::plan_cache::runtime::read::CachedRuntimeRead::from_capture(
+        captured
+            .outbox
+            .delivery()
+            .completed_snapshot(
+                &captured.attempt,
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
+                CompletedCaptureBudget::default(),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+            .into_operational_read()
+            .unwrap()
+            .into_read(),
+    );
     let mut batch = captured.batch();
     culprit_mssql::facts::scan::set_cached_runtime(&mut batch.requested, Some(Box::new(existing))).unwrap();
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
@@ -586,8 +607,10 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
                     &options(),
                     CompletedCaptureScanInput {
                         delivery: &delivery,
-                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::CompletedSpills,
+                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Engine(
+                            culprit_core::EngineReportKind::Mssql(
+                                culprit_mssql::own_reports::MssqlReportKind::CompletedSpills,
+                            ),
                         )),
                         attempt: &attempt,
                         budget,
@@ -677,7 +700,7 @@ async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
     .await
     .unwrap();
     assert!(culprit_mssql::facts::scan::cached_runtime(&report.snapshot).is_none());
-    assert!(report.sections.completed_spills().is_none());
+    assert!(completed_spills(&report.sections).is_none());
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }
 
@@ -695,14 +718,24 @@ async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_openin
     use culprit_mysql_knowledge::own_reports::MysqlReportKind;
     use culprit_native_collector::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 
+    use culprit_mssql::own_reports::MssqlReportKind;
     let own = |kind| ScanAttachment::own(culprit_core::EngineReportKind::Mysql(kind));
     // Bind each original to the correct saved id AND generation. Only its native engine is foreign.
     for (attachment, (source, rows)) in [
-        (ScanAttachment::TABLE_MEMORY, table_memory_evidence(TableMemoryCase::Exact)),
-        (ScanAttachment::FULL_TEXT_POPULATIONS, full_text_population_evidence(FullTextPopulationCase::ALL[0])),
-        (ScanAttachment::TEMPDB_METADATA_MEMORY, tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::ALL[0])),
-        (ScanAttachment::MEMORY_CLERKS, memory_clerk_evidence(MemoryClerkCase::SharedInstance)),
-        (ScanAttachment::HYPERSCALE_LOG_COMPONENTS, hyperscale_log_component_evidence_cases().remove(0)),
+        (mssql_attachment(MssqlReportKind::TableMemory), table_memory_evidence(TableMemoryCase::Exact)),
+        (
+            mssql_attachment(MssqlReportKind::FullTextPopulations),
+            full_text_population_evidence(FullTextPopulationCase::ALL[0]),
+        ),
+        (
+            mssql_attachment(MssqlReportKind::TempdbMetadataMemory),
+            tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::ALL[0]),
+        ),
+        (mssql_attachment(MssqlReportKind::MemoryClerks), memory_clerk_evidence(MemoryClerkCase::SharedInstance)),
+        (
+            mssql_attachment(MssqlReportKind::HyperscaleLogComponents),
+            hyperscale_log_component_evidence_cases().remove(0),
+        ),
         (own(MysqlReportKind::GroupReplication), group_replication_evidence(GroupReplicationCase::Queued)),
         (own(MysqlReportKind::Galera), galera_evidence(GaleraCase::Queued)),
     ] {

@@ -39,13 +39,11 @@ pub mod warehouse_projection;
 pub use actual::QueryProgress;
 pub type Changes = culprit_model::changes::Changes<crate::JobExecutionIdentity>;
 pub use dialect::snapshot_table_ddls_for;
-pub use engines::{
-    NativeDiagnosticInputs, NativeEngineSpec, NativeIncidentReports, NativeOperationalPublication, NativePressure,
-    NativeRequests, NativeSourceScope,
-    machines::{asks_for_machines, machines_read_at, nearest_to_machines},
-    native_spec, own_policies,
-};
 pub use engines::{ResolvedReport, ResolvedSnapshot};
+pub use engines::{
+    machines::{asks_for_machines, machines_read_at, nearest_to_machines},
+    own_catalog, own_policies,
+};
 pub use finding::{Finding, Report};
 pub use model::{
     IndexNative, IndexStat, LiveState, NativeIndexFacts, NativeMaintenanceCommand, NativeMaintenanceWait,
@@ -81,7 +79,7 @@ mod published_resources;
 mod recipe_qualification;
 pub mod reports;
 pub use reports::own::{EngineReport, EngineReportKind};
-pub use reports::sections::{NativeDetail, ReportSection, SectionSet, SharedDetail, is_declared_section};
+pub use reports::sections::{ReportSection, SectionSet, SharedDetail, is_declared_section};
 pub mod runtime_population;
 mod snapshot_opt_in;
 mod source_acquisition;
@@ -92,6 +90,7 @@ mod warehouse_window;
 
 pub use crate::blocking::{BlockNode, Blocking, BlockingChain, ListedLocks, LockWait};
 pub use crate::check::Check;
+pub use crate::collected_resource_analysis::CollectedEngineReport;
 pub use crate::collected_window::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection};
 pub use crate::commit_pipeline::{CommitPipelineFact, CommitPipelineReport};
 pub use crate::connection_outcomes::ConnectionOutcomeSnapshot;
@@ -119,7 +118,6 @@ pub use crate::reports::jobs_report::{
 };
 pub use crate::reports::maintenance_blocking_report::MaintenanceBlockingReport;
 pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport};
-pub use crate::reports::page_wait_report::PageWaitActivityEvidence;
 pub use crate::reports::provider_acquisition_report::{
     ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport,
 };
@@ -136,8 +134,7 @@ pub type StatementWorkReport =
     culprit_protocol::reports::statement_work_report::StatementWorkReport<NativeStatementRetries>;
 pub use crate::reports::{
     blocking_report, cached_plan_report, jobs_report, maintenance_blocking_report, maintenance_progress_report,
-    page_server_read_report, page_wait_report, query_runtime_report, query_wait_report, retained_failure_report,
-    source_overhead_report,
+    retained_failure_report, source_overhead_report,
 };
 pub use crate::runtime_population::{PopulationAcquisition, PopulationSnapshots};
 pub use crate::source_acquisition::{
@@ -149,8 +146,8 @@ pub use crate::waits::{Pressure, WaitSample};
 pub use crate::warehouse_artifact::{WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseDefinitionArtifact};
 pub use crate::warehouse_window::{
     WarehouseWindowReport, WindowActivityPoint, WindowOriginal, WindowPublishedAnalysis, WindowPublishedChange,
-    WindowPublishedFinding, WindowRecordedCapture, WindowResourceCapture, WindowSchemaCatalog, WindowSpillPoint,
-    WindowTelemetry, WindowWorkload, compare_archived_windows, prepare_window_report_for_reader,
+    WindowPublishedFinding, WindowRecordedCapture, WindowResourceCapture, WindowSchemaCatalog, WindowTelemetry,
+    WindowWorkload, compare_archived_windows, prepare_window_report_for_reader,
 };
 
 #[cfg(test)]

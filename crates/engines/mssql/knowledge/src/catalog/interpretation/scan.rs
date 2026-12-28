@@ -17,6 +17,7 @@ use culprit_model::{
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DatasetFields;
 
+#[derive(Clone, Copy)]
 pub struct CatalogScan<'a> {
     pub engine: &'a EngineId,
     pub sources: &'a [SourceOutcome],

@@ -4,7 +4,12 @@ fn change_feed_archive_selection_uses_only_original_rows_and_rejects_implicit_co
     let args = analyze_args("change-feed", &["--json"]);
     let family = EvidenceFamily::OperationalSamples;
     assert!(
-        args.analysis == Analysis::Report(culprit_workspace::evidence::ArchivedReport { name: "change-feed", family })
+        args.analysis
+            == Analysis::Report(culprit_workspace::evidence::ArchivedReport {
+                name: "change-feed",
+                family,
+                primary: None,
+            })
     );
     args.validate_selection().unwrap();
     let request = args.common.request(args.analysis.families(), Format::Json).unwrap();

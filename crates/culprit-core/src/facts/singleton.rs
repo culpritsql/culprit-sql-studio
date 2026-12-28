@@ -139,6 +139,10 @@ impl SnapshotDraft {
     }
 
     /// Put a fact that an engine made of a saved capture in its own place, instead of an earlier one.
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(dead_code, reason = "The generic native adapter has no callers in a host without native engines.")
+    )]
     pub(crate) fn set_own_fact(&mut self, fact: EngineFact) -> Result<()> {
         let (place, ..) = fact.snapshot_binding().ok_or(EngineRefusal::InvalidSource)?;
         self.try_replace_singleton(|other| other.snapshot_binding().is_some_and(|(slot, ..)| slot == place), Some(fact))
@@ -218,6 +222,10 @@ where
         self.replace_singleton(|other| belongs_in(&place, other), fact)
     }
 
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(unreachable_code, reason = "EngineFact is uninhabited in a host without native engines.")
+    )]
     fn add(&mut self, source: &str, scope: MeasurementScope, fact: Own) {
         self.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact.into())));
     }

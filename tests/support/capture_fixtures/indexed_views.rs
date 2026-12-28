@@ -9,7 +9,7 @@ pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription,
     let (mut source, records) = index_configuration_evidence(IndexConfigurationCase::Mixed);
     let TelemetryRecord::Operational(original) = &records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlIndex(table),
+        crate::capture_fixtures::MssqlFact::MssqlIndex(table),
     )) = &original.body
     else {
         panic!()
@@ -58,7 +58,7 @@ pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription,
                 culprit_model::coverage::sources::INDEXES,
                 index.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlIndex(Box::new(index)),
+                    crate::capture_fixtures::MssqlFact::MssqlIndex(Box::new(index)),
                 )),
             );
             assert!(observation.is_valid());

@@ -23,7 +23,7 @@ use crate::{
     query_spills,
     query_store::{
         self, RecordedMode,
-        compilation::{capture::CompilationSample, saved},
+        compilation::{capture::EditableCompilationSample, saved},
     },
     read_sources::{activity::STATEMENT_GRANTS, catalog::SEQUENCE_CAPACITY, resources::FILE_LATENCY},
     request_work::page_waits::shared_thing,
@@ -118,7 +118,7 @@ pub trait ScanRow<Fact>:
     + ResourceSample
     + SnapshotSample<NativeFact = Fact>
     + StorageEvidence
-    + CompilationSample
+    + EditableCompilationSample
     + RuntimeSample
     + PageHistorySample
     + Clone
@@ -130,7 +130,7 @@ impl<Row, Fact> ScanRow<Fact> for Row where
         + ResourceSample
         + SnapshotSample<NativeFact = Fact>
         + StorageEvidence
-        + CompilationSample
+        + EditableCompilationSample
         + RuntimeSample
         + PageHistorySample
         + Clone

@@ -139,10 +139,10 @@ fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_sl
 fn a_key_that_the_read_chose_is_shown_without_its_password() {
     let native: serde_json::Value =
         serde_json::from_str(include_str!("../../../../../fixtures/storage.native.json")).unwrap();
-    let space: culprit_mssql::resources::space::OperationalSpace =
+    let space: culprit_mssql::resources::space::MssqlOperationalSpace =
         serde_json::from_value(native["space"].clone()).unwrap();
     let row = |key: &str| {
-        let fact = crate::facts::MssqlFact::OperationalSpace(Box::new(space.clone()));
+        let fact = crate::facts::MssqlFact::MssqlOperationalSpace(Box::new(space.clone()));
         Observation::engine_sample(crate::source_id::FILE_CAPACITY, key, fact.into())
     };
     let mut labels = SourceLabels::for_test(&culprit_portable_roster::engine_ids::MSSQL);

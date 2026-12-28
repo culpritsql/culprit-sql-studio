@@ -3,7 +3,10 @@ use super::*;
 fn cdc_archive_selection_uses_only_original_rows_and_rejects_implicit_companions() {
     let args = analyze_args("cdc", &["--json"]);
     let family = EvidenceFamily::OperationalSamples;
-    assert!(args.analysis == Analysis::Report(culprit_workspace::evidence::ArchivedReport { name: "cdc", family }));
+    assert!(
+        args.analysis
+            == Analysis::Report(culprit_workspace::evidence::ArchivedReport { name: "cdc", family, primary: None })
+    );
     args.validate_selection().unwrap();
     let request = args.common.request(args.analysis.families(), Format::Json).unwrap();
     assert_eq!(request.families, [EvidenceFamily::OperationalSamples]);

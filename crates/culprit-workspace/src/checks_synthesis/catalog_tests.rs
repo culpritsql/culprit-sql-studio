@@ -171,7 +171,7 @@ async fn heap_and_large_value_findings_link_the_measured_table_even_with_dots_in
     let (description, mut rows) = table_rows(&anchor, "2020-01-01T10:00:00Z", false);
     let TelemetryRecord::Operational(point) = &mut rows[0] else { panic!("table point") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlTable(table),
+        crate::capture_fixtures::MssqlFact::MssqlTable(table),
     )) = &mut point.body
     else {
         panic!("SQL Server table")
@@ -290,7 +290,7 @@ async fn foreign_scope_future_partial_and_changed_generation_catalogs_remain_raw
             "changed-generation" => {
                 let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlTable(table),
+                    crate::capture_fixtures::MssqlFact::MssqlTable(table),
                 )) = &mut row.body
                 else {
                     panic!()
@@ -743,7 +743,7 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
         let (source, mut rows) = table_rows(&primary, "2020-01-01T10:00:00Z", false);
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTable(table),
+            crate::capture_fixtures::MssqlFact::MssqlTable(table),
         )) = &mut row.body
         else {
             panic!()
@@ -759,7 +759,7 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
     let (source, mut rows) = column_rows(&primary, "2020-01-01T10:02:00Z");
     let TelemetryRecord::ObjectDefinition(row) = &rows[0] else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlColumn(column),
+        crate::capture_fixtures::MssqlFact::MssqlColumn(column),
     )) = &row.fact
     else {
         panic!()
@@ -770,7 +770,7 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
         ObjectDefinitionRecord::new(
             culprit_model::coverage::sources::COLUMNS.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlColumn(changed),
+                crate::capture_fixtures::MssqlFact::MssqlColumn(changed),
             )),
         )
         .unwrap(),

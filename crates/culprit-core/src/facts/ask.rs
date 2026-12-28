@@ -10,16 +10,3 @@ macro_rules! ask {
     ($group:ident, $($ask:tt)+) => { culprit_knowledge_roster::ask_engines!($group, [$crate::facts::EngineFact], $($ask)+) };
 }
 pub(crate) use ask;
-
-/// One kind of fact in a stored row, or nothing: `native_fact!(body, Mssql(MssqlFact::MssqlWorkerStarvation))`.
-macro_rules! native_fact {
-    ($body:expr, $engine:ident($facts:ident::$kind:ident)) => {
-        match $body {
-            $crate::ObservationBody::Engine($crate::facts::EngineFact::$engine($crate::facts::$facts::$kind(fact))) => {
-                Some(&**fact)
-            }
-            _ => None,
-        }
-    };
-}
-pub(crate) use native_fact;

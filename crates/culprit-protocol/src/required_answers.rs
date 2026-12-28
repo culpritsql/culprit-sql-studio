@@ -34,6 +34,12 @@ pub trait RequiredAnswers<Host: ShareRows> {
     fn redact_maintenance_statement(&mut self, redact: &dyn Fn(&mut NativeIdentity));
 }
 
+/// How an engine prepares an operational row for storage and puts its own references back on replay.
+pub trait OwnPublication<Source: crate::own_rows::HostSource> {
+    fn prepare_operational(row: &Source::Row, document: &mut Value) -> Result<()>;
+    fn restore_operational(source: &Source, kind: &str, details: &mut Value) -> Result<()>;
+}
+
 /// A part of a row that a publication leaves out. Nothing below it is published, so its SQL goes with it.
 #[derive(Debug, PartialEq)]
 pub struct ReplacedPart {

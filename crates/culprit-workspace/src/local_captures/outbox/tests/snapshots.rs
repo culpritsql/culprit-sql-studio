@@ -120,7 +120,7 @@ async fn every_new_snapshot_report_retains_one_exact_original_without_source_wor
                 continue;
             }
             LocalCapturedAnalysis::Snapshot(value) => value.original(),
-            LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::PoolSettings(value)) => {
+            LocalCapturedAnalysis::Settings(value) => {
                 let read = value.read();
                 assert_eq!(&read.description, source);
                 assert_eq!(read.origin.capture.capture, fixture.manifest.capture);
@@ -172,8 +172,8 @@ async fn every_new_snapshot_report_retains_one_exact_original_without_source_wor
             read.captured_references().unwrap().iter().all(|reference| reference.capture_ref() == read.origin.capture)
         );
         if let LocalCapturedAnalysis::Snapshot(analysis) = &result
-            && let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::Compilation(
-                report,
+            && let LocalSnapshotReport::Engine(culprit_core::EngineReport::Mssql(
+                culprit_mssql::own_reports::MssqlReport::QueryCompilation(report),
             )) = analysis.report()
         {
             assert_eq!(
@@ -248,8 +248,10 @@ async fn same_stream_does_not_authorize_a_different_family_or_omit_its_declared_
     for kind in [
         own_reports::performance_counters::ANALYSIS,
         own_reports::database_properties::ANALYSIS,
-        crate::capture_fixtures::own_reports::configured_log_rates::ANALYSIS,
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
+        crate::capture_fixtures::own_reports::mssql_configured_log_rates::ANALYSIS,
+        LocalCaptureAnalysisKind::Engine(culprit_core::EngineReportKind::Mssql(
+            culprit_mssql::own_reports::MssqlReportKind::QueryCompilation,
+        )),
     ] {
         assert_eq!(
             analyze(&reader, &fixture.manifest.capture.observation_id, kind).await.unwrap_err().detail,
@@ -346,7 +348,9 @@ async fn selected_database_counters_reuse_one_original_local_reader_and_keep_the
         for other in [
             own_reports::storage::ANALYSIS,
             own_reports::database_properties::ANALYSIS,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
+            LocalCaptureAnalysisKind::Engine(culprit_core::EngineReportKind::Mssql(
+                culprit_mssql::own_reports::MssqlReportKind::QueryCompilation,
+            )),
         ] {
             assert_eq!(
                 analyze(&reader, &fixture.manifest.capture.observation_id, other).await.unwrap_err().detail,

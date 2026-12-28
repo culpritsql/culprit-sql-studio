@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::capture_fixtures::mssql_test_ext::DiagnosticFocusMssqlTestExt;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{error_detail::CollectionStop, plan::DefinitionPayload};

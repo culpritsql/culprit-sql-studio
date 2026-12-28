@@ -27,9 +27,9 @@ async fn compiler_publication_preserves_coverage_and_safe_approval_without_origi
         snapshot,
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                result,
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::MssqlFact::FocusedCompilationAdmissionScope { result },
+            )),
     } = &source.observation
     else {
         panic!()
@@ -85,10 +85,9 @@ async fn another_valid_compiler_question_cannot_reuse_the_sealed_investigation_o
     let SourceObservation::Snapshot {
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                result,
-                ..
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::MssqlFact::FocusedCompilationAdmissionScope { result, .. },
+            )),
         ..
     } = &mut recovery.manifest.source.observation
     else {

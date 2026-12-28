@@ -1,3 +1,4 @@
+use crate::capture_fixtures::mssql_test_ext::SnapshotMssqlTestExt;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::evidence::requirements::Requirement;
 use culprit_core::{Check, Finding, SnapshotDraft as Snapshot};

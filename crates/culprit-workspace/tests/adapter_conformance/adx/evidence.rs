@@ -287,7 +287,7 @@ async fn shared_operational_reads_reconstruct_counter_sets_scalars_and_unknown_t
                 assert_eq!(counter.scope, culprit_model::MeasurementScope::Server);
             }
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::OperationalSpace(space),
+                crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(space),
             )) => {
                 kinds.insert("space");
                 assert_eq!(space.scope, culprit_model::resources::FileScope::Server);

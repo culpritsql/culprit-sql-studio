@@ -6,6 +6,8 @@
       "ui.beyond_time.storage.about": "ceb4f2c0e0981cb2e7f79392f190993cb2b38b127653466c8b55e05e0333cf0d"
     }
   },
+  "check.compile_pressure.metric.compiles": "Compiles per 100 batches",
+  "check.compile_pressure.metric.per_minute": "Compiles per minute",
   "check.unstable_query.verify.server_log": "server log",
   "check.unstable_query.wait.storage_commit": "on storage (the log flush at commit, when it commits on its own, or a checkpoint)",
   "collection.admission_expired": "The collector wasn't ready to start this read within five seconds, so nothing was sent to the database.",

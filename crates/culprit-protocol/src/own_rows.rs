@@ -62,8 +62,37 @@ pub trait LendsMut<Own>: Lends<Own> {
     fn lend_mut(&mut self) -> Option<&mut Own>;
 }
 
+/// Validated operational capture target, native read bounds, and declared source coverages.
+pub struct OperationalCapture<'a> {
+    pub target: &'a CollectionTarget,
+    pub context: NativeReadContext,
+    pub sources: &'a [culprit_model::StateSourceCoverage],
+}
+
+/// Read-only operational window and capture accessors shared by live/retained capture envelopes and `SavedRead`.
+pub trait OperationalWindowSource {
+    /// Opening operational bounds `(target, observed_from)` of an in-progress operational paged snapshot, if valid.
+    fn opening_operational_window(&self) -> Option<(&CollectionTarget, &str)>;
+    /// Target, validated operational read context, and declared source coverages of an operational state snapshot.
+    fn operational_capture(&self) -> Result<OperationalCapture<'_>>;
+}
+
+/// Build an [`OperationalCapture`] from any [`RowSource`] whose header is a valid `Operational` state snapshot.
+pub fn operational_capture<Row>(source: &impl RowSource<Row>) -> Result<OperationalCapture<'_>> {
+    let snapshot = source.operational_header().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+    if !matches!(snapshot.dataset, DatasetFields::Operational) || !snapshot.is_valid() {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    let (target, _) = source.target_partition();
+    if matches!(target, CollectionTarget::ConfiguredConnection(_)) {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    let context = source.operational_context()?;
+    Ok(OperationalCapture { target, context, sources: &snapshot.sources })
+}
+
 /// The host's capture, as an engine sees it when it judges a row.
-pub trait RowSource<Row>: CollectionSource + OperationalSource<Row> {
+pub trait RowSource<Row>: CollectionSource + OperationalSource<Row> + OperationalWindowSource {
     /// Whether the read recorded nothing about itself but its snapshot: no request, no question and no scope.
     fn is_bare(&self) -> bool;
     /// The same question about a capture that may still be written, with what is known of it by then. `None` as well if
@@ -244,4 +273,17 @@ pub trait OwnRows<Source, Row>: FactOwner {
     fn only_from(&self) -> Option<DatasetFields<Self::Dataset>> {
         None
     }
+
+    /// Which primary warehouse role a companion archive read proves, if `source` and `scope` establish one.
+    fn companion_primary(source: &Source, scope: Option<&Self>) -> Option<crate::WarehousePrimary> {
+        let _ = (source, scope);
+        None
+    }
+}
+
+/// Rows of a state stream that only an engine's own facts can key, validate, and judge for attribution completeness.
+pub trait OwnStateRow {
+    fn state_row_key(&self) -> Option<String>;
+    fn state_attribution_is_complete(&self) -> bool;
+    fn is_valid_state_row(&self, source: &str) -> bool;
 }

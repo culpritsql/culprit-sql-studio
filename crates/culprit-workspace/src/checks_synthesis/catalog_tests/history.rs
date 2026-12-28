@@ -1,9 +1,7 @@
 //! Structural events are authorized by the two original captures, never a projected display value.
 use super::*;
-use culprit_core::{
-    Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
-};
+use crate::capture_fixtures::MssqlFact;
+use culprit_core::{Observation, ObservationBody, facts::EngineFact};
 use culprit_model::events::{EventAction, EventKind};
 use culprit_protocol::saved_catalog::CatalogFamily;
 

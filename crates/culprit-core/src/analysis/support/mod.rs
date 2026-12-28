@@ -2,6 +2,7 @@ mod handles;
 #[cfg(test)]
 pub(crate) mod tests;
 
+#[cfg(any(test, engine_answers = "pressure"))]
 pub use handles::app_queries_in;
 pub(crate) use handles::{check_query_plan, table_target};
 

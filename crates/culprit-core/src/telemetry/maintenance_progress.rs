@@ -1,13 +1,14 @@
 //! Native maintenance progress is a bounded point, not completion history, lock acquisition or resource ownership.
 use super::{ActivityCaptureHeader, CollectionDescription, FocusedRequestResult, SourceObservation};
-use crate::{
-    MaintenanceProgressEntry, NativeMaintenanceCommand, NativeMaintenanceWait,
-    facts::{EngineFact, ask},
-};
+use crate::{MaintenanceProgressEntry, facts::ask};
+#[cfg(engine_answers = "maintenance")]
+use crate::{NativeMaintenanceCommand, NativeMaintenanceWait, facts::EngineFact};
 use culprit_model::{EngineId, Result, coverage::StateSourceCoverage};
+#[cfg(engine_answers = "maintenance")]
+use culprit_protocol::maintenance_progress::OwnProgress;
 use culprit_protocol::{
     NativeReadContext,
-    maintenance_progress::{MaintenanceProgressSnapshot as Snapshot, OwnProgress, ProgressCapture, ProgressSources},
+    maintenance_progress::{MaintenanceProgressSnapshot as Snapshot, ProgressCapture, ProgressSources},
 };
 use std::sync::LazyLock;
 
@@ -20,6 +21,7 @@ fn reporting() -> &'static [Sources] {
     &ENGINES
 }
 
+#[cfg(engine_answers = "maintenance")]
 fn sources_of<Own: OwnProgress<NativeMaintenanceCommand, NativeMaintenanceWait>>(
     engine: EngineId,
     _: fn(Own) -> EngineFact,

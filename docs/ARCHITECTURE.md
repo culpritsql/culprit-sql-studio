@@ -32,8 +32,8 @@ without the database.
 | Boundary | Ownership |
 |---|---|
 | Model | Portable values, ownership traversal, SQL grammar mechanics, plan trees and tagged wire admission. |
-| Engine directory | `portable/` owns its profile, grammar, products, plan codecs, format-native facts and report data shared with presentation. `knowledge/` owns declared reads, meanings, checks, sections and wording. The adjacent `provider/` crate owns the driver, acquisition and settlement, using credentials supplied by the host. |
-| Roster | [`engines.toml`](../crates/culprit-portable-roster/engines.toml) declares portable owners. The generator produces Rust registrations and Cargo dependencies. The binding writer publishes the browser contracts. Native composition installs the provider and knowledge for the engines it supports. |
+| Engine directory | `portable/` owns its profile, grammar, products, plan codecs, format-native facts and public records. `knowledge/` owns declared reads, meanings, checks, sections and wording. `provider/` owns the driver, acquisition and settlement. `host/` exposes the driver through a typed contract. |
+| Rosters | [`engines.toml`](../crates/culprit-portable-roster/engines.toml) declares portable owners, Knowledge capabilities and available hosts. The generator produces Rust registrations and Cargo feature wiring. The binding writer publishes the browser contracts. |
 | Analysis | Protocol frames typed captures. Check Kit supplies evidence rules and typed decisions, verdicts and wording. Checks and synthesis consume scoped scans and owner contributions. |
 | Storage and front doors | Evidence defines durable shapes and read contracts. Collector writes and publishes. Warehouse reads and verifies the originals selected for replay. Hosts select adapters and language and present the resulting reports. |
 | Browser | WASM links generic Plans, Model and the portable roster with codecs. It parses and analyses locally with no database driver, native capture or Core dependency. |
@@ -63,25 +63,23 @@ supply owner registrations, credentials and adapters at composition.
 | Synthesis | Interprets authenticated retained inputs and returns checked report parts through the same analysis contracts as live scans. |
 | Warehouse | Configures registered read adapters and supplies bounded, authenticated readback to a host-provided projection. |
 
-Core's [native registry](../crates/culprit-core/src/engines/native/registry.rs) takes each engine's analysis policy and
-its answers from the list that `dev/engine-roster.py` generates, and pairs them with Core's own code for that engine, if
-there is any. The policy supplies the engine ID. Duplicate IDs fail registration and conflicting ownership claims fail
-admission. Callers use the roster installed for their request.
+Core's [policy registry](../crates/culprit-core/src/engines/own_policies.rs) takes each engine's analysis policy and
+its answers from the list that `dev/engine-roster.py` generates. The policy supplies the engine ID. Duplicate IDs fail
+registration and conflicting ownership claims fail admission. Callers use the roster installed for their request.
 
-[`NativeEngineSpec`](../crates/culprit-core/src/engines/native.rs) selects policies at setup.
-Resolve `native_spec(owner)` once when several policies are needed together. Pass the selected
-policies or values into the operation. The [boundary check](../dev/boundary_native.py) rejects
-data arguments on selectors and dependencies on the entire registration in feature code.
-An engine lists its own implementations in `provide_policies!`. Use an explicit method for a
-shared policy or for state constructed per request. A portable-only engine keeps the defaults.
+Engine-specific answers live in [`OwnPolicies`](../crates/culprit-check-kit/src/own_policies.rs) and the answer groups
+that `dev/engine-roster.py` generates in [`culprit-knowledge-roster`](../crates/culprit-knowledge-roster/src/lib.rs).
+Each selected group requires answers to all its questions. `query_histories` enables saved query history
+independently of `remote_reads`, which describes page reads from remote storage.
 
 An engine that saves its settings names the type of their formats with `settings` in `engines.toml`. That type answers
 [OwnSettings](../crates/culprit-check-kit/src/own_settings.rs): how a saved row is read, which product and
 version the server is, and whose settings they are. What only one engine records about a session is a type
 of its Knowledge, which `session` in `engines.toml` names. That type answers [OwnSession](../crates/culprit-check-kit/src/own_session.rs) for
 the census: the databases, the fields of its own and the client that a session belongs to. PostgreSQL and
-YugabyteDB record the same, so their family answers once. The census of an engine without such a type
-still counts its sessions.
+YugabyteDB share one family implementation. The `session_of` and `kept_of` entries preserve a shared
+wire tag even when only one family member is compiled. The census still counts sessions without
+engine-specific details.
 
 What an engine compares of two scans is in its [OwnHistory](../crates/culprit-check-kit/src/own_history.rs). Each group of
 its counters says how far an earlier scan goes for it, and the
@@ -94,7 +92,8 @@ A [replication read](../crates/culprit-core/src/engines/replication.rs) uses its
 that claims every source. Without a common owner, the view resolves each admitted row independently.
 An unrecognized row cannot supply native session details or conditions.
 
-[NativeDiagnosticInputs](../crates/culprit-core/src/engines/native/diagnostic_inputs.rs) returns the
+[Diagnostic input qualification](../crates/culprit-core/src/engines/diagnostic_inputs.rs) asks
+[`OwnDiagnosticInputs`](../crates/culprit-protocol/src/diagnostic_inputs.rs) and returns the
 diagnostic source kind and measurement scope together. Both admission and replay reject an original
 source name reserved by another engine. ClickHouse requires the node that served a database read or
 an exact shared node and process epoch. SQL Server worker queues keep their server scope even when
@@ -109,8 +108,9 @@ selects writers through the adapters' `write` features. Archive Web consumes the
 
 Each database provider depends on its own engine contracts. The
 [boundary check](../dev/check-boundaries.py) verifies the resolved graphs across features and
-targets, including which test dependencies are allowed. Keep provider code independent of Core
-and the all-engine roster. Workspace binds settled acquisitions to the native union.
+targets, including which test dependencies are allowed. All four engine packages are independent
+of Core, the rosters and other engines. The Provider Roster binds settled acquisitions to Core's
+`SnapshotAcquisition`.
 
 PostgreSQL and YugabyteDB share [Pgwire](../crates/culprit-pgwire) for transport and
 [Pgwire Host](../crates/culprit-pgwire-host) for the read session. Each engine supplies its own
@@ -203,6 +203,8 @@ shows every required and optional workspace dependency. Refresh it with
 | [`culprit-portable-roster`](../crates/culprit-portable-roster), [`crates/engines`](../crates/engines) | Shipped portable registrations and owner crates. PostgreSQL and YugabyteDB share a family crate for shared portable policy. |
 | [`culprit-plans`](../crates/culprit-plans), [`culprit-wasm`](../crates/culprit-wasm) | Registered plan, deadlock and event readers, generic plan analysis and explicit-clock exports. WASM exposes the plan operations to the browser. |
 | [`culprit-protocol`](../crates/culprit-protocol), [`culprit-read`](../crates/culprit-read) | Typed capture contracts, admission, page lifecycle and settlement. |
+| [`culprit-provider-contract`](../crates/culprit-provider-contract) | The typed driver interface an engine host implements over Model, Protocol and Read. |
+| [`culprit-provider-roster`](../crates/culprit-provider-roster) | Adapts the selected drivers to the application's native unions and dynamic provider interfaces. |
 | [`culprit-driver-stream`](../crates/culprit-driver-stream) | Bounded row delivery, backpressure and cursor cleanup for the SQL Server and MySQL drivers and the PostgreSQL wire host. |
 | [`culprit-pgwire`](../crates/culprit-pgwire) | Shared wire transport for PostgreSQL and YugabyteDB. It owns the connection driver, route lease, notice count and read cancellation. Its workspace dependencies are Model, Protocol and Read. |
 | [`culprit-pgwire-host`](../crates/culprit-pgwire-host) | Adapts the admitted provider session to the transport. The selected provider supplies the statement suffix, planning policy and decoder. The host checks ownership before it sends planner work. |
@@ -217,6 +219,27 @@ shows every required and optional workspace dependency. Refresh it with
 | [`culprit-workspace`](../crates/culprit-workspace), [`culprit-cloud`](../crates/culprit-cloud), [authentication](../crates/authentication) | Native composition, workspace state and secret references, cloud discovery and metrics, and injected credential providers. |
 | [HTTP](../crates/culprit-http), [Process](../crates/culprit-process) | Shared HTTP clients and bounded child processes. |
 | [CLI](../crates/culprit-cli), [MCP](../crates/culprit-mcp), [archive web](../crates/culprit-archive-web), [desktop](../app) | Terminal, tool server, read-only archive viewer and desktop presentation. |
+
+### Selecting engines
+
+The [roster generator](../dev/engine-roster.py) forwards each engine feature from Workspace to the
+Provider Roster, then to Core and its Knowledge and Portable rosters. Core and Workspace default to
+`all-engines`. For a SQLite-only build, select one package and disable its defaults.
+
+```sh
+cargo check --locked -p culprit-workspace --no-default-features --features sqlite
+cargo build --locked -p culprit-cli --no-default-features --features engine-sqlite
+```
+
+Core and Workspace use the engine tag. CLI and MCP prefix it with `engine-`. With no engine selected,
+Workspace installs no built-in driver. Cargo combines features requested by packages built together,
+so a workspace-wide build can select more engines than a single product. The request roster still
+controls which compiled owners can handle a particular input.
+
+Portable's `native-profile` and `plan-codecs` extend only the selected owners. WASM explicitly selects
+`all-engines` and `plan-codecs`. Core's generated [build script](../crates/culprit-core/build.rs)
+reads only Cargo features. It enables a capability when a selected owner supplies it. Generated unions
+contain only the selected variants and can be empty. Building from these files requires no Python.
 
 Built-in database providers and built-in authentication adapters have independent Cargo features. Workspace's
 shipped defaults include `auth-aws` and `auth-azure`; a build without them keeps the authentication and cloud
@@ -370,31 +393,33 @@ Pagination contracts: [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide
 
 ## 1. Sources: what a provider reads
 
-[The provider contract](../crates/culprit-provider-contract/src/provider.rs) separates observation, interaction and
-background collection. Pass the smallest interface the caller needs. The package holds the traits and their data. It
-names no engine and decides nothing.
+A built-in provider crosses two boundaries before Workspace installs it.
 
-An engine's `host/` package joins its provider to Core. It is the only package of an engine that depends on Core, it
-knows no other engine, and Workspace alone depends on it. It hands over one
-[`ProviderDeclaration`](../crates/culprit-provider-contract/src/declaration.rs), whose fields all need an answer.
-Workspace finds it through a [generated list](../crates/culprit-workspace/src/registry/hosts.rs), which a Cargo feature
-with the engine's tag switches on. Workspace also checks, once for every engine, that a connection belongs to the engine
-that opens it. [SQL Server](../crates/engines/mssql/host/src/lib.rs),
-[PostgreSQL](../crates/engines/postgres/host/src/lib.rs), [YugabyteDB](../crates/engines/yugabyte/host/src/lib.rs),
-[MySQL](../crates/engines/mysql/host/src/lib.rs), [ClickHouse](../crates/engines/clickhouse/host/src/lib.rs) and
-[SQLite](../crates/engines/sqlite/host/src/lib.rs) all work this way. A `test-support` feature of such a package may
-bind a driver or a read that a test built itself. Only the tests of Workspace and of the MCP server may switch it on.
+1. In the engine's `host/` package, [`EngineProvider`](../crates/culprit-provider-contract/src/lib.rs) names the
+   driver, acquisition, plan and live result types. `Connect` opens that driver with the caller's read context.
+   The host returns engine-specific values after the provider settles the read.
+2. In [Provider Roster](../crates/culprit-provider-roster/src/bindings), the engine's `Projection` turns those
+   settled values into native captures, plans and live state. The shared [`Adapter<E>`](../crates/culprit-provider-roster/src/bindings/adapter.rs)
+   exposes them through the [dynamic provider interfaces](../crates/culprit-provider-roster/src/provider.rs).
+   Core's [`adapter_capture`](../crates/culprit-core/src/adapter_capture.rs) checks capture construction here.
+   [SQLite](../crates/culprit-provider-roster/src/bindings/sqlite/mod.rs) is a small example.
 
-A `host/` package turns the finished reads of its provider into captures. Core checks them in
-[`adapter_capture`](../crates/culprit-core/src/adapter_capture.rs), a module that nobody else may use.
+Workspace takes each [`ProviderDeclaration`](../crates/culprit-provider-roster/src/bindings/declaration.rs)
+from its [generated registry](../crates/culprit-workspace/src/registry/hosts.rs). Registration stores a
+constructor. Opening a connection checks its owner before any driver work. Provider Roster tests can use
+Provider Roster's `test-support` feature to supply a driver or a read directly.
+
+Pass the smallest interface the caller needs.
 
 | Interface | What the caller can do |
 |---|---|
-| `ProviderReads` | Identify and probe the engine, acquire a scan and its populations, read lock and wait details, inspect stored plans, progress and change history, and check source shutdown. The [change reader](../crates/culprit-workspace/src/changes.rs) accepts this interface. |
-| `Provider: ProviderReads` | Add live sessions, explanations, query execution, bounded previews and session actions. [Workspace](../crates/culprit-workspace/src/registry.rs) installs the complete provider behind a single factory. |
+| `ScanSource` | Identify and probe the engine, acquire a scan and check source shutdown. |
+| `ProviderReads: ScanSource` | Read workload populations, locks, waits, stored plans, progress and change history. The [change reader](../crates/culprit-workspace/src/changes.rs) accepts this interface. |
+| `QuerySession` | Inspect sessions, explain SQL and run interactive reads or bounded previews. The [catalog reader](../crates/culprit-workspace/src/catalog.rs) only needs this interface. |
+| `Provider: ProviderReads + QuerySession` | Expose the complete session including optional writes, session actions and telemetry. [Workspace](../crates/culprit-workspace/src/registry.rs) installs it behind a single factory. |
 | `TelemetryProvider` | Open a bounded source for a logical `TelemetryCollection` and discover resources and intervals. An interactive provider opts in through `Provider::as_telemetry`. |
 
-Every [provider adapter](../crates/culprit-provider-contract/src/provider.rs) implements `source_shutdown`.
+Every engine host implements `source_shutdown`. The adapter forwards it through `ScanSource`.
 A stateless adapter returns `culprit_protocol::SourceShutdown::Quiescent`. An adapter that retains
 a session, worker or pending cancellation returns `Unconfirmed` until that work has settled.
 An uncertain shutdown ends the operation and blocks replacement work until quiescence is confirmed. For lock details, a successful empty read means the provider observed no waiting
@@ -1733,12 +1758,13 @@ One read can't know what another read of the same incident proves. So whoever wr
 also hands in what is said once that is proven, as a [`Doubt`](../crates/culprit-protocol/src/derived_diagnosis/explanation.rs).
 The [case](../crates/culprit-checks/src/case/doubts.rs) settles all of them after its last answer.
 
-Missing evidence never raises a severity, clears a problem or creates a finding. [One test](../crates/culprit-core/src/analysis/checks/missing_evidence.rs)
+Missing evidence never raises a severity, clears a problem or creates a finding. [One test](../crates/culprit-core/src/analysis/checks/missing_evidence_tests.rs)
 analyzes every demo scan again without each value and each source it has, so a check that reads more than its
 declaration names fails there. The test also lists the checks that report nothing in any demo, which it can't judge.
 
 A check whose number no reader gives is silent and looks fine, and its own tests fill that number by hand. So
-[four more tests](../crates/culprit-core/src/analysis/checks/missing_evidence/reach.rs) read the source of the readers.
+[four more tests](../crates/culprit-core/src/analysis/checks/missing_evidence_tests/reach.rs) follow each engine’s readers
+and the [binding](../crates/culprit-provider-roster/src/bindings) that fills its snapshot.
 Neither a saved scan nor a test of an engine may hold what no reader of that engine writes. And each check has to report
 on each engine that runs it, from a scan with only what the readers of that engine write. What is left stands on a list
 with its reason. A check may ask only for signals that the engine knows.
@@ -1987,8 +2013,9 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   engine's Knowledge crate. The provider binds acquisition and projects the owner declaration into
   its source inventory. The [source check](../dev/check-source-catalog.py) fails if the engine's list
   leaves it out. Keep unavailable counters as `None`.
-- **A runtime provider** implements `culprit_workspace::ProviderReads` for observations and `culprit_workspace::Provider`
-  for interactive work. Return one `Box<dyn Provider>` from the registered factory. Use `Workspace::with_provider`
+- **A runtime provider** implements `ScanSource` and `QuerySession` for its scan and interactive operations.
+  Implement `ProviderReads` and `Provider` with the additional capabilities it offers. Workspace exports all four.
+  Return one `Box<dyn Provider>` from the registered factory. Use `Workspace::with_provider`
   with the engine ID and its `ProviderRegistration`. The [plugin test](../crates/culprit-workspace/tests/plugin.rs)
   exercises a provider through a full scan and checks refusals for unsupported observations.
 - **A portable check** implements `culprit_check_kit::Check`. Open the admitted scan and its
@@ -2008,17 +2035,17 @@ recorded observations and real source behavior.
 | Define the portable owner | Put the profile, grammar, product recognition, codecs and native plan facts in `portable/`. Add the package to [Cargo](../Cargo.toml). | The compiler checks the contracts. Owner tests check format detection and refusal of mismatched evidence. |
 | Register portable formats | Add the owner to [engines.toml](../crates/culprit-portable-roster/engines.toml), then run `python3 -B dev/engine-roster.py --write`. Review presentation order, comparison order and codec priorities. | The generator validates identities and priorities. `--check` detects stale generated Rust and Cargo files. Reviewers verify precedence on ambiguous input. |
 | Declare native evidence | Add `knowledge/` for declared reads with the right that each one needs on each platform, typed facts, coverage, interpretations, checks, sections, messages and replay. Give a refused source a `SourceFailure` with the right for that source. Implement `OwnLogs` for logs that a person can supply. Use Model, Protocol and Check Kit contracts. Keep public formats in `portable/`. | The compiler checks types. Source-catalog and owner tests check registration, missing data, resets, scope and replay. |
-| Answer for the engine | Declare `own_policies::ENGINE` in `knowledge/`. [`OwnPolicies`](../crates/culprit-check-kit/src/own_policies.rs) asks every engine the same questions about itself, such as which sources it has and what its waits mean. `None` is an answer as well. Core and Workspace find the engine through the generated list, so neither gets a line for it. A portable-only engine is classified in the [registry test](../crates/culprit-core/src/engines/native/registry/tests.rs). The request roster controls admission independently. | There is no default to start from, so an unanswered question doesn't compile. Test both live and retained inputs in the Workspace suite. |
-| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Add `host/`, implement `ProviderReads` and `Provider` there and return a `ProviderDeclaration` with its `DECLARED_READS`. Set `host = true` for the engine in [engines.toml](../crates/culprit-portable-roster/engines.toml), run the generator, and add the optional dependency and the feature to Workspace's manifest. | The compiler requires every field of the declaration. The boundary check refuses a host package that knows another engine, and any other package of an engine that depends on Core. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
+| Answer for the engine | Declare `own_policies::ENGINE` in `knowledge/`. [`OwnPolicies`](../crates/culprit-check-kit/src/own_policies.rs) asks every engine the same questions about itself, such as which sources it has and what its waits mean. `None` is an answer as well. Core and Workspace find the engine through the generated list, so neither gets a line for it. A portable-only engine is classified in the [registry test](../crates/culprit-core/src/engines/own_policies.rs). The request roster controls admission independently. | There is no default to start from, so an unanswered question doesn't compile. Test both live and retained inputs in the Workspace suite. |
+| Install a driver | Add `provider/` for the supplied credentials, read-only sessions, budgets and settlement. Implement `EngineProvider` and `Connect` in `host/`. Add the projection and provider declaration in [Provider Roster](../crates/culprit-provider-roster/src/bindings). Set `host = true` in `engines.toml` and run the generator to wire the [engine features](#selecting-engines) and Workspace registry. | The compiler checks the driver's associated types and every declaration field. The boundary check rejects engine dependencies on Core, rosters and other engines. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
 | Publish contracts | Refresh the owner catalogs, [TypeScript bindings](#2-the-snapshot) and [dependency page](DEPENDENCIES.md#refresh-this-page). Verify CLI, MCP, desktop and browser behavior for the supported operations. | Catalog, binding, dependency and UI checks catch drift. Review the rendered wording and qualify native reads with live fixtures. |
 
 ### Extension proof
 
 The [new engine trial](../dev/new_engine_trial.py) adds a small engine to a scratch copy and takes a scan of it through
-the Workspace registry to a report and to a shared copy. The script lists every edit that engine needs in a shared file:
-one roster row, and one dependency line and two feature lines in Workspace's manifest. Core needs none. The trial fails
-when that engine needs anything else. It has one fact and no checks of its own. Each check is one more line in Core's
-table of checks. Run it with `python3 -B dev/new_engine_trial.py <scratch folder>`. It compiles Core and Workspace, and
+the Workspace registry to a report and to a shared copy. Beyond the engine's own files and its application
+binding, the trial permits one authored edit in shared files, the `engines.toml` entry. The generator updates
+registrations and manifest sections. The trial engine has one fact and no checks of its own.
+Run it with `python3 -B dev/new_engine_trial.py <scratch folder>`. It compiles Core and Workspace, and
 the Guards workflow runs it for every pull request.
 
 An engine answers a group of related questions about its facts, or none of them, and the table of answers names the
@@ -2035,8 +2062,8 @@ To test the same contracts from an external package, generate the standalone har
 Both paths cover plans, typed capture, analysis and localized messages.
 
 The [structural proof](../dev/test_seventh_engine_touchpoints.py) runs the real portable roster generator
-in a scratch tree. It measures **one authored roster edit outside the synthetic owner directory, zero
-generic Rust or UI edits**, three generated Rust/Cargo files and five changed TypeScript schema previews.
+in a scratch tree. It checks that an owner with Portable and Knowledge but no host changes only its
+roster entry and generated outputs outside its directory. It needs no generic Rust or UI edits.
 The portable proof also checks that a duplicate tag fails before generation and that an authored edit
 in generic plan code appears in the touchpoint count. The native service dependency graph is checked
 separately by the [final architecture gate](#native-service-graph).

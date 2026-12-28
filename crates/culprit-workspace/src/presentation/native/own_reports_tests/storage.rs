@@ -62,10 +62,10 @@ fn native_original_database_label_is_escaped_only_for_human_output_without_chang
         let TelemetryRecord::Operational(row) = row else { unreachable!() };
         match &mut row.body {
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::OperationalSpace(space),
+                crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(space),
             )) => space.database = Some(label.into()),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+                crate::capture_fixtures::MssqlFact::MssqlDatabaseFile(file),
             )) => file.database = label.into(),
             _ => unreachable!(),
         }

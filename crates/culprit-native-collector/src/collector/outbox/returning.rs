@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::watch;
 
 /// Behind every sample that has a place.
+#[cfg(any(test, feature = "analytical-delivery"))]
 const LAST: i64 = i64::MAX;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,6 +20,7 @@ struct Owed {
 #[derive(Clone, Default)]
 pub(crate) struct Returning(watch::Sender<BTreeMap<String, Owed>>);
 
+#[cfg(any(test, feature = "analytical-delivery"))]
 impl Returning {
     pub fn owes_diagnosis(&self, target: &str) {
         self.0.send_modify(|owed| owed.entry(target.to_owned()).or_default().has_diagnosis = true);
@@ -52,6 +54,13 @@ impl Returning {
         self.0.borrow().get(target).is_some_and(|owed| owed.has_diagnosis)
     }
 
+    /// How many databases wait for something.
+    pub fn databases(&self) -> usize {
+        self.0.borrow().len()
+    }
+}
+
+impl Returning {
     /// Whose last diagnosis is missing. None of their samples can be diagnosed.
     pub fn undiagnosed(&self) -> Vec<String> {
         self.0.borrow().iter().filter(|(_, owed)| owed.has_diagnosis).map(|(target, _)| target.clone()).collect()
@@ -60,12 +69,6 @@ impl Returning {
     /// Of these databases, only the samples before this place can be diagnosed.
     pub fn first_places(&self) -> BTreeMap<String, i64> {
         self.0.borrow().iter().filter_map(|(target, owed)| Some((target.clone(), *owed.samples.first()?))).collect()
-    }
-
-    /// How many databases wait for something.
-    #[cfg(any(test, feature = "analytical-delivery"))]
-    pub fn databases(&self) -> usize {
-        self.0.borrow().len()
     }
 }
 

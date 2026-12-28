@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.compile_pressure.metric.compiles": "14d1174400a9cd6f6fb6b1232c73fe0f234d726d379eb8d4ba6b314fbd064dd6",
+      "check.compile_pressure.metric.per_minute": "40417f027437b1b1aab6a302ec1edde0f7d5e0a0bd542a979c42d869860f1ad1",
       "check.unstable_query.verify.server_log": "6a5c410877186ed09235e67bddcc6344ecd587d2fa994b576722fc7fee1d39bd",
       "check.unstable_query.wait.storage_commit": "a153e3bb40cfac69163055c326a885d355cfd2fc65e7fd2d5a34bf241194ebbd",
       "collection.admission_expired": "fd9b362eadbb3d2fffd2337ccf764f9106881bb9c802861ee6ef2f3ef90230ba",
@@ -199,6 +201,8 @@
       "view.dashboard.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
   },
+  "check.compile_pressure.metric.compiles": "Kompilierungen pro 100 Batches",
+  "check.compile_pressure.metric.per_minute": "Kompilierungen pro Minute",
   "check.unstable_query.verify.server_log": "Serverlog",
   "check.unstable_query.wait.storage_commit": "auf das Speichersystem (den Log-Flush beim Commit, wenn die Anweisung selbst committet, oder einen Checkpoint)",
   "collection.admission_expired": "Der Collector war nicht innerhalb von fünf Sekunden bereit, diese Abfrage zu starten, deshalb wurde nichts an die Datenbank gesendet.",

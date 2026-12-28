@@ -78,7 +78,7 @@ pub fn decode_record(
 
 fn restore_observation(source: &CollectionDescription, kind: &str, details: &mut Value) -> Result<()> {
     super::revisions::restore(source, kind, details)?;
-    crate::engines::native_spec_for_id(&source.target.engine()).publication().restore(source, kind, details)?;
+    crate::engines::publication::restore(source, kind, details)?;
     Ok(())
 }
 
@@ -86,7 +86,7 @@ fn fact_record(stream: TelemetryStream, values: &Map<String, Value>, data: Value
     Ok(match serde_json::from_value(json!({"stream": stream, "data": data})) {
         Ok(record) => {
             let fact_key = match &record {
-                TelemetryRecord::Tuning(observation) => Some(observation.fact.key()),
+                TelemetryRecord::Tuning(observation) => Some(observation.key()),
                 TelemetryRecord::Replication(observation) => Some(observation.fact.key()),
                 _ => None,
             };

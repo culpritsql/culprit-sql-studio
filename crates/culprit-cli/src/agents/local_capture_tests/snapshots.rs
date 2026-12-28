@@ -4,6 +4,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::resources::space::read::StorageRead;
 use culprit_native_collector::collector::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_protocol::{CollectionStatus, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream};
 use culprit_workspace::LocalCaptureAnalysisKind;
@@ -96,15 +97,18 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         assert!(!error, "{}: {value}", case.analysis);
         let report = &value[case.analysis];
         assert!(report.is_object(), "{}", case.analysis);
-        if matches!(kind, LocalCaptureAnalysisKind::Mssql(_)) {
+        if matches!(kind, LocalCaptureAnalysisKind::Engine(_)) {
             let route = workspace.agent_read("local-evidence").unwrap();
             let reader =
                 OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default(), roster)
                     .unwrap();
             let operation = culprit_model::limits::OperationGuard::new(reader.timeout()).unwrap();
+            let connections = workspace.connections();
+            let selected = connections.select("local-evidence").unwrap();
             let direct = culprit_model::i18n::scope_async(
                 "en",
                 workspace.analyze_local_capture(
+                    &selected,
                     &reader,
                     LocalCaptureRequest {
                         connection: "local-evidence",
@@ -123,7 +127,9 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
                 LocalCapturedAnalysis::Snapshot(original) => {
                     assert_eq!(report, &local_capture::native_snapshot(&original).unwrap(), "{}", case.analysis,)
                 }
-                LocalCapturedAnalysis::Mssql(_) => {
+                LocalCapturedAnalysis::Settings(_)
+                | LocalCapturedAnalysis::QueryHistory(_)
+                | LocalCapturedAnalysis::History(_) => {
                     let native = culprit_model::i18n::scope("en", || local_capture::public_json(direct)).unwrap();
                     assert_eq!(value, native, "{}", case.analysis);
                 }
@@ -144,9 +150,7 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         let title_key = match kind {
             kind if kind == own(MssqlReportKind::DatabaseProperties) => "view.database_properties.title",
             kind if kind == own(MssqlReportKind::SuspectPages) => "view.suspect_pages.title",
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation,
-            ) => "view.compilation.title",
+            kind if kind == own(MssqlReportKind::QueryCompilation) => "view.compilation.title",
             kind if kind == own(MssqlReportKind::PerformanceCounters) => "view.performance_counters.title",
             kind if kind == own(MssqlReportKind::TempdbMetadataMemory) => "view.tempdb_metadata_memory.title",
             _ => "",
@@ -267,7 +271,7 @@ async fn compiled_native_integer_counts_remain_exact_and_independent_from_bounde
         .map(|index| {
             let mut row = template.clone();
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+                MssqlFact::MssqlQueryCompilation(native),
             )) = &mut row.body
             else {
                 panic!()
@@ -284,14 +288,10 @@ async fn compiled_native_integer_counts_remain_exact_and_independent_from_bounde
     drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
-    let (error, value) = analyze(
-        &server,
-        &fixture.manifest.capture.observation_id,
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
-    )
-    .await;
+    let (error, value) =
+        analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::QueryCompilation)).await;
     assert!(!error, "{value}");
-    let report = &value["compilation"];
+    let report = &value["query_compilation"];
     assert_eq!(value["native_rows"], 7);
     assert_eq!(value["observed_rows"], 7);
     assert_eq!(value["read_complete"], true);
@@ -315,7 +315,7 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
             culprit_mssql::query_store::identity::query_store_database_namespace(&source.target, &source.partition);
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+            MssqlFact::MssqlQueryCompilation(native),
         )) = &mut row.body
         else {
             panic!()
@@ -341,15 +341,11 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::QueryCompilation)).await;
         assert!(!error, "{payload}: {value}");
         assert_eq!(value["historical_context"], true);
-        let entry = &value["compilation"]["entries"][0];
+        let entry = &value["query_compilation"]["entries"][0];
         assert_eq!(entry["historical_native_identity"]["database_namespace"], json!(namespace));
         assert_eq!(entry["historical_native_identity"]["query_id"], query_id);
         assert_eq!(entry["historical_native_identity"]["context_settings_id"], "5");
@@ -617,7 +613,7 @@ async fn check_job_history(access: AgentAccess) {
             matches!(
                 &row.body,
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlAgentHistory(_)
+                    MssqlFact::MssqlAgentHistory(_)
                 ))
             )
         })

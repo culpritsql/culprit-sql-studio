@@ -1,6 +1,6 @@
 //! A SQL Server storage read binds original measurements to their declared populations.
 //! The caller admits each typed observation envelope before lending its native point.
-use super::{OperationalSpace, StoragePopulation};
+use super::{MssqlOperationalSpace, StoragePopulation};
 use crate::{
     facts::{
         MssqlFact,
@@ -14,9 +14,7 @@ use culprit_model::{
     Result,
     resources::{SpaceUsage, StoragePointRef},
 };
-use culprit_protocol::{
-    CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext, saved_report::SavedRead,
-};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -30,7 +28,7 @@ pub trait StorageEvidence: SnapshotSample {
 impl<Row: FactRow> StorageEvidence for Row {
     fn storage_row(&self) -> Option<StorageObservationRow<'_>> {
         let row = match self.native_fact()? {
-            MssqlFact::OperationalSpace(space) => StorageRow::OperationalSpace(space),
+            MssqlFact::MssqlOperationalSpace(space) => StorageRow::OperationalSpace(space),
             MssqlFact::MssqlDatabaseFile(file) => StorageRow::DatabaseFile(file),
             _ => return None,
         };
@@ -51,14 +49,14 @@ pub trait StorageSource {
     fn storage_capture(&self) -> Result<StorageCapture<'_>>;
 }
 
-/// A saved report gets only captures that ended.
-impl<Fact, Dataset> StorageSource for SavedRead<'_, Fact, Dataset> {
+impl<T: culprit_protocol::own_rows::OperationalWindowSource + ?Sized> StorageSource for T {
     fn opening_storage_window(&self) -> Option<(&CollectionTarget, &str)> {
-        None
+        self.opening_operational_window()
     }
 
     fn storage_capture(&self) -> Result<StorageCapture<'_>> {
-        Ok(StorageCapture { target: &self.context.target, context: self.context.clone(), sources: self.declared })
+        let capture = self.operational_capture()?;
+        Ok(StorageCapture { target: capture.target, context: capture.context, sources: capture.sources })
     }
 }
 
@@ -89,7 +87,7 @@ pub struct StorageSample {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum StoragePoint {
     DatabaseFile(Box<MssqlDatabaseFile>),
-    OperationalSpace(OperationalSpace),
+    OperationalSpace(MssqlOperationalSpace),
 }
 
 impl StorageSample {
@@ -182,7 +180,7 @@ impl StorageRead {
         })
     }
 
-    pub fn space(&self, reference: &StoragePointRef) -> Option<&OperationalSpace> {
+    pub fn space(&self, reference: &StoragePointRef) -> Option<&MssqlOperationalSpace> {
         if !self.is_valid() {
             return None;
         }
@@ -199,7 +197,7 @@ pub fn recognizes(source: &str) -> bool {
 #[derive(Clone, Copy)]
 pub enum StorageRow<'a> {
     DatabaseFile(&'a MssqlDatabaseFile),
-    OperationalSpace(&'a OperationalSpace),
+    OperationalSpace(&'a MssqlOperationalSpace),
 }
 
 pub struct StorageObservationRow<'a> {
@@ -208,7 +206,7 @@ pub struct StorageObservationRow<'a> {
     pub row: StorageRow<'a>,
 }
 
-impl OperationalSpace {
+impl MssqlOperationalSpace {
     pub fn fits_source(&self, source: &impl StorageSource) -> bool {
         StorageRow::OperationalSpace(self).fits_source(source)
     }

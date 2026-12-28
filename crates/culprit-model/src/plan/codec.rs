@@ -10,7 +10,9 @@ use crate::{
     i18n::CatalogKey, message, t,
 };
 
-use super::{Deadlock, NativeLogLimits, PlanInsight, PlanView, PlanViewContext, PortablePlan};
+use super::{
+    Deadlock, NativeLogLimits, PlanCurrentTypeSchemaView, PlanInsight, PlanView, PlanViewContext, PortablePlan,
+};
 
 /// A payload owned by the selected codec. The composed wire payload serializes as `engine` plus `facts`.
 pub trait NativePlanFacts:
@@ -241,8 +243,12 @@ pub struct RuntimeInputs<F> {
     pub judge_same: JudgeSameInputs,
 }
 
+pub type TypeSchemaJson = Value;
+pub type ProjectTypeSchema<F> = fn(&F, &PlanCurrentTypeSchemaView) -> Option<TypeSchemaJson>;
+
 pub struct PlanContributions<F> {
     pub runtime_inputs: Option<RuntimeInputs<F>>,
+    pub project_type_schema: Option<ProjectTypeSchema<F>>,
     pub insights: fn(ContributionInput<'_>, Option<&F>, &mut Vec<PlanInsight>) -> Result<()>,
     pub view: fn(ContributionInput<'_>, Option<&F>, &mut PlanView) -> Result<()>,
 }
@@ -254,6 +260,13 @@ pub struct PlanRegistration<F: NativePlanFacts, E: EngineOwners<EngineId> + 'sta
     pub deadlocks: &'static [DeadlockRegistration],
     pub events: &'static [EventRegistration<E>],
     pub hooks: Option<&'static PlanContributions<F>>,
+}
+
+impl<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> PlanRegistration<F, E> {
+    pub fn project_type_schema(&self, facts: &F, words: &PlanCurrentTypeSchemaView) -> Option<Value> {
+        let project = self.hooks?.project_type_schema?;
+        project(facts, words)
+    }
 }
 
 #[derive(Debug)]

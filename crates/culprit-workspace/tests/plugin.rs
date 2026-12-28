@@ -5,6 +5,8 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::recipes::RecipeSubject;
+use culprit_workspace::QuerySession;
+use culprit_workspace::ScanSource;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -216,7 +218,7 @@ impl Check for Marker {
 pub(super) struct Replay;
 
 #[async_trait]
-impl ProviderReads for Replay {
+impl ScanSource for Replay {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -235,19 +237,10 @@ impl ProviderReads for Replay {
     }
 }
 
+impl ProviderReads for Replay {}
+
 #[async_trait]
-impl Provider for Replay {
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        use culprit_protocol::editor::{EditorCatalogQueries, SupplementalCatalogQueries};
-        Some(EditorCatalogQueries {
-            columns: "/* culprit */ replay catalog columns",
-            databases: "/* culprit */ replay catalog databases",
-            supplemental: Some(SupplementalCatalogQueries {
-                list_tables: "/* culprit */ replay optional tables",
-                columns_for: |_| unreachable!("the optional catalog is unavailable"),
-            }),
-        })
-    }
+impl QuerySession for Replay {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("replay has no plans"))
     }
@@ -271,6 +264,21 @@ impl Provider for Replay {
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.run(sql, limit).await
     }
+}
+
+#[async_trait]
+impl Provider for Replay {
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        use culprit_protocol::editor::{EditorCatalogQueries, SupplementalCatalogQueries};
+        Some(EditorCatalogQueries {
+            columns: "/* culprit */ replay catalog columns",
+            databases: "/* culprit */ replay catalog databases",
+            supplemental: Some(SupplementalCatalogQueries {
+                list_tables: "/* culprit */ replay optional tables",
+                columns_for: |_| unreachable!("the optional catalog is unavailable"),
+            }),
+        })
+    }
     async fn execute(&self, _: &str, limit: usize) -> Result<ResultSet> {
         assert!(limit <= culprit_model::limits::MAX_RESULT_ROWS);
         Ok(ResultSet {
@@ -288,7 +296,7 @@ impl Provider for Replay {
 struct Explains;
 
 #[async_trait]
-impl ProviderReads for Explains {
+impl ScanSource for Explains {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -303,8 +311,10 @@ impl ProviderReads for Explains {
     }
 }
 
+impl ProviderReads for Explains {}
+
 #[async_trait]
-impl Provider for Explains {
+impl QuerySession for Explains {
     async fn explain(&self, sql: &str, _: ExplainMode) -> Result<Plan> {
         let queries = recorded().workload.map(|w| w.queries).unwrap_or_default();
         queries
@@ -313,6 +323,16 @@ impl Provider for Explains {
             .and_then(|q| q.plan)
             .ok_or_else(|| Error::invalid("no plan recorded"))
     }
+    async fn live(&self) -> Result<LiveState> {
+        Replay.live().await
+    }
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        Replay.run(sql, limit).await
+    }
+}
+
+#[async_trait]
+impl Provider for Explains {
     async fn explain_hypothetical(&self, sql: &str, _indexes: &[String]) -> Result<Plan> {
         let mut plan = self.explain(sql, ExplainMode::Estimated).await?;
         plan.edit_portable(|plan_fields| {
@@ -329,12 +349,6 @@ impl Provider for Explains {
         .unwrap();
         plan.facts_mut().virtual_indexes = vec!["<13542>btree_hypothetical_ix".into()];
         Ok(plan)
-    }
-    async fn live(&self) -> Result<LiveState> {
-        Replay.live().await
-    }
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        Replay.run(sql, limit).await
     }
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         Replay.execute(sql, limit).await
@@ -358,7 +372,7 @@ const SPILLED_SORT: &str = r#"[{"Plan": {
 
 #[cfg(feature = "postgres")]
 #[async_trait]
-impl ProviderReads for NativeText {
+impl ScanSource for NativeText {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -374,8 +388,11 @@ impl ProviderReads for NativeText {
 }
 
 #[cfg(feature = "postgres")]
+impl ProviderReads for NativeText {}
+
+#[cfg(feature = "postgres")]
 #[async_trait]
-impl Provider for NativeText {
+impl QuerySession for NativeText {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         crate::fixture_admission::parse_plan_fixture(SPILLED_SORT)
     }
@@ -386,6 +403,9 @@ impl Provider for NativeText {
         Replay.run(sql, limit).await
     }
 }
+
+#[cfg(feature = "postgres")]
+impl Provider for NativeText {}
 
 // A plan carries its facts, whoever provides it: a plugin's native text goes through the parser a built-in provider
 // uses, so its plan is read by the same facts (the sort's spill), never by its display properties.
@@ -454,7 +474,7 @@ struct SharedResourceReplay {
 }
 
 #[async_trait]
-impl ProviderReads for SharedResourceReplay {
+impl ScanSource for SharedResourceReplay {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
@@ -476,7 +496,7 @@ impl ProviderReads for SharedResourceReplay {
                     culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
                     culprit_model::MeasurementScope::Server,
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::InstanceResourcesRead(Box::new(instance_resources_read())),
+                        crate::capture_fixtures::MssqlFact::InstanceResourcesRead(Box::new(instance_resources_read())),
                     )),
                 ));
             }
@@ -494,8 +514,10 @@ impl ProviderReads for SharedResourceReplay {
     }
 }
 
+impl ProviderReads for SharedResourceReplay {}
+
 #[async_trait]
-impl Provider for SharedResourceReplay {
+impl QuerySession for SharedResourceReplay {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!("the scan does not explain queries through the workspace")
     }
@@ -506,6 +528,8 @@ impl Provider for SharedResourceReplay {
         unreachable!("the scan does not execute editor SQL")
     }
 }
+
+impl Provider for SharedResourceReplay {}
 
 fn instance_resources_read() -> culprit_mssql::resources::instance::InstanceResourceRead {
     use culprit_model::coverage::StateSourceCoverage;
@@ -1016,7 +1040,9 @@ async fn a_plugin_explains_a_statement_with_a_virtual_index_and_never_gets_other
         .unwrap();
 
     let q = recorded().workload.unwrap().queries.into_iter().find(|q| q.plan.is_some()).unwrap();
-    let source = ws.require_local_saved_report("replayed").unwrap();
+    let connections = ws.connections();
+    let replayed = connections.select("replayed").unwrap();
+    let source = ws.local_saved_report_for(&replayed).unwrap();
     let refused = source.explain_hypothetical(&q.text, &["DROP TABLE orders".into()]).await.unwrap_err();
     assert_eq!(refused.message, culprit_model::t!("engine.execution.not_an_index"));
 
@@ -1037,7 +1063,7 @@ struct RecordedRequestProvider {
     query_log: bool,
 }
 #[async_trait]
-impl ProviderReads for RecordedRequestProvider {
+impl ScanSource for RecordedRequestProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -1079,23 +1105,29 @@ impl ProviderReads for RecordedRequestProvider {
     }
 }
 
+impl ProviderReads for RecordedRequestProvider {}
+
 #[async_trait]
-impl Provider for RecordedRequestProvider {
+impl QuerySession for RecordedRequestProvider {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         Explains.explain(sql, mode).await
-    }
-    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
-        self.requests.lock().unwrap().push(ObservedRecordedRequest {
-            source_id: statement.source_id().map(str::to_owned),
-            native_identity: statement.native_identity().cloned(),
-        });
-        Explains.explain(statement.sql(), ExplainMode::Estimated).await
     }
     async fn live(&self) -> Result<LiveState> {
         Replay.live().await
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         Replay.run(sql, limit).await
+    }
+}
+
+#[async_trait]
+impl Provider for RecordedRequestProvider {
+    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
+        self.requests.lock().unwrap().push(ObservedRecordedRequest {
+            source_id: statement.source_id().map(str::to_owned),
+            native_identity: statement.native_identity().cloned(),
+        });
+        Explains.explain(statement.sql(), ExplainMode::Estimated).await
     }
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         Replay.execute(sql, limit).await
@@ -1200,7 +1232,7 @@ pub(super) fn assert_private_posture_diagnostic_absent(snapshot: &culprit_core::
 struct DbPostureReplay;
 
 #[async_trait]
-impl ProviderReads for DbPostureReplay {
+impl ScanSource for DbPostureReplay {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -1225,8 +1257,10 @@ impl ProviderReads for DbPostureReplay {
     }
 }
 
+impl ProviderReads for DbPostureReplay {}
+
 #[async_trait]
-impl Provider for DbPostureReplay {
+impl QuerySession for DbPostureReplay {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         Replay.explain(sql, mode).await
     }
@@ -1237,6 +1271,8 @@ impl Provider for DbPostureReplay {
         Replay.run(sql, limit).await
     }
 }
+
+impl Provider for DbPostureReplay {}
 
 #[tokio::test]
 async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scans_on_cloud_error() {

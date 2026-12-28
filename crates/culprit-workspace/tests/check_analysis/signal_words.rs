@@ -1,6 +1,7 @@
 //! What each signal check says, word for word, in every shape of finding it makes (the demo goldens reach only a few):
 //! its words come from locales/en.json, and these pin them, so a change to a message or to the code that says it shows.
 
+use crate::capture_fixtures::mssql_test_ext::{IndexContentionMssqlTestExt, IndexMssqlTestExt, SnapshotMssqlTestExt};
 use culprit_check_kit::{SharedCheck, test_support::counted_for};
 use culprit_core::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::{CounterStart, FileKind, catalog::TableStorage, resources::FileScope};
@@ -719,7 +720,7 @@ fn latched(
             culprit_model::format::epoch_seconds(&s.taken_at).unwrap() - hours * 3600.0,
         ))
     });
-    s.indexes[0].native = Some(c.into());
+    s.indexes[0].native = Some(c.into_native());
     match uptime_hours {
         Some(hours) => culprit_core::dated_counters::counted_for(&mut s, hours),
         None => s.server.started_at = None,
@@ -1837,7 +1838,7 @@ fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<Owne
                 row_lock_wait_ms: then.1,
                 ..Default::default()
             }
-            .into(),
+            .into_native(),
         );
         s.indexes[i].native = Some(
             culprit_mssql::catalog::index_operations::contention::IndexContention {
@@ -1848,7 +1849,7 @@ fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<Owne
                 lock_escalations: escalations,
                 ..Default::default()
             }
-            .into(),
+            .into_native(),
         );
     }
     if let Some(hours) = before_hours {
@@ -3585,7 +3586,7 @@ fn escalated(table: &str, escalations: f64, lock_wait_ms: f64, started: Option<&
                 }),
                 ..Default::default()
             }
-            .into(),
+            .into_native(),
         );
     }
     let i = s.indexes.iter_mut().find(|i| i.table == table).expect("an index");
@@ -3600,7 +3601,7 @@ fn escalated(table: &str, escalations: f64, lock_wait_ms: f64, started: Option<&
             row_lock_wait_ms: lock_wait_ms,
             ..Default::default()
         }
-        .into(),
+        .into_native(),
     );
     s.server.started_at = started.map(str::to_string);
     culprit_core::dated_counters::undated(&mut s);

@@ -46,6 +46,10 @@ impl PreparedNative {
     pub(super) fn fact(&self, source: &str, key: &str, output: &mut ProjectedRow) -> Result<()> {
         facts::NativeFact::from_tagged(&self.document["record"]["data"]["fact"], source, key)?.append_to(output)
     }
+
+    pub(super) fn own_fact(&self, source: &str, key: &str, output: &mut ProjectedRow) -> Result<()> {
+        facts::NativeFact::from_own(&self.document["record"]["data"]["fact"], source, key)?.append_to(output)
+    }
 }
 
 pub(super) fn operational(
@@ -59,7 +63,7 @@ pub(super) fn operational(
         fact.replaced_parts()?.into_iter().try_for_each(|part| native.replace(part))?;
     }
     let input = &mut native.document;
-    crate::engines::native_spec_for_id(&source.target.engine()).publication().prepare(row, input)?;
+    crate::engines::publication::prepare(&source.target.engine(), row, input)?;
     if let ObservationBody::DiagnosticRevision(revision) = &row.body {
         *input
             .pointer_mut("/record/data/body/data")

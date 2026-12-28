@@ -1,5 +1,11 @@
 use super::*;
-use culprit_mssql::own_reports::MssqlReport;
+use culprit_mssql::{
+    catalog::{
+        interpretation::scan::{CatalogScan, Table},
+        projection::MssqlTableExt,
+    },
+    own_reports::MssqlReport,
+};
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
@@ -25,15 +31,16 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     .unwrap();
     let table = &mut report.snapshot.tables[0];
     table.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
-    table.mssql_mut().unwrap().full_text = serde_json::from_value(full_text_index(false, None)).unwrap();
+    table.own_mut::<MssqlTableExt>().unwrap().full_text = serde_json::from_value(full_text_index(false, None)).unwrap();
     let name = format!("{}.{}", table.schema, table.name);
     let retained = table.native.clone();
-    let expected = culprit_core::analysis::table_catalog::full_text_for_tables(
-        &report.snapshot,
-        std::slice::from_ref(&report.snapshot.tables[0]),
-    )
-    .unwrap()
-    .unwrap();
+    let first_table = &report.snapshot.tables[0];
+    let expected = CatalogScan { engine: &report.snapshot.server.engine, sources: &report.snapshot.sources }
+        .full_text(
+            first_table.own::<MssqlTableExt>().into_iter().map(|native| Table::from((&first_table.base, native))),
+        )
+        .unwrap()
+        .unwrap();
     let mut stale = expected.clone();
     stale.entries[0].summary = "STALE_FULL_TEXT_MUST_NOT_RENDER".into();
     report.put_engine_fixture(MssqlReport::TableFullText(Box::new(stale)));
@@ -86,7 +93,7 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
     ] {
         let selected = &mut report.snapshot.tables[0];
         selected.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
-        selected.mssql_mut().unwrap().storage_configuration = serde_json::from_value(json!({
+        selected.own_mut::<MssqlTableExt>().unwrap().storage_configuration = serde_json::from_value(json!({
             "memory_optimized":memory_optimized,
             "durability":durability,
             "durability_desc": description,
@@ -102,7 +109,7 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
             culprit_model::t!("view.table_storage.qualification")
         );
     }
-    report.snapshot.tables[0].mssql_mut().unwrap().full_text = None;
+    report.snapshot.tables[0].own_mut::<MssqlTableExt>().unwrap().full_text = None;
     let name = report.snapshot.tables[0].qualified();
     let source = report
         .snapshot
@@ -146,7 +153,7 @@ fn storage_configuration_is_selected_by_its_original_table_and_invalid_native_pa
     let table = &mut report.snapshot.tables[0];
     let name = table.qualified();
     table.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
-    table.mssql_mut().unwrap().storage_configuration = serde_json::from_value(json!({
+    table.own_mut::<MssqlTableExt>().unwrap().storage_configuration = serde_json::from_value(json!({
         "memory_optimized":true,
         "durability":1,
         "durability_desc":"SCHEMA_ONLY",
@@ -159,8 +166,13 @@ fn storage_configuration_is_selected_by_its_original_table_and_invalid_native_pa
     report.snapshot.tables.push(other);
     assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_some());
     assert!(super::table(&report, &other_name).unwrap().get("storage_configuration").is_none());
-    report.snapshot.tables[0].mssql_mut().unwrap().storage_configuration.as_mut().unwrap().durability_desc =
-        Some("SCHEMA_AND_DATA".into());
+    report.snapshot.tables[0]
+        .own_mut::<MssqlTableExt>()
+        .unwrap()
+        .storage_configuration
+        .as_mut()
+        .unwrap()
+        .durability_desc = Some("SCHEMA_AND_DATA".into());
     assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_none());
 }
 
@@ -174,7 +186,7 @@ fn selected_table_cdc_enrollment_keeps_unknown_and_partial_catalogs_distinct_fro
     let name = report.snapshot.tables[0].qualified();
     for tracked in [Some(true), Some(false), None] {
         report.snapshot.tables[0].native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
-        report.snapshot.tables[0].mssql_mut().unwrap().tracked_by_cdc = tracked;
+        report.snapshot.tables[0].own_mut::<MssqlTableExt>().unwrap().tracked_by_cdc = tracked;
         let output = super::table(&report, &name).unwrap();
         assert_eq!(output["change_data_capture"]["tracked_by_cdc"], json!(tracked));
         assert_eq!(output["change_data_capture"]["qualification"], culprit_model::t!("view.table_cdc.qualification"));
@@ -212,7 +224,8 @@ fn table_full_text_withholds_engine_source_reason_on_stats_and_keeps_it_on_query
     .unwrap();
     let table = &mut report.snapshot.tables[0];
     table.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
-    table.mssql_mut().unwrap().full_text = serde_json::from_value(full_text_index(true, Some("automatic"))).unwrap();
+    table.own_mut::<MssqlTableExt>().unwrap().full_text =
+        serde_json::from_value(full_text_index(true, Some("automatic"))).unwrap();
     let name = format!("{}.{}", table.schema, table.name);
     let source = report
         .snapshot

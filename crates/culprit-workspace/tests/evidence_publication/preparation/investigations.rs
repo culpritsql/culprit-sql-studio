@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{ActivityWaitFocusResult, DiagnosticFocusMssqlTestExt};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -119,7 +120,7 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> crate::capture_fix
                     false,
                 )],
             },
-            culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+            crate::capture_fixtures::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
         ),
     };
     let mut recovery =

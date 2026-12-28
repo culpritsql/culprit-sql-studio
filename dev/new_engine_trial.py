@@ -1,24 +1,21 @@
 #!/usr/bin/env python3
-"""Add a small engine to a scratch copy, and fail when shared files need more than the edits listed here.
+"""Add a small engine to a scratch copy with a single registration in engines.toml.
 
     python3 -B dev/new_engine_trial.py <scratch folder> [--offline] [--steps]
 
 The copy and its build stay in the scratch folder, so a second run only rebuilds Culprit's packages. The engine's own
 files are in `new_engine_trial/`, at the paths they get in the copy. Its test takes a scan through the registry to a
-report and to a shared copy, so what the trial adds is an engine that works and not only one that compiles.
+report and to a shared copy. Only the test consumer and the binding can see the application unions.
 
-`--steps` then leaves out one edit after the other, and at last all of them. The engine's own test doesn't count there:
-one of the checks that every change goes through has to notice.
+With `--steps` also run the normal repository checks, then prove they reject a missing registration.
 """
 
 import argparse
-from collections import Counter
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-from typing import NamedTuple
 
 from shared_check_trial import ROOT, copy_checkout
 
@@ -27,19 +24,8 @@ ENGINE = ROOT / "dev/new_engine_trial"
 POLICIES = "crates/engines/{}/portable/src"
 POLICY_FILES = ("advice_fragments.rs", "brief_rules.rs", "dialect.rs", "plan/redaction.rs", "profile.rs", "query_log.rs")
 NAMES = {'id: "sqlite"': 'id: "seventh"', ' label: "SQLite"': ' label: "Seventh"', 'debug_name: "Sqlite"': 'debug_name: "Seventh"'}
-# What a new engine may cost in shared files. A number here only goes down.
-TARGET = {"roster row": 1, "dependency line": 1, "feature line": 2}
-
-
-class Edit(NamedTuple):
-    kind: str
-    path: str
-    after: str | None  # The one place in the file that the line goes behind. `None` is its end.
-    added: str
-
-
-EDITS = (
-    Edit("roster row", "crates/culprit-portable-roster/engines.toml", None, """
+ROSTER = Path("crates/culprit-portable-roster/engines.toml")
+REGISTRATION = """
 [[engines]]
 package = "culprit-seventh-portable"
 path = "crates/engines/seventh/portable"
@@ -58,19 +44,7 @@ package = "culprit-seventh-knowledge"
 fact = "facts::SeventhFact"
 over = []
 answers = []
-"""),
-    Edit("dependency line", "crates/culprit-workspace/Cargo.toml", "\n[dependencies]\n",
-         'culprit-seventh-host = { path = "../engines/seventh/host", optional = true }\n'),
-    Edit("feature line", "crates/culprit-workspace/Cargo.toml", '\nsqlite = ["dep:culprit-sqlite-host"]\n',
-         'seventh = ["dep:culprit-seventh-host"]\n'),
-    Edit("feature line", "crates/culprit-workspace/Cargo.toml",
-         '\ndefault = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse",', ' "seventh",'),
-)
-
-
-def over_target(edits):
-    return [f"{count} edits of the kind '{kind}', and the target is {TARGET.get(kind, 0)}"
-            for kind, count in Counter(edit.kind for edit in edits).items() if count > TARGET.get(kind, 0)]
+"""
 
 
 def copy_policies(tree):
@@ -85,77 +59,53 @@ def copy_policies(tree):
         copy.write_text(text, encoding="utf-8")
 
 
-def apply(tree, edits):
-    """Every file that the trial touches, with these edits. A file that stays the same isn't written again."""
-    for name in dict.fromkeys(edit.path for edit in EDITS):
-        text = (ROOT / name).read_text(encoding="utf-8")
-        for edit in edits:
-            if edit.path == name:
-                if edit.after is None:
-                    text += edit.added
-                    continue
-                if text.count(edit.after) != 1:
-                    sys.exit(f"{name} should have one {edit.after.strip()!r}: move this edit in {Path(__file__).name}")
-                text = text.replace(edit.after, edit.after + edit.added)
-        if (tree / name).read_text(encoding="utf-8") != text:
-            (tree / name).write_text(text, encoding="utf-8")
+def register(tree, *, enabled):
+    original = (ROOT / ROSTER).read_text(encoding="utf-8")
+    (tree / ROSTER).write_text(original + (REGISTRATION if enabled else ""), encoding="utf-8")
     for generator in ("engine-roster.py", "dependency_page.py"):
-        subprocess.run([sys.executable, "-B", f"dev/{generator}", "--write"], cwd=tree, check=True, capture_output=True)
+        subprocess.run([sys.executable, "-B", f"dev/{generator}", "--write"], cwd=tree, check=True)
 
 
-def unnoticed(tree, offline, environment):
-    """The edits that can be left out without any of CI's checks failing."""
-    checks = {"Clippy": ["cargo", "clippy", *offline, "-p", "culprit-core", "-p", "culprit-workspace",
-                         "-p", "culprit-seventh-*", "--lib", "--", "-D", "warnings"],
-              "boundaries": [sys.executable, "-B", "dev/check-boundaries.py"],
-              "registry tests": ["cargo", "test", *offline, "-p", "culprit-workspace", "--lib", "registry::tests::"]}
-    silent = []
-    without = [("nothing", ())] + [(f"{edit.kind} in {edit.path}", (edit,)) for edit in EDITS] + [("every edit", EDITS)]
-    for left_out, edits in without:
-        apply(tree, [edit for edit in EDITS if edit not in edits])
-        noticed = None
-        for name, command in checks.items():
-            done = subprocess.run(command, cwd=tree, env=environment, capture_output=True, text=True)
-            if done.returncode:
-                output = done.stderr + done.stdout
-                reasons = [line.strip() for line in output.splitlines()
-                           if line.startswith("error") or "seventh" in line and "warning" not in line]
-                noticed = f"{name}: {reasons[0] if reasons else output[-200:]}"
-                break
-        print(f"  without {left_out}: {noticed or 'nothing fails'}", flush=True)
-        if edits and not noticed:
-            silent.append(left_out)
-        elif noticed and not edits:
-            sys.exit(f"The whole engine should pass these checks:\n{output[-3000:]}")
-    return silent
+def check_registration(tree, offline, environment):
+    """Both the positive and negative checks use normal CI entry points."""
+    for command in [
+        ["cargo", "clippy", *offline, "-p", "culprit-core", "-p", "culprit-workspace", "-p", "culprit-seventh-*",
+         "--lib", "--", "-D", "warnings"],
+        [sys.executable, "-B", "dev/check-boundaries.py"],
+        ["cargo", "test", *offline, "-p", "culprit-workspace", "--lib", "registry::tests::"],
+    ]:
+        subprocess.run(command, cwd=tree, env=environment, check=True)
+    register(tree, enabled=False)
+    result = subprocess.run([sys.executable, "-B", "dev/check-boundaries.py", "--source-only"],
+                            cwd=tree, env=environment, capture_output=True, text=True)
+    if not result.returncode or "culprit-seventh-host" not in result.stderr:
+        sys.exit(f"A host without a roster entry must be rejected by the host check.\n{result.stderr[-1000:]}")
+    print("Unregistered seventh host rejected.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scratch", type=Path)
     parser.add_argument("--offline", action="store_true", help="use only the packages that Cargo already has")
-    parser.add_argument("--steps", action="store_true", help="also leave out one edit after the other")
+    parser.add_argument("--steps", action="store_true", help="also verify rejection of an unregistered host")
     options = parser.parse_args()
-    if problems := over_target(EDITS):
-        sys.exit("\n".join(problems))
     tree = options.scratch.resolve() / "tree"
     shutil.rmtree(tree, ignore_errors=True)
     copy_checkout(ROOT, tree)
     shutil.copytree(ENGINE, tree, dirs_exist_ok=True)
     copy_policies(tree)
-    apply(tree, EDITS)
+    register(tree, enabled=True)
     # The lock file gains the engine's packages, so this can't be a locked build.
     offline = ["--offline"] if options.offline else []
     environment = {**os.environ, "CARGO_TARGET_DIR": str(tree.with_name("target"))}
-    done = subprocess.run(["cargo", "test", *offline, "-p", "culprit-seventh-host", "--test", "scan"],
+    done = subprocess.run(["cargo", "test", *offline, "-p", "culprit-seventh-trial", "--test", "scan"],
                           cwd=tree, stdout=subprocess.PIPE, text=True, env=environment)
     print(done.stdout)
     if done.returncode or "a_scan_of_the_new_engine" not in done.stdout:
-        sys.exit("A new engine needs more than the edits listed here, or its scan no longer becomes a report. Give the"
-                 " shared code a default for engines it doesn't know, or move the answer to the engine's own files.")
-    print(", ".join(f"{count} {kind}" for kind, count in Counter(edit.kind for edit in EDITS).items()))
-    if options.steps and (silent := unnoticed(tree, offline, environment)):
-        sys.exit("Nothing notices when these are forgotten: " + ", ".join(silent))
+        sys.exit("The registered engine must complete a scan through Workspace and share its report.")
+    print("1 roster row")
+    if options.steps:
+        check_registration(tree, offline, environment)
 
 
 if __name__ == "__main__":

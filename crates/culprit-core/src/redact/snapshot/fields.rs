@@ -215,15 +215,12 @@ impl SnapshotShare<'_> {
             plans,
             collect_shared_resources,
             collect_request_memory,
-            collect_memory_failures,
             collect_native_failures,
-            collect_session_memory,
-            collect_page_wait_targets,
-            collect_task_space,
+            optional_sources,
         } = options;
         public((window_minutes, top_queries, plans, collect_shared_resources, collect_request_memory));
-        public((collect_memory_failures, collect_native_failures, collect_session_memory));
-        public((collect_page_wait_targets, collect_task_space));
+        public(collect_native_failures);
+        public(optional_sources);
         if let Some(population) = workload_population {
             redact_native_identity(population);
         }

@@ -19,7 +19,7 @@ mod withheld;
 pub use response::{RequiredRows, ResponseRows};
 pub use saved_manifest::SavedInvestigation;
 
-pub const EXPORT_FORMAT_VERSION: u32 = 98;
+pub const EXPORT_FORMAT_VERSION: u32 = 99;
 pub const REPRESENTATION_VERSION: u32 = 8;
 
 /// Writes a value as it stands in the file that describes a capture. The limit of that file counts every byte, so it is one
@@ -198,7 +198,8 @@ pub struct CapturedRange {
     pub range: TelemetryRange,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ExportedRecord<Row> {
     pub format_version: u32,
     pub representation_version: u32,

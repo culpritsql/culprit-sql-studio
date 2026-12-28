@@ -1,7 +1,7 @@
 use super::*;
 use crate::capture_fixtures::commit_pipeline::{CommitPipelineCase as Case, commit_pipeline_fixture};
+use crate::capture_fixtures::mssql_test_ext::StorageRead;
 use culprit_core::evidence::{EvidenceCapture, NativeProjection};
-use culprit_core::telemetry::StorageRead;
 use culprit_core::{CommitPipelineFact, CommitPipelineReport};
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::plan::digest;
@@ -292,11 +292,12 @@ async fn commit_context_requires_each_selected_stream_and_its_declared_native_po
 /// here. An answer without these counters would read as if the log had written nothing.
 #[tokio::test]
 async fn counters_of_a_database_that_do_not_hold_up_give_no_answer_about_the_log() {
+    use crate::capture_fixtures::MssqlFact;
     use crate::capture_fixtures::performance_counters::database::{
         DatabasePerformanceCounterCase as Counters, database_performance_counter_evidence,
     };
     use culprit_core::analysis::commit_pipeline::explain_in;
-    use culprit_core::{facts::MssqlFact, telemetry::SourceObservation};
+    use culprit_core::telemetry::SourceObservation;
 
     let written = |report: &CommitPipelineReport| {
         report.facts.iter().any(|fact| {
@@ -640,21 +641,21 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let (mut io_src, mut io_rows) = crate::capture_fixtures::file_io::file_io_evidence_cases().remove(0);
         io_src.target = primary_target.clone();
         io_src.partition = primary_partition.clone();
-        io_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FileIo(f))) if f.kind == culprit_model::FileKind::Log)));
+        io_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::FileIo(f))) if f.kind == culprit_model::FileKind::Log)));
         if let SourceObservation::Snapshot { snapshot: hdr, header: None, scope: None } = &mut io_src.observation {
             hdr.records = io_rows.len() as u32;
             hdr.sources[0] = StateSourceCoverage::collected(hdr.sources[0].source.clone(), io_rows.len() as u32);
         }
 
         let (mut rate_src, mut rate_rows) =
-            crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases().remove(0);
+            crate::capture_fixtures::mssql_configured_log_rates::configured_log_rate_evidence_cases().remove(0);
         rate_src.target = primary_target.clone();
         rate_src.partition = primary_partition.clone();
-        rate_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(_))))));
+        rate_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::ConfiguredLogRateLimits(_))))));
         for rec in &mut rate_rows {
             if let TelemetryRecord::Operational(op) = rec
                 && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
+                    crate::capture_fixtures::MssqlFact::ConfiguredLogRateLimits(point),
                 )) = &mut op.body
             {
                 point.database_incarnation = primary_incarnation.clone();
@@ -674,7 +675,7 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         for rec in &mut hs_rows {
             if let TelemetryRecord::Operational(op) = rec
                 && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+                    crate::capture_fixtures::MssqlFact::HyperscaleLogComponent(point),
                 )) = &mut op.body
             {
                 point.database_incarnation = primary_incarnation.clone();

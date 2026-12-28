@@ -282,14 +282,14 @@ impl<'a> Connections<'a> {
     }
 
     #[cfg(feature = "collector")]
-    pub(crate) async fn observed_provider_admitted(
+    pub(crate) async fn observed_provider_admitted_on(
         &self,
-        name: &str,
+        route: &SavedRoute,
         admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission<'_>,
         budget: &culprit_protocol::CollectionBudget,
         roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
-        let route = self.saved_route(name)?.for_collection();
+        let route = route.clone().for_collection();
         let renew = || {
             let window = admission.start.renew(budget)?;
             window.check_start().map(|()| window.start_before())

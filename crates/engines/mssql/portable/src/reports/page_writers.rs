@@ -28,7 +28,8 @@ pub enum PageWriterRelation {
     Unavailable,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct PageWaitWriterReport<EvidenceRef, NativeContext, Maintenance> {
     pub source_state: Option<SourceState>,
@@ -44,7 +45,8 @@ pub struct PageWaitWriterReport<EvidenceRef, NativeContext, Maintenance> {
     pub entries: Vec<PageWaitWriterExplanation<EvidenceRef, Maintenance>>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct PageWaitWriterExplanation<EvidenceRef, Maintenance> {
     pub parent: EvidenceRef,

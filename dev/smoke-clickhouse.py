@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Native analytical correctness in an owned loopback ClickHouse fixture. No cloud or production access."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import subprocess
 import time
@@ -8,9 +10,13 @@ import urllib.request
 from telemetry_fixture import command, container_name, remove, run_test, test_binary
 
 IMAGE = "clickhouse/clickhouse-server@sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6851273833817a296bb327e63aa7a7"
-TESTS = (
+EVIDENCE_TESTS = (
     "adapter_conformance::clickhouse::functional::functional_contract_and_canonical_sets",
     "adapter_conformance::clickhouse::functional::evidence::typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter_epochs",
+    "adapter_conformance::clickhouse::functional::contradictions::two_copies_that_differ_in_any_column_show_neither",
+    "adapter_conformance::clickhouse::functional::waits::authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_evidence",
+)
+VIEW_TESTS = (
     "adapter_conformance::clickhouse::functional::query_store::the_views_count_the_same_read_of_an_interval_as_the_reader",
     "adapter_conformance::clickhouse::functional::query_store::the_guides_example_prints_the_total_with_what_it_leaves_out",
     "adapter_conformance::clickhouse::functional::query_store::history_that_no_published_analysis_covers_is_counted_once_per_interval",
@@ -19,8 +25,6 @@ TESTS = (
     "adapter_conformance::clickhouse::functional::arrivals::an_alert_tells_once_what_arrived_whenever_it_happened",
     "adapter_conformance::clickhouse::functional::open_incidents::the_status_counts_what_goes_on_and_names_what_it_leaves_out",
     "adapter_conformance::clickhouse::functional::several_analyses::every_list_leaves_out_what_another_analysis_of_the_read_overrules",
-    "adapter_conformance::clickhouse::functional::contradictions::two_copies_that_differ_in_any_column_show_neither",
-    "adapter_conformance::clickhouse::functional::waits::authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_evidence",
 )
 
 
@@ -43,8 +47,8 @@ def wait_for_engine(port):
 
 
 @contextmanager
-def fixture():
-    container = command(["docker", "run", "--detach", "--rm", *container_name("clickhouse"), "--label", "dev.culprit.clickhouse",
+def fixture(name="clickhouse"):
+    container = command(["docker", "run", "--detach", "--rm", *container_name(name), "--label", "dev.culprit.clickhouse",
                          "--memory", "2g", "--cpus", "2", "--publish", "127.0.0.1::8123",
                          "--env", "CLICKHOUSE_DB=culprit_fixture", "--env", "CLICKHOUSE_USER=culprit_fixture",
                          "--env", "CLICKHOUSE_PASSWORD=owned-fixture-password",
@@ -64,12 +68,28 @@ def fixture():
         remove(container)
 
 
-def main():
-    binary = test_binary("culprit-workspace", integration="all", features=("adapter-conformance",))
-    with fixture() as environment:
-        for test in TESTS:
+def check_group(binary, name, tests):
+    with fixture(name) as environment:
+        for test in tests:
+            print(f"Running {test}", flush=True)
             run_test(binary, test, environment)
 
 
+def main(*, parallel=False):
+    binary = test_binary("culprit-workspace", integration="all", features=("adapter-conformance",))
+    if not parallel:
+        check_group(binary, "clickhouse", (*EVIDENCE_TESTS, *VIEW_TESTS))
+        return
+
+    # Tests reset the schema. Each group owns a separate server, with one build shared by both.
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        evidence = workers.submit(check_group, binary, "clickhouse-evidence", EVIDENCE_TESTS)
+        views = workers.submit(check_group, binary, "clickhouse-views", VIEW_TESTS)
+        evidence.result()
+        views.result()
+
+
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--parallel", action="store_true", help="Run evidence and view tests on two isolated servers")
+    main(parallel=parser.parse_args().parallel)

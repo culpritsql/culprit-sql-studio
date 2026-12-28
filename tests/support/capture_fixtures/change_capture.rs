@@ -57,13 +57,13 @@ pub fn multiple_errors(family: MssqlChangeCaptureFamily, count: u32) -> (Collect
         let TelemetryRecord::Operational(record) = &mut row else { unreachable!() };
         match &mut record.body {
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCdc(point),
+                crate::capture_fixtures::MssqlFact::MssqlCdc(point),
             )) => {
                 point.position = position;
                 record.key = point.key().unwrap();
             }
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlChangeFeed(point),
+                crate::capture_fixtures::MssqlFact::MssqlChangeFeed(point),
             )) => {
                 point.position = position;
                 record.key = point.key().unwrap();

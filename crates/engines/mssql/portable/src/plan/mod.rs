@@ -84,9 +84,17 @@ pub const RUNTIME_INPUTS: RuntimeInputs<OwnerFacts> =
 
 pub const PLAN_HOOKS: Option<&'static PlanContributions<OwnerFacts>> = Some(&PlanContributions {
     runtime_inputs: Some(RUNTIME_INPUTS),
+    project_type_schema: Some(project_type_schema),
     insights: rules::contribute,
     view: view::contribute,
 });
+
+fn project_type_schema(
+    facts: &OwnerFacts,
+    words: &culprit_model::plan::PlanCurrentTypeSchemaView,
+) -> Option<serde_json::Value> {
+    facts.current_type_schema.as_deref().map(|schema| project_current_type_schema_json(schema, words))
+}
 
 fn compare_native_inputs(
     before: culprit_model::plan::NativeOperand<'_, OwnerFacts>,

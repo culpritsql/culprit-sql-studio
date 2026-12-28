@@ -21,6 +21,7 @@ use culprit_protocol::{
     collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_revision::{EpisodeHistory, NativeIncident, Recurrence, RevisionEpisode},
 };
+#[cfg(test)]
 mod mssql;
 
 impl ReportedEpisode for DiagnosticEpisode {

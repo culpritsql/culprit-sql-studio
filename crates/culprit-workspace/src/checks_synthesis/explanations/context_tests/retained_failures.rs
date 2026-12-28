@@ -204,7 +204,8 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
 
 #[tokio::test]
 async fn blank_native_event_text_cannot_name_who_failed_but_an_observed_client_keeps_its_exact_receipt() {
-    use culprit_core::facts::{EngineFact, MssqlFact};
+    use crate::capture_fixtures::MssqlFact;
+    use culprit_core::facts::EngineFact;
     use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 
     let (source, mut records) = diagnostic_original_evidence(Case::MssqlExtendedEvent);

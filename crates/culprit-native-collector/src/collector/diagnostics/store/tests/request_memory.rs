@@ -70,9 +70,9 @@ impl MemoryInvestigation {
         let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
-                    result,
-                })),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedRequestMemoryScope { result },
+                )),
             ..
         } = &mut source.observation
         else {

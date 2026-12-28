@@ -290,3 +290,42 @@ pub struct SeenByRead<'a> {
     pub waited: Option<Counter>,
     pub observed_at: &'a str,
 }
+
+/// Reopened capture rows and optional parent activity frame for explaining an engine's focused diagnosis.
+pub struct DiagnosisRead<'a, Source: HostSource, Request> {
+    pub source: &'a Source,
+    pub rows: Vec<(DiagnosticEvidenceRef, &'a Source::Row)>,
+    pub position: usize,
+    pub read_complete: bool,
+    pub poll: Option<&'a ActivityFrameEvidence<'a, Request, Source>>,
+    pub owner: culprit_model::Engine,
+    pub roster: &'a culprit_model::Roster,
+}
+
+impl<'a, Source: HostSource, Request> DiagnosisRead<'a, Source, Request> {
+    pub fn selected(&self) -> Result<&'a Source::Row> {
+        self.rows.get(self.position).map(|(_, row)| *row).ok_or_else(|| locate_error!(invalid_page()))
+    }
+
+    pub fn observations_for<'b>(&'b self, source_id: &'b str) -> impl Iterator<Item = &'a Source::Row> + 'b {
+        use crate::own_rows::StoredRow as _;
+        self.rows.iter().map(|(_, row)| *row).filter(move |row| row.sample().is_from(source_id))
+    }
+
+    pub fn sole_outcome(&self) -> Result<culprit_model::SourceOutcome> {
+        let header = self.source.operational_header().ok_or_else(|| locate_error!(invalid_page()))?;
+        let [coverage] = header.sources.as_slice() else {
+            return Err(locate_error!(invalid_page()));
+        };
+        culprit_model::coverage::read_outcome(coverage, self.rows.len(), self.read_complete)
+    }
+}
+
+/// How an engine's focused diagnosis explains itself from the reopened capture and optional parent poll.
+pub trait ExplainsDiagnosis<Source: HostSource, Request>: OwnAnswer {
+    fn needs_poll(&self) -> bool;
+    fn explain(
+        &self,
+        read: &DiagnosisRead<'_, Source, Request>,
+    ) -> Result<crate::derived_diagnosis::explanation::IncidentExplanation>;
+}

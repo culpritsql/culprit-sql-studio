@@ -2,7 +2,6 @@
 //! the selected scan for context. This service keeps confirmation, production and read-only guards in one place.
 
 use culprit_model::reports::dashboard::Dashboard;
-use std::borrow::Cow;
 
 use crate::{
     ConnectionInfo, catalog,
@@ -191,13 +190,7 @@ impl Execution<'_> {
         let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
         let sql = culprit_model::sql::table_preview_sql_for_grammar(engine.grammar(), options)?;
         let result = self
-            .read_on(
-                &route.name,
-                Some(&route),
-                &sql,
-                options.limit.clamp(1, culprit_model::limits::MAX_RESULT_ROWS),
-                true,
-            )
+            .read_on(&route, &sql, options.limit.clamp(1, culprit_model::limits::MAX_RESULT_ROWS), true)
             .await
             .map_err(|error| {
                 if error.code == ErrorCode::Timeout {
@@ -217,7 +210,17 @@ impl Execution<'_> {
     /// With `live`, sessions are read once too; if that fails, the "right now" tile says why and the rest still comes
     /// back.
     pub async fn dashboard(&self, name: &str, window_minutes: Option<u32>, live: bool) -> Result<Dashboard> {
-        let route = self.connections.saved_route(name)?;
+        let connection = self.connections.select(name)?;
+        self.dashboard_for(&connection, window_minutes, live).await
+    }
+
+    pub async fn dashboard_for(
+        &self,
+        connection: &SelectedConnection<'_>,
+        window_minutes: Option<u32>,
+        live: bool,
+    ) -> Result<Dashboard> {
+        let route = connection.route()?;
         Ok(self.dashboard_on(&route, window_minutes, live).await?.dashboard)
     }
 
@@ -238,21 +241,6 @@ impl Execution<'_> {
             selected.dashboard = self.dashboard_live_on(route, selected.dashboard).await?.dashboard;
         }
         Ok(selected)
-    }
-
-    /// Bind the selected dashboard to the same route for later live refreshes.
-    pub fn select_dashboard(&self, name: &str, target: crate::ReportTarget<'_>) -> Result<(Dashboard, Option<String>)> {
-        let Some(route) = self.connections.optional_saved_route(name)? else {
-            // The desktop also displays independent offline replays, which have no live route.
-            let crate::ReportTarget::Latest(options) = target else {
-                return Err(crate::store::connection_not_found(name));
-            };
-            let report = self.reports.latest(name, options)?.ok_or_else(|| crate::reporting::no_saved_report(name))?;
-            let mut dashboard = crate::dashboard_report_in(&crate::resolve_report(&report, self.reports.roster)?);
-            dashboard.connection = name.into();
-            return Ok((dashboard, None));
-        };
-        self.select_dashboard_on(&route, target)
     }
 
     /// Bind the selected dashboard to the displayed connection's verified route.
@@ -283,8 +271,8 @@ impl Execution<'_> {
         report_id: &str,
         binding: &str,
     ) -> Result<culprit_core::DashboardLive> {
-        let route = self.connections.saved_route(name)?;
-        self.dashboard_live_bound_on(&route, report_id, binding).await
+        let connection = self.connections.select(name)?;
+        self.dashboard_live_for(&connection, report_id, binding).await
     }
 
     /// Refresh live dashboard sessions on the displayed connection's verified route.
@@ -402,8 +390,8 @@ impl Execution<'_> {
     /// The actual plan of a query's last run as the engine kept it (SQL Server 2019+ with LAST_QUERY_PLAN_STATS).
     /// Never runs the query; other engines say why they can't and how to measure it instead.
     pub async fn last_actual_plan(&self, name: &str, request: QueryPlanRequest<'_>) -> Result<PreparedPlan> {
-        let route = self.connections.saved_route(name)?;
-        self.last_actual_plan_on(&route, request).await
+        let connection = self.connections.select(name)?;
+        self.last_actual_plan_for(&connection, request).await
     }
 
     /// The retained actual plan on the displayed connection's verified route.
@@ -547,8 +535,8 @@ impl Execution<'_> {
     /// A plan for a query from the latest report: the stored plan when the engine keeps them (Query Store), otherwise an
     /// estimated plan of the query text. Never executes the statement.
     pub async fn query_plan(&self, name: &str, request: QueryPlanRequest<'_>) -> Result<PreparedPlan> {
-        let route = self.connections.saved_route(name)?;
-        self.query_plan_on(&route, request).await
+        let connection = self.connections.select(name)?;
+        self.query_plan_for(&connection, request).await
     }
 
     /// A query plan on the displayed connection's verified route.
@@ -959,9 +947,16 @@ impl Execution<'_> {
     }
 
     /// Revalidate the original saved route and native target before signalling. Production always refuses.
-    pub async fn interrupt_session(&self, request: &SessionActionRequest) -> Result<SessionActionOutcome> {
-        let name = &request.route.connection;
-        let route = self.connections.saved_route(name)?;
+    pub async fn interrupt_session(
+        &self,
+        connection: &SelectedConnection<'_>,
+        request: &SessionActionRequest,
+    ) -> Result<SessionActionOutcome> {
+        let name = connection.name();
+        let route = connection.route()?;
+        if name != request.route.connection {
+            return Err(SessionActionTarget::changed());
+        }
         if route.stored.environment.is_production() {
             return Err(Error::new(
                 ErrorCode::PermissionDenied,
@@ -1008,13 +1003,13 @@ impl Execution<'_> {
     /// `ConfirmationRequired` with what the statement does, for the question to ask.
     async fn run_with_immediate_consent<T>(
         &self,
-        name: &str,
+        connection: &SelectedConnection<'_>,
         sql: &str,
         limit: usize,
         confirmed: bool,
         publish: impl FnOnce(ResultSet) -> Result<T>,
     ) -> Result<T> {
-        let route = self.connections.saved_route(name)?;
+        let route = connection.route()?;
         self.run_and_publish(&route, sql, limit, confirmed, || route.changed_error(), publish).await
     }
 
@@ -1043,7 +1038,6 @@ impl Execution<'_> {
         confirmed: bool,
         dispatched: &mut bool,
     ) -> Result<ResultSet> {
-        let name = &route.name;
         let limit = limit.min(culprit_model::limits::MAX_RESULT_ROWS);
         let (info, engine) = self.connections.connection_at_route_in(route, self.reports.roster)?;
         let check = culprit_model::sql::check_for_grammar(sql, engine);
@@ -1062,7 +1056,7 @@ impl Execution<'_> {
             return Err(error);
         }
         if check.reads_only {
-            return self.read_on_with_dispatch(name, Some(route), sql, limit, false, dispatched).await;
+            return self.read_on_with_dispatch(route, sql, limit, false, dispatched).await;
         }
         // An engine Culprit only reads (a SQLite file, opened read-only) never changes: say so before asking anyone to
         // confirm.
@@ -1108,38 +1102,42 @@ impl Execution<'_> {
     /// proves it reads; Postgres and MySQL run it in a read-only transaction, and SQL Server, which has none, inside a
     /// transaction that is always rolled back.
     pub async fn run_read(&self, name: &str, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.read(name, sql, limit, false).await
+        let connection = self.connections.select(name)?;
+        self.run_read_for(&connection, sql, limit).await
     }
 
-    async fn read(&self, name: &str, sql: &str, limit: usize, preview: bool) -> Result<ResultSet> {
-        self.read_on(name, None, sql, limit, preview).await
+    pub async fn run_read_for(
+        &self,
+        connection: &SelectedConnection<'_>,
+        sql: &str,
+        limit: usize,
+    ) -> Result<ResultSet> {
+        let route = connection.route()?;
+        self.read_on(&route, sql, limit, false).await
     }
 
     pub(crate) async fn read_on(
         &self,
-        name: &str,
-        route: Option<&SavedRoute>,
+        route: &SavedRoute,
         sql: &str,
         limit: usize,
         preview: bool,
     ) -> Result<ResultSet> {
-        self.read_on_with_dispatch(name, route, sql, limit, preview, &mut false).await
+        self.read_on_with_dispatch(route, sql, limit, preview, &mut false).await
     }
 
     async fn read_on_with_dispatch(
         &self,
-        name: &str,
-        route: Option<&SavedRoute>,
+        route: &SavedRoute,
         sql: &str,
         limit: usize,
         preview: bool,
         dispatched: &mut bool,
     ) -> Result<ResultSet> {
         let limit = limit.min(culprit_model::limits::MAX_RESULT_ROWS);
-        let route = self.execution_route(name, route)?;
-        let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
+        let (_, engine) = self.connections.connection_at_route_in(route, self.reports.roster)?;
         let statement = culprit_model::sql::read_only_statement_for_grammar(sql, engine)?;
-        let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
+        let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::statement(
             if preview { culprit_model::limits::PREVIEW_TIMEOUT } else { culprit_model::limits::QUERY_TIMEOUT },
@@ -1148,7 +1146,7 @@ impl Execution<'_> {
                 // exactly one statement, and a read.
                 let spec = engine.spec();
                 let server_checked =
-                    match self.connections.forget_rejected(&route, provider.statement_types(statement).await)? {
+                    match self.connections.forget_rejected(route, provider.statement_types(statement).await)? {
                         Some(types) if !(types.len() == 1 && types[0].reads_only) => {
                             return Err(Error::new(ErrorCode::PermissionDenied, t!("engine.execution.reads_only"))
                                 .with_hint(reads_as(&types)));
@@ -1156,7 +1154,7 @@ impl Execution<'_> {
                         Some(_) => true,
                         None => false,
                     };
-                self.connections.require_current_route(&route)?;
+                self.connections.require_current_route(route)?;
                 // Every built-in Provider::run / preview enforces its own read-only session or rolled-back transaction.
                 crate::RequestOperation::begin_commit()?;
                 *dispatched = true;
@@ -1167,7 +1165,7 @@ impl Execution<'_> {
                     provider.run(statement, limit).await
                 };
                 let read = crate::RequestOperation::record_result(read, crate::EffectReceipt::ApprovedReadCompleted);
-                let mut result = self.connections.forget_rejected(&route, read)?;
+                let mut result = self.connections.forget_rejected(route, read)?;
                 // Say so when the second opinion couldn't be asked for: the person (or the agent's approver) should know.
                 if !server_checked && spec.validates_statements_on_server() {
                     result.messages.push(t!("engine.execution.no_showplan", engine = spec.label()));
@@ -1177,13 +1175,6 @@ impl Execution<'_> {
         )
         .await;
         observed.finish(result).await
-    }
-
-    fn execution_route<'r>(&self, name: &str, route: Option<&'r SavedRoute>) -> Result<Cow<'r, SavedRoute>> {
-        Ok(match route {
-            Some(route) => Cow::Borrowed(route),
-            None => Cow::Owned(self.connections.saved_route(name)?),
-        })
     }
 
     /// Databases, tables, views and columns for editor completion, read live through the read-only run path.
@@ -1299,7 +1290,18 @@ impl Execution<'_> {
     /// Run one statement with immediate consent. Interactive approval uses the route-bound editor API.
     /// Proven reads use a read-only transaction. Production writes require explicit confirmation.
     pub async fn run(&self, name: &str, sql: &str, limit: usize, confirmed: bool) -> Result<ResultSet> {
-        self.run_with_immediate_consent(name, sql, limit, confirmed, Ok).await
+        let connection = self.connections.select(name)?;
+        self.run_for(&connection, sql, limit, confirmed).await
+    }
+
+    pub async fn run_for(
+        &self,
+        connection: &SelectedConnection<'_>,
+        sql: &str,
+        limit: usize,
+        confirmed: bool,
+    ) -> Result<ResultSet> {
+        self.run_with_immediate_consent(connection, sql, limit, confirmed, Ok).await
     }
 
     /// Run a saved query on `connection` (default: the one it was saved for), with the same rules as `run`.
@@ -1315,7 +1317,8 @@ impl Execution<'_> {
             Error::invalid(culprit_model::t!("engine.workspace.query_without_connection", name = &query.name))
                 .with_hint(culprit_model::t!("engine.workspace.query_without_connection_hint"))
         })?;
-        self.run_with_immediate_consent(target, &query.sql, limit, confirmed, |result| {
+        let selected = self.connections.select(target)?;
+        self.run_with_immediate_consent(&selected, &query.sql, limit, confirmed, |result| {
             self.saved.touch(&query.name)?;
             Ok(result)
         })

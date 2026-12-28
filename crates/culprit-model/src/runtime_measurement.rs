@@ -249,6 +249,12 @@ pub trait RuntimePageStatistics {
     fn is_valid(&self) -> bool;
 }
 
+impl RuntimePageStatistics for crate::workload::NoRemoteReads {
+    fn is_valid(&self) -> bool {
+        match *self {}
+    }
+}
+
 impl RuntimePageStatistics for std::convert::Infallible {
     fn is_valid(&self) -> bool {
         match *self {}
@@ -265,7 +271,7 @@ pub struct RuntimeMeasurement<PageStatistics> {
     pub metrics: Vec<RuntimeMetric>,
     /// Source-qualified remote 8-KiB page reads of these same executions. Native integer
     /// statistics remain exact and independent from physical/local-cache reads and execution time.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub page_server_reads: Option<Box<PageStatistics>>,
     /// Whether the plan was forced when the source was read. `None` if nobody read it.

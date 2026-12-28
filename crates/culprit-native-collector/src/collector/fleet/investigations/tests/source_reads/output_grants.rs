@@ -2,6 +2,7 @@
 
 use super::super::support::missing_right;
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use crate::capture_fixtures::output_grant::OutputGrantCase;
 use crate::capture_fixtures::output_grant::output_grant_original;
 use crate::capture_fixtures::output_grant::output_grant_result;

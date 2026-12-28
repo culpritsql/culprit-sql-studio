@@ -1,7 +1,7 @@
 //! Query Store fragment reports retain one original read and its individual row references.
 use super::page_reads::{PageServerReadExplanation, PageServerReadStatistics};
 use culprit_model::{
-    Metric, SourceState,
+    Metric, SourceState, TelemetryInterval,
     runtime_measurement::{NativeMeasurementKey, RuntimeMetricKey, RuntimeMetricUnit},
 };
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,7 @@ pub struct QueryRuntimeFragmentEntry<Ref> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 #[ts(export)]
-pub struct QueryRuntimeFragmentReport<Ref, Read, Description> {
+pub struct QueryRuntimeFragmentReport<Ref, Read> {
     pub source: String,
     pub source_state: SourceState,
     pub source_reason: Option<culprit_model::i18n::ReportText>,
@@ -51,7 +51,7 @@ pub struct QueryRuntimeFragmentReport<Ref, Read, Description> {
     pub references_complete: Option<bool>,
     pub presentation_limited: bool,
     pub read: Option<Box<Read>>,
-    pub description: Option<Box<Description>>,
+    pub history_interval: Option<TelemetryInterval>,
     pub collected_from: Option<String>,
     pub collected_until: Option<String>,
     pub entries: Vec<QueryRuntimeFragmentEntry<Ref>>,
@@ -74,7 +74,7 @@ pub struct QueryWaitFragmentEntry<Ref> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 #[ts(export)]
-pub struct QueryWaitFragmentReport<Ref, Read, Description, Capture, Coverage> {
+pub struct QueryWaitFragmentReport<Ref, Read, Capture, Coverage> {
     pub source: String,
     pub source_state: SourceState,
     pub source_reason: Option<culprit_model::i18n::ReportText>,
@@ -91,7 +91,7 @@ pub struct QueryWaitFragmentReport<Ref, Read, Description, Capture, Coverage> {
     pub presentation_limited: bool,
     /// Indivisible original metadata stays absent after sharing/withdrawal.
     pub read: Option<Box<Read>>,
-    pub description: Option<Box<Description>>,
+    pub history_interval: Option<TelemetryInterval>,
     pub collected_from: Option<String>,
     pub collected_until: Option<String>,
     pub entries: Vec<QueryWaitFragmentEntry<Ref>>,

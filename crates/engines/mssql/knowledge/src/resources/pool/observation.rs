@@ -223,7 +223,7 @@ impl MssqlPoolNativeAuthority {
 impl MssqlPoolCurrentAuthority {
     pub fn accepts_tempdb_capacity(
         &self,
-        space: &crate::resources::space::OperationalSpace,
+        space: &crate::resources::space::MssqlOperationalSpace,
         bounds: &culprit_model::ObservationBounds,
     ) -> bool {
         self.native.as_ref().and_then(|native| native.before.observed()).is_some()

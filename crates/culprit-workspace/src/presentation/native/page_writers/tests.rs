@@ -1,7 +1,10 @@
-use super::*;
+use crate::capture_fixtures::mssql_test_ext::{MssqlFact, PageWaitWriterObservation};
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_evidence;
 use crate::disclosure_probe::{PASSWORD, SHOWN_CLIENT, stored_client};
+use culprit_check_kit::presentation::{
+    request_labels::optional as label, statement, work_summary::OBSERVATION_DETAIL_CHARS,
+};
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::ReportText;
@@ -11,7 +14,13 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
     t,
 };
-use culprit_mssql::request_work::page_waits::writers::PageWriterTargetState;
+use culprit_mssql::{
+    presentation::{
+        PageWaitWriterReport,
+        page_writers::{MAX_WRITER_LIMITATIONS, original_target, page_wait_writers},
+    },
+    request_work::page_waits::writers::PageWriterTargetState,
+};
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 fn report(case: PageWriterCase, row_available: bool, source_available: bool) -> PageWaitWriterReport {
@@ -28,19 +37,14 @@ fn report_with(
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                focus, ..
-            })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. })),
     } = &source.observation
     else {
         panic!()
     };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWaitWriters(row),
-            )),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitWriters(row))),
         ..
     }) = &rows[0]
     else {

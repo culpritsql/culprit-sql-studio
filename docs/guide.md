@@ -577,8 +577,8 @@ Reopening a connection renders its last report from disk immediately; a fresh SQ
 
 - **Checks** can run on a portable scan or a full report. Supply a `culprit_check_kit::Check` to the
   registry used by `culprit_checks::analyze`, or register a `culprit_core::Check` with `Workspace::with_check`.
-- **Engines** supply [`ProviderReads` and `Provider`](../crates/culprit-provider-contract/src/provider.rs) for observations
-  and interactive work. Workspace installs built-in drivers behind Cargo features. An embedder can use
+- **Engines** supply [typed reads](../crates/culprit-provider-contract/src/lib.rs). Workspace installs the selected
+  [providers](../crates/culprit-provider-roster/src/provider.rs) behind Cargo features. An embedder can use
   `Workspace::with_provider` to install a provider at runtime.
 
 ## Safety

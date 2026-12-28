@@ -153,12 +153,6 @@ after = "            MssqlBackupHistoryObservation"
 insert = "            MssqlSecurityPredicate"
 
 [[step]]
-name = "request"
-file = "crates/engines/mssql/provider/src/lib.rs"
-after = "pub use activity::ActivityApproval;"
-insert = "pub use culprit_mssql_knowledge::catalog::reads::security_predicates::SecurityPredicatesRequest;"
-
-[[step]]
 name = "script-arm"
 file = "crates/engines/mssql/provider/src/telemetry/held/tests.rs"
 after = "        Reader::MissingIndexes => frozen::missing_indexes(read).await,"
@@ -206,32 +200,33 @@ pub(in crate::telemetry) async fn security_predicates(read: &CaptureRead) -> Vec
 
 [[step]]
 name = "binding"
-file = "crates/engines/mssql/host/src/captures/security_predicate.rs"
+file = "crates/culprit-provider-roster/src/bindings/mssql/captures/security_predicate.rs"
 new = "binding.rs"
 
 [[step]]
 name = "binding-module"
-file = "crates/engines/mssql/host/src/captures.rs"
+file = "crates/culprit-provider-roster/src/bindings/mssql/captures.rs"
 after = "mod retained_history_source;"
 insert = "mod security_predicate;"
 
 [[step]]
-name = "workspace-arm"
-file = "crates/engines/mssql/host/src/declared.rs"
+name = "binding-arm"
+file = "crates/culprit-provider-roster/src/bindings/mssql/declared.rs"
 after = "            Reader::MissingIndexes => self.frozen_source::<MissingIndexesRequest>(read, request, approval),"
 insert = """
             Reader::SecurityPredicates => {
-                self.frozen_source::<culprit_mssql_provider::SecurityPredicatesRequest>(read, request, approval)
+                use culprit_mssql::catalog::reads::security_predicates::SecurityPredicatesRequest;
+                self.frozen_source::<SecurityPredicatesRequest>(read, request, approval)
             }"""
 
-# Steps that only the tests of the host package and of Workspace ask for. Leaving one out isn't tried, because that takes all of them.
+# Steps that only the tests of Provider Roster and Workspace ask for. Leaving one out isn't tried, because that takes all of them.
 [[step]]
 name = "builtin-list"
-file = "crates/engines/mssql/host/src/builtin_safety.rs"
+file = "crates/culprit-provider-roster/src/bindings/mssql/builtin_safety.rs"
 within = "pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &["
 after = '    "mssql.retained-plans",'
 insert = '    "mssql.security-predicates",'
-pinned = "The host package's only_bounded_dmv_and_catalog_metadata_readers_are_source_validated_and_page_headers_stay_unqualified"
+pinned = "Provider Roster's only_bounded_dmv_and_catalog_metadata_readers_are_source_validated_and_page_headers_stay_unqualified"
 
 [[step]]
 name = "enrolled-list"
@@ -243,7 +238,7 @@ pinned = "Workspace's standard_builtin_mssql_enrollment_needs_no_operator_receip
 
 [[step]]
 name = "catalog-count"
-file = "crates/engines/mssql/host/src/recipes/tests.rs"
+file = "crates/culprit-provider-roster/src/bindings/mssql/recipes/tests.rs"
 within = "fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keeps_his() {"
 after = "        .collect::<Vec<_>>();"
-pinned = "The host package's a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keeps_his"
+pinned = "Provider Roster's a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keeps_his"

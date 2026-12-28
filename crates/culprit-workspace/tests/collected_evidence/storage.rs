@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::mssql_test_ext::StorageRead;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 use crate::capture_fixtures::{own_reports, storage::StorageCase};

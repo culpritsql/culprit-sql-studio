@@ -12,7 +12,7 @@ use culprit_mssql::pressure_checks::storage_capacity::{
     CAPACITY_ATTENTION_PERCENT, CAPACITY_WARNING_PERCENT, DECLARATION,
 };
 use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
-use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
+use culprit_mssql::resources::space::{MssqlOperationalSpace, StoragePopulation};
 use culprit_protocol::ObservationReadContext;
 
 fn findings(snapshot: &Snapshot) -> Vec<Finding> {
@@ -24,7 +24,7 @@ fn snapshot(total: u64, used: u64) -> Snapshot {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/storage.native.json")))
             .unwrap();
-    let mut native: OperationalSpace = serde_json::from_value(fixture["space"].clone()).unwrap();
+    let mut native: MssqlOperationalSpace = serde_json::from_value(fixture["space"].clone()).unwrap();
     native.total_bytes = Some(Counter::new(total));
     native.used_bytes = Some(Counter::new(used));
     native.growth_enabled = Some(false);

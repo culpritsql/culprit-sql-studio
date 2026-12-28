@@ -2,13 +2,16 @@
 
 use super::{EngineFact, ask};
 use crate::{CommitPipelineFact, Observation};
-use culprit_check_kit::{
-    own_cleanup::OwnCleanup,
-    own_commits::{CommitRow, CommitWords, OwnCommits},
-    own_health::OwnHealth,
-};
+#[cfg(engine_answers = "cleanup")]
+use culprit_check_kit::own_cleanup::OwnCleanup;
+#[cfg(engine_answers = "commits")]
+use culprit_check_kit::own_commits::OwnCommits;
+use culprit_check_kit::own_commits::{CommitRow, CommitWords};
+#[cfg(engine_answers = "health")]
+use culprit_check_kit::own_health::OwnHealth;
 use culprit_model::{Error, Result, locate_error, t, time::ResetMarker};
 use culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal;
+#[cfg(engine_answers = "commits")]
 use std::borrow::Cow;
 
 impl EngineFact {
@@ -32,6 +35,10 @@ impl EngineFact {
     }
 
     /// The row of the report on commits that this fact is, if its engine puts it there.
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(unreachable_code, reason = "EngineFact is uninhabited in a host without native engines.")
+    )]
     pub(crate) fn commit_observation(&self, original: CommitPipelineOriginal) -> Option<CommitPipelineFact> {
         Some(match self.commit_row()? {
             CommitRow::FileIo(point) => CommitPipelineFact::FileIo { original, point: Box::new(point.clone()) },

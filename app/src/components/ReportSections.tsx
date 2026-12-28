@@ -35,7 +35,6 @@ function renderSection(scanId: string, section: ReportSection): ReactElement | n
       return section.detail.kind === "maintenance_progress"
         ? <MaintenanceProgress key={key} header={section.header} report={section.detail.body} />
         : null;
-    case "native":
     case "engine":
       return null;
   }

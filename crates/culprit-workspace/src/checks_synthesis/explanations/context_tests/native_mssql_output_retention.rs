@@ -8,13 +8,12 @@
 //!    without inferring HTTP calls, application loops, sustained duration, or network faults.
 
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use crate::registry::mssql_server_tests::{FixtureSource, capture_request};
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_model::{
-    NativeActivityIdentity, engine_access::EngineAccess, error::Result, identity::FocusedRequestMembership,
-};
+use culprit_model::{NativeActivityIdentity, error::Result, identity::FocusedRequestMembership};
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -97,11 +96,10 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
     eprintln!("owned mssql output retention phase: evaluate OutputGrantRetention active + ended + resolved Gold");
     // 1. Verify OutputGrantRetention positive, ended, and resolved Gold.
     let roster = culprit_portable_roster::builtin_roster();
-    let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::MSSQL)?);
     let basis_original = r_basis.verified_original()?;
-    let (grant_answer, active) = evaluate_grant(&basis_original, r_grant, &output_focus, &output_id, access)?;
+    let (grant_answer, active) = evaluate_grant(&basis_original, r_grant, &output_focus, &output_id)?;
     assert_eq!(active, OutputGrantRetentionStatus::Observed);
-    let (_, ended) = evaluate_grant(&basis_original, r_grant_ended, &output_focus, &output_id, access)?;
+    let (_, ended) = evaluate_grant(&basis_original, r_grant_ended, &output_focus, &output_id)?;
     assert_ne!(ended, OutputGrantRetentionStatus::Observed);
 
     let answered_output_ep = output_ep
@@ -325,7 +323,6 @@ fn evaluate_grant(
     capture: &SynthesisCapture,
     focus: &SourceReadFocus,
     output_id: &NativeActivityIdentity,
-    access: EngineAccess,
 ) -> Result<(OutputGrantRetentionAnswer, OutputGrantRetentionStatus)> {
     let activity = basis
         .records()
@@ -341,7 +338,7 @@ fn evaluate_grant(
         panic!("expected OutputGrantRetention")
     };
     let read = CapturedRows::<culprit_core::Observation>::reconstruct(&result)?;
-    let report = culprit_core::analysis::output_grant_retention::explain(focus, &answer, read.as_read(), access)?;
+    let report = super::output_grant::standalone(focus, &answer, read.as_read())?;
     Ok((*answer, report.status))
 }
 

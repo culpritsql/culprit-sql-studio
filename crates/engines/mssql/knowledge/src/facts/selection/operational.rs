@@ -112,7 +112,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             Self::DatabaseProperties(point) => point.fits_source(source),
             Self::MssqlInstanceResources(point) => point.fits_source(source),
             Self::MssqlDatabaseFile(file) => StorageRow::DatabaseFile(file).fits_source(source),
-            Self::OperationalSpace(space) => space.fits_source(source),
+            Self::MssqlOperationalSpace(space) => space.fits_source(source),
             Self::Queue(_) | Self::FileIo(_) => dataset == DatasetFields::Operational,
             Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) => {
                 matches!(dataset, DatasetFields::Cleanup | DatasetFields::Operational)

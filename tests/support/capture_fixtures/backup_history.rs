@@ -166,14 +166,14 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
             MSSQL_BACKUP_HISTORY_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlBackupHistory(Box::new(point)),
+                crate::capture_fixtures::MssqlFact::MssqlBackupHistory(Box::new(point)),
             )),
         )));
     }
     if case == BackupHistoryCase::MultipleRecords {
         let TelemetryRecord::Operational(first) = &records[0] else { unreachable!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlBackupHistory(first),
+            crate::capture_fixtures::MssqlFact::MssqlBackupHistory(first),
         )) = &first.body
         else {
             unreachable!()
@@ -189,7 +189,7 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
             MSSQL_BACKUP_HISTORY_SOURCE,
             next.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlBackupHistory(Box::new(next)),
+                crate::capture_fixtures::MssqlFact::MssqlBackupHistory(Box::new(next)),
             )),
         )));
     }
@@ -214,7 +214,7 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            culprit_core::facts::MssqlFact::BackupHistoryScope { scope: Box::new(scope), database_writable: true },
+            crate::capture_fixtures::MssqlFact::BackupHistoryScope { scope: Box::new(scope), database_writable: true },
         ),
     };
     assert!(recorded_context(&source).is_ok());
@@ -231,7 +231,7 @@ pub fn assert_backup_history_capture(
     for row in capture.records() {
         let TelemetryRecord::Operational(observation) = &row.row().record else { panic!("native backup record") };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
+            crate::capture_fixtures::MssqlFact::MssqlBackupHistory(point),
         )) = &observation.body
         else {
             panic!("native backup point")
@@ -242,7 +242,7 @@ pub fn assert_backup_history_capture(
             match &rows[point.position as usize - 1] {
                 TelemetryRecord::Operational(row) => match &row.body {
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
+                        crate::capture_fixtures::MssqlFact::MssqlBackupHistory(point),
                     )) => point.record.clone(),
                     _ => unreachable!(),
                 },

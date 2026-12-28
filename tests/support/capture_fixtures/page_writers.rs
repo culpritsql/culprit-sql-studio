@@ -94,7 +94,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWait(page),
+                crate::capture_fixtures::MssqlFact::PageWait(page),
             )),
         ..
     }) = &records[0]
@@ -139,7 +139,10 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
     let page_record = operational(page.clone());
     let SourceObservation::Snapshot {
         snapshot,
-        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageWaitTargetsScope {
+                ..
+            })),
         ..
     } = &mut page_source.observation
     else {
@@ -213,7 +216,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
                 records: 1,
                 sources: vec![coverage],
             },
-            culprit_core::facts::MssqlFact::PageWaitWritersScope {
+            crate::capture_fixtures::MssqlFact::PageWaitWritersScope {
                 focus: Box::new(focus),
                 database_writable: Some(true),
             },
@@ -222,8 +225,9 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
     let context = source.snapshot_read_context().unwrap();
     let SourceObservation::Snapshot {
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                focus, ..
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageWaitWritersScope {
+                focus,
+                ..
             })),
         ..
     } = &source.observation
@@ -235,7 +239,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         source.source.clone(),
         row.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageWaitWriters(Box::new(row)),
+            crate::capture_fixtures::MssqlFact::PageWaitWriters(Box::new(row)),
         )),
     );
     PageWriterFixture {
@@ -433,7 +437,7 @@ fn operational(page: PageWaitObservation) -> TelemetryRecord {
         page.source.clone(),
         page.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+            crate::capture_fixtures::MssqlFact::PageWait(Box::new(page)),
         )),
     ))
 }

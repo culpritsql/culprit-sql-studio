@@ -289,8 +289,8 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let fixture_roster = culprit_portable_roster::builtin_roster();
     let postgres = crate::test_support::engine(&fixture_roster, &culprit_portable_roster::engine_ids::POSTGRES);
     let mut expected = [
-        "18addf9f32e3d939e4750171c09553bb6e0f41874b9b14aebf46cdd881e4bb02",
-        "94925410505cfe4794bc7e5663a4360e90301c0ddf495d694521b1caef38b380",
+        "3d58e5b882c5946426bc6eb0305a0f35aced49796d3bb2e9114ad1f7d807bb3c",
+        "760f73c6bb56a48de5391e8ad4ccb77e1b9b365fa56d5a840b4a5145cc48af95",
     ]
     .into_iter();
     let identity = NativeQueryIdentity { query_id: "query".into(), qualifiers: Default::default() };
@@ -597,8 +597,7 @@ fn export_checks_history_instants_before_native_history_membership() {
     }
 }
 
-#[test]
-fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
+fn native_constraint(definition: CatalogExpression) -> ObjectDefinitionFact {
     use crate::facts::{EngineFact, MssqlFact};
 
     let ms_identity = |object_id| MssqlObjectIdentity {
@@ -606,6 +605,47 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
         object_id,
         created_without_offset: "2026-10-11T12:00:00".into(),
     };
+    ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlCheckConstraint(Box::new(MssqlCheckConstraint {
+        identity: ms_identity(11),
+        schema: "sample".into(),
+        name: "positive_total".into(),
+        modified_without_offset: "2026-10-11T12:00:00".into(),
+        parent: ms_identity(4),
+        parent_schema: "sample".into(),
+        parent_table: "orders".into(),
+        parent_column_id: 0,
+        definition,
+        disabled: false,
+        trusted: true,
+        not_for_replication: false,
+        system_named: false,
+        uses_database_collation: false,
+    }))))
+}
+
+#[test]
+fn export_rechecks_a_native_constraint_marked_as_redacted_and_seals_only_the_disclosed_expression() {
+    let owner = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    let raw = "reference <> 'private-order-reference'";
+    let disclosed = CatalogExpression::sql_for_grammar(raw, owner.grammar(), 128);
+    // A valid digest authenticates these bytes. It does not prove that the claimed redaction happened.
+    let supplied =
+        CatalogExpression { payload: DefinitionPayload::from_redacted_text(raw.into()), ..disclosed.clone() };
+    assert_ne!(supplied, disclosed);
+    let mut row = ObjectDefinitionRecord::new("sample-constraints".into(), native_constraint(supplied)).unwrap();
+    let original = row.clone();
+    row.normalize_for_export(owner.spec()).unwrap();
+    assert_eq!(row.fact, native_constraint(disclosed));
+    assert_eq!(row.key, original.key);
+    assert_ne!(row.version, original.version);
+    assert!(row.is_valid());
+    let sealed = row.clone();
+    row.normalize_for_export(owner.spec()).unwrap();
+    assert_eq!(row, sealed);
+}
+
+#[test]
+fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     let mssql_roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mssql = mssql_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let pg_roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
@@ -627,24 +667,8 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     };
     let catalog_record =
         |fact| TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(source_name.into(), fact).unwrap());
-    let native_row = catalog_record(ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlCheckConstraint(
-        Box::new(MssqlCheckConstraint {
-            identity: ms_identity(11),
-            schema: "sample".into(),
-            name: "positive_total".into(),
-            modified_without_offset: "2026-10-11T12:00:00".into(),
-            parent: ms_identity(4),
-            parent_schema: "sample".into(),
-            parent_table: "orders".into(),
-            parent_column_id: 0,
-            definition: CatalogExpression::sql_for_grammar("total > 0", mssql.grammar(), 128),
-            disabled: false,
-            trusted: true,
-            not_for_replication: false,
-            system_named: false,
-            uses_database_collation: false,
-        }),
-    ))));
+    let native_row =
+        catalog_record(native_constraint(CatalogExpression::sql_for_grammar("total > 0", mssql.grammar(), 128)));
     let portable_row = catalog_record(ObjectDefinitionFact::NativeCatalog(Box::new(NativeCatalogDefinition {
         identity: NativeIdentity::new("sample-table"),
         object_type: "table".into(),
@@ -656,7 +680,7 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     let matched = source(mssql, SnapshotDataset::CheckConstraints);
     let exported = ExportedRecord::new_in(&matched, &capture, native_row.clone(), mssql).unwrap();
-    assert_eq!(exported.payload_sha256().unwrap(), "5046930bd03f96bf96013102318e2eb089fa0f5846ae93e501a765dad6eee839");
+    assert_eq!(exported.payload_sha256().unwrap(), "4572e46c394a57964fd7091435c430823477a8cac2518ef4758fec440cc6d3f0");
 
     for mut broken in [matched.clone(), source(pg, SnapshotDataset::CheckConstraints)] {
         broken.partition = SourcePartition::InstanceLocal { member: None, epoch: Some(String::new()) };

@@ -94,5 +94,27 @@ pub fn words(queue: culprit_check_kit::worker_queue::WorkerQueue, engine: &str) 
     words
 }
 
+impl<Request, Source, Row> culprit_check_kit::worker_queue::OwnPressure
+    for crate::facts::MssqlFact<Request, Source, Row>
+{
+    fn refresh_resource_signals<Role>(
+        samples: &[culprit_model::resources::ResourceSample<Role>],
+        taken_at: &str,
+        minutes: Option<u32>,
+        signals: &mut Vec<culprit_model::resources::Signal>,
+    ) {
+        crate::pressure_checks::utilization::signals::refresh(samples, taken_at, minutes, signals);
+    }
+
+    fn worker_queue<'q, P: 'q, C: 'q, V: 'q, W: culprit_model::waits::RecordedWait + 'q>(
+        server: &culprit_model::ServerInfo,
+        pressure: &culprit_model::resources::Pressure,
+        taken_at: &str,
+        applications: impl Iterator<Item = &'q culprit_model::workload::QueryStat<P, C, V, W>>,
+    ) -> Option<WorkerQueue> {
+        assess(server, pressure, taken_at, applications)
+    }
+}
+
 #[cfg(test)]
 mod tests;

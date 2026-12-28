@@ -513,6 +513,38 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
 };
 
 #[cfg(feature = "native-profile")]
+static POSTGRES_CHECK_WORDS: culprit_model::CheckWords = culprit_model::CheckWords {
+    counted_deadlocks_title: Some(counted_deadlocks_title),
+    parent_cold_updates: Some(parent_cold_updates),
+    compressed_large_values: Some(|| t!("check.large_rows.summary.compressed")),
+    compress_log_images: Some(|how| t!("check.log_volume.fix.compress_images", how = how)),
+    slot_cannot_cap: Some(|| t!("check.replica_lag.summary.slot_cannot_cap")),
+    lost_slot_summary: Some(|| t!("check.replica_lag.summary.lost_slot")),
+    memory_grant_feedback: None,
+    missing_statistics_summary: None,
+    stale_statistics_since_many: None,
+};
+
+#[cfg(feature = "native-profile")]
+fn counted_deadlocks_title(counted: f64, count: &str, since: Option<String>) -> String {
+    match since {
+        Some(since) => t!("check.deadlocks.counter.title", n = counted, count = count, since = since),
+        None => t!("check.deadlocks.counter.title_no_reset", n = counted, count = count),
+    }
+}
+
+#[cfg(feature = "native-profile")]
+fn parent_cold_updates(parent: &str, cold: f64, hot_ratio: f64, child: &str) -> String {
+    t!(
+        "check.unindexed_fk.summary.parent_cold",
+        parent = parent,
+        cold = culprit_model::format::count(cold),
+        hot = culprit_model::format::percent(hot_ratio),
+        child = child
+    )
+}
+
+#[cfg(feature = "native-profile")]
 static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
     server_planner_setting: Some(crate::CONSTRAINT_EXCLUSION),
     title: catalog_key!("check.untrusted_constraint.title.not_valid"),
@@ -562,6 +594,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
         signal_rules: super::signal_rules::SIGNAL_RULES,
+        check_words: &POSTGRES_CHECK_WORDS,
         constraints: Some(&CONSTRAINT_GUIDANCE),
         scoped_signal_label: family::scoped_signal_label,
         storage_file_label,

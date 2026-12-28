@@ -1,21 +1,40 @@
 //! Nothing else shows a test that an analysis failed: its sample is archived, and only its findings and incidents are
 //! missing.
 
-use super::shard::Accepted;
+use super::{CancellationToken, CollectionStop, shard::Accepted};
 use culprit_collector::{
     service::{ArchiveOutage, DeliveryJournalRole, FailedWork, ServiceReporter, SourceNotice, UnusableEvidence},
     synthesis_health::SynthesisTurn,
 };
 use culprit_model::{Error, Result};
 use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry,
-    HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, QuarantineCounts, QuarantinedCapture,
+    CollectionStatus, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent,
+    FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, QuarantineCounts, QuarantinedCapture,
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
-/// Passes everything on to what the test listens to, and ends the test if an analysis failed or if an incident had to go
-/// without its evidence.
-pub(super) struct EveryAnalysis<'a>(pub(super) &'a dyn ServiceReporter);
+/// Checks the analyses during one run. Only the script can request shutdown.
+pub(super) struct EveryAnalysis<'a> {
+    pub(super) log: &'a dyn ServiceReporter,
+    pub(super) shutdown: &'a CancellationToken,
+}
+
+/// A script may end in the middle of a poll. A cancellation while the script
+/// is running and every other unfinished read still reach the test.
+fn interrupted_by_shutdown(shutdown: &CancellationToken, status: &CollectionStatus) -> bool {
+    shutdown.is_cancelled() && *status == CollectionStatus::Incomplete(CollectionStop::Cancelled)
+}
+
+#[test]
+fn only_the_poll_cancelled_by_stopping_the_run_is_outside_the_sample() {
+    let shutdown = CancellationToken::new();
+    let cancelled = CollectionStatus::Incomplete(CollectionStop::Cancelled);
+    assert!(!interrupted_by_shutdown(&shutdown, &cancelled));
+    shutdown.cancel();
+    assert!(interrupted_by_shutdown(&shutdown, &cancelled));
+    assert!(!interrupted_by_shutdown(&shutdown, &CollectionStatus::Complete));
+    assert!(!interrupted_by_shutdown(&shutdown, &CollectionStatus::Incomplete(CollectionStop::TimedOut)));
+}
 
 /// Passes everything on as well, and writes it down with all that the service's log could say of it.
 pub(super) struct WrittenDown<'a, Log> {
@@ -62,7 +81,7 @@ macro_rules! other_events {
 macro_rules! passed_on {
     ($($name:ident($($given:ident: $kind:ty),+);)+) => {
         $(fn $name(&self, $($given: $kind),+) -> Result<()> {
-            self.0.$name($($given),+)
+            self.log.$name($($given),+)
         })+
     };
 }
@@ -85,12 +104,18 @@ impl ServiceReporter for EveryAnalysis<'_> {
             }
             SynthesisTurn::NothingNew { .. } | SynthesisTurn::Deferred { .. } | SynthesisTurn::Idle => {}
         }
-        self.0.synthesis(turn)
+        self.log.synthesis(turn)
+    }
+
+    fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+        if interrupted_by_shutdown(self.shutdown, &event.status) {
+            return Ok(());
+        }
+        self.log.collection(event)
     }
 
     other_events!(passed_on);
     passed_on! {
-        collection(event: &FleetCollectionEvent);
         delivery(previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>);
     }
 }

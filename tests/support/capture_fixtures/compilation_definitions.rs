@@ -183,7 +183,7 @@ fn definitions(
         native_properties: Default::default(),
     });
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+        crate::capture_fixtures::MssqlFact::MssqlQueryCompilation(native),
     )) = &operational(&current.1[0]).body
     else {
         panic!()
@@ -214,7 +214,7 @@ fn native(record: &mut TelemetryRecord) -> &mut MssqlQueryCompilation {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(value),
+                crate::capture_fixtures::MssqlFact::MssqlQueryCompilation(value),
             )),
         ..
     }) = record

@@ -129,7 +129,7 @@ exec postgres -D "$PGDATA" -c "cluster_name=$CULPRIT_REPLICATION_MARKER" "$@"
             "CULPRIT_PG_REPLICATION_NONCE": self.nonce,
             "CULPRIT_PG_REPLICATION_PASSWORD": self.primary.password,
         }
-        for crate, selection in selected_tests or [("culprit-postgres-host", "telemetry::native_tests::replication::")]:
+        for crate, selection in selected_tests or [("culprit-provider-roster", "telemetry::native_tests::replication::")]:
             self.primary.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
 
 
@@ -156,16 +156,11 @@ class PostgresReadableRecovery(PostgresReplication):
         }
         tests = selected_tests or [
             ("culprit-workspace", "source_host::tests::monitoring::native_tests::readable_secondary::"),
-            ("culprit-postgres-host", "telemetry::native_tests::standby_errors::"),
+            ("culprit-provider-roster", "telemetry::native_tests::standby_errors::"),
         ]
         for crate, selection in tests:
-            features = ()
-            if crate == "culprit-workspace":
-                features = ("postgres-native-tests",)
-                if selection.startswith("source_host::"):
-                    features += ("store-adx", "recovery-azure", "auth-azure")
             with tempfile.TemporaryDirectory(prefix="culprit-postgres-") as directory:
-                self.primary.test(crate, selection, library=True, test_features=features,
+                self.primary.test(crate, selection, library=True,
                                   environment=environment | {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory})
 
 
@@ -256,5 +251,5 @@ class MySqlReplication:
             "CULPRIT_MYSQL_REPLICATION_PERFORMANCE_SCHEMA":
                 "off" if "--performance-schema=OFF" in self.database.options else "on",
         }
-        for crate, selection in selected_tests or [("culprit-mysql-host", "real_server::channel_replication::")]:
+        for crate, selection in selected_tests or [("culprit-provider-roster", "real_server::channel_replication::")]:
             self.database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)

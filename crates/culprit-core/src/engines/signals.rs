@@ -1,9 +1,9 @@
 //! The engines that see troubles of their own in a request which a poll or a live view showed.
 
-use crate::{
-    facts::EngineFact,
-    telemetry::{ActivityObservation, EngineSignal},
-};
+#[cfg(engine_answers = "request_signals")]
+use crate::facts::EngineFact;
+use crate::telemetry::{ActivityObservation, EngineSignal};
+#[cfg(engine_answers = "request_signals")]
 use culprit_check_kit::own_signals::SeesSignals;
 use culprit_model::{ActivityScopeBasis, EngineId};
 use std::sync::LazyLock;
@@ -25,6 +25,7 @@ pub(crate) fn seen_in(engine: &EngineId, request: &ActivityObservation) -> Vec<E
     ENGINES.iter().find(|(one, _)| one == engine).map(|(_, seen)| seen(request)).unwrap_or_default()
 }
 
+#[cfg(engine_answers = "request_signals")]
 fn seen_by<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> (EngineId, Seen)
 where
     Own: SeesSignals<ActivityObservation>,

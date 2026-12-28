@@ -2,6 +2,7 @@
 
 use super::super::support::{assert_no_lost_change, missing_right, too_busy};
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
 use crate::collector::fleet::scheduler::FocusRetry;
@@ -69,7 +70,7 @@ fn waiting_pool(at: &str) -> Frame {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             pool::fixture::poll_of(&pool, SCHEDULERS.id, 1, true),
-            culprit_core::facts::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(pool) },
+            crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(pool) },
         ),
     };
     Frame { source, records: vec![TelemetryRecord::Operational(row)] }

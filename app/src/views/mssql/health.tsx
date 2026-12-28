@@ -1,4 +1,4 @@
-import { ownReport, sectionBody } from "../../lib/report-sections";
+import { ownReport } from "../../lib/report-sections";
 import type { ReactNode } from "react";
 import { CDC_HISTORY_SOURCES, CHANGE_FEED_HISTORY_SOURCES, changeCaptureHistoryState } from "./ChangeCaptureHistory";
 import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
@@ -34,13 +34,13 @@ export function mssqlHealthState(report: Report) {
   const sources = report.snapshot.sources ?? [];
   const memoryFailures = memoryFailuresRead(report.snapshot);
   const memoryReport = ownReport(report, "mssql", "memory_failures");
-  const memoryIssue = memoryFailureReadIssue(memoryFailures?.source, sources, report.snapshot.scan_request?.collect_memory_failures === true);
+  const memoryIssue = memoryFailureReadIssue(memoryFailures?.source, sources, report.snapshot.scan_request?.optional_sources?.includes(SOURCE_IDS.MEMORY_FAILURES) === true);
   const pageWaits = pageWaitsRead(report.snapshot);
-  const pageReport = sectionBody(report, "native", "page_waits");
-  const pageIssue = observationReadIssue(pageWaits?.source ?? SOURCE_IDS.PAGE_WAIT_TARGETS, sources, report.snapshot.scan_request?.collect_page_wait_targets === true);
+  const pageReport = ownReport(report, "mssql", "page_waits");
+  const pageIssue = observationReadIssue(pageWaits?.source ?? SOURCE_IDS.PAGE_WAIT_TARGETS, sources, report.snapshot.scan_request?.optional_sources?.includes(SOURCE_IDS.PAGE_WAIT_TARGETS) === true);
   const tasks = taskSpaceRead(report.snapshot);
   const taskReport = ownReport(report, "mssql", "task_space");
-  const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, sources, report.snapshot.scan_request?.collect_task_space === true);
+  const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, sources, report.snapshot.scan_request?.optional_sources?.includes(SOURCE_IDS.TASK_SPACE) === true);
   const compilerAdmission = compilerAdmissionRead(report.snapshot);
   const compilerAdmissionReport = ownReport(report, "mssql", "compiler_admission");
   const compilerAdmissionIssue = observationReadIssue(compilerAdmission?.source ?? SOURCE_IDS.COMPILATION_GATEWAYS, sources);
@@ -52,10 +52,10 @@ export function mssqlHealthState(report: Report) {
   const databasePropertiesRecorded = sources.some((source) => source.source === SOURCE_IDS.DATABASE_PROPERTIES);
   const databasePropertiesIssue = observationReadIssue(SOURCE_IDS.DATABASE_PROPERTIES, sources, Boolean(databasePropertiesRead || databasePropertiesRecorded));
   const compilation = queryCompilation(report.snapshot);
-  const compilationReport = sectionBody(report, "native", "query_compilation");
+  const compilationReport = ownReport(report, "mssql", "query_compilation");
   const compilationIssue = observationReadIssue(compilation?.source ?? SOURCE_IDS.QUERY_COMPILATION, sources);
   const completedSpillRead = cachedRuntime(report.snapshot);
-  const completedSpillReport = sectionBody(report, "native", "completed_spills");
+  const completedSpillReport = ownReport(report, "mssql", "completed_spills");
   const completedSpillIssue = observationReadIssue(SOURCE_IDS.STATEMENT_RUNTIME_CACHE, sources);
   const completedSpillUnexplained = Boolean((completedSpillRead || completedSpillReport) && !(completedSpillRead && completedSpillReport));
   const numaNodes = ownReport(report, "mssql", "numa_nodes") ?? [];
@@ -69,7 +69,7 @@ export function mssqlHealthState(report: Report) {
   const managedInstanceResources = ownReport(report, "mssql", "managed_instance_resources");
   const managedInstanceResourcesRead = managedInstanceResourcesReadOf(report.snapshot);
   const fullTextPopulations = ownReport(report, "mssql", "full_text_populations") ?? [];
-  const pageServerReads = sectionBody(report, "native", "page_server_reads");
+  const pageServerReads = ownReport(report, "mssql", "page_server_reads");
   const pageServerCarrier = report.snapshot.workload?.queries.some((query) => query.plans?.some((plan) => Boolean(plan.page_server_reads))) ?? false;
   const pageServerIssue = pageServerReadIssue(sources);
   return {

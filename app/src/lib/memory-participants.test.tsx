@@ -277,7 +277,7 @@ test("a different canonical source cannot hide an exact custom failure and unkno
 test("Health shows requested participant profiles with unknown source coverage instead of omitting their panels", () => {
   const value = healthReportFixture({
     snapshot: {
-      server: { engine: "mysql" }, scan_request: { collect_request_memory: true, collect_session_memory: true }, sources: [],
+      server: { engine: "mysql" }, scan_request: { collect_request_memory: true, optional_sources: ["session memory"] }, sources: [],
     },
   });
   const html = renderToStaticMarkup(<HealthTab pressure={null} resources={[]} report={value} />);

@@ -8,7 +8,7 @@ use culprit_model::{
 };
 use culprit_mssql::resources::{
     files::{MssqlDatabaseFile, StorageFileSizeBasis},
-    space::{OperationalSpace, StoragePopulation},
+    space::{MssqlOperationalSpace, StoragePopulation},
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub mod file_summary;
@@ -41,7 +41,7 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/storage.native.json")))
             .unwrap();
-    let mut space: OperationalSpace = serde_json::from_value(fixture["space"].clone()).unwrap();
+    let mut space: MssqlOperationalSpace = serde_json::from_value(fixture["space"].clone()).unwrap();
     let mut file: MssqlDatabaseFile = serde_json::from_value(fixture["file"].clone()).unwrap();
     if case == StorageCase::ReadOnlyOffline {
         file.is_read_only = Some(true);
@@ -67,12 +67,12 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
             TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                 culprit_core::source_id::FILE_CAPACITY,
                 "filegroup:1",
-                culprit_core::facts::MssqlFact::OperationalSpace(Box::new(space)).into(),
+                crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(Box::new(space)).into(),
             )),
             TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                 culprit_core::source_id::FILE_CAPACITY,
                 file.key().unwrap(),
-                culprit_core::facts::MssqlFact::MssqlDatabaseFile(Box::new(file)).into(),
+                crate::capture_fixtures::MssqlFact::MssqlDatabaseFile(Box::new(file)).into(),
             )),
         ]
     };
@@ -117,7 +117,7 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::OperationalSpace(mut data),
+                crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(mut data),
             )),
         ..
     }) = rows.into_iter().next().unwrap()
@@ -153,13 +153,13 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
     let mut rows = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         culprit_core::source_id::TEMP_CAPACITY,
         "shared-tempdb",
-        culprit_core::facts::MssqlFact::OperationalSpace(data).into(),
+        crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(data).into(),
     ))];
     if case != StorageCase::SharedTempdbLogDenied {
         rows.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             culprit_core::source_id::LOG_CAPACITY,
             "shared-tempdb-log",
-            culprit_core::facts::MssqlFact::OperationalSpace(log).into(),
+            crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(log).into(),
         )));
     }
     let owner = SharedResourceIdentity {

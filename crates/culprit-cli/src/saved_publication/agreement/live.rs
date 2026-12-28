@@ -104,7 +104,7 @@ impl Recorded {
 }
 
 #[async_trait::async_trait]
-impl ProviderReads for Recorded {
+impl culprit_workspace::ScanSource for Recorded {
     fn engine(&self) -> Engine {
         self.engine
     }
@@ -121,6 +121,10 @@ impl ProviderReads for Recorded {
     ) -> Result<SnapshotAcquisition> {
         unreachable!("no door scans for these answers")
     }
+}
+
+#[async_trait::async_trait]
+impl ProviderReads for Recorded {
     /// The recorded run, as the session that somebody asks about.
     async fn query_progress(&self, session: &str, _: bool) -> Result<QueryProgress> {
         Ok(QueryProgress { session: session.into(), ..self.progress.clone() })
@@ -188,7 +192,7 @@ impl ProviderReads for Recorded {
 }
 
 #[async_trait::async_trait]
-impl Provider for Recorded {
+impl culprit_workspace::QuerySession for Recorded {
     async fn explain(&self, _: &str, _: culprit_model::interactive::ExplainMode) -> Result<BuiltinPlan> {
         unreachable!("no door explains for these answers")
     }
@@ -199,6 +203,8 @@ impl Provider for Recorded {
         unreachable!("no door runs SQL for these answers")
     }
 }
+
+impl Provider for Recorded {}
 
 /// What a recording says, as a sentence that shows every name.
 fn recipe(said: &str) -> Message {

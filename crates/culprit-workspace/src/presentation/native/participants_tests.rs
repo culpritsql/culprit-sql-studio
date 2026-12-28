@@ -34,7 +34,7 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
             }) = row
@@ -73,7 +73,7 @@ fn group_report() -> MemoryParticipantsReport {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
             )),
         ..
     }) = &mut rows[0]

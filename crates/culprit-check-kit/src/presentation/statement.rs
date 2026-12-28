@@ -8,7 +8,8 @@ use culprit_model::{
 };
 
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::request_code::{CodeContent, RequestCode};
+use culprit_model::i18n::MessageValue;
+use culprit_model::request_code::{CodeContent, CodePhase, NameLookup, RequestCode};
 pub use culprit_model::sql::scanner::bounded_template;
 use culprit_model::sql::scanner::template_prefix;
 use serde_json::{Value, json};
@@ -123,6 +124,38 @@ pub fn code_json(code: &RequestCode, policy: Option<SqlDisclosure>) -> Value {
             json!({"phase":phase, "kind":"module", "object":object, "name":name, "lookup":lookup})
         }
     }
+}
+
+/// Which code a request ran, and if it has no current statement, why. The text of a batch isn't part of the words.
+pub fn code_note(code: &RequestCode) -> Message {
+    let why = match code.phase {
+        CodePhase::Running => None,
+        CodePhase::Compiling => Some(message!("view.request_code.compiling")),
+        CodePhase::Ended => Some(message!("view.request_code.ended")),
+        CodePhase::Unknown => Some(message!("view.request_code.unknown")),
+    };
+    let mut words = Vec::from_iter(why);
+    match &code.content {
+        CodeContent::Batch { text } if text.is_available() => words.push(message!("view.request_code.batch")),
+        CodeContent::Batch { .. } | CodeContent::Unknown => {}
+        CodeContent::Module { name: Some(name), .. } => {
+            words.push(message!("view.request_code.module", module = MessageValue::name(name)));
+        }
+        CodeContent::Module { object, name: None, lookup } => {
+            words.push(message!("view.request_code.unnamed_module", object = MessageValue::name(&object.id)));
+            words.extend(lookup.as_ref().map(how_to_find_the_name));
+        }
+    }
+    Message::paragraph(words)
+}
+
+/// Follows a sentence that says whose name is missing.
+pub fn how_to_find_the_name(lookup: &NameLookup) -> Message {
+    message!(
+        "view.request_code.lookup",
+        command = MessageValue::name(&lookup.command),
+        permission = MessageValue::name(&lookup.permission)
+    )
 }
 
 /// The returned text, including a truncation marker, fits the requested character limit.

@@ -81,7 +81,10 @@ pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_k
         "view.mssql_agent_jobs.field.service_start",
         "view.mssql_agent_jobs.field.service_limit",
     ],
-)]);
+)])
+.with_reported_client_step(|client| {
+    ReportedMssqlAgentStep::from_client(client).map(|step| (step.job_id, step.step_id))
+});
 pub const MAX_ROWS: u32 = 1024;
 pub const SCAN: ScanPolicy = ScanPolicy::OptIn;
 

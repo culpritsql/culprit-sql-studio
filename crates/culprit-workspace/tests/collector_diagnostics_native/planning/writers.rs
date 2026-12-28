@@ -1,10 +1,12 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticSignal;
+use crate::capture_fixtures::mssql_test_ext::{ActivityWaitFocusResult, DiagnosticFocusMssqlTestExt};
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::telemetry::EngineDiagnosis;
+use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::{coverage::StateSourceCoverage, wait_resources::WaitResourceKind};
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
@@ -61,7 +63,7 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
     let mut records = fixture.page_rows;
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::PageWait(page),
+        crate::capture_fixtures::MssqlFact::PageWait(page),
     )) = &mut row.body
     else {
         panic!()
@@ -89,7 +91,7 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
     snapshot.observed_until = page.observed_until.clone();
     source.observation = SourceObservation::engine_snapshot(
         snapshot,
-        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+        culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::FocusedPageWaitScope {
             result: Box::new(ActivityWaitFocusResult {
                 focus: focus.clone(),
                 observed_from: page.observed_from.clone(),
@@ -104,7 +106,7 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
     row.key = page.key().unwrap();
     let SourceObservation::Snapshot {
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::FocusedPageWaitScope {
                 result,
                 ..
             })),

@@ -68,7 +68,6 @@ impl Serialize for CliSections<'_> {
                     SharedDetail::JobHistory(report) => map.serialize_entry("jobs", report)?,
                     other => map.serialize_entry(other.id(), &other.body())?,
                 },
-                ReportSection::Native { detail, .. } => map.serialize_entry(detail.id(), &detail.body())?,
                 ReportSection::Engine { detail, .. } => map.serialize_entry(detail.id(), &ReportBody(detail))?,
             }
         }

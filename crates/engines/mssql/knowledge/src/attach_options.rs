@@ -1,12 +1,6 @@
 //! The options of the scan command that name a saved capture of SQL Server's.
 use culprit_model::catalog_key;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AttachOption {
-    pub name: &'static str,
-    /// The catalog key of its help.
-    pub help: &'static str,
-}
+pub use culprit_protocol::saved_report::AttachOption;
 
 pub const NUMA_NODES: AttachOption =
     AttachOption { name: "numa-nodes-capture", help: catalog_key!("view.numa_nodes.intake") };

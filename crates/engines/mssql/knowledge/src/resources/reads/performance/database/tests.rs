@@ -174,3 +174,48 @@ fn native_query_uses_one_bounded_catalog_witness_and_exact_binary_counter_instan
         "shared _Total selection keeps its original query"
     );
 }
+
+#[tokio::test]
+async fn the_published_database_reference_can_only_be_reopened_for_its_original_scope() {
+    use crate::{
+        publication_references::{prepare_operational, restore_operational},
+        read_sources::resources::PERFORMANCE_COUNTERS,
+        test_support::saved::{Fact, Source},
+    };
+    use culprit_mssql_portable::capture::MssqlDataset;
+    use culprit_protocol::{
+        ObservedSample, ObservedSourceId,
+        own_rows::SharedBody,
+        saved_report::{ReadBody, ReadRow},
+    };
+    use serde_json::json;
+
+    let owner = owner().await;
+    let mut reader = Reader::new(vec![Ok(frames())]);
+    let sample = read_current(&mut reader, 3, &owner).await.unwrap().sample;
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    let name = PERFORMANCE_COUNTERS.id;
+    let source = Source::new(owner.completed(&owner).unwrap(), MssqlDataset::DatabasePerformanceCounters, name, 1)
+        .scoped(Fact::DatabasePerformanceCountersScope {
+            native_database: Box::new(sample.identity.clone()),
+            database_writable: true,
+        });
+    let observed = ObservedSourceId::new(name);
+    let key = sample.key().unwrap();
+    let row = ReadRow::<Fact> {
+        sample: ObservedSample::plain(&observed, &key, MeasurementScope::Database),
+        body: ReadBody::Shared(SharedBody::Counters(&sample)),
+        receipt: None,
+    };
+    let mut document = json!({"record":{"data":{"body":{"data":&sample}}}});
+    prepare_operational(&row, &mut document).unwrap();
+    let details = &mut document["record"]["data"]["body"]["data"];
+    assert_eq!(details["identity"], json!({"key":key}));
+    let mut tampered = details.clone();
+    tampered["identity"]["key"] = json!("foreign");
+    assert!(restore_operational(&source, "counter-set", &mut tampered).is_err());
+    restore_operational(&source, "other", details).unwrap();
+    assert_eq!(details["identity"], json!({"key":key}));
+    restore_operational(&source, "counter-set", details).unwrap();
+    assert_eq!(details["identity"], json!(sample.identity));
+}

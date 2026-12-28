@@ -74,10 +74,9 @@ async fn backups_refuse_coherent_foreign_vendor_or_altered_original_scope_before
                     snapshot,
                     header: None,
                     scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
-                            scope,
-                            ..
-                        })),
+                        Some(culprit_core::facts::EngineFact::Mssql(
+                            crate::capture_fixtures::MssqlFact::BackupHistoryScope { scope, .. },
+                        )),
                 } = &mut source.observation
                 else {
                     unreachable!()

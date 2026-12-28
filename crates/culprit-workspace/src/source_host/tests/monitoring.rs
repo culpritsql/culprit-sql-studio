@@ -117,7 +117,7 @@ impl TelemetryProvider for NativeProvider {
     }
 }
 #[async_trait::async_trait]
-impl ProviderReads for NativeProvider {
+impl crate::ScanSource for NativeProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
@@ -132,11 +132,10 @@ impl ProviderReads for NativeProvider {
     }
 }
 
+impl ProviderReads for NativeProvider {}
+
 #[async_trait::async_trait]
-impl Provider for NativeProvider {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
+impl crate::QuerySession for NativeProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         panic!("no application execution")
     }
@@ -145,6 +144,13 @@ impl Provider for NativeProvider {
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         panic!("no ad-hoc query")
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for NativeProvider {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
     }
 }
 struct ProfileRead {
@@ -283,7 +289,13 @@ fn setup(
 }
 async fn qualify(workspace: &Workspace, outbox: &mut Outbox, fixture: &QualificationFixture, name: &str) {
     let summary = workspace
-        .qualify_recipe(name, &fixture.recipe.id, fixture.request(), outbox, &CancellationToken::new())
+        .qualify_recipe(
+            &workspace.connections().select(name).unwrap(),
+            &fixture.recipe.id,
+            fixture.request(),
+            outbox,
+            &CancellationToken::new(),
+        )
         .await
         .unwrap();
     assert_eq!(summary.state, RecipeQualificationState::Installed);
@@ -700,7 +712,7 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let declared = culprit_postgres_host::declaration();
+    let declared = culprit_provider_roster::postgres::declaration();
     let approved = declared.builtin_safety.unwrap();
     let registration = ProviderRegistration::new(
         engine_ids::POSTGRES,
@@ -841,7 +853,7 @@ fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<Atom
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::declared_with(
-        culprit_mssql_host::declaration(),
+        culprit_provider_roster::mssql::declaration(),
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
@@ -1220,7 +1232,7 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let declared = culprit_postgres_host::declaration();
+    let declared = culprit_provider_roster::postgres::declaration();
     let approved = declared.builtin_safety.unwrap();
     let registration = ProviderRegistration::new(
         engine_ids::POSTGRES,

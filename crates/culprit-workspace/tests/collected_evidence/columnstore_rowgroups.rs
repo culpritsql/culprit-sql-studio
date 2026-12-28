@@ -37,7 +37,7 @@ async fn selected_rowgroup_analysis_refuses_foreign_target_and_source_clock_inst
                 header: None,
                 scope:
                     Some(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope { target, .. },
+                        crate::capture_fixtures::MssqlFact::ColumnstoreRowgroupsScope { target, .. },
                     )),
             } = &mut altered.observation
             else {

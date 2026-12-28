@@ -1,7 +1,7 @@
 //! The live catalog for editor completion: databases, tables and views with their columns, read using the provider's
 //! catalog queries through the read-only run path. Cheap, and it works on connections that were never scanned.
 
-use crate::Provider;
+use crate::QuerySession;
 use culprit_model::{error::Result, interactive::ResultSet};
 use culprit_protocol::editor::EditorCatalogQueries;
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,7 @@ pub struct CatalogColumn {
 /// Virtual tables can need modules linked only into the application. Read their columns separately so one missing
 /// module cannot lose completion for the rest of the file. Both the result size and the time spent listing them are
 /// bounded; every call goes through the provider's read-only, timed path.
-pub(crate) async fn columns(provider: &dyn Provider, queries: EditorCatalogQueries) -> Result<ResultSet> {
+pub(crate) async fn columns(provider: &dyn QuerySession, queries: EditorCatalogQueries) -> Result<ResultSet> {
     const LIMIT: usize = 50_000;
     let mut columns = provider.run(queries.columns, LIMIT).await?;
     let Some(supplement) = queries.supplemental else { return Ok(columns) };

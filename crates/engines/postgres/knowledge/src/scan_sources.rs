@@ -255,12 +255,9 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     query_history: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
-        session_memory: &[],
-        page_wait_targets: &[],
-        task_space: &[],
-        memory_failures: &[],
         native_failures: &[JOBS.name, JOB_RUNS.name, CONTINUOUS_AGGREGATES.name],
         shared_resources: &[SHARED_MEMORY_ALLOCATIONS.name],
+        own: &[],
     },
     in_app: &[
         ("TIMESCALE_CONTINUOUS_AGGREGATES", CONTINUOUS_AGGREGATES.name),

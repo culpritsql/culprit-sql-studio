@@ -11,6 +11,15 @@ const MAX_INLINE_DETAIL_BYTES: usize = 128 * 1024;
 impl NativeFact {
     pub fn from_tagged(tagged: &Value, source: &str, key: &str) -> Result<Self> {
         let (kind, details) = tagged_payload(tagged)?;
+        Self::projected(source, kind, key, details)
+    }
+
+    pub fn from_own(fact: &Value, source: &str, key: &str) -> Result<Self> {
+        let (kind, details) = engine_payload(fact)?;
+        Self::projected(source, kind, key, details)
+    }
+
+    fn projected(source: &str, kind: String, key: &str, details: Value) -> Result<Self> {
         let detail = detail(details)?;
         Ok(Self {
             native_source: json!(source),
@@ -45,30 +54,29 @@ impl Operational {
     }
 }
 
+fn engine_payload(value: &Value) -> Result<(String, Value)> {
+    let engine = value
+        .get("engine")
+        .and_then(Value::as_str)
+        .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.engine"))?;
+    let inner_kind = value
+        .pointer("/fact/kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.engine_fact_kind"))?;
+    let details = value
+        .pointer("/fact/data")
+        .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.engine_fact_data"))?
+        .clone();
+    Ok((format!("{engine}:{inner_kind}"), details))
+}
+
 fn tagged_payload(tagged: &Value) -> Result<(String, Value)> {
     let kind = tagged
         .get("kind")
         .and_then(Value::as_str)
         .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.kind"))?;
-    if kind == "engine" {
-        let engine = tagged
-            .pointer("/data/engine")
-            .and_then(Value::as_str)
-            .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.engine"))?;
-        let inner_kind = tagged
-            .pointer("/data/fact/kind")
-            .and_then(Value::as_str)
-            .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.engine_fact_kind"))?;
-        let details = tagged
-            .pointer("/data/fact/data")
-            .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.engine_fact_data"))?
-            .clone();
-        Ok((format!("{engine}:{inner_kind}"), details))
-    } else {
-        let details =
-            tagged.get("data").ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.data"))?.clone();
-        Ok((kind.to_owned(), details))
-    }
+    let data = tagged.get("data").ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.data"))?;
+    if kind == "engine" { engine_payload(data) } else { Ok((kind.to_owned(), data.clone())) }
 }
 
 impl Deadlock {

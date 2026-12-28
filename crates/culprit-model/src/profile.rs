@@ -2,6 +2,10 @@
 
 use std::borrow::Cow;
 
+#[path = "check_words.rs"]
+pub mod check_words;
+pub use check_words::CheckWords;
+
 use crate::dialect::grammar::{GrammarProfile, ReadSafetyProfile};
 #[cfg(feature = "native-profile")]
 use crate::i18n::Arg;
@@ -588,6 +592,7 @@ pub struct ConstraintGuidance {
 pub struct NativeReadingPresentation {
     #[cfg(feature = "native-profile")]
     pub signal_rules: &'static [crate::resources::SignalRule],
+    pub check_words: &'static CheckWords,
     pub constraints: Option<&'static ConstraintGuidance>,
     pub scoped_signal_label: fn(&str, crate::SignalScope) -> Option<crate::i18n::Message>,
     pub storage_file_label: fn(crate::FileKind, Option<&str>, &str) -> String,
@@ -1471,6 +1476,10 @@ impl Profile {
 
     pub fn signal_scope(&self, server: ServerPolicyInput<'_>, key: &str) -> crate::MeasurementScope {
         (self.reporting.signal_scope)(server, key)
+    }
+
+    pub fn check_words(&self) -> &'static CheckWords {
+        self.reporting.native_readings.map_or(&CheckWords::NONE, |readings| readings.check_words)
     }
 
     #[cfg(feature = "native-profile")]

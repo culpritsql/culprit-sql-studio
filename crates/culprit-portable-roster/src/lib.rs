@@ -6,17 +6,17 @@ mod entries;
 pub use entries::engine_ids;
 use entries::{BUILTIN_PROFILES, COMPARISON_ORDER};
 
-#[cfg(test)]
+#[cfg(all(test, feature = "all-engines"))]
 mod deadlock_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "all-engines"))]
 mod engine_suite;
-#[cfg(test)]
+#[cfg(all(test, feature = "all-engines"))]
 mod fingerprint_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "all-engines"))]
 mod roster_suite;
-#[cfg(test)]
+#[cfg(all(test, feature = "all-engines"))]
 mod schema;
-#[cfg(test)]
+#[cfg(all(test, feature = "all-engines"))]
 mod sql_tests;
 
 mod plan_edit;
@@ -113,6 +113,7 @@ pub fn builtin_subset(ids: &[EngineId]) -> Result<Roster, BuiltinSubsetError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "all-engines")]
     use std::cmp::Ordering;
 
     #[test]
@@ -138,6 +139,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "all-engines")]
     #[test]
     fn disjoint_subsets_keep_the_builtin_orders() {
         let [first, second, third, ..] = PLAN_REGISTRATIONS else { panic!("at least three built-in profiles") };
@@ -153,6 +155,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "all-engines")]
     #[test]
     fn test_owned_engine_admits_its_wire_claim_in_only_its_own_roster() {
         static ID: EngineId = EngineId::from_static("test-engine");
@@ -175,6 +178,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "all-engines")]
     #[test]
     fn roster_refuses_a_profile_with_no_product() {
         static ID: EngineId = EngineId::from_static("no-product");
@@ -207,6 +211,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "all-engines")]
     #[test]
     fn subset_rejects_duplicate_and_unknown_ids() {
         let id = PLAN_REGISTRATIONS[0].id;
@@ -222,6 +227,7 @@ mod tests {
         assert_eq!(builtin_subset(&[]).unwrap().engines().len(), 0);
     }
 
+    #[cfg(feature = "all-engines")]
     #[test]
     fn builtin_profiles_pin_monitoring_markers_and_prefixes() {
         let roster = builtin_roster();
@@ -300,6 +306,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "all-engines")]
     #[test]
     fn native_quoting_and_only_complete_relations_can_exclude_application_work() {
         let roster = builtin_roster();
@@ -338,6 +345,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "all-engines")]
     #[test]
     fn supports_auth_kind_rejects_invalid_slugs_and_decides_builtin_kinds_before_custom() {
         use culprit_model::profile::{ConnectValues, ConnectionAuthentication, ConnectionDisplay, ConnectionProfile};
@@ -417,6 +425,7 @@ mod tests {
         assert!(!no_auth_profile.supports_auth_kind("password"));
     }
 
+    #[cfg(feature = "all-engines")]
     #[test]
     fn builtin_profiles_custom_auth_kinds_are_valid_non_builtin_slugs() {
         use culprit_model::AuthKind;

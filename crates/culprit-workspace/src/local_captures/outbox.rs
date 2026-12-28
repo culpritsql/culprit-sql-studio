@@ -1,7 +1,6 @@
 //! Only an explicitly installed Outbox owner can supply fresh local originals to the optional host capability.
 
 use super::*;
-use crate::collected_resources::page_server_reads::original_rows;
 use culprit_core::telemetry::*;
 use culprit_model::{
     error::Result,
@@ -12,13 +11,12 @@ use culprit_native_collector::collector::outbox::{
     CaptureLookup, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup, CompletedQueryHistory,
     CompletedSnapshot, Outbox, OutboxDelivery, ScopedCaptureLookup,
 };
-use culprit_protocol::TelemetryStream;
-use culprit_protocol::captured_snapshot::history::definitions::{QueryDefinitionEvidence, ReferencedQueryDefinition};
-use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 mod blocking;
 mod own_history;
+mod own_query_history;
+mod own_settings;
 mod projection;
 use projection::CaptureProjection;
 mod source_overhead;
@@ -351,64 +349,18 @@ fn invalid() -> culprit_model::error::Error {
 #[cfg(test)]
 mod tests;
 
-fn fragment_read(capture: CompletedQueryHistory, stream: TelemetryStream) -> Result<CapturedQueryHistoryRead> {
-    let source = capture.source().clone();
-    let original = capture.capture().clone();
-    let rows = capture
-        .captured_rows(stream)
-        .ok_or_else(|| culprit_model::locate_error!(DeliveryProblem::UnsupportedSchema.error()))?;
-    let read = CapturedReadRef::new(
-        &source,
-        original.capture,
-        original.manifest_sha256,
-        vec![CapturedStreamRows { stream, rows }],
-    )?;
-    let reference_coverage = capture.reference_coverage().clone();
-    let clocks = (capture.collected_from().into(), capture.collected_until().into());
-    let rows = capture.into_rows().filter(|(row, _)| row.record.stream() == stream);
-    CapturedQueryHistoryRead::from_exports(source, read, reference_coverage, clocks, rows.map(Ok), true)
-}
-
-fn explain_query_waits(
-    capture: CompletedQueryHistory,
-    roster: &culprit_model::Roster,
-) -> Result<LocalQueryWaitFragments> {
-    let connection = capture.connection().into();
-    let bytes_read = capture.bytes_read();
-    let read = Box::new(fragment_read(capture, TelemetryStream::QueryWaits)?);
-    roster.admit_value(&read)?;
-    let report = Box::new(culprit_core::analysis::query_wait_fragments::explain(&read)?);
-    Ok(LocalQueryWaitFragments { connection, read, report, bytes_read })
-}
-
 fn explain_history(
     capture: CompletedQueryHistory,
     analysis: LocalCaptureAnalysisKind,
     roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match analysis {
-        LocalCaptureAnalysisKind::Mssql(kind) => mssql::history(capture, kind, roster),
-        LocalCaptureAnalysisKind::QueryWaitFragments => {
-            explain_query_waits(capture, roster).map(|value| LocalCapturedAnalysis::QueryWaitFragments(Box::new(value)))
-        }
-        LocalCaptureAnalysisKind::RuntimeFragments => {
-            let connection = capture.connection().into();
-            let bytes_read = capture.bytes_read();
-            let read = Box::new(fragment_read(capture, TelemetryStream::QueryRuntime)?);
-            roster.admit_value(&read)?;
-            let report = Box::new(culprit_core::analysis::query_runtime_fragments::explain(&read)?);
-            Ok(LocalCapturedAnalysis::RuntimeFragments(Box::new(LocalRuntimeFragments {
-                connection,
-                read,
-                report,
-                bytes_read,
-            })))
+        LocalCaptureAnalysisKind::Engine(kind) if kind.query_history().is_some() => {
+            own_query_history::explain(kind, capture, roster)
         }
         _ => Err(DeliveryProblem::UnsupportedSchema.error()),
     }
 }
-
-mod mssql;
 
 fn explain_snapshot(
     capture: CompletedSnapshot,
@@ -417,7 +369,11 @@ fn explain_snapshot(
     roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
-        LocalCaptureAnalysisKind::Mssql(native) => mssql::snapshot(capture, native, owner, roster),
+        LocalCaptureAnalysisKind::Engine(own)
+            if capture.source().observation.snapshot().is_some_and(|s| s.dataset == SnapshotDataset::Settings) =>
+        {
+            own_settings::explain(own, capture, owner, roster)
+        }
         LocalCaptureAnalysisKind::WaitCounters => {
             explain_wait_counters(capture).map(|read| LocalCapturedAnalysis::WaitCounters(Box::new(read)))
         }

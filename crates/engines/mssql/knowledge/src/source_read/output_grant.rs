@@ -164,6 +164,23 @@ impl OutputGrantRetentionAnswer {
         incident::output_wait(report, grants)
     }
 
+    pub fn explain_reopened<'a, Source: crate::facts::snapshot::OwnSource>(
+        &self,
+        proof: &super::prerequisite::MssqlPrerequisite<crate::facts::snapshot::RequestIn<Source::Row>>,
+        source: &Source,
+        coverage: &StateSourceCoverage,
+        complete: bool,
+        entries: &'a [(DiagnosticEvidenceRef, &'a Source::Row)],
+        roster: &culprit_model::Roster,
+    ) -> Result<IncidentExplanation> {
+        let request = proof.output_wait_request().ok_or_else(|| {
+            culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())
+        })?;
+        let grants = crate::request_work::memory::receipts::recorded_grants(entries)?;
+        let engine = EngineAccess::admitted(roster.require(&source.target_partition().0.engine())?);
+        self.retained_explanation(request, coverage, complete, &grants, engine)
+    }
+
     pub fn matches_request<N: RequestSession, L: ActivityLock>(
         &self,
         request: &ActivityRequestFocus<RequestPoint<N, L>>,

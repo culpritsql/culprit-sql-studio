@@ -204,7 +204,7 @@ fn export_engine_declarations() {
     crate::resources::pool::settings::MssqlPoolSettingsMembership::export(&config).unwrap();
     crate::resources::pool::settings::MssqlPoolSettingsPoint::export(&config).unwrap();
     crate::resources::files::MssqlDatabaseFile::export(&config).unwrap();
-    crate::resources::space::OperationalSpace::export(&config).unwrap();
+    crate::resources::space::MssqlOperationalSpace::export(&config).unwrap();
     crate::resources::space::SpaceAllocation::export(&config).unwrap();
     crate::resources::space::SpaceAllocationKind::export(&config).unwrap();
     crate::resources::space::StoragePopulation::export(&config).unwrap();
@@ -348,5 +348,8 @@ fn export_engine_declarations() {
     MssqlManagedInstanceResourceHistory::export(&config).unwrap();
     MssqlManagedInstanceResourceSample::export(&config).unwrap();
     MssqlReplicationScope::export(&config).unwrap();
-    crate::query_store::page_server_reads::report::CollectedPageServerReadsAnalysis::<()>::export(&config).unwrap();
+    crate::suspect_pages::SuspectPage::export(&config).unwrap();
+    crate::suspect_pages::SuspectPageRow::export(&config).unwrap();
+    crate::suspect_pages::SuspectPagesScope::export(&config).unwrap();
+    crate::suspect_pages::PageDamage::export(&config).unwrap();
 }

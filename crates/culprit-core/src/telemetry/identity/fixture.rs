@@ -6,6 +6,9 @@ use culprit_protocol::ReferenceCoverage;
 pub mod cases;
 #[cfg(feature = "test-support")]
 pub mod recorded;
+#[cfg(feature = "test-support")]
+#[path = "../../../../../tests/support/capture_fixtures/scope_selection.rs"]
+pub mod scope_selection;
 
 pub fn fixture_roster() -> &'static culprit_model::Roster {
     static ROSTER: std::sync::OnceLock<culprit_model::Roster> = std::sync::OnceLock::new();

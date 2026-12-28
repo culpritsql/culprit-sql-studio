@@ -22,7 +22,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
         header: SampleHistoryHeader::BoundedSource { coverage, .. },
         scope:
             Some(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlManagedInstanceResourcesScope(history),
             )),
     } = &mut original.observation
     else {
@@ -57,7 +57,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
         header: SampleHistoryHeader::BoundedSource { coverage, .. },
         scope:
             Some(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlManagedInstanceResourcesScope(history),
             )),
     } = &mut original.observation
     else {

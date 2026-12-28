@@ -34,6 +34,24 @@ fn in_union<Own: OwnSessionWork>(_: EngineId, union: fn(Own) -> EngineFact) -> i
     move |work| union(Own::of_session_work(work))
 }
 
+pub(super) fn only_probed_profile(
+    engine: &EngineId,
+    metrics: &super::ReadWorkMetrics,
+    first: &culprit_protocol::ReadConnectionPhase,
+    code: culprit_model::ErrorCode,
+) -> bool {
+    type Probe = fn(&super::ReadWorkMetrics, &culprit_protocol::ReadConnectionPhase, culprit_model::ErrorCode) -> bool;
+    fn probe_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> (EngineId, Probe)
+    where
+        Own: OwnSessionWork<Work = Record>,
+    {
+        (engine, Own::is_empty_profile_probe::<NativeSessionReadWork>)
+    }
+    culprit_model::record_native_lookup();
+    let engines = culprit_knowledge_roster::each_engine!(session_work, [EngineFact], probe_of);
+    engines.into_iter().find(|(id, _)| id == engine).is_some_and(|(_, probe)| probe(metrics, first, code))
+}
+
 impl HoldsSessionWork<Record> for NativeSessionReadWork {
     fn session_work(&self) -> Option<&Record> {
         let Self::Engine(fact) = self;

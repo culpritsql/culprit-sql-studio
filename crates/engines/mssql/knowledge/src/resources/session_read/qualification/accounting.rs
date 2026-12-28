@@ -263,6 +263,14 @@ impl<Request, Source, Row> OwnSessionWork for MssqlFact<Request, Source, Row> {
     fn session_work_mut(&mut self) -> Option<&mut RecordedSessionWork> {
         if let Self::MssqlSessionReadWork(work) = self { Some(work) } else { None }
     }
+
+    fn is_empty_profile_probe<Native: HoldsSessionWork<RecordedSessionWork>>(
+        metrics: &ReadWorkMetrics<Native>,
+        first: &culprit_protocol::ReadConnectionPhase,
+        code: culprit_model::ErrorCode,
+    ) -> bool {
+        crate::database_identity::profile::is_empty_profile_probe(metrics, first, code)
+    }
 }
 
 fn interval_overlaps_source_window(

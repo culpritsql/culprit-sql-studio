@@ -84,13 +84,13 @@ fn the_single_row_of_the_version_store_fits_any_key() {
 fn a_row_of_space_fits_any_key_and_only_the_read_of_its_population() {
     use crate::pressure_checks::allocation::{FILE_CAPACITY_SOURCE, LOG_CAPACITY_SOURCE};
     let mut space = rows::space();
-    let fact = Fact::OperationalSpace(Box::new(space.clone()));
+    let fact = Fact::MssqlOperationalSpace(Box::new(space.clone()));
     assert!(fact.is_named_by_its_read() && fact.matches_sample_key("filegroup:1"));
     assert!(fact.valid_sample_from(FILE_CAPACITY_SOURCE) && !fact.valid_sample_from(LOG_CAPACITY_SOURCE));
     assert_eq!(fact.sample_scope(), MeasurementScope::Database);
     assert!(matches!(fact.snapshot_disposition(), FactShareDisposition::OutsideSnapshot));
     space.observed_at.clear();
-    assert!(!Fact::OperationalSpace(Box::new(space)).valid_sample_from(FILE_CAPACITY_SOURCE), "read at no time");
+    assert!(!Fact::MssqlOperationalSpace(Box::new(space)).valid_sample_from(FILE_CAPACITY_SOURCE), "read at no time");
 }
 
 /// Everything else has one key, which its values give.

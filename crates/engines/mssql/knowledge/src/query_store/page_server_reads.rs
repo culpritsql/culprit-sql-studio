@@ -24,7 +24,7 @@ pub trait PageServerProperty: Sized {
 }
 
 impl PageServerProperty for PageServerReadAvailability {
-    const PROPERTY: &str = "page_server_reads";
+    const PROPERTY: &str = culprit_protocol::own_remote_reads::PAGE_READS_PROPERTY;
 
     fn native_property(self) -> &'static str {
         match self {
@@ -58,11 +58,12 @@ pub fn declared_availability(
 pub struct PageServers;
 
 impl OwnRemoteReads for PageServers {
-    const ENGINE: EngineId = crate::ID;
+    const ENGINE: Option<EngineId> = Some(crate::ID);
     const PROPERTY: &'static str = <PageServerReadAvailability as PageServerProperty>::PROPERTY;
 
     type Statistics = PageServerReadStatistics;
     type Summary = PageServerReadSummary;
+    type RequestExplanation = report::PageServerReadExplanation;
 
     fn knows(history: &QueryHistoryDescription) -> bool {
         declared_availability(Some(history)).is_ok()
@@ -108,8 +109,12 @@ impl OwnRemoteReads for PageServers {
         is_valid
     }
 
-    fn withheld() -> SharingGap {
+    fn withheld(_: &Self::Summary) -> SharingGap {
         SharingGap { source: QUERY_STORE.id, reason: message!("view.page_server_reads.invalid") }
+    }
+
+    fn explain_request(pages: &str) -> culprit_model::Result<Self::RequestExplanation> {
+        report::explain_request(pages)
     }
 }
 

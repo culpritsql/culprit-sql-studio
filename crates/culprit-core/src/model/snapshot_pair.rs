@@ -182,6 +182,10 @@ impl Snapshot {
 }
 
 impl SnapshotDraft {
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(dead_code, reason = "The generic native adapter has no callers in a host without native engines.")
+    )]
     pub(crate) fn set_portable_workload(
         &mut self,
         workload: Option<portable_workload::Workload>,

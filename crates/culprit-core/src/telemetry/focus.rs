@@ -11,23 +11,17 @@ mod blocking;
 mod built_from;
 pub use built_from::{ProvableHere, is_proven, originals_of_read};
 mod current_request_work;
-mod mssql;
+#[cfg(test)]
+pub(in crate::telemetry) mod mssql;
 mod plan;
 mod policy;
 pub use policy::RequestFocusPolicy;
 mod recorded;
 pub use recorded::RecordedExecutionFocus;
 mod question;
-pub use mssql::MssqlDiagnosticFocus;
 pub use plan::{DiagnosticFocusPlan, QuestionStart, plan_from_later_row};
 pub use question::{DiagnosticFocus, EngineFocus};
 
-pub type ActivityCompilationAdmissionFocusResult =
-    culprit_mssql::request_work::compiler::focus::ActivityCompilationAdmissionFocusResult<ActivityObservation>;
-pub type ActivityRequestMemoryFocusResult =
-    culprit_mssql::request_work::memory::focused::ActivityRequestMemoryFocusResult<ActivityObservation>;
-pub type ActivityWaitFocusResult =
-    culprit_mssql::request_work::page_waits::focus::ActivityWaitFocusResult<ActivityObservation>;
 pub type ActivityRequestFocus = culprit_protocol::activity::ActivityRequestFocus<ActivityObservation>;
 pub type ActivityWaitFocus = culprit_protocol::activity::ActivityWaitFocus<ActivityObservation>;
 

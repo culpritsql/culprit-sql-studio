@@ -2,7 +2,6 @@
 use super::ActivityRequestFocus;
 use crate::facts::RequestWorkRules;
 use culprit_model::waits::WaitMechanism;
-use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_protocol::SourcePartition;
 
 pub trait RequestFocusPolicy {
@@ -27,14 +26,14 @@ impl RequestFocusPolicy for ActivityRequestFocus {
 
     /// Classify the validated original through its selected native owner only after its receipt matches.
     fn is_output_memory_focus(&self) -> bool {
-        self.output_memory_wait().is_some_and(|wait| {
+        self.local_request_wait_type().is_some_and(|wait| {
             crate::own_policies(&self.target.engine()).wait_rules.mechanism(wait)
                 == Some(WaitMechanism::ClientResultOutput)
         })
     }
 
     fn is_output_memory_focus_in(&self, owner: culprit_model::Engine) -> bool {
-        self.output_memory_wait().is_some_and(|wait| {
+        self.local_request_wait_type().is_some_and(|wait| {
             crate::own_policies(&owner.id()).wait_rules.mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
         })
     }

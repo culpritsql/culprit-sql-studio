@@ -21,7 +21,7 @@ fn point(from: &str, until: &str, count: u64, last: &str) -> (CollectionDescript
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+                crate::capture_fixtures::MssqlFact::MssqlQueryCompilation(native),
             )),
         ..
     }) = &mut rows[0]

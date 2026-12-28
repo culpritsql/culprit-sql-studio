@@ -55,7 +55,7 @@ pub fn parallel_operator_result(
     let (source, mut records) = current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+        crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
     )) = &mut row.body
     else {
         panic!()

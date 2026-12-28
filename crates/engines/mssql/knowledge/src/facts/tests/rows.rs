@@ -177,7 +177,7 @@ fn suspect_pages() -> crate::suspect_pages::SuspectPageSample {
     crate::suspect_pages::sample(row, culprit_model::UtcInstant::parse("2026-10-01T12:00:01Z").unwrap()).unwrap()
 }
 
-pub(super) fn space() -> crate::resources::space::OperationalSpace {
+pub(super) fn space() -> crate::resources::space::MssqlOperationalSpace {
     saved(capture!("storage.native.json"), "/space")
 }
 
@@ -191,7 +191,7 @@ pub(super) fn all() -> Vec<Row> {
         damaged: Fact::Queue(QueueSample { longest_wait_ms: Some(Counter::new(999)), ..queue(kind) }),
     };
     vec![
-        row(crate::suspect_pages::SOURCE, MssqlFact::SuspectPages, suspect_pages(), |row| row.key.clear()),
+        row(crate::suspect_pages::SOURCE, MssqlFact::MssqlSuspectPages, suspect_pages(), |row| row.key.clear()),
         queue(QueueKind::MemoryGrants),
         queue(QueueKind::WorkerTasks),
         queue(QueueKind::CompilationRequests),

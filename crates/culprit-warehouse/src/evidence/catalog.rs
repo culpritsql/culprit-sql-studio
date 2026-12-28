@@ -68,6 +68,7 @@ impl ArchiveRead {
 pub struct ArchivedReport {
     pub name: &'static str,
     pub family: EvidenceFamily,
+    pub primary: Option<WarehousePrimary>,
 }
 
 macro_rules! catalog {
@@ -92,7 +93,10 @@ macro_rules! catalog {
             pub(super) const fn read(self) -> ArchiveRead {
                 match self {
                     $(Self::$analysis => $read,)+
-                    Self::Report(report) => Scoped(report.family),
+                    Self::Report(report) => match report.primary {
+                        Some(primary) => Related(primary),
+                        None => Scoped(report.family),
+                    },
                 }
             }
 
@@ -117,18 +121,8 @@ catalog! {
     SessionCensus => "session-census", Originals(EvidenceFamily::ActivityObservations);
     NativeFailures => "native-failures", Scoped(EvidenceFamily::OperationalSamples);
     Jobs => "jobs", Scoped(EvidenceFamily::OperationalSamples);
-    PageWaits => "page-waits", Related(WarehousePrimary::PageWaits);
-    PageWaitWriters => "page-wait-writers", Originals(EvidenceFamily::OperationalSamples);
-    PageTaskHolders => "page-task-holders", Originals(EvidenceFamily::OperationalSamples);
     StatementWork => "statement-work", Scoped(EvidenceFamily::OperationalSamples);
-    CompletedSpills => "completed-spills", Related(WarehousePrimary::CachedStatements);
-    PageServerReads => "page-server-reads", Related(WarehousePrimary::QueryRuntime);
-    QueryWaitFragments => "query-wait-fragments", Originals(EvidenceFamily::QueryWaits);
-    RuntimeFragments => "runtime-fragments", Originals(EvidenceFamily::QueryRuntime);
-    StatementGrants => "statement-grants", Originals(EvidenceFamily::OperationalSamples);
-    CacheEntryMemory => "cache-entry-memory", Related(WarehousePrimary::CacheEntryMemory);
     CachedPlans => "cached-plans", Scoped(EvidenceFamily::ObjectDefinitions);
-    Compilation => "compilation", Related(WarehousePrimary::QueryCompilation);
     Maintenance => "maintenance", Originals(EvidenceFamily::ActivityObservations);
     MaintenanceProgress => "maintenance-progress", Originals(EvidenceFamily::OperationalSamples);
     MaintenanceBlocking => "maintenance-blocking", Related(WarehousePrimary::MaintenanceProgress);
@@ -148,9 +142,31 @@ fn analysis_names_are_unique_and_point_to_their_declared_families() {
     for entry in Analysis::OWN {
         assert_eq!(entry.families().is_empty(), *entry == Analysis::SourceOverhead);
     }
-    let report = ArchivedReport { name: "settings", family: EvidenceFamily::SettingObservations };
+    let report = ArchivedReport { name: "settings", family: EvidenceFamily::SettingObservations, primary: None };
     assert_eq!(Analysis::Report(report).name(), "settings");
     assert_eq!(Analysis::Report(report).families(), &[EvidenceFamily::SettingObservations]);
     assert_eq!(Analysis::Report(report).admission(), Admission::Scoped);
-    assert_eq!(Analysis::RuntimeFragments.families(), &[EvidenceFamily::QueryRuntime]);
+
+    let runtime_fragments =
+        ArchivedReport { name: "runtime-fragments", family: EvidenceFamily::QueryRuntime, primary: None };
+    assert_eq!(Analysis::Report(runtime_fragments).families(), &[EvidenceFamily::QueryRuntime]);
+    assert_eq!(Analysis::Report(runtime_fragments).admission(), Admission::Scoped);
+
+    let page_waits = ArchivedReport {
+        name: "page-waits",
+        family: EvidenceFamily::OperationalSamples,
+        primary: Some(WarehousePrimary::PageWaits),
+    };
+    assert_eq!(Analysis::Report(page_waits).read(), Related(WarehousePrimary::PageWaits));
+    assert_eq!(Analysis::Report(page_waits).families(), &[EvidenceFamily::OperationalSamples]);
+    assert_eq!(Analysis::Report(page_waits).admission(), Admission::Scoped);
+
+    let page_server_reads = ArchivedReport {
+        name: "page-server-reads",
+        family: EvidenceFamily::QueryRuntime,
+        primary: Some(WarehousePrimary::QueryRuntime),
+    };
+    assert_eq!(Analysis::Report(page_server_reads).read(), Related(WarehousePrimary::QueryRuntime));
+    assert_eq!(Analysis::Report(page_server_reads).families(), &[EvidenceFamily::QueryRuntime]);
+    assert_eq!(Analysis::Report(page_server_reads).admission(), Admission::Originals);
 }

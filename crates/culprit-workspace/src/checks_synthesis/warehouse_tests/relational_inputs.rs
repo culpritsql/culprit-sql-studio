@@ -1,5 +1,6 @@
 //! Genuine canonical readers supply all four originals before the pure synthesizer runs.
 
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use culprit_model::Counter;
 use culprit_mssql::plan_cache::definitions::scope::bind_retained_relational_inputs;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRelationalInputBinding};
@@ -156,7 +157,7 @@ async fn captures(case: TvpLoopCase) -> Captures {
     let mut rows = fixture.records;
     let TelemetryRecord::ObjectDefinition(definition) = &mut rows[0] else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
+        crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(retained),
     )) = &mut definition.fact
     else {
         panic!()
@@ -422,7 +423,7 @@ async fn custom_retained_gold(
     let mut rows = fixture.records;
     let TelemetryRecord::ObjectDefinition(definition) = &mut rows[0] else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
+        crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(retained),
     )) = &mut definition.fact
     else {
         panic!()

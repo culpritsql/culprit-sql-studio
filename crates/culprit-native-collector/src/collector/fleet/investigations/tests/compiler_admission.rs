@@ -1,8 +1,9 @@
 //! Real durable admission and offline consumption over synthetic compiler evidence; never production qualification.
 
+use crate::capture_fixtures::mssql_test_ext::{ActivityCompilationAdmissionFocusResult, MssqlDiagnosticSignal};
 use culprit_core::telemetry::EngineDiagnosis;
+use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
@@ -36,7 +37,7 @@ pub(super) fn focused_frame(
                 row,
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::CompilerWaiter(_)
+                        crate::capture_fixtures::mssql_test_ext::MssqlFact::CompilerWaiter(_)
                     )),
                     ..
                 })
@@ -52,7 +53,7 @@ pub(super) fn focused_frame(
         let TelemetryRecord::Operational(row) = record else { panic!() };
         match &mut row.body {
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::CompilerWaiter(waiter),
             )) => {
                 waiter.request = focus.original.clone();
                 waiter.observed_at = at.clone();
@@ -80,7 +81,7 @@ pub(super) fn focused_frame(
                     )],
                 },
                 culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedCompilationAdmissionScope {
                         result: Box::new(ActivityCompilationAdmissionFocusResult {
                             focus: focus.clone(),
                             observed_from: at.clone(),

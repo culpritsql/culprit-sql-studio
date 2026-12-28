@@ -1,5 +1,6 @@
 use super::super::{Investigations, QueueOwners, RoundTime};
 use super::support::{Harness, too_busy};
+use crate::capture_fixtures::mssql_test_ext::DiagnosticFocusMssqlTestExt;
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::analyze_pending;
@@ -484,9 +485,9 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     let SourceObservation::Snapshot {
         snapshot,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result: focused,
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { result: focused },
+            )),
         ..
     } = &result.source.as_ref().unwrap().observation
     else {
@@ -578,7 +579,7 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
         restored.source.observation,
         SourceObservation::Snapshot {
             scope: Some(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { .. }
             )),
             ..
         }

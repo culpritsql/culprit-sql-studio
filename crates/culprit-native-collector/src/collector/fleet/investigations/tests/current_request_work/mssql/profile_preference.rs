@@ -6,6 +6,7 @@ use crate::capture_fixtures::current_execution_profile::current_execution_profil
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_result;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_work;
 use crate::capture_fixtures::current_execution_profile::relational_inputs::current_execution_profile_result_with_input_context;
+use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlPrerequisite};
 use crate::collector::fleet::admission_state::FocusedJob;
 use crate::collector::fleet::investigations::tests::source_reads::archive::Archive;
 use culprit_evidence::delivery::mutations::Fence;
@@ -229,7 +230,7 @@ async fn admitted_live_profile_runs_first_and_unknown_type_reuses_input_context_
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlCurrentExecutionProfile(point),
                 )),
             ..
         }) = &row.record

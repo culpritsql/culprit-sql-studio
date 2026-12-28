@@ -47,7 +47,7 @@ impl Drop for NativeProvider {
     }
 }
 #[async_trait]
-impl ProviderReads for NativeProvider {
+impl culprit_workspace::ScanSource for NativeProvider {
     fn engine(&self) -> culprit_model::Engine {
         self.0.owner
     }
@@ -60,6 +60,10 @@ impl ProviderReads for NativeProvider {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         panic!("ordinary scans must use the same bounded batch acquisition")
     }
+}
+
+#[async_trait]
+impl ProviderReads for NativeProvider {
     async fn acquire_populations(
         &self,
         _: &str,
@@ -105,7 +109,7 @@ impl ProviderReads for NativeProvider {
 }
 
 #[async_trait]
-impl Provider for NativeProvider {
+impl culprit_workspace::QuerySession for NativeProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         panic!("no application SQL is executed")
     }
@@ -116,6 +120,8 @@ impl Provider for NativeProvider {
         panic!("population acquisition never executes application SQL")
     }
 }
+
+impl Provider for NativeProvider {}
 
 struct OwnerCheck {
     state: Arc<NativeState>,

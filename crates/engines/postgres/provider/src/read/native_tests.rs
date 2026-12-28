@@ -45,6 +45,27 @@ fn session(budget: CollectionBudget) -> ReadSession {
     ReadSession::new(connector(), budget)
 }
 
+/// Keep another scan connection open so this does not depend on the catalog
+/// reader winning a race with the posture read.
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn the_transport_census_counts_a_plain_tcp_client_but_no_culprit_readers() {
+    use crate::{PostgresProvider, connect::COLLECTOR};
+    use culprit_model::snapshot_options::SnapshotOptions;
+
+    let provider = PostgresProvider::new(&spec()).unwrap();
+    let options = SnapshotOptions { plans: 0, ..Default::default() };
+    let peer = connector().connect_settled_for(COLLECTOR, Duration::from_secs(60)).await.unwrap();
+    let read = || provider.acquire("transport census", &options);
+    let with_scan_peer = Box::pin(read()).await;
+    // An unlabelled client using the same role and database must still count.
+    peer.client().batch_execute("SET application_name = ''").await.unwrap();
+    let with_client = Box::pin(read()).await;
+    peer.close(()).await.unwrap();
+    assert_eq!(with_scan_peer.unwrap().posture.unencrypted_sessions, Some(0));
+    assert_eq!(with_client.unwrap().posture.unencrypted_sessions, Some(1));
+}
+
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {

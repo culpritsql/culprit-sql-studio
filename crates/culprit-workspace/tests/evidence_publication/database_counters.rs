@@ -50,8 +50,9 @@ fn foreign_epoch_native_proof_or_public_identity_injection_cannot_restore_origin
                     header: None,
                     scope:
                         Some(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
-                                native_database, ..
+                            crate::capture_fixtures::MssqlFact::DatabasePerformanceCountersScope {
+                                native_database,
+                                ..
                             },
                         )),
                     ..
@@ -72,8 +73,9 @@ fn foreign_epoch_native_proof_or_public_identity_injection_cannot_restore_origin
                     header: None,
                     scope:
                         Some(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
-                                database_writable, ..
+                            crate::capture_fixtures::MssqlFact::DatabasePerformanceCountersScope {
+                                database_writable,
+                                ..
                             },
                         )),
                     ..

@@ -32,7 +32,7 @@ Populate a reproducible statement workload, then verify the native provider:
 
 ```sh
 docker exec -i culprit-yugabyte-provider bin/ysqlsh -h culprit-yugabyte-provider -d culprit_yugabyte -X < dev/yugabyte/workload.sql
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-host --lib \
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-provider-roster --no-default-features --features yugabyte --lib \
   real_server::database_tests::live_native_catalog_workload_sessions_and_stale_identity_guards -- --ignored
 ```
 
@@ -45,7 +45,7 @@ It verifies existing invalid rows are reported, failed validation does not estab
 listing the constraints after successful validation. The schema and its synthetic data are removed afterward:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-host --lib \
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-provider-roster --no-default-features --features yugabyte --lib \
   real_server::database_tests::live_deferred_checks_and_foreign_keys_are_collected_until_validation -- --ignored
 ```
 
@@ -59,7 +59,7 @@ CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --test all
 Verify native QPM history with two engine-selected plans for a synthetic statement:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-host --lib \
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-provider-roster --no-default-features --features yugabyte --lib \
   real_server::database_tests::live_qpm_history_retains_independent_periods_and_redacted_plans -- --ignored
 cargo test --locked -p culprit-workspace --test all plugin::retained_native_plans_open_offline_without_borrowing_current_catalog_or_measurements
 ```
@@ -73,7 +73,7 @@ that no current catalog, statement runtime or fabricated zero row/execution esti
 Verify ASH samples, bounded retention, query identities, restricted-role visibility and one-node global counts:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-host --lib \
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-provider-roster --no-default-features --features yugabyte --lib \
   real_server::database_tests::live_ash_history_has_its_own_weights_period_bounds_and_role_scope -- --ignored
 cargo test --locked -p culprit-workspace --test all check_analysis::waits_words::sampled_activity_says_what_it_retained
 cargo test --locked -p culprit-workspace --lib presentation::waits::wire::tests::activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_durations
@@ -87,9 +87,9 @@ resource-pressure verdicts from sample shares. Agent-output tests bound the resp
 Verify native command progress, retained COPY results and current-statement ownership:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-host --lib \
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-provider-roster --no-default-features --features yugabyte --lib \
   real_server::database_tests::live_copy_progress_keeps_native_counters_and_rejects_retained_results_and_stale_sessions -- --ignored
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-host --lib \
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-provider-roster --no-default-features --features yugabyte --lib \
   real_server::database_tests::live_index_progress_reports_backfill_rows_without_a_guessed_percentage -- --ignored
 ```
 
@@ -106,7 +106,7 @@ temporary login are removed afterward. Temporary PostgreSQL-local tables cannot 
 Verify native HypoPG plans without creating an actual index:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-host --lib \
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-provider-roster --no-default-features --features yugabyte --lib \
   real_server::database_tests::live_hypothetical_indexes_use_native_plans_without_persistent_indexes_or_heap_measurements -- --ignored
 ```
 
@@ -127,7 +127,7 @@ Start and seed a fresh disposable cluster:
 docker compose -f dev/yugabyte/cluster.compose.yml up -d --wait --wait-timeout 240
 docker compose -f dev/yugabyte/cluster.compose.yml exec -T yb1 bin/ysqlsh -h culprit-yb-cluster-1 -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE culprit_cluster;'
 docker compose -f dev/yugabyte/cluster.compose.yml exec -T yb1 bin/ysqlsh -h culprit-yb-cluster-1 -d culprit_cluster -X -v ON_ERROR_STOP=1 < dev/yugabyte/cluster-seed.sql
-CULPRIT_YSQL_CLUSTER_TEST=1 cargo test --locked -p culprit-yugabyte-host --lib \
+CULPRIT_YSQL_CLUSTER_TEST=1 cargo test --locked -p culprit-provider-roster --no-default-features --features yugabyte --lib \
   real_server::cluster_tests:: -- --ignored --test-threads=1
 ```
 
@@ -152,7 +152,7 @@ docker compose -f dev/yugabyte/cluster.compose.yml down --volumes
 Verify native node resource observations and their distinct administrative permissions:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-host --lib \
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-provider-roster --no-default-features --features yugabyte --lib \
   real_server::database_tests::live_node_resources_are_shared_native_samples_with_their_own_admin_permissions -- --ignored
 cargo test --locked -p culprit-workspace --test all check_analysis::provider_audit::shared_node_cpu_and_memory_do_not_become_database_pressure
 cargo test --locked -p culprit-workspace --lib presentation::waits::wire::tests::shared_node_resources_remain_bounded_and_separate_from_database_signals
@@ -168,7 +168,7 @@ Verify unexpected termination records, native login visibility, independent date
 one-node global reads:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte-host --lib \
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-provider-roster --no-default-features --features yugabyte --lib \
   real_server::database_tests::live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql -- --ignored
 cargo test --locked -p culprit-workspace --test all check_analysis::provider_audit::native_terminations_keep_their_own_dates_and_never_become_workload_failure_rates
 cargo test --locked -p culprit-workspace --lib presentation::waits::wire::tests::termination_output_bounds_records_and_keeps_native_limits_without_repeating_history

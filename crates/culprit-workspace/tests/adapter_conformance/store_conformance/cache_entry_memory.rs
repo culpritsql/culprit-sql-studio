@@ -28,7 +28,7 @@ pub async fn selected_cache_objects_round_trip_once_with_exact_statements_counts
         let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::CacheEntryMemoryScope {
                     focus,
                     ..
                 })),

@@ -115,6 +115,9 @@ pub trait ReadsCleanup<Scan: HostScan>: OwnCleanup + Clone {
 
     /// Whether the report is about this source of a capture that can answer.
     fn reports(source: &str) -> bool;
+
+    /// Whether `row` establishes that `holder` holds cleanup back in this engine.
+    fn supports_holder(row: &RowOf<Scan>, holder: &culprit_model::OpenTransaction) -> bool;
 }
 
 /// Rows and sources that contradict each other. The report is left out then, and the scan says so.

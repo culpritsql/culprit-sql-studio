@@ -5,7 +5,7 @@ use culprit_model::{Counter, Result, locate_error, resources::SpaceUsage, t};
 use culprit_protocol::CollectionStop;
 
 use super::{
-    OperationalSpace, chart_bytes,
+    MssqlOperationalSpace, chart_bytes,
     read::{StoragePoint, StorageRead, StorageRow},
 };
 use crate::{
@@ -77,7 +77,7 @@ impl<'a> AllocationEvidence<'a> {
     }
 }
 
-fn original_bytes(native: &OperationalSpace, chart: &SpaceUsage) -> Option<AllocationBytes<Counter>> {
+fn original_bytes(native: &MssqlOperationalSpace, chart: &SpaceUsage) -> Option<AllocationBytes<Counter>> {
     // Names may be localized or redacted. Only the original measurement order and values are authoritative.
     if native.kind != chart.kind
         || native.scope != chart.scope
@@ -93,7 +93,7 @@ fn original_bytes(native: &OperationalSpace, chart: &SpaceUsage) -> Option<Alloc
     bytes_of_space(native)
 }
 
-fn bytes_of_space(space: &OperationalSpace) -> Option<AllocationBytes<Counter>> {
+fn bytes_of_space(space: &MssqlOperationalSpace) -> Option<AllocationBytes<Counter>> {
     Some(AllocationBytes {
         total_bytes: space.total_bytes?,
         used_bytes: space.used_bytes?,
@@ -135,11 +135,11 @@ pub(super) fn fullness(row: StorageRow<'_>) -> (f64, f64) {
 }
 
 /// Shared tempdb log points stay independent of data-file allocations, application SQL and transaction owners.
-pub fn tempdb_log_free_bytes(space: &OperationalSpace) -> Option<Counter> {
+pub fn tempdb_log_free_bytes(space: &MssqlOperationalSpace) -> Option<Counter> {
     space.total_bytes?.get().checked_sub(space.used_bytes?.get()).map(Counter::new)
 }
 
-pub fn tempdb_log_explanation(space: &OperationalSpace) -> String {
+pub fn tempdb_log_explanation(space: &MssqlOperationalSpace) -> String {
     let investigation = match space.reuse_wait.as_deref() {
         Some("ACTIVE_TRANSACTION") => t!("view.storage.temp_log.active"),
         Some("CHECKPOINT") => t!("view.storage.temp_log.checkpoint"),

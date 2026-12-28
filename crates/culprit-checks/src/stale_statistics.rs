@@ -19,8 +19,8 @@ use culprit_model::finding::{
 };
 use culprit_model::plan::{NodeKind, PortablePlan};
 use culprit_model::{
-    Capability, CheckPlans, FindingFacts, Fix, MetricKey, PlanRelationName, Result, Severity, SqlIdent, Unit, format,
-    key, t,
+    Capability, CheckPlans, CheckWords, FindingFacts, Fix, MetricKey, PlanRelationName, Result, Severity, SqlIdent,
+    Unit, format, key, t,
 };
 use std::collections::BTreeMap;
 
@@ -291,7 +291,7 @@ fn words(wording: &Wording<'_>, case: &StaleTable) -> Words {
         changes = &changes,
         table = &table_name,
         rows = format::count(s.rows),
-        since = since_updated(s)
+        since = since_updated(s, wording.profile().check_words())
     )];
     summary.push(if case.auto_update {
         t!("check.stale_stats.summary.auto_update")
@@ -334,7 +334,7 @@ fn words(wording: &Wording<'_>, case: &StaleTable) -> Words {
 
 /// Since when the changes were counted: the count and the date said together are one statistic's, the most changed
 /// one, with the others' beside it.
-fn since_updated(s: &StaleStatistics) -> String {
+fn since_updated(s: &StaleStatistics, check_words: &CheckWords) -> String {
     let date = |at: &Option<String>| at.as_deref().map(|iso| format::moment(iso.get(..10).unwrap_or(iso)));
     match s.each.as_slice() {
         [] | [_] => match date(&s.last_updated) {
@@ -365,16 +365,12 @@ fn since_updated(s: &StaleStatistics) -> String {
                 (None, None) => t!("check.stale_stats.since.two", name = name, count = count, other = other),
             }
         }
-        [(name, _, at), rest @ ..] => match date(at) {
-            Some(date) => {
-                t!(
-                    "check.stale_stats.since.many_on",
-                    name = name,
-                    date = date,
-                    others = format::digits(rest.len().to_string())
-                )
-            }
-            None => t!("check.stale_stats.since.many", name = name, others = format::digits(rest.len().to_string())),
+        [(name, _, at), rest @ ..] => match check_words.stale_statistics_since_many {
+            Some(word) => word(name, date(at), rest.len()),
+            None => match date(at) {
+                Some(date) => t!("check.stale_stats.since.table_on", date = date),
+                None => t!("check.stale_stats.since.table"),
+            },
         },
     }
 }

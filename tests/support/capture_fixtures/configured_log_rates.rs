@@ -39,7 +39,7 @@ fn capture(point: Option<ConfiguredLogRateLimits>) -> (CollectionDescription, Ve
             TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                 CONFIGURED_LOG_RATES_SOURCE,
                 point.key().unwrap(),
-                culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(Box::new(point)).into(),
+                crate::capture_fixtures::MssqlFact::ConfiguredLogRateLimits(Box::new(point)).into(),
             ))
         })
         .into_iter()

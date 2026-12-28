@@ -1,6 +1,8 @@
 use super::*;
 use crate::capture_fixtures::own_reports;
-use culprit_core::retained_synthesis::collected_resources::engine_report_in;
+use culprit_core::retained_synthesis::collected_resources::{
+    ReportCompanions, engine_report_in, engine_report_with_in,
+};
 use culprit_model::{MeasurementScope, time::ResetMarker};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 
@@ -222,6 +224,65 @@ async fn retained_wait_deltas_rank_native_integers_before_display_rounding() {
 }
 
 #[tokio::test]
+async fn a_plain_storage_report_never_claims_an_unrelated_original() {
+    use culprit_model::{ErrorDetail, Roster, error_detail::DeliveryProblem};
+    let (source, rows) =
+        crate::capture_fixtures::storage::storage_evidence(crate::capture_fixtures::storage::StorageCase::FileCensus);
+    let current = read_capture(source.clone(), rows.clone(), 971_001, &[EvidenceFamily::OperationalSamples]).await;
+    let other = read_capture(source, rows, 971_002, &[EvidenceFamily::OperationalSamples]).await;
+    let roster = culprit_portable_roster::builtin_roster();
+    let replay = |inputs, roster: &Roster| engine_report_with_in(&current, inputs, roster, own_reports::storage::KIND);
+    let report = replay(ReportCompanions::default(), &roster).unwrap();
+    assert!(report.activity_context.is_none());
+    assert!(report.baseline_context.is_none());
+    assert!(report.definition_context.is_none());
+    let missing = Roster::new([], &[]).unwrap();
+    for unrelated in [
+        ReportCompanions { activity: Some(&other), ..Default::default() },
+        ReportCompanions { baseline: Some(&other), ..Default::default() },
+        ReportCompanions { query_definitions: Some(&other), ..Default::default() },
+        ReportCompanions { object_definitions: Some(&other), ..Default::default() },
+    ] {
+        for engines in [&roster, &missing] {
+            let refused = replay(unrelated, engines).expect_err("undeclared input must be rejected before admission");
+            assert_eq!(refused.detail, Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_window_uses_only_an_unambiguous_spill_definition_from_the_same_member() {
+    use crate::capture_fixtures::completed_spills::completed_spill_evidence_cases;
+    use culprit_mssql_portable::reports::statements::CompletedSpillStatementBinding;
+    let case = |name| completed_spill_evidence_cases().into_iter().find(|case| case.name == name).unwrap();
+    let recorded = case("recorded_spills");
+    let runtime =
+        read_capture(recorded.runtime.0, recorded.runtime.1, 971_010, &[EvidenceFamily::OperationalSamples]).await;
+    let (source, rows) = recorded.definitions.unwrap();
+    let chosen = read_capture(source.clone(), rows.clone(), 971_011, &[EvidenceFamily::ObjectDefinitions]).await;
+    let tied = read_capture(source, rows, 971_012, &[EvidenceFamily::ObjectDefinitions]).await;
+    let (source, rows) = case("foreign_member").definitions.unwrap();
+    let foreign = read_capture(source, rows, 971_013, &[EvidenceFamily::ObjectDefinitions]).await;
+    let roster = culprit_portable_roster::builtin_roster();
+    let binding = |captures: &[&EvidenceCapture]| {
+        let projected = EvidenceService::project_telemetry_for_test(captures, &roster).unwrap().unwrap();
+        let spill = projected
+            .engine_reports
+            .iter()
+            .find(|entry| entry.report.kind() == own_reports::completed_spills::KIND)
+            .unwrap();
+        own_reports::completed_spills::only(&spill.report).entries[0].statement_binding
+    };
+    for captures in [[&runtime, &foreign, &chosen], [&chosen, &runtime, &foreign]] {
+        assert_eq!(binding(&captures), CompletedSpillStatementBinding::Matched);
+    }
+    for captures in [[&runtime, &chosen, &tied], [&tied, &chosen, &runtime]] {
+        assert_eq!(binding(&captures), CompletedSpillStatementBinding::NotRequested);
+    }
+    assert_eq!(binding(&[&runtime, &foreign]), CompletedSpillStatementBinding::NotRequested);
+}
+
+#[tokio::test]
 async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_jobs() {
     let (storage_src, storage_rows) =
         crate::capture_fixtures::storage::storage_evidence(crate::capture_fixtures::storage::StorageCase::FileCensus);
@@ -253,7 +314,7 @@ async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_
         .expect("non-empty telemetry");
 
     // The window says of a capture what the archive says of it alone.
-    assert_eq!(projected.engine_reports.len(), 2);
+    assert_eq!(projected.engine_reports.len(), 3);
     for (kind, capture) in [(own_reports::storage::KIND, &storage_cap), (own_reports::memory_clerks::KIND, &clerk_cap)]
     {
         let listed = projected.engine_reports.iter().find(|listed| listed.report.kind() == kind).unwrap();
@@ -265,9 +326,22 @@ async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_
             false => assert!(!own_reports::labels(&alone).body.entries.is_empty()),
         }
     }
+    let listed_spills = projected
+        .engine_reports
+        .iter()
+        .find(|listed| listed.report.kind() == own_reports::completed_spills::KIND)
+        .unwrap();
+    let alone_spills = engine_report_with_in(
+        &spill_cap,
+        ReportCompanions { object_definitions: Some(&defs_cap), ..Default::default() },
+        &culprit_portable_roster::builtin_roster(),
+        own_reports::completed_spills::KIND,
+    )
+    .unwrap()
+    .report;
+    assert_eq!(serde_json::to_value(&listed_spills.report).unwrap(), serde_json::to_value(&alone_spills).unwrap());
+    assert!(!own_reports::completed_spills::only(&listed_spills.report).entries.is_empty());
     assert_eq!(projected.memory_grants.len(), 1);
     assert_eq!(projected.memory_grants[0].kind, WindowMemoryGrantKind::RequestGrants);
-    assert_eq!(projected.spills.len(), 1);
-    assert!(!projected.spills[0].report.entries.is_empty());
     assert_eq!(projected.jobs.len(), 1);
 }

@@ -201,9 +201,17 @@ fn a_failure_in_a_log_keeps_its_saved_name_and_its_engine() {
 
 #[test]
 fn every_kind_of_source_keeps_its_saved_name_and_its_engine() {
+    #[derive(culprit_model::EngineOwners)]
+    #[engine_owners(source = Self::owner)]
+    struct InSource(culprit_model::EngineId, DiagnosticSourceKind);
+    impl InSource {
+        fn owner(&self) -> culprit_model::EngineId {
+            self.0.clone()
+        }
+    }
+
     for (saved, engine) in [
         ("native-failures", None),
-        ("query-history", Some(MSSQL)),
         ("deadlocks", None),
         ("statement-counters", None),
         ("memory-failures", Some(MSSQL)),
@@ -223,6 +231,16 @@ fn every_kind_of_source_keeps_its_saved_name_and_its_engine() {
         .unwrap();
         assert!(owners.iter().eq(engine.iter()), "{saved}: {owners:?}");
     }
+    let query_history: DiagnosticSourceKind = serde_json::from_str(r#""query-history""#).unwrap();
+    assert_eq!(serde_json::to_string(&query_history).unwrap(), r#""query-history""#);
+    assert_eq!(
+        culprit_model::OwnerVisitor::walk(&query_history, &mut |_| true),
+        Err(culprit_model::OwnerWalkError::InvalidContext)
+    );
+    let claims = culprit_model::roster::collect_claims(&InSource(MSSQL, query_history)).unwrap();
+    culprit_model::roster::admit_claims(claims, |_| Ok(())).unwrap();
+    let foreign = culprit_model::roster::collect_claims(&InSource(POSTGRES, query_history)).unwrap();
+    assert!(culprit_model::roster::admit_claims(foreign, |_| Ok(())).is_err());
     assert!(serde_json::from_str::<DiagnosticSourceKind>(r#""engine""#).is_err());
 }
 

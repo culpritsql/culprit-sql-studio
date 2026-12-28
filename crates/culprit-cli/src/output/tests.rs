@@ -399,7 +399,9 @@ fn cli_drift_names_both_databases_and_advice_links_to_the_findings_of_its_report
     let mut save = |name: &str| {
         original.snapshot.connection = name.to_owned();
         culprit_workspace::reports::save_for_connection(&ws, name, &original).unwrap();
-        let source = ws.require_local_saved_report(name).unwrap();
+        let connections = ws.connections();
+        let selected = connections.select(name).unwrap();
+        let source = ws.local_saved_report_for(&selected).unwrap();
         source.report().unwrap().unwrap()
     };
     let (left, right) = (save("primary"), save("staging"));
@@ -946,7 +948,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             verify: culprit_model::i18n::ReportText::display_only("Task verify"),
         }],
     })));
-    r.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Collected),
         source_reason: None,
         title: culprit_model::message!("view.page_waits.title").into(),
@@ -1009,7 +1011,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             verify: culprit_model::i18n::ReportText::display_only("Page wait verify"),
         }],
     })));
-    r.put_native_fixture(culprit_core::NativeDetail::CompletedSpills(Box::new(
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::CompletedSpills(Box::new(
         culprit_mssql_portable::reports::statements::CompletedSpillReport {
             context: native_context("canary-spill-host.invalid", "canary-spill-db"),
             sources: vec![],
@@ -1055,7 +1057,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             .unwrap(),
         },
     )));
-    r.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::QueryCompilation(Box::new(
         culprit_mssql_portable::reports::compilation::CompilationReport {
             source_state: Some(culprit_model::coverage::SourceState::Collected),
             source_reason: None,
@@ -1087,8 +1089,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             comparison: None,
         },
     )));
-    r.put_native_fixture(culprit_core::NativeDetail::PageServerReads(Box::new(
-        culprit_core::page_server_read_report::PageServerReadReport {
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::PageServerReads(Box::new(
+        culprit_mssql::query_store::page_server_reads::report::CapturedPageServerReadReport {
             source: "query_store".into(),
             availability: serde_json::from_value(json!("available")).unwrap(),
             read_complete: true,
@@ -1843,7 +1845,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     })));
 
     // Nested page_waits canaries (task_address, resource.native, blocking contexts & owners).
-    r.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Collected),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_PW_SOURCE_REASON")),
         title: culprit_model::message!("view.page_waits.title").into(),
@@ -1906,7 +1908,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     })));
 
     // Nested query_compilation canaries (source_reason, limitations, metrics, qualifiers, monitoring_template_id, unavailable_explanation, comparison).
-    r.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::QueryCompilation(Box::new(
         culprit_mssql_portable::reports::compilation::CompilationReport {
             source_state: Some(culprit_model::coverage::SourceState::Collected),
             source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_QC_SOURCE_REASON")),
@@ -1955,8 +1957,8 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     )));
 
     // Nested page_server_reads canaries (RuntimeFragment drop, native_plan, native_fragment, metrics, limitations, unavailable_explanation).
-    r.put_native_fixture(culprit_core::NativeDetail::PageServerReads(Box::new(
-        culprit_core::page_server_read_report::PageServerReadReport {
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::PageServerReads(Box::new(
+        culprit_mssql::query_store::page_server_reads::report::CapturedPageServerReadReport {
             source: "canary-psr-source".into(),
             availability: serde_json::from_value(json!("available")).unwrap(),
             read_complete: true,

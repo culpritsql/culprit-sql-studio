@@ -18,8 +18,12 @@ fn each_native_history_requires_one_explicit_original_and_an_outbox_without_enab
         let kind = parsed.captured.original().unwrap().attachment;
         assert_eq!(
             kind.analysis(),
-            if flag == "--cdc-capture" { ScanAttachment::CHANGE_DATA_CAPTURE } else { ScanAttachment::CHANGE_FEED }
-                .analysis()
+            if flag == "--cdc-capture" {
+                mssql_attachment(MssqlReportKind::Cdc)
+            } else {
+                mssql_attachment(MssqlReportKind::ChangeFeed)
+            }
+            .analysis()
         );
     }
     assert!(args(&["--evidence-outbox", "outbox", "--cdc-capture", "one", "--change-feed-capture", "two"]).is_err());
@@ -87,8 +91,8 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
 #[tokio::test]
 async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
     for (kind, (source, rows)) in [
-        (ScanAttachment::CHANGE_DATA_CAPTURE, cdc_evidence(CdcCase::ErrorAndProgress)),
-        (ScanAttachment::CHANGE_FEED, change_feed_evidence(ChangeFeedCase::ProgressAndError)),
+        (mssql_attachment(MssqlReportKind::Cdc), cdc_evidence(CdcCase::ErrorAndProgress)),
+        (mssql_attachment(MssqlReportKind::ChangeFeed), change_feed_evidence(ChangeFeedCase::ProgressAndError)),
     ] {
         let calls = Arc::new(AtomicUsize::new(0));
         let (_home, workspace) = workspace(calls.clone(), None);

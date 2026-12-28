@@ -62,7 +62,7 @@ async fn whole_entries_keep_all_selected_statements_exact_counts_unknowns_and_na
             assert_eq!(*decoded, row);
             let TelemetryRecord::Operational(observation) = &row.record else { panic!() };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+                crate::capture_fixtures::MssqlFact::MssqlCacheEntryMemory(entry),
             )) = &observation.body
             else {
                 panic!()
@@ -83,7 +83,7 @@ async fn every_one_of_eight_statements_is_redacted_and_has_an_exact_indexed_payl
     );
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+        crate::capture_fixtures::MssqlFact::MssqlCacheEntryMemory(entry),
     )) = &mut observation.body
     else {
         panic!()
@@ -171,7 +171,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     let SourceObservation::Snapshot {
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::CacheEntryMemoryScope {
                 focus,
                 ..
             })),
@@ -183,7 +183,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         budget: CollectionBudget::default(),
-        selection: culprit_core::facts::mssql::cache_entry_memory_selection(focus.clone()),
+        selection: crate::capture_fixtures::cache_entry_memory_selection(focus.clone()),
     };
     assert!(source.matches_request(&request).is_ok());
     for mutation in 0..3 {
@@ -191,7 +191,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
         let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::CacheEntryMemoryScope {
                     focus,
                     ..
                 })),
@@ -242,7 +242,9 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
         snapshot,
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { .. })),
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::CacheEntryMemoryScope {
+                ..
+            })),
     } = &manifest.source.observation
     else {
         panic!()
@@ -275,7 +277,7 @@ async fn published_and_row_metadata_keep_only_the_focus_key_without_private_sele
     let SourceObservation::Snapshot {
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::CacheEntryMemoryScope {
                 focus,
                 ..
             })),

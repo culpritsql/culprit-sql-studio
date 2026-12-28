@@ -536,7 +536,11 @@ fn installed(servers: &Servers) -> ProviderRegistration {
         let answer: scripted::BatchHandler = Arc::new(move |sql, parameters, limits| {
             (servers.lock().unwrap().get_mut(&database).unwrap().answer(sql, parameters, limits.len()), None)
         });
-        Ok(culprit_mssql_host::test_support::bind(scripted::batch_provider("fixture.invalid", 1433, answer)?))
+        Ok(culprit_provider_roster::mssql::test_support::bind(scripted::batch_provider(
+            "fixture.invalid",
+            1433,
+            answer,
+        )?))
     };
     registration(Arc::new(factory), hour, deadlocks)
 }
@@ -549,7 +553,7 @@ fn registration(factory: crate::ProviderFactory, hour: bool, deadlocks: bool) ->
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => deadlocks,
         _ => false,
     };
-    let mut declared = culprit_mssql_host::declaration();
+    let mut declared = culprit_provider_roster::mssql::declaration();
     declared.recipes.retain(|recipe| recipe.purpose != RecipePurpose::Baseline || polled(&recipe.selector));
     declared.profile_selectors.retain(polled);
     ProviderRegistration::declared_with(declared, factory).unwrap()
@@ -633,7 +637,9 @@ impl Collector {
     #[cfg(feature = "mssql-native-tests")]
     pub(super) async fn of_a_real_server(database: &str, connection: ConnectionSpec) -> Self {
         let factory = move |_: &ConnectionSpec, _: crate::ProviderReadContext| {
-            Ok(culprit_mssql_host::test_support::bind(culprit_mssql_provider::MssqlProvider::new(&connection)?))
+            Ok(culprit_provider_roster::mssql::test_support::bind(culprit_mssql_provider::MssqlProvider::new(
+                &connection,
+            )?))
         };
         let source = registration(Arc::new(factory), false, false);
         Self::reading(&[(database, "west")], source, Servers::default(), None).await

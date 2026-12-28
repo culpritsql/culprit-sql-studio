@@ -553,7 +553,7 @@ mod tests {
     #[test]
     fn clickhouse_backstop_accounts_for_all_opt_ins_with_empty_result_and_no_collector_exercised() {
         let engine = engine_ids::CLICKHOUSE;
-        for &opt_in in SnapshotOptIn::ALL {
+        for opt_in in SnapshotOptIn::declared() {
             assert!(opt_in.sources_of(&engine).is_empty());
         }
         assert_empty_collector_backstop(engine);
@@ -563,7 +563,7 @@ mod tests {
     fn yugabyte_backstop_accounts_for_all_opt_ins_with_empty_result_and_no_collector_exercised() {
         use culprit_core::source_id::{CURRENT_REQUEST_MEMORY, SHARED_RESOURCE_DETAILS};
         let engine = engine_ids::YUGABYTE;
-        for &opt_in in SnapshotOptIn::ALL {
+        for opt_in in SnapshotOptIn::declared() {
             let expected: &[&str] = match opt_in {
                 SnapshotOptIn::SharedResources => &[SHARED_RESOURCE_DETAILS],
                 SnapshotOptIn::RequestMemory => &[CURRENT_REQUEST_MEMORY],
@@ -583,22 +583,24 @@ mod tests {
         snapshot.notes.clear();
         snapshot.pressure = None;
         snapshot.observations.clear();
-        let options = SnapshotOptions {
+        let declared = SnapshotOptIn::declared();
+        let mut options = SnapshotOptions {
             collect_shared_resources: true,
             collect_request_memory: true,
-            collect_session_memory: true,
-            collect_page_wait_targets: true,
-            collect_task_space: true,
-            collect_memory_failures: true,
             collect_native_failures: true,
             ..Default::default()
         };
+        for opt_in in &declared {
+            if let SnapshotOptIn::Own(source) = opt_in {
+                options.optional_sources.insert(source.clone());
+            }
+        }
         record_unreported_optional_sources_in(&mut snapshot, &options, owner);
 
         let reason = culprit_model::LocalizedText::new(culprit_model::message!("provider.optional_source.unreported"));
-        assert_eq!(snapshot.sources.len(), SnapshotOptIn::ALL.len());
-        assert_eq!(snapshot.notes.len(), SnapshotOptIn::ALL.len());
-        for &opt_in in SnapshotOptIn::ALL {
+        assert_eq!(snapshot.sources.len(), declared.len());
+        assert_eq!(snapshot.notes.len(), declared.len());
+        for opt_in in &declared {
             let source = opt_in.fallback_source();
             let outcomes = snapshot.sources.iter().filter(|outcome| outcome.source == source).collect::<Vec<_>>();
             assert_eq!(outcomes.len(), 1);
@@ -642,15 +644,17 @@ mod tests {
         let original = snapshot.sources.clone();
         record_unreported_optional_sources_in(&mut snapshot, &SnapshotOptions::default(), owner);
         assert_eq!(snapshot.sources, original, "default scans acquire no new diagnostic source");
-        let options = SnapshotOptions {
-            collect_request_memory: true,
-            collect_session_memory: true,
-            collect_page_wait_targets: true,
-            collect_task_space: true,
-            collect_memory_failures: true,
-            collect_native_failures: true,
-            ..Default::default()
-        };
+        let own_sources = [
+            culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name,
+            culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id,
+            culprit_mssql::read_sources::activity::TASK_SPACE.id,
+            culprit_mssql::read_sources::resources::MEMORY_FAILURES.id,
+        ];
+        let mut options =
+            SnapshotOptions { collect_request_memory: true, collect_native_failures: true, ..Default::default() };
+        for source in own_sources {
+            options = options.with_optional_source_name(source).unwrap();
+        }
         record_unreported_optional_sources_in(&mut snapshot, &options, owner);
         let expected = snapshot.sources.clone();
         for source in [
@@ -809,7 +813,9 @@ mod tests {
             reason: None,
         };
         snapshot.sources.push(unrelated.clone());
-        let options = SnapshotOptions { collect_session_memory: true, ..Default::default() };
+        let options = SnapshotOptions::default()
+            .with_optional_source_name(culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name)
+            .unwrap();
         record_unreported_optional_sources_in(&mut snapshot, &options, owner);
         assert!(snapshot.sources.contains(&unrelated));
         let native = snapshot

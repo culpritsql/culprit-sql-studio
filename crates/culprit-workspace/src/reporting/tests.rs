@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::SnapshotMssqlTestExt;
 use culprit_model::{EngineRefusal, Roster, error::Error, t};
 use culprit_model::{identity::NativeIdentity, snapshot_options::SnapshotOptions};
 #[cfg(test)]

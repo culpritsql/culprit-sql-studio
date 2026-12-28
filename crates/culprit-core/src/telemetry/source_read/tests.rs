@@ -1,11 +1,12 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, ExportedRecord,
-    MssqlPrerequisite, NativeReadContext, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord,
+    NativeReadContext, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::DiagnosticOriginalRow;
 use crate::telemetry::EngineDiagnosis;
+use crate::telemetry::MssqlPrerequisite;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivitySessionContext, ActivityWait, CollectionRequest,

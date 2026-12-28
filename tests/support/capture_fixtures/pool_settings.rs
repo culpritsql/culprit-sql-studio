@@ -75,7 +75,7 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-            culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+            crate::capture_fixtures::MssqlFact::MssqlPoolSettingsScope {
                 membership: Box::new(MssqlPoolSettingsMembership {
                     database: {
                         let mut database = member_database("pool-logical-server");
@@ -110,7 +110,7 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
     ) {
         let SourceObservation::Snapshot {
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::MssqlPoolSettingsScope {
                     membership,
                     ..
                 })),

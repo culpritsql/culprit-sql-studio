@@ -309,22 +309,22 @@ fn named_cases(inputs: &mut Corpus) {
     inputs.cases(
         "instance_resource_cpu_evidence",
         ProcessCpuCase::ALL,
-        native::instance_resources::instance_resource_cpu_evidence,
+        native::mssql_instance_resources::instance_resource_cpu_evidence,
     );
     inputs.cases(
         "instance_resource_evidence",
         InstanceResourceCase::ALL,
-        native::instance_resources::instance_resource_evidence,
+        native::mssql_instance_resources::instance_resource_evidence,
     );
     inputs.cases(
         "process_cpu_interval_evidence",
         ProcessCpuIntervalCase::ALL,
-        native::instance_resources::process_cpu_profile::process_cpu_interval_evidence,
+        native::mssql_instance_resources::process_cpu_profile::process_cpu_interval_evidence,
     );
     inputs.cases(
         "instance_resource_scheduler_evidence",
         SchedulerCase::ALL,
-        native::instance_resources::schedulers::instance_resource_scheduler_evidence,
+        native::mssql_instance_resources::schedulers::instance_resource_scheduler_evidence,
     );
     inputs.cases("jobs_evidence", [JobsCase::Failed], native::jobs::jobs_evidence);
     inputs.cases("maintenance_blocking_evidence", [MaintenanceBlockingCase::Matched], |case| {
@@ -478,7 +478,7 @@ fn single_inputs(inputs: &mut Corpus) {
     );
     inputs.add(
         "configured_log_rate_original",
-        native::configured_log_rates::configured_log_rate_evidence_cases().remove(0),
+        native::mssql_configured_log_rates::configured_log_rate_evidence_cases().remove(0),
     );
     inputs
         .add("connection_outcome_original", native::connection_outcomes::connection_outcome_evidence_cases().remove(0));

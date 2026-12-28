@@ -16,7 +16,7 @@ use std::sync::{
 struct Writer(Arc<AtomicUsize>);
 
 #[async_trait::async_trait]
-impl ProviderReads for Writer {
+impl culprit_workspace::ScanSource for Writer {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap()
     }
@@ -31,12 +31,10 @@ impl ProviderReads for Writer {
     }
 }
 
+impl ProviderReads for Writer {}
+
 #[async_trait::async_trait]
-impl Provider for Writer {
-    async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(ResultSet { columns: vec![], rows: vec![], truncated: false, elapsed_ms: 0.0, messages: vec![] })
-    }
+impl culprit_workspace::QuerySession for Writer {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("Unexpected explain"))
     }
@@ -45,6 +43,14 @@ impl Provider for Writer {
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("Unexpected read"))
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for Writer {
+    async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(ResultSet { columns: vec![], rows: vec![], truncated: false, elapsed_ms: 0.0, messages: vec![] })
     }
 }
 

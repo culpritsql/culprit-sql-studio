@@ -129,7 +129,7 @@ pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec
                 point.source(),
                 point.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlChangeFeed(Box::new(point)),
+                    crate::capture_fixtures::MssqlFact::MssqlChangeFeed(Box::new(point)),
                 )),
             ))
         })

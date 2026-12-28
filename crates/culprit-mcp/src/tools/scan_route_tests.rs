@@ -52,7 +52,7 @@ struct PausedScan {
 }
 
 #[async_trait::async_trait]
-impl ProviderReads for PausedScan {
+impl culprit_workspace::ScanSource for PausedScan {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::SQLITE)).unwrap()
     }
@@ -73,8 +73,10 @@ impl ProviderReads for PausedScan {
     }
 }
 
+impl ProviderReads for PausedScan {}
+
 #[async_trait::async_trait]
-impl Provider for PausedScan {
+impl culprit_workspace::QuerySession for PausedScan {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!("scan does not explain")
     }
@@ -85,6 +87,8 @@ impl Provider for PausedScan {
         unreachable!("scan does not run queries")
     }
 }
+
+impl Provider for PausedScan {}
 
 struct Fixture {
     dir: PathBuf,

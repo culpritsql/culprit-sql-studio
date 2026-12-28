@@ -35,3 +35,10 @@ impl RetainedActualPlanRequest {
         if self.is_valid() { Ok(()) } else { Err(Error::invalid(t!("plan.retained.invalid_request"))) }
     }
 }
+
+/// Native point and statement provenance for a retained actual plan, answered by the engine that owns it.
+pub trait OwnRetainedPlan {
+    fn owner(&self) -> culprit_model::EngineId;
+    fn is_valid(&self) -> bool;
+    fn matches_request(&self, request: &RetainedActualPlanRequest) -> bool;
+}

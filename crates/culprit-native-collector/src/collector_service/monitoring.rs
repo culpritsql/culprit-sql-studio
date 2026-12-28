@@ -89,12 +89,17 @@ impl Enrollment {
         Self::plan(host, config, PlanningStage::Recovered, known)
     }
 
-    fn plan(host: &impl SourceHost, config: &CollectorConfig, stage: PlanningStage, mut known: Known) -> Result<Self> {
+    fn plan<H: SourceHost>(host: &H, config: &CollectorConfig, stage: PlanningStage, mut known: Known) -> Result<Self> {
         config.validate()?;
         let assigned = config.inventory.targets.iter().filter(|target| target.shard == config.shard);
+        let mut targets = assigned.clone().cloned().collect::<Vec<_>>();
+        targets.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut selected = BTreeMap::<&str, H::Selected<'_>>::new();
         let file_feeds = match stage {
             PlanningStage::Declaration => Default::default(),
-            PlanningStage::Recovered => super::file_feeds::Assignments::resolve(config, host, &mut known.unusable)?,
+            PlanningStage::Recovered => {
+                super::file_feeds::Assignments::resolve(config, host, &mut selected, &mut known.unusable)?
+            }
         };
         let mut result = Self {
             file_feeds,
@@ -118,17 +123,15 @@ impl Enrollment {
             }
             MonitoringPolicy::Standard { budget } => budget,
         };
-        let mut targets =
-            config.inventory.targets.iter().filter(|target| target.shard == config.shard).cloned().collect::<Vec<_>>();
-        targets.sort_by(|a, b| a.id.cmp(&b.id));
         let mut candidates = Vec::new();
         for target in &targets {
             if !result.unusable.contains_key(&target.connection)
-                && let Err(error) = result.select(host, target, budget, stage, &mut candidates)
+                && let Err(error) = result.select(host, target, budget, stage, &mut selected, &mut candidates)
             {
                 result.unusable.insert(target.connection.clone(), error);
             }
         }
+        drop(selected);
         result.name_unusable(config)?;
         result.keep_saved(&targets, budget, &known, &mut candidates);
         result.schedule(&mut targets, candidates)?;
@@ -200,17 +203,21 @@ impl Enrollment {
         });
     }
 
-    fn select(
+    fn select<'h, H: SourceHost>(
         &mut self,
-        host: &impl SourceHost,
-        target: &FleetTarget,
+        host: &'h H,
+        target: &'h FleetTarget,
         budget: &CollectionBudget,
         stage: PlanningStage,
+        selected: &mut BTreeMap<&'h str, H::Selected<'h>>,
         candidates: &mut Vec<Candidate>,
     ) -> Result<()> {
         let source = match stage {
             PlanningStage::Declaration => host.declared(&target.connection)?,
-            PlanningStage::Recovered => host.enrollable(&target.connection)?,
+            PlanningStage::Recovered => {
+                let selected = select_cached(host, selected, &target.connection)?;
+                host.enrollable(selected)?
+            }
         };
         let eligible = source
             .recipes()
@@ -470,6 +477,18 @@ fn native_resource_key(profile: Option<&SourceProfileAdmission>) -> Result<Optio
 
 fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::InvalidContract.error()
+}
+
+pub(super) fn select_cached<'s, 'h, H: SourceHost>(
+    host: &'h H,
+    selected: &'s mut BTreeMap<&'h str, H::Selected<'h>>,
+    connection: &'h str,
+) -> Result<&'s H::Selected<'h>> {
+    use std::collections::btree_map::Entry;
+    match selected.entry(connection) {
+        Entry::Occupied(entry) => Ok(entry.into_mut()),
+        Entry::Vacant(entry) => Ok(entry.insert(host.select(connection)?)),
+    }
 }
 
 pub struct EnrolledBackend<'a, H> {

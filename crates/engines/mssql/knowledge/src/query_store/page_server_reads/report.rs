@@ -61,14 +61,58 @@ pub struct CollectedPageServerReadsAnalysis<Context> {
     pub report: CapturedPageServerReadReport,
 }
 
-pub struct ArchiveRead<'a, S> {
+pub struct ArchiveRead<'a, 'rows, S> {
     pub source: &'a S,
     pub read: &'a CapturedReadRef,
     pub reference_coverage: &'a ReferenceCoverage,
-    pub rows: &'a [ReferencedRuntime<'a, PageServerReadStatistics>],
+    pub rows: &'rows [ReferencedRuntime<'a, PageServerReadStatistics>],
     pub selected_rows: u32,
     pub read_complete: bool,
     pub definitions: Option<QueryDefinitionEvidence<'a, S>>,
+}
+
+/// Warehouse and local owners pass the same unchanged canonical records to the one pure renderer.
+pub fn original_rows<'a, S: culprit_protocol::captured_snapshot::CapturedSource>(
+    source: &S,
+    read: &CapturedReadRef,
+    records: impl IntoIterator<
+        Item = &'a culprit_protocol::CollectedAnalysisRecord<culprit_protocol::ExportedRecord<S::Record>>,
+    >,
+    runtime_of: impl Fn(&'a S::Record) -> Option<&'a RuntimeMeasurement>,
+) -> Result<Vec<ReferencedRuntime<'a, PageServerReadStatistics>>>
+where
+    S::Record: 'a,
+{
+    let original = read.bind(source)?;
+    records
+        .into_iter()
+        .map(|record| {
+            let runtime = runtime_of(&record.row.record)
+                .ok_or_else(|| locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()))?;
+            Ok(ReferencedRuntime { reference: original.analysis_reference(record)?, runtime })
+        })
+        .collect()
+}
+
+#[expect(clippy::too_many_arguments, reason = "binds independent archive read, coverage, and definitions")]
+pub fn explain_archive<'a, S>(
+    source: &'a S,
+    read: &'a CapturedReadRef,
+    reference_coverage: &'a ReferenceCoverage,
+    selected_rows: u32,
+    read_complete: bool,
+    definitions: Option<QueryDefinitionEvidence<'a, S>>,
+    records: impl IntoIterator<
+        Item = &'a culprit_protocol::CollectedAnalysisRecord<culprit_protocol::ExportedRecord<S::Record>>,
+    >,
+    runtime_of: impl Fn(&'a S::Record) -> Option<&'a RuntimeMeasurement>,
+) -> Result<CapturedPageServerReadReport>
+where
+    S: HistorySource + DefinitionSource + CollectionSource + PartialEq,
+    S::Record: From<&'a QueryDefinition> + From<&'a RuntimeMeasurement> + 'a,
+{
+    let rows = original_rows(source, read, records, runtime_of)?;
+    ArchiveRead { source, read, reference_coverage, rows: &rows, selected_rows, read_complete, definitions }.explain()
 }
 
 fn render_statement(
@@ -140,7 +184,7 @@ fn append_definition_limitations(read: &QueryStoreDefinitionRead, same_capture: 
     }
 }
 
-impl<'a, S> ArchiveRead<'a, S>
+impl<'a, S> ArchiveRead<'a, '_, S>
 where
     S: HistorySource + DefinitionSource + CollectionSource + PartialEq,
     S::Record: From<&'a QueryDefinition> + From<&'a RuntimeMeasurement>,

@@ -170,6 +170,8 @@ pub trait OwnReport {
     fn text(&self) -> Said<String>;
     /// The JSON for a reader with this disclosure.
     fn shown(&self, policy: SqlDisclosure) -> Said<Value>;
+    /// The JSON for a reader with this disclosure, refusing damaged data before serializing a broken body.
+    fn try_shown(&self, policy: SqlDisclosure) -> Result<Said<Value>>;
 }
 
 /// A section of labels and values brings its header itself, so it is never stored under one of its own.
@@ -227,7 +229,7 @@ pub fn bind_reports<Own: OwnReports<Scan>, Scan: 'static, Fact, Report: 'static>
 macro_rules! own_reports {
     ($(#[$meta:meta])* $vis:vis enum $reports:ident, kinds $kinds:ident { $(
         $id:ident => $kind:ident($held:ident<$body:ty>) {
-            own_screen: $why:literal, header: $header:path, text: $text:path, shown: $shown:path $(,)?
+            own_screen: $why:literal, header: $header:path, text: $text:path, $($shown_spec:tt)+
         }
     ),+ $(,)? } $(labels { $($label:ident => $decl:path),+ $(,)? })?) => {
         $(#[$meta])*
@@ -342,9 +344,21 @@ macro_rules! own_reports {
                 policy: ::culprit_model::disclosure::SqlDisclosure,
             ) -> $crate::own_reports::Said<::serde_json::Value> {
                 match self {
-                    $(Self::$kind(body) => $crate::own_reports!(@said $held body, $shown, policy),)+
+                    $(Self::$kind(body) => $crate::own_reports!(@shown $held body policy { $($shown_spec)+ }),)+
                     $($(Self::$label(section) => {
                         $crate::own_reports::Said::Once($decl.shown(section, Some(policy)))
+                    })+)?
+                }
+            }
+
+            fn try_shown(
+                &self,
+                policy: ::culprit_model::disclosure::SqlDisclosure,
+            ) -> ::culprit_model::Result<$crate::own_reports::Said<::serde_json::Value>> {
+                match self {
+                    $(Self::$kind(body) => $crate::own_reports!(@try_shown $held body policy { $($shown_spec)+ }),)+
+                    $($(Self::$label(section) => {
+                        Ok($crate::own_reports::Said::Once($decl.shown(section, Some(policy))))
                     })+)?
                 }
             }
@@ -357,6 +371,56 @@ macro_rules! own_reports {
     };
     (@said Vec $body:ident, $say:path $(, $policy:ident)?) => {
         $crate::own_reports::Said::Each($body.iter().map(|report| $say(report $(, $policy)?)).collect())
+    };
+    (@shown Box $body:ident $policy:ident { shown: $shown:path $(,)? }) => {
+        $crate::own_reports::Said::Once($shown($body, $policy))
+    };
+    (@shown Vec $body:ident $policy:ident { shown: $shown:path $(,)? }) => {
+        $crate::own_reports::Said::Each($body.iter().map(|report| $shown(report, $policy)).collect())
+    };
+    (@shown Box $body:ident $policy:ident { shown: $shown:path, try_shown: $try_shown:path $(,)? }) => {
+        {
+            let _ = $shown;
+            $crate::own_reports::Said::Once($try_shown($body, $policy).unwrap_or(::serde_json::Value::Null))
+        }
+    };
+    (@shown Vec $body:ident $policy:ident { shown: $shown:path, try_shown: $try_shown:path $(,)? }) => {
+        {
+            let _ = $shown;
+            $crate::own_reports::Said::Each(
+                $body
+                    .iter()
+                    .map(|report| $try_shown(report, $policy).unwrap_or(::serde_json::Value::Null))
+                    .collect(),
+            )
+        }
+    };
+    (@shown Box $body:ident $policy:ident { try_shown: $try_shown:path $(,)? }) => {
+        $crate::own_reports::Said::Once($try_shown($body, $policy).unwrap_or(::serde_json::Value::Null))
+    };
+    (@shown Vec $body:ident $policy:ident { try_shown: $try_shown:path $(,)? }) => {
+        $crate::own_reports::Said::Each(
+            $body
+                .iter()
+                .map(|report| $try_shown(report, $policy).unwrap_or(::serde_json::Value::Null))
+                .collect(),
+        )
+    };
+    (@try_shown Box $body:ident $policy:ident { shown: $shown:path $(,)? }) => {
+        Ok($crate::own_reports::Said::Once($shown($body, $policy)))
+    };
+    (@try_shown Vec $body:ident $policy:ident { shown: $shown:path $(,)? }) => {
+        Ok($crate::own_reports::Said::Each($body.iter().map(|report| $shown(report, $policy)).collect()))
+    };
+    (@try_shown Box $body:ident $policy:ident { $(shown: $shown:path,)? try_shown: $try_shown:path $(,)? }) => {
+        $try_shown($body, $policy).map($crate::own_reports::Said::Once)
+    };
+    (@try_shown Vec $body:ident $policy:ident { $(shown: $shown:path,)? try_shown: $try_shown:path $(,)? }) => {
+        $body
+            .iter()
+            .map(|report| $try_shown(report, $policy))
+            .collect::<::culprit_model::Result<Vec<_>>>()
+            .map($crate::own_reports::Said::Each)
     };
 }
 
@@ -410,9 +474,22 @@ mod tests {
         json!({ "metres": policy.allows_original().then_some(level.metres) })
     }
 
+    fn try_shown(level: &Level, policy: SqlDisclosure) -> Result<Value> {
+        if level.metres == 999 {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        Ok(shown(level, policy))
+    }
+
     crate::own_reports! {
         enum River, kinds RiverKind {
-            river => Level(Box<Level>) { own_screen: "a map", header: no_header, text: text, shown: shown },
+            river => Level(Box<Level>) {
+                own_screen: "a map",
+                header: no_header,
+                text: text,
+                shown: shown,
+                try_shown: try_shown,
+            },
             gauges => Gauges(Vec<Level>) { own_screen: "a list", header: no_header, text: text, shown: shown },
         }
         labels { Locks => LOCKS }
@@ -514,7 +591,11 @@ mod tests {
         for report in [&river, &one] {
             assert_eq!(serde_json::to_value(SavedBody(report)).unwrap(), json!({ "metres": 3 }));
             assert_eq!(report.shown(policy).only().unwrap(), hidden);
+            assert_eq!(report.try_shown(policy).unwrap().only().unwrap(), hidden);
         }
+        let broken_river = River::Level(Box::new(level(999)));
+        assert!(broken_river.try_shown(policy).is_err());
+        assert_eq!(broken_river.shown(policy), Said::Once(Value::Null));
         for list in [two, River::Gauges(vec![])] {
             assert!(serde_json::to_value(SavedBody(&list)).is_err());
             assert!(list.shown(policy).only().is_err());

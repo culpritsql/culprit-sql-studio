@@ -1,7 +1,7 @@
 use super::*;
-use crate::capture_fixtures::instance_resources::InstanceResourceCase;
-use crate::capture_fixtures::instance_resources::instance_resource_evidence;
-use crate::capture_fixtures::own_reports::instance_resources::{ANALYSIS, explained, only};
+use crate::capture_fixtures::mssql_instance_resources::InstanceResourceCase;
+use crate::capture_fixtures::mssql_instance_resources::instance_resource_evidence;
+use crate::capture_fixtures::own_reports::mssql_instance_resources::{ANALYSIS, explained, only};
 use culprit_model::{
     error::ErrorDetail,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -119,8 +119,8 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
 
 #[tokio::test]
 async fn cold_scheduler_originals_keep_the_native_row_counts_and_typed_detail_on_the_existing_capture_owner() {
-    use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
-    use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::SchedulerCase;
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::instance_resource_scheduler_evidence;
     for case in SchedulerCase::ALL {
         let (source, rows) = instance_resource_scheduler_evidence(case);
         let mut fixture = LocalCaptureFixture::snapshot(source.clone(), rows.clone()).await;
@@ -171,8 +171,8 @@ async fn cold_scheduler_originals_keep_the_native_row_counts_and_typed_detail_on
 
 #[tokio::test]
 async fn cold_scheduler_analysis_refuses_changed_original_state_without_any_live_fallback() {
-    use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
-    use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::SchedulerCase;
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::instance_resource_scheduler_evidence;
     let (source, rows) = instance_resource_scheduler_evidence(SchedulerCase::Exact);
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
     drop(fixture.outbox.take());
@@ -205,8 +205,8 @@ async fn cold_scheduler_analysis_refuses_changed_original_state_without_any_live
 #[tokio::test]
 async fn cold_cpu_profile_uses_the_existing_local_instance_resource_interpreter_without_new_source_work() {
     for (source, rows) in
-        crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence(
-            crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+        crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::process_cpu_interval_evidence(
+            crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
         )
     {
         let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;

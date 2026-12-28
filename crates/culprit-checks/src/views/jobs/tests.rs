@@ -78,10 +78,17 @@ fn active(number: u32) -> Record {
     })
 }
 
+fn active_event(job: &str) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
+    Some((
+        culprit_model::i18n::Message::from(format!("Job {job} observed active")),
+        culprit_model::i18n::Message::from("Observed active in this window."),
+    ))
+}
+
 fn projected(records: Vec<Record>, maximum: usize) -> JobExecutionProjection<Run, Clock, ()> {
     let count = records.len();
     let coverage = [StateSourceCoverage::collected(SOURCE.into(), count as u32)];
-    project(records, &coverage, std::iter::repeat_n(SOURCE, count), true, maximum).unwrap()
+    project(records, &coverage, std::iter::repeat_n(SOURCE, count), true, maximum, active_event).unwrap()
 }
 
 /// The totals are counted before the list is cut.

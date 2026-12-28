@@ -10,7 +10,7 @@ fn component_originals(count: usize) -> (CollectionDescription, Vec<TelemetryRec
         .map(|index| {
             let mut row = template.clone();
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+                MssqlFact::HyperscaleLogComponent(point),
             )) = &mut row.body
             else {
                 panic!()

@@ -9,12 +9,15 @@ use culprit_model::{
 use culprit_mssql_portable::reports::statements::StatementGrantReport;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
-use crate::capture_fixtures::statement_grants::StatementGrantCase;
+use crate::capture_fixtures::{
+    mssql_test_ext::{MssqlFact, StatementGrantSnapshot},
+    own_reports,
+    statement_grants::StatementGrantCase,
+};
 use culprit_core::collected_resource_analysis::CollectedResourceAnalysis;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::coverage::SourceState;
-use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
@@ -28,7 +31,7 @@ fn original_wrapper(capture: &culprit_core::evidence::EvidenceCapture) -> Statem
             .map(|record| {
                 let TelemetryRecord::Operational(row) = &record.row().record else { panic!() };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlStatementGrants(grant),
+                    MssqlFact::MssqlStatementGrants(grant),
                 )) = &row.body
                 else {
                     panic!()
@@ -59,11 +62,12 @@ async fn archived_native_entries_reuse_the_scan_view_with_exact_capture_context_
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
         crate::capture_fixtures::statement_grants::assert_statement_grant_capture(&capture, &source, &records);
-        let analysis = collected_resources::statement_grants(&capture).unwrap();
+        let analysis = own_reports::statement_grants::unpacked(&capture).unwrap();
         let original = original_wrapper(&capture);
-        let pure = culprit_core::analysis::statement_grants::explain(
+        let pure = culprit_mssql::plan_cache::grants_report::explain(
             std::slice::from_ref(&original),
             &analysis.report.sources,
+            true,
         )
         .unwrap();
         assert_eq!(serde_json::to_value(&pure).unwrap(), serde_json::to_value(&analysis.report).unwrap());
@@ -90,7 +94,7 @@ async fn a_missing_warehouse_row_retains_other_entries_and_the_unchanged_native_
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILY).await;
     assert!(!capture.is_read_complete());
-    let analysis = collected_resources::statement_grants(&capture).unwrap();
+    let analysis = own_reports::statement_grants::unpacked(&capture).unwrap();
     assert_eq!(analysis.report.entries.len(), 1);
     assert_eq!(analysis.report.sources[0].state, SourceState::Partial);
     assert_eq!(analysis.report.reads[0].coverage[0].state, SourceState::Collected);
@@ -118,12 +122,12 @@ async fn a_preview_gap_requires_opt_in_whole_batch_recovery_without_inventing_na
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read_families(FAMILY).await;
-    let preview = collected_resources::statement_grants(&capture).unwrap();
+    let preview = own_reports::statement_grants::unpacked(&capture).unwrap();
     assert_eq!(preview.report.entries.len(), 1);
     assert_eq!(fixture.recovery_object_reads(), before);
     let full = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
     crate::capture_fixtures::statement_grants::assert_statement_grant_capture(&full, &source, &records);
-    let complete = collected_resources::statement_grants(&full).unwrap();
+    let complete = own_reports::statement_grants::unpacked(&full).unwrap();
     assert_eq!(complete.report.entries.len(), 2);
     assert!(complete.report.reads[0].read_complete);
     assert_eq!(complete.context.source, source);
@@ -139,7 +143,7 @@ async fn an_unpublished_capture_produces_an_explicit_incomplete_section_without_
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.unpublish();
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = collected_resources::statement_grants(&capture).unwrap();
+    let analysis = own_reports::statement_grants::unpacked(&capture).unwrap();
     assert!(analysis.report.entries.is_empty());
     assert_eq!(analysis.context.source, source);
     assert!(!analysis.context.read_gaps.is_empty());
@@ -154,7 +158,7 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
     let fixture = Fixture::new(source, records).await;
     let wrong = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
     assert_eq!(
-        collected_resources::statement_grants(&wrong).unwrap_err().detail,
+        own_reports::statement_grants::unpacked(&wrong).unwrap_err().detail,
         Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)),
     );
     for change in 0..4 {
@@ -197,7 +201,7 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
         let wrong = Fixture::read_after_refusal(source, records, EvidenceFamily::OperationalSamples, refusal).await;
         let expected = if change <= 1 { DeliveryProblem::UnsupportedSchema } else { DeliveryProblem::Integrity };
         assert_eq!(
-            collected_resources::statement_grants(&wrong).unwrap_err().detail,
+            own_reports::statement_grants::unpacked(&wrong).unwrap_err().detail,
             Some(culprit_model::error::ErrorDetail::Delivery(expected)),
             "case {change}",
         );

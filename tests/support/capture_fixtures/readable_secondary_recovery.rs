@@ -306,7 +306,7 @@ fn mssql_endpoint(original: &ActivityRequestFocus, after: bool, case: ReadableSe
             TelemetryRecord::Replication(ReplicationObservation {
                 fact:
                     ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::AvailabilityGroup(point),
+                        crate::capture_fixtures::MssqlFact::AvailabilityGroup(point),
                     )),
                 ..
             }) => Some(point),
@@ -386,7 +386,7 @@ pub fn readable_secondary_result(
         .unwrap()
     } else {
         recovery_source_read(
-            MssqlReadableSecondaryRecoveryPoint {
+            super::MssqlFact::ReadableSecondaryRecovery(Box::new(MssqlReadableSecondaryRecoveryPoint {
                 context,
                 focus: Box::new(original.clone()),
                 observed_at: "2020-01-01T12:00:02.5Z".into(),
@@ -396,7 +396,7 @@ pub fn readable_secondary_result(
                 request_end,
                 before: Some(Box::new(mssql_endpoint(original, false, case))),
                 after: Some(Box::new(mssql_endpoint(original, true, case))),
-            },
+            })),
             focus,
             Vec::new(),
         )

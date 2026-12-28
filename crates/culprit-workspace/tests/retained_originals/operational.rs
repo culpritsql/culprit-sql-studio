@@ -1,4 +1,4 @@
-use crate::capture_fixtures::{ReadOnlyFixture, own_reports};
+use crate::capture_fixtures::{ReadOnlyFixture, mssql_test_ext::MssqlAnswer, own_reports};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::retained_synthesis::collected_resources::engine_report_in;
@@ -32,7 +32,7 @@ async fn the_cache_archive_reports_the_recorded_child_source() {
         &[EvidenceFamily::OperationalSamples],
     )
     .await;
-    let replay = culprit_core::retained_synthesis::collected_resources::completed_spills(&archive, None).unwrap();
+    let replay = own_reports::completed_spills::unpacked(&archive).unwrap();
     let [original] = native_sources.as_slice() else { panic!("expected one native read") };
     let [outcome] = replay.report.sources.as_slice() else { panic!("expected the native read's coverage") };
     assert_eq!(outcome.source, original.source.as_str());
@@ -257,29 +257,39 @@ async fn reopen_empty_header(archive: ReadOnlyFixture) -> (EvidenceReader, culpr
     (EvidenceReader::new(archive.store, indexes), range)
 }
 
+fn empty_operational_source(owner: culprit_model::Engine) -> CollectionDescription {
+    use culprit_model::{DatabaseIdentity, SourceContinuity};
+    if owner.id() == culprit_portable_roster::engine_ids::CLICKHOUSE {
+        // ClickHouse requires its declared system table and child source even for a zero-row read.
+        return crate::capture_fixtures::clickhouse::clickhouse_repeated_failures(&[]).0;
+    }
+    let (from, until) = ("2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z");
+    let target = if owner.spec().connection.connect.file.is_some() {
+        DatabaseIdentity::file(owner.id(), "original", "/original/fixture.db".into())
+    } else {
+        DatabaseIdentity::server(owner.id(), "original", "original.invalid", 1000, None)
+    };
+    CollectionDescription {
+        target: CollectionTarget::Database(target),
+        partition: SourcePartition::Target,
+        source: "measured".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: from.into(),
+            observed_until: until.into(),
+            records: 0,
+            sources: vec![StateSourceCoverage::collected("measured".into(), 0)],
+        }),
+    }
+}
+
 #[tokio::test]
 async fn empty_operational_headers_keep_their_declared_owner_for_every_installed_engine() {
-    use culprit_model::{DatabaseIdentity, SourceContinuity};
-    let (from, until) = ("2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z");
     for (index, owner) in culprit_portable_roster::builtin_roster().engines().enumerate() {
-        let target = if owner.spec().connection.connect.file.is_some() {
-            DatabaseIdentity::file(owner.id(), "original", "/original/fixture.db".into())
-        } else {
-            DatabaseIdentity::server(owner.id(), "original", "original.invalid", 1000, None)
-        };
-        let source = CollectionDescription {
-            target: CollectionTarget::Database(target),
-            partition: SourcePartition::Target,
-            source: "measured".into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Operational,
-                observed_from: from.into(),
-                observed_until: until.into(),
-                records: 0,
-                sources: vec![StateSourceCoverage::collected("measured".into(), 0)],
-            }),
-        };
+        let source = empty_operational_source(owner);
+        let snapshot = source.observation.snapshot().unwrap();
+        let (from, until) = (snapshot.observed_from.as_str(), snapshot.observed_until.as_str());
         let archive = ReadOnlyFixture::capture_at(source.clone(), vec![], 450 + index as u64, from, until).await;
         let (reader, range) = reopen_empty_header(archive).await;
         let metadata = reader.read_metadata(&range, EvidenceReadBudget::default()).await.unwrap();
@@ -623,7 +633,7 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
 
 #[tokio::test]
 async fn roster_admitted_resource_readers_refuse_excluded_engines() {
-    use culprit_core::retained_synthesis::collected_resources::{cleanup_in, completed_spills_in};
+    use culprit_core::retained_synthesis::collected_resources::cleanup_in;
     let full = culprit_portable_roster::builtin_roster();
     let sqlite_only = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let mssql_id = culprit_portable_roster::engine_ids::MSSQL;
@@ -684,6 +694,10 @@ async fn roster_admitted_resource_readers_refuse_excluded_engines() {
         &[EvidenceFamily::OperationalSamples],
     )
     .await;
-    assert!(completed_spills_in(&spill_cap, None, &full).is_ok());
-    assert_owner_refusal(completed_spills_in(&spill_cap, None, &sqlite_only).unwrap_err(), &sqlite_only, mssql_id);
+    assert!(own_reports::completed_spills::unpacked_in(&spill_cap, &full).is_ok());
+    assert_owner_refusal(
+        own_reports::completed_spills::unpacked_in(&spill_cap, &sqlite_only).unwrap_err(),
+        &sqlite_only,
+        mssql_id,
+    );
 }

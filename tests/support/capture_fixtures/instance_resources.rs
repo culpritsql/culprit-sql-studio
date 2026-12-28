@@ -126,7 +126,7 @@ pub fn instance_resource_evidence(case: InstanceResourceCase) -> (CollectionDesc
             INSTANCE_RESOURCES_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlInstanceResources(Box::new(point)),
+                crate::capture_fixtures::MssqlFact::MssqlInstanceResources(Box::new(point)),
             )),
         )));
         StateSourceCoverage::observed(INSTANCE_RESOURCES_SOURCE.into(), 1, complete)
@@ -141,6 +141,8 @@ pub fn instance_resource_evidence(case: InstanceResourceCase) -> (CollectionDesc
     (source, rows)
 }
 
+#[path = "instance_resources/schedulers.rs"]
 pub mod schedulers;
 
+#[path = "instance_resources/process_cpu_profile.rs"]
 pub mod process_cpu_profile;

@@ -21,7 +21,7 @@ use culprit_protocol::{
 };
 
 mod followup;
-pub use followup::{PageFollowup, recorded_followup};
+pub use followup::{PageFollowup, explain_recorded_holders, explain_recorded_writers, recorded_followup};
 pub mod holders;
 pub(crate) mod plan;
 pub mod writers;

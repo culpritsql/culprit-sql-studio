@@ -25,6 +25,10 @@ impl From<ObservationReadContext> for ReplicationReadContext {
 }
 
 impl ReplicationReadContext {
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(unreachable_code, reason = "EngineFact is uninhabited in a host without native engines.")
+    )]
     pub(crate) fn from_source(source: &CollectionDescription) -> Result<(Self, &[StateSourceCoverage])> {
         let header = source
             .observation

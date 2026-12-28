@@ -1,12 +1,19 @@
 //! An engine's own read of who queues for a lock. Most engines record the queue beside each lock and need none.
 use super::{EngineFact, ask};
 use crate::{
-    blocking::{MetadataQueueEvidence, NativeLockEvidence},
-    telemetry::{ActivityBlockingFocusResult, ActivityFrameEvidence, SessionNativeContext},
+    blocking::MetadataQueueEvidence,
+    telemetry::{ActivityBlockingFocusResult, ActivityFrameEvidence},
 };
+#[cfg(engine_answers = "lock_reads")]
+use crate::{blocking::NativeLockEvidence, telemetry::SessionNativeContext};
 use culprit_model::{Result, error_detail::CollectionStop};
+#[cfg(engine_answers = "lock_reads")]
 use culprit_protocol::blocking::own_lock::{HostLock, OwnLockRead};
 
+#[cfg_attr(
+    not(engine_answers = "lock_reads"),
+    expect(unused_variables, reason = "Only selected engines consume these arguments.")
+)]
 impl EngineFact {
     /// What the read found out about the request that it was asked about.
     pub(crate) fn asked_lock_wait(&self) -> Option<&ActivityBlockingFocusResult> {
@@ -22,6 +29,7 @@ impl EngineFact {
     }
 }
 
+#[cfg(engine_answers = "lock_reads")]
 fn queue_of<Own>(own: &Own, frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueueEvidence>
 where
     Own: OwnLockRead<SessionNativeContext, NativeLockEvidence>,

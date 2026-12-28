@@ -26,7 +26,7 @@ pub fn current_execution_profile_result_with_input_context(
     }
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+        crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
     )) = &mut row.body
     else {
         panic!()
@@ -59,7 +59,8 @@ mod tests {
         ExecutionProfileCase, ExportedRecord, SourceReadExecutionScope, current_execution_profile_fixture,
         current_execution_profile_result_with_input_context,
     };
-    use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
+    use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
+    use culprit_core::telemetry::SourceReadAnswer;
     use culprit_model::plan::digest;
     use culprit_protocol::DiagnosticEvidenceRef;
 

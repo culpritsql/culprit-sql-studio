@@ -106,7 +106,9 @@ async fn live_native_workspace_session_progress_and_cancel() {
             .view()
             .action_request_in(&id, SessionAction::Cancel, crate::fixture_admission::fixture_roster())?;
         assert_eq!(
-            ws.execution().interrupt_session(&original).await?,
+            ws.execution()
+                .interrupt_session(&ws.connections().select("native-session-test").unwrap(), &original)
+                .await?,
             culprit_protocol::SessionActionOutcome::SignalSent
         );
         Ok::<_, Error>(progress)
@@ -135,7 +137,7 @@ struct ParserProvider {
 }
 
 #[async_trait]
-impl ProviderReads for ParserProvider {
+impl culprit_workspace::ScanSource for ParserProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
@@ -148,6 +150,10 @@ impl ProviderReads for ParserProvider {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("not used"))
     }
+}
+
+#[async_trait]
+impl ProviderReads for ParserProvider {
     async fn period_stats(
         &self,
         baseline: &culprit_model::changes::Period,
@@ -181,7 +187,7 @@ impl ProviderReads for ParserProvider {
 }
 
 #[async_trait]
-impl Provider for ParserProvider {
+impl culprit_workspace::QuerySession for ParserProvider {
     async fn live(&self) -> Result<LiveState> {
         Ok(crate::session_actions::support::live(engine_ids::MSSQL, "123"))
     }
@@ -189,6 +195,17 @@ impl Provider for ParserProvider {
         self.calls.lock().unwrap().push((format!("explain: {sql}"), 0));
         Err(Error::invalid("a refused measurement must never reach this method"))
     }
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.calls.lock().unwrap().push((sql.into(), limit));
+        if self.reject_read {
+            return Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"));
+        }
+        Ok(ResultSet { columns: Vec::new(), rows: Vec::new(), truncated: false, elapsed_ms: 0.0, messages: Vec::new() })
+    }
+}
+
+#[async_trait]
+impl Provider for ParserProvider {
     async fn statement_types(&self, _: &str) -> Result<Option<Vec<ServerStatement>>> {
         Ok(Some(
             self.types
@@ -211,13 +228,6 @@ impl Provider for ParserProvider {
         _: culprit_model::SessionAction,
     ) -> Result<culprit_protocol::SessionActionOutcome> {
         Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"))
-    }
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.calls.lock().unwrap().push((sql.into(), limit));
-        if self.reject_read {
-            return Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"));
-        }
-        Ok(ResultSet { columns: Vec::new(), rows: Vec::new(), truncated: false, elapsed_ms: 0.0, messages: Vec::new() })
     }
 }
 
@@ -423,7 +433,14 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
                     crate::fixture_admission::fixture_roster(),
                 )
                 .unwrap();
-            assert_eq!(ws.execution().interrupt_session(&request).await.unwrap_err().code, ErrorCode::AuthFailed);
+            assert_eq!(
+                ws.execution()
+                    .interrupt_session(&ws.connections().select("first").unwrap(), &request)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ErrorCode::AuthFailed
+            );
         }
         assert_eq!(*secrets.forgotten.lock().unwrap(), vec![first_account.clone()]);
         assert!(secrets.get(&first_account).unwrap().is_some());
@@ -538,7 +555,7 @@ fn an_installed_provider_lists_the_sources_its_engine_declares() {
         } else {
             assert_eq!(sources, declared.described, "{engine:?}");
         }
-        for &opt_in in SnapshotOptIn::ALL {
+        for opt_in in SnapshotOptIn::declared() {
             assert!(source_id::ALL.contains(opt_in.fallback_source()), "{opt_in:?}");
             for id in opt_in.sources_of(&owner.id()) {
                 assert!(

@@ -226,12 +226,19 @@ impl crate::Workspace {
         Ok(ProjectedRead::finish(observation, result))
     }
 
-    /// An interactive client supplies the endpoint it displayed. A separate alias lookup here
-    /// could switch the scan to a different database after the client selected a saved report.
-    pub async fn observed_scan_for_target<'a>(
+    /// Record a scan attempt that failed before selecting a current route.
+    pub fn failed_scan_attempt(
         &self,
-        name: &str,
-        preference_scope: &str,
+        error: culprit_model::error::Error,
+    ) -> culprit_model::error::Result<culprit_core::ObservedScanAttempt> {
+        let observation = self.begin_provider_read(ProviderReadKind::Scan)?;
+        project_scan_attempt(observation.finish_call(Err(error)))
+    }
+
+    /// Scan the displayed connection that the caller has already selected.
+    pub async fn observed_scan_for<'a>(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
         request: impl Into<ScanRequest<'a>>,
         retry: Option<&culprit_protocol::ScanRecoveryRoute>,
     ) -> culprit_model::error::Result<(culprit_core::ObservedScanAttempt, Option<culprit_protocol::ScanRecoveryRoute>)>
@@ -242,7 +249,7 @@ impl crate::Workspace {
 
         let observation = self.begin_provider_read(ProviderReadKind::Scan)?;
         let operation = observation.operation()?;
-        let selected = self.saved_report_route(name, preference_scope).and_then(|route| {
+        let selected = connection.route().and_then(|route| {
             if retry.is_some_and(|expected| *expected != scan_recovery_route(&route)) {
                 return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
             }
@@ -268,10 +275,19 @@ impl crate::Workspace {
         &self,
         name: &str,
     ) -> culprit_model::error::Result<(crate::ConnectionInfo, ObservedProbeAttempt)> {
+        let connections = self.connections();
+        let selected = connections.select(name)?;
+        self.observed_connection_probe_for(&selected).await
+    }
+
+    pub async fn observed_connection_probe_for(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
+    ) -> culprit_model::error::Result<(crate::ConnectionInfo, ObservedProbeAttempt)> {
         let observation = self.begin_provider_read(ProviderReadKind::Probe)?;
-        let (connection, call) = self.connections().probe_with_metadata(name, observation.operation()?).await?;
+        let (info, call) = connection.probe_with_metadata(observation.operation()?).await?;
         let attempt = project_probe_attempt_in(observation.finish_call(Ok(call)), self.roster())?;
-        Ok((connection, attempt))
+        Ok((info, attempt))
     }
 }
 

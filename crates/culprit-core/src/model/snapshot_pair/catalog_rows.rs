@@ -108,6 +108,7 @@ pub(super) fn join_resources(
 }
 
 /// A saved row with what only its own engine knows about it.
+#[cfg(engine_keeps = "table")]
 impl<Own> From<WithOwn<catalog::TableStat, Own>> for crate::TableStat
 where
     crate::NativeTableFacts: From<Own>,

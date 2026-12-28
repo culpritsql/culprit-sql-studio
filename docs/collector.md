@@ -4365,7 +4365,7 @@ bounded completion without unsolicited rows. The stricter writer scenario requir
 remain observable while all five writer/reader controls are checked. Select it explicitly:
 
 ```sh
-python3 -B dev/smoke-providers.py mssql --test culprit-mssql-host \
+python3 -B dev/smoke-providers.py mssql --test culprit-provider-roster \
   native_captures::writers::local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources
 ```
 

@@ -27,4 +27,4 @@ pub(super) fn explain_frame<'a>(
 pub(super) mod tests;
 
 #[cfg(test)]
-mod classification;
+mod classification_tests;

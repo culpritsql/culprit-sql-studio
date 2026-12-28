@@ -4,11 +4,12 @@ use super::{
     moments::{before, counted, moments},
     *,
 };
+use crate::capture_fixtures::MssqlFact;
 use crate::capture_fixtures::{
     jobs::{JobsCase, jobs_evidence},
     mssql_agent_jobs::{MssqlAgentJobsCase, mssql_agent_jobs_evidence},
 };
-use culprit_core::{Observation, facts::MssqlFact};
+use culprit_core::Observation;
 use culprit_model::UtcInstant;
 use culprit_mssql::agent_jobs::{HISTORY, JOBS};
 use culprit_postgres_knowledge::{

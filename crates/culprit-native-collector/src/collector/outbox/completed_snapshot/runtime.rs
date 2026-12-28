@@ -4,7 +4,8 @@ use culprit_model::locate_error;
 
 impl CompletedSnapshot {
     /// Move the original rows once into the shared model; no fake native read or warehouse wrapper is introduced.
-    pub fn into_cached_runtime_read(self) -> Result<CachedRuntimeRead> {
+    #[cfg(test)]
+    pub(super) fn into_cached_runtime_read(self) -> Result<CachedRuntimeRead> {
         if !CachedRuntimeRead::matches_source(&self.source) {
             return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }

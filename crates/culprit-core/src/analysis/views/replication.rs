@@ -115,12 +115,6 @@ fn describe_for<'a>(own: Option<&ReplicationPolicy>, row: &'a ReplicationObserva
 }
 
 #[cfg(test)]
-pub(super) fn render(row: &ReplicationObservation) -> culprit_model::replication::ReplicationEntry {
-    let (details, session) = describe_for(policy_of(row), row);
-    tests::native_entry(row, details, session)
-}
-
-#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

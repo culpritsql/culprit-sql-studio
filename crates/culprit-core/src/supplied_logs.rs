@@ -2,16 +2,22 @@
 //!
 //! The generated list names the engines that read a log file. Core puts the records of a file into the engine's own fact,
 //! and names none of them.
-use crate::{JobExecutionIdentity, Observation, facts::EngineFact, telemetry::TelemetryRecord};
-use culprit_model::{EngineId, Result, native_failures::NativeFailureBatch};
-use culprit_protocol::own_logs::{LogFormat, LogNames, LogPage, LogRecords, OwnLogs, PageRows, SuppliedLog};
+#[cfg(engine_answers = "failure_files")]
+use crate::Observation;
+use crate::{JobExecutionIdentity, facts::EngineFact, telemetry::TelemetryRecord};
+#[cfg(engine_answers = "failure_files")]
+use culprit_model::native_failures::NativeFailureBatch;
+use culprit_model::{EngineId, Result};
+#[cfg(engine_answers = "failure_files")]
+use culprit_protocol::own_logs::{LogFormat, OwnLogs, PageRows};
+use culprit_protocol::own_logs::{LogNames, LogPage, LogRecords, SuppliedLog};
 use std::sync::LazyLock;
 
 #[cfg(test)]
 mod tests;
 
 static INPUTS: LazyLock<Vec<LogInput>> = LazyLock::new(|| {
-    let engines = culprit_knowledge_roster::each_engine!(failure_files, [EngineFact], inputs_of);
+    let engines: [Vec<LogInput>; _] = culprit_knowledge_roster::each_engine!(failure_files, [EngineFact], inputs_of);
     engines.into_iter().flatten().collect()
 });
 
@@ -75,6 +81,7 @@ impl FollowedLog {
     }
 }
 
+#[cfg(engine_answers = "failure_files")]
 fn inputs_of<Own>(engine: EngineId, fact: fn(Own) -> EngineFact) -> Vec<LogInput>
 where
     Own: OwnLogs<JobExecutionIdentity> + 'static,

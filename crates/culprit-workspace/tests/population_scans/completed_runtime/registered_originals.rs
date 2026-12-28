@@ -41,10 +41,15 @@ fn operational(originals: &[RecordedOperationalRead]) -> (CollectionDescription,
 
 #[tokio::test]
 async fn registered_change_capture_families_persist_their_own_authenticated_original() {
+    use culprit_mssql::own_reports::MssqlReportKind;
     for (attachment, family, source) in [
-        (ScanAttachment::CHANGE_DATA_CAPTURE, MssqlChangeCaptureFamily::Cdc, cdc_evidence(CdcCase::ErrorAndProgress)),
         (
-            ScanAttachment::CHANGE_FEED,
+            mssql_attachment(MssqlReportKind::Cdc),
+            MssqlChangeCaptureFamily::Cdc,
+            cdc_evidence(CdcCase::ErrorAndProgress),
+        ),
+        (
+            mssql_attachment(MssqlReportKind::ChangeFeed),
             MssqlChangeCaptureFamily::ChangeFeed,
             change_feed_evidence(ChangeFeedCase::PartialErrors),
         ),
@@ -58,11 +63,12 @@ async fn registered_change_capture_families_persist_their_own_authenticated_orig
 
 #[tokio::test]
 async fn another_registered_analysis_cannot_reuse_the_same_saved_receipt() {
+    use culprit_mssql::own_reports::MssqlReportKind;
     let (source, rows) = cdc_evidence(CdcCase::ErrorAndProgress);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-    let local = captured.read(ScanAttachment::CHANGE_DATA_CAPTURE).await;
-    let failure = attach(&workspace, "shop", ScanAttachment::CHANGE_FEED, local).await.unwrap_err();
+    let local = captured.read(mssql_attachment(MssqlReportKind::Cdc)).await;
+    let failure = attach(&workspace, "shop", mssql_attachment(MssqlReportKind::ChangeFeed), local).await.unwrap_err();
     assert_eq!(failure.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
@@ -70,7 +76,8 @@ async fn another_registered_analysis_cannot_reuse_the_same_saved_receipt() {
 
 #[tokio::test]
 async fn registered_numa_selection_preserves_the_original_node_read() {
-    scan_and_replay(ScanAttachment::NUMA_NODES, numa_node_evidence(NumaNodeCase::Exact), |report| {
+    use culprit_mssql::own_reports::MssqlReportKind;
+    scan_and_replay(mssql_attachment(MssqlReportKind::NumaNodes), numa_node_evidence(NumaNodeCase::Exact), |report| {
         operational(&mssql::SavedOriginals::NumaNodes.copies(&report.snapshot))
     })
     .await;
@@ -78,15 +85,20 @@ async fn registered_numa_selection_preserves_the_original_node_read() {
 
 #[tokio::test]
 async fn registered_resource_and_settings_selections_preserve_their_distinct_receipts() {
-    scan_and_replay(ScanAttachment::POOL_SETTINGS, pool_settings_evidence(PoolSettingsCase::Exact), |report| {
-        let Some(RecordedPoolSettingsRead::Captured { read }) = mssql::pool_settings(&report.snapshot) else {
-            panic!()
-        };
-        (read.description.clone(), read.origin.clone())
-    })
+    use culprit_mssql::own_reports::MssqlReportKind;
+    scan_and_replay(
+        mssql_attachment(MssqlReportKind::PoolSettings),
+        pool_settings_evidence(PoolSettingsCase::Exact),
+        |report| {
+            let Some(RecordedPoolSettingsRead::Captured { read }) = mssql::pool_settings(&report.snapshot) else {
+                panic!()
+            };
+            (read.description.clone(), read.origin.clone())
+        },
+    )
     .await;
     scan_and_replay(
-        ScanAttachment::MANAGED_INSTANCE_RESOURCES,
+        mssql_attachment(MssqlReportKind::ManagedInstanceResources),
         managed_instance_resource_case(ManagedInstanceResourceCase::Complete),
         |report| {
             let Some(RecordedRead::Captured { read }) = mssql::managed_instance_resources(&report.snapshot) else {

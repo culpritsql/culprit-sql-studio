@@ -68,15 +68,19 @@ mod investigations;
 mod jobs;
 mod maintenance_progress;
 mod monitoring;
-mod mssql;
+#[cfg(test)]
+pub(crate) mod mssql;
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
-pub use mssql::{
+#[cfg(test)]
+pub(crate) use mssql::{
+    ActivityCompilationAdmissionFocusResult, ActivityRequestMemoryFocusResult, ActivityWaitFocusResult,
     CachedRuntimeRead, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot, CompilerWaiterObservation,
-    ExecutionGrantObservation, HyperscaleLogComponentRead, MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder,
-    MssqlPageTaskHolderPoint, MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus,
-    PageTaskHolderObservation, PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus,
-    PageWaitWriterObservation, RecordedChangeCaptureHistories, RequestMemorySnapshot, StatementGrantSnapshot,
+    ExecutionGrantObservation, MssqlAgentJobsSnapshot, MssqlAnswer, MssqlCurrentExecutionProfilePoint,
+    MssqlDiagnosticFocus, MssqlDiagnosticSignal, MssqlPageTaskHolder, MssqlPrerequisite,
+    MssqlReadableSecondaryRecoveryPoint, MssqlWorkerStarvationPoint, PageTaskHolderFocus, PageWaitObservation,
+    PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RequestMemorySnapshot,
+    StatementGrantSnapshot, StorageRead, TaskSpaceObservation, TaskSpaceSnapshot,
 };
 #[cfg(test)]
 mod native_failures;
@@ -111,9 +115,7 @@ mod query_populations {
 mod read_metrics;
 mod readable_secondary_recovery;
 use readable_secondary_recovery::supports_readable_secondary_recovery;
-pub use readable_secondary_recovery::{
-    MssqlReadableSecondaryRecoveryPoint, ReadableSecondaryRecoveryReport, recovery_source_read,
-};
+pub use readable_secondary_recovery::{ReadableSecondaryRecoveryReport, recovery_source_read};
 mod recipes;
 mod recorded_history;
 mod replication;
@@ -129,16 +131,12 @@ mod source_partition;
 pub(crate) mod source_read;
 pub(crate) use source_read::shared_answer;
 pub use source_read::{
-    CurrentExecutionPrerequisite, IncidentJournal, MAX_SOURCE_READ_STAGES, MssqlAnswer, MssqlPrerequisite,
-    ReadableSecondaryRecoveryAnswer, SourceReadAnswer, SourceReadContextReuse, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState,
-    SourceReadStages,
+    IncidentJournal, MAX_SOURCE_READ_STAGES, ReadableSecondaryRecoveryAnswer, SourceReadAnswer, SourceReadContextReuse,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
+    SourceReadStageState, SourceReadStages,
 };
 mod state;
 mod statement_counters;
-mod storage;
-pub use storage::StorageRead;
-mod task_space;
 mod tuning;
 mod wait_semantics;
 pub use activity::{
@@ -182,15 +180,14 @@ pub use diagnostics::{
     DiagnosticEpisode, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
     DiagnosticSourceKind, EngineCondition, EngineConditionSource, EngineDiagnosis, EngineIncident, EngineSignal,
-    MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
+    MAX_DIAGNOSTIC_INPUTS, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
     diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
     original_revision,
 };
 pub(crate) use diagnostics::{capture_context, logged_failure, recorded_meaning};
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{
-    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,
-    ActivityWaitFocusResult, DiagnosticFocus, DiagnosticFocusPlan, EngineFocus, MssqlDiagnosticFocus, ProvableHere,
+    ActivityRequestFocus, ActivityWaitFocus, DiagnosticFocus, DiagnosticFocusPlan, EngineFocus, ProvableHere,
     QuestionStart, RecordedExecutionFocus, RequestFocusPolicy, is_proven, originals_of_read, plan_from_later_row,
 };
 pub use focused_request::FocusedRequestResult;
@@ -203,7 +200,6 @@ pub type DiagnosticInvestigationEvent =
 pub use investigations::{
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner, RecipeCostScope,
 };
-pub use jobs::MssqlAgentJobsSnapshot;
 pub use maintenance_progress::MaintenanceProgressSnapshot;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
@@ -225,14 +221,13 @@ pub use replication_trends::{ReplicationGauge, ReplicationPressureTrigger};
 pub use resources::{
     CapturedHistoryRead, EngineInterval, NativeResourceReplicaRole, ResourceMeasurement, ResourceSampleRecord,
 };
-pub use retained_actual::RetainedActualPlan;
+pub use retained_actual::{EngineRetainedPlan, RetainedActualPlan};
 pub use runtime::RuntimeMeasurement;
 pub use settings::{CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, RecordedPoolSettingsRead};
 pub use state::{NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
 pub use statement_counters::StatementCounterSnapshot;
 pub type CollectionResource = culprit_protocol::CollectionResource<TelemetryCollection>;
-pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
-pub use tuning::{TuningFact, TuningObservation};
+pub use tuning::OwnStateObservation;
 pub use wait_semantics::{WaitCounterBinding, WaitCounterSnapshot, checked_wait_counters};
 
 /// Only admitted focused selections can choose a recipe or a scope.
@@ -347,7 +342,7 @@ pub enum TelemetryRecord {
     #[serde(rename = "setting-observations")]
     Setting(SettingObservation),
     #[serde(rename = "tuning-observations")]
-    Tuning(TuningObservation),
+    Tuning(OwnStateObservation),
     #[serde(rename = "object-definitions")]
     ObjectDefinition(ObjectDefinitionRecord),
     #[serde(rename = "derived-incidents")]

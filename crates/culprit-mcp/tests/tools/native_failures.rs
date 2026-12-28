@@ -52,13 +52,28 @@ impl NativeFailure {
 }
 
 #[async_trait]
-impl ProviderReads for NativeFailure {
+impl culprit_workspace::ScanSource for NativeFailure {
     fn engine(&self) -> culprit_model::Engine {
         self.native.engine()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(self.fixture_snapshot().server)
     }
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        let mut snapshot = self.fixture_snapshot();
+        let mut coverage = Coverage::default();
+        let failure = self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err();
+        coverage.read::<()>(&Source::QUERY_LOG, Err(failure));
+        coverage.append_to(&mut snapshot);
+        culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
+    }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        self.native.source_shutdown()
+    }
+}
+
+#[async_trait]
+impl ProviderReads for NativeFailure {
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         self.native.query_progress(session, with_plan).await
     }
@@ -78,26 +93,12 @@ impl ProviderReads for NativeFailure {
     ) -> Result<culprit_model::deadlock::DeadlockReport> {
         self.native.deadlocks_in(hours, engine).await
     }
-    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
-        let mut snapshot = self.fixture_snapshot();
-        let mut coverage = Coverage::default();
-        let failure = self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err();
-        coverage.read::<()>(&Source::QUERY_LOG, Err(failure));
-        coverage.append_to(&mut snapshot);
-        culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
-    }
-    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
-        self.native.source_shutdown()
-    }
 }
 
 #[async_trait]
-impl Provider for NativeFailure {
+impl culprit_workspace::QuerySession for NativeFailure {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         self.native.explain(sql, mode).await
-    }
-    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
-        self.native.explain_recorded(statement).await
     }
     async fn live(&self) -> Result<LiveState> {
         if self.forward_live {
@@ -105,18 +106,25 @@ impl Provider for NativeFailure {
         }
         Err(self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err())
     }
-    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_workspace::ServerStatement>>> {
-        self.native.statement_types(sql).await
-    }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.native.run(sql, limit).await
+    }
+}
+
+#[async_trait]
+impl Provider for NativeFailure {
+    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
+        self.native.explain_recorded(statement).await
+    }
+    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_workspace::ServerStatement>>> {
+        self.native.statement_types(sql).await
     }
 }
 
 fn provider(spec: &ConnectionSpec, forward_live: bool) -> Result<Box<dyn Provider>> {
     let native: Box<dyn Provider> = if spec.engine == Some(culprit_portable_roster::engine_ids::MSSQL) {
         assert_eq!(spec.host, "127.0.0.1");
-        culprit_mssql_host::test_support::bind(
+        culprit_provider_roster::mssql::test_support::bind(
             culprit_mssql_provider::native_test_support::loopback_statement_provider(spec.port.unwrap()),
         )
     } else {

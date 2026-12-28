@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct StatementGrantReport {
     pub sources: Vec<SourceOutcome>,
@@ -28,7 +29,8 @@ pub struct StatementGrantReport {
     pub entries: Vec<StatementGrantExplanation>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct StatementGrantRead {
     /// Identifies the original read without pooling overlapping Largest/Hashes selections.
@@ -39,7 +41,8 @@ pub struct StatementGrantRead {
     pub read_complete: bool,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct StatementGrantExplanation {
     /// Together these identify one original row, including its native read bounds and source owner.

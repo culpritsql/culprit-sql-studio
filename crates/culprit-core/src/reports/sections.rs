@@ -10,7 +10,6 @@ use culprit_check_kit::own_reports::OwnReport;
 use culprit_check_kit::sections::DetailSection;
 use culprit_checks::views::sections as checks;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
-use culprit_mssql::report_sections as sql_server;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -30,10 +29,6 @@ pub enum ReportSection {
         header: Box<SectionHeader>,
         detail: SharedDetail,
     },
-    Native {
-        header: Box<SectionHeader>,
-        detail: NativeDetail,
-    },
     /// A report that only its own engine has.
     Engine {
         header: Box<SectionHeader>,
@@ -46,7 +41,7 @@ impl ReportSection {
         match self {
             Self::Generic(section) => &section.header,
             Self::Jobs(section) => &section.header,
-            Self::Shared { header, .. } | Self::Native { header, .. } | Self::Engine { header, .. } => header,
+            Self::Shared { header, .. } | Self::Engine { header, .. } => header,
         }
     }
 
@@ -60,7 +55,6 @@ impl ReportSection {
             Self::Generic(_) => {
                 return id != culprit_check_kit::sections::JOBS_SECTION_ID
                     && !SharedDetail::declares(id)
-                    && !NativeDetail::declares(id)
                     && !EngineReport::ids().any(|own| own == id);
             }
             Self::Jobs(section) => {
@@ -83,7 +77,6 @@ impl ReportSection {
                     .is_some();
             }
             Self::Shared { detail, .. } => detail.header(header.provenance.clone(), Some(header)),
-            Self::Native { detail, .. } => detail.header(header.provenance.clone(), Some(header)),
             Self::Engine { detail, .. } => {
                 detail.header(DetailSection::new(detail.id(), header.provenance.clone(), Some(header)))
             }
@@ -96,7 +89,6 @@ impl ReportSection {
             Self::Generic(section) => &section.header.id,
             Self::Jobs(_) => culprit_check_kit::sections::JOBS_SECTION_ID,
             Self::Shared { detail, .. } => detail.id(),
-            Self::Native { detail, .. } => detail.id(),
             Self::Engine { detail, .. } => detail.id(),
         }
     }
@@ -301,14 +293,5 @@ details! {
         connection_outcomes => ConnectionOutcomes(Box<culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport>) via checks,
         cleanup => Cleanup(Box<culprit_model::cleanup_report::CleanupReport>) via checks,
         job_history => JobHistory(Box<crate::JobsReport>) via coverage,
-    }
-}
-
-details! {
-    Native, NativeDetail {
-        completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>) via sql_server,
-        page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>) via sql_server,
-        page_waits => PageWaits(Box<culprit_mssql::request_work::page_waits::report::PageWaitReport>) via sql_server,
-        query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>) via sql_server,
     }
 }

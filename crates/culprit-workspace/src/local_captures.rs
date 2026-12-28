@@ -1,9 +1,8 @@
 //! An optional local-original reader is independent of native providers and warehouse adapters.
 #[cfg(feature = "collector")]
 use culprit_core::LocalCaptureReadPlan;
-use culprit_core::page_server_read_report::PageServerReadReport;
 pub use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
-use culprit_model::{error::Result, limits::OperationHandle, workload::RuntimePopulationMembership};
+use culprit_model::{error::Result, limits::OperationHandle};
 use std::{future::Future, pin::Pin, time::Duration};
 
 #[cfg(feature = "collector")]
@@ -18,8 +17,12 @@ mod replication;
 pub use replication::LocalReplication;
 mod wait_counters;
 pub use wait_counters::LocalWaitCounters;
-mod pool_settings;
-pub use pool_settings::LocalPoolSettings;
+mod own_settings;
+pub use own_settings::LocalOwnSettings;
+#[cfg(feature = "collector")]
+pub(crate) use own_settings::SettingsRead;
+mod own_query_history;
+pub use own_query_history::LocalOwnQueryHistory;
 mod incident_history;
 pub use incident_history::LocalIncidentHistory;
 mod source_overhead;
@@ -62,8 +65,6 @@ pub type LocalCaptureIdsTask<'a> = Pin<Box<dyn Future<Output = Result<Vec<String
 pub enum LocalCapturedAnalysis {
     IncidentHistory(Box<LocalIncidentHistory>),
     SourceOverhead(Box<LocalSourceOverhead>),
-    QueryWaitFragments(Box<LocalQueryWaitFragments>),
-    RuntimeFragments(Box<LocalRuntimeFragments>),
     Snapshot(LocalSnapshotAnalysis),
     Catalog(Box<LocalCatalogAnalysis>),
     Blocking(Box<LocalBlockingAnalysis>),
@@ -72,16 +73,16 @@ pub enum LocalCapturedAnalysis {
     WaitCounters(Box<LocalWaitCounters>),
     /// A history that a server keeps itself, in the rows of its own engine.
     History(Box<LocalOwnHistory>),
-    Mssql(MssqlCapturedAnalysis),
+    /// A settings capture explained by the engine that declares its saved report.
+    Settings(Box<LocalOwnSettings>),
+    /// A query-history capture explained by the engine that declares its saved report.
+    QueryHistory(Box<LocalOwnQueryHistory>),
 }
 impl LocalCapturedAnalysis {
     pub fn kind(&self) -> LocalCaptureAnalysisKind {
         match self {
             Self::IncidentHistory(_) => LocalCaptureAnalysisKind::IncidentHistory,
             Self::SourceOverhead(_) => LocalCaptureAnalysisKind::SourceOverhead,
-            Self::QueryWaitFragments(_) => LocalCaptureAnalysisKind::QueryWaitFragments,
-            Self::RuntimeFragments(_) => LocalCaptureAnalysisKind::RuntimeFragments,
-            Self::Mssql(analysis) => LocalCaptureAnalysisKind::Mssql(analysis.kind()),
             Self::Snapshot(analysis) => analysis.report().kind(),
             Self::Catalog(analysis) => analysis.kind,
             Self::Blocking(_) => LocalCaptureAnalysisKind::Blocking,
@@ -89,6 +90,8 @@ impl LocalCapturedAnalysis {
             Self::Replication(_) => LocalCaptureAnalysisKind::Replication,
             Self::WaitCounters(_) => LocalCaptureAnalysisKind::WaitCounters,
             Self::History(history) => LocalCaptureAnalysisKind::Engine(history.report().kind()),
+            Self::Settings(settings) => LocalCaptureAnalysisKind::Engine(settings.report().kind()),
+            Self::QueryHistory(history) => LocalCaptureAnalysisKind::Engine(history.report().kind()),
         }
     }
 
@@ -98,10 +101,7 @@ impl LocalCapturedAnalysis {
         match self {
             Self::SourceOverhead(source) => source.captured_engine().cloned().ok_or_else(missing_owner),
             Self::Snapshot(snapshot) => Ok(snapshot.original().read().description.target.engine()),
-            Self::Mssql(analysis) => analysis.captured_engine(),
             Self::IncidentHistory(history) => Ok(history.engine.clone()),
-            Self::QueryWaitFragments(fragments) => Ok(fragments.read.description.target.engine()),
-            Self::RuntimeFragments(fragments) => Ok(fragments.read.description.target.engine()),
             Self::Catalog(catalog) => Ok(catalog.section.header.provenance.engine.clone()),
             Self::Blocking(blocking) => {
                 let original = blocking.original.source.target.engine();
@@ -114,6 +114,8 @@ impl LocalCapturedAnalysis {
             Self::Replication(replication) => Ok(replication.source.target.engine()),
             Self::WaitCounters(counters) => Ok(counters.engine.clone()),
             Self::History(history) => Ok(history.read().description.target.engine()),
+            Self::Settings(settings) => Ok(settings.read().description.target.engine()),
+            Self::QueryHistory(history) => history.captured_engine(),
         }
     }
 
@@ -303,93 +305,5 @@ pub(crate) fn denied_capture_scope(name: &str) -> culprit_model::error::Error {
     culprit_model::locate_error!(crate::store::connection_not_found(name), "workspace.local_capture.route_denied")
 }
 
-/// Fresh reanalysis of canonical local originals, never deserialized from a report cache or a warehouse wrapper.
-/// Private construction keeps the raw read/projection boundary inside the original-capture owner.
-#[derive(Debug)]
-pub struct LocalPageServerReads {
-    pub(crate) engine: culprit_model::EngineId,
-    report: Box<PageServerReadReport>,
-    history_from: String,
-    history_until: String,
-    population_membership: Option<RuntimePopulationMembership>,
-    collected_from: String,
-    collected_until: String,
-    bytes_read: u64,
-}
-impl LocalPageServerReads {
-    pub fn report(&self) -> &PageServerReadReport {
-        &self.report
-    }
-    /// The original native history window, not elapsed collection or verification work.
-    pub fn history_from(&self) -> &str {
-        &self.history_from
-    }
-    pub fn history_until(&self) -> &str {
-        &self.history_until
-    }
-    /// Original source semantics only; absent metadata establishes no complete native catalog.
-    pub fn population_membership(&self) -> Option<&RuntimePopulationMembership> {
-        self.population_membership.as_ref()
-    }
-    pub fn collected_from(&self) -> &str {
-        &self.collected_from
-    }
-    pub fn collected_until(&self) -> &str {
-        &self.collected_until
-    }
-    /// Local manifest/artifact bytes actually verified. This is neither native I/O nor source CPU work.
-    pub fn bytes_read(&self) -> u64 {
-        self.bytes_read
-    }
-}
-
 mod own_history;
 pub use own_history::LocalOwnHistory;
-
-/// Exact original wait history, independent of later live database/member/interval metadata.
-#[derive(Debug)]
-pub struct LocalQueryWaitFragments {
-    connection: String,
-    read: Box<culprit_core::telemetry::CapturedQueryHistoryRead>,
-    report: Box<culprit_core::query_wait_report::QueryWaitFragmentReport>,
-    bytes_read: u64,
-}
-impl LocalQueryWaitFragments {
-    pub fn connection(&self) -> &str {
-        &self.connection
-    }
-    pub fn read(&self) -> &culprit_core::telemetry::CapturedQueryHistoryRead {
-        &self.read
-    }
-    pub fn report(&self) -> &culprit_core::query_wait_report::QueryWaitFragmentReport {
-        &self.report
-    }
-    pub fn bytes_read(&self) -> u64 {
-        self.bytes_read
-    }
-}
-
-#[derive(Debug)]
-pub struct LocalRuntimeFragments {
-    connection: String,
-    read: Box<culprit_core::telemetry::CapturedQueryHistoryRead>,
-    report: Box<culprit_core::query_runtime_report::QueryRuntimeFragmentReport>,
-    bytes_read: u64,
-}
-impl LocalRuntimeFragments {
-    pub fn connection(&self) -> &str {
-        &self.connection
-    }
-    pub fn read(&self) -> &culprit_core::telemetry::CapturedQueryHistoryRead {
-        &self.read
-    }
-    pub fn report(&self) -> &culprit_core::query_runtime_report::QueryRuntimeFragmentReport {
-        &self.report
-    }
-    pub fn bytes_read(&self) -> u64 {
-        self.bytes_read
-    }
-}
-
-mod mssql;
-pub use mssql::MssqlCapturedAnalysis;

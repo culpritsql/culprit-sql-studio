@@ -1,7 +1,7 @@
 use crate::{
     pressure_checks::allocation::{LOG_CAPACITY_SOURCE, TEMP_CAPACITY_SOURCE},
     resources::space::{
-        OperationalSpace, StoragePopulation,
+        MssqlOperationalSpace, StoragePopulation,
         read::{StoragePoint, StorageRead, StorageSample},
         report::{StorageEntry, explain},
     },
@@ -51,7 +51,7 @@ fn read() -> StorageRead {
     read
 }
 
-fn space_mut(read: &mut StorageRead) -> &mut OperationalSpace {
+fn space_mut(read: &mut StorageRead) -> &mut MssqlOperationalSpace {
     let StoragePoint::OperationalSpace(space) = &mut read.observations[0].body else { unreachable!() };
     space
 }

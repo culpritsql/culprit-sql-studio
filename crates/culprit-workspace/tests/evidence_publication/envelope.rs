@@ -202,7 +202,7 @@ fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_cur
             let SourceObservation::Snapshot {
                 header: None,
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::SuspectPagesScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::SuspectPagesScope {
                         native_database,
                         database_writable,
                         ..

@@ -66,8 +66,7 @@ async fn committed_page_wait_investigation_reads_only_authenticated_original_wai
         let before = fixture.objects.snapshot();
         let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
         let analysis =
-            crate::collected_resources::page_waits_in(&capture, None, &culprit_portable_roster::builtin_roster())
-                .unwrap();
+            own_reports::page_waits::unpacked_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.report.source_state, Some(expected_state));
         assert_eq!(analysis.report.entries.len(), records.len());

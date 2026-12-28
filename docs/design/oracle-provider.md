@@ -41,8 +41,8 @@ to the PDB (a snapshot describes one database).
 - **Knowledge** would declare the reads, evidence and its interpretation. A source missing `SELECT_CATALOG_ROLE`
   records a coverage gap, the capability it cannot deliver and the grant needed.
 - **The driver** would own session setup, source reads and deadlines in `crates/engines/oracle/provider`.
-  A Workspace adapter would implement `culprit_workspace::ProviderReads` and `culprit_workspace::Provider`,
-  selected by the `oracle` Cargo feature.
+  Its host would implement `EngineProvider` and `Connect`. Provider Roster would project the settled Oracle
+  reads into Workspace's interfaces when the `oracle` Cargo feature is enabled.
 
 - **Checks opt in.** Each check's `engines` list gains Oracle only after its evidence rules hold for Oracle's numbers
   (for example, index usage being sampled). The first set: heavy queries, plan changes between scans, stale

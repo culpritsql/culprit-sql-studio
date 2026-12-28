@@ -141,7 +141,7 @@ fn capture(files: Vec<FileIoCounters>, state: SourceState) -> (CollectionDescrip
             TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
                 source_name,
                 format!("{}:{}", file.native_database_id, file.file_id),
-                culprit_core::facts::MssqlFact::FileIo(Box::new(file)).into(),
+                crate::capture_fixtures::MssqlFact::FileIo(Box::new(file)).into(),
             ))
         })
         .collect::<Vec<_>>();

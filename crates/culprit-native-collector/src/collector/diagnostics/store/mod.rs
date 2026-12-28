@@ -20,6 +20,7 @@ pub(super) use input::QuarantinedInput;
 pub(crate) mod journal;
 mod original_history;
 pub(crate) mod retirement;
+#[cfg(feature = "analytical-delivery")]
 mod returning;
 mod room;
 mod runtime;

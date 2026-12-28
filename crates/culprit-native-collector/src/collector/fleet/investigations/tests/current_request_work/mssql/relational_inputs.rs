@@ -1,6 +1,7 @@
 //! Real enrollment/Fleet/Outbox/CAS over controlled originals; these fixtures qualify no production cost.
 
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlPrerequisite};
 use crate::capture_fixtures::object_definitions::tvp_loops::TvpLoopCase;
 use crate::capture_fixtures::relational_input_question::relational_input_question_fixture;
 use crate::collector::fleet::admission_state::FocusStatus;
@@ -125,7 +126,7 @@ async fn capture_retained_answer(runtime: &mut Runtime) -> (DiagnosticCaptureRef
     let mut records = original.records;
     let TelemetryRecord::ObjectDefinition(definition) = &mut records[0] else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
+        crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlRetainedPlan(retained),
     )) = &mut definition.fact
     else {
         panic!()

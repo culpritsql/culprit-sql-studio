@@ -1,9 +1,19 @@
 //! Capture and presentation adapters for the built-in plan roster.
 
 use crate::engines::PlanView;
-use culprit_model::{Result, Roster};
+use culprit_model::{Result, Roster, disclosure::SqlDisclosure};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+
+/// The admitted plan supplies the type schema. Only a current grant for this plan's owner can publish it.
+pub fn type_schema_json(view: PlanView<'_>, disclosure: SqlDisclosure) -> Option<serde_json::Value> {
+    if !disclosure.for_owner(view.policy()).allows_original() {
+        return None;
+    }
+    let words = plan_view_resolved(view).ok()?.current_type_schema?;
+    let registration = PLAN_REGISTRATIONS.iter().find(|registration| registration.id == view.policy().id)?;
+    registration.project_type_schema(view.wire().native()?, &words)
+}
 
 pub type PlanScope<'a> = culprit_plans::PlanScope<'a, AnyNativePlan, ExtendedEventsBatch>;
 pub type PlanInput<'a> = culprit_checks::plan_presentation::PlanInput<'a, AnyNativePlan>;

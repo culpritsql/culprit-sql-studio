@@ -19,7 +19,7 @@ struct ObservedReplay {
     fail_finalization: Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
 #[async_trait]
-impl ProviderReads for ObservedReplay {
+impl culprit_workspace::ScanSource for ObservedReplay {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -48,6 +48,10 @@ impl ProviderReads for ObservedReplay {
         }
         self.inner.acquire(name, options).await
     }
+}
+
+#[async_trait]
+impl ProviderReads for ObservedReplay {
     async fn recorded_changes_in(
         &self,
         _: &str,
@@ -61,7 +65,7 @@ impl ProviderReads for ObservedReplay {
 }
 
 #[async_trait]
-impl Provider for ObservedReplay {
+impl culprit_workspace::QuerySession for ObservedReplay {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         self.inner.explain(sql, mode).await
     }
@@ -72,6 +76,8 @@ impl Provider for ObservedReplay {
         self.inner.run(sql, rows).await
     }
 }
+
+impl Provider for ObservedReplay {}
 fn observed_fixture(tag: &str, unconfirmed: bool) -> Fixture {
     observed_fixture_with_finalization(tag, unconfirmed, false)
 }

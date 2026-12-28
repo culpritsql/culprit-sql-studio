@@ -18,7 +18,6 @@ import type { WindowRecordedCapture } from "./WindowRecordedCapture";
 import type { WindowReplicationPoint } from "./WindowReplicationPoint";
 import type { WindowResourceCapture } from "./WindowResourceCapture";
 import type { WindowSchemaCatalog } from "./WindowSchemaCatalog";
-import type { WindowSpillPoint } from "./WindowSpillPoint";
 import type { WindowWaitInterval } from "./WindowWaitInterval";
 
 export type WindowTelemetry = { recorded?: Array<WindowRecordedCapture>, 
@@ -27,6 +26,6 @@ export type WindowTelemetry = { recorded?: Array<WindowRecordedCapture>,
  */
 machines?: Array<LocalizedText>, resources: Array<WindowResourceCapture>, wait_intervals: Array<WindowWaitInterval>, activity: Array<WindowActivityPoint<BlockingReport<NativeLockEvidence, MaintenanceProgressEntry<NativeMaintenanceCommand, NativeMaintenanceWait>, MetadataQueueReport<NativeLockResource>, OutputBlockingReport<NativeLockResource>>>>, deadlocks: Array<Deadlock>, replication: Array<WindowReplicationPoint>, 
 /**
- * What only one engine has, such as how full SQL Server's files are.
+ * What only one engine has.
  */
-engine_reports?: Array<WindowEngineReport<EngineReport>>, memory_grants?: Array<WindowMemoryGrantPoint>, spills?: Array<WindowSpillPoint>, jobs?: Array<WindowJobsPoint>, schema?: WindowSchemaCatalog, };
+engine_reports?: Array<WindowEngineReport<EngineReport>>, memory_grants?: Array<WindowMemoryGrantPoint>, jobs?: Array<WindowJobsPoint>, schema?: WindowSchemaCatalog, };

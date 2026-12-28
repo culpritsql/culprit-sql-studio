@@ -11,15 +11,17 @@ impl Workspace {
     /// The request's operation includes queueing and local verification; this facade creates no replacement owner.
     pub async fn analyze_local_capture(
         &self,
+        connection: &crate::SelectedConnection<'_>,
         reader: &dyn LocalCaptureReader,
         request: LocalCaptureRequest<'_>,
     ) -> Result<LocalCapturedAnalysis> {
         let connections = self.connections();
-        let selected = connections.saved_route(request.connection)?;
-        if request
-            .route
-            .as_ref()
-            .is_some_and(|route| route.id != selected.stored.id || route.generation != selected.stored.generation)
+        let selected = connection.route()?;
+        if request.connection != selected.name
+            || request
+                .route
+                .as_ref()
+                .is_some_and(|route| route.id != selected.stored.id || route.generation != selected.stored.generation)
         {
             return Err(crate::local_captures::denied_capture_scope(request.connection));
         }
@@ -49,8 +51,17 @@ impl Workspace {
     /// [`crate::OutboxLocalCaptureReader`], then pass the authenticated result to [`LocalCaptureScan::attach`].
     /// Standalone historical reads by id are for inspection only, even when the alias still matches.
     pub fn capture_local_scan(&self, alias: &str, attachment: ScanAttachment) -> Result<LocalCaptureScan<'_>> {
-        let route = self.connections().saved_route(alias)?;
-        Ok(LocalCaptureScan::on(self, route, attachment))
+        let connections = self.connections();
+        let connection = connections.select(alias)?;
+        self.capture_local_scan_for(&connection, attachment)
+    }
+
+    pub fn capture_local_scan_for<'a>(
+        &'a self,
+        connection: &crate::SelectedConnection<'_>,
+        attachment: ScanAttachment,
+    ) -> Result<LocalCaptureScan<'a>> {
+        Ok(LocalCaptureScan::on(self, connection.route()?, attachment))
     }
 }
 

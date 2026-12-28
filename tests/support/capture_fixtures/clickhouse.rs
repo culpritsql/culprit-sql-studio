@@ -104,7 +104,8 @@ pub fn clickhouse_counted_failures(families: &[u64], shown: usize) -> (Collectio
     assert!(records.len() <= MAX_ROWS_PER_SOURCE as usize, "a server is never asked for so many failures at once");
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     header.records = records.len() as u32;
-    header.sources[0].records = header.records;
+    let coverage = &mut header.sources[0];
+    *coverage = StateSourceCoverage::collected(coverage.source.clone(), header.records);
     (source, records)
 }
 

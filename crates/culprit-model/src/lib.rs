@@ -214,6 +214,8 @@ pub use provenance::ComponentVersion;
 pub use query_hash::QueryHash;
 #[cfg(not(culprit_browser_catalog))]
 pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
+#[cfg(not(culprit_browser_catalog))]
+pub use resources::OpenTransaction;
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
 pub use secret::{Secret, ZeroizeOnDrop, Zeroizing};
 pub use server::{ResolvedServer, ServerInfo, version_at_least};

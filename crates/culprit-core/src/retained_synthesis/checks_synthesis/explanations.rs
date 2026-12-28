@@ -13,7 +13,6 @@ use culprit_protocol::DeadlockEvent;
 
 pub(crate) mod job_history;
 mod machines;
-pub mod mssql;
 use super::IncidentReferences;
 use super::queries;
 use super::{
@@ -580,7 +579,11 @@ impl<'a> IncidentExplanations<'a> {
                 return Err(locate_error!(invalid()));
             }
         }
-        if let Some(said) = read.source().investigation_snapshot().and_then(|fact| fact.asked_texts(capture)) {
+        if let Some(said) = read
+            .source()
+            .recorded_scope()
+            .and_then(|fact| crate::facts::ask!(investigations, fact, |own| own.asked_texts(capture), None))
+        {
             return Ok(Some(said));
         }
         let rows = read.records().iter().filter_map(|record| record.row().record.activity_observation()).collect();
@@ -688,12 +691,65 @@ fn from_report<'a>(
     }
 }
 
-fn operational_point<'a>(original: &'a NativeProjection<'a>, position: usize) -> Result<&'a crate::Observation> {
-    original
-        .records()
-        .get(position)
-        .and_then(|row| row.row().record.operational())
-        .ok_or_else(|| locate_error!(invalid()))
+impl SelectedReport<'_, '_> {
+    /// The ancestry check has already bound the report, focus and observation together
+    /// through the native report owner. Select only the required report reader here.
+    fn explain_native(&self, report: &EngineDiagnosis, engine: RetainedAccess<'_>) -> Result<Explanation> {
+        use culprit_protocol::own_focus::ExplainsDiagnosis;
+        let poll =
+            if ExplainsDiagnosis::<crate::telemetry::CollectionDescription, ActivityObservation>::needs_poll(report) {
+                self.poll()?
+            } else {
+                None
+            };
+        explain_diagnosis(report, self.original, self.position, poll, engine)
+    }
+}
+
+fn explain_diagnosis(
+    report: &EngineDiagnosis,
+    original: &NativeProjection<'_>,
+    position: usize,
+    poll: Option<&NativeProjection<'_>>,
+    engine: RetainedAccess<'_>,
+) -> Result<Explanation> {
+    use culprit_evidence::original_projection::state::CapturedRows;
+    use culprit_protocol::own_focus::{DiagnosisRead, ExplainsDiagnosis};
+
+    SingleSource::admit_original(original, engine.owner(), engine.roster())?;
+    let rows = CapturedRows::<crate::Observation>::verified_receipts(original)
+        .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))?;
+    let activity = poll
+        .filter(|_| {
+            ExplainsDiagnosis::<crate::telemetry::CollectionDescription, ActivityObservation>::needs_poll(report)
+        })
+        .map(activity::recorded)
+        .transpose()?;
+    let frame = activity.as_ref().map(|activity| activity.frame()).transpose()?;
+    let read = DiagnosisRead {
+        source: original.source(),
+        rows,
+        position,
+        read_complete: original.is_read_complete(),
+        poll: frame.as_ref(),
+        owner: engine.owner(),
+        roster: engine.roster(),
+    };
+    report
+        .explain(&read)
+        .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_diagnosis_in(
+    report: &EngineDiagnosis,
+    original: &NativeProjection<'_>,
+    position: usize,
+    poll: Option<&NativeProjection<'_>>,
+    roster: &Roster,
+) -> Result<Explanation> {
+    let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
+    explain_diagnosis(report, original, position, poll, engine)
 }
 
 pub fn current_work(
@@ -730,7 +786,7 @@ fn blocking_impl(activity: &activity::Activity<'_>, engine: RetainedAccess<'_>) 
     let owner = engine.owner();
     let requests = crate::own_policies(&owner.id()).requests;
     closure.incident(report, owner.spec(), requests, |head, wait, lock| {
-        crate::engines::native_spec(owner).incidents().focused_lock_guidance(head, wait, lock)
+        crate::engines::incidents::focused_lock_guidance(&owner.id(), head, wait, lock)
     })
 }
 
@@ -770,9 +826,11 @@ impl<'a> OriginalObservation<'a> {
                 Some(SnapshotDataset::NativeFailures) => Self::Failures(failures(original, position, peers)?),
                 Some(SnapshotDataset::Operational) => Self::Recorded,
                 Some(SnapshotDataset::Native(dataset)) => {
-                    crate::engines::native_spec_for_id(&source.target.engine())
-                        .incidents()
-                        .validate_dataset(dataset, record.operational())?;
+                    crate::engines::incidents::validate_dataset(
+                        &source.target.engine(),
+                        dataset,
+                        record.operational(),
+                    )?;
                     Self::Native(dataset)
                 }
                 _ => Self::Unavailable,
@@ -808,9 +866,7 @@ impl<'a> OriginalObservation<'a> {
                 of_failed_runs(said, &failed, owner.grammar(), owner.spec(), rule, others)
             }
             Self::Recorded => recorded(original, position),
-            Self::Native(dataset) => {
-                crate::native_spec(engine.owner()).incidents().explain_dataset(dataset, original, position, engine)
-            }
+            Self::Native(dataset) => crate::engines::incidents::explain_dataset(engine, dataset, original, position),
             Self::Unavailable => Ok(Explanation::default()),
         }
     }

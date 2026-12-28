@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::TaskSpaceObservation;
 use crate::capture_fixtures::task_space::task_space_evidence_cases;
 use crate::disclosure_probe::{PASSWORD, SHOWN_CLIENT, stored_client};
 use culprit_check_kit::own_reports::OwnReport;
@@ -23,7 +24,7 @@ fn observation() -> TaskSpaceObservation {
     let (_, records) = task_space_evidence_cases().remove(0);
     let TelemetryRecord::Operational(row) = records.into_iter().next().unwrap() else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::TaskSpace(mut task),
+        crate::capture_fixtures::MssqlFact::TaskSpace(mut task),
     )) = row.body
     else {
         unreachable!()

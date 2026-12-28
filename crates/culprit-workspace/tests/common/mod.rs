@@ -3,7 +3,7 @@
 #[cfg(feature = "evidence")]
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocation, SpaceAllocationKind, StoragePopulation};
+use culprit_mssql::resources::space::{MssqlOperationalSpace, SpaceAllocation, SpaceAllocationKind, StoragePopulation};
 #[cfg(feature = "evidence")]
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -134,7 +134,7 @@ pub(crate) fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecor
     records.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         "native-tempdb-space",
         "tempdb:data",
-        culprit_core::facts::MssqlFact::OperationalSpace(Box::new(OperationalSpace {
+        crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(Box::new(MssqlOperationalSpace {
             kind: culprit_model::FileKind::Temp,
             population: StoragePopulation::SharedTempdbDataFiles,
             observed_at: "2020-01-01T12:00:00Z".into(),

@@ -124,7 +124,7 @@ mod tests {
         let q =
             s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").expect("the demo's read of products");
         let xml = format!("<ShowPlanXML>{other_statement}{}</ShowPlanXML>", products_statement("0x01", statistics));
-        q.plan = Some(crate::analysis::mssql_plan_capture::parse_native_statement(&xml, Some("0x01")).unwrap());
+        q.plan = Some(crate::facts::mssql::plan_capture::parse_native_statement(&xml, Some("0x01")).unwrap());
         s
     }
 

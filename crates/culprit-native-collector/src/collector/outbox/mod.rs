@@ -61,6 +61,7 @@ mod refused_in_a_row;
 mod returning;
 mod room;
 mod runtime;
+#[cfg(feature = "analytical-delivery")]
 pub(crate) use runtime::OutboxBeside;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
 pub(crate) use runtime::{RefusedDiagnoses, RefusedSamples};

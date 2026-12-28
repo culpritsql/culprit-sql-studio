@@ -1,7 +1,8 @@
 //! What was over before anybody read about it: an incident says when it happened, counts the next times, and never stays
 //! open.
 use super::*;
-use culprit_core::{ObservationBody, facts::MssqlFact, telemetry::DiagnosticEpisode};
+use crate::capture_fixtures::MssqlFact;
+use culprit_core::{ObservationBody, telemetry::DiagnosticEpisode};
 use culprit_protocol::diagnostic_revision::{MomentTime, Moments};
 
 const FIRST: &str = "2020-01-01T10:30:00.003";

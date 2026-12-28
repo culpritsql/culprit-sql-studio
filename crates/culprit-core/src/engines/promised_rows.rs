@@ -1,7 +1,12 @@
 //! Whether a capture has every row that a follow-up read of its engine promised.
-use crate::{Observation, facts::EngineFact, telemetry::CollectionDescription};
+#[cfg(engine_answers = "investigations")]
+use crate::facts::EngineFact;
+use crate::{Observation, telemetry::CollectionDescription};
+#[cfg(engine_answers = "investigations")]
 use culprit_model::EngineId;
-use culprit_protocol::own_promised_rows::{OwnPromises, PromisedRows};
+#[cfg(engine_answers = "investigations")]
+use culprit_protocol::own_promised_rows::OwnPromises;
+use culprit_protocol::own_promised_rows::PromisedRows;
 
 /// Every engine counts its own rows in each capture.
 pub(crate) struct Promises(Vec<Box<dyn PromisedRows<CollectionDescription>>>);
@@ -22,6 +27,7 @@ impl Promises {
     }
 }
 
+#[cfg(engine_answers = "investigations")]
 fn promised_by<Own: OwnPromises<CollectionDescription>>(
     _: EngineId,
     _: fn(Own) -> EngineFact,

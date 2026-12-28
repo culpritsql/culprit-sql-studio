@@ -1,6 +1,7 @@
 //! The reports that only SQL Server has. Their host goes through these lists and names none of them.
 
 mod backup_history;
+pub mod cache_entry_memory;
 pub mod change_capture;
 mod columnstore_rowgroups;
 mod compiler_admission;
@@ -16,10 +17,15 @@ mod managed_instance;
 mod memory_failures;
 mod names;
 pub mod page_server_reads;
+pub mod page_task_holders;
+pub mod page_wait_writers;
 pub mod page_waits;
 mod performance_counters;
 pub mod query_compilation;
+pub mod query_wait_fragments;
 mod request_memory;
+pub mod runtime_fragments;
+pub mod statement_grants;
 mod storage;
 mod table_catalog;
 pub mod table_full_text;
@@ -29,6 +35,7 @@ mod task_space;
 mod tuning;
 
 use crate::{
+    attach_options,
     backup_history::BackupHistoryReport,
     catalog::{
         database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesReport},
@@ -40,16 +47,29 @@ use crate::{
     facts::{
         MssqlFact,
         scan::{OwnScan, ReadIn, SavedIn, SavedOriginals, SourceOf},
-        snapshot::FactIn,
+        snapshot::{FactIn, OwnSource},
     },
     operational_sections as slot,
     operations::{
         cdc::CdcReport, change_feed::ChangeFeedReport, full_text_populations::FullTextPopulationReport,
         table_memory::TableMemoryReport,
     },
+    plan_cache::{
+        definitions::scope::OriginalDefinitions,
+        memory::report::CacheEntryMemoryReport,
+        runtime::{read::StatementSource, spills_report::CompletedSpillReport},
+    },
     pressure_checks::allocation::CAPACITY_SOURCES,
+    query_store::{
+        RuntimeMeasurement, compilation::report::CompilationReport,
+        page_server_reads::report::CapturedPageServerReadReport,
+    },
     read_sources::resources::PERFORMANCE_COUNTERS,
     report_sections,
+    request_work::page_waits::{
+        focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
+        report::{PageWaitReport, holders::PageTaskHolderReport, writers::PageWaitWriterReport},
+    },
     resources::{
         hyperscale_log_components,
         instance::report::{InstanceResourceReport, original::SOURCES as OF_THE_INSTANCE},
@@ -76,25 +96,30 @@ use culprit_mssql_portable::{
     capture::{LabelledSection, MssqlDataset},
     reports::{
         admission::CompilerAdmissionReport, managed_instance::ManagedInstanceResourceReport,
-        performance::CounterRatioReport, task_space::TaskSpaceReport, tuning::TuningReport,
+        page_reads::PageServerReadStatistics, performance::CounterRatioReport, statements::StatementGrantReport,
+        task_space::TaskSpaceReport, tuning::TuningReport,
     },
 };
 use culprit_protocol::{
-    DatasetFields, WindowMemoryGrantKind,
-    activity::{ActivityLock, RequestPoint, RequestSession},
+    DatasetFields, TelemetryStream, WarehousePrimary, WindowMemoryGrantKind,
+    activity::{ActivityFocusSource, ActivityFrameSource, ActivityLock, RequestPoint, RequestSession},
     capture_history::{self, OperationalReceipt, RecordedRead},
-    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
+    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead, history::HistorySource},
     own_rows::HostRow,
     own_scan::{RowOf, ScanFacts, TakesReads},
+    query_definitions::{DefinitionSource, QueryDefinition},
     saved_report::{
-        Archive, Keep, LocalReport, ReadSources, ReportPlace, SavedHistories, SavedHistoryDecl, SavedReportDecl,
-        SavedReports, WindowMemory, WindowPart, WithoutQueryGrant,
+        Archive, Keep, LocalQueryHistoryJson, LocalReport, ReadSources, ReportPlace, SavedExplain, SavedHistories,
+        SavedHistoryDecl, SavedQueryHistories, SavedQueryHistoryDecl, SavedReportDecl, SavedReports, WindowMemory,
+        WindowPart, WithoutQueryGrant,
     },
     settings::SettingObservation,
     source_observation::CollectionSource,
 };
 
 pub use memory_failures::MemoryFailureReport;
+pub use query_wait_fragments::CapturedQueryWaitFragmentReport;
+pub use runtime_fragments::CapturedQueryRuntimeFragmentReport;
 
 culprit_check_kit::own_reports! {
     /// One finished report.
@@ -106,6 +131,12 @@ culprit_check_kit::own_reports! {
             header: report_sections::backup_history,
             text: backup_history::text,
             shown: backup_history::shown,
+        },
+        cache_entry_memory => CacheEntryMemory(Box<CacheEntryMemoryReport>) {
+            own_screen: "each entry is one cached plan entry, with its memory, set options and what changed since an earlier read",
+            header: report_sections::cache_entry_memory,
+            text: cache_entry_memory::text,
+            shown: cache_entry_memory::shown,
         },
         cdc => Cdc(Vec<CdcReport>) {
             own_screen: "each saved read is a history of its own, with the errors and scans that it was read from",
@@ -130,6 +161,13 @@ culprit_check_kit::own_reports! {
             header: report_sections::compiler_admission,
             text: compiler_admission::text,
             shown: compiler_admission::shown,
+        },
+        completed_spills => CompletedSpills(Box<CompletedSpillReport>) {
+            own_screen: "the statement of each entry",
+            header: report_sections::completed_spills,
+            text: completed_spills::text,
+            shown: completed_spills::shown,
+            try_shown: completed_spills::try_shown,
         },
         counter_ratios => CounterRatios(Box<CounterRatioReport>) {
             own_screen: "each entry has its own clock, its own object and a list of what is wrong with it",
@@ -185,17 +223,67 @@ culprit_check_kit::own_reports! {
             text: instance_resources::text,
             shown: instance_resources::shown,
         },
+        page_server_reads => PageServerReads(Box<CapturedPageServerReadReport>) {
+            own_screen: "the statement of each entry, and several measures per entry",
+            header: report_sections::page_server_reads,
+            text: page_server_reads::text,
+            shown: page_server_reads::shown,
+            try_shown: page_server_reads::try_shown,
+        },
+        page_task_holders => PageTaskHolders(Box<PageTaskHolderReport>) {
+            own_screen: "each entry is one parallel task holding or waiting on the focused page",
+            header: report_sections::page_task_holders,
+            text: page_task_holders::text,
+            shown: page_task_holders::shown,
+        },
+        page_wait_writers => PageWaitWriters(Box<PageWaitWriterReport>) {
+            own_screen: "each entry is one writer candidate whose plan touches the focused page's object",
+            header: report_sections::page_wait_writers,
+            text: page_wait_writers::text,
+            shown: page_wait_writers::shown,
+        },
+        page_waits => PageWaits(Box<PageWaitReport>) {
+            own_screen: "each entry is joined to its recorded request and page",
+            header: report_sections::page_waits,
+            text: page_waits::text,
+            shown: page_waits::shown,
+        },
         performance_counters => PerformanceCounters(Vec<PerformanceCounterReport>) {
             own_screen: "each entry has a second level of native details, and the ratios come below",
             header: report_sections::performance_counters,
             text: performance_counters::text,
             shown: performance_counters::shown,
         },
+        query_compilation => QueryCompilation(Box<CompilationReport>) {
+            own_screen: "the statement of each entry, and what changed since the read before",
+            header: report_sections::query_compilation,
+            text: query_compilation::text,
+            shown: query_compilation::shown,
+            try_shown: query_compilation::try_shown,
+        },
+        query_wait_fragments => QueryWaitFragments(Box<CapturedQueryWaitFragmentReport>) {
+            own_screen: "each entry is one native Query Store wait fragment, with its category and statistics",
+            header: report_sections::query_wait_fragments,
+            text: query_wait_fragments::text,
+            try_shown: query_wait_fragments::try_shown,
+        },
         request_memory => RequestMemory(Box<MemoryParticipantsReport>) {
             own_screen: "each entry is joined to its recorded request",
             header: report_sections::request_memory,
             text: participants,
             shown: request_memory::shown,
+        },
+        runtime_fragments => RuntimeFragments(Box<CapturedQueryRuntimeFragmentReport>) {
+            own_screen: "each entry is one native Query Store runtime fragment, with its execution bounds and statistics",
+            header: report_sections::runtime_fragments,
+            text: runtime_fragments::text,
+            try_shown: runtime_fragments::try_shown,
+        },
+        statement_grants => StatementGrants(Box<StatementGrantReport>) {
+            own_screen: "each entry is one cached statement's grant statistics, grouped by independent cache read",
+            header: report_sections::statement_grants,
+            text: statement_grants::text,
+            shown: statement_grants::shown,
         },
         storage => Storage(Box<StorageReport>) {
             own_screen: "a second block counts the files, with its own source and its own limits",
@@ -247,7 +335,8 @@ culprit_check_kit::own_reports! {
 /// What SQL Server makes of a scan.
 impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>>
 where
-    SourceOf<Scan>: CapturedPopulation<MssqlManagedInstanceResourceSample, Record: From<MssqlManagedInstanceResourceSample>>
+    SourceOf<Scan>: StatementSource
+        + CapturedPopulation<MssqlManagedInstanceResourceSample, Record: From<MssqlManagedInstanceResourceSample>>
         + CapturedPopulation<SettingObservation, Record: From<SettingObservation>>,
 {
     type Report = MssqlReport;
@@ -255,6 +344,7 @@ where
         ReportDecl { slot: slot::CDC, explain: change_capture::scanned::<CdcReport, _> },
         ReportDecl { slot: slot::CHANGE_FEED, explain: change_capture::scanned::<ChangeFeedReport, _> },
         ReportDecl { slot: slot::COMPILER_ADMISSION, explain: compiler_admission::scanned },
+        ReportDecl { slot: slot::COMPLETED_SPILLS, explain: completed_spills::scanned },
         ReportDecl { slot: slot::CONFIGURED_LOG_RATES, explain: labels::configured_log_rates },
         ReportDecl { slot: slot::COUNTER_RATIOS, explain: counter_ratios::scanned },
         ReportDecl { slot: slot::FULL_TEXT_POPULATIONS, explain: full_text_populations::scanned },
@@ -267,8 +357,11 @@ where
         ReportDecl { slot: slot::MEMORY_CLERKS, explain: labels::memory_clerks },
         ReportDecl { slot: slot::MEMORY_FAILURES, explain: memory_failures::scanned },
         ReportDecl { slot: slot::NUMA_NODES, explain: instance_resources::scanned_nodes },
+        ReportDecl { slot: slot::PAGE_SERVER_READS, explain: page_server_reads::scanned },
+        ReportDecl { slot: slot::PAGE_WAITS, explain: page_waits::scanned },
         ReportDecl { slot: slot::PERFORMANCE_COUNTERS, explain: performance_counters::scanned },
         ReportDecl { slot: slot::POOL_SETTINGS, explain: labels::pool_settings },
+        ReportDecl { slot: slot::QUERY_COMPILATION, explain: query_compilation::scanned },
         ReportDecl { slot: slot::REQUEST_MEMORY, explain: request_memory::scanned },
         ReportDecl { slot: slot::STORAGE, explain: storage::scanned },
         ReportDecl { slot: slot::SUSPECT_PAGES, explain: labels::suspect_pages },
@@ -288,13 +381,31 @@ impl<Session, Lock, Source, Row> SavedReports for MssqlFact<RequestPoint<Session
 where
     Session: RequestSession + 'static,
     Lock: ActivityLock + 'static,
-    Source: CollectionSource + 'static,
+    RequestPoint<Session, Lock>: Clone + PartialEq + serde::Serialize,
+    PageTaskHolderFocus<RequestPoint<Session, Lock>>: serde::Serialize,
+    PageWaitWriterFocus<RequestPoint<Session, Lock>>: serde::Serialize,
+    Source: OwnSource<Row = Row>
+        + StatementSource
+        + OriginalDefinitions
+        + DefinitionSource
+        + culprit_protocol::captured_snapshot::history::HistorySource
+        + ActivityFocusSource
+        + ActivityFrameSource<RequestPoint<Session, Lock>>
+        + CollectionSource
+        + Clone
+        + PartialEq
+        + 'static,
+    Source::Record: From<RequestPoint<Session, Lock>>,
+    for<'a> Source::Record: From<&'a culprit_protocol::query_definitions::QueryDefinition>,
     Row: HostRow<Session = Session, Lock = Lock, Source = Source> + 'static,
     CapturedSnapshotRead<Source, Row>: OperationalReceipt<NativeDataset: From<MssqlDataset> + PartialEq>,
 {
     type Kind = MssqlReportKind;
     type Report = MssqlReport;
     type Read = CapturedSnapshotRead<Source, Row>;
+    type SettingRead = CapturedSnapshotRead<Source, SettingObservation>;
+    type Source = Source;
+    type Request = RequestPoint<Session, Lock>;
     const SAVED: &'static [SavedReportDecl<Self>] = &[
         SavedReportDecl {
             kind: MssqlReportKind::BackupHistory,
@@ -302,9 +413,23 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Original("backup-history"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: backup_history::local }),
             window: None,
-            explain: backup_history::saved,
+            explain: SavedExplain::Plain(backup_history::saved),
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::CacheEntryMemory,
+            datasets: &[DatasetFields::Native(MssqlDataset::CacheEntryMemory)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("cache-entry-memory"),
+            related: Some(WarehousePrimary::CacheEntryMemory),
+            attach_option: None,
+            local: None,
+            window: None,
+            explain: SavedExplain::WithCompanions(cache_entry_memory::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::Cdc,
@@ -312,12 +437,14 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::All,
             archive: Archive::Masked("cdc"),
+            related: None,
+            attach_option: Some(attach_options::CHANGE_DATA_CAPTURE),
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: change_capture::local::<CdcReport, _>,
             }),
             window: None,
-            explain: change_capture::saved::<CdcReport, _>,
+            explain: SavedExplain::Plain(change_capture::saved::<CdcReport, _>),
         },
         SavedReportDecl {
             kind: MssqlReportKind::ChangeFeed,
@@ -325,12 +452,14 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::All,
             archive: Archive::Masked("change-feed"),
+            related: None,
+            attach_option: Some(attach_options::CHANGE_FEED),
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: change_capture::local::<ChangeFeedReport, _>,
             }),
             window: None,
-            explain: change_capture::saved::<ChangeFeedReport, _>,
+            explain: SavedExplain::Plain(change_capture::saved::<ChangeFeedReport, _>),
         },
         SavedReportDecl {
             kind: MssqlReportKind::ColumnstoreRowgroups,
@@ -338,12 +467,14 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Original("columnstore-rowgroups"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: columnstore_rowgroups::local,
             }),
             window: None,
-            explain: columnstore_rowgroups::saved,
+            explain: SavedExplain::Plain(columnstore_rowgroups::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::CompilerAdmission,
@@ -351,9 +482,23 @@ where
             place: OF_THE_SERVER,
             sources: ReadSources::Only(compiler_admission::SOURCES),
             archive: Archive::Masked("compiler-admission"),
+            related: None,
+            attach_option: None,
             local: None,
             window: None,
-            explain: compiler_admission::saved,
+            explain: SavedExplain::Plain(compiler_admission::saved),
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::CompletedSpills,
+            datasets: &[DatasetFields::Native(MssqlDataset::CachedRuntime)],
+            place: ReportPlace::Database,
+            sources: ReadSources::All,
+            archive: Archive::Masked("completed-spills"),
+            related: Some(WarehousePrimary::CachedStatements),
+            attach_option: None,
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: completed_spills::local }),
+            window: Some(WindowPart::Listed),
+            explain: SavedExplain::WithCompanions(completed_spills::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::ConfiguredLogRates,
@@ -361,11 +506,13 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::Only(&[CONFIGURED_LOG_RATES_SOURCE]),
             archive: Archive::Original("configured-log-rates"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
             window: None,
-            explain: |read| {
+            explain: SavedExplain::Plain(|read| {
                 Ok(MssqlReport::ConfiguredLogRates(Box::new(configured_log_rates::explain_saved::<Row>(read)?)))
-            },
+            }),
         },
         SavedReportDecl {
             kind: MssqlReportKind::CounterRatios,
@@ -373,9 +520,11 @@ where
             place: OF_THE_SERVER,
             sources: ReadSources::Only(&[PERFORMANCE_COUNTERS.id]),
             archive: Archive::Masked("counter-ratios"),
+            related: None,
+            attach_option: None,
             local: None,
             window: None,
-            explain: counter_ratios::saved,
+            explain: SavedExplain::Plain(counter_ratios::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::DatabaseProperties,
@@ -383,12 +532,14 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::Only(&[DATABASE_PROPERTIES_SOURCE]),
             archive: Archive::Original("database-properties"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: database_properties::local,
             }),
             window: None,
-            explain: database_properties::saved,
+            explain: SavedExplain::Plain(database_properties::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::FullTextPopulations,
@@ -396,12 +547,14 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Original("full-text-populations"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: full_text_populations::local,
             }),
             window: None,
-            explain: full_text_populations::saved,
+            explain: SavedExplain::Plain(full_text_populations::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::HyperscaleLogComponents,
@@ -409,13 +562,15 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Original("hyperscale-log-components"),
+            related: None,
+            attach_option: Some(attach_options::HYPERSCALE_LOG_COMPONENTS),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
             window: None,
-            explain: |read| {
+            explain: SavedExplain::Plain(|read| {
                 Ok(MssqlReport::HyperscaleLogComponents(Box::new(hyperscale_log_components::explain_saved::<Row>(
                     read,
                 )?)))
-            },
+            }),
         },
         SavedReportDecl {
             kind: MssqlReportKind::IndexConfiguration,
@@ -423,12 +578,14 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Masked("index-configuration"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Masked,
                 json: index_configuration::local,
             }),
             window: None,
-            explain: index_configuration::saved,
+            explain: SavedExplain::Plain(index_configuration::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::IndexedViews,
@@ -436,9 +593,11 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Masked("indexed-views"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: indexed_views::local }),
             window: None,
-            explain: indexed_views::saved,
+            explain: SavedExplain::Plain(indexed_views::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::InstanceResources,
@@ -446,12 +605,14 @@ where
             place: ReportPlace::Shared(&[SharedResourceKind::Instance, SharedResourceKind::Pool]),
             sources: ReadSources::Only(OF_THE_INSTANCE),
             archive: Archive::Masked("instance-resources"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Masked,
                 json: instance_resources::local,
             }),
             window: None,
-            explain: instance_resources::saved,
+            explain: SavedExplain::Plain(instance_resources::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::MemoryClerks,
@@ -459,9 +620,13 @@ where
             place: OF_THE_SERVER,
             sources: ReadSources::Only(labels::CLERKS),
             archive: Archive::Original("memory-clerks"),
+            related: None,
+            attach_option: Some(attach_options::MEMORY_CLERKS),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
             window: Some(WindowPart::Listed),
-            explain: |read| Ok(MssqlReport::MemoryClerks(Box::new(memory_clerks::explain_saved::<Row>(read)?))),
+            explain: SavedExplain::Plain(|read| {
+                Ok(MssqlReport::MemoryClerks(Box::new(memory_clerks::explain_saved::<Row>(read)?)))
+            }),
         },
         SavedReportDecl {
             kind: MssqlReportKind::MemoryFailures,
@@ -469,9 +634,11 @@ where
             place: ReportPlace::Shared(&[SharedResourceKind::Instance, SharedResourceKind::Pool]),
             sources: ReadSources::One,
             archive: Archive::Original("memory-failures"),
+            related: None,
+            attach_option: None,
             local: None,
             window: None,
-            explain: memory_failures::saved,
+            explain: SavedExplain::Plain(memory_failures::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::NumaNodes,
@@ -479,12 +646,50 @@ where
             place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
             sources: ReadSources::All,
             archive: Archive::Masked("numa-nodes"),
+            related: None,
+            attach_option: Some(attach_options::NUMA_NODES),
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Masked,
                 json: instance_resources::local,
             }),
             window: None,
-            explain: instance_resources::saved_nodes,
+            explain: SavedExplain::Plain(instance_resources::saved_nodes),
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::PageTaskHolders,
+            datasets: &[DatasetFields::Native(MssqlDataset::PageTaskHolders)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("page-task-holders"),
+            related: None,
+            attach_option: None,
+            local: None,
+            window: None,
+            explain: SavedExplain::WithCompanions(page_task_holders::saved),
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::PageWaitWriters,
+            datasets: &[DatasetFields::Native(MssqlDataset::PageWaitWriters)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("page-wait-writers"),
+            related: None,
+            attach_option: None,
+            local: None,
+            window: None,
+            explain: SavedExplain::WithCompanions(page_wait_writers::saved),
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::PageWaits,
+            datasets: &[DatasetFields::Native(MssqlDataset::PageWaitTargets)],
+            place: OF_THE_SERVER,
+            sources: ReadSources::One,
+            archive: Archive::Masked("page-waits"),
+            related: Some(WarehousePrimary::PageWaits),
+            attach_option: None,
+            local: None,
+            window: None,
+            explain: SavedExplain::WithCompanions(page_waits::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::PerformanceCounters,
@@ -492,12 +697,14 @@ where
             place: OF_THE_SERVER,
             sources: ReadSources::Only(&[PERFORMANCE_COUNTERS.id]),
             archive: Archive::Masked("performance-counters"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: performance_counters::local,
             }),
             window: None,
-            explain: performance_counters::saved,
+            explain: SavedExplain::Plain(performance_counters::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::PoolSettings,
@@ -506,9 +713,28 @@ where
             place: ReportPlace::DatabaseOr(&[SharedResourceKind::Pool]),
             sources: ReadSources::One,
             archive: Archive::Masked("pool-settings"),
-            local: None,
+            related: None,
+            attach_option: Some(attach_options::POOL_SETTINGS),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
             window: None,
-            explain: |read| Ok(MssqlReport::PoolSettings(Box::new(pool_settings::explain_saved::<Row>(read)?))),
+            explain: SavedExplain::Plain(|read| {
+                Ok(MssqlReport::PoolSettings(Box::new(pool_settings::explain_saved::<Row>(read)?)))
+            }),
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::QueryCompilation,
+            datasets: &[DatasetFields::Native(MssqlDataset::QueryCompilation)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Masked("compilation"),
+            related: Some(WarehousePrimary::QueryCompilation),
+            attach_option: None,
+            local: Some(LocalReport {
+                without_query_grant: WithoutQueryGrant::Refused,
+                json: query_compilation::local,
+            }),
+            window: None,
+            explain: SavedExplain::WithCompanions(query_compilation::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::RequestMemory,
@@ -516,12 +742,26 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Original("request-memory"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: request_memory::local }),
             window: Some(WindowPart::Memory(WindowMemory {
                 kind: WindowMemoryGrantKind::RequestGrants,
                 participants: request_memory::in_window,
             })),
-            explain: request_memory::saved,
+            explain: SavedExplain::Plain(request_memory::saved),
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::StatementGrants,
+            datasets: &[DatasetFields::Native(MssqlDataset::StatementGrants)],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("statement-grants"),
+            related: None,
+            attach_option: None,
+            local: None,
+            window: None,
+            explain: SavedExplain::WithCompanions(statement_grants::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::Storage,
@@ -529,9 +769,11 @@ where
             place: OF_THE_SERVER,
             sources: ReadSources::Only(&CAPACITY_SOURCES),
             archive: Archive::Original("storage"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: storage::local }),
             window: Some(WindowPart::Listed),
-            explain: storage::saved,
+            explain: SavedExplain::Plain(storage::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::SuspectPages,
@@ -539,9 +781,13 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::NoRoute,
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
             window: None,
-            explain: |read| Ok(MssqlReport::SuspectPages(Box::new(suspect_pages::explain_saved::<Row>(read)?))),
+            explain: SavedExplain::Plain(|read| {
+                Ok(MssqlReport::SuspectPages(Box::new(suspect_pages::explain_saved::<Row>(read)?)))
+            }),
         },
         SavedReportDecl {
             kind: MssqlReportKind::TableFullText,
@@ -549,9 +795,11 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Original("table-full-text"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: table_full_text::local }),
             window: None,
-            explain: table_full_text::saved,
+            explain: SavedExplain::Plain(table_full_text::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::TableMemory,
@@ -559,9 +807,11 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Masked("table-memory"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: table_memory::local }),
             window: None,
-            explain: table_memory::saved,
+            explain: SavedExplain::Plain(table_memory::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::TableTemporal,
@@ -569,9 +819,11 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Original("table-temporal"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: table_temporal::local }),
             window: None,
-            explain: table_temporal::saved,
+            explain: SavedExplain::Plain(table_temporal::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::TaskSpace,
@@ -579,9 +831,11 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Masked("task-space"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: task_space::local }),
             window: None,
-            explain: task_space::saved,
+            explain: SavedExplain::Plain(task_space::saved),
         },
         SavedReportDecl {
             kind: MssqlReportKind::TempdbMetadataMemory,
@@ -589,11 +843,13 @@ where
             place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
             sources: ReadSources::Only(labels::TEMPDB_METADATA),
             archive: Archive::Original("tempdb-metadata-memory"),
+            related: None,
+            attach_option: Some(attach_options::TEMPDB_METADATA_MEMORY),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
             window: None,
-            explain: |read| {
+            explain: SavedExplain::Plain(|read| {
                 Ok(MssqlReport::TempdbMetadataMemory(Box::new(tempdb_metadata::explain_saved::<Row>(read)?)))
-            },
+            }),
         },
         SavedReportDecl {
             kind: MssqlReportKind::Tuning,
@@ -601,9 +857,11 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::All,
             archive: Archive::Original("tuning"),
+            related: None,
+            attach_option: None,
             local: None,
             window: None,
-            explain: tuning::saved,
+            explain: SavedExplain::Plain(tuning::saved),
         },
     ];
 
@@ -614,6 +872,7 @@ where
         match kind {
             MssqlReportKind::Cdc => Some(change_capture::keep::<CdcReport, _, _>),
             MssqlReportKind::ChangeFeed => Some(change_capture::keep::<ChangeFeedReport, _, _>),
+            MssqlReportKind::CompletedSpills => Some(completed_spills::keep),
             MssqlReportKind::FullTextPopulations => {
                 Some(|scan, read| SavedOriginals::FullTextPopulations.append(scan, read))
             }
@@ -638,7 +897,7 @@ where
             MssqlReportKind::TempdbMetadataMemory => {
                 Some(|scan, read| labels::keep(LabelledSection::TempdbMetadataMemory, scan, read))
             }
-            // Its rows are settings, not samples: `Read` can't be such a capture.
+            // Its rows are settings, not samples: `keep_settings` answers for it.
             MssqlReportKind::PoolSettings
             // A scan reads its tables, its server and the counters of it itself.
             | MssqlReportKind::InstanceResources
@@ -646,6 +905,7 @@ where
             | MssqlReportKind::TableFullText
             | MssqlReportKind::TableTemporal => None,
             MssqlReportKind::BackupHistory
+            | MssqlReportKind::CacheEntryMemory
             | MssqlReportKind::CompilerAdmission
             | MssqlReportKind::ConfiguredLogRates
             | MssqlReportKind::CounterRatios
@@ -654,11 +914,26 @@ where
             // A history isn't made of a dataset. `keep_history` answers for it.
             | MssqlReportKind::ManagedInstanceResources
             | MssqlReportKind::MemoryFailures
+            | MssqlReportKind::PageServerReads
+            | MssqlReportKind::PageTaskHolders
+            | MssqlReportKind::PageWaitWriters
+            | MssqlReportKind::PageWaits
+            | MssqlReportKind::QueryCompilation
+            | MssqlReportKind::QueryWaitFragments
             | MssqlReportKind::RequestMemory
+            | MssqlReportKind::RuntimeFragments
+            | MssqlReportKind::StatementGrants
             | MssqlReportKind::Storage
             | MssqlReportKind::SuspectPages
             | MssqlReportKind::TaskSpace
             | MssqlReportKind::Tuning => None,
+        }
+    }
+
+    fn keep_settings<Scan: TakesReads<Self>>(kind: MssqlReportKind) -> Option<Keep<Scan, Self::SettingRead>> {
+        match kind {
+            MssqlReportKind::PoolSettings => Some(labels::keep_pool_settings),
+            _ => None,
         }
     }
 }
@@ -675,6 +950,7 @@ where
         kind: MssqlReportKind::ManagedInstanceResources,
         place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
         archive: Archive::Masked("managed-instance-resources"),
+        attach_option: Some(attach_options::MANAGED_INSTANCE_RESOURCES),
         without_query_grant: WithoutQueryGrant::Masked,
         json: managed_instance::local,
         explain: managed_instance::saved,
@@ -683,6 +959,57 @@ where
     fn keep_history<Scan: ScanFacts<Self>>(scan: &mut Scan, read: Box<Self::History>) -> Result<()> {
         managed_instance::keep(scan, read)
     }
+}
+
+/// What SQL Server makes of a saved query history and its statement definitions.
+impl<Session, Lock, Source, Row> SavedQueryHistories<Source, PageServerReadStatistics>
+    for MssqlFact<RequestPoint<Session, Lock>, Source, Row>
+where
+    Self: SavedReports<
+            Kind = MssqlReportKind,
+            Report = MssqlReport,
+            Source = Source,
+            Request = RequestPoint<Session, Lock>,
+        >,
+    Row: HostRow<Session = Session, Lock = Lock, Source = Source> + 'static,
+    Source: HistorySource + DefinitionSource + CollectionSource + PartialEq + 'static,
+    for<'a> Source::Record: From<&'a QueryDefinition> + From<&'a RuntimeMeasurement>,
+{
+    const QUERY_HISTORIES: &'static [SavedQueryHistoryDecl<Self, Source, PageServerReadStatistics>] = &[
+        SavedQueryHistoryDecl {
+            kind: MssqlReportKind::PageServerReads,
+            stream: TelemetryStream::QueryRuntime,
+            place: ReportPlace::Database,
+            archive: Archive::Masked("page-server-reads"),
+            related: Some(WarehousePrimary::QueryRuntime),
+            without_query_grant: WithoutQueryGrant::Masked,
+            local_json: LocalQueryHistoryJson::WithPopulation,
+            json: page_server_reads::local,
+            explain: page_server_reads::saved,
+        },
+        SavedQueryHistoryDecl {
+            kind: MssqlReportKind::QueryWaitFragments,
+            stream: TelemetryStream::QueryWaits,
+            place: ReportPlace::Database,
+            archive: Archive::Masked("query-wait-fragments"),
+            related: None,
+            without_query_grant: WithoutQueryGrant::Refused,
+            local_json: LocalQueryHistoryJson::ReportOnly,
+            json: query_wait_fragments::local,
+            explain: query_wait_fragments::saved,
+        },
+        SavedQueryHistoryDecl {
+            kind: MssqlReportKind::RuntimeFragments,
+            stream: TelemetryStream::QueryRuntime,
+            place: ReportPlace::Database,
+            archive: Archive::Masked("runtime-fragments"),
+            related: None,
+            without_query_grant: WithoutQueryGrant::Refused,
+            local_json: LocalQueryHistoryJson::ReportOnly,
+            json: runtime_fragments::local,
+            explain: runtime_fragments::saved,
+        },
+    ];
 }
 
 /// The report of one read. If the read doesn't hold up, the scan says so under the read's source.

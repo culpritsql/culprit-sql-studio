@@ -74,9 +74,6 @@ struct Log {
 
 impl ServiceReporter for Log {
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
-        if event.status == CollectionStatus::Incomplete(CollectionStop::Cancelled) {
-            return Ok(()); // A run ended in the middle of it.
-        }
         if event.schedule == LARGE && event.status == CollectionStatus::Incomplete(CollectionStop::TimedOut) {
             *self.cut_short.lock().unwrap() += 1;
             return Ok(());

@@ -1,10 +1,15 @@
-use super::*;
+use crate::capture_fixtures::MssqlFact;
 use crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase;
 use crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence;
+use culprit_check_kit::presentation::work_summary::OBSERVATION_DETAIL_CHARS;
 use culprit_core::telemetry::*;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     t,
+};
+use culprit_mssql::{
+    plan_cache::memory::report::{self as cache_report, CacheEntryMemoryRow, CacheEntryPopulation},
+    presentation::cache_entry_memory,
 };
 use culprit_mssql_portable::reports::cache_memory::CacheEntryMemoryReport;
 
@@ -34,7 +39,19 @@ fn rows(records: &[TelemetryRecord]) -> Vec<&culprit_core::Observation> {
 
 fn explain(source: &CollectionDescription, records: &[TelemetryRecord]) -> CacheEntryMemoryReport {
     let context = source.snapshot_read_context().unwrap();
-    culprit_core::analysis::cache_entry_memory::explain(&context, &rows(records), Some(&coverage(source))).unwrap()
+    let entries = rows(records)
+        .into_iter()
+        .map(|row| {
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                MssqlFact::MssqlCacheEntryMemory(entry),
+            )) = &row.body
+            else {
+                panic!("cache-entry row")
+            };
+            CacheEntryMemoryRow { source: row.source.as_str(), key: &row.key, entry: entry.as_ref() }
+        })
+        .collect::<Vec<_>>();
+    cache_report::explain(&context, &entries, Some(&coverage(source))).unwrap()
 }
 
 fn assert_no_original_sql(text: &str) {
@@ -48,20 +65,11 @@ fn assert_no_original_sql(text: &str) {
 fn population_report() -> CacheEntryMemoryReport {
     let [(before_source, before_records), (after_source, after_records)] =
         crate::capture_fixtures::cache_entry_memory::cache_entry_memory_comparison_evidence();
-    let previous = culprit_core::analysis::cache_entry_memory::captured(
-        &before_source,
-        &rows(&before_records),
-        coverage(&before_source),
-        true,
-    )
-    .unwrap();
-    let current = culprit_core::analysis::cache_entry_memory::captured(
-        &after_source,
-        &rows(&after_records),
-        coverage(&after_source),
-        true,
-    )
-    .unwrap();
+    let before_rows = rows(&before_records);
+    let after_rows = rows(&after_records);
+    let previous =
+        CacheEntryPopulation::from_source(&before_source, &before_rows, coverage(&before_source), true).unwrap();
+    let current = CacheEntryPopulation::from_source(&after_source, &after_rows, coverage(&after_source), true).unwrap();
     current.explain(Some(&previous)).unwrap()
 }
 

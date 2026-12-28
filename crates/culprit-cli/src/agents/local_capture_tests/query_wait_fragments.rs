@@ -6,10 +6,11 @@ use culprit_workspace::fixture_admission::recorded::query_wait_fragment_evidence
 async fn local_wait_mcp_keeps_exact_native_fragment_metrics_and_context_without_original_proof_or_provider_work() {
     let (mut source, records) = query_wait_fragment_evidence();
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+    database.engine = culprit_portable_roster::engine_ids::MSSQL;
     // Retain original logical namespace as a privacy canary by constructing the fixture before any projection.
     database.location = culprit_model::identity::DatabaseLocation::Server {
         host: "private-query-history-host.invalid".into(),
-        port: 5432,
+        port: 1433,
         instance: None,
     };
     // Definition identities depend on the source; leave them unchanged to exercise unresolved physical retention.
@@ -28,7 +29,7 @@ async fn local_wait_mcp_keeps_exact_native_fragment_metrics_and_context_without_
     let server = server(&fixture, calls.clone());
     drop(fixture.outbox.take());
     let (error, value) =
-        analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::QueryWaitFragments).await;
+        analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::QueryWaitFragments)).await;
     assert!(!error, "{value}");
     let view = &value["query_wait_fragments"];
     assert_eq!(view["selected_rows"], 2);

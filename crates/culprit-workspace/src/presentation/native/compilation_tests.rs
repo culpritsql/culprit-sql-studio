@@ -1,11 +1,13 @@
 use super::*;
 use crate::capture_fixtures::Recovery;
 use crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases;
-use crate::reports::mssql::CompilationReport;
-use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_core::telemetry::*;
 use culprit_model::i18n::ReportText;
 use culprit_model::{coverage::SourceOutcome, plan::digest, t};
+use culprit_mssql::{
+    own_reports::query_compilation::text as compilation, presentation::CompilationReport,
+    query_store::compilation::report::evidence::BoundCompilation,
+};
 use culprit_protocol::captured_snapshot::history::definitions::{QueryDefinitionEvidence, ReferencedQueryDefinition};
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
@@ -61,21 +63,24 @@ fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
         vec![CapturedStreamRows { stream: TelemetryStream::QueryDefinitions, rows: records.len() as u32 }],
     )
     .unwrap();
-    culprit_core::analysis::compilation::explain(CompilationEvidence {
-        engine: culprit_model::engine_access::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
-        ),
-        context: Some(&context),
-        observations: &observations,
-        source: Some(&outcome),
-        definitions: Some(QueryDefinitionEvidence {
+    BoundCompilation::bind(
+        Some(&context),
+        observations.into_iter(),
+        Some(&outcome),
+        Some(QueryDefinitionEvidence {
             source: &source,
             read: &read,
             rows: &definitions,
             selected_rows: records.len() as u32,
             read_complete: !missing_definition,
         }),
-    })
+    )
+    .unwrap()
+    .qualify(culprit_model::engine_access::EngineAccess::admitted(
+        culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
+    ))
+    .unwrap()
+    .explain(None)
     .unwrap()
 }
 

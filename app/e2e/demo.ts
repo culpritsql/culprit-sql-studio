@@ -1,3 +1,7 @@
+import type { EngineReport } from "../src/gen/EngineReport";
+import type { Observation } from "../src/gen/Observation";
+import type { SourceOutcome } from "../src/gen/SourceOutcome";
+import type { DetailKind } from "../src/test/health-report";
 import { type Page, expect } from "@playwright/test";
 import type { State } from "../src/lib/store";
 
@@ -22,6 +26,34 @@ export async function waitForReport(page: Page) {
     if (report.status === "ready" && !report.scanning) return "ready";
     return `${report.status}${report.status === "ready" ? ", scanning" : ""}, ${active ?? "nothing"} open of ${connections.length}`;
   }, "/src/lib/store.ts")).toBe("ready");
+}
+
+interface SourceReport {
+  source: SourceOutcome;
+  observations: Observation[];
+  replace: DetailKind[];
+  detail: EngineReport | null;
+}
+
+/** Pass the entire fixture across the Playwright boundary. The browser only owns the running report. */
+export async function showSourceReport(page: Page, fixture: SourceReport) {
+  await waitForReport(page);
+  await page.evaluate(async ({ path, fixture }) => {
+    const { getState, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
+    const state = getState();
+    if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
+    const report = structuredClone(state.report.report);
+    const snapshot = report.snapshot;
+    if (!snapshot.scan_request) throw new Error("The fixture scan options must be present");
+    snapshot.scan_request.optional_sources = [fixture.source.source];
+    snapshot.pressure = null;
+    snapshot.resources = [];
+    snapshot.observations = fixture.observations;
+    snapshot.sources = [fixture.source];
+    removeDetail(report, ...fixture.replace);
+    if (fixture.detail) setOwn(report, fixture.detail);
+    setState({ report: { ...state.report, report } });
+  }, { path: "/e2e/report-store.ts", fixture });
 }
 
 /** The open section, by its title. */

@@ -101,7 +101,7 @@ async fn missing_warehouse_membership_or_unverified_tail_never_supplies_remote_p
 fn retained(record: &TelemetryRecord) -> &MssqlRetainedPlanDefinition {
     let TelemetryRecord::ObjectDefinition(record) = record else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+        crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
     )) = &record.fact
     else {
         panic!()

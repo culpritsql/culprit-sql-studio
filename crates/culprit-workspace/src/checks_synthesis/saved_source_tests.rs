@@ -1,9 +1,10 @@
 //! What Culprit collects either reaches a check, or the engine says why not.
+use crate::capture_fixtures::MssqlFact;
 use culprit_checks::ledger::Taken;
 use culprit_core::{
     Observation, ObservationBody,
     analysis::Pipeline,
-    facts::{EngineFact, MssqlFact},
+    facts::EngineFact,
     retained_synthesis::collected_evidence::{captures_of, is_shared, supplied},
     telemetry::*,
 };
@@ -307,7 +308,7 @@ async fn saved_damaged_pages_are_reported_until_somebody_repairs_them() {
                 .collect();
             let saved = suspect_pages::sample(pages, saved.observed_at.clone()).unwrap();
             let (source, key) = (saved.source.as_str().to_owned(), saved.key.clone());
-            let fact = culprit_core::facts::MssqlFact::SuspectPages(Box::new(saved));
+            let fact = crate::capture_fixtures::MssqlFact::MssqlSuspectPages(Box::new(saved));
             *row = TelemetryRecord::Operational(culprit_core::Observation::engine_sample(source, key, fact.into()));
         }
         judged_after("damaged-pages", None, (source, rows)).await

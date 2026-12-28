@@ -2,9 +2,9 @@
 use super::*;
 use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::{
-    configured_log_rates::configured_log_rate_evidence_cases,
     hyperscale_log_components::hyperscale_log_component_evidence_cases,
     memory_clerks::{MemoryClerkCase, memory_clerk_evidence},
+    mssql_configured_log_rates::configured_log_rate_evidence_cases,
     pool_settings::{PoolSettingsCase, pool_settings_evidence},
     suspect_pages::{SuspectPageHistoryCase, suspect_page_history_evidence},
     tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},

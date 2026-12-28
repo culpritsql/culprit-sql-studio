@@ -56,6 +56,22 @@ fn file_health() -> EngineFact {
 }
 
 #[test]
+fn file_references_and_node_observations_do_not_publish_sql_definitions() {
+    assert!(file_health().definition_fields("/fact").is_empty());
+    let yugabyte: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let node = yugabyte
+        .observations
+        .iter()
+        .find_map(|row| match &row.body {
+            ObservationBody::Engine(fact @ EngineFact::Yugabyte(own)) if own.node_resources().is_some() => Some(fact),
+            _ => None,
+        })
+        .expect("the fixture includes node resources");
+    assert!(node.definition_fields("/fact").is_empty());
+}
+
+#[test]
 fn the_health_an_engine_records_reaches_the_counters_summary() {
     let postgres = snapshot_with(multixact());
     let mysql = snapshot_with(cluster());

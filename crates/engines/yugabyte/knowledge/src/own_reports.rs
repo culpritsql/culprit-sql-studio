@@ -18,12 +18,13 @@ use culprit_model::{
 use culprit_protocol::{
     DatasetFields,
     captured_snapshot::CapturedSnapshotRead,
-    own_rows::HostRow,
+    own_rows::{HostRow, RequestIn},
     own_scan::TakesReads,
     saved_report::{
-        Archive, Keep, LocalReport, OwnRead, ReadSources, ReportPlace, SavedReportDecl, SavedReports, SavedRows,
-        WithoutQueryGrant,
+        Archive, Keep, LocalReport, OwnRead, ReadSources, ReportPlace, SavedExplain, SavedReportDecl, SavedReports,
+        SavedRows, WithoutQueryGrant,
     },
+    settings::SettingObservation,
 };
 use culprit_yugabyte_portable::reports::NodeResources;
 use serde_json::{Value, json};
@@ -49,20 +50,25 @@ impl<Read: 'static, Scan: 'static> OwnReports<Scan> for YugabyteFact<Read> {
     const REPORTS: &'static [ReportDecl<Scan, YugabyteReport>] = &[];
 }
 
-impl<Row: HostRow + 'static> SavedReports for FactIn<Row> {
+impl<Row: HostRow<Source: 'static, Session: 'static, Lock: 'static> + 'static> SavedReports for FactIn<Row> {
     type Kind = YugabyteReportKind;
     type Report = YugabyteReport;
     type Read = CapturedSnapshotRead<Row::Source, Row>;
+    type SettingRead = CapturedSnapshotRead<Row::Source, SettingObservation>;
+    type Source = Row::Source;
+    type Request = RequestIn<Row>;
     const SAVED: &'static [SavedReportDecl<Self>] = &[SavedReportDecl {
         kind: YugabyteReportKind::NodeResources,
         datasets: &[DatasetFields::Operational],
         place: ReportPlace::Database,
         sources: ReadSources::Only(&[YB_SERVERS_METRICS_SOURCE]),
         archive: Archive::Original("node-resources"),
+        related: None,
+        attach_option: None,
         local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: local }),
         // A window shows the nodes of its whole time in a section of its own.
         window: None,
-        explain: saved,
+        explain: SavedExplain::Plain(saved),
     }];
 
     /// A scan reads the nodes itself.

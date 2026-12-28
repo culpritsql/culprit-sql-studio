@@ -1,6 +1,6 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::assert_operational_capture;
-use crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
+use crate::capture_fixtures::mssql_configured_log_rates::configured_log_rate_evidence_cases;
 use crate::capture_fixtures::own_reports;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -24,12 +24,12 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILIES).await;
         assert_operational_capture(&capture, &source, &rows);
-        let analysis = own_reports::configured_log_rates::explain(&capture).unwrap();
+        let analysis = own_reports::mssql_configured_log_rates::explain(&capture).unwrap();
         let point = rows.iter().find_map(|row| match row {
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
+                        crate::capture_fixtures::MssqlFact::ConfiguredLogRateLimits(point),
                     )),
                 ..
             }) => Some(point.as_ref()),
@@ -73,9 +73,9 @@ async fn registered_configuration_reports_keep_unrelated_rows_but_cannot_select_
         let fixture = Fixture::new(source, rows.clone()).await;
         let capture = fixture.read_families(FAMILIES).await;
         let read = |kind| collected_resources::explain_operational_in(&capture, kind, &roster);
-        let (context, report) = read(own_reports::configured_log_rates::ANALYSIS).unwrap();
+        let (context, report) = read(own_reports::mssql_configured_log_rates::ANALYSIS).unwrap();
         let LocalSnapshotReport::Engine(registered) = report else { panic!("a report that only one engine has") };
-        let direct = own_reports::configured_log_rates::explain(&capture).unwrap();
+        let direct = own_reports::mssql_configured_log_rates::explain(&capture).unwrap();
         assert_eq!(context.records.len(), rows.len());
         assert_eq!(own_reports::labels(&registered), &direct.report);
         assert_eq!(serde_json::to_value(context).unwrap(), serde_json::to_value(direct.context).unwrap());
@@ -93,7 +93,7 @@ async fn missing_configuration_body_retains_original_source_counts_and_never_bec
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILIES).await;
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis = own_reports::configured_log_rates::explain(&capture).unwrap();
+    let analysis = own_reports::mssql_configured_log_rates::explain(&capture).unwrap();
     assert_eq!(analysis.report.value("source_rows").unwrap().shown(), "1");
     assert_eq!(analysis.report.header.observed_rows, Some(0));
     assert!(analysis.report.body.entries.is_empty());
@@ -108,7 +108,7 @@ fn a_report_shows_the_exact_configured_limits_only_when_the_scan_has_them() {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
+                crate::capture_fixtures::MssqlFact::ConfiguredLogRateLimits(point),
             )),
         ..
     }) = &rows[0]

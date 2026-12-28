@@ -2,8 +2,9 @@
 import type { QueryWaitFragmentEntry } from "./QueryWaitFragmentEntry";
 import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
+import type { TelemetryInterval } from "./TelemetryInterval";
 
-export type QueryWaitFragmentReport<Ref, Read, Description, Capture, Coverage> = { source: string, source_state: SourceState, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<string>, selected_rows: number | null, observed_rows: number, read_complete: boolean, 
+export type QueryWaitFragmentReport<Ref, Read, Capture, Coverage> = { source: string, source_state: SourceState, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<string>, selected_rows: number | null, observed_rows: number, read_complete: boolean, 
 /**
  * Original native recording configuration is independent of body completeness and interval coverage.
  */
@@ -11,4 +12,4 @@ capture: Capture | null, interval_coverage: Coverage | null, references_complete
 /**
  * Indivisible original metadata stays absent after sharing/withdrawal.
  */
-read: Read | null, description: Description | null, collected_from: string | null, collected_until: string | null, entries: Array<QueryWaitFragmentEntry<Ref>>, };
+read: Read | null, history_interval: TelemetryInterval | null, collected_from: string | null, collected_until: string | null, entries: Array<QueryWaitFragmentEntry<Ref>>, };

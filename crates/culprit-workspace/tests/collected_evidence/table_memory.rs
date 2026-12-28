@@ -37,7 +37,7 @@ async fn original_receipts_refuse_saved_object_reuse_foreign_clock_scope_or_edit
                 snapshot,
                 header: None,
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::TableMemoryScope {
                         target,
                         ..
                     })),

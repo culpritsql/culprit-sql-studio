@@ -83,6 +83,10 @@ impl RecordedExecutionFocus {
         SELECTOR
     }
 
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(unreachable_code, reason = "EngineFact is uninhabited in a host without native engines.")
+    )]
     pub fn selection(&self) -> CollectionSelection {
         CollectionSelection::target_snapshot(SnapshotDataset::Operational, (*self.lookup).clone())
     }

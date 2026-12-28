@@ -57,7 +57,13 @@ fn measured(workspace: &Workspace, name: &str) -> bool {
 }
 async fn install(workspace: &Workspace, outbox: &mut Outbox, fixture: &QualificationFixture) {
     let report = workspace
-        .qualify_recipe("measured", &fixture.recipe.id, fixture.request(), outbox, &CancellationToken::new())
+        .qualify_recipe(
+            &workspace.connections().select("measured").unwrap(),
+            &fixture.recipe.id,
+            fixture.request(),
+            outbox,
+            &CancellationToken::new(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -233,9 +239,15 @@ async fn assert_approval_withheld(case: QualificationFixtureCase, verifier: bool
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     assert!(
-        ws.qualify_recipe("measured", &fixture.recipe.id, fixture.request(), &mut outbox, &CancellationToken::new())
-            .await
-            .is_err()
+        ws.qualify_recipe(
+            &ws.connections().select("measured").unwrap(),
+            &fixture.recipe.id,
+            fixture.request(),
+            &mut outbox,
+            &CancellationToken::new(),
+        )
+        .await
+        .is_err()
     );
     assert!(fixture.closed());
     assert_eq!((fixture.opens(), fixture.assessments()), (1, 1));
@@ -257,7 +269,13 @@ async fn unconfirmed_qualification_preserves_durable_source_debt_and_cannot_disp
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
     let summary = ws
-        .qualify_recipe("measured", &fixture.recipe.id, fixture.request(), &mut outbox, &CancellationToken::new())
+        .qualify_recipe(
+            &ws.connections().select("measured").unwrap(),
+            &fixture.recipe.id,
+            fixture.request(),
+            &mut outbox,
+            &CancellationToken::new(),
+        )
         .await
         .unwrap();
     assert_eq!(summary.state, RecipeQualificationState::Refused);
@@ -265,7 +283,13 @@ async fn unconfirmed_qualification_preserves_durable_source_debt_and_cannot_disp
     assert!(!measured(&ws, "measured"));
     ws.revoke_recipe_qualification("measured", &fixture.recipe.id, &outbox.delivery()).await.unwrap();
     let error = ws
-        .qualify_recipe("measured", &fixture.recipe.id, fixture.request(), &mut outbox, &CancellationToken::new())
+        .qualify_recipe(
+            &ws.connections().select("measured").unwrap(),
+            &fixture.recipe.id,
+            fixture.request(),
+            &mut outbox,
+            &CancellationToken::new(),
+        )
         .await
         .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);

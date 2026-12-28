@@ -8,10 +8,10 @@ use crate::{
             own::{engine_advice_covers_workload, engine_beside, engine_pinning_note},
             test_context,
         },
-        mssql_plan_capture::parse_native_statement,
         postgres_settings_fixture::set_multixacts,
         waits::snapshot_with,
     },
+    facts::mssql::plan_capture::parse_native_statement,
 };
 use culprit_check_kit::{SharedCheck, settings::CONFIGURATION};
 use culprit_model::{Counter, MeasurementScope, SourceOutcome, SourceState};

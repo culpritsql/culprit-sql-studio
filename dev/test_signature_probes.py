@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +33,8 @@ ADMITTED_OWNER = """
         CALL;
     }
 """
+ENGINE_MANIFEST = ROOT / "crates/culprit-portable-roster/engines.toml"
+CORE_DEFAULTS = {"default", "all-engines", *(owner["tag"] for owner in tomllib.loads(ENGINE_MANIFEST.read_text())["engines"])}
 MODEL_ARTIFACT = ("culprit_model", "crates/culprit-model/Cargo.toml")
 POSTGRES_ARTIFACT = ("culprit_postgres_portable", "crates/engines/postgres/portable/Cargo.toml")
 CALLS = {
@@ -137,7 +140,7 @@ class SignatureProbeTests(unittest.TestCase):
 
     def test_core_external_signatures(self):
         with current_check_dependencies(
-            "crates/culprit-core/Cargo.toml", "culprit_core", set(),
+            "crates/culprit-core/Cargo.toml", "culprit_core", CORE_DEFAULTS,
             additional=(MODEL_ARTIFACT, POSTGRES_ARTIFACT),
         ) as args:
             check_success("admitted public API", ADMITTED_CALLS, args)
@@ -349,7 +352,7 @@ class SignatureProbeTests(unittest.TestCase):
 
     def test_plans_external_signatures(self):
         with current_check_dependencies(
-            "crates/culprit-core/Cargo.toml", "culprit_core", set(),
+            "crates/culprit-core/Cargo.toml", "culprit_core", CORE_DEFAULTS,
             additional=(
                 ("culprit_plans", "crates/culprit-plans/Cargo.toml"),
                 ("culprit_portable_roster", "crates/culprit-portable-roster/Cargo.toml"),

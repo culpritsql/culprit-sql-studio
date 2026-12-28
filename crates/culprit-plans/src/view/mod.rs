@@ -133,7 +133,6 @@ pub fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanV
         current_type_schema: None,
         kind: plan.kind,
         query: measurement,
-        focus_checks: culprit_model::plan::PLAN_FOCUS_CHECKS.iter().map(|id| (*id).into()).collect(),
         cost_basis,
         weighed,
         states_shares,

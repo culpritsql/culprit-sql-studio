@@ -20,11 +20,12 @@ impl RuntimePageStatistics for Pages {
 }
 
 impl OwnRemoteReads for Counting {
-    const ENGINE: EngineId = COUNTING;
+    const ENGINE: Option<EngineId> = Some(COUNTING);
     const PROPERTY: &'static str = "remote_pages";
 
     type Statistics = Pages;
     type Summary = u64;
+    type RequestExplanation = u64;
 
     fn knows(history: &QueryHistoryDescription) -> bool {
         history.native_properties.get(Self::PROPERTY).is_none_or(|said| said == "counted")
@@ -46,8 +47,12 @@ impl OwnRemoteReads for Counting {
         *summary > 0
     }
 
-    fn withheld() -> SharingGap {
+    fn withheld(_: &Self::Summary) -> SharingGap {
         SharingGap { source: "counting-history", reason: message!("collection.invalid_source") }
+    }
+
+    fn explain_request(pages: &str) -> culprit_model::Result<u64> {
+        pages.parse().map_err(|_| culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")))
     }
 }
 
@@ -70,6 +75,10 @@ fn history(said: Option<&str>) -> QueryHistoryDescription {
 }
 
 fn row(pages: Option<u64>) -> RuntimeMeasurement<Pages> {
+    measurement(pages.map(Pages))
+}
+
+fn measurement<T: RuntimePageStatistics>(pages: Option<T>) -> RuntimeMeasurement<T> {
     RuntimeMeasurement {
         key: NativeMeasurementKey {
             native: NativeIdentity::new("row"),
@@ -78,11 +87,28 @@ fn row(pages: Option<u64>) -> RuntimeMeasurement<Pages> {
         },
         executions: Counter::new(1),
         metrics: Vec::new(),
-        page_server_reads: pages.map(|pages| Box::new(Pages(pages))),
+        page_server_reads: pages.map(Box::new),
         is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     }
+}
+
+#[test]
+fn omitting_the_owner_admits_ordinary_history_but_rejects_claims_about_remote_reads() {
+    use culprit_model::workload::NoRemoteReads;
+
+    let row = measurement::<NoRemoteReads>(None);
+    let mut capture = history(None);
+    assert!(NoRemoteReads::fits(&row, None));
+    assert!(NoRemoteReads::fits(&row, Some(&capture)));
+    assert!(admits_history::<NoRemoteReads>(&COUNTING, &capture));
+    assert!(admits_row::<NoRemoteReads>(&COUNTING, &row, Some(&capture)));
+    capture.native_properties.insert(PAGE_READS_PROPERTY.into(), "counted".into());
+    assert!(!NoRemoteReads::fits(&row, Some(&capture)));
+    assert!(!admits_history::<NoRemoteReads>(&COUNTING, &capture));
+    assert!(!admits_row::<NoRemoteReads>(&COUNTING, &row, Some(&capture)));
+    assert!(explain_request::<NoRemoteReads>(&COUNTING, "1").is_err());
 }
 
 #[test]
@@ -128,4 +154,6 @@ fn nobody_sums_up_the_counts_of_an_engine_that_has_none() {
     let rows = [(&exported, &measured)];
     assert_eq!(summarizer::<Counting, ()>(&COUNTING)(&rows, &mut Vec::new()).as_deref(), Some(&3));
     assert_eq!(summarizer::<Counting, ()>(&OTHER)(&rows, &mut Vec::new()), None);
+    assert_eq!(explain_request::<Counting>(&COUNTING, "7").unwrap(), 7);
+    assert!(explain_request::<Counting>(&OTHER, "7").is_err());
 }

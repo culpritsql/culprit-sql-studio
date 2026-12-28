@@ -60,13 +60,13 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
         let (source, records) = memory_feedback_evidence(case);
         let native_record = definition(&records[0]);
         let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+            crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
         )) = &native_record.fact
         else {
             panic!()
         };
         assert!(native.module_parameters.is_none());
-        let direct = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &source).unwrap();
+        let direct = crate::capture_fixtures::mssql_plan_capture::parse_retained_definition(native, &source).unwrap();
         let direct_insights = {
             let plan: &culprit_portable_roster::BuiltinPlan = &direct;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();

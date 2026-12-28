@@ -45,7 +45,6 @@ pub mod commit_pipeline;
 pub mod compilation_definitions;
 pub mod compilation_intervals;
 pub mod completed_spills;
-pub mod configured_log_rates;
 pub mod connection_outcomes;
 pub mod counter_ratios;
 pub mod current_execution_profile;
@@ -68,7 +67,6 @@ pub mod incident_history;
 pub mod index_configuration;
 pub mod indexed_views;
 pub mod informational;
-pub mod instance_resources;
 pub mod interval_reads;
 pub mod investigations;
 #[cfg(any(test, feature = "collector"))]
@@ -80,6 +78,12 @@ pub mod managed_instance_resources;
 pub mod memory_clerks;
 pub mod metadata_queue;
 pub mod mssql_agent_jobs;
+pub mod mssql_test_ext;
+pub use mssql_test_ext::*;
+#[path = "configured_log_rates.rs"]
+pub mod mssql_configured_log_rates;
+#[path = "instance_resources.rs"]
+pub mod mssql_instance_resources;
 pub mod mssql_metadata_queue;
 pub mod mssql_schema_catalogs;
 pub mod mysql_digest;
@@ -385,7 +389,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
         source,
         compilation.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlQueryCompilation(Box::new(compilation)),
+            MssqlFact::MssqlQueryCompilation(Box::new(compilation)),
         )),
     ));
     (manifest.source, vec![record])
@@ -397,9 +401,9 @@ pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<Teleme
     let (source, mut records) = query_compilation_evidence();
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
-            )),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlQueryCompilation(
+                native,
+            ))),
         ..
     }) = &mut records[0]
     else {

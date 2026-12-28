@@ -622,7 +622,7 @@ impl TelemetryProvider for TestProvider {
     }
 }
 #[async_trait]
-impl ProviderReads for TestProvider {
+impl culprit_workspace::ScanSource for TestProvider {
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         if matches!(self.0.scenario, Scenario::ResourceDiscoveryUnconfirmed) {
             culprit_protocol::SourceShutdown::Unconfirmed
@@ -641,11 +641,10 @@ impl ProviderReads for TestProvider {
     }
 }
 
+impl ProviderReads for TestProvider {}
+
 #[async_trait]
-impl Provider for TestProvider {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
+impl culprit_workspace::QuerySession for TestProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!()
     }
@@ -654,6 +653,13 @@ impl Provider for TestProvider {
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         unreachable!("telemetry uses its own bounded source contract")
+    }
+}
+
+#[async_trait]
+impl Provider for TestProvider {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
     }
 }
 struct TestDirectory(tempfile::TempDir);
@@ -744,17 +750,19 @@ async fn resource_discovery_checks_budgets_before_authentication_and_releases_co
     let directory = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let workspace = directory.workspace(state.clone());
+    let connections = workspace.connections();
+    let pilot = connections.select("pilot").unwrap();
     let mut request = resource_discovery_request();
     request.budget.max_queries = 0;
-    assert!(workspace.discover_resources("pilot", &request).await.is_err());
+    assert!(workspace.discover_resources(&pilot, &request).await.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(state.calls.load(Ordering::SeqCst), 0);
     request.budget.max_queries = CollectionBudget::default().max_queries;
-    let resources = workspace.discover_resources("pilot", &request).await.unwrap();
+    let resources = workspace.discover_resources(&pilot, &request).await.unwrap();
     assert_eq!(resources.len(), 1);
     assert_eq!(resources[0].identity.native.id, "native-instance");
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
-    workspace.discover_resources("pilot", &request).await.unwrap();
+    workspace.discover_resources(&pilot, &request).await.unwrap();
     assert_eq!(state.factories.load(Ordering::SeqCst), 2);
 }
 
@@ -772,18 +780,31 @@ async fn resource_discovery_rejects_invalid_plugin_results_without_mistaking_the
         let workspace = directory.workspace(state.clone());
         let mut request = resource_discovery_request();
         request.budget.page_bytes = 1024;
-        let error = workspace.discover_resources("pilot", &request).await.unwrap_err();
+        let error = workspace
+            .discover_resources(&workspace.connections().select("pilot").unwrap(), &request)
+            .await
+            .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
         assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
         assert_eq!(state.calls.load(Ordering::SeqCst), 1);
     }
     let directory = TestDirectory::new();
     let workspace = directory.workspace(State::new(Scenario::Empty));
-    assert!(workspace.discover_resources("pilot", &resource_discovery_request()).await.unwrap().is_empty());
+    assert!(
+        workspace
+            .discover_resources(&workspace.connections().select("pilot").unwrap(), &resource_discovery_request())
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let directory = TestDirectory::new();
     let workspace = directory.workspace(State::new(Scenario::ResourceDiscoveryDenied));
     assert_eq!(
-        workspace.discover_resources("pilot", &resource_discovery_request()).await.unwrap_err().code,
+        workspace
+            .discover_resources(&workspace.connections().select("pilot").unwrap(), &resource_discovery_request())
+            .await
+            .unwrap_err()
+            .code,
         ErrorCode::PermissionDenied
     );
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
@@ -794,11 +815,13 @@ async fn resource_discovery_cannot_claim_success_after_unconfirmed_native_shutdo
     let directory = TestDirectory::new();
     let state = State::new(Scenario::ResourceDiscoveryUnconfirmed);
     let workspace = directory.workspace(state.clone());
+    let connections = workspace.connections();
+    let pilot = connections.select("pilot").unwrap();
     let request = resource_discovery_request();
-    let error = workspace.discover_resources("pilot", &request).await.unwrap_err();
+    let error = workspace.discover_resources(&pilot, &request).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
-    assert!(workspace.discover_resources("pilot", &request).await.is_err());
+    assert!(workspace.discover_resources(&pilot, &request).await.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
 
@@ -807,9 +830,11 @@ async fn dropping_resource_discovery_preserves_admission_debt_and_blocks_a_repla
     let directory = TestDirectory::new();
     let state = State::new(Scenario::Blocked);
     let workspace = directory.workspace(state.clone());
+    let connections = workspace.connections();
+    let pilot = connections.select("pilot").unwrap();
     let request = resource_discovery_request();
     {
-        let discovery = workspace.discover_resources("pilot", &request);
+        let discovery = workspace.discover_resources(&pilot, &request);
         tokio::pin!(discovery);
         tokio::select! {
             _ = &mut discovery => panic!("fixture discovery must wait"),
@@ -818,7 +843,7 @@ async fn dropping_resource_discovery_preserves_admission_debt_and_blocks_a_repla
     }
     assert!(!state.active.load(Ordering::SeqCst));
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
-    assert!(workspace.discover_resources("pilot", &request).await.is_err());
+    assert!(workspace.discover_resources(&pilot, &request).await.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
 
@@ -861,7 +886,16 @@ async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off
         if matches!(scenario, Scenario::Unconfirmed) {
             assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
             let factories = state.factories.load(Ordering::SeqCst);
-            assert!(ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.is_err());
+            assert!(
+                ws.collect_once(
+                    &ws.connections().select("pilot").unwrap(),
+                    request(),
+                    &dir.output(),
+                    &CancellationToken::new()
+                )
+                .await
+                .is_err()
+            );
             assert_eq!(state.factories.load(Ordering::SeqCst), factories);
         } else {
             assert_eq!(manifest.status, CollectionStatus::Complete);
@@ -911,7 +945,10 @@ async fn complete_artifacts_preserve_exact_counters_dimensions_and_empty_streams
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
-    let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+    let result = ws
+        .collect_once(&ws.connections().select("pilot").unwrap(), request(), &dir.output(), &CancellationToken::new())
+        .await
+        .unwrap();
     assert_eq!(result.status, CollectionStatus::Complete);
     assert!(state.closed.load(Ordering::SeqCst));
     assert_eq!(result.files[0].rows, 2);
@@ -949,7 +986,16 @@ async fn late_failure_keeps_the_partial_stream_incomplete_without_hiding_the_oth
     let dir = TestDirectory::new();
     let state = State::new(Scenario::LateFailure);
     let ws = dir.workspace(state.clone());
-    assert!(ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.is_err());
+    assert!(
+        ws.collect_once(
+            &ws.connections().select("pilot").unwrap(),
+            request(),
+            &dir.output(),
+            &CancellationToken::new()
+        )
+        .await
+        .is_err()
+    );
     let manifest = dir.manifest();
     assert_eq!(manifest["status"]["state"], "incomplete");
     assert_eq!(manifest["files"][0]["status"]["state"], "incomplete");
@@ -976,7 +1022,11 @@ async fn cancellation_and_deadlines_close_owned_work_before_returning() {
             // Allow durable admission to complete before exercising a deadline during native work.
             req.budget.total_timeout_ms = 1000;
         }
-        let task = tokio::spawn(async move { ws.collect_once("pilot", req, &output, &stop).await });
+        let task = tokio::spawn(async move {
+            let connections = ws.connections();
+            let pilot = connections.select("pilot").unwrap();
+            ws.collect_once(&pilot, req, &output, &stop).await
+        });
         tokio::time::timeout(harness_timeout, state.entered.notified()).await.expect("native read never entered");
         assert_eq!(dir.manifest()["status"]["state"], "incomplete");
         if !timeout {
@@ -998,7 +1048,15 @@ async fn malformed_pages_cycles_and_duplicates_cannot_complete_an_observation() 
     for scenario in [Scenario::Cycle, Scenario::Duplicate, Scenario::NonFinite] {
         let dir = TestDirectory::new();
         let ws = dir.workspace(State::new(scenario));
-        let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+        let result = ws
+            .collect_once(
+                &ws.connections().select("pilot").unwrap(),
+                request(),
+                &dir.output(),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
         assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     }
 }
@@ -1046,7 +1104,10 @@ async fn byte_and_page_limits_leave_explicit_partial_coverage() {
         } else {
             req.budget.max_pages = 1;
         }
-        let result = ws.collect_once("pilot", req, &dir.output(), &CancellationToken::new()).await.unwrap();
+        let result = ws
+            .collect_once(&ws.connections().select("pilot").unwrap(), req, &dir.output(), &CancellationToken::new())
+            .await
+            .unwrap();
         assert_eq!(
             result.status,
             CollectionStatus::Incomplete(if byte_limit {
@@ -1067,7 +1128,10 @@ async fn byte_and_page_limits_leave_explicit_partial_coverage() {
 async fn source_identity_change_invalidates_previously_sealed_streams() {
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ChangedIdentity));
-    let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+    let result = ws
+        .collect_once(&ws.connections().select("pilot").unwrap(), request(), &dir.output(), &CancellationToken::new())
+        .await
+        .unwrap();
     assert!(result.files.iter().all(|file| file.status == CollectionStatus::Incomplete(CollectionStop::SourceChanged)));
 }
 
@@ -1078,11 +1142,13 @@ async fn existing_output_and_invalid_requests_never_reach_a_source() {
     let ws = dir.workspace(state.clone());
     std::fs::create_dir(dir.output()).unwrap();
     std::fs::write(dir.output().join("owned-by-user"), b"untouched").unwrap();
-    assert!(ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.is_err());
+    let connections = ws.connections();
+    let pilot = connections.select("pilot").unwrap();
+    assert!(ws.collect_once(&pilot, request(), &dir.output(), &CancellationToken::new()).await.is_err());
     assert_eq!(std::fs::read(dir.output().join("owned-by-user")).unwrap(), b"untouched");
     let mut req = request();
     req.budget.max_pages = 0;
-    assert!(ws.collect_once("pilot", req, &dir.0.path().join("invalid"), &CancellationToken::new()).await.is_err());
+    assert!(ws.collect_once(&pilot, req, &dir.0.path().join("invalid"), &CancellationToken::new()).await.is_err());
     assert!(!dir.0.path().join("invalid").exists());
     assert_eq!(state.calls.load(Ordering::SeqCst), 0);
 }
@@ -1093,11 +1159,13 @@ async fn unconfirmed_cancellation_blocks_further_collection_in_the_workspace() {
         let dir = TestDirectory::new();
         let state = State::new(scenario);
         let ws = dir.workspace(state.clone());
-        let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+        let connections = ws.connections();
+        let pilot = connections.select("pilot").unwrap();
+        let result = ws.collect_once(&pilot, request(), &dir.output(), &CancellationToken::new()).await.unwrap();
         assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
         let reads = state.calls.load(Ordering::SeqCst);
         let error = ws
-            .collect_once("pilot", request(), &dir.0.path().join("blocked"), &CancellationToken::new())
+            .collect_once(&pilot, request(), &dir.0.path().join("blocked"), &CancellationToken::new())
             .await
             .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
@@ -1108,7 +1176,15 @@ async fn unconfirmed_cancellation_blocks_further_collection_in_the_workspace() {
 async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart() {
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::Unconfirmed));
-    let result = workspace.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+    let result = workspace
+        .collect_once(
+            &workspace.connections().select("pilot").unwrap(),
+            request(),
+            &dir.output(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     drop(workspace);
     let state = State::new(Scenario::Success);
@@ -1131,8 +1207,10 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
         .unwrap(),
     )
     .unwrap();
+    let restarted_connections = restarted.connections();
+    let restarted_pilot = restarted_connections.select("pilot").unwrap();
     let attempt = restarted
-        .collect_once("pilot", request(), &dir.0.path().join("after-restart"), &CancellationToken::new())
+        .collect_once(&restarted_pilot, request(), &dir.0.path().join("after-restart"), &CancellationToken::new())
         .await;
     assert!(attempt.is_err(), "uncertainty must survive a new Workspace instance");
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "block before provider/authentication creation");
@@ -1141,7 +1219,7 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
     assert_eq!(pending.observation_id.as_deref(), Some(result.capture.observation_id.as_str()));
     restarted.acknowledge_collection_quiescence(&result.capture.observation_id).await.unwrap();
     let resumed = restarted
-        .collect_once("pilot", request(), &dir.0.path().join("resumed"), &CancellationToken::new())
+        .collect_once(&restarted_pilot, request(), &dir.0.path().join("resumed"), &CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(resumed.status, CollectionStatus::Complete);
@@ -1153,7 +1231,15 @@ async fn malformed_optional_read_metrics_cannot_publish_a_complete_capture() {
     let dir = TestDirectory::new();
     let state = State::new(Scenario::MalformedMetrics);
     let workspace = dir.workspace(state);
-    let manifest = workspace.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+    let manifest = workspace
+        .collect_once(
+            &workspace.connections().select("pilot").unwrap(),
+            request(),
+            &dir.output(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     assert!(manifest.read_metrics.is_none());
 }
@@ -1165,15 +1251,21 @@ async fn dropping_an_inflight_caller_retains_admission_debt() {
     let ws = Arc::new(dir.workspace(state.clone()));
     let output = dir.output();
     let collecting = ws.clone();
-    let task =
-        tokio::spawn(
-            async move { collecting.collect_once("pilot", request(), &output, &CancellationToken::new()).await },
-        );
+    let task = tokio::spawn(async move {
+        let connections = collecting.connections();
+        let pilot = connections.select("pilot").unwrap();
+        collecting.collect_once(&pilot, request(), &output, &CancellationToken::new()).await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(2), state.entered.notified()).await.unwrap();
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     let error = ws
-        .collect_once("pilot", request(), &dir.0.path().join("blocked"), &CancellationToken::new())
+        .collect_once(
+            &ws.connections().select("pilot").unwrap(),
+            request(),
+            &dir.0.path().join("blocked"),
+            &CancellationToken::new(),
+        )
         .await
         .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
@@ -1185,7 +1277,10 @@ async fn dropping_an_inflight_caller_retains_admission_debt() {
 async fn repeated_native_row_ids_do_not_merge_distinct_replica_or_outcome_measurements() {
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::Dimensions));
-    let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+    let result = ws
+        .collect_once(&ws.connections().select("pilot").unwrap(), request(), &dir.output(), &CancellationToken::new())
+        .await
+        .unwrap();
     assert_eq!(result.status, CollectionStatus::Complete);
     assert_eq!(result.files[0].rows, 3);
 }
@@ -1195,7 +1290,15 @@ async fn sealed_metrics_without_resolved_definitions_cannot_claim_complete_cover
     for scenario in [Scenario::MissingDefinitions, Scenario::UnresolvedIdentity] {
         let dir = TestDirectory::new();
         let ws = dir.workspace(State::new(scenario));
-        let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+        let result = ws
+            .collect_once(
+                &ws.connections().select("pilot").unwrap(),
+                request(),
+                &dir.output(),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
         assert_eq!(result.files[0].status, CollectionStatus::Complete);
         assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::MissingDefinitions));
         assert_eq!(result.references.plans.unresolved, 1);
@@ -1212,7 +1315,15 @@ async fn repeated_capture_preserves_record_ids_without_reusing_observation_ids()
     for _ in 0..2 {
         let dir = TestDirectory::new();
         let ws = dir.workspace(State::new(Scenario::Success));
-        let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+        let result = ws
+            .collect_once(
+                &ws.connections().select("pilot").unwrap(),
+                request(),
+                &dir.output(),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
         let lines = std::fs::read_to_string(dir.output().join("runtime.ndjson")).unwrap();
         let rows: Vec<Value> = lines.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         captures.push((result.capture.observation_id, rows));
@@ -1228,7 +1339,10 @@ async fn repeated_capture_preserves_record_ids_without_reusing_observation_ids()
 async fn the_export_boundary_redacts_payloads_supplied_by_an_external_provider() {
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::UnredactedDefinitions));
-    let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+    let result = ws
+        .collect_once(&ws.connections().select("pilot").unwrap(), request(), &dir.output(), &CancellationToken::new())
+        .await
+        .unwrap();
     assert_eq!(result.status, CollectionStatus::Complete);
     for name in ["queries.ndjson", "plans.ndjson"] {
         let text = std::fs::read_to_string(dir.output().join(name)).unwrap();
@@ -1243,7 +1357,10 @@ async fn pressure_during_source_verification_withholds_completion_and_closes_own
     let dir = TestDirectory::new();
     let state = State::new(Scenario::PressureAtVerification);
     let ws = dir.workspace(state.clone());
-    let result = ws.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+    let result = ws
+        .collect_once(&ws.connections().select("pilot").unwrap(), request(), &dir.output(), &CancellationToken::new())
+        .await
+        .unwrap();
     assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::Pressure));
     assert!(result.files.iter().all(|file| file.status == CollectionStatus::Incomplete(CollectionStop::Pressure)));
     assert!(!result.references.complete);
@@ -1259,7 +1376,15 @@ async fn journaled_collection_commits_local_bytes_before_exposing_a_ready_captur
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let result = ws.collect_into_outbox("pilot", request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    let result = ws
+        .collect_into_outbox(
+            &ws.connections().select("pilot").unwrap(),
+            request(),
+            &mut outbox,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     assert!(state.closed.load(Ordering::SeqCst));
     assert!(result.capture.revision.is_some());
     let status = outbox.status(10, None).await.unwrap();
@@ -1295,7 +1420,16 @@ async fn outbox_capacity_blocks_before_a_provider_or_native_read_is_created() {
         OutboxLimits { max_bytes: 1024 * 1024, max_captures: 1 },
     )
     .unwrap();
-    assert!(ws.collect_into_outbox("pilot", request(), &mut outbox, &CancellationToken::new()).await.is_err());
+    assert!(
+        ws.collect_into_outbox(
+            &ws.connections().select("pilot").unwrap(),
+            request(),
+            &mut outbox,
+            &CancellationToken::new()
+        )
+        .await
+        .is_err()
+    );
     assert_eq!(state.calls.load(Ordering::SeqCst), 0);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
@@ -1310,7 +1444,15 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let result = ws.collect_into_outbox("pilot", request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    let result = ws
+        .collect_into_outbox(
+            &ws.connections().select("pilot").unwrap(),
+            request(),
+            &mut outbox,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     drop(outbox);
     let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
@@ -1334,8 +1476,15 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
         .unwrap(),
     )
     .unwrap();
-    let error =
-        restarted.collect_into_outbox("pilot", request(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
+    let error = restarted
+        .collect_into_outbox(
+            &restarted.connections().select("pilot").unwrap(),
+            request(),
+            &mut outbox,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(new_state.calls.load(Ordering::SeqCst), 0);
     assert_eq!(new_state.factories.load(Ordering::SeqCst), 0);
@@ -1352,7 +1501,9 @@ async fn dropping_journaled_native_work_requires_quiescence_after_restart() {
     let roster = ws.shared_roster();
     let mut outbox = Outbox::create(roster.clone(), &root, OutboxLimits::default()).unwrap();
     let task = tokio::spawn(async move {
-        ws.collect_into_outbox("pilot", request(), &mut outbox, &CancellationToken::new()).await
+        let connections = ws.connections();
+        let pilot = connections.select("pilot").unwrap();
+        ws.collect_into_outbox(&pilot, request(), &mut outbox, &CancellationToken::new()).await
     });
     tokio::time::timeout(std::time::Duration::from_secs(2), state.entered.notified()).await.unwrap();
     task.abort();
@@ -1428,8 +1579,15 @@ async fn a_runtime_provider_can_capture_and_replay_resource_history_without_quer
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("resources");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let manifest =
-        ws.collect_into_outbox("pilot", resource_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    let manifest = ws
+        .collect_into_outbox(
+            &ws.connections().select("pilot").unwrap(),
+            resource_request(),
+            &mut outbox,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.files.len(), 1);
     assert_eq!(manifest.files[0].file, "resources.ndjson");
@@ -1467,8 +1625,10 @@ async fn expired_or_inconsistent_resource_history_never_advances_the_outbox_head
         let ws = dir.workspace(state);
         let root = dir.0.path().join("outbox");
         let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
+        let connections = ws.connections();
+        let pilot = connections.select("pilot").unwrap();
         let manifest =
-            ws.collect_into_outbox("pilot", resource_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+            ws.collect_into_outbox(&pilot, resource_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
         assert_eq!(manifest.status, CollectionStatus::Incomplete(reason));
         assert_eq!(outbox.status(10, None).await.unwrap().ready, 0);
         assert_eq!(manifest.files[0].rows, 1);
@@ -1480,7 +1640,15 @@ async fn equivalent_resource_timestamps_cannot_create_duplicate_measurements() {
     let state = State::new(Scenario::DuplicateResourceSample);
     let ws = dir.workspace(state);
     let output = dir.0.path().join("samples");
-    let manifest = ws.collect_once("pilot", resource_request(), &output, &CancellationToken::new()).await.unwrap();
+    let manifest = ws
+        .collect_once(
+            &ws.connections().select("pilot").unwrap(),
+            resource_request(),
+            &output,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     assert_eq!(manifest.files[0].rows, 0);
 }
@@ -1690,8 +1858,10 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("activity-outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
+    let connections = ws.connections();
+    let pilot = connections.select("pilot").unwrap();
     let unknown =
-        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+        ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(unknown.status, CollectionStatus::Complete);
     assert_eq!(
         unknown.files.iter().map(|file| file.stream).collect::<Vec<_>>(),
@@ -1703,7 +1873,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     assert_eq!(outbox.status(10, None).await.unwrap().ready, 1, "the baseline is durable before analysis");
     assert!(analyze_activity_checkpoint(&mut outbox).await.episodes.is_empty(), "one poll can't tell a long request");
     let first =
-        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+        ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let first_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(first_checkpoint.input.capture, first.capture);
     assert_eq!(first_checkpoint.episodes.len(), 1);
@@ -1724,12 +1894,12 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     drop(outbox);
     let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
     let failed =
-        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+        ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert!(matches!(failed.status, CollectionStatus::Incomplete(_)));
     assert_eq!(outbox.status(10, None).await.unwrap().ready, 4, "raw evidence and diagnostics are separate captures");
     assert_eq!(analyze_activity_checkpoint(&mut outbox).await, first_checkpoint);
     let next =
-        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+        ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(next.status, CollectionStatus::Complete);
     let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(checkpoint.input.capture, next.capture);
@@ -1738,13 +1908,13 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     assert_eq!(checkpoint.episodes[0].latest.capture, next.capture);
     assert_eq!(checkpoint.episodes[0].last_seen_at.as_str(), "2020-01-01T06:03:00Z");
     let unchanged =
-        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+        ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let unchanged_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(unchanged_checkpoint.episodes[0].id, original.id);
     assert_eq!(unchanged_checkpoint.episodes[0].first_seen_at, original.first_seen_at);
     assert_eq!(unchanged_checkpoint.episodes[0].latest.capture, unchanged.capture);
     let cleared =
-        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+        ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(cleared.status, CollectionStatus::Complete);
     let cleared_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert!(cleared_checkpoint.episodes.is_empty(), "nobody can ask about a request that has ended");
@@ -1784,10 +1954,12 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     let ws = dir.workspace(State::new(Scenario::ActivitySequence));
     let root = dir.0.path().join("activity-outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    let connections = ws.connections();
+    let pilot = connections.select("pilot").unwrap();
+    ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert!(analyze_activity_checkpoint(&mut outbox).await.episodes.is_empty(), "one poll can't tell a long request");
     let first =
-        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+        ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(checkpoint.episodes.len(), 1);
     let original = checkpoint.episodes[0].clone();
@@ -1809,7 +1981,7 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     let mut cleared = None;
     for step in 2..=5 {
         let capture =
-            ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+            ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
         let next = analyze_activity_checkpoint(&mut outbox).await;
         if step == 5 {
             assert_eq!(capture.status, CollectionStatus::Complete);
@@ -1850,8 +2022,15 @@ async fn conflicting_native_session_generations_cannot_seal_a_baseline_or_derive
     let ws = dir.workspace(state);
     let root = dir.0.path().join("outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let manifest =
-        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    let manifest = ws
+        .collect_into_outbox(
+            &ws.connections().select("pilot").unwrap(),
+            activity_request(),
+            &mut outbox,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     assert!(!manifest.references.complete);
     assert_eq!(outbox.status(10, None).await.unwrap().ready, 0);
@@ -1872,10 +2051,16 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
     let options = ActivityMonitorOptions { max_polls: Some(4), ..ActivityMonitorOptions::default() };
     let mut reports = Vec::new();
     let summary = ws
-        .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
-            reports.push((tokio::time::Instant::now(), event.clone()));
-            Ok(())
-        })
+        .monitor_activity(
+            &ws.connections().select("pilot").unwrap(),
+            &options,
+            &mut outbox,
+            &CancellationToken::new(),
+            |event| {
+                reports.push((tokio::time::Instant::now(), event.clone()));
+                Ok(())
+            },
+        )
         .await
         .unwrap();
     assert_eq!((summary.attempts, summary.complete, summary.unknown), (4, 3, 1));
@@ -1900,7 +2085,7 @@ async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed(
     let started = tokio::time::Instant::now();
     let error = ws
         .monitor_activity(
-            "pilot",
+            &ws.connections().select("pilot").unwrap(),
             &ActivityMonitorOptions::default(),
             &mut outbox,
             &CancellationToken::new(),
@@ -1928,14 +2113,20 @@ async fn activity_monitor_cancels_while_idle_without_another_source_read() {
     let cancellation = CancellationToken::new();
     let stopped = cancellation.clone();
     let summary = ws
-        .monitor_activity("pilot", &ActivityMonitorOptions::default(), &mut outbox, &cancellation, move |_| {
-            let stopped = stopped.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                stopped.cancel();
-            });
-            Ok(())
-        })
+        .monitor_activity(
+            &ws.connections().select("pilot").unwrap(),
+            &ActivityMonitorOptions::default(),
+            &mut outbox,
+            &cancellation,
+            move |_| {
+                let stopped = stopped.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    stopped.cancel();
+                });
+                Ok(())
+            },
+        )
         .await
         .unwrap();
     assert_eq!(summary.attempts, 1);
@@ -1949,10 +2140,12 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
-    ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    let connections = ws.connections();
+    let pilot = connections.select("pilot").unwrap();
+    ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert!(analyze_activity_checkpoint(&mut outbox).await.episodes.is_empty(), "one poll can't tell a long request");
     let manifest =
-        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+        ws.collect_into_outbox(&pilot, activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert!(manifest.references.complete);
     let native = manifest.description.as_ref().unwrap().observation.activity().unwrap();
@@ -1973,10 +2166,16 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
     let options = ActivityMonitorOptions { max_polls: Some(3), ..Default::default() };
     let mut events = Vec::new();
     let summary = ws
-        .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
-            events.push(event.clone());
-            Ok(())
-        })
+        .monitor_activity(
+            &ws.connections().select("pilot").unwrap(),
+            &options,
+            &mut outbox,
+            &CancellationToken::new(),
+            |event| {
+                events.push(event.clone());
+                Ok(())
+            },
+        )
         .await
         .unwrap();
     assert_eq!((summary.attempts, summary.complete, summary.unknown), (3, 3, 0));
@@ -2004,10 +2203,16 @@ async fn activity_monitor_retains_a_native_lock_point_without_turning_request_ag
     let options = ActivityMonitorOptions { max_polls: Some(2), ..Default::default() };
     let mut events = Vec::new();
     let summary = ws
-        .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
-            events.push(event.clone());
-            Ok(())
-        })
+        .monitor_activity(
+            &ws.connections().select("pilot").unwrap(),
+            &options,
+            &mut outbox,
+            &CancellationToken::new(),
+            |event| {
+                events.push(event.clone());
+                Ok(())
+            },
+        )
         .await
         .unwrap();
     assert_eq!((summary.attempts, summary.complete, summary.unknown), (2, 2, 0));
@@ -2063,7 +2268,7 @@ fn operational_description(scenario: Scenario) -> CollectionDescription {
 }
 fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
     use culprit_core::telemetry::*;
-    use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
+    use culprit_mssql::resources::space::{MssqlOperationalSpace, StoragePopulation};
     use culprit_protocol::{StatementCounter, StatementCounterSample};
     if matches!(scenario, Scenario::CumulativeStatements) {
         let sample = StatementCounterSample {
@@ -2101,10 +2306,15 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
         ))];
     }
     let row = |key: &str| {
+        type MssqlFact = culprit_mssql::facts::MssqlFact<
+            culprit_core::telemetry::ActivityObservation,
+            culprit_core::telemetry::CollectionDescription,
+            culprit_core::Observation,
+        >;
         TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             "log",
             key,
-            culprit_core::facts::MssqlFact::OperationalSpace(Box::new(OperationalSpace {
+            MssqlFact::MssqlOperationalSpace(Box::new(MssqlOperationalSpace {
                 kind: culprit_model::FileKind::Log,
                 population: StoragePopulation::DatabaseTransactionLog,
                 observed_at: "2020-01-01T06:00:00Z".into(),
@@ -2140,7 +2350,12 @@ async fn current_operational_facts_commit_and_replay_without_inventing_unknown_s
     let mut outbox =
         Outbox::create(workspace.shared_roster(), &dir.0.path().join("outbox"), Default::default()).unwrap();
     let manifest = workspace
-        .collect_into_outbox("pilot-mssql", operational_request(), &mut outbox, &CancellationToken::new())
+        .collect_into_outbox(
+            &workspace.connections().select("pilot-mssql").unwrap(),
+            operational_request(),
+            &mut outbox,
+            &CancellationToken::new(),
+        )
         .await
         .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
@@ -2164,7 +2379,12 @@ async fn matching_total_rows_cannot_hide_incorrect_per_source_operational_covera
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::OperationalSourceCountMismatch));
     let manifest = workspace
-        .collect_once("pilot-mssql", operational_request(), &dir.output(), &CancellationToken::new())
+        .collect_once(
+            &workspace.connections().select("pilot-mssql").unwrap(),
+            operational_request(),
+            &dir.output(),
+            &CancellationToken::new(),
+        )
         .await
         .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
@@ -2184,8 +2404,10 @@ async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_
         let workspace = dir.workspace(state.clone());
         let box_dir = dir.0.path().join("outbox");
         let mut outbox = Outbox::create(workspace.shared_roster(), &box_dir, Default::default()).unwrap();
+        let connections = workspace.connections();
+        let pilot = connections.select("pilot-mssql").unwrap();
         let manifest = workspace
-            .collect_into_outbox("pilot-mssql", operational_request(), &mut outbox, &CancellationToken::new())
+            .collect_into_outbox(&pilot, operational_request(), &mut outbox, &CancellationToken::new())
             .await
             .unwrap();
         assert_eq!(manifest.status, expected);
@@ -2225,8 +2447,15 @@ async fn a_snapshot_over_its_row_budget_keeps_the_rows_that_fit_and_never_comple
         let workspace = dir.workspace(state.clone());
         let mut request = operational_request();
         request.budget.max_snapshot_rows = 1;
-        let manifest =
-            workspace.collect_once("pilot-mssql", request, &dir.output(), &CancellationToken::new()).await.unwrap();
+        let manifest = workspace
+            .collect_once(
+                &workspace.connections().select("pilot-mssql").unwrap(),
+                request,
+                &dir.output(),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
         assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
         assert_eq!(manifest.files[0].rows, 1);
         assert_eq!(state.completions.load(Ordering::SeqCst), 0);
@@ -2243,7 +2472,9 @@ async fn cancellation_during_native_completion_keeps_sealed_pages_unpublished_an
     let workspace = dir.workspace(state.clone());
     let cancellation = CancellationToken::new();
     let output = dir.output();
-    let collect = workspace.collect_once("pilot-mssql", operational_request(), &output, &cancellation);
+    let connections = workspace.connections();
+    let pilot_mssql = connections.select("pilot-mssql").unwrap();
+    let collect = workspace.collect_once(&pilot_mssql, operational_request(), &output, &cancellation);
     let cancel = async {
         let completion_started =
             tokio::time::timeout(std::time::Duration::from_secs(2), state.entered.notified()).await;
@@ -2263,7 +2494,15 @@ async fn cancellation_during_native_completion_keeps_sealed_pages_unpublished_an
 async fn native_query_counters_without_plans_or_replica_dimensions_complete() {
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::QueryOnly));
-    let manifest = workspace.collect_once("pilot", request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+    let manifest = workspace
+        .collect_once(
+            &workspace.connections().select("pilot").unwrap(),
+            request(),
+            &dir.output(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert!(manifest.references.complete);
     assert_eq!(manifest.references.queries.required, 1);
@@ -2291,8 +2530,15 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
         ..operational_request()
     };
-    let manifest =
-        workspace.collect_into_outbox("pilot", request, &mut outbox, &CancellationToken::new()).await.unwrap();
+    let manifest = workspace
+        .collect_into_outbox(
+            &workspace.connections().select("pilot").unwrap(),
+            request,
+            &mut outbox,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert!(matches!(
         manifest.description.as_ref().unwrap().observation.range(),

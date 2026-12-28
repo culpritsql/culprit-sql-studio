@@ -303,14 +303,14 @@ fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
 
 #[test]
 fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads() {
-    use crate::reports::mssql::{PageWaitExplanation, PageWaitReport};
-    use culprit_core::telemetry::*;
+    use crate::capture_fixtures::mssql_test_ext::{PageWaitSnapshot, TaskSpaceSnapshot};
     use culprit_model::{
         ActivityKey, NativeActivityIdentity,
         coverage::SourceState,
         identity::NativeIdentity,
         wait_resources::{ObservedWaitResource, WaitResourceKind},
     };
+    use culprit_mssql::presentation::{PageWaitExplanation, PageWaitReport};
     use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
     use culprit_mssql_portable::reports::task_space::{
         TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceIdentity, TaskSpaceReport,
@@ -325,7 +325,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-generation".into() }),
         transaction: None,
     };
-    data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
+    data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("Native task visibility is partial.")),
         title: culprit_model::message!("view.page_waits.title").into(),
@@ -420,8 +420,8 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
 
 #[test]
 fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
-    use crate::reports::mssql::PageWaitReport;
     use culprit_model::coverage::SourceState;
+    use culprit_mssql::presentation::PageWaitReport;
     use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
     let mut data: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -429,7 +429,7 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
     )))
     .unwrap();
     for state in [None, Some(SourceState::Partial), Some(SourceState::Unavailable), Some(SourceState::Empty)] {
-        data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
+        data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::PageWaits(Box::new(PageWaitReport {
             source_state: state,
             source_reason: Some(culprit_model::i18n::ReportText::display_only("Native scope qualification.")),
             title: culprit_model::message!("view.page_waits.title").into(),
@@ -459,8 +459,7 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
 }
 
 fn compilation_report_data(entries: usize) -> Report {
-    use crate::reports::mssql::{CompilationExplanation, CompilationReport};
-    use culprit_core::telemetry::*;
+    use crate::capture_fixtures::mssql_test_ext::{CompilationSnapshot, MssqlFact};
     use culprit_model::{
         Metric,
         identity::NativeQueryIdentity,
@@ -471,7 +470,10 @@ fn compilation_report_data(entries: usize) -> Report {
         time::ResetMarker,
         workload::StatementOrigin,
     };
-    use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
+    use culprit_mssql::{
+        presentation::{CompilationExplanation, CompilationReport},
+        query_store::compilation::MssqlQueryCompilation,
+    };
     let mut data: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
@@ -509,7 +511,7 @@ fn compilation_report_data(entries: usize) -> Report {
                 source,
                 native.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
+                    MssqlFact::MssqlQueryCompilation(Box::new(native)),
                 )),
             )
         })
@@ -518,7 +520,7 @@ fn compilation_report_data(entries: usize) -> Report {
         .iter()
         .map(|row| {
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+                MssqlFact::MssqlQueryCompilation(native),
             )) = &row.body
             else {
                 panic!()
@@ -554,7 +556,7 @@ fn compilation_report_data(entries: usize) -> Report {
     culprit_mssql::facts::scan::set_query_compilation(&mut data.snapshot, Some(raw)).unwrap();
     data.snapshot.workload.as_mut().unwrap().queries[0].text =
         "SELECT private_value FROM compilation_sql_body_canary".into();
-    data.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(CompilationReport {
+    data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::QueryCompilation(Box::new(CompilationReport {
         definition_read: None,
         comparison: None,
         source_state: None,
@@ -573,7 +575,16 @@ fn compilation_report_data(entries: usize) -> Report {
 #[test]
 fn compilation_output_bounds_entries_preserves_exact_metrics_and_omits_raw_native_and_sql_bodies() {
     let data = compilation_report_data(COMPILATION_ENTRIES + 3);
-    let original = data.sections.query_compilation().unwrap();
+    let original = data
+        .sections
+        .engine_reports()
+        .find_map(|own| match own {
+            culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::QueryCompilation(v)) => {
+                Some(v.as_ref())
+            }
+            _ => None,
+        })
+        .unwrap();
     let response = render_granted_fixture_report(&data).unwrap();
     let compilation = &response["query_compilation"];
     assert_eq!(compilation["entries_retained"], original.entries.len());
@@ -605,9 +616,9 @@ fn compilation_output_bounds_entries_preserves_exact_metrics_and_omits_raw_nativ
 
 #[test]
 fn native_compilation_preview_requires_its_query_grant() {
-    use crate::reports::mssql::QueryStoreStatementExplanation;
     use culprit_model::disclosure::QueryAccess;
     use culprit_model::workload::StatementOrigin;
+    use culprit_mssql::presentation::QueryStoreStatementExplanation;
     use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 
     struct QueryGrant;
@@ -621,8 +632,10 @@ fn native_compilation_preview_requires_its_query_grant() {
     let sql_prefix = "SELECT * FROM orders WHERE token = 'private-compiled-value";
     data.edit_fixture(
         |s| match s {
-            culprit_core::ReportSection::Native {
-                detail: culprit_core::NativeDetail::QueryCompilation(value), ..
+            culprit_core::ReportSection::Engine {
+                detail:
+                    culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::QueryCompilation(value)),
+                ..
             } => Some(value),
             _ => None,
         },
@@ -668,9 +681,18 @@ fn compact_compilation_output_preserves_empty_partial_and_unavailable_source_qua
         culprit_model::coverage::SourceState::Unavailable,
     ] {
         let mut data = compilation_report_data(0);
-        let mut original = data.sections.query_compilation().unwrap().clone();
+        let mut original = data
+            .sections
+            .engine_reports()
+            .find_map(|own| match own {
+                culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::QueryCompilation(v)) => {
+                    Some(v.as_ref().clone())
+                }
+                _ => None,
+            })
+            .unwrap();
         original.source_state = Some(state);
-        data.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(original)));
+        data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::QueryCompilation(Box::new(original)));
         let response = render_granted_fixture_report(&data).unwrap();
         let compilation = &response["query_compilation"];
         assert_eq!(compilation["source_state"], serde_json::to_value(state).unwrap());
@@ -698,8 +720,10 @@ fn compilation_comparisons_are_bounded_exact_and_do_not_repeat_the_original_nati
     database.incarnation = Some("private-prior-native-incarnation".into());
     data.edit_fixture(
         |s| match s {
-            culprit_core::ReportSection::Native {
-                detail: culprit_core::NativeDetail::QueryCompilation(value), ..
+            culprit_core::ReportSection::Engine {
+                detail:
+                    culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::QueryCompilation(value)),
+                ..
             } => Some(value),
             _ => None,
         },
@@ -759,7 +783,7 @@ fn compilation_comparisons_are_bounded_exact_and_do_not_repeat_the_original_nati
 
 #[test]
 fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_raw_context() {
-    use culprit_core::telemetry::*;
+    use crate::capture_fixtures::mssql_test_ext::{CleanupSnapshot, MssqlFact};
     use culprit_model::{
         Metric, NativeActivityIdentity,
         cleanup_report::{CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport},
@@ -830,7 +854,7 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
                 "private-cleanup-body-source-canary",
                 "oldest-cleanup-transaction",
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
+                    MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
                         oldest_confirmed: Some(Box::new(MssqlCleanupTransaction {
                             session: NativeActivityIdentity {
                                 id: "62".into(),
@@ -1164,10 +1188,7 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
 
 #[test]
 fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_measurements() {
-    use crate::{
-        capture_fixtures::own_reports,
-        reports::mssql::{PageWaitExplanation, PageWaitReport},
-    };
+    use crate::capture_fixtures::own_reports;
     use culprit_model::{
         ActivityKey, Metric, NativeActivityIdentity,
         cleanup_report::{CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport},
@@ -1176,6 +1197,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         t,
         wait_resources::{ObservedWaitResource, WaitResourceKind},
     };
+    use culprit_mssql::presentation::{PageWaitExplanation, PageWaitReport};
     use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
     use culprit_mssql_portable::reports::task_space::{
         TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceIdentity, TaskSpaceReport,
@@ -1197,7 +1219,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "canary-req-gen".into() }),
         transaction: None,
     };
-    data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
+    data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_PAGE_SOURCE_REASON")),
         title: culprit_model::message!("view.page_waits.title").into(),

@@ -148,7 +148,7 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
     struct WrongOwner(culprit_model::Engine);
 
     #[async_trait::async_trait]
-    impl crate::ProviderReads for WrongOwner {
+    impl crate::ScanSource for WrongOwner {
         fn engine(&self) -> culprit_model::Engine {
             self.0
         }
@@ -167,8 +167,10 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
         }
     }
 
+    impl crate::ProviderReads for WrongOwner {}
+
     #[async_trait::async_trait]
-    impl Provider for WrongOwner {
+    impl crate::QuerySession for WrongOwner {
         async fn explain(
             &self,
             _: &str,
@@ -183,6 +185,8 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
             panic!("foreign provider was opened")
         }
     }
+
+    impl Provider for WrongOwner {}
 
     let tmp = tempfile::tempdir().unwrap();
     let roster = Arc::new(culprit_portable_roster::builtin_roster());

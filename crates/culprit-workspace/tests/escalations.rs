@@ -1,6 +1,7 @@
 //! SQL Server counts lock escalations over metadata-cache lifetime and keeps no time for each. Scans compare
 //! observed increases require earlier per-index native ownership/reset proof. Digests retain raw context, not that proof.
 
+use crate::capture_fixtures::mssql_test_ext::{IndexContentionMssqlTestExt, SnapshotMssqlTestExt};
 use culprit_portable_roster::engine_ids;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,7 +52,7 @@ fn demo(escalations: u32) -> Snapshot {
             lock_escalations: f64::from(escalations),
             ..Default::default()
         }
-        .into(),
+        .into_native(),
     );
     s.indexes = vec![orders];
     // Server uptime does not establish the metadata counters' epoch.
@@ -64,7 +65,7 @@ fn demo(escalations: u32) -> Snapshot {
 struct Replay(Arc<AtomicU32>);
 
 #[async_trait]
-impl ProviderReads for Replay {
+impl culprit_workspace::ScanSource for Replay {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
@@ -83,8 +84,10 @@ impl ProviderReads for Replay {
     }
 }
 
+impl ProviderReads for Replay {}
+
 #[async_trait]
-impl Provider for Replay {
+impl culprit_workspace::QuerySession for Replay {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("replay has no plans"))
     }
@@ -94,6 +97,10 @@ impl Provider for Replay {
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("replay runs nothing"))
     }
+}
+
+#[async_trait]
+impl Provider for Replay {
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("replay runs nothing"))
     }

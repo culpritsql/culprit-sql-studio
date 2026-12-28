@@ -1,9 +1,10 @@
-use super::{CaptureView, EvidencePresenter, Result, native, resources, wire};
-use super::{DeliveryProblem, EvidenceCapture};
-use crate::evidence::{ArchivedReport, archived_report};
+use super::{CaptureView, DeliveryProblem, EvidenceCapture, EvidencePresenter, Result, native, resources, wire};
+use crate::evidence::{
+    ArchivedReport, CollectedEngineReport, ReportCompanions, archived_report, capture::ReadCaptures,
+};
 use culprit_check_kit::own_reports::{OwnReport, SavedBody};
-use culprit_core::collected_resource_analysis::CollectedResourceAnalysis;
-use culprit_protocol::saved_report::Archive;
+use culprit_model::t;
+use culprit_protocol::{WarehousePrimary, saved_report::Archive};
 
 impl<P: EvidencePresenter> CaptureView<'_, P> {
     pub(super) fn blocking(&mut self) -> Result<()> {
@@ -11,40 +12,85 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         self.output.emit(&analysis, || native::blocking(&analysis.report))
     }
 
-    pub(super) fn page_waits(&mut self, activity: Option<&EvidenceCapture>) -> Result<()> {
-        let analysis = resources::page_waits_in(self.capture, activity, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| wire::page_waits_value(&analysis.report, policy),
-            || native::page_waits(&analysis.report),
-        )
-    }
-
-    pub(super) fn page_wait_writers(&mut self) -> Result<()> {
-        let analysis = resources::page_wait_writers(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::page_wait_writers(&analysis.report))
-    }
-
-    pub(super) fn page_task_holders(&mut self) -> Result<()> {
-        let analysis = resources::page_task_holders_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::page_task_holders(&analysis.report))
-    }
-
     /// A report that only its own engine has, which words it as text and as JSON.
-    pub(super) fn engine_report(&mut self, asked: ArchivedReport) -> Result<()> {
+    pub(super) fn engine_report(&mut self, asked: ArchivedReport, captures: &ReadCaptures) -> Result<()> {
         let kind = archived_report(asked).ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-        let CollectedResourceAnalysis { context, report } =
-            resources::engine_report_in(self.capture, self.roster, kind)?;
-        let words = || report.text().all().join("\n");
-        match kind.archive() {
-            Archive::Original(_) => {
-                self.output.emit(&CollectedResourceAnalysis { context, report: SavedBody(&report) }, words)
+        let companions = ReportCompanions::from_archive(
+            asked.primary,
+            captures.activity.as_ref(),
+            captures.baseline.as_ref(),
+            captures.definitions.as_ref(),
+        )?;
+        let collected = resources::engine_report_with_in(self.capture, companions, self.roster, kind)?;
+        let mut text = collected.report.text().only()?;
+        match asked.primary {
+            Some(WarehousePrimary::QueryCompilation) => {
+                if let Some(snapshot) = collected.context.source.observation.snapshot() {
+                    text.push('\n');
+                    text.push_str(&t!(
+                        "evidence.cli.compilation.counter_bounds",
+                        from = &snapshot.observed_from,
+                        until = &snapshot.observed_until
+                    ));
+                }
+                if let Some(definitions) = &collected.definition_context {
+                    text.push('\n');
+                    text.push_str(&t!(
+                        "evidence.cli.compilation.definition_bounds",
+                        from = &definitions.collected_from,
+                        until = &definitions.collected_until
+                    ));
+                }
             }
-            _ => self.redacted_projection(
-                &context,
-                |policy| Ok(wire::collected_section(&context, report.shown(policy).only()?)),
-                words,
+            Some(WarehousePrimary::QueryRuntime) => {
+                text.push('\n');
+                text.push_str(&t!(
+                    "evidence.cli.page_server_reads.runtime_bounds",
+                    from = &collected.context.collected_from,
+                    until = &collected.context.collected_until
+                ));
+                if let Some(definitions) = &collected.definition_context {
+                    text.push('\n');
+                    text.push_str(&t!(
+                        "evidence.cli.page_server_reads.definition_bounds",
+                        from = &definitions.collected_from,
+                        until = &definitions.collected_until
+                    ));
+                }
+            }
+            _ => {}
+        }
+        match kind.archive() {
+            Archive::Original(_) => self.output.emit(
+                &CollectedEngineReport {
+                    context: collected.context,
+                    activity_context: collected.activity_context,
+                    baseline_context: collected.baseline_context,
+                    definition_context: collected.definition_context,
+                    report: SavedBody(&collected.report),
+                },
+                || text,
             ),
+            _ => {
+                let context = &collected.context;
+                self.redacted_projection(
+                    context,
+                    |policy| {
+                        let mut reply = wire::collected_section(context, collected.report.try_shown(policy)?.only()?);
+                        if let Some(activity) = &collected.activity_context {
+                            reply["activity_context"] = wire::collected_context(activity);
+                        }
+                        if let Some(baseline) = &collected.baseline_context {
+                            reply["baseline_context"] = wire::collected_context(baseline);
+                        }
+                        if let Some(definitions) = &collected.definition_context {
+                            reply["definition_context"] = wire::collected_context(definitions);
+                        }
+                        Ok(reply)
+                    },
+                    || text,
+                )
+            }
         }
     }
 

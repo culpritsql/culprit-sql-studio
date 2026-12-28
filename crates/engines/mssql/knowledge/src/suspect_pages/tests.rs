@@ -234,3 +234,49 @@ fn the_capture_of_the_selected_read_becomes_that_read_again() {
     other_dataset.snapshot.dataset = DatasetFields::Jobs;
     assert!(described(&other_dataset).is_err());
 }
+
+#[test]
+fn the_reserved_capture_name_requires_both_the_dataset_and_its_original_database() {
+    use crate::test_support::saved::{Fact, Row, Source};
+    use culprit_mssql_portable::capture::MssqlDataset;
+    use culprit_protocol::own_rows::OwnRows;
+
+    let reserved = <Fact as OwnRows<Source, Row>>::reserves;
+    assert!(reserved(CAPTURE_SOURCE));
+    assert!(!reserved(SOURCE));
+    let (mut context, authority) = local();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { unreachable!() };
+    *epoch = Some(culprit_protocol::capture_digest(&authority.identity).unwrap());
+    let scope = Fact::SuspectPagesScope { native_database: Box::new(authority.identity), database_writable: true };
+    let mut read = Source::new(context, MssqlDataset::SuspectPages, SOURCE, 1);
+    read.name = CAPTURE_SOURCE.into();
+    let check = <Fact as OwnRows<Source, Row>>::check_read;
+    check(&read, Some(&scope)).unwrap();
+    assert!(check(&read, None).is_err());
+    let mut ordinary = read.clone();
+    ordinary.name = "unrelated".into();
+    assert!(check(&ordinary, None).is_err());
+    ordinary.snapshot.dataset = DatasetFields::Operational;
+    check(&ordinary, None).unwrap();
+    assert!(check(&ordinary, Some(&scope)).is_err());
+    ordinary.name = CAPTURE_SOURCE.into();
+    assert!(check(&ordinary, None).is_err());
+}
+
+#[test]
+fn a_suspect_page_snapshot_can_only_publish_its_own_writable_database_and_source() {
+    use crate::test_support::saved::{Fact, Source};
+    use culprit_mssql_portable::capture::MssqlDataset;
+    let (context, authority) = local();
+    let mut header = Source::new(context, MssqlDataset::SuspectPages, SOURCE, 1).snapshot;
+    let scope = |native_database, database_writable| Fact::SuspectPagesScope {
+        native_database: Box::new(native_database),
+        database_writable,
+    };
+    let selected = scope(authority.identity.clone(), true);
+    assert!(selected.published_snapshot(&header).unwrap().is_some());
+    assert!(scope(authority.identity, false).published_snapshot(&header).is_err());
+    assert!(scope(culprit_model::NativeIdentity::new("7"), true).published_snapshot(&header).is_err());
+    header.sources[0].source = "different-source".into();
+    assert!(selected.published_snapshot(&header).is_err());
+}

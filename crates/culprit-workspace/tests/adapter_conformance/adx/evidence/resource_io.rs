@@ -1,6 +1,6 @@
 use super::*;
+use crate::adapter_conformance::store_conformance::damaged::assert_primary_role_requires_its_owner;
 use culprit_model::{coverage::StateSourceCoverage, resources::DataIoAccounting};
-use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::TelemetryStream;
 use serde_json::Value;
@@ -196,22 +196,14 @@ async fn genuine_resource_role_capture_seal_restart_and_readback_preserve_all_di
 
 #[tokio::test]
 async fn changed_role_presence_identity_or_dimensions_fail_original_resource_projection_proof() {
-    for mutation in ["role", "role-presence", "member", "metrics"] {
-        let (source, records) = crate::capture_fixtures::resource_io::resource_role_evidence_cases().remove(1);
-        let fixture = collected(source.clone(), records.clone()).await;
+    let (source, records) = crate::capture_fixtures::resource_io::resource_role_evidence_cases().remove(1);
+    let fixture = collected(source, records).await;
+    assert_primary_role_requires_its_owner(&fixture, json!("")).await;
+    for mutation in ["member", "metrics"] {
         let schema = fixture.catalog.get(TelemetryStream::ResourceSamples).unwrap();
         let index = |name: &str| schema.columns().iter().position(|column| column.name == name).unwrap();
         let mut rows = fixture.rows.clone();
         match mutation {
-            "role" => {
-                rows[0][index("ReplicaRole")] = json!(
-                    serde_json::to_string(&NativeResourceReplicaRole::MssqlDbResourceStats(
-                        MssqlResourceReplicaRole::NamedReplica
-                    ))
-                    .unwrap()
-                )
-            }
-            "role-presence" => rows[0][index("ReplicaRole")] = json!(""),
             "member" => {
                 rows[0][index("HasReplicaId")] = json!(true);
                 rows[0][index("ReplicaId")] = json!("0");

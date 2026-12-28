@@ -10,12 +10,9 @@ ApplicationAdvice.ts AutomaticTuningOption.ts
 CachedPlanIdentity.ts
 CatalogObjectRef.ts Category.ts CategoryCount.ts
 CleanupHolder.ts
-CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
-CollectedCompilationAnalysis.ts
-CollectedCompletedSpillAnalysis.ts
+CollectedCachedPlanAnalysis.ts CollectedEngineReport.ts
 CollectedJobsAnalysis.ts
 CollectedMaintenanceBlockingAnalysis.ts
-CollectedPageWaitAnalysis.ts
 CollectionDescription.ts
 CollectionStatus.ts
 CommitPipelineFact.ts
@@ -29,19 +26,18 @@ DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts
 DiagnosticOriginalCondition.ts
 DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
-ElapsedTimeExplanation.ts EngineCondition.ts EngineConditionSource.ts EngineDiagnosis.ts EngineFact.ts EngineFocus.ts EngineIncident.ts EngineInterval.ts EngineReport.ts EngineReportKind.ts EngineRunDiagnostics.ts EngineRunTime.ts EngineSignal.ts
+ElapsedTimeExplanation.ts EngineCondition.ts EngineConditionSource.ts EngineDiagnosis.ts EngineFact.ts EngineFocus.ts EngineIncident.ts EngineInterval.ts EngineReport.ts EngineReportKind.ts EngineRetainedPlan.ts EngineRunDiagnostics.ts EngineRunTime.ts EngineSignal.ts
 FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FocusedRecipeKind.ts
 ForcedPlan.ts ForeignKeyIndex.ts
-HyperscaleLogComponentRead.ts Impact.ts
+Impact.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LimitUse.ts
 LogRateGovernanceReason.ts
-MssqlCaptureAnalysis.ts
 NativeLockEvidence.ts
 NativeLockResource.ts
 NativeRecordIdentity.ts NativeResourceReplicaRole.ts
@@ -52,8 +48,8 @@ NothingToCheck.ts
 ObjectDefinitionFact.ts
 Observation.ts ObservationBody.ts
 OpenTransaction.ts
-NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
-PageDamage.ts
+OwnStateObservation.ts
+ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts
 PostgresCopyWorkObservation.ts
@@ -89,7 +85,7 @@ StatementEvidence.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
 StorageReading.ts
-Subject.ts SubjectKind.ts SuspectPage.ts SuspectPageRow.ts SuspectPagesScope.ts
+Subject.ts SubjectKind.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts
 TelemetryRange.ts TelemetryRecord.ts
@@ -100,12 +96,12 @@ TimescaleJobStatistics.ts TimescaleJobTimestamp.ts TimescaleJobViewCapability.ts
 TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleMaterialization.ts
 TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReportedJobProcedure.ts
 TimescaleReportedJobState.ts TransactionActivity.ts
-TuningAdvice.ts TuningFact.ts TuningObservation.ts
+TuningAdvice.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
 WaitMechanism.ts
 WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts WindowRecordedCapture.ts
 WindowResourceCapture.ts WindowSchemaCatalog.ts
-WindowSpillPoint.ts WindowTelemetry.ts
+WindowTelemetry.ts
 Workload.ts WorkloadDependency.ts
 source-ids.json

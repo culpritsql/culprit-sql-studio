@@ -14,14 +14,11 @@ culprit_knowledge_roster::engine_sessions! {
 
 impl SessionNativeContext {
     /// This client claim describes the reported application, independent of job execution authority.
-    pub fn reported_agent_step(
+    pub fn reported_client_step(
         engine: &culprit_model::EngineId,
         client: &culprit_model::plan::ActivityClient,
-    ) -> Option<culprit_mssql::agent_jobs::ReportedMssqlAgentStep> {
-        crate::engines::native_spec_for_id(engine)
-            .requests()
-            .reports_sql_agent_step()
-            .then(|| culprit_mssql::agent_jobs::ReportedMssqlAgentStep::from_client(client))?
+    ) -> Option<(String, String)> {
+        crate::own_policies(engine).jobs.and_then(|jobs| (jobs.reported_client_step)?(client))
     }
 }
 

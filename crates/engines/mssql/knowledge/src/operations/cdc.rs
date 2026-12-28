@@ -9,6 +9,10 @@ use ts_rs::TS;
 mod report;
 pub use report::{CdcReport, explain, unavailable};
 
+pub fn invalid_history_reason() -> culprit_model::i18n::Message {
+    culprit_model::message!("view.change_capture.history.invalid")
+}
+
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.cdc.title"));
 

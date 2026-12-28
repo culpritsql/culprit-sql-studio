@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::mssql_test_ext::{TaskSpaceObservation, TaskSpaceSnapshot};
 use crate::capture_fixtures::task_space::task_space_evidence_cases;
 use culprit_core::collected_resource_analysis::CollectedResourceAnalysis;
 use culprit_core::{EngineReport, EngineReportKind};
@@ -34,7 +35,7 @@ fn observations(rows: &[TelemetryRecord]) -> Vec<&TaskSpaceObservation> {
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::TaskSpace(row),
+                        crate::capture_fixtures::MssqlFact::TaskSpace(row),
                     )),
                 ..
             }) = row
@@ -176,7 +177,7 @@ async fn task_counter_exactness_and_unqualified_context_survive_readback_without
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::TaskSpace(row),
+                        crate::capture_fixtures::MssqlFact::TaskSpace(row),
                     )),
                 ..
             }) => Some(row),
@@ -246,7 +247,7 @@ async fn task_analysis_rejects_wrong_dataset_subject_scope_and_independent_check
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::TaskSpace(row),
+                    crate::capture_fixtures::MssqlFact::TaskSpace(row),
                 )),
             ..
         }) = &mut rows[0]
@@ -340,7 +341,7 @@ async fn authenticated_current_request_context_keeps_original_receipts_check_clo
             assert_eq!(
                 record.body,
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::TaskSpace(Box::new(row.clone()))
+                    crate::capture_fixtures::MssqlFact::TaskSpace(Box::new(row.clone()))
                 ))
             );
         }
@@ -358,7 +359,7 @@ async fn authenticated_missing_native_statement_or_negative_generation_never_bor
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::TaskSpace(row),
+                    crate::capture_fixtures::MssqlFact::TaskSpace(row),
                 )),
             ..
         }) = &mut rows[0]

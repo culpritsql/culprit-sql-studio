@@ -1,6 +1,5 @@
 use super::*;
 use crate::capture_fixtures::activity::activity_evidence_cases;
-use culprit_core::PageWaitActivityEvidence;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::{
     NativeActivityIdentity,
@@ -9,6 +8,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql::request_work::page_waits::report::activity::PageWaitActivityEvidence;
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution, focus,
 };
@@ -108,10 +108,7 @@ impl Investigation {
         let SourceObservation::Snapshot {
             mut snapshot,
             header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                    ..
-                })),
+            scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitTargetsScope { .. })),
         } = page_source.observation
         else {
             unreachable!()
@@ -124,7 +121,7 @@ impl Investigation {
         page_source.observation = SourceObservation::Snapshot {
             snapshot,
             header: None,
-            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::FocusedPageWaitScope {
                 result: Box::new(ActivityWaitFocusResult {
                     focus: ActivityWaitFocus { participant: original, resource: page.resource.clone() },
                     observed_from: page.observed_from.clone(),
@@ -206,9 +203,9 @@ fn page_record(page: PageWaitObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(culprit_core::Observation::sample(
         page.source.clone(),
         page.key().unwrap(),
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
-        )),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWait(Box::new(
+            page,
+        )))),
     ))
 }
 
@@ -226,12 +223,8 @@ async fn authentic_original_parent_exposes_every_mars_context_and_exact_receipt_
     let (page_fixture, page) = investigation.page_capture().await;
     let page_reads = page_fixture.recovery_object_reads();
     assert_ne!(page.capture(), investigation.parent.capture());
-    let analysis = collected_resources::page_waits_in(
-        &page,
-        Some(&investigation.parent),
-        &culprit_portable_roster::builtin_roster(),
-    )
-    .unwrap();
+    let analysis =
+        page_waits_in(&page, Some(&investigation.parent), &culprit_portable_roster::builtin_roster()).unwrap();
     let entry = &analysis.report.entries[0];
     assert_eq!(entry.blocking.context_count, 2);
     assert_eq!(entry.blocking.contexts.len(), 2);
@@ -268,8 +261,7 @@ async fn authentic_original_parent_exposes_every_mars_context_and_exact_receipt_
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result })),
     } = &page.source().observation
     else {
         unreachable!()
@@ -279,7 +271,7 @@ async fn authentic_original_parent_exposes_every_mars_context_and_exact_receipt_
         state: SourceState::Partial,
         reason: None,
     };
-    let pure = culprit_core::analysis::page_waits::explain(
+    let pure = culprit_mssql::request_work::page_waits::report::explain::<CollectionDescription>(
         &observations(&investigation.page_rows),
         Some(&source),
         Some(PageWaitActivityEvidence::Focused {
@@ -320,9 +312,7 @@ async fn owner_only_or_empty_original_warehouse_reads_keep_native_page_evidence_
         let partial = investigation.parent_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         assert!(!partial.is_read_complete());
         assert_eq!(partial.records().len(), expected_rows);
-        let analysis =
-            collected_resources::page_waits_in(&page, Some(&partial), &culprit_portable_roster::builtin_roster())
-                .unwrap();
+        let analysis = page_waits_in(&page, Some(&partial), &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.report.entries.len(), 1);
         assert!(analysis.report.recorded_incident.is_none());
         assert_eq!(analysis.context.records.len(), 1);
@@ -347,11 +337,7 @@ async fn authenticated_primary_cannot_replace_original_capture_manifest_scope_ro
         let mut rows = investigation.page_rows.clone();
         let SourceObservation::Snapshot {
             header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result,
-                    ..
-                })),
+            scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result, .. })),
             ..
         } = &mut source.observation
         else {
@@ -369,9 +355,9 @@ async fn authenticated_primary_cannot_replace_original_capture_manifest_scope_ro
                 original.original.key.session.generation = replacement_login.into();
                 original.parent.native_key = NativeRecordIdentity::Activity(original.original.key.clone());
                 let TelemetryRecord::Operational(record) = &mut rows[0] else { unreachable!() };
-                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(page),
-                )) = &mut record.body
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWait(
+                    page,
+                ))) = &mut record.body
                 else {
                     unreachable!()
                 };
@@ -390,13 +376,9 @@ async fn authenticated_primary_cannot_replace_original_capture_manifest_scope_ro
             culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)
         };
         assert_eq!(
-            collected_resources::page_waits_in(
-                &primary,
-                Some(&investigation.parent),
-                &culprit_portable_roster::builtin_roster()
-            )
-            .unwrap_err()
-            .detail,
+            page_waits_in(&primary, Some(&investigation.parent), &culprit_portable_roster::builtin_roster())
+                .unwrap_err()
+                .detail,
             Some(expected),
             "{field}"
         );
@@ -425,11 +407,8 @@ async fn a_later_native_frame_with_the_same_ids_and_new_sql_cannot_substitute_fo
         later.records()[0].row().record.native_identity(),
         investigation.parent.records()[0].row().record.native_identity()
     );
-    assert!(
-        collected_resources::page_waits_in(&page, Some(&later), &culprit_portable_roster::builtin_roster()).is_err()
-    );
-    let page_only =
-        collected_resources::page_waits_in(&page, None, &culprit_portable_roster::builtin_roster()).unwrap();
+    assert!(page_waits_in(&page, Some(&later), &culprit_portable_roster::builtin_roster()).is_err());
+    let page_only = page_waits_in(&page, None, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(page_only.activity_context.is_none());
     assert!(page_only.report.recorded_incident.is_none());
     assert!(page_only.report.entries[0].blocking.contexts.is_empty());
@@ -459,12 +438,8 @@ async fn unknown_or_recycled_reported_owner_generations_do_not_attach_visible_cu
     ] {
         let investigation = Investigation::with_owner(owner.clone(), observed_login).await;
         let (_, page) = investigation.page_capture().await;
-        let analysis = collected_resources::page_waits_in(
-            &page,
-            Some(&investigation.parent),
-            &culprit_portable_roster::builtin_roster(),
-        )
-        .unwrap();
+        let analysis =
+            page_waits_in(&page, Some(&investigation.parent), &culprit_portable_roster::builtin_roster()).unwrap();
         let blocking = &analysis.report.entries[0].blocking;
         assert_eq!(analysis.activity_context.as_ref().unwrap().records.len(), 3);
         assert_eq!(blocking.reported_owners, [owner]);
@@ -482,8 +457,7 @@ async fn empty_focused_page_results_still_require_the_exact_original_activity_ro
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result })),
     } = &mut empty.observation
     else {
         unreachable!()
@@ -493,12 +467,8 @@ async fn empty_focused_page_results_still_require_the_exact_original_activity_ro
     result.request = PageWaitRequestState::Missing;
     result.wait = PageWaitRelation::Unqualified;
     let (_, primary) = page_capture(empty.clone(), vec![]).await;
-    let analyzed = collected_resources::page_waits_in(
-        &primary,
-        Some(&investigation.parent),
-        &culprit_portable_roster::builtin_roster(),
-    )
-    .unwrap();
+    let analyzed =
+        page_waits_in(&primary, Some(&investigation.parent), &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(analyzed.report.entries.is_empty());
     assert_eq!(analyzed.report.source_state, Some(SourceState::Partial));
     assert_eq!(analyzed.activity_context.as_ref().unwrap().records.len(), 3);
@@ -510,11 +480,7 @@ async fn empty_focused_page_results_still_require_the_exact_original_activity_ro
         let mut changed = empty.clone();
         let SourceObservation::Snapshot {
             header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result,
-                    ..
-                })),
+            scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result, .. })),
             ..
         } = &mut changed.observation
         else {
@@ -528,13 +494,9 @@ async fn empty_focused_page_results_still_require_the_exact_original_activity_ro
         }
         let (_, primary) = page_capture(changed, vec![]).await;
         assert_eq!(
-            collected_resources::page_waits_in(
-                &primary,
-                Some(&investigation.parent),
-                &culprit_portable_roster::builtin_roster()
-            )
-            .unwrap_err()
-            .detail,
+            page_waits_in(&primary, Some(&investigation.parent), &culprit_portable_roster::builtin_roster())
+                .unwrap_err()
+                .detail,
             Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
             "{field}"
         );
@@ -565,10 +527,7 @@ async fn recorded_waiter_sql_survives_missing_changed_and_ended_lookup_without_a
         let SourceObservation::Snapshot {
             snapshot,
             header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result,
-                })),
+            scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result })),
         } = &mut source.observation
         else {
             unreachable!()
@@ -580,12 +539,8 @@ async fn recorded_waiter_sql_survives_missing_changed_and_ended_lookup_without_a
         let focus = result.focus.clone();
         let (fixture, primary) = page_capture(source, vec![]).await;
         let page_reads = fixture.recovery_object_reads();
-        let analysis = collected_resources::page_waits_in(
-            &primary,
-            Some(&investigation.parent),
-            &culprit_portable_roster::builtin_roster(),
-        )
-        .unwrap();
+        let analysis =
+            page_waits_in(&primary, Some(&investigation.parent), &culprit_portable_roster::builtin_roster()).unwrap();
         let incident = analysis.report.recorded_incident.as_ref().unwrap();
         assert!(analysis.report.entries.is_empty());
         assert_eq!(incident.original, reference(&investigation.parent, &investigation.parent.records()[0]));
@@ -622,8 +577,7 @@ async fn a_present_original_sql_row_in_an_incomplete_frame_cannot_be_promoted_fr
     assert_eq!(partial.records().len(), 2);
     assert_eq!(partial.records()[0].row(), investigation.parent.records()[0].row());
     let reads = investigation.parent_fixture.recovery_object_reads();
-    let analysis =
-        collected_resources::page_waits_in(&page, Some(&partial), &culprit_portable_roster::builtin_roster()).unwrap();
+    let analysis = page_waits_in(&page, Some(&partial), &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.report.entries.len(), 1);
     assert!(analysis.report.recorded_incident.is_none());
     assert_eq!(analysis.activity_context.as_ref().unwrap().records.len(), 2);
@@ -645,11 +599,7 @@ async fn absent_original_warehouse_row_cannot_authorize_a_changed_focus_copy_or_
             let mut source = investigation.page_source.clone();
             let SourceObservation::Snapshot {
                 header: None,
-                scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                        result,
-                        ..
-                    })),
+                scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result, .. })),
                 ..
             } = &mut source.observation
             else {
@@ -664,13 +614,7 @@ async fn absent_original_warehouse_row_cannot_authorize_a_changed_focus_copy_or_
             assert!(original.is_valid());
             let (_, primary) = page_capture(source, investigation.page_rows.clone()).await;
             assert_eq!(
-                collected_resources::page_waits_in(
-                    &primary,
-                    Some(&partial),
-                    &culprit_portable_roster::builtin_roster()
-                )
-                .unwrap_err()
-                .detail,
+                page_waits_in(&primary, Some(&partial), &culprit_portable_roster::builtin_roster()).unwrap_err().detail,
                 Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
                 "{field}, {retained} rows"
             );
@@ -692,9 +636,8 @@ async fn task_investigation() -> Investigation {
     )
     .await;
     let TelemetryRecord::Operational(record) = &mut investigation.page_rows[0] else { unreachable!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::PageWait(page),
-    )) = &mut record.body
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWait(page))) =
+        &mut record.body
     else {
         unreachable!()
     };
@@ -728,7 +671,7 @@ async fn task_investigation() -> Investigation {
     let SourceObservation::Snapshot {
         mut snapshot,
         header: None,
-        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { .. })),
     } = investigation.page_source.observation
     else {
         unreachable!()
@@ -737,7 +680,7 @@ async fn task_investigation() -> Investigation {
     investigation.page_source.observation = SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+        scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitTargetsScope {
             database_writable: Some(true),
             original_activity: Some(reference(&investigation.parent, &investigation.parent.records()[0]).capture_ref()),
         })),
@@ -751,12 +694,8 @@ async fn native_task_companion_reuses_original_archive_bodies_without_recovery_o
     let investigation = task_investigation().await;
     let (page_fixture, page) = investigation.page_capture().await;
     let before = (page_fixture.recovery_object_reads(), investigation.parent_fixture.recovery_object_reads());
-    let analysis = collected_resources::page_waits_in(
-        &page,
-        Some(&investigation.parent),
-        &culprit_portable_roster::builtin_roster(),
-    )
-    .unwrap();
+    let analysis =
+        page_waits_in(&page, Some(&investigation.parent), &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(analysis.report.recorded_incident.is_none());
     let entry = &analysis.report.entries[0];
     let recorded = entry.recorded_request.as_ref().unwrap();
@@ -787,7 +726,7 @@ async fn native_task_companion_requires_the_exact_declared_archive_and_native_sc
             snapshot,
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitTargetsScope {
                     original_activity,
                     database_writable,
                 })),
@@ -815,12 +754,7 @@ async fn native_task_companion_requires_the_exact_declared_archive_and_native_sc
         }
         let (_, primary) = page_capture(source, investigation.page_rows.clone()).await;
         assert!(
-            collected_resources::page_waits_in(
-                &primary,
-                Some(&investigation.parent),
-                &culprit_portable_roster::builtin_roster()
-            )
-            .is_err(),
+            page_waits_in(&primary, Some(&investigation.parent), &culprit_portable_roster::builtin_roster()).is_err(),
             "{field}"
         );
     }
@@ -839,12 +773,8 @@ async fn native_task_original_sql_is_withheld_for_partial_bodies_or_changed_init
             _ => unreachable!(),
         }
         let (_, capture) = page_capture(investigation.page_source.clone(), vec![page_record(page)]).await;
-        let analysis = collected_resources::page_waits_in(
-            &capture,
-            Some(&investigation.parent),
-            &culprit_portable_roster::builtin_roster(),
-        )
-        .unwrap();
+        let analysis =
+            page_waits_in(&capture, Some(&investigation.parent), &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.report.entries.len(), 1);
         assert!(analysis.report.entries[0].recorded_request.is_none(), "{field}");
     }
@@ -852,8 +782,7 @@ async fn native_task_original_sql_is_withheld_for_partial_bodies_or_changed_init
     investigation.parent_fixture.remove_first_row(TelemetryStream::ActivityObservations);
     let partial = investigation.parent_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     assert!(!partial.is_read_complete());
-    let analysis =
-        collected_resources::page_waits_in(&page, Some(&partial), &culprit_portable_roster::builtin_roster()).unwrap();
+    let analysis = page_waits_in(&page, Some(&partial), &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.report.entries.len(), 1);
     assert!(analysis.report.entries[0].recorded_request.is_none());
     assert_eq!(analysis.activity_context.as_ref().unwrap().records.len(), 2);

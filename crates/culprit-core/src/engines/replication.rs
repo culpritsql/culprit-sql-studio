@@ -6,11 +6,15 @@ use crate::{
     telemetry::{CollectionDescription, ReplicationObservation, StateSnapshotDescription},
 };
 use culprit_check_kit::own_policies::{ReplicationDetails, ReplicationPolicy};
-use culprit_check_kit::own_replication::{OwnReplication, ReplicationRow};
+#[cfg(engine_answers = "replication")]
+use culprit_check_kit::own_replication::OwnReplication;
+use culprit_check_kit::own_replication::ReplicationRow;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::replication::ReplicationCondition;
 use culprit_model::{EngineId, OwnerWalkResult, Result};
-use culprit_protocol::{CollectionStop, NativeReadContext, own_rows::Lends};
+#[cfg(engine_answers = "replication")]
+use culprit_protocol::own_rows::Lends;
+use culprit_protocol::{CollectionStop, NativeReadContext};
 
 pub(crate) fn policy(engine: &EngineId) -> Option<&'static ReplicationPolicy> {
     super::own_policies(engine).replication.as_ref()
@@ -64,6 +68,10 @@ pub(crate) fn describe<'a>(
     (own?.rows?.describe)(&native, sample)
 }
 
+#[cfg_attr(
+    not(engine_answers = "replication"),
+    expect(unused_variables, reason = "Only selected engines consume these arguments.")
+)]
 impl EngineFact {
     /// `None` if it is no row about a replica.
     pub(crate) fn of_replication_row<T>(&self, answer: impl FnOnce(&dyn ReplicationRow) -> T) -> Option<T> {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{CollectionDescriptionMssqlTestExt, ExecutionGrantObservation};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
@@ -34,7 +35,7 @@ pub async fn focused_grant_round_trip_keeps_exact_original_context_and_publicati
                     TelemetryRecord::Operational(culprit_core::Observation {
                         body:
                             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::ExecutionGrant(expected),
+                                crate::capture_fixtures::MssqlFact::ExecutionGrant(expected),
                             )),
                         ..
                     }) if expected.identity == grant.identity => Some(expected.as_ref()),
@@ -89,7 +90,7 @@ fn decoded_grants(capture: &EvidenceCapture) -> Vec<&ExecutionGrantObservation> 
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
             }) => grant.as_ref(),

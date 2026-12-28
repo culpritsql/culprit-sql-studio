@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::CollectionDescriptionMssqlTestExt;
 use culprit_protocol::DiagnosticCaptureRef;
 
 #[test]
@@ -9,8 +10,9 @@ fn page_population_context_retains_its_role_and_only_an_opaque_original_activity
     let SourceObservation::Snapshot {
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                focus, ..
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageTaskHoldersScope {
+                focus,
+                ..
             })),
         ..
     } = &fixture.source.observation
@@ -23,7 +25,7 @@ fn page_population_context_retains_its_role_and_only_an_opaque_original_activity
         let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageWaitTargetsScope {
                     original_activity,
                     ..
                 })),

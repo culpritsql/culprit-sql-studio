@@ -1,13 +1,14 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::query_cohorts::assert_query_cohort_capture;
 use crate::common::boxed_query_history::boxed_query_history_evidence;
+use culprit_core::retained_synthesis::collected_resources::ReportCompanions;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::plan::DefinitionPayload;
 use culprit_mssql::query_store::identity::{query_store_database_namespace, query_store_query_identity_is_complete};
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryStream};
-use culprit_workspace::collected_resources;
 #[tokio::test]
 async fn boxed_history_sdk_keeps_query_global_data_local_acquisition_and_original_definition_binding() {
     let (source, records) = boxed_query_history_evidence();
@@ -43,7 +44,11 @@ async fn boxed_history_sdk_keeps_query_global_data_local_acquisition_and_origina
         matches!(&native_definition.sql, DefinitionPayload::Available { text, .. } if !text.is_empty()),
         "the original authenticated definition payload remains available independently of namespace qualification"
     );
-    let analysis = collected_resources::page_server_reads(&runtime, Some(&definitions)).unwrap();
+    let analysis = own_reports::page_server_reads::unpacked_with(
+        &runtime,
+        ReportCompanions { query_definitions: Some(&definitions), ..Default::default() },
+    )
+    .unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.source.partition, SourcePartition::Target);
     assert!(analysis.context.source.target.database().unwrap().incarnation.is_none());
@@ -92,7 +97,7 @@ async fn an_archived_missing_boxed_runtime_body_keeps_the_original_owner_and_exp
     assert_eq!(capture.metrics().selected_rows, 1);
     assert!(capture.records().is_empty());
     assert_eq!(capture.source(), &source);
-    let report = collected_resources::page_server_reads(&capture, None).unwrap();
+    let report = own_reports::page_server_reads::unpacked(&capture).unwrap();
     assert!(!report.report.read_complete);
     assert_eq!(report.context.source, source);
     assert_eq!(fixture.recovery_object_reads(), opens);
@@ -109,7 +114,11 @@ async fn an_independently_captured_boxed_companion_cannot_borrow_sql_from_a_qual
     let definitions = definition_fixture.read_families(&[EvidenceFamily::QueryDefinitions]).await;
     assert_eq!(runtime.source(), definitions.source());
     assert_ne!(runtime.capture(), definitions.capture());
-    let analysis = collected_resources::page_server_reads(&runtime, Some(&definitions)).unwrap();
+    let analysis = own_reports::page_server_reads::unpacked_with(
+        &runtime,
+        ReportCompanions { query_definitions: Some(&definitions), ..Default::default() },
+    )
+    .unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(
         statement.binding,

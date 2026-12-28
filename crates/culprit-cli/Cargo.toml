@@ -15,6 +15,17 @@ path = "src/main.rs"
 name = "all"
 path = "tests/all.rs"
 
+[features]
+default = ["culprit-workspace/default"]
+# BEGIN engine features (dev/engine-roster.py)
+engine-mssql = ["culprit-workspace/mssql"]
+engine-postgres = ["culprit-workspace/postgres"]
+engine-yugabyte = ["culprit-workspace/yugabyte"]
+engine-mysql = ["culprit-workspace/mysql"]
+engine-sqlite = ["culprit-workspace/sqlite"]
+engine-clickhouse = ["culprit-workspace/clickhouse"]
+# END engine features
+
 [dependencies]
 culprit-checks.workspace = true
 culprit-protocol.workspace = true

@@ -516,7 +516,7 @@ fn words<P, C, V, W, T: RefineTable>(
         ),
     }];
     if large.profile.compresses_large_values_out_of_line() {
-        summary.push(t!("check.large_rows.summary.compressed"));
+        summary.extend(large.profile.check_words().compressed_large_values.map(|word| word()));
     }
     if let Some(dead) = large.dead {
         summary.push(t!("check.large_rows.summary.dead", share = format::percent(dead)));

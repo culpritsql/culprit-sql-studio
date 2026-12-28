@@ -688,7 +688,7 @@ struct MarkedScan {
 }
 
 #[async_trait::async_trait]
-impl culprit_workspace::ProviderReads for MarkedScan {
+impl culprit_workspace::ScanSource for MarkedScan {
     fn engine(&self) -> culprit_model::Engine {
         self.engine
     }
@@ -703,8 +703,10 @@ impl culprit_workspace::ProviderReads for MarkedScan {
     }
 }
 
+impl culprit_workspace::ProviderReads for MarkedScan {}
+
 #[async_trait::async_trait]
-impl culprit_workspace::Provider for MarkedScan {
+impl culprit_workspace::QuerySession for MarkedScan {
     async fn explain(
         &self,
         _: &str,
@@ -719,6 +721,8 @@ impl culprit_workspace::Provider for MarkedScan {
         unreachable!("a scan runs no statement of an agent")
     }
 }
+
+impl culprit_workspace::Provider for MarkedScan {}
 
 /// A server whose database answers every scan with `snapshot`, which is also its saved report.
 fn server_with_scan(host: &Host, mut snapshot: culprit_core::SnapshotDraft) -> (CulpritMcp, Report) {
@@ -759,7 +763,7 @@ struct EndsWhenAsked {
 }
 
 #[async_trait::async_trait]
-impl culprit_workspace::ProviderReads for EndsWhenAsked {
+impl culprit_workspace::ScanSource for EndsWhenAsked {
     fn engine(&self) -> culprit_model::Engine {
         self.engine
     }
@@ -774,8 +778,10 @@ impl culprit_workspace::ProviderReads for EndsWhenAsked {
     }
 }
 
+impl culprit_workspace::ProviderReads for EndsWhenAsked {}
+
 #[async_trait::async_trait]
-impl culprit_workspace::Provider for EndsWhenAsked {
+impl culprit_workspace::QuerySession for EndsWhenAsked {
     async fn explain(
         &self,
         _: &str,
@@ -795,6 +801,8 @@ impl culprit_workspace::Provider for EndsWhenAsked {
         unreachable!("nobody runs a statement")
     }
 }
+
+impl culprit_workspace::Provider for EndsWhenAsked {}
 
 /// An agent gives up more often than a person. Dropping the read would leave a connection of which nobody can say whether
 /// its server still works for it.
@@ -1897,7 +1905,7 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
     }
 
     #[async_trait::async_trait]
-    impl ProviderReads for WaitReader {
+    impl culprit_workspace::ScanSource for WaitReader {
         fn engine(&self) -> culprit_model::Engine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
         }
@@ -1910,6 +1918,10 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
         async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             unreachable!()
         }
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderReads for WaitReader {
         async fn wait_sample(&self, _: u32) -> Result<WaitSample> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let mut row = self.store.get("shop")?;
@@ -1931,7 +1943,7 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
     }
 
     #[async_trait::async_trait]
-    impl Provider for WaitReader {
+    impl culprit_workspace::QuerySession for WaitReader {
         async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
             unreachable!()
         }
@@ -1942,6 +1954,8 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
             unreachable!()
         }
     }
+
+    impl Provider for WaitReader {}
 
     let host = Host::new();
     add_shop(&host.server);
@@ -2056,7 +2070,7 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
     }
 
     #[async_trait::async_trait]
-    impl ProviderReads for StoreDamage {
+    impl culprit_workspace::ScanSource for StoreDamage {
         fn engine(&self) -> culprit_model::Engine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
         }
@@ -2069,13 +2083,17 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
         async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             Err(self.damage())
         }
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderReads for StoreDamage {
         async fn query_progress(&self, _: &str, _: bool) -> Result<QueryProgress> {
             Err(self.damage())
         }
     }
 
     #[async_trait::async_trait]
-    impl Provider for StoreDamage {
+    impl culprit_workspace::QuerySession for StoreDamage {
         async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
             unreachable!()
         }
@@ -2086,6 +2104,8 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
             unreachable!()
         }
     }
+
+    impl Provider for StoreDamage {}
 
     for (tool, shutdown) in [
         ("scan", SourceShutdown::Quiescent),

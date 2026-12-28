@@ -99,6 +99,10 @@ impl OwnSchedule<Row> for Fact {
         Ok(read.snapshot.observations.iter().filter_map(|row| Some((row, run(row.turn?)))).collect())
     }
 
+    fn active_window_event(_: &str) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
+        None
+    }
+
     fn report(read: &ScheduleRead<'_, Harbour, Row>, scope: &ReportScope<'_>) -> Result<ScheduleReport> {
         assert!(scope.roster.require(&profile::ID).is_ok() && scope.dialect.quote("tide").is_ok());
         let entry = |row: &Row| {

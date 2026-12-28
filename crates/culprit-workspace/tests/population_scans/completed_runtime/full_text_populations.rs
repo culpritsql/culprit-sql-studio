@@ -126,11 +126,29 @@ async fn a_capture_stays_with_its_connection_and_a_shared_scan_keeps_it() {
         .connections()
         .add(crate::observed::fixture_reader("other-connection", &captured.source().target.engine()))
         .unwrap();
-    let original = captured.read(ScanAttachment::FULL_TEXT_POPULATIONS).await;
-    assert!(attach(&workspace, "other-connection", ScanAttachment::FULL_TEXT_POPULATIONS, original).await.is_err());
+    let original =
+        captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::FullTextPopulations)).await;
+    assert!(
+        attach(
+            &workspace,
+            "other-connection",
+            mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::FullTextPopulations),
+            original
+        )
+        .await
+        .is_err()
+    );
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    let original = captured.read(ScanAttachment::FULL_TEXT_POPULATIONS).await;
-    let report = attach(&workspace, "shop", ScanAttachment::FULL_TEXT_POPULATIONS, original).await.unwrap();
+    let original =
+        captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::FullTextPopulations)).await;
+    let report = attach(
+        &workspace,
+        "shop",
+        mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::FullTextPopulations),
+        original,
+    )
+    .await
+    .unwrap();
     let shared = shared_replay(&workspace, &report);
     assert_same_section(
         own_reports::full_text_populations::section(&shared.sections),

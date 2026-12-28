@@ -2,7 +2,7 @@
 
 use culprit_model::{
     EngineId, OwnerVisitor, OwnerWalkResult, Result, catalog_key,
-    plan::{Claim, CodecRegistration, PlanContributions, PortablePlan, Probe},
+    plan::{Claim, CodecRegistration, PlanContributions, PlanProducerFields, Probe},
 };
 use culprit_postgres_family_portable::plan as family;
 
@@ -48,16 +48,12 @@ fn preflight(probe: &Probe<'_>) -> Result<()> {
     probe.json().map_or(Ok(()), |json| family::require_json_depth(json.as_value()))
 }
 
-pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
-    family::portable_facts::claim_portable_plan(plan, visitor)?;
-    if plan.nodes().into_iter().any(|node| {
-        node.facts
-            .table_indexes
-            .iter()
-            .flatten()
-            .chain(node.facts.possible_index_columns.iter().flatten())
-            .any(|index| index.hash_columns.is_some())
-    }) {
+pub fn claim_portable_plan(
+    fields: &PlanProducerFields<'_>,
+    visitor: &mut OwnerVisitor<'_, EngineId>,
+) -> OwnerWalkResult {
+    family::portable_facts::claim_portable_plan(fields, visitor)?;
+    if fields.has_hash_columns() {
         visitor.claim(&crate::ID)?;
     }
     Ok(())

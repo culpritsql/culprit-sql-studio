@@ -1,14 +1,14 @@
 use super::record_unreported_optional_sources_in;
-use culprit_core::telemetry::RequestMemorySnapshot;
-use culprit_core::{SnapshotDraft as Snapshot, source_id};
+use culprit_core::{SnapshotDraft as Snapshot, source_id, telemetry::ActivityObservation};
 use culprit_model::{coverage::SourceState, identity::DatabaseIdentity, snapshot_options::SnapshotOptions};
+use culprit_mssql::request_work::memory::RequestMemorySnapshot;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 #[test]
 fn scan_backstop_uses_typed_request_memory_when_the_provider_has_no_source_outcome() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let clock = "2026-01-01T00:00:00Z";
-    let read = RequestMemorySnapshot {
+    let read = RequestMemorySnapshot::<ActivityObservation> {
         context: NativeReadContext {
             target: DatabaseIdentity::server(
                 culprit_portable_roster::engine_ids::MSSQL,

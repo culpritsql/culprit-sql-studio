@@ -30,7 +30,9 @@ impl SavedConnectionTarget {
         ws: &culprit_workspace::Workspace,
         selection: culprit_workspace::ReportTarget<'_>,
     ) -> Result<Option<PresentedJson>> {
-        ws.report_for_app(&self.name, &self.preference_scope, selection)
+        let connections = ws.connections();
+        let connection = connections.displayed_target(&self.name, &self.preference_scope)?;
+        ws.report_for_app(&connection, selection)
     }
 }
 
@@ -96,10 +98,13 @@ pub(super) async fn scan_report(
         workload_population: population,
         ..defaults.with_window_minutes(window).map_err(DesktopError::for_call(asked_for))?
     };
-    let (attempt, route) = ws
-        .observed_scan_for_target(&target.name, &target.preference_scope, &options, retry)
-        .await
-        .map_err(DesktopError::for_call(asked_for))?;
+    let connections = ws.connections();
+    let (attempt, route) = match connections.displayed_target(&target.name, &target.preference_scope) {
+        Ok(connection) => {
+            ws.observed_scan_for(&connection, &options, retry).await.map_err(DesktopError::for_call(asked_for))?
+        }
+        Err(error) => (ws.failed_scan_attempt(error).map_err(DesktopError::for_call(asked_for))?, retry.cloned()),
+    };
     let attempt = match attempt {
         culprit_core::ObservedScanAttempt::Complete { report } => culprit_core::ObservedScanAttempt::Complete {
             report: Box::new(for_ui(*report).map_err(DesktopError::for_call(asked_for))?),
@@ -178,11 +183,15 @@ pub(crate) async fn verify_findings(
     asked_for: Option<bool>,
 ) -> DesktopResult<Verification> {
     lang.current()
-        .run_async(ws.verify_for_target(
-            &target.name,
-            &target.preference_scope,
-            culprit_workspace::VerifyOptions { report_id: Some(&report_id), finding_ids: &ids },
-        ))
+        .run_async(async {
+            let connections = ws.connections();
+            let connection = connections.displayed_target(&target.name, &target.preference_scope)?;
+            ws.verify_for(
+                &connection,
+                culprit_workspace::VerifyOptions { report_id: Some(&report_id), finding_ids: &ids },
+            )
+            .await
+        })
         .await
         .map_err(DesktopError::for_call(asked_for))
 }
