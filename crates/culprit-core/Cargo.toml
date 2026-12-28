@@ -27,7 +27,7 @@ ts-rs.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true
-proc-macro2 = "=1.0.107"
+proc-macro2 = "=1.0.113"
 culprit-check-kit = { workspace = true, features = ["test-support"] }
 culprit-clickhouse-knowledge.workspace = true
 culprit-clickhouse-portable = { path = "../engines/clickhouse/portable", default-features = false }

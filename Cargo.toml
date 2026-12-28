@@ -111,37 +111,38 @@ culprit-notify-teams = { path = "crates/notify/culprit-notify-teams" }
 culprit-notify-pagerduty = { path = "crates/notify/culprit-notify-pagerduty" }
 culprit-notify-webhook = { path = "crates/notify/culprit-notify-webhook" }
 culprit-notify-github = { path = "crates/notify/culprit-notify-github" }
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 base64 = "0.23.1"
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "std", "serde"] }
+# UTC timestamps need no local time-zone database in portable readers.
+chrono = { version = "0.4.46", default-features = false, features = ["now", "std", "serde"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 dirs = "7.0.0"
-flate2 = "1.1.11"
+flate2 = "1.2.0"
 futures-util = "0.3.34"
 httparse = "1.10.1"
 icu_locale_core = { version = "2.4.0", features = ["alloc"] }
-keyring-core = "1.1.0"
+keyring-core = "1.1.1"
 ring = "0.17.14"
 mysql_async = { version = "0.37.1", default-features = false, features = ["minimal-rust", "default-rustls"] }
-roxmltree = "0.21.1"
-rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
-serde = { version = "1.0.229", features = ["alloc", "derive", "rc"] }
-serde_json = { version = "1.0.152", features = ["alloc", "float_roundtrip"] }
+roxmltree = "0.21.3"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+serde = { version = "1.0.230", features = ["alloc", "derive", "rc"] }
+serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip"] }
 hmac = { version = "0.13.0", features = ["zeroize"] }
-sha2 = { version = "0.11.0", features = ["zeroize"] }
+sha2 = { version = "0.11.3", features = ["zeroize"] }
 tempfile = "3.27.0"
-thiserror = "2.0.21"
+thiserror = "2.0.27"
 tiberius = { version = "0.13.0", default-features = false, features = ["tds73", "rustls"] }
 process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "kill-on-drop", "process-group", "job-object", "creation-flags"] }
-tokio = { version = "1.53.2", features = ["rt", "macros", "time", "sync"] }
+tokio = { version = "1.55.1", features = ["rt", "macros", "time", "sync"] }
 rusqlite = { version = "0.44.0", features = ["bundled", "hooks", "limits"] }
 same-file = "1.0.6"
-tokio-postgres = "0.7.18"
+tokio-postgres = "0.7.19"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tokio-postgres-rustls = "0.14.0"
 tokio-util = "0.7.20"
-ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
-toml = "1.1.8"
+ureq = { version = "3.6.1", default-features = false, features = ["rustls"] }
+toml = "1.2.3"
 ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
 webpki-roots = "1.0.12"
 rustls-pki-types = "1.16.0"

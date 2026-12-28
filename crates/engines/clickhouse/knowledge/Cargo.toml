@@ -14,7 +14,7 @@ culprit-check-kit.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-protocol = { path = "../../../culprit-protocol", default-features = false }
 culprit-clickhouse-portable = { path = "../portable", default-features = false, features = ["plan-codecs", "native-profile"] }
-chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true

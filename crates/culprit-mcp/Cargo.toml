@@ -21,7 +21,7 @@ culprit-portable-roster = { path = "../culprit-portable-roster", default-feature
 culprit-plans.workspace = true
 culprit-workspace.workspace = true
 chrono.workspace = true
-rmcp = { version = "3.12.0", default-features = false, features = ["server", "macros", "transport-io"] }
+rmcp = { version = "3.17.0", default-features = false, features = ["server", "macros", "transport-io"] }
 schemars = "1"
 serde.workspace = true
 serde_json.workspace = true
