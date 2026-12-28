@@ -2036,6 +2036,7 @@ dependencies = [
  "dirs",
  "flate2",
  "futures-util",
+ "hmac",
  "keyring-core",
  "libc",
  "proptest",

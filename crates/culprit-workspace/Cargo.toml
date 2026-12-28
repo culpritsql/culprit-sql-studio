@@ -125,6 +125,7 @@ culprit-querylog.workspace = true
 base64.workspace = true
 chrono.workspace = true
 dirs.workspace = true
+hmac.workspace = true
 keyring-core.workspace = true
 ring.workspace = true
 roxmltree.workspace = true

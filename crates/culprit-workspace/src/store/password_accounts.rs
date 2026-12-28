@@ -1,6 +1,6 @@
 //! Account issuance and retirement are authenticated independently of the editable declaration.
 use super::{Store, io_error, validate_name};
-use crate::redaction_ingress::HmacSha256Key;
+use crate::authentication_tag::HmacSha256Key;
 use culprit_model::error::{Error, Result};
 use culprit_protocol::connection::ConnectionSpec;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -242,10 +242,7 @@ mod tests {
 
     #[test]
     fn zeroizing_hmac_matches_ring_hmac_sha256_and_rfc4231_for_saved_credential_proofs() {
-        assert!(
-            std::mem::needs_drop::<HmacSha256Key>(),
-            "password_accounts authority must hold zeroizing key pads instead of non-Drop ring::hmac::Key"
-        );
+        assert!(std::mem::needs_drop::<HmacSha256Key>(), "The account authority must drop its secret material");
 
         // RFC 4231 Test Case 2 ("Jefe") & Test Case 6 (>64-byte 131-byte key), plus 32-byte KEY_BYTES and 64-byte block key.
         let rfc4231_tc2 = hex(HmacSha256Key::new(b"Jefe").sign(&[b"what do ya want for nothing?"]).as_ref());
