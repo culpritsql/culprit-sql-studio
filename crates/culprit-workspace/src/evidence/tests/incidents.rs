@@ -35,6 +35,7 @@ use serde_json::json;
 use std::{collections::BTreeSet, sync::atomic::Ordering};
 use tokio_util::sync::CancellationToken;
 
+mod exact_window;
 mod questions;
 
 pub(super) struct Scenario {
@@ -150,6 +151,24 @@ async fn published(recorded: Recorded, sequence: u64) -> Scenario {
     scenario
 }
 impl Scenario {
+    async fn selector(&self) -> PublishedResourceSelector {
+        let database = self.gold.manifest().source.target.database().unwrap();
+        let recovery = culprit_core::evidence::ObjectRecoveryReader::open(
+            self.fixture.objects.clone(),
+            self.fixture.service.contract().clone(),
+        )
+        .await
+        .unwrap();
+        PublishedResourceSelector {
+            namespace_id: resource_namespace_id(
+                self.fixture.service.contract(),
+                culprit_evidence::delivery::recovery::RecoveryRead::id(&recovery),
+            )
+            .unwrap(),
+            database: IncidentDatabaseSelector::from_route(database).unwrap(),
+        }
+    }
+
     /// The archive answers only the discovery queries that a test expects.
     fn list_to_one_reader(&self) {
         let rows = self.fixture.rows_for(&self.gold, TelemetryStream::DerivedIncidents);
@@ -533,27 +552,13 @@ async fn cancellation_during_archive_ancestry_releases_the_existing_pending_owne
 #[tokio::test]
 async fn injected_incident_capability_uses_the_same_canonical_assembler_and_default_request_policy() {
     let scenario = scenario().await;
-    let database = scenario.gold.manifest().source.target.database().unwrap();
-    let recovery = culprit_core::evidence::ObjectRecoveryReader::open(
-        scenario.fixture.objects.clone(),
-        scenario.fixture.service.contract().clone(),
-    )
-    .await
-    .unwrap();
-    let resource = PublishedResourceSelector {
-        namespace_id: resource_namespace_id(
-            scenario.fixture.service.contract(),
-            culprit_evidence::delivery::recovery::RecoveryRead::id(&recovery),
-        )
-        .unwrap(),
-        database: IncidentDatabaseSelector::from_route(database).unwrap(),
-    };
+    let resource = scenario.selector().await;
     let cancellation = CancellationToken::new();
     let before_queries = scenario.fixture.store.requests.load(Ordering::SeqCst);
     let report = crate::WarehouseIncidentReader::incident(
         &scenario.fixture.service,
         &resource,
-        "2020-01-01T12:00:00Z",
+        crate::IncidentTime::Around("2020-01-01T12:00:00Z"),
         &cancellation,
     )
     .await

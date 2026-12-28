@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use culprit_evidence::reader_contract::IncidentTime;
 use culprit_model::{
     Roster,
     error::{Error, ErrorCode, Result},
@@ -10,16 +11,47 @@ use culprit_model::{
 };
 use culprit_plans::{PlanDiff, PlanReadError, PlanSource};
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_protocol::{PublishedResourceSelector, WarehouseConnectionRef};
-use serde::de::DeserializeOwned;
+use culprit_protocol::{
+    PublishedResourceSelector, PublishedResourceWindow, WarehouseConnectionRef, invalid_request_field,
+};
+use serde::{Deserialize, de::DeserializeOwned};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ConnectionEnvelope, DiffPlansBody, HttpResponse, IncidentEnvelope, ParsePlanBody, decode_plan_pair, disclosure,
-    json_error, parse_request, plan_scope, run_blocking,
+    ConnectionEnvelope, DiffPlansBody, HttpResponse, ParsePlanBody, decode_plan_pair, disclosure, json_error,
+    parse_request, plan_scope, run_blocking,
 };
 
 pub(super) type ApiResult<T> = std::result::Result<T, ApiFailure>;
+
+#[derive(Deserialize)]
+struct IncidentEnvelope {
+    connection: WarehouseConnectionRef,
+    resource: PublishedResourceSelector,
+    #[serde(flatten)]
+    clock: IncidentClock,
+}
+
+/// One incident route, two mutually exclusive ways of selecting the report.
+/// Reject mixed clocks and workload controls instead of guessing the caller's intent.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum IncidentClock {
+    Point { around: String },
+    Window { window: PublishedResourceWindow, as_of: String },
+}
+
+impl IncidentClock {
+    pub(super) fn selection(&self, resource: &PublishedResourceSelector) -> Result<IncidentTime<'_>> {
+        match self {
+            Self::Point { around } => {
+                culprit_model::parse_utc_instant(around).map_err(|_| invalid_request_field("around"))?;
+                Ok(IncidentTime::Around(around))
+            }
+            Self::Window { window, as_of } => IncidentTime::for_window(resource, window, as_of),
+        }
+    }
+}
 
 pub(super) struct ApiRequest<'a> {
     expected: &'a WarehouseConnectionRef,
@@ -45,11 +77,10 @@ impl<'a> ApiRequest<'a> {
         Ok(envelope.request)
     }
 
-    /// Incident requests use two top-level fields on the published wire.
-    pub(super) fn incident(&self) -> ApiResult<(PublishedResourceSelector, String)> {
+    pub(super) fn incident(&self) -> ApiResult<(PublishedResourceSelector, IncidentClock)> {
         let envelope: IncidentEnvelope = self.decode()?;
         self.verify_ref(&envelope.connection)?;
-        Ok((envelope.resource, envelope.around))
+        Ok((envelope.resource, envelope.clock))
     }
 
     fn decode<T: DeserializeOwned>(&self) -> ApiResult<T> {

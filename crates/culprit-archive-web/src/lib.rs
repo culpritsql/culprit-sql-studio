@@ -12,7 +12,7 @@ pub use runtime::{EvidenceRuntime, evidence_runtime};
 
 use api::{ApiFailure, ApiRequest, ApiResult};
 use culprit_core::warehouse_projection::BuiltinWarehouseReplies;
-use culprit_evidence::reader_contract::{WarehouseFleetReader, WarehouseIncidentReader};
+use culprit_evidence::reader_contract::{IncidentTime, WarehouseFleetReader, WarehouseIncidentReader};
 
 use culprit_core::{WarehouseIncidentView, compare_archived_windows};
 use culprit_evidence::reader_contract::FleetReadFailure;
@@ -34,8 +34,8 @@ use culprit_plans::{PlanReadError, PlanSource};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use culprit_protocol::{
-    PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetRequest,
-    WarehouseWindowComparisonQuery, WarehouseWindowQuery,
+    PublishedResourceRequest, WarehouseArtifactQuery, WarehouseFleetRequest, WarehouseWindowComparisonQuery,
+    WarehouseWindowQuery,
 };
 use culprit_protocol::{
     WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint, WarehouseRecovery,
@@ -182,11 +182,15 @@ impl ArchiveApi {
                 json_ok(&report)
             }
             ("POST", "/api/archive/incident") => {
-                let (resource, around) = request.incident()?;
+                let (resource, clock) = request.incident()?;
                 resource.validate().map_err(ApiFailure::BadRequest)?;
-                culprit_model::parse_utc_instant(&around)
-                    .map_err(|_| ApiFailure::BadRequest(culprit_protocol::invalid_request_field("around")))?;
-                let mut report = self.incidents.incident(&resource, &around, cancellation).await?;
+                let time = clock.selection(&resource).map_err(ApiFailure::BadRequest)?;
+                let mut report = self.incidents.incident(&resource, time, cancellation).await?;
+                if let IncidentTime::Window { window, as_of } = time
+                    && (report.from != window.from || report.until != window.until || report.recorded_before != as_of)
+                {
+                    return Err(culprit_model::error_detail::DeliveryProblem::DestinationChanged.error().into());
+                }
                 disclosure::incident_report(&mut report, &resource.database, &self.roster, &[])?;
                 let view = WarehouseIncidentView::new(report);
                 json_ok(&culprit_model::present_json_for_owners(
@@ -395,14 +399,6 @@ struct ConnectionEnvelope<T> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct IncidentEnvelope {
-    connection: WarehouseConnectionRef,
-    resource: PublishedResourceSelector,
-    around: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ParsePlanBody {
     text: String,
 }
@@ -540,6 +536,7 @@ mod tests {
     mod fleet_fixture;
     #[path = "../../../../tests/support/hidden_value.rs"]
     mod hidden_value;
+    mod incident_window;
     mod window_comparison;
 
     use super::*;
@@ -579,6 +576,7 @@ mod tests {
         assert_eq!(task.await.unwrap().unwrap_err().code, ErrorCode::Timeout);
     }
 
+    type IncidentReply = dyn Fn(IncidentTime<'_>) -> Result<IncidentReadReport> + Send + Sync;
     type WindowReply = dyn Fn(&WarehouseWindowQuery) -> Result<WarehouseWindowReport> + Send + Sync;
 
     #[derive(Default)]
@@ -586,7 +584,7 @@ mod tests {
         collector_target: Option<culprit_protocol::WarehouseCollectorTarget>,
         fleet_reads: AtomicUsize,
         fleet_error: Option<fn() -> Error>,
-        incident_reply: Option<Arc<dyn Fn() -> Result<IncidentReadReport> + Send + Sync>>,
+        incident_reply: Option<Arc<IncidentReply>>,
         window_reply: Option<Arc<WindowReply>>,
     }
 
@@ -634,13 +632,13 @@ mod tests {
         fn incident<'a>(
             &'a self,
             _: &'a PublishedResourceSelector,
-            _: &'a str,
+            time: IncidentTime<'a>,
             _: &'a CancellationToken,
         ) -> WarehouseIncidentTask<'a> {
             let reply = self.incident_reply.clone();
             Box::pin(async move {
                 if let Some(reply) = reply {
-                    return reply();
+                    return reply(time);
                 }
                 Err::<IncidentReadReport, _>(Error::not_found("none"))
             })
@@ -1942,7 +1940,7 @@ mod tests {
         // 2. Unrostered engine (`mssql`) inside `IncidentReadReport` is rejected when roster only admits `sqlite`.
         let report_for_unrostered = base_report.clone();
         let unrostered_reader = Arc::new(StubReader {
-            incident_reply: Some(Arc::new(move || Ok(report_for_unrostered.clone()))),
+            incident_reply: Some(Arc::new(move |_| Ok(report_for_unrostered.clone()))),
             ..Default::default()
         });
         let sqlite_only = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
@@ -1961,7 +1959,7 @@ mod tests {
         wrong_incident_db.incidents[0].database = Some(mismatched_db);
         for mismatched in [wrong_top_db, wrong_incident_db] {
             let reader = Arc::new(StubReader {
-                incident_reply: Some(Arc::new(move || Ok(mismatched.clone()))),
+                incident_reply: Some(Arc::new(move |_| Ok(mismatched.clone()))),
                 ..Default::default()
             });
             let app = web_app(reader, test_options(), Arc::new(culprit_portable_roster::builtin_roster()));
@@ -1977,7 +1975,7 @@ mod tests {
         let report_ok = base_report.clone();
         let originals = disclosure_probe::OriginalDigests::default().withheld_in(&base_report);
         let ok_reader = Arc::new(StubReader {
-            incident_reply: Some(Arc::new(move || Ok(report_ok.clone()))),
+            incident_reply: Some(Arc::new(move |_| Ok(report_ok.clone()))),
             ..Default::default()
         });
         let ok_app = web_app(ok_reader, test_options(), Arc::new(culprit_portable_roster::builtin_roster()));
@@ -1985,6 +1983,7 @@ mod tests {
             .dispatch(peer, "POST", "/api/archive/incident", &headers, &envelope_bytes(&selector), &cancellation)
             .await;
         assert_eq!(ok_resp.status, 200);
+        incident_window::same_disclosure(&selector, &base_report, &ok_resp.body).await;
         let wire = String::from_utf8(ok_resp.body).unwrap();
         assert!(!wire.contains("CANARY_INCIDENT_SECRET"), "/api/archive/incident leaked a literal: {wire}");
         assert_eq!(disclosure_probe::violation(&wire), None, "/api/archive/incident");
@@ -2011,7 +2010,7 @@ mod tests {
             let definition = hidden_value::definition_with(value, &report.incidents[0].revision_reference);
             report.incidents[0].case.participants.entries[0].evidence.push(definition);
             let reader = Arc::new(StubReader {
-                incident_reply: Some(Arc::new(move || Ok(report.clone()))),
+                incident_reply: Some(Arc::new(move |_| Ok(report.clone()))),
                 ..Default::default()
             });
             let app = web_app(reader, test_options(), Arc::new(culprit_portable_roster::builtin_roster()));

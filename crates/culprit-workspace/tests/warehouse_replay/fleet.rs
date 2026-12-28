@@ -1,16 +1,25 @@
 use super::*;
 use crate::capture_fixtures::ReadOnlyFixture;
-use crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases;
+use crate::capture_fixtures::derived_diagnoses::{derived_diagnosis_evidence_cases, derived_diagnosis_output};
 use crate::common::waits;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
-use culprit_model::{Roster, error::ErrorDetail, error_detail::DeliveryProblem, identity::DatabaseIdentity};
+use culprit_model::{
+    Roster,
+    derived_diagnosis::{DerivedOutputCoverage, EvidenceUse},
+    error::ErrorDetail,
+    error_detail::DeliveryProblem,
+    identity::DatabaseIdentity,
+};
+use culprit_protocol::derived_diagnosis::DerivedLeftOut;
 use culprit_protocol::{
     CollectionTarget, DamagedRows, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetGap,
-    WarehouseFleetReport, WarehouseFleetRequest, WarehouseFleetRowFacts,
+    WarehouseFleetReport, WarehouseFleetRequest, WarehouseFleetRow, WarehouseFleetRowFacts,
 };
 use std::sync::Arc;
+
+mod manifests;
 
 fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
     let transport = fixture.transport();
@@ -81,6 +90,9 @@ async fn a_damaged_analysis_is_named_and_the_other_database_is_still_listed_and_
     let row = row_of(&full, true);
     assert_eq!(row.freshness, WarehouseFleetFreshness::Partial);
     assert!(row.needs_attention() && !row.input_read_complete);
+    assert_eq!((row.active_incidents, row.uncertain_incidents), (0, 0));
+    assert_eq!(row.output_coverage, row_of(&intact, true).output_coverage);
+    assert_eq!(row.output_coverage.as_ref().unwrap().incidents, DerivedOutputCoverage::Evaluated);
     let other = |report| serde_json::to_value(row_of(report, false)).unwrap();
     assert_eq!(other(&full), other(&intact));
     assert!(!full.discovery_complete);
@@ -233,6 +245,68 @@ async fn fleet_authenticates_derived_diagnoses_and_detects_staleness() {
     assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&expected).unwrap());
 }
 
+async fn row_without_saved_incidents_or_findings(
+    findings: DerivedOutputCoverage,
+    left_out: Option<DerivedLeftOut>,
+) -> WarehouseFleetRow {
+    let (mut source, mut diagnosis) = derived_diagnosis_output(false, false);
+    diagnosis.incidents.clear();
+    diagnosis.findings.clear();
+    diagnosis.description.counts = diagnosis.counts().unwrap();
+    diagnosis.description.output_coverage.findings = findings;
+    diagnosis.description.left_out = left_out;
+    diagnosis.validate().unwrap();
+    source.observation = SourceObservation::DerivedDiagnosis(Box::new(diagnosis.description.clone()));
+    let fixture = ReadOnlyFixture::capture_at(
+        source,
+        diagnosis.into_records().collect(),
+        880_015,
+        "2020-01-01T12:05:00Z",
+        "2020-01-01T12:05:05Z",
+    )
+    .await;
+    let report = service(&fixture, culprit_portable_roster::builtin_roster())
+        .fleet(
+            &WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() },
+            EvidenceService::fleet_budget(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let [row]: [WarehouseFleetRow; 1] = report.rows.try_into().unwrap();
+    row
+}
+
+#[tokio::test]
+async fn fleet_distinguishes_evaluated_zero_from_evidence_only_on_the_same_diagnosis() {
+    let findings = DerivedOutputCoverage::EvidenceOnly { used_for: EvidenceUse::Incidents };
+    let row = row_without_saved_incidents_or_findings(findings.clone(), None).await;
+    assert!(row.input_read_complete);
+    assert_eq!(row.freshness, WarehouseFleetFreshness::Partial);
+    assert_eq!((row.active_incidents, row.high_findings), (0, 0));
+    let coverage = row.output_coverage.as_ref().unwrap();
+    assert_eq!(coverage.incidents, DerivedOutputCoverage::Evaluated);
+    assert_eq!(coverage.findings, findings);
+    assert_eq!(coverage.changes, DerivedOutputCoverage::Evaluated);
+    assert_eq!(row.recent_changes, 1);
+}
+
+#[tokio::test]
+async fn fleet_reports_unsaved_incidents_and_findings_independently_of_input_coverage() {
+    for omitted in [DerivedLeftOut::new(1, []), DerivedLeftOut::new(0, ["check-a", "check-a"])] {
+        let omitted = omitted.unwrap();
+        let row =
+            row_without_saved_incidents_or_findings(DerivedOutputCoverage::Evaluated, Some(omitted.clone())).await;
+        assert_eq!(row.freshness, WarehouseFleetFreshness::Partial);
+        assert!(row.needs_attention() && row.input_read_complete);
+        assert_eq!(row.left_out.as_ref(), Some(&omitted));
+        let coverage = row.output_coverage.as_ref().unwrap();
+        assert_eq!(coverage.incidents, DerivedOutputCoverage::Evaluated);
+        assert_eq!(coverage.findings, DerivedOutputCoverage::Evaluated);
+        assert_eq!((row.active_incidents, row.high_findings, row.recent_changes), (0, 0, 1));
+    }
+}
+
 #[tokio::test]
 async fn fleet_reports_raw_only_when_database_lacks_derived_diagnosis() {
     let raw = waits("boundary:warehouse", &"a".repeat(64), 880_002, true, true);
@@ -259,4 +333,6 @@ async fn fleet_reports_raw_only_when_database_lacks_derived_diagnosis() {
         .unwrap();
     assert_eq!(report.rows.len(), 1);
     assert_eq!(report.rows[0].freshness, WarehouseFleetFreshness::NoDerivedDiagnosis);
+    assert!(report.rows[0].output_coverage.is_none());
+    assert_eq!(serde_json::to_value(&report.rows[0]).unwrap().get("output_coverage"), Some(&Value::Null));
 }

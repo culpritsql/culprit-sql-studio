@@ -208,18 +208,16 @@ mod tests {
 
     #[test]
     fn a_person_reads_which_server_gave_no_connection_and_what_to_look_at() {
-        let mut said = [ConnectionStep::Connecting, ConnectionStep::SigningIn].map(|step| {
+        let said = [ConnectionStep::Connecting, ConnectionStep::SigningIn].map(|step| {
             let (_, error) = stopped_at(step, CollectionStop::TimedOut);
             assert_eq!(error.code, ErrorCode::ConnectionFailed, "its server can't be used, whichever read asked");
-            let waited = format::duration(0.0);
             assert!(!error.message.contains("cancel"), "{}", error.message);
-            (error.message.replace(&waited, "0 ms"), error.hint.unwrap())
+            // The elapsed time can contain a decimal point. Only the sentence ends with a period and a space.
+            let (before, after) = error.message.split_once("within ").unwrap();
+            let (elapsed, detail) = after.split_once(". ").unwrap();
+            assert!(elapsed.starts_with(|c: char| c.is_ascii_digit()), "{elapsed}");
+            (format!("{before}within N. {detail}"), error.hint.unwrap())
         });
-        for (message, _) in &mut said {
-            // The test itself takes a few microseconds.
-            let (before, after) = message.split_once("within ").unwrap();
-            *message = format!("{before}within N{}", &after[after.find([',', '.']).unwrap()..]);
-        }
         assert_eq!(
             said.each_ref().map(|(message, hint)| (message.as_str(), hint.as_str())),
             [

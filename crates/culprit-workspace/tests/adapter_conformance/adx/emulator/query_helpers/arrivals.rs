@@ -199,10 +199,10 @@ pub(super) async fn assert_arrivals(
     emulator: &Arc<Emulator>,
     template: &CommittedRange,
     description: &DerivedDiagnosisDescription,
+    check: ArrivalCase,
 ) {
     let copies = Copies::new(emulator, "Arrivals", template, description);
     let deadlock = published_deadlock(emulator).await;
-    let name = copies.name;
     let began = copies.now().await;
     let mut steps = vec![began.clone()];
     for step in 0..STEPS {
@@ -213,6 +213,17 @@ pub(super) async fn assert_arrivals(
         let expected = if step == 0 { vec![(database.to_owned(), episode)] } else { vec![] };
         assert_eq!(copies.named_as_held_back().await, expected, "until its first record arrives");
     }
+    match check {
+        ArrivalCase::Timeline => assert_timeline(&copies, &steps).await,
+        ArrivalCase::IncidentAlerts => assert_ranked_alerts(&copies, &steps, Alert::Incidents, 0..STEPS).await,
+        ArrivalCase::FirstFindingAlerts => assert_ranked_alerts(&copies, &steps, Alert::Findings, 0..1).await,
+        ArrivalCase::LaterFindingAlerts => assert_ranked_alerts(&copies, &steps, Alert::Findings, 1..STEPS).await,
+    }
+}
+
+async fn assert_timeline(copies: &Copies<'_>, steps: &[String]) {
+    let name = copies.name;
+    let began = &steps[0];
     for (step, times) in steps.windows(2).enumerate() {
         let history = format!(
             "{name}NewIncidentWindow(datetime({}),datetime({}),datetime({})) | project ConnectionAlias,Number=tostring(tolong(Revision)),Current=tolower(tostring(ConfiguredRules))",
@@ -227,25 +238,7 @@ pub(super) async fn assert_arrivals(
         let new = copies.strings(new, &["EventPosition"]).await;
         assert_new_deadlocks(step, new.into_iter().flatten().collect());
     }
-    let named = format!(
-        "{}\n| where Kind == {} | project ConnectionAlias,BothTimes=tostring(isnotempty(SeenFrom) and isnotempty(ArrivedAt))",
-        copies.alarm(0),
-        text(NAMED_INCIDENT)
-    );
-    let named = copies.strings(named, &["ConnectionAlias", "BothTimes"]).await;
-    let named = named.into_iter().map(|row| (row[0].clone(), row[1].eq_ignore_ascii_case("true")));
-    assert_both_times(&named.collect::<Vec<_>>());
-
-    let sums = format!(
-        "{}\n| summarize Alarms=tostring(count()),Incidents=tostring(tolong(sum(Value))) by Kind | order by Kind asc | project Kind,Alarms,Incidents",
-        copies.alarm(0)
-    );
-    let (named, others) = alarms(0);
-    let expected = [
-        [NAMED_INCIDENT.to_owned(), named.to_string(), named.to_string()],
-        [OTHER_INCIDENTS.to_owned(), "1".to_owned(), others.to_string()],
-    ];
-    assert_eq!(copies.strings(sums, &["Kind", "Alarms", "Incidents"]).await, expected);
+    assert_incident_alarm(copies).await;
 
     let (database, first_seen, last_seen) = OVER;
     let over = format!(
@@ -255,22 +248,7 @@ pub(super) async fn assert_arrivals(
     let over = copies.strings(over, &["Open", "First", "Last"]).await;
     assert_eq!(over, [["false".to_owned(), first_seen.to_string(), last_seen.to_string()]], "it says that it's over");
 
-    for database in databases() {
-        for (step, times) in steps.windows(2).enumerate() {
-            for (alert, function) in [(Alert::Incidents, "NewIncidents"), (Alert::Findings, "NewHighFindings")] {
-                let told = format!(
-                    "{name}{function}({},datetime({}),datetime({}),datetime({})) | order by Rank asc | project CaseId,Cases=tostring(Cases)",
-                    text(database),
-                    times[0],
-                    times[1],
-                    times[1]
-                );
-                let told = copies.strings(told, &["CaseId", "Cases"]).await;
-                let told = told.into_iter().map(|row| (row[0].clone(), row[1].parse().unwrap()));
-                assert_told(database, step, alert, &told.collect::<Vec<_>>());
-            }
-        }
-    }
+    let emulator = copies.emulator;
     // Without the policy nobody knows when something arrived. Then no alert is raised, and the availability says why.
     let dated = format!("{name}UndatedArrivals(now())");
     assert_eq!(count(emulator, &dated).await, 0);
@@ -279,6 +257,58 @@ pub(super) async fn assert_arrivals(
     copies.deliver(&copies.now().await, &[undated]);
     emulator.management(true, ".alter table CulpritPublishedRangesV1 policy ingestiontime true");
     assert_eq!(count(emulator, &dated).await, 1);
+    let restored = Row { range_id: "1".repeat(64), read_ended: 0, ..arriving(0).remove(0) };
+    copies.deliver(&copies.now().await, &[restored]);
+    assert_eq!(count(emulator, &dated).await, 1, "new publications have dates again");
+}
+
+/// Both the labels and totals must describe the very same evaluation of the rolling alarm.
+async fn assert_incident_alarm(copies: &Copies<'_>) {
+    let query = format!(
+        "{}\n| project Kind,ConnectionAlias,BothTimes=tostring(isnotempty(SeenFrom) and isnotempty(ArrivedAt)),Incidents=tostring(tolong(Value))",
+        copies.alarm(0)
+    );
+    let rows = copies.strings(query, &["Kind", "ConnectionAlias", "BothTimes", "Incidents"]).await;
+    let mut labels = Vec::new();
+    let mut totals = BTreeMap::<String, (usize, usize)>::new();
+    for row in rows {
+        let [kind, alias, both, incidents] = <[String; 4]>::try_from(row).unwrap();
+        if kind == NAMED_INCIDENT {
+            labels.push((alias, both.eq_ignore_ascii_case("true")));
+        }
+        let (alarms, cases) = totals.entry(kind).or_default();
+        *alarms += 1;
+        *cases += incidents.parse::<usize>().unwrap();
+    }
+    assert_both_times(&labels);
+    let (named, others) = alarms(0);
+    assert_eq!(
+        totals,
+        BTreeMap::from([(NAMED_INCIDENT.to_owned(), (named, named)), (OTHER_INCIDENTS.to_owned(), (1, others))])
+    );
+}
+
+/// Each alias goes through real resource selection, ranking and truncation in the installed function.
+async fn assert_ranked_alerts(copies: &Copies<'_>, steps: &[String], alert: Alert, windows: std::ops::Range<usize>) {
+    assert!(!windows.is_empty(), "each alert check must exercise at least one window");
+    let name = copies.name;
+    let function = match alert {
+        Alert::Incidents => "NewIncidents",
+        Alert::Findings => "NewHighFindings",
+    };
+    for step in windows {
+        let (from, until) = (&steps[step], &steps[step + 1]);
+        eprintln!("Owned emulator {function} window {} of {STEPS}", step + 1);
+        for database in databases() {
+            let told = format!(
+                "{name}{function}({},datetime({from}),datetime({until}),datetime({until})) | order by Rank asc | project CaseId,Cases=tostring(Cases)",
+                text(database)
+            );
+            let told = copies.strings(told, &["CaseId", "Cases"]).await;
+            let told = told.into_iter().map(|row| (row[0].clone(), row[1].parse().unwrap()));
+            assert_told(database, step, alert, &told.collect::<Vec<_>>());
+        }
+    }
 }
 
 /// Which findings each list has if several analyses tell of the same read or of the same cause.

@@ -370,11 +370,11 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
     fn incident<'a>(
         &'a self,
         resource: &'a PublishedResourceSelector,
-        around: &'a str,
+        time: IncidentTime<'a>,
         cancellation: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(around, "2020-01-01T12:00:00Z");
+        assert_eq!(time, IncidentTime::Around("2020-01-01T12:00:00Z"));
         assert!(!cancellation.is_cancelled());
         resource.validate().unwrap();
         Box::pin(async move { Ok(self.report.lock().unwrap().take().unwrap()) })
@@ -627,7 +627,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Awa
     fn incident<'a>(
         &'a self,
         _: &'a PublishedResourceSelector,
-        _: &'a str,
+        _: IncidentTime<'a>,
         token: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a> {
         Box::pin(self.outcome(token))
@@ -719,7 +719,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
     fn incident<'a>(
         &'a self,
         _: &'a PublishedResourceSelector,
-        _: &'a str,
+        _: IncidentTime<'a>,
         _: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a> {
         Box::pin(async move {
@@ -899,7 +899,7 @@ async fn dropping_outer_request_signals_its_existing_reader_cancellation() {
         fn incident<'a>(
             &'a self,
             _: &'a PublishedResourceSelector,
-            _: &'a str,
+            _: IncidentTime<'a>,
             token: &'a CancellationToken,
         ) -> WarehouseIncidentTask<'a> {
             Box::pin(async move {
@@ -1190,7 +1190,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Del
     fn incident<'a>(
         &'a self,
         _: &'a PublishedResourceSelector,
-        _: &'a str,
+        _: IncidentTime<'a>,
         _: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })

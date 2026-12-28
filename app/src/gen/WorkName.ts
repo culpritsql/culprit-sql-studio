@@ -3,7 +3,7 @@ import type { OriginalName } from "./OriginalName";
 import type { WorkKind } from "./WorkKind";
 
 /**
- * What a row recorded of its work, in short. Two rows with the same name ran the same.
+ * The native location of the work. For a statement, compare the recorded query hash as well.
  */
 export type WorkName = { kind: WorkKind, 
 /**

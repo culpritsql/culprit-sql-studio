@@ -373,23 +373,40 @@ jobs:
         with:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Check isolation and cleanup of the Kusto fixtures
+        run: python3 -B -m unittest discover -s dev -p test_smoke_adx.py
       - name: Run the offline adapter conformance suites
         run: "cargo test --locked -p culprit-workspace --features adapter-conformance --test all adapter_conformance::"
-      # These modules hold tests that need no server, beside the live ones. No other job builds them.
-      - name: Test the parts of the live fixtures that need no server
-        run: |
-          cargo test --locked -p culprit-workspace -p culprit-mysql-provider --lib --features culprit-workspace/store-adx,culprit-workspace/recovery-azure,culprit-workspace/postgres-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/mssql-native-tests,culprit-workspace/yugabyte-native-tests -- \
-            context_tests:: tests::monitoring:: transaction_metadata:: native_test_support::
       - name: Blob conditional writes and recovery in an owned Azurite fixture
         run: python3 -B dev/smoke-delivery.py
       # Functional mappings, completion gates, duplicate handling and complete observation sets only.
       # Kusto emulator does not support ARM and its license prohibits benchmarking.
       - name: Execute the production schema, mappings and canonical functions in Kusto
-        run: python3 -B dev/smoke-adx.py
+        run: python3 -B dev/smoke-adx.py --parallel
       - name: S3 conditional recovery and ClickHouse delivery across restart
         run: python3 -B dev/smoke-s3.py
       - name: Execute ClickHouse delivery, exact receipts and canonical views
         run: python3 -B dev/smoke-clickhouse.py
+
+  # The source and process fixtures use library test binaries and the CLI. Keep the shared
+  # adapter-conformance binary and all four of its live stores together in the job above.
+  collector-lifecycle:
+    name: Collector source and process lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # These modules hold tests that need no server, beside the live ones. No other job builds them.
+      - name: Test the parts of the live fixtures that need no server
+        run: |
+          cargo test --locked -p culprit-workspace -p culprit-mysql-provider --lib --features culprit-workspace/store-adx,culprit-workspace/recovery-azure,culprit-workspace/postgres-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/mssql-native-tests,culprit-workspace/yugabyte-native-tests -- \
+            context_tests:: tests::monitoring:: transaction_metadata:: native_test_support::
       - name: Read a live ClickHouse source with its own SQL
         run: python3 -B dev/smoke-clickhouse-source.py
       # The real program with a real archive and a real warehouse, killed while its queue is full.

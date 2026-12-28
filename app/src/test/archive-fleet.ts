@@ -28,6 +28,11 @@ export function sampleRow(overrides: Partial<WarehouseFleetRow> = {}): Warehouse
     recent_changes: 0,
     needs_attention: false,
     input_read_complete: true,
+    output_coverage: {
+      incidents: { state: "evaluated" },
+      findings: { state: "evaluated" },
+      changes: { state: "evaluated" },
+    },
     limitations: [],
     ...overrides,
   };

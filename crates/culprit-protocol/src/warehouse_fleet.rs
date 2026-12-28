@@ -1,9 +1,9 @@
 //! Source-free triage of authenticated archive publications.
 use crate::{
     CollectedEvidenceMetrics, DamagedRows, PublishedResourceSelector, PublishedResourceWindow,
-    published_resources::field,
+    derived_diagnosis::DerivedLeftOut, published_resources::field,
 };
-use culprit_model::{EngineId, Result, SharedResourceKind, valid_digest};
+use culprit_model::{EngineId, Result, SharedResourceKind, derived_diagnosis::DerivedOutputCoverageSet, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -182,6 +182,12 @@ pub struct WarehouseFleetRowFacts {
     pub recent_regressions: u32,
     pub recent_changes: u32,
     pub input_read_complete: bool,
+    /// What the selected diagnosis evaluated. A zero also requires a complete read. Raw captures have no diagnosis.
+    pub output_coverage: Option<DerivedOutputCoverageSet>,
+    /// Omitted output is independent of whether the analysis ran and its inputs were complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub left_out: Option<DerivedLeftOut>,
     pub limitations: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -289,7 +295,7 @@ pub enum CollectorConnectionOutcome {
 mod tests {
     use super::*;
     use crate::IncidentDatabaseSelector;
-    use culprit_model::identity::DatabaseIdentity;
+    use culprit_model::{derived_diagnosis::DerivedOutputCoverage::Evaluated, identity::DatabaseIdentity};
 
     #[test]
     fn fleet_request_validates_bounds_digests_and_filter_labels() {
@@ -348,6 +354,12 @@ mod tests {
             recent_regressions: 0,
             recent_changes: 1,
             input_read_complete: true,
+            output_coverage: Some(DerivedOutputCoverageSet {
+                incidents: Evaluated,
+                findings: Evaluated,
+                changes: Evaluated,
+            }),
+            left_out: None,
             limitations: vec![],
             telemetry: None,
         };
@@ -356,6 +368,8 @@ mod tests {
         let encoded = serde_json::to_value(&ordinary).unwrap();
         assert_eq!(encoded["needs_attention"], false);
         assert_eq!(encoded["recent_changes"], 1);
+        assert_eq!(encoded["output_coverage"]["incidents"]["state"], "evaluated");
+        assert!(encoded.get("left_out").is_none());
         assert!(encoded.get("facts").is_none());
         for observed in [
             WarehouseFleetRowFacts { active_incidents: 1, ..facts.clone() },
