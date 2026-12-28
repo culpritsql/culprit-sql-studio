@@ -2271,6 +2271,31 @@ mod tests {
     }
 
     #[test]
+    fn a_capped_read_reports_its_precise_omission_instead_of_also_claiming_a_prefix() {
+        let failures = FailureKindsPart { read: 2, of: 5, enough_left_out: 1 };
+        let log = UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() };
+        let count = UnreadCount { column: "calls".into(), rows: 3, rows_left_out: true };
+        let capped = |name: &str, stopped| StateSourceCoverage {
+            stopped: Some(stopped),
+            ..StateSourceCoverage::observed(name.into(), 2, false)
+        };
+        let kinds = capped("failures", CollectionStop::RowLimit).with_part(Some(SourcePart::FailureKinds(failures)));
+        let entries =
+            StateSourceCoverage { unread_log: Some(log.clone()), ..capped("entries", CollectionStop::ByteLimit) };
+        let counts = capped("statistics", CollectionStop::RowLimit).with_unread_counts(vec![count.clone()]);
+        for (coverage, omission) in [
+            (kinds, failures.message("failures")),
+            (entries, log.message("entries")),
+            (counts, count.message("statistics")),
+        ] {
+            assert!(coverage.is_valid(), "{coverage:?}");
+            let outcome = read_outcome(&coverage, 2, true).unwrap();
+            assert_eq!(outcome.state, SourceState::Partial);
+            assert_eq!(outcome.reason_text().unwrap(), omission.render());
+        }
+    }
+
+    #[test]
     fn a_read_of_the_most_frequent_failures_says_how_many_kinds_it_left_out() {
         let read = |read, of, enough_left_out| {
             let part = SourcePart::FailureKinds(FailureKindsPart { read, of, enough_left_out });

@@ -101,3 +101,42 @@ pub struct PresentIndexPart {
     /// Its own build ended well.
     pub valid: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_foreign_partition_leaves_no_work_only_after_the_local_parts_are_complete() {
+        let foreign = RelationName { schema: "archive".into(), name: "orders_2020".into() };
+        let mut missing = MissingIndexParts { foreign: Some(foreign), ..Default::default() };
+        assert!(missing.has_all_it_can());
+        missing.count = 1;
+        assert!(!missing.has_all_it_can());
+        assert!(!MissingIndexParts::default().has_all_it_can());
+    }
+
+    #[test]
+    fn only_an_unfinished_detached_index_on_a_leaf_can_still_be_building() {
+        use PartitionKind::{Partitioned, Table};
+
+        let part = |partition, present| MissingIndexPart {
+            schema: "shop".into(),
+            table: "orders_2026".into(),
+            partition,
+            part_of: PartOwner::Listed(0),
+            present,
+        };
+        let index = |attached, valid| PresentIndexPart { name: "orders_by_account".into(), attached, valid };
+        let building = part(Table, Some(index(false, false)));
+        assert_eq!(building.awaited(), building.present.as_ref());
+        for other in [
+            part(Table, None),
+            part(Table, Some(index(false, true))),
+            part(Table, Some(index(true, false))),
+            part(Partitioned, Some(index(false, false))),
+        ] {
+            assert_eq!(other.awaited(), None, "{other:?}");
+        }
+    }
+}

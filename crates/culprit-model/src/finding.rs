@@ -474,18 +474,10 @@ pub struct SeverityCount {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_finding_with_a_number_that_is_not_finite_is_known() {
-        type Change = fn(&mut Finding<()>, f64);
-        let changes: [Change; 4] = [
-            |one, value| one.impact.score = value,
-            |one, value| one.impact.db_time_share = Some(value),
-            |one, value| one.impact.time_ms_per_day = Some(value),
-            |one, value| one.metrics[0].value = value,
-        ];
-        let check = CheckId::parse("fixture").unwrap();
-        let usual = Finding {
-            id: FindingId::new(&check, "usual").unwrap(),
+    fn finding(check: &str, subject: &str) -> Finding<()> {
+        let check = CheckId::parse(check).unwrap();
+        Finding {
+            id: FindingId::new(&check, subject).unwrap(),
             check,
             category: Category::Queries,
             severity: Severity::Low,
@@ -493,7 +485,7 @@ mod tests {
             confidence: Confidence::High,
             title: String::new(),
             summary: String::new(),
-            subject: Subject { kind: SubjectKind::Table, name: "orders".into() },
+            subject: Subject { kind: SubjectKind::Table, name: subject.into() },
             impact: Default::default(),
             metrics: vec![Metric::new("Rows", 1.0, crate::Unit::Count)],
             queries: Vec::new(),
@@ -504,7 +496,27 @@ mod tests {
             last_seen: None,
             inactive: false,
             facts: (),
-        };
+        }
+    }
+
+    #[test]
+    fn only_findings_from_the_same_check_measure_the_same_work() {
+        let earlier = finding("table.size", "orders");
+        let later = finding("table.size", "invoices").map_facts(|_| 12_u64);
+        assert!(earlier.is_measured_like(&later));
+        assert!(!earlier.is_measured_like(&finding("table.writes", "orders")));
+    }
+
+    #[test]
+    fn a_finding_with_a_number_that_is_not_finite_is_known() {
+        type Change = fn(&mut Finding<()>, f64);
+        let changes: [Change; 4] = [
+            |one, value| one.impact.score = value,
+            |one, value| one.impact.db_time_share = Some(value),
+            |one, value| one.impact.time_ms_per_day = Some(value),
+            |one, value| one.metrics[0].value = value,
+        ];
+        let usual = finding("fixture", "orders");
         assert!(usual.has_finite_numbers(), "a number that is absent is no problem");
         for change in changes {
             for (value, is_finite) in [(0.0, true), (f64::MAX, true), (f64::NAN, false), (f64::INFINITY, false)] {

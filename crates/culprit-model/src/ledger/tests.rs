@@ -103,6 +103,17 @@ fn page() -> HourPage {
 }
 
 #[test]
+fn the_end_of_an_hour_can_arrive_before_the_hour_is_complete() {
+    let mut hour = HourPage { covered: part(0, 900), ..page() };
+    assert!(!hour.is_over());
+    hour.covered.add(&part(1800, 3600));
+    assert!(hour.is_over());
+    assert!(!hour.is_whole());
+    hour.covered.add(&part(900, 1800));
+    assert!(hour.is_over() && hour.is_whole());
+}
+
+#[test]
 fn an_hour_with_a_gap_or_with_skipped_statements_is_not_whole() {
     let whole = |covered, skipped| HourPage { covered, skipped, ..page() }.is_whole();
     assert!(whole(Covered::whole(), false));

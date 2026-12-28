@@ -200,6 +200,23 @@ fn a_view_of_one_moment_says_of_each_source_why_it_is_missing_and_nothing_twice(
 }
 
 #[test]
+fn an_empty_read_can_hide_rows_even_without_a_known_server_platform() {
+    const NOTES: Source = source("notes", &[DeclaredRight::to_every_row("SEE NOTES")], &[]);
+    let mut read = Coverage::default();
+    read.completed(&NOTES, 0);
+    read.completed(&TABLES, 0);
+    let coverage = read.seen_with(|right| {
+        assert_eq!(right, "SEE NOTES");
+        Held::No
+    });
+    let outcomes = coverage.outcomes();
+    let state = |source: &Source| outcomes.iter().find(|row| row.source.as_str() == source.name).unwrap().state;
+    assert_eq!(state(&NOTES), SourceState::Partial);
+    assert_eq!(state(&TABLES), SourceState::Empty);
+    assert_eq!(coverage.closed()[0].right, named("SEE NOTES"));
+}
+
+#[test]
 fn a_list_that_the_server_shortens_without_a_word_is_whole_only_if_the_login_sees_every_row() {
     const HIDING: &[DeclaredRight] = &[
         DeclaredRight::on_platforms("SEE NOTES + READ LISTS", &[NEW]).shows_every_row_with("SEE NOTES"),
