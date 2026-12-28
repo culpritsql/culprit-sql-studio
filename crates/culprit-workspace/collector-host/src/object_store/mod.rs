@@ -34,6 +34,7 @@ use watched::Watched;
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
+#[cfg(any(test, feature = "test-support"))]
 fn transport_error() -> culprit_model::Error {
     DeliveryProblem::Transport.error()
 }
