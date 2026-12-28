@@ -500,12 +500,24 @@ fn typescript_block_comments_do_not_nest_and_strings_keep_comment_markers() {
 #[test]
 fn an_unlisted_native_literal_keeps_the_missing_key_fallback() {
     let key = crate::key!("no.such.browser.key");
+    assert!(!has_registered_catalog_key(key));
+    assert!(!matches_catalog_phrase(key, key));
     assert_eq!(t(key, &[]), key);
+}
+
+#[test]
+fn a_catalog_phrase_must_match_a_bundled_translation_exactly() {
+    let key = crate::owner_catalog_key!("model", "common.duration.ms");
+    for phrase in all().values().filter_map(|lang| lang.said(key)) {
+        assert!(matches_catalog_phrase(key, phrase));
+        assert!(!matches_catalog_phrase(key, &format!("{phrase} ")));
+    }
 }
 
 #[test]
 fn owner_key_matches_its_fragment_in_both_builds() {
     const KEY: CatalogKey<'static> = crate::owner_catalog_key!("model", "common.duration.ms");
+    assert!(has_registered_catalog_key(KEY));
     assert_eq!(catalog_key_text(KEY), "common.duration.ms");
     assert!(!catalog_key_belongs_to("feature.plans", catalog_key_text(KEY)));
 }

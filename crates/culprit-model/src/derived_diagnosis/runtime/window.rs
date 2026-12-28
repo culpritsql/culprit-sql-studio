@@ -166,13 +166,31 @@ pub fn admit_limit(limits: &mut Vec<CollectedAnalysisLimitation>, next: Collecte
 
 #[cfg(test)]
 mod tests {
-    use super::{endpoint, plans};
+    use super::{admit_limit, endpoint, plans};
     use crate::{
-        derived_diagnosis::CollectedAnalysisLimit,
+        derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, LimitedPart},
         identity::{NativePlanIdentity, NativeQueryIdentity},
         workload::PlanVariant,
     };
     use std::cmp::Ordering;
+
+    #[test]
+    fn only_a_repeated_reason_for_the_same_query_is_folded_together() {
+        use CollectedAnalysisLimit::{CounterPrecision, MetricNotProjected};
+
+        let query = |id: &str| Some(LimitedPart::Query(id.into()));
+        let expected = [
+            (query("orders"), CounterPrecision),
+            (query("orders"), MetricNotProjected),
+            (query("invoices"), CounterPrecision),
+        ];
+        let mut limitations = Vec::new();
+        for (about, reason) in expected.iter().cloned().chain([expected[0].clone()]) {
+            admit_limit(&mut limitations, CollectedAnalysisLimitation::new(about, reason));
+        }
+        let kept = limitations.into_iter().map(|limit| (limit.about, limit.reason)).collect::<Vec<_>>();
+        assert_eq!(kept, expected);
+    }
 
     fn fragment() -> PlanVariant<u64> {
         PlanVariant {

@@ -112,6 +112,27 @@ fn it_is_over_after_three_quiet_hours_that_were_read() {
     assert_eq!(after(&opened, 101, &[], &quiet([98, 99, 100, 101])), AfterHour::Undecided);
 }
 
+#[test]
+fn a_review_needs_three_distinct_complete_hours_from_one_history() {
+    let opened = heavy(100, HeavyMeasure::FailedRuns, true);
+    let known = |hour| at(hour, page(1, Covered::whole(), &[]));
+    let review = |last| {
+        let pages = [known(101), known(102), last];
+        after(&opened, 103, &[], &Ledger::of(pages, hours_to_follow(UtcHour(103))))
+    };
+    assert_eq!(review(known(103)), AfterHour::Inconclusive);
+    assert_eq!(review(known(102)), AfterHour::Undecided);
+    let mut skipped = known(103);
+    skipped.skipped = true;
+    assert_eq!(review(skipped), AfterHour::Undecided);
+    let mut another = known(103);
+    another.source = "another".into();
+    assert_eq!(review(another), AfterHour::Undecided);
+    assert_eq!(review(at(103, page(1, part(0, 1800), &[]))), AfterHour::Undecided);
+    let unfinished = RecordedHour { until: time(103, 30), ..read(103, &[]) };
+    assert_eq!(after_since(&opened, 100, &unfinished, &quiet(101..104)), AfterHour::Undecided);
+}
+
 /// The first capture of hour 101 said that it goes on. A later one had more of what the others did, so the share is small.
 #[test]
 fn an_hour_in_which_it_went_on_never_counts_as_quiet() {

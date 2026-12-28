@@ -1,7 +1,10 @@
 //! A competing original can change the result even when a tie leaves no selected head.
 //! Authenticate every eligible candidate before the ranking is allowed to supply context.
 use super::{
-    CatalogRow, CatalogSource, qualify,
+    CatalogRow, CatalogSource,
+    history::CatalogHistory,
+    pair::{Candidates, SelectedPair},
+    qualify,
     subjects::{Subjects, objects_in, rows_of_gone_tables},
 };
 use crate::{
@@ -9,7 +12,7 @@ use crate::{
     original_projection::{
         OriginalProjection, SelectedOriginals, admit_records_in, invalid,
         references::verified_range,
-        settings::{self, projection::SettingSource, recorded::RecordedSettings},
+        settings::{projection::SettingSource, recorded::RecordedSettings},
         state::{SnapshotEnvelope, SnapshotRow, complete_catalog},
         validate_native_records,
     },
@@ -18,7 +21,7 @@ use culprit_model::{Result, Roster, derived_diagnosis::DerivedContextIssue as Is
 use culprit_protocol::{
     CatalogHeads, DatasetFields, RetainedRecord, StateSnapshotDescription,
     derived_diagnosis::JUDGED_INPUT,
-    saved_catalog::ChangedRows,
+    saved_catalog::{CatalogFamily, ChangedRows},
     settings::SettingObservation,
     synthesis_catalog::{CatalogPolicy, CatalogRole, SavedNumbers, SavedObject},
 };
@@ -37,7 +40,8 @@ struct Candidate<'a, Row: RetainedRecord, Dataset> {
 
 pub struct ReplayCatalog<'a, Row: RetainedRecord> {
     pub selection: CatalogSelection<'a, Row>,
-    pub changes: settings::Selection<'a, Row>,
+    pub settings: SelectedPair<'a, Row>,
+    pub history: Option<CatalogHistory<'a, Row>>,
     pub primary_settings: Option<RecordedSettings<'a, Row>>,
 }
 
@@ -99,7 +103,24 @@ where
             })
     }
 
-    /// A replay interprets catalog coverage and settings intervals from the very same originals.
+    /// A catalog may supply context for many diagnoses. Only its own publication emits its changes.
+    fn history(&self, policy: &CatalogPolicy) -> Result<Option<CatalogHistory<'a, D::Row>>> {
+        if !matches!(self.role, CatalogRole::Primary) {
+            return Ok(None);
+        }
+        let source = self.primary.source();
+        let header = source.catalog_snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        let Some(family) = CatalogFamily::of(&header.dataset) else { return Ok(None) };
+        let mut candidates = Candidates::new(self.primary.collected_from())?;
+        candidates.consider(JUDGED_INPUT.into(), self.primary, header, qualify(policy, source, source))?;
+        for entry in self.candidates().filter(|entry| entry.header.dataset == header.dataset) {
+            let scope = qualify(policy, source, entry.original.source());
+            candidates.consider(entry.input, entry.original, entry.header, scope)?;
+        }
+        Ok(Some(CatalogHistory { family, selected: candidates.finish()? }))
+    }
+
+    /// A replay interprets catalog coverage and changes from the very same originals.
     pub fn replay(
         originals: &SelectedOriginals<'a, D::Row>,
         policy: CatalogPolicy,
@@ -115,7 +136,7 @@ where
         } else {
             Self::companions(primary, originals.all())
         };
-        let mut settings = settings::Candidates::new(primary.collected_from())?;
+        let mut settings = Candidates::new(primary.collected_from())?;
         let mut primary_settings = None;
         if let Some(header) = primary.source().snapshot().filter(|header| header.dataset == DatasetFields::Settings) {
             if primary.source().has_settings_acquisition() {
@@ -130,8 +151,9 @@ where
                 qualify(&policy, primary.source(), primary.source()),
             )?;
         }
+        let history = inputs.history(&policy)?;
         let selection = inputs.rank(policy, roster, Some(&mut settings))?;
-        Ok(ReplayCatalog { selection, changes: settings.finish()?, primary_settings })
+        Ok(ReplayCatalog { selection, history, settings: settings.finish()?, primary_settings })
     }
 
     pub fn select(self, policy: CatalogPolicy, roster: &Roster) -> Result<CatalogSelection<'a, D::Row>> {
@@ -142,7 +164,7 @@ where
         self,
         policy: CatalogPolicy,
         roster: &Roster,
-        mut settings: Option<&mut settings::Candidates<'a, D::Row>>,
+        mut settings: Option<&mut Candidates<'a, D::Row>>,
     ) -> Result<CatalogSelection<'a, D::Row>> {
         let mut heads = match self.role {
             CatalogRole::Primary => {

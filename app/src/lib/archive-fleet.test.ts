@@ -179,7 +179,7 @@ describe("archived plan & window compare", () => {
     // Another analysis of the same window found nothing with this check, and that doesn't settle it.
     const description = without.published[0]!.context.description;
     without.published.push({ ...without.published[0]!, context: { ...without.published[0]!.context,
-      description: { ...description, left_out: { incidents: 0, findings: { "missing-index": 1 } } } } });
+      description: { ...description, left_out: { incidents: 0, changes: 0, findings: { "missing-index": 1 } } } } });
     const { resolvedFindings, uncompared } = compareArchivedFindings(saved, [without]);
     expect(resolvedFindings?.map(({ finding }) => finding.id)).toEqual(["other"]);
     expect(uncompared).toBe(1);

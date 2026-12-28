@@ -418,6 +418,7 @@ mod tests {
                     }),
                     left_out: culprit_protocol::derived_diagnosis::DerivedLeftOut::new(
                         1,
+                        2,
                         ["private-check", "private-check", "other-check"],
                     ),
                     limitations: vec![],
@@ -471,6 +472,7 @@ mod tests {
         assert_eq!(fleet_json["rows"][0]["output_coverage"]["findings"]["state"], "evaluated");
         assert_eq!(fleet_json["rows"][0]["incidents_omitted"], 1);
         assert_eq!(fleet_json["rows"][0]["findings_omitted"], 3);
+        assert_eq!(fleet_json["rows"][0]["changes_omitted"], 2);
         assert!(!fleet_json.to_string().contains("private-check"));
         assert_eq!(fleet_json["rows"][0]["recent_changes"], 3);
         assert_eq!(fleet_json["rows"][0]["recent_regressions"], 1);

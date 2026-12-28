@@ -809,6 +809,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedFindingEvaluations::export(&config).unwrap();
     derived_diagnosis::DerivedFindingScope::export(&config).unwrap();
     derived_diagnosis::DerivedLeftOut::export(&config).unwrap();
+    crate::saved_catalog::CatalogFamily::export(&config).unwrap();
     derived_diagnosis::DerivedChangeEvaluation::export(&config).unwrap();
     derived_diagnosis::DerivedChange::<()>::export(&config).unwrap();
     derived_diagnosis::DerivedFinding::<()>::export(&config).unwrap();

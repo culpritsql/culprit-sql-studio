@@ -56,3 +56,36 @@ fn a_gone_row_cannot_make_its_catalog_look_like_another_database() {
     let included = selected.originals.iter().map(|one| (one.input, one.kept().collect::<Vec<_>>()));
     assert_eq!(included.collect::<Vec<_>>(), [(0, vec![1]), (1, vec![0])]);
 }
+
+#[test]
+fn structural_history_uses_the_previous_read_of_this_dataset_and_requires_both_to_be_complete() {
+    use culprit_model::EngineId;
+    let compare = |previous: &Capture, current: &Capture, owner| {
+        let other = Capture::snapshot(Dataset::Tables, 3);
+        let (before, after, unrelated) = (previous.original(), current.original(), other.original());
+        let originals = [&after, &unrelated, &before];
+        let history = CatalogInputs::<Domain>::standalone(&after, &originals)
+            .unwrap()
+            .history(&CatalogPolicy::NOTHING_SAVED)
+            .unwrap()
+            .unwrap();
+        let mut issues = Vec::new();
+        let comparison = history
+            .compare(&EngineId::from_static(owner), &mut issues, |family, old, new| {
+                assert_eq!(family, CatalogFamily::Columns);
+                assert_eq!(old.capture(), before.capture());
+                assert_eq!(new.capture(), after.capture());
+                Ok(Ok(Vec::new()))
+            })
+            .unwrap();
+        (comparison.is_some(), issues)
+    };
+    let previous = Capture::snapshot(Dataset::Columns, 2);
+    let current = Capture::snapshot(Dataset::Columns, 4);
+    let mut partial = Capture::snapshot(Dataset::Columns, 3);
+    partial.header().sources = vec![StateSourceCoverage::observed("statements".into(), 0, false)];
+    assert_eq!(compare(&previous, &current, "test-owner"), (true, vec![]));
+    assert_eq!(compare(&previous, &current, "another"), (false, vec![Issue::UnqualifiedCatalogScope]));
+    assert_eq!(compare(&partial, &current, "test-owner"), (false, vec![Issue::PartialCatalog]));
+    assert_eq!(compare(&previous, &partial, "test-owner"), (false, vec![Issue::PartialCatalog]));
+}

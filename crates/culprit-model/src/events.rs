@@ -3,7 +3,7 @@
 mod record;
 mod table;
 pub use record::{ChangeEvent, in_range, in_utc_range, reconcile_records};
-pub use table::{EventTable, qualified_subject};
+pub use table::{EventTable, lost_catalog_visibility, qualified_subject};
 
 use std::collections::BTreeSet;
 
@@ -387,6 +387,20 @@ pub fn correlate_for_grammar<Identity: crate::reports::jobs::NativeJobIdentity>(
 #[cfg(test)]
 mod ordering_tests {
     use super::{ChangeEvent, EventKind, EventSource, in_range, in_utc_range};
+
+    #[test]
+    fn a_settings_event_stays_bound_to_the_named_subject_and_the_exact_observation_pair() {
+        let (after, at) = ("2026-10-12T10:00:00Z", "2026-10-12T11:00:00Z");
+        let mut event = ChangeEvent::<()>::settings_change(Some("max_connections"), (after, at), "Limit changed");
+        assert!(event.matches_settings_comparison(after, at));
+        assert!(!event.matches_settings_comparison(at, after));
+        event.object = Some("work_mem".into());
+        assert!(!event.matches_settings_comparison(after, at));
+        event.object = None;
+        assert!(!event.matches_settings_comparison(after, at));
+        let folded = ChangeEvent::<()>::settings_change(None, (after, at), "Several limits changed");
+        assert!(folded.matches_settings_comparison(after, at));
+    }
 
     fn event(time: &str) -> ChangeEvent<()> {
         ChangeEvent::new(

@@ -80,6 +80,10 @@ impl<Identity> ChangeEvent<Identity> {
         }
     }
 
+    pub fn has_subject(&self, subject: &str) -> bool {
+        self.id == event_id(self.kind, subject, &self.at)
+    }
+
     /// One projected configuration name or a single summary for the whole comparison.
     pub fn settings_change(
         name: Option<&str>,
@@ -105,7 +109,7 @@ impl<Identity> ChangeEvent<Identity> {
             && self.until.is_none()
             && self.table.is_none()
             && !subject.is_empty()
-            && self.id == event_id(self.kind, subject, at)
+            && self.has_subject(subject)
     }
 
     pub fn from_catalog_change(change: crate::catalog::CatalogChangeEvent) -> Self {

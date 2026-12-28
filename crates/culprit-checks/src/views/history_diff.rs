@@ -1,5 +1,8 @@
 //! Portable scan-to-scan change timeline diffing and reconciliation with database-recorded events.
 
+mod retained;
+pub use retained::catalog_change;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::comparison::{
@@ -242,7 +245,7 @@ fn schema<Identity>(
     let (ta, mut tb) = (keyed(tables.before), keyed(tables.after));
     let gone = ta.keys().filter(|k| !tb.contains_key(*k)).count();
     // A login that lost its rights reads fewer tables without an error.
-    if tb.is_empty() || (ta.len() > 20 && gone * 2 > ta.len()) {
+    if culprit_model::events::lost_catalog_visibility(ta.len(), tb.len(), gone) {
         gaps.tell(List::Tables, Side::After);
         return;
     }

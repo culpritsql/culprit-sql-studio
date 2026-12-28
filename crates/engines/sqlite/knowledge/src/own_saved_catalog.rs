@@ -32,6 +32,7 @@ impl SavedCatalog for SqliteFact {
         listed_table: ListedTable::Never,
     };
     const SOURCES: CatalogSources = CatalogSources::AsRead;
+    const HISTORY: Option<culprit_protocol::saved_catalog::CompareCatalog<Self>> = None;
     type Table = TableStat;
     type Index = IndexStat;
     type Reading = ();

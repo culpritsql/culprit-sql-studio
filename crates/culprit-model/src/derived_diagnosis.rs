@@ -761,6 +761,33 @@ mod tests {
     use crate::CheckId;
 
     #[test]
+    fn only_a_participant_that_blocked_or_contributed_had_a_part_in_the_cause() {
+        use super::DerivedParticipantRole::*;
+
+        for role in [Affected, Ended, Context] {
+            assert!(!role.had_part(), "{role:?}");
+        }
+        for role in [IntermediateBlocker, HeadBlocker, LastKnownBlocker, Holder, Contributor] {
+            assert!(role.had_part(), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn competing_prepared_transaction_answers_stay_ambiguous_even_after_a_repeat() {
+        use super::PreparedTransaction::{self, OneOfSeveral};
+
+        let named = |name: &str, commit| PreparedTransaction::named(name.into(), [commit, "ROLLBACK PREPARED"]);
+        let first = named("one", "COMMIT PREPARED");
+        assert_eq!(first.clone().combine(first.clone()), first);
+        for other in [named("two", "COMMIT PREPARED"), named("one", "COMMIT")] {
+            let conflict = first.clone().combine(other.clone());
+            assert_eq!(conflict, OneOfSeveral);
+            assert_eq!(conflict.clone().combine(first.clone()), OneOfSeveral);
+            assert_eq!(other.combine(conflict), OneOfSeveral);
+        }
+    }
+
+    #[test]
     fn a_capture_without_a_check_names_the_checks_that_it_waits_for() {
         let limitation = |checks: &[&str]| {
             let checks = checks.iter().map(|name| CheckId::parse(name).unwrap()).collect();

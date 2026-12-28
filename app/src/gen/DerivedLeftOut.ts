@@ -5,6 +5,10 @@
  */
 export type DerivedLeftOut = { incidents: number, 
 /**
+ * Published events that did not fit alongside the other results.
+ */
+changes: number, 
+/**
  * How many findings of each check.
  */
 findings: { [key in string]: number }, };

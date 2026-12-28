@@ -360,7 +360,7 @@ async fn a_finding_that_cannot_be_saved_costs_only_itself_and_the_analysis_names
     assert_eq!(saved.len(), without.len() + 1);
     let of_check = saved.iter().filter(|finding| finding.check == CAPTURE_CHECK).collect::<Vec<_>>();
     assert_eq!(of_check.len(), 1);
-    assert_eq!(left_out.unwrap(), DerivedLeftOut::new(0, [CAPTURE_CHECK, CAPTURE_CHECK]).unwrap());
+    assert_eq!(left_out.unwrap(), DerivedLeftOut::new(0, 0, [CAPTURE_CHECK, CAPTURE_CHECK]).unwrap());
     let said = "2 findings couldn't be saved with this analysis. Their checks: controlled-capture (2).";
     assert!(limitations.contains(&said.into()) && !before.contains(&said.into()), "{limitations:?}");
 }

@@ -205,16 +205,17 @@ impl HeavyHour {
             return Weight::Unknown;
         };
         let (whole, rest) = (whole.size(), rest.max(other_rest));
-        if rest == Rest::ToCome || at_most > whole {
+        let is_heavy = |own| own >= self.least && own >= self.share * whole;
+        // Outside the ranking the exact run count can be unknown. If even the most failures
+        // possible fall short at the smallest run count, a larger count cannot change that.
+        if rest == Rest::Nothing && !is_heavy(most) {
+            return Weight::Light;
+        }
+        if rest == Rest::ToCome || at_most > whole || !is_heavy(least.size()) {
             return Weight::Unknown;
         }
-        let is_heavy = |own| own >= self.least && own >= self.share * whole;
         let extent = if rest == Rest::Lost { WorkExtent::AtLeast } else { WorkExtent::Exact };
-        match (is_heavy(least.size()), is_heavy(most)) {
-            (true, _) => Weight::Heavy(HourOfWork { own: least.size(), whole, extent }),
-            (false, false) if extent == WorkExtent::Exact => Weight::Light,
-            _ => Weight::Unknown,
-        }
+        Weight::Heavy(HourOfWork { own: least.size(), whole, extent })
     }
 }
 

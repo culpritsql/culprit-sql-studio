@@ -128,7 +128,7 @@ impl Replayed {
                     last_seen_at.clone_from(until);
                     None
                 }
-                AfterHour::Known | AfterHour::Undecided => None,
+                AfterHour::Known | AfterHour::Undecided | AfterHour::Inconclusive => None,
                 AfterHour::Lost => panic!("the rules are the same"),
             };
         }

@@ -12,15 +12,19 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model)]
 pub struct DerivedLeftOut {
     pub incidents: u32,
+    /// Published events that did not fit alongside the other results.
+    #[serde(default)]
+    pub changes: u32,
     /// How many findings of each check.
     pub findings: BTreeMap<String, u32>,
 }
 
 impl DerivedLeftOut {
     /// None if everything was saved. `checks` names the check of each finding.
-    pub fn new<'a>(incidents: usize, checks: impl IntoIterator<Item = &'a str>) -> Option<Self> {
+    pub fn new<'a>(incidents: usize, changes: usize, checks: impl IntoIterator<Item = &'a str>) -> Option<Self> {
         let incidents = u32::try_from(incidents).unwrap_or(u32::MAX);
-        let mut left_out = Self { incidents, ..Self::default() };
+        let changes = u32::try_from(changes).unwrap_or(u32::MAX);
+        let mut left_out = Self { incidents, changes, ..Self::default() };
         for check in checks {
             let findings = left_out.findings.entry(check.to_owned()).or_default();
             *findings = findings.saturating_add(1);
@@ -45,6 +49,9 @@ impl DerivedLeftOut {
             let checks = self.findings.iter().map(check).collect::<Vec<_>>().join(", ");
             said.push(culprit_model::t!("view.synthesis.context.left_out_findings", count = findings, checks = checks));
         }
+        if self.changes > 0 {
+            said.push(culprit_model::t!("view.synthesis.context.left_out_changes", count = self.changes));
+        }
         if self.incidents > 0 {
             said.push(culprit_model::t!("view.synthesis.context.left_out_incidents", count = self.incidents));
         }
@@ -57,20 +64,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn omitted_events_are_reported_independently_of_findings() {
+        let changes = DerivedLeftOut::new(0, 2, []).unwrap();
+        assert!(changes.is_valid());
+        assert_eq!(changes.limitations(), ["2 changes couldn't be saved with this analysis."]);
+    }
+
+    #[test]
     fn an_analysis_names_the_checks_whose_findings_it_left_out() {
-        assert_eq!(DerivedLeftOut::new(0, []), None);
-        let one = DerivedLeftOut::new(0, ["missing-index"]).unwrap();
+        assert_eq!(DerivedLeftOut::new(0, 0, []), None);
+        let one = DerivedLeftOut::new(0, 0, ["missing-index"]).unwrap();
         assert!(one.is_valid());
         let said = "1 finding couldn't be saved with this analysis. Its check: missing-index.";
         assert_eq!(one.limitations(), [said]);
-        let more = DerivedLeftOut::new(1, ["missing-index", "lock-time", "missing-index"]).unwrap();
+        let more = DerivedLeftOut::new(1, 0, ["missing-index", "lock-time", "missing-index"]).unwrap();
         assert!(more.is_valid());
         let said = [
             "3 findings couldn't be saved with this analysis. Their checks: lock-time, missing-index (2).",
             "1 incident couldn't be saved with this analysis.",
         ];
         assert_eq!(more.limitations(), said);
-        let incidents = DerivedLeftOut::new(2, []).unwrap();
+        let incidents = DerivedLeftOut::new(2, 0, []).unwrap();
         assert!(incidents.is_valid());
         assert_eq!(incidents.limitations(), ["2 incidents couldn't be saved with this analysis."]);
     }

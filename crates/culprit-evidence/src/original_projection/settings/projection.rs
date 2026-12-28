@@ -52,6 +52,16 @@ pub fn project(
             return Err(Issue::UnqualifiedCatalogScope);
         }
     }
+    // An option can be present in a complete read without having a value
+    // in the current mode. Keep its identity for the roster check. Neither
+    // a default nor a value on just one side can establish a change.
+    if purpose == SettingUse::History
+        && value.value.is_none()
+        && value.value_in_use.is_none()
+        && value.value_for_secondary.is_none()
+    {
+        return Ok(None);
+    }
     source.project_setting(value, purpose)
 }
 
@@ -77,7 +87,7 @@ impl Configurations {
                 SettingNature::Unknown => return Err(Issue::PartialCatalog),
                 SettingNature::Configuration => {}
             }
-            let setting = project(source, value, owner, SettingUse::History)?.ok_or(Issue::PartialCatalog)?;
+            let setting = project(source, value, owner, SettingUse::History)?;
             settings.record(position, &value.source, &value.namespace, &value.name, value.scope, setting)?;
         }
         Ok(settings)

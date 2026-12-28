@@ -36,6 +36,7 @@ use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod fixture;
+mod history;
 mod local_owner;
 pub(super) mod mysql;
 mod postgres;
@@ -580,6 +581,50 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
             "{case}"
         );
         assert!(!output.description.context_issues.is_empty(), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn null_query_store_options_do_not_hide_a_measured_change_or_acquire_a_value() {
+    use culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS;
+
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let read = async |at: &str, sequence, maxdop: &str, threshold: Option<&str>| {
+        let (mut source, mut rows) = settings_rows(&primary, at, Some(maxdop), false);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        for name in [
+            "capture_policy_execution_count",
+            "capture_policy_stale_threshold_hours",
+            "capture_policy_total_compile_cpu_time_ms",
+            "capture_policy_total_execution_cpu_time_ms",
+        ] {
+            let TelemetryRecord::Setting(mut setting) = rows[0].clone() else { panic!() };
+            setting.source = QUERY_STORE_SETTINGS.id.into();
+            setting.namespace = "sys.database_query_store_options".into();
+            setting.name = name.into();
+            setting.value = threshold.map(str::to_owned);
+            rows.push(TelemetryRecord::Setting(setting));
+        }
+        snapshot.records = rows.len() as u32;
+        snapshot.sources.push(StateSourceCoverage::collected(QUERY_STORE_SETTINGS.id.into(), 4));
+        capture(source, rows, sequence, at, EvidenceFamily::SettingObservations).await
+    };
+    for (old, new) in [(None, None), (None, Some("0")), (Some("30"), None)] {
+        let previous = read("2020-01-01T10:00:00Z", 61, "0", old).await;
+        let current = read("2020-01-01T11:00:00Z", 62, "8", new).await;
+        let before = previous.verified_original().unwrap();
+        let after = current.verified_original().unwrap();
+        let output = policy()
+            .analyze_originals(&[&primary, &before, &after], "2020-01-01T12:02:00Z", &display(), vec![])
+            .unwrap();
+        output.validate().unwrap();
+        assert_eq!(output.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
+        assert!(output.description.context_issues.contains(&DerivedContextIssue::PartialCatalog));
+        assert_eq!(output.changes.len(), 1);
+        let change = &output.changes[0];
+        assert_eq!(change.change.object.as_deref(), Some("MAXDOP"));
+        assert_eq!(change.inputs, [before.reference(0).unwrap(), after.reference(0).unwrap()]);
     }
 }
 

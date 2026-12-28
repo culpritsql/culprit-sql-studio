@@ -150,7 +150,7 @@ mod tests {
         cut_short.checks[6].unlisted = 3;
         assert!(cut_short.conclusive_checks(None).iter().eq(["clean", "foreign", "found"]));
         // One of its findings had no room, so nobody may take a finding that isn't there for a solved one.
-        let left_out = DerivedLeftOut::new(1, ["found"]);
+        let left_out = DerivedLeftOut::new(1, 0, ["found"]);
         assert!(evaluations.conclusive_checks(left_out.as_ref()).iter().eq(["clean", "foreign", "twice"]));
     }
 }

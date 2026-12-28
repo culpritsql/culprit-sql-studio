@@ -67,8 +67,10 @@ mod tests {
     }
 
     #[test]
-    fn a_long_value_is_cut_and_says_so() {
-        let changes = json_changes("", &json!("x".repeat(SHOWN_CHARACTERS)), &json!("short"));
-        assert_eq!(changes, [format!(" was \"{}… and is \"short\"", "x".repeat(SHOWN_CHARACTERS - 1))]);
+    fn a_value_is_cut_only_after_two_hundred_characters_including_its_quotes() {
+        let fits = "é".repeat(198);
+        let longer = format!("{fits}界");
+        let changes = json_changes("name", &json!(fits), &json!(longer));
+        assert_eq!(changes, [format!("name was \"{fits}\" and is \"{longer}…")]);
     }
 }

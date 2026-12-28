@@ -21,6 +21,7 @@ impl<Observed, Focus, Actor, Original, Conflicts, Replay> SavedCatalog
         listed_table: ListedTable::Of(crate::family::retained_catalog::listed_table),
     };
     const SOURCES: CatalogSources = CatalogSources::Shared;
+    const HISTORY: Option<culprit_protocol::saved_catalog::CompareCatalog<Self>> = None;
     type Table = TableStat;
     type Index = IndexStat;
     type Reading = Archive;

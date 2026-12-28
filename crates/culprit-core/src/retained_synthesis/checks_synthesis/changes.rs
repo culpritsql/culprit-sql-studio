@@ -1,14 +1,16 @@
-//! Bind the selected configuration and job originals to the installed native interpreters.
+//! Bind the selected catalog, configuration and job originals to the installed native interpreters.
 use super::{Result, SourceObservation, TelemetryRecord};
 use crate::{JobExecutionIdentity, JobExecutionProjection, evidence::NativeProjection};
 use culprit_evidence::original_projection::{
     SelectedOriginals,
+    catalog::history::CatalogComparison,
     changes::{ChangePlan, SettingChanges},
     settings::Comparison,
 };
 
 pub(super) fn plan<'a>(
     selection: &SelectedOriginals<'a, TelemetryRecord>,
+    history: Option<CatalogComparison<'a, TelemetryRecord>>,
     comparison: Option<Comparison<'a, TelemetryRecord>>,
     measurements: &[&str],
 ) -> Result<ChangePlan<'a, TelemetryRecord, JobExecutionIdentity>> {
@@ -21,7 +23,9 @@ pub(super) fn plan<'a>(
         );
         SettingChanges { comparison, events }
     });
-    ChangePlan::select(selection, settings, jobs(selection.primary())?)
+    let catalog =
+        history.map(|pair| pair.interpret(culprit_checks::views::history_diff::catalog_change)).transpose()?;
+    ChangePlan::select(selection, catalog, settings, jobs(selection.primary())?)
 }
 
 fn jobs(primary: &NativeProjection<'_>) -> Result<Option<JobExecutionProjection>> {
