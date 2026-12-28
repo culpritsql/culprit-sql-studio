@@ -58,6 +58,8 @@ pub(super) fn claim_portable_owners(plan: &PortablePlan, visitor: &mut OwnerVisi
     if fields.has_json_explain_fields() {
         return Err(culprit_model::OwnerWalkError::InvalidContext);
     }
+    // Temporary tables are shared evidence. The enclosing plan already claimed
+    // its source. Neither decoder has an exclusive claim on this field.
     if fields.has_temporary_table() {
         visitor.check_context(|id| *id == crate::engine_ids::MYSQL || *id == crate::engine_ids::SQLITE)?;
     }
@@ -82,6 +84,26 @@ mod tests {
         let mut plan = sqlite_scan();
         assert!(BuiltinPlan::new(plan.clone()).is_ok());
         plan.root.facts.estimated_execution_mode = Some(culprit_model::plan::PlanExecutionMode::Row);
+        assert!(BuiltinPlan::new(plan).is_err());
+    }
+
+    #[test]
+    fn a_temporary_table_does_not_override_an_exclusive_producer_field() {
+        let mut plan = sqlite_scan();
+        plan.root.facts.temporary_table = Some(culprit_model::plan::PlanTemporaryTableUse::Grouping);
+        assert!(BuiltinPlan::new(plan.clone()).is_ok());
+        plan.root.facts.filesort = Some(false);
+        assert!(BuiltinPlan::new(plan).is_err());
+    }
+
+    #[cfg(feature = "all-engines")]
+    #[test]
+    fn an_automatic_index_cannot_be_attached_to_the_other_temporary_table_producer() {
+        let mut plan = sqlite_scan();
+        plan.root.facts.automatic_index =
+            Some(culprit_model::plan::PlanAutomaticIndex { on_catalog_table: Some(true), columns: vec!["id".into()] });
+        assert!(BuiltinPlan::new(plan.clone()).is_ok());
+        plan.engine = culprit_mysql_portable::ID;
         assert!(BuiltinPlan::new(plan).is_err());
     }
 

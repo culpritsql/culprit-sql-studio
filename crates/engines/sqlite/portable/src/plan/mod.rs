@@ -59,7 +59,7 @@ pub fn claim_portable_plan(
     fields: &culprit_model::plan::PlanProducerFields<'_>,
     visitor: &mut OwnerVisitor<'_, EngineId>,
 ) -> OwnerWalkResult {
-    if fields.has_automatic_index() || fields.has_temporary_table() && fields.plan().engine == crate::ID {
+    if fields.has_automatic_index() {
         visitor.claim(&crate::ID)?;
     }
     Ok(())

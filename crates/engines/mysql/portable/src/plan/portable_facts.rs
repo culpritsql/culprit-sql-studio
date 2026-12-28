@@ -8,7 +8,7 @@ pub fn claim_portable_plan(
     fields: &PlanProducerFields<'_>,
     visitor: &mut OwnerVisitor<'_, EngineId>,
 ) -> OwnerWalkResult {
-    if fields.has_filesort_fields() || fields.has_temporary_table() && fields.plan().engine == crate::ID {
+    if fields.has_filesort_fields() {
         visitor.claim(&crate::ID)?;
     }
     Ok(())
