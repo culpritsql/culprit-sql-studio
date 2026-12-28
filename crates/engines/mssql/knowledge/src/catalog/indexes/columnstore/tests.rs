@@ -197,3 +197,38 @@ fn a_configuration_is_used_only_for_the_index_it_names() {
     assert!(!configuration.is_for_index("dbo", "other", "cci_events"));
     assert!(!configuration.is_for_index("dbo", "events", "other"));
 }
+
+#[test]
+fn columnstore_history_distinguishes_automatic_delay_from_lost_visibility() {
+    let original = native_index();
+    let mut next = original.clone();
+    next.parent_modified_without_offset = "2026-11-12T12:00:00.000".into();
+    next.columns.reverse();
+    let config = next.columnstore.as_mut().unwrap();
+    config.table_modified_without_offset.clone_from(&next.parent_modified_without_offset);
+    config.columns.reverse();
+    assert!(!original.definition_changed(&next));
+    next.columnstore.as_mut().unwrap().compression_delay_minutes = Some(10);
+    assert!(original.definition_changed(&next));
+    let mut unknown = original.clone();
+    unknown.columnstore.as_mut().unwrap().compression_delay_availability = MssqlCatalogAvailability::PermissionDenied;
+    assert!(!unknown.definition_changed(&next));
+    assert!(!next.definition_changed(&unknown));
+}
+
+#[test]
+fn columnstore_history_notices_each_kind_of_order_only_if_it_was_measured() {
+    let mut original = native_index();
+    let options = original.columnstore.as_mut().unwrap();
+    options.data_clustering_availability = MssqlCatalogAvailability::Available;
+    options.columns[0].data_clustering_ordinal = Some(0);
+    let mut next = original.clone();
+    next.columnstore.as_mut().unwrap().columns[0].data_clustering_ordinal = Some(1);
+    assert!(original.definition_changed(&next));
+    let mut next = original.clone();
+    next.columnstore.as_mut().unwrap().columns[0].column_store_order_ordinal = Some(0);
+    assert!(original.definition_changed(&next));
+    let mut next = original.clone();
+    next.columns[0].name.push_str("_renamed");
+    assert!(original.definition_changed(&next));
+}

@@ -4,6 +4,7 @@ use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity}
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+mod changes;
 mod columnstore;
 mod configuration;
 pub mod configuration_report;

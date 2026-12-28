@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(test)]
+mod evidence_tests;
 mod native;
 pub use native::{CatalogEvidence, NativeCatalogCounters, NativeCatalogDefinition};
 pub mod options;

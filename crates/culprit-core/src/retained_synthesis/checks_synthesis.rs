@@ -50,7 +50,8 @@ pub mod queries;
 // Revision 34 publishes why no check looked for findings in a capture.
 // Revision 33 takes the statement of a repeated Query Store failure from the newest capture of its hour that has it.
 // Revision 35 puts everybody who took part into one case and decides once what is known about the responsible statement.
-pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-35");
+// Revision 36 compares complete structural captures and settings measured at both observations.
+pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-36");
 
 /// What is still known of earlier analyses. Only a collector keeps it.
 #[derive(Clone, Copy, Default)]
@@ -151,10 +152,16 @@ impl ChecksSynthesizer {
             }
             culprit_protocol::synthesis_catalog::CatalogRole::Companion => (None, context),
         };
-        let settings = catalog.changes.compare(&engine.id());
+        let settings = catalog.settings.compare_settings(&engine.id());
+        let mut change_issues = settings.issues;
+        let history = match catalog.history {
+            Some(history) => captures.compare_catalog(history, &engine.id(), &mut change_issues)?,
+            None => None,
+        };
         let primary_settings = catalog.primary_settings.map(SettingsProjection::prepare).transpose()?.map(Box::new);
         let changes = changes::plan(
             &selection,
+            history,
             settings.comparison,
             self.pipeline.policies().non_config_settings_for(engine.owner()),
         )?;
@@ -167,7 +174,7 @@ impl ChecksSynthesizer {
             primary_settings,
             catalogs,
             changes,
-            change_issues: settings.issues,
+            change_issues,
             earlier_hours: earlier.hours,
             polls: earlier.polls,
         })

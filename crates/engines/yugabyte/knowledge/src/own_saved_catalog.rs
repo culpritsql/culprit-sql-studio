@@ -19,6 +19,7 @@ impl<Read> SavedCatalog for YugabyteFact<Read> {
         listed_table: ListedTable::Never,
     };
     const SOURCES: CatalogSources = CatalogSources::Shared;
+    const HISTORY: Option<culprit_protocol::saved_catalog::CompareCatalog<Self>> = None;
     type Table = TableStat;
     type Index = RecordedIndex;
     type Reading = Archive;

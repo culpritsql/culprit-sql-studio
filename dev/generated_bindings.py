@@ -250,7 +250,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ReplicationReport
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
-    DerivedInputReference DerivedLeftOut DerivedChangeEvaluation DerivedChange
+    DerivedInputReference DerivedLeftOut CatalogFamily DerivedChangeEvaluation DerivedChange
     DerivedIncidentMessages IncidentEvidenceMessages DiagnosticInputIneligibility
     CommitPipelineContextBinding CommitPipelineCounter CommitPipelineCounterKind CommitPipelineCoverage
     CommitPipelineIncrease CommitPipelineInterval CommitPipelineIntervalGap CommitPipelineIntervalIssue

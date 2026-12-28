@@ -239,11 +239,10 @@ fn a_hash_that_can_be_either_of_two_statements_belongs_to_neither_and_says_so() 
         let finding = only(collector.read(hour, 1, &[by_hash]));
         assert_eq!(known.insert(finding.id.to_string()), hour == 1, "one finding of its own");
         assert!(finding.caveats.iter().any(|caveat| caveat.contains("more than one statement")), "{finding:#?}");
-        // Neither incident goes on with it, and neither is over because of it.
-        assert_eq!(
-            (collector.incidents.len(), &collector.after[..]),
-            (2, &[AfterHour::Undecided, AfterHour::Undecided][..])
-        );
+        // Neither incident goes on with it. After three inconclusive hours both remain unconfirmed.
+        let expected = if hour < 3 { AfterHour::Undecided } else { AfterHour::Inconclusive };
+        assert_eq!(collector.incidents.len(), 2);
+        assert_eq!(collector.after, [expected.clone(), expected]);
     }
 
     // Next to a statement with a text it is another one, or a part of it. Nobody knows which.

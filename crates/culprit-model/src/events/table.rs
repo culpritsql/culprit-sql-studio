@@ -58,6 +58,13 @@ impl EventTable {
     }
 }
 
+/// A login can silently lose visibility of catalog rows even when the query succeeds.
+/// Treat the loss of a majority in a substantial list as a coverage gap.
+pub fn lost_catalog_visibility(before: usize, after: usize, missing: usize) -> bool {
+    const SMALL_ROSTER: usize = 20;
+    after == 0 || (before > SMALL_ROSTER && missing > before / 2)
+}
+
 /// A catalog object's timeline subject, preserving delimiters inside either part.
 pub fn qualified_subject(schema: &str, name: &str) -> String {
     if schema.is_empty() {
@@ -73,6 +80,15 @@ fn component(value: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_visibility_is_total_or_a_majority_of_a_large_population() {
+        assert!(lost_catalog_visibility(1, 0, 1));
+        assert!(!lost_catalog_visibility(20, 1, 19));
+        assert!(!lost_catalog_visibility(22, 11, 11));
+        assert!(lost_catalog_visibility(21, 10, 11));
+        assert!(lost_catalog_visibility(21, 21, 11));
+    }
 
     #[test]
     fn event_names_separate_delimiters_inside_identifiers_from_part_boundaries() {

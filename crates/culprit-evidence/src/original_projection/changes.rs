@@ -1,5 +1,8 @@
 //! Bind interpreted changes to authenticated rows before applying the common disclosure.
-use super::{OriginalProjection, SelectedOriginals, invalid, settings::Comparison, state::SnapshotEnvelope};
+use super::{
+    OriginalProjection, SelectedOriginals, catalog::history::CatalogChanges, invalid, settings::Comparison,
+    state::SnapshotEnvelope,
+};
 use culprit_model::{
     Result,
     dialect::grammar::GrammarProfile,
@@ -24,6 +27,7 @@ pub struct SettingChanges<'a, Row: RetainedRecord, Identity> {
 }
 
 enum ChangeInput<'a, Row: RetainedRecord, Identity> {
+    Catalog(CatalogChanges<'a, Row, Identity>),
     Settings(SettingChanges<'a, Row, Identity>),
     Replication(ReplicationComparison<'a, Row>),
     Jobs(JobChanges<'a, Row, Identity>),
@@ -40,10 +44,14 @@ where
 {
     pub fn select<Time, Diagnostics>(
         selection: &SelectedOriginals<'a, Row>,
+        catalog: Option<CatalogChanges<'a, Row, Identity>>,
         settings: Option<SettingChanges<'a, Row, Identity>>,
         jobs: Option<JobExecutionProjection<Identity, Time, Diagnostics>>,
     ) -> Result<Self> {
         let mut inputs = Vec::new();
+        if let Some(catalog) = catalog {
+            inputs.push(ChangeInput::Catalog(catalog));
+        }
         if let Some(settings) = settings {
             inputs.push(ChangeInput::Settings(settings));
         }
@@ -64,6 +72,7 @@ where
         self.inputs
             .iter()
             .map(|input| match input {
+                ChangeInput::Catalog(catalog) => catalog.evaluation(),
                 ChangeInput::Settings(settings) => settings.comparison.evaluation(),
                 ChangeInput::Replication(pair) => pair.evaluation(),
                 ChangeInput::Jobs(jobs) => {
@@ -81,6 +90,7 @@ where
         let mut rows = ChangeRows { description, grammar, changes: Vec::new() };
         for input in self.inputs {
             match input {
+                ChangeInput::Catalog(catalog) => rows.catalog(catalog)?,
                 ChangeInput::Settings(settings) => rows.settings(settings)?,
                 ChangeInput::Replication(pair) => pair.project(&mut rows)?,
                 ChangeInput::Jobs(jobs) => rows.jobs(jobs)?,
@@ -121,6 +131,17 @@ struct ChangeRows<'a, Identity> {
 }
 
 impl<Identity: NativeJobIdentity> ChangeRows<'_, Identity> {
+    fn catalog<Row: RetainedRecord>(&mut self, changes: CatalogChanges<'_, Row, Identity>) -> Result<()>
+    where
+        Row::Source: SnapshotEnvelope,
+    {
+        let database = changes.pair.database()?;
+        for (event, rows) in changes.events {
+            self.admit(Some(&database), event, changes.pair.references(rows)?)?;
+        }
+        Ok(())
+    }
+
     fn settings<Row: RetainedRecord>(&mut self, settings: SettingChanges<'_, Row, Identity>) -> Result<()>
     where
         Row::Source: SnapshotEnvelope,

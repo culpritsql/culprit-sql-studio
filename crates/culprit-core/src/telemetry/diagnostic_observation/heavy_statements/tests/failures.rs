@@ -1,5 +1,5 @@
 //! The failures of a statement are an incident of their own, and only they ask how its query was compiled.
-use super::{super::rows_of_each, Captured, ORDERS, captured, heavy, query};
+use super::{super::rows_of_each, Captured, ORDERS, captured, heavy, hour_of_day, query, quiet};
 use crate::{
     ObservationBody,
     telemetry::{
@@ -16,15 +16,21 @@ use culprit_model::{
     workload::heavy::{HeavyMeasure, HeavyStatement},
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{DiagnosticEvidenceRef, RecordedHour, query_definitions::NativeDefinitionIdentity};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, DiagnosticLifecycle, RecordedHour, query_definitions::NativeDefinitionIdentity,
+};
 
 const COMPILATION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
 
 /// The hour of the orders, in which some runs of its two queries failed.
 fn failing_hour(failed: [u64; 2], heavy: Vec<HeavyStatement>) -> Captured {
+    failing_at(0, failed, heavy)
+}
+
+fn failing_at(number: i64, failed: [u64; 2], heavy: Vec<HeavyStatement>) -> Captured {
     let rows = [(query("3", ORDERS), 10_000.0), (query("4", ORDERS), 50_000.0)];
     let failing = [(query("3", ORDERS), 1.0), (query("4", ORDERS), 1.0)];
-    let mut hour = captured(0, &[rows, failing].concat(), heavy);
+    let mut hour = captured(number, &[rows, failing].concat(), heavy);
     let roster = culprit_portable_roster::builtin_roster();
     let engine = crate::test_support::engine(&roster, &hour.source.target.engine());
     for (index, runs) in (2..).zip(failed) {
@@ -132,4 +138,27 @@ fn each_of_the_two_goes_on_with_its_own_kind_of_hour() {
     let [slow] = next.revisions.as_slice() else { panic!("only the one about its time was seen again") };
     assert!(!slow.episode.signal.heavy_statement().unwrap().is_about_failures());
     assert_eq!(next.checkpoint.episodes.len(), 2);
+}
+
+/// These captures measured elapsed time but no failure counts. Three distinct closed
+/// hours should qualify the last observation once, without fabricating a recovery.
+#[test]
+fn an_unconfirmed_incident_can_be_confirmed_again() {
+    let first = failing_hour([2, 5], vec![failures()]).observe(None).unwrap();
+    let initial = &first.revisions[0].episode;
+    assert!(quiet(3).observe(Some(&first.checkpoint)).is_none());
+    let review = quiet(4).observe(Some(&first.checkpoint)).unwrap();
+    let [revision] = review.revisions.as_slice() else { panic!("one review") };
+    let unconfirmed = &revision.episode;
+    assert_eq!(unconfirmed.lifecycle, DiagnosticLifecycle::Uncertain);
+    assert_eq!(unconfirmed.last_seen_at, initial.last_seen_at);
+    assert!(unconfirmed.recovery.is_none());
+    assert!(quiet(5).observe(Some(&review.checkpoint)).is_none());
+    let mut again = failures();
+    again.hour = hour_of_day(6).start().unwrap();
+    let repeated = failing_at(6, [2, 5], vec![again]);
+    let update = repeated.observe(Some(&review.checkpoint)).unwrap();
+    let active = &update.revisions[0].episode;
+    assert_eq!(active.id, initial.id);
+    assert_eq!(active.lifecycle, DiagnosticLifecycle::Active);
 }

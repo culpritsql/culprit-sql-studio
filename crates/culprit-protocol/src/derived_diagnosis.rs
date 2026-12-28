@@ -6,7 +6,7 @@ use culprit_model::reports::jobs::JobExecutionAssessment;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::DiagnosticCaptureRef;
+use crate::{DiagnosticCaptureRef, saved_catalog::CatalogFamily};
 
 mod answer;
 pub use answer::{
@@ -97,6 +97,14 @@ pub enum DerivedChangeEvaluation {
         observed_after: String,
         observed_until: String,
     },
+    /// One structural dataset compared between complete captures from its native owner.
+    Catalog {
+        family: CatalogFamily,
+        previous_input: u16,
+        current_input: u16,
+        observed_after: String,
+        observed_until: String,
+    },
     Replication {
         previous_input: u16,
         current_input: u16,
@@ -114,7 +122,17 @@ impl DerivedChangeEvaluation {
     pub fn is_valid_for(&self, inputs: &[DerivedInputReference]) -> bool {
         match self {
             Self::Settings { previous_input, current_input, observed_after, observed_until } => {
-                changes::valid_settings_window(inputs, *previous_input, *current_input, observed_after, observed_until)
+                changes::valid_catalog_window(inputs, *previous_input, *current_input, observed_after, observed_until)
+            }
+            Self::Catalog { previous_input, current_input, observed_after, observed_until, .. } => {
+                *current_input == JUDGED_INPUT
+                    && changes::valid_catalog_window(
+                        inputs,
+                        *previous_input,
+                        *current_input,
+                        observed_after,
+                        observed_until,
+                    )
             }
             Self::Replication { previous_input, current_input, observed_after, observed_until } => {
                 let observed = |index: u16| {
@@ -137,6 +155,7 @@ impl DerivedChangeEvaluation {
 
     pub fn scope_key(&self) -> (u8, u16, Option<u16>) {
         match self {
+            Self::Catalog { previous_input, current_input, .. } => (3, *previous_input, Some(*current_input)),
             Self::Replication { previous_input, current_input, .. } => (2, *previous_input, Some(*current_input)),
             Self::Settings { previous_input, current_input, .. } => (0, *previous_input, Some(*current_input)),
             Self::JobExecutions { input, .. } => (1, *input, None),
@@ -145,6 +164,7 @@ impl DerivedChangeEvaluation {
 
     pub fn limitation(&self) -> String {
         match self {
+            Self::Catalog { .. } => culprit_model::t!("view.synthesis.context.catalog_comparison"),
             Self::Settings { .. } => culprit_model::t!("view.synthesis.context.settings_comparison"),
             Self::Replication { .. } => culprit_model::t!("view.synthesis.context.replication_comparison"),
             Self::JobExecutions { .. } => culprit_model::t!("view.synthesis.context.job_executions"),

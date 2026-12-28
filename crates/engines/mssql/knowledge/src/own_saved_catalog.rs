@@ -1,5 +1,7 @@
 //! What SQL Server reads back from the saved captures of its catalog.
 
+mod history;
+
 use crate::{
     catalog::projection::{ProjectedIndex, ProjectedTable},
     facts::MssqlFact,
@@ -22,6 +24,7 @@ impl<Request, Source, Row> SavedCatalog for MssqlFact<Request, Source, Row> {
         listed_table: ListedTable::InOwnFacts,
     };
     const SOURCES: CatalogSources = CatalogSources::AsRead;
+    const HISTORY: Option<culprit_protocol::saved_catalog::CompareCatalog<Self>> = Some(history::compare);
     type Table = ProjectedTable;
     type Index = ProjectedIndex;
     type Reading = RetainedCatalog;

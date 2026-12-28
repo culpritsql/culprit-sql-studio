@@ -1,5 +1,8 @@
 //! What an hour changes in the incident of a statement. There's one incident as long as the statement needs that much.
-use super::{DAYS_WITH_HOURS, HoursBefore, Ledger, first_open_hour, heavy_hour::quiet_after};
+use super::{
+    DAYS_WITH_HOURS, HoursBefore, Ledger, first_open_hour,
+    heavy_hour::{HeavyHour, quiet_after},
+};
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
     UtcInstant,
@@ -61,7 +64,9 @@ pub enum AfterHour {
     },
     /// Its ID was made with other rules, so nobody can tell any more which statement it is.
     Lost,
-    /// It hasn't been quiet for long enough, or too little of the hours was read.
+    /// The recovery window was read, but the statement's share is still uncertain.
+    Inconclusive,
+    /// Too few hours have been read to assess recovery.
     Undecided,
 }
 
@@ -82,8 +87,24 @@ pub fn after_hour(incident: OpenIncident<'_>, read: &RecordedHour, ledger: &Ledg
     }
     let measures = opened.work.iter().map(|work| work.measure);
     let since_then = UtcHour::starting_from(last_seen_at)..UtcHour(hour.0 + 1);
-    let quiet = quiet_after(ledger, &opened.statement, measures, since_then);
-    quiet.map_or(AfterHour::Undecided, |quiet| AfterHour::Over { quiet })
+    if let Some(quiet) = quiet_after(ledger, &opened.statement, measures, since_then.clone()) {
+        return AfterHour::Over { quiet };
+    }
+    if hour.end().as_ref() == Some(&read.until) && reviewed_since(ledger, since_then) {
+        return AfterHour::Inconclusive;
+    }
+    AfterHour::Undecided
+}
+
+/// A retry of a read, a gap or a second source for the same hour cannot advance the review.
+fn reviewed_since(ledger: &Ledger, hours: Range<UtcHour>) -> bool {
+    let required = HeavyHour::LIMIT.quiet_hours;
+    !hours.is_empty()
+        && ledger.pages.values().any(|pages| {
+            let closed =
+                pages.range(hours.clone()).filter(|(_, page)| page.text_rules == Some(TEXT_RULES) && page.is_whole());
+            closed.take(required).count() == required
+        })
 }
 
 /// What the hour that opened an incident was in the end, if it wasn't over by then. Empty if this read isn't the end of

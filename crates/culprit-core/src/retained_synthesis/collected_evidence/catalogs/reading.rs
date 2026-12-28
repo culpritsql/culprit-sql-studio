@@ -14,6 +14,7 @@ use culprit_evidence::original_projection::{
     admit_records_in,
     catalog::{
         CatalogRow,
+        history::{CatalogComparison, CatalogHistory},
         rows::CatalogRows,
         selection::{CatalogSelection, SelectedCatalog},
     },
@@ -35,6 +36,12 @@ use culprit_protocol::{
 pub trait CatalogRules {
     /// Which captures belong together. The collector asks before it reads them, and the analysis once more.
     fn catalog_policy(&self) -> CatalogPolicy;
+    fn compare_catalog<'a>(
+        &self,
+        history: CatalogHistory<'a, TelemetryRecord>,
+        owner: &EngineId,
+        issues: &mut Vec<Issue>,
+    ) -> Result<Option<CatalogComparison<'a, TelemetryRecord>>>;
     fn read_catalogs(
         &self,
         selection: CatalogSelection<'_, TelemetryRecord>,
@@ -266,6 +273,18 @@ where
         Catalog::<Own>::POLICY
     }
 
+    fn compare_catalog<'a>(
+        &self,
+        history: CatalogHistory<'a, TelemetryRecord>,
+        owner: &EngineId,
+        issues: &mut Vec<Issue>,
+    ) -> Result<Option<CatalogComparison<'a, TelemetryRecord>>> {
+        let Some(compare) = Catalog::<Own>::HISTORY else { return Ok(None) };
+        history.compare(owner, issues, |family, previous, current| {
+            Ok(compare(family, &self.selected(previous)?, &self.selected(current)?))
+        })
+    }
+
     fn read_catalogs(
         &self,
         mut selection: CatalogSelection<'_, TelemetryRecord>,
@@ -332,6 +351,15 @@ impl ReadsCatalogs for Unread {
 impl CatalogRules for SharedCaptures {
     fn catalog_policy(&self) -> CatalogPolicy {
         CatalogPolicy::NOTHING_SAVED
+    }
+
+    fn compare_catalog<'a>(
+        &self,
+        _: CatalogHistory<'a, TelemetryRecord>,
+        _: &EngineId,
+        _: &mut Vec<Issue>,
+    ) -> Result<Option<CatalogComparison<'a, TelemetryRecord>>> {
+        Ok(None)
     }
 
     fn read_catalogs(

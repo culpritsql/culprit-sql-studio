@@ -149,6 +149,7 @@ impl CulpritMcp {
                     })),
                     "incidents_omitted": omitted.map_or(0, |left| left.incidents),
                     "findings_omitted": findings_omitted,
+                    "changes_omitted": omitted.map_or(0, |left| left.changes),
                     "active_incidents": row.active_incidents,
                     "uncertain_incidents": row.uncertain_incidents,
                     "high_findings": row.high_findings,

@@ -21,8 +21,9 @@ use culprit_model::{
     workload::heavy::{HeavyStatement, HeavyWork},
 };
 use culprit_protocol::{
-    CountedStatements, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticOriginals, QueryExecutionPopulation,
-    QueryHistoryDescription, RecordedHour, RecordedText, StatementCounterSample, StatementObservation, StatementPoint,
+    CountedStatements, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginals,
+    QueryExecutionPopulation, QueryHistoryDescription, RecordedHour, RecordedText, StatementCounterSample,
+    StatementObservation, StatementPoint,
     diagnostic_revision::{Absence, Miss, ObservationBatch, ReadLacks},
 };
 use std::collections::{BTreeMap, HashMap};
@@ -142,6 +143,8 @@ impl<'a> HeavyStatementEvidence<'a> {
             }
             let miss = match after.get(&episode.id)? {
                 AfterHour::GoesOn | AfterHour::Known | AfterHour::Undecided => return None,
+                AfterHour::Inconclusive if episode.lifecycle == DiagnosticLifecycle::Active => Miss::Open,
+                AfterHour::Inconclusive => return None,
                 AfterHour::Lost => Miss::Unseen(ReadLacks::Row),
                 AfterHour::Over { quiet } => Miss::Over(DiagnosticRecoveryProof::QuietHours {
                     capture: self.input.clone(),

@@ -10,9 +10,10 @@ impl SettingSource for Read<'_> {
     }
 
     fn project_setting(&self, value: &SettingObservation, _: SettingUse) -> Result<Option<Setting>, Issue> {
-        Ok(value.value.as_ref().map(|configured| Setting {
+        let measured = value.value.as_ref().or(value.value_in_use.as_ref()).or(value.value_for_secondary.as_ref());
+        Ok(Some(Setting {
             name: value.name.clone(),
-            value: configured.clone(),
+            value: measured.ok_or(Issue::PartialCatalog)?.clone(),
             default_value: value.default_value.clone(),
             scope: format!("{:?}", value.scope),
         }))
@@ -69,4 +70,21 @@ fn a_named_server_setting_still_needs_its_physical_owner_and_a_known_nature() {
     assert_eq!(assess(&source, &value), Err(Issue::PartialCatalog));
     value.nature = SettingNature::Configuration;
     assert_eq!(assess(&source.without_owner(), &value), Err(Issue::UnqualifiedCatalogScope));
+}
+
+#[test]
+fn history_skips_only_options_with_no_configured_running_or_secondary_value() {
+    use SettingUse::{Advice, History};
+    let read = context(1, 2);
+    let source = Read::of(Dataset::Settings, &read);
+    let assess = |value: &SettingObservation, purpose| project(&source, value, &read.target.engine(), purpose);
+    let mut value = observation(MeasurementScope::Database);
+    assert_eq!(assess(&value, History).unwrap().unwrap().value, "4");
+    value.value_in_use = value.value.take();
+    assert_eq!(assess(&value, History).unwrap().unwrap().value, "4");
+    value.value_for_secondary = value.value_in_use.take();
+    assert_eq!(assess(&value, History).unwrap().unwrap().value, "4");
+    value.value_for_secondary = None;
+    assert_eq!(assess(&value, History), Ok(None));
+    assert_eq!(assess(&value, Advice), Err(Issue::PartialCatalog));
 }

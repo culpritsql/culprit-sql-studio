@@ -6,6 +6,17 @@ use culprit_model::{
 };
 use culprit_protocol::CollectionStop;
 
+pub(crate) fn changed(a: &Option<CatalogExpression>, b: &Option<CatalogExpression>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a
+            .native_sha256
+            .as_ref()
+            .zip(b.native_sha256.as_ref())
+            .is_some_and(|(a, b)| a.is_valid() && b.is_valid() && a != b),
+        _ => a.is_some() != b.is_some(),
+    }
+}
+
 pub fn require_available(expression: &CatalogExpression) -> Result<()> {
     match &expression.payload {
         DefinitionPayload::Available { .. } => Ok(()),

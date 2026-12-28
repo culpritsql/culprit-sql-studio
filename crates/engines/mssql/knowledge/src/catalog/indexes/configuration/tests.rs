@@ -171,3 +171,51 @@ fn a_configuration_is_used_only_for_the_index_or_heap_it_names() {
     assert!(!heap.is_for_table("dbo", "Other", Some(true)));
     assert!(!heap.is_for_table("other", "Orders", Some(true)));
 }
+
+#[test]
+fn comparing_stored_index_options_uses_the_values_measured_on_both_sides() {
+    let original = index(configuration());
+    let option_change = |update: fn(&mut MssqlStoredIndexOptions)| {
+        let mut next = configuration();
+        update(next.options.as_mut().unwrap());
+        original.definition_changed(&index(next))
+    };
+    assert!(option_change(|o| o.fill_factor = Some(85)));
+    assert!(option_change(|o| o.padded = Some(true)));
+    assert!(option_change(|o| o.ignore_duplicate_key = Some(true)));
+    assert!(option_change(|o| o.allow_row_locks = Some(false)));
+    assert!(option_change(|o| o.allow_page_locks = Some(false)));
+    assert!(!option_change(|o| {
+        o.fill_factor = None;
+        o.fill_factor_availability = MssqlCatalogAvailability::PermissionDenied;
+    }));
+}
+
+#[test]
+fn partition_compression_follows_logical_positions_across_index_rebuilds() {
+    let mut previous = configuration();
+    previous.xml_compression_availability = MssqlCatalogAvailability::Available;
+    previous.partitions[0].xml_compression = Some(false);
+    let initial = index(previous.clone());
+    let mut rebuilt = previous;
+    rebuilt.parent_modified_without_offset = "2026-11-12T12:00:00.000".into();
+    rebuilt.partitions[0].partition_id = "9007199254741993".into();
+    rebuilt.partitions[0].hobt_id = "9007199254741995".into();
+    rebuilt.partitions.reverse();
+    let changed = |next: &MssqlIndexConfiguration| initial.definition_changed(&index(next.clone()));
+    assert!(!changed(&rebuilt));
+    rebuilt.partitions[1].xml_compression = Some(true);
+    assert!(changed(&rebuilt));
+    rebuilt.partitions[1].xml_compression = None;
+    rebuilt.xml_compression_availability = MssqlCatalogAvailability::PermissionDenied;
+    assert!(!changed(&rebuilt));
+    rebuilt.partitions[1].data_compression = Some(2);
+    rebuilt.partitions[1].data_compression_description = Some("PAGE".into());
+    assert!(changed(&rebuilt));
+    rebuilt.partitions.pop();
+    assert!(changed(&rebuilt));
+    rebuilt.partitions_complete = false;
+    let partial = index(rebuilt);
+    assert!(!initial.definition_changed(&partial));
+    assert!(!partial.definition_changed(&initial));
+}

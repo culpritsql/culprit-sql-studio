@@ -23,6 +23,8 @@ use culprit_protocol::{
     synthesis_output_budget::OutputBudget,
 };
 
+mod changes;
+
 pub type SynthesisOutput<P> =
     DerivedDiagnosis<<P as SynthesisProjection>::Finding, <P as SynthesisProjection>::JobIdentity>;
 
@@ -113,18 +115,18 @@ fn publish<P: SynthesisProjection>(mut description: DerivedDiagnosisDescription,
         findings.iter().map(|row| row.finding.check.to_string()).collect::<Vec<_>>()
     };
     let every_check = checks(&findings);
-    description.left_out = DerivedLeftOut::new(incidents.len(), every_check.iter().map(String::as_str));
+    description.left_out =
+        DerivedLeftOut::new(incidents.len(), projected.changes.len(), every_check.iter().map(String::as_str));
     budget.admit_header_growth(&output.description, &description)?;
-    // Their sources deliver at most some hundred small ones, and a reply has to have all of them.
-    for change in &projected.changes {
-        budget.admit(change)?;
-    }
+    let reserved = changes::ReservedChanges::reserve(projected.changes, &mut budget)?;
     let (incidents, other_incidents) = budget.fit(incidents);
     let (findings, unsaved) = findings.into_iter().partition::<Vec<_>, _>(|row| row.finding.has_finite_numbers());
     let (findings, other_findings) = budget.fit(findings);
+    let (changes, other_changes) = reserved.fit(&mut budget);
     let other_checks = [checks(&other_findings), checks(&unsaved)].concat();
-    description.left_out = DerivedLeftOut::new(other_incidents.len(), other_checks.iter().map(String::as_str));
-    (output.incidents, output.findings, output.changes) = (incidents, findings, projected.changes);
+    description.left_out =
+        DerivedLeftOut::new(other_incidents.len(), other_changes, other_checks.iter().map(String::as_str));
+    (output.incidents, output.findings, output.changes) = (incidents, findings, changes);
     description.counts = output.counts().ok_or_else(|| DeliveryProblem::Capacity.error())?;
     output.description = description;
     output.validate()?;

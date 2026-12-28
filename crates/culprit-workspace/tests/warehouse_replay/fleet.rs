@@ -292,8 +292,12 @@ async fn fleet_distinguishes_evaluated_zero_from_evidence_only_on_the_same_diagn
 }
 
 #[tokio::test]
-async fn fleet_reports_unsaved_incidents_and_findings_independently_of_input_coverage() {
-    for omitted in [DerivedLeftOut::new(1, []), DerivedLeftOut::new(0, ["check-a", "check-a"])] {
+async fn fleet_reports_unsaved_outputs_independently_of_input_coverage() {
+    for omitted in [
+        DerivedLeftOut::new(1, 0, []),
+        DerivedLeftOut::new(0, 0, ["check-a", "check-a"]),
+        DerivedLeftOut::new(0, 1, []),
+    ] {
         let omitted = omitted.unwrap();
         let row =
             row_without_saved_incidents_or_findings(DerivedOutputCoverage::Evaluated, Some(omitted.clone())).await;

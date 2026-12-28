@@ -3,6 +3,9 @@
 //! The host picks the captures that belong to one database and one time, and checks them. The engine says what their rows
 //! mean, and whether they fit together.
 
+mod history;
+pub use history::{CatalogChange, CatalogFamily, ChangedObject, CompareCatalog};
+
 use crate::{
     CollectionTarget, DatasetFields, ProjectedCatalog,
     own_rows::FactOwner,
@@ -136,6 +139,8 @@ pub type ProjectedCatalogOf<Own> = ProjectedCatalog<<Own as SavedCatalog>::Table
 pub trait SavedCatalog<Own: FactOwner = Self> {
     const POLICY: CatalogPolicy;
     const SOURCES: CatalogSources;
+    /// Optional comparison of a single structural dataset across scans.
+    const HISTORY: Option<CompareCatalog<Own>>;
     type Table;
     type Index;
     /// What one capture leaves for the next. The indexes come last, because they name columns.
@@ -166,6 +171,7 @@ pub struct NoSavedCatalog;
 impl<Own: FactOwner> SavedCatalog<Own> for NoSavedCatalog {
     const POLICY: CatalogPolicy = CatalogPolicy::NOTHING_SAVED;
     const SOURCES: CatalogSources = CatalogSources::Shared;
+    const HISTORY: Option<CompareCatalog<Own>> = None;
     type Table = TableStat;
     type Index = IndexStat;
     type Reading = ();

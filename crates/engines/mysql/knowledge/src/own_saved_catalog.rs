@@ -20,6 +20,7 @@ impl<Observed, Read, Focus> SavedCatalog for MysqlFact<Observed, Read, Focus> {
         listed_table: ListedTable::Of(crate::catalog::listed_table),
     };
     const SOURCES: CatalogSources = CatalogSources::Shared;
+    const HISTORY: Option<culprit_protocol::saved_catalog::CompareCatalog<Self>> = None;
     type Table = TableStat;
     type Index = IndexStat;
     /// The clustered key of a table depends on its storage engine, which only the capture of the tables names.

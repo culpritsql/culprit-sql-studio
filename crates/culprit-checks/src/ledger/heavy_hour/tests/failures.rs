@@ -107,3 +107,35 @@ fn failures_are_over_after_three_quiet_hours() {
     assert_eq!(hours(&[100, 101], 103), None);
     assert_eq!(hours(&[100, 103, 104, 105], 105), Some(UtcHour(103)));
 }
+
+/// A small statement can fall below the ranking cutoff once it stops failing. The hour still
+/// accounts for all failures, including those outside the ranking.
+fn below_cutoff(hour: i64, unassigned_failures: f64) -> HourPage {
+    let mut page = failed(hour, 0.0, 0.0);
+    page.entries.clear();
+    left_out(&mut page, whole_key(&id(), FAILED).measure, sum(83.0));
+    if unassigned_failures > 0.0 {
+        left_out(&mut page, LedgerMeasure::Failures, sum(unassigned_failures));
+    }
+    page
+}
+
+#[test]
+fn an_uncertain_run_count_cannot_hide_a_proven_quiet_hour() {
+    let last = below_cutoff(103, 0.0);
+    let hours = |last| ledger(vec![failed(100, 24.0, 61.0), failed(101, 0.0, 4.0), failed(102, 0.0, 5.0), last], 103);
+    let quiet = |last| quiet_after(&hours(last), &id(), std::iter::once(FAILED), UtcHour(101)..UtcHour(104));
+    assert_eq!(quiet(last.clone()), Some(UtcHour(101)..UtcHour(104)));
+    assert!(quiet(below_cutoff(103, 4.0)).is_some());
+    assert_eq!(quiet(below_cutoff(103, 5.0)), None);
+    assert_eq!(quiet(HourPage { skipped: true, ..last.clone() }), None);
+    assert_eq!(quiet(HourPage { covered: part(0, 300), ..last.clone() }), None);
+    let mut unmeasured = last;
+    unmeasured.measured.remove(&LedgerMeasure::Failures);
+    assert_eq!(quiet(unmeasured), None);
+}
+
+#[test]
+fn a_large_failure_count_with_an_uncertain_share_is_inconclusive() {
+    assert_eq!(judge(0.0, below_cutoff(99, 5.0)), HeavyHourState::Unknown);
+}

@@ -215,7 +215,10 @@ pub(super) async fn columns(primary: &NativeProjection<'_>, at: &str, sequence: 
     let (source, rows) = column_rows(primary, at);
     capture(source, rows, sequence, at, EvidenceFamily::ObjectDefinitions).await
 }
-pub(super) async fn statistics(primary: &NativeProjection<'_>, at: &str, sequence: u64) -> EvidenceCapture {
+pub(super) fn statistics_rows(
+    primary: &NativeProjection<'_>,
+    at: &str,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let table = native_table();
     let statistic = MssqlStatisticsSnapshot {
         table: table.identity,
@@ -251,6 +254,10 @@ pub(super) async fn statistics(primary: &NativeProjection<'_>, at: &str, sequenc
         rows.len(),
         false,
     );
+    (source, rows)
+}
+pub(super) async fn statistics(primary: &NativeProjection<'_>, at: &str, sequence: u64) -> EvidenceCapture {
+    let (source, rows) = statistics_rows(primary, at);
     let collected_at = (culprit_model::parse_utc_instant(at).unwrap() + chrono::Duration::seconds(5)).to_rfc3339();
     capture(source, rows, sequence, &collected_at, EvidenceFamily::OperationalSamples).await
 }
