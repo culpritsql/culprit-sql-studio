@@ -1543,6 +1543,7 @@ impl ProviderReads for CanarySweepProvider {
             identity::{NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
             workload::StatementOrigin,
         };
+        use culprit_mssql::plan_cache::{retained::RetainedPlanProvenance, runtime::CachedStatementContext};
         use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
         use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
         request.validate()?;
@@ -1598,22 +1599,21 @@ impl ProviderReads for CanarySweepProvider {
             created_without_offset: "2026-10-09T06:00:00.003".into(),
             plan_generation: "1".into(),
         };
-        let provenance = serde_json::from_value(json!({
-            "read":read,
-            "statement":{
-                "identity":identity,
-                "database_id":7,
-                "query_hash":null,
-                "origin":StatementOrigin::Application,
-                "monitoring_template_id":null,
-                "source_text_bytes":null,
-                "source_text_complete":false
+        let provenance = RetainedPlanProvenance {
+            read,
+            statement: CachedStatementContext {
+                identity,
+                database_id: 7,
+                query_hash: None,
+                origin: StatementOrigin::Application,
+                monitoring_template_id: None,
+                source_text_bytes: None,
+                source_text_complete: false,
             },
-            "query":query,
-            "native_plan":request.expected_plan,
-        }))
-        .expect("valid retained plan provenance");
-        Ok(RetainedActualPlan { plan, provenance })
+            query: Some(query),
+            native_plan: request.expected_plan.clone(),
+        };
+        Ok(RetainedActualPlan { plan, provenance: provenance.into() })
     }
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         Ok(culprit_core::WaitSample {

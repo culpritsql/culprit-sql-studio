@@ -75,6 +75,10 @@ fn history(said: Option<&str>) -> QueryHistoryDescription {
 }
 
 fn row(pages: Option<u64>) -> RuntimeMeasurement<Pages> {
+    measurement(pages.map(Pages))
+}
+
+fn measurement<T: RuntimePageStatistics>(pages: Option<T>) -> RuntimeMeasurement<T> {
     RuntimeMeasurement {
         key: NativeMeasurementKey {
             native: NativeIdentity::new("row"),
@@ -83,7 +87,7 @@ fn row(pages: Option<u64>) -> RuntimeMeasurement<Pages> {
         },
         executions: Counter::new(1),
         metrics: Vec::new(),
-        page_server_reads: pages.map(|pages| Box::new(Pages(pages))),
+        page_server_reads: pages.map(Box::new),
         is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
@@ -94,10 +98,16 @@ fn row(pages: Option<u64>) -> RuntimeMeasurement<Pages> {
 fn omitting_the_owner_admits_ordinary_history_but_rejects_claims_about_remote_reads() {
     use culprit_model::workload::NoRemoteReads;
 
+    let row = measurement::<NoRemoteReads>(None);
     let mut capture = history(None);
+    assert!(NoRemoteReads::fits(&row, None));
+    assert!(NoRemoteReads::fits(&row, Some(&capture)));
     assert!(admits_history::<NoRemoteReads>(&COUNTING, &capture));
+    assert!(admits_row::<NoRemoteReads>(&COUNTING, &row, Some(&capture)));
     capture.native_properties.insert(PAGE_READS_PROPERTY.into(), "counted".into());
+    assert!(!NoRemoteReads::fits(&row, Some(&capture)));
     assert!(!admits_history::<NoRemoteReads>(&COUNTING, &capture));
+    assert!(!admits_row::<NoRemoteReads>(&COUNTING, &row, Some(&capture)));
     assert!(explain_request::<NoRemoteReads>(&COUNTING, "1").is_err());
 }
 

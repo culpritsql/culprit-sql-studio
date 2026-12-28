@@ -148,7 +148,10 @@ async fn every_archive_route_qualifies_its_originals_before_choosing_an_output()
             ..Default::default()
         };
         let plan = analysis.plan(range, None, requested).unwrap();
-        let capture = fixture.read_selected(&plan.families, EvidenceReadBudget::default()).await;
+        // A preview can omit the native rows of a plan. Exercise both presenters with the full original.
+        let budget = EvidenceReadBudget { recovery_payloads: Some(Default::default()), ..Default::default() };
+        let capture = fixture.read_selected(&plan.families, budget).await;
+        assert!(capture.is_read_complete(), "{analysis:?} missing original rows: {:?}", capture.gaps());
         let inputs = || ReadCaptures {
             capture: capture.clone(),
             activity: None,

@@ -91,9 +91,9 @@ async fn run_refuses_to_explain_a_pragma_without_changing_temp_directory() {
     // Isolate SQLite's process-wide setting even if the boundary regresses.
     const CHILD: &str = "CULPRIT_SQLITE_EXPLAIN_PRAGMA_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let mut command = culprit_process::fixture::test_process_command(
-            "tests::run_refuses_to_explain_a_pragma_without_changing_temp_directory",
-        );
+        let (_, module) = module_path!().split_once("::").expect("the SQLite test lives in a module");
+        let test = format!("{module}::run_refuses_to_explain_a_pragma_without_changing_temp_directory");
+        let mut command = culprit_process::fixture::test_process_command(&test);
         command.env(CHILD, "1");
         let output = culprit_process::run_output(command).await.unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);

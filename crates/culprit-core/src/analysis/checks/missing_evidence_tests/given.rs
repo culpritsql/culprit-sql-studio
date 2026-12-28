@@ -18,6 +18,8 @@ use std::{
 use proc_macro2::{Delimiter, Group, Ident, TokenStream, TokenTree};
 use serde_json::Value;
 
+mod tests;
+
 /// The struct and the field that hold a value of a scan.
 pub(super) type Place = (String, String);
 
@@ -62,6 +64,10 @@ fn crates() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
+fn binding(engine: &str) -> PathBuf {
+    crates().join("culprit-provider-roster/src/bindings").join(engine)
+}
+
 /// The engine, its declared family packages and the binding that projects its reads into a scan.
 /// Include only this engine's binding so another engine cannot supply missing evidence.
 fn packages(engine: &str) -> Vec<PathBuf> {
@@ -74,7 +80,7 @@ fn packages(engine: &str) -> Vec<PathBuf> {
     let named = |folder: &PathBuf| manifests.contains(&format!("/{}/", folder.file_name().unwrap().to_str().unwrap()));
     let others = std::fs::read_dir(&engines).unwrap().map(|entry| entry.unwrap().path()).filter(|path| *path != own);
     let mut packages: Vec<_> = others.filter(|path| path.is_dir() && named(path)).collect();
-    let binding = crates().join("culprit-provider-roster/src/bindings").join(engine);
+    let binding = binding(engine);
     // Other binding modules also build scans for integration tests.
     let projection = [binding.join("snapshot.rs"), binding.join("snapshot")];
     packages.extend(projection.into_iter().filter(|path| path.exists()));
@@ -616,6 +622,11 @@ impl Given {
         let (mut texts, mut written) = (Vec::new(), Written::default());
         let is_left_out = |name: &str| matches!(name, "target" | "redact" | "redact.rs");
         files(&crates().join("engines").join(engine), &is_left_out, &mut texts);
+        // Binding tests also construct scans for engines with a live driver.
+        let binding = binding(engine);
+        if binding.is_dir() {
+            files(&binding, &is_left_out, &mut texts);
+        }
         for text in texts {
             written.read(&text.parse::<TokenStream>().unwrap().into_iter().collect::<Vec<_>>());
         }

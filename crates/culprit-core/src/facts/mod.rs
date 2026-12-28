@@ -191,12 +191,14 @@ impl EngineFact {
         ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::redact_sample(fact, _grammar))
     }
 
-    pub(crate) fn definition_fields(&self, _prefix: &str) -> Vec<DefinitionReference<'_>> {
-        ask!(every, self, |fact| {
-            let mut fields = culprit_protocol::DefinitionFields::new(_prefix);
-            RequiredAnswers::<SourceLabels>::record_definitions(fact, &mut fields);
-            fields.into_references()
-        })
+    pub(crate) fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
+        let mut fields = culprit_protocol::DefinitionFields::new(prefix);
+        self.record_definitions(&mut fields);
+        fields.into_references()
+    }
+
+    fn record_definitions<'a>(&'a self, _fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::record_definitions(fact, _fields))
     }
 
     pub fn is_jobs_scope(&self) -> bool {

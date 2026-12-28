@@ -54,10 +54,10 @@ pub fn is_timestamp_scan_id(value: &str) -> bool {
         return false;
     }
     let fraction = &value[15..value.len() - 1];
-    if !fraction.is_empty()
-        && (fraction.len() < 2 || !fraction.starts_with('.') || !fraction[1..].bytes().all(|b| b.is_ascii_digit()))
-    {
-        return false;
+    match fraction.as_bytes() {
+        [] => {}
+        [b'.', b'0'..=b'9', rest @ ..] if rest.iter().all(u8::is_ascii_digit) => {}
+        _ => return false,
     }
     let iso = format!(
         "{}-{}-{}T{}:{}:{}{}Z",
@@ -165,6 +165,9 @@ mod tests {
             "20260308X111529Z",
             "20260308T111529X",
             "20260308T111529.Z",
+            "20260308T1115291Z",
+            "20260308T111529.x1Z",
+            "20260308T111529.1éZ",
             "20260308T111529 Z",
             "20260308T111529.1 Z",
             "20260308T111529.1234567890Z",

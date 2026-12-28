@@ -189,7 +189,7 @@ fn replay_scope_and_scan_attachment_require_independent_authority() {
             LocalCaptureReadPlan::ResourceSamples => {
                 assert!(CompletedCaptureAnalysis::new(analysis).plan().is_ok(), "{kind:?}: a scan keeps every history");
             }
-            LocalCaptureReadPlan::QueryRuntime => {
+            LocalCaptureReadPlan::QueryRuntime | LocalCaptureReadPlan::QueryWaits => {
                 assert!(
                     CompletedCaptureAnalysis::new(analysis).plan().is_err(),
                     "{kind:?}: query history is not attached"

@@ -257,29 +257,39 @@ async fn reopen_empty_header(archive: ReadOnlyFixture) -> (EvidenceReader, culpr
     (EvidenceReader::new(archive.store, indexes), range)
 }
 
+fn empty_operational_source(owner: culprit_model::Engine) -> CollectionDescription {
+    use culprit_model::{DatabaseIdentity, SourceContinuity};
+    if owner.id() == culprit_portable_roster::engine_ids::CLICKHOUSE {
+        // ClickHouse requires its declared system table and child source even for a zero-row read.
+        return crate::capture_fixtures::clickhouse::clickhouse_repeated_failures(&[]).0;
+    }
+    let (from, until) = ("2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z");
+    let target = if owner.spec().connection.connect.file.is_some() {
+        DatabaseIdentity::file(owner.id(), "original", "/original/fixture.db".into())
+    } else {
+        DatabaseIdentity::server(owner.id(), "original", "original.invalid", 1000, None)
+    };
+    CollectionDescription {
+        target: CollectionTarget::Database(target),
+        partition: SourcePartition::Target,
+        source: "measured".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: from.into(),
+            observed_until: until.into(),
+            records: 0,
+            sources: vec![StateSourceCoverage::collected("measured".into(), 0)],
+        }),
+    }
+}
+
 #[tokio::test]
 async fn empty_operational_headers_keep_their_declared_owner_for_every_installed_engine() {
-    use culprit_model::{DatabaseIdentity, SourceContinuity};
-    let (from, until) = ("2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z");
     for (index, owner) in culprit_portable_roster::builtin_roster().engines().enumerate() {
-        let target = if owner.spec().connection.connect.file.is_some() {
-            DatabaseIdentity::file(owner.id(), "original", "/original/fixture.db".into())
-        } else {
-            DatabaseIdentity::server(owner.id(), "original", "original.invalid", 1000, None)
-        };
-        let source = CollectionDescription {
-            target: CollectionTarget::Database(target),
-            partition: SourcePartition::Target,
-            source: "measured".into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Operational,
-                observed_from: from.into(),
-                observed_until: until.into(),
-                records: 0,
-                sources: vec![StateSourceCoverage::collected("measured".into(), 0)],
-            }),
-        };
+        let source = empty_operational_source(owner);
+        let snapshot = source.observation.snapshot().unwrap();
+        let (from, until) = (snapshot.observed_from.as_str(), snapshot.observed_until.as_str());
         let archive = ReadOnlyFixture::capture_at(source.clone(), vec![], 450 + index as u64, from, until).await;
         let (reader, range) = reopen_empty_header(archive).await;
         let metadata = reader.read_metadata(&range, EvidenceReadBudget::default()).await.unwrap();

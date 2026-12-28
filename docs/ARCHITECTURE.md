@@ -1758,12 +1758,13 @@ One read can't know what another read of the same incident proves. So whoever wr
 also hands in what is said once that is proven, as a [`Doubt`](../crates/culprit-protocol/src/derived_diagnosis/explanation.rs).
 The [case](../crates/culprit-checks/src/case/doubts.rs) settles all of them after its last answer.
 
-Missing evidence never raises a severity, clears a problem or creates a finding. [One test](../crates/culprit-core/src/analysis/checks/missing_evidence.rs)
+Missing evidence never raises a severity, clears a problem or creates a finding. [One test](../crates/culprit-core/src/analysis/checks/missing_evidence_tests.rs)
 analyzes every demo scan again without each value and each source it has, so a check that reads more than its
 declaration names fails there. The test also lists the checks that report nothing in any demo, which it can't judge.
 
 A check whose number no reader gives is silent and looks fine, and its own tests fill that number by hand. So
-[four more tests](../crates/culprit-core/src/analysis/checks/missing_evidence/reach.rs) read the source of the readers.
+[four more tests](../crates/culprit-core/src/analysis/checks/missing_evidence_tests/reach.rs) follow each engine’s readers
+and the [binding](../crates/culprit-provider-roster/src/bindings) that fills its snapshot.
 Neither a saved scan nor a test of an engine may hold what no reader of that engine writes. And each check has to report
 on each engine that runs it, from a scan with only what the readers of that engine write. What is left stands on a list
 with its reason. A check may ask only for signals that the engine knows.

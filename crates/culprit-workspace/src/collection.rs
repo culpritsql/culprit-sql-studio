@@ -159,6 +159,12 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
     }
 }
 
+// These captures start from a selected connection. By the time admission checks
+// its identity, a deleted alias and a replacement both invalidate that selection.
+fn selected_source_error(error: culprit_model::Error) -> culprit_model::Error {
+    if crate::store::is_connection_not_found(&error) { CollectionStop::SourceChanged.error() } else { error }
+}
+
 impl Workspace {
     pub async fn discover_resources(
         &self,
@@ -231,7 +237,7 @@ impl Workspace {
         }
         let connections = self.connections();
         let route = connection.route()?.for_collection();
-        let admission = connections.acquire_saved_source(&route, false).await?;
+        let admission = connections.acquire_saved_source(&route, false).await.map_err(selected_source_error)?;
         let identity = culprit_admission::observation_identity()?;
         let source = AuthenticatedSource {
             workspace: self,
@@ -324,7 +330,8 @@ impl Workspace {
                 culprit_native_collector::collector::fleet::settle_outbox(self, outbox).await?;
             }
             let connections = self.connections();
-            let admission = connections.acquire_saved_source(&route, admitted.is_some()).await?;
+            let admission =
+                connections.acquire_saved_source(&route, admitted.is_some()).await.map_err(selected_source_error)?;
             connections.require_current_route(&route)?;
             let purpose = admitted.filter(|_| !request.collection().is_local_output()).and_then(|admission| {
                 match admission.investigation {
