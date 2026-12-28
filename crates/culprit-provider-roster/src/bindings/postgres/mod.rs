@@ -174,10 +174,6 @@ impl TelemetryProvider for PostgresBinding {
     }
 }
 
-/// What the tests of a scheduled read expect of its approval.
-#[cfg(test)]
-#[path = "../../../../../tests/support/capture_fixtures/baseline_profile.rs"]
-mod baseline_profile;
 #[cfg(test)]
 mod fixtures;
 

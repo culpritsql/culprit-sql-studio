@@ -3,6 +3,11 @@
 mod bindings;
 mod provider;
 
+/// What the tests of a scheduled read expect of its approval.
+#[cfg(all(test, any(feature = "mssql", feature = "postgres")))]
+#[path = "../../../tests/support/capture_fixtures/baseline_profile.rs"]
+mod baseline_profile;
+
 pub use bindings::*;
 pub use provider::{
     Provider, ProviderReads, QuerySession, ScanSource, ServerStatement, SourceProfileAdmission, TelemetryProvider,

@@ -62,7 +62,8 @@ fn crates() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-/// The packages of an engine, and those of a family that it names in one of its manifests.
+/// The engine, its declared family packages and the binding that projects its reads into a scan.
+/// Include only this engine's binding so another engine cannot supply missing evidence.
 fn packages(engine: &str) -> Vec<PathBuf> {
     let engines = crates().join("engines");
     let own = engines.join(engine);
@@ -73,6 +74,10 @@ fn packages(engine: &str) -> Vec<PathBuf> {
     let named = |folder: &PathBuf| manifests.contains(&format!("/{}/", folder.file_name().unwrap().to_str().unwrap()));
     let others = std::fs::read_dir(&engines).unwrap().map(|entry| entry.unwrap().path()).filter(|path| *path != own);
     let mut packages: Vec<_> = others.filter(|path| path.is_dir() && named(path)).collect();
+    let binding = crates().join("culprit-provider-roster/src/bindings").join(engine);
+    // Other binding modules also build scans for integration tests.
+    let projection = [binding.join("snapshot.rs"), binding.join("snapshot")];
+    packages.extend(projection.into_iter().filter(|path| path.exists()));
     packages.push(own);
     packages
 }

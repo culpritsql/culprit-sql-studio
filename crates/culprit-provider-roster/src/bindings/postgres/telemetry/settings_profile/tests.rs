@@ -1,7 +1,7 @@
 //! Controlled streaming reuses the existing scripted native reader; it supplies no native cost approval.
 
 use super::*;
-use crate::postgres::baseline_profile::baseline_profile_expectation;
+use crate::baseline_profile::baseline_profile_expectation;
 use crate::postgres::{fixtures as test_support, recipes::declarations};
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{

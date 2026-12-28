@@ -4,7 +4,7 @@ import type { PageWaitReport } from "../src/views/mssql/reports";
 import type { PageWaitSnapshot } from "../src/views/mssql/facts";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import { PAGE_AFTER, PAGE_BEFORE, PAGE_EARLIER, PAGE_FROM, PAGE_SOURCE, PAGE_UNTIL, pageEvidence, pageReport, pageTaskWait, pageWait, recordedPageIncident, recordedPageRequest } from "../src/test/page-waits";
-import { openConnection, waitForReport } from "./demo";
+import { openConnection, showSourceReport } from "./demo";
 import { exactTime, openAbout, openEvidence } from "./evidence";
 
 const TITLE = english["view.page_waits.title"];
@@ -30,22 +30,12 @@ function fixture(): { evidence: PageWaitSnapshot; report: PageWaitReport } {
 }
 
 async function inject(page: Page, evidence: PageWaitSnapshot | null, view: PageWaitReport | null, source: SourceOutcome) {
-  await waitForReport(page);
-  await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
-    const state = getState();
-    if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
-    const report = structuredClone(state.report.report);
-    if (!report.snapshot.scan_request) throw new Error("The fixture scan options must be present");
-    report.snapshot.scan_request.optional_sources = [PAGE_SOURCE];
-    report.snapshot.pressure = null;
-    report.snapshot.resources = [];
-    report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "page-waits", data: evidence } } } }] : [];
-    report.snapshot.sources = [source];
-    removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory", "page_waits");
-    if (view) setOwn(report, { engine: "mssql", report: { kind: "page_waits", body: view } });
-    setState({ report: { ...state.report, report } });
-  }, { path: "/e2e/report-store.ts", evidence, view, source });
+  await showSourceReport(page, {
+    source,
+    observations: evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "page-waits", data: evidence } } } }] : [],
+    replace: ["memory_failures", "native_failures", "request_memory", "session_memory", "page_waits"],
+    detail: view ? { engine: "mssql", report: { kind: "page_waits", body: view } } : null,
+  });
 }
 
 test("recorded waits survive an empty current read with bounded lazy SQL and a fresh disclosure per payload", async ({ page }, info) => {

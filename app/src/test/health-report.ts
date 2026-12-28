@@ -11,7 +11,7 @@ export function observationFixture(body: ObservationBody, source = "test"): Obse
   return { source, scope: "database", body };
 }
 
-type DetailKind = SharedDetail["kind"] | EngineReport["report"]["kind"];
+export type DetailKind = SharedDetail["kind"] | EngineReport["report"]["kind"];
 
 /** Detail renderers consume the typed body. Do not invent a successful read in the header. */
 function detailHeader(kind: DetailKind) {

@@ -6,7 +6,7 @@ use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 
 use super::*;
 use crate::QuerySession;
-use crate::mssql::baseline_profile::baseline_profile_expectation;
+use crate::baseline_profile::baseline_profile_expectation;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{coverage::SourceState, error::ErrorCode, wait_resources::WaitResourceKind};
 use culprit_protocol::SessionStatementContext;

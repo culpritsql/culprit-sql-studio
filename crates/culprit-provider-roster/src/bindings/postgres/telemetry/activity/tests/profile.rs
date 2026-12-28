@@ -1,5 +1,5 @@
 use super::*;
-use crate::postgres::baseline_profile::baseline_profile_expectation;
+use crate::baseline_profile::baseline_profile_expectation;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{
     error::{Error, ErrorCode, Result},

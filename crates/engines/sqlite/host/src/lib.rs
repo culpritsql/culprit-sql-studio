@@ -59,8 +59,8 @@ impl EngineProvider for SqliteHost {
     ) -> impl Future<Output = Result<Self::Acquisition>> + Send {
         driver.acquire(connection, options)
     }
-    fn live(driver: &Self::Driver) -> impl Future<Output = Result<Self::Live>> + Send {
-        async move { Err(driver.engine().refused(culprit_model::Ability::Sessions)) }
+    async fn live(driver: &Self::Driver) -> Result<Self::Live> {
+        Err(driver.engine().refused(culprit_model::Ability::Sessions))
     }
     fn explain(driver: &Self::Driver, sql: &str, mode: ExplainMode) -> impl Future<Output = Result<Self::Plan>> + Send {
         driver.explain(sql, mode)

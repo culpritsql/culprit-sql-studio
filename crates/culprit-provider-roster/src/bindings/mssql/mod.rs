@@ -5,9 +5,6 @@ mod activity_live_routes;
 mod activity_routes;
 #[cfg(all(test, debug_assertions))]
 mod assertions;
-#[cfg(test)]
-#[path = "../../../../../tests/support/capture_fixtures/baseline_profile.rs"]
-mod baseline_profile;
 mod builtin_safety;
 mod captures;
 mod declared;

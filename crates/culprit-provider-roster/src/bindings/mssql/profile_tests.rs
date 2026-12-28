@@ -1,5 +1,5 @@
 use super::*;
-use crate::mssql::baseline_profile::baseline_profile_expectation;
+use crate::baseline_profile::baseline_profile_expectation;
 use culprit_core::telemetry::{CollectionSelection, RecipeCostScope};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
