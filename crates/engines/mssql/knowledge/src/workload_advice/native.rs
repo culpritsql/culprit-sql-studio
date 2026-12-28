@@ -144,6 +144,14 @@ pub enum QueryStoreFailureCode {
     SyntaxError,
     InvalidHint,
     ConflictingHint,
+    CompilationAbortedByClient,
+    OnlineIndexBuild,
+    OptimizationReplayFailed,
+    InvalidStarJoin,
+    HintConflict,
+    SetOptionConflict,
+    DistributedQueryForcingUnsupported,
+    ViewCompileFailed,
 }
 
 impl QueryStoreFailureCode {
@@ -168,6 +176,14 @@ impl QueryStoreFailureCode {
             "SYNTAX_ERROR" => Some(Self::SyntaxError),
             "INVALID_HINT" => Some(Self::InvalidHint),
             "CONFLICTING_HINT" => Some(Self::ConflictingHint),
+            "COMPILATION_ABORTED_BY_CLIENT" => Some(Self::CompilationAbortedByClient),
+            "ONLINE_INDEX_BUILD" => Some(Self::OnlineIndexBuild),
+            "OPTIMIZATION_REPLAY_FAILED" => Some(Self::OptimizationReplayFailed),
+            "INVALID_STARJOIN" => Some(Self::InvalidStarJoin),
+            "HINT_CONFLICT" => Some(Self::HintConflict),
+            "SETOPT_CONFLICT" => Some(Self::SetOptionConflict),
+            "DQ_NO_FORCING_SUPPORTED" => Some(Self::DistributedQueryForcingUnsupported),
+            "VIEW_COMPILE_FAILED" => Some(Self::ViewCompileFailed),
             _ => None,
         }
     }
@@ -193,6 +209,14 @@ impl QueryStoreFailureCode {
             Self::SyntaxError => "SYNTAX_ERROR",
             Self::InvalidHint => "INVALID_HINT",
             Self::ConflictingHint => "CONFLICTING_HINT",
+            Self::CompilationAbortedByClient => "COMPILATION_ABORTED_BY_CLIENT",
+            Self::OnlineIndexBuild => "ONLINE_INDEX_BUILD",
+            Self::OptimizationReplayFailed => "OPTIMIZATION_REPLAY_FAILED",
+            Self::InvalidStarJoin => "INVALID_STARJOIN",
+            Self::HintConflict => "HINT_CONFLICT",
+            Self::SetOptionConflict => "SETOPT_CONFLICT",
+            Self::DistributedQueryForcingUnsupported => "DQ_NO_FORCING_SUPPORTED",
+            Self::ViewCompileFailed => "VIEW_COMPILE_FAILED",
         }
     }
 }

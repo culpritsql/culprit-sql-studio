@@ -132,11 +132,7 @@ fn query_http_checks_native_completion_and_never_exposes_service_error_bodies() 
     ] {
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         let origin = format!("http://{}/{REQUEST_MARKER}", listener.local_addr().unwrap());
-        let body = json!([
-            {"FrameType":"DataSetHeader","Version":"v2.0","IsProgressive":false},
-            {"FrameType":"DataTable","TableId":0,"TableKind":"PrimaryResult","Columns":[{"ColumnName":"RecordId","ColumnType":"string"}],"Rows":[["native"]]},
-            {"FrameType":"DataSetCompletion","HasErrors":has_errors,"Cancelled":false}
-        ]).to_string();
+        let body = result_frames(has_errors, "native");
         let server = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             let request = crate::http_fixture::request(&mut socket).unwrap();
@@ -173,5 +169,80 @@ fn query_http_checks_native_completion_and_never_exposes_service_error_bodies() 
         let sent = server.join().unwrap().to_ascii_lowercase();
         assert!(sent.starts_with(&format!("post /{REQUEST_MARKER}/v2/rest/query ")));
         assert!(sent.contains("x-ms-readonly: true"));
+    }
+}
+
+fn result_frames(has_errors: bool, value: &str) -> String {
+    json!([
+        {"FrameType":"DataSetHeader","Version":"v2.0","IsProgressive":false},
+        {"FrameType":"DataTable","TableId":0,"TableKind":"PrimaryResult","Columns":[{"ColumnName":"RecordId","ColumnType":"string"}],"Rows":[[value]]},
+        {"FrameType":"DataSetCompletion","HasErrors":has_errors,"Cancelled":false}
+    ]).to_string()
+}
+
+fn gzip(body: &str) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(body.as_bytes()).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn encoded_query(encoding: &'static str, body: Vec<u8>, limit: usize) -> culprit_model::Result<response::QueryTable> {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let sent = crate::http_fixture::request(&mut socket).unwrap();
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: {encoding}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        socket.write_all(header.as_bytes()).unwrap();
+        let _ = socket.write_all(&body);
+        String::from_utf8(sent).unwrap()
+    });
+    let mut request = request();
+    request.byte_limit = limit;
+    let result = http::query(
+        &origin,
+        false,
+        &"synthetic-token".into(),
+        "Culprit.Delivery;encoding",
+        request.encode("db", "id").unwrap(),
+        &request.columns,
+        request.row_limit,
+        limit,
+    );
+    let sent = server.join().unwrap().to_ascii_lowercase();
+    assert!(sent.contains("accept-encoding: gzip"));
+    result
+}
+
+#[test]
+fn query_decodes_gzip_and_identity_without_weakening_completion_or_byte_limits() {
+    let value = "measured-é".repeat(256);
+    let valid = result_frames(false, &value);
+    let compressed = gzip(&valid);
+    assert!(compressed.len() < valid.len());
+    for (encoding, body) in [("gzip", compressed.clone()), ("identity", valid.as_bytes().to_vec())] {
+        let table = encoded_query(encoding, body, valid.len()).unwrap();
+        assert_eq!(table.rows, vec![vec![json!(value)]]);
+    }
+    assert!(encoded_query("gzip", compressed, valid.len() - 1).is_err());
+    assert!(encoded_query("gzip", gzip(&result_frames(true, "native")), valid.len()).is_err());
+}
+
+#[test]
+fn corrupt_gzip_trailers_additional_data_and_unsupported_encodings_are_rejected() {
+    let valid = result_frames(false, "native");
+    let body = gzip(&valid);
+    let mut corrupt = body.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    let truncated = body[..body.len() - 1].to_vec();
+    let limit = 4096;
+    for bytes in [corrupt, truncated, [body.clone(), gzip("unexpected")].concat(), [body, vec![0x1f]].concat()] {
+        assert!(encoded_query("gzip", bytes, limit).is_err());
+    }
+    for codec in ["br", "gzip, identity", "identity\r\nContent-Encoding: gzip"] {
+        assert!(encoded_query(codec, valid.as_bytes().to_vec(), limit).is_err());
     }
 }

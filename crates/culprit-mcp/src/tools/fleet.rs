@@ -4,7 +4,7 @@ use super::{
     warehouse::{arguments, check, check_paging},
     *,
 };
-use culprit_model::{error_detail::DeliveryProblem, format};
+use culprit_model::{derived_diagnosis::DerivedOutputCoverage, error_detail::DeliveryProblem, format};
 use culprit_protocol::{
     DEFAULT_WAREHOUSE_FLEET_MAX_AGE_SECONDS, MAX_WAREHOUSE_FLEET_PAGE_ROWS, PublishedResourceWindow,
     WarehouseFleetCursor, WarehouseFleetFilter, WarehouseFleetRequest, WarehouseFleetSort,
@@ -12,6 +12,18 @@ use culprit_protocol::{
 use tokio_util::sync::CancellationToken;
 
 pub(crate) const FLEET_ATTENTION_TOOL: &str = "fleet_attention";
+
+/// Archive check names stay out of the fleet response. The other cases contain only enum values.
+fn coverage(value: &DerivedOutputCoverage) -> Value {
+    match value {
+        DerivedOutputCoverage::AwaitsCheck { checks } => {
+            json!({"state": "awaits-check", "checks_omitted": checks.len()})
+        }
+        DerivedOutputCoverage::Evaluated
+        | DerivedOutputCoverage::ContextUnavailable { .. }
+        | DerivedOutputCoverage::EvidenceOnly { .. } => json!(value),
+    }
+}
 
 fn optional_sort_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"anyOf":[{"type":"null"},{"type":"string","enum":["attention","resource"]}]})
@@ -114,6 +126,9 @@ impl CulpritMcp {
             .rows
             .iter()
             .map(|row| {
+                let omitted = row.left_out.as_ref();
+                let findings_omitted =
+                    omitted.map_or(0, |left| left.findings.values().copied().map(u64::from).sum::<u64>());
                 json!({
                     "selector": row.selector,
                     "engine": row.engine,
@@ -126,6 +141,14 @@ impl CulpritMcp {
                     })),
                     "freshness": row.freshness,
                     "needs_attention": row.needs_attention(),
+                    "input_read_complete": row.input_read_complete,
+                    "output_coverage": row.output_coverage.as_ref().map(|outputs| json!({
+                        "incidents": coverage(&outputs.incidents),
+                        "findings": coverage(&outputs.findings),
+                        "changes": coverage(&outputs.changes),
+                    })),
+                    "incidents_omitted": omitted.map_or(0, |left| left.incidents),
+                    "findings_omitted": findings_omitted,
                     "active_incidents": row.active_incidents,
                     "uncertain_incidents": row.uncertain_incidents,
                     "high_findings": row.high_findings,
@@ -150,5 +173,19 @@ impl CulpritMcp {
         let output = Disclosed::from_archive(delegation, self.roster(), || super::response::bounded(output))?;
         check(&cancellation)?;
         Ok(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fleet_discloses_coverage_without_the_names_of_unimplemented_checks() {
+        let checks = vec![culprit_model::CheckId::parse("private.check").unwrap()];
+        assert_eq!(
+            coverage(&DerivedOutputCoverage::AwaitsCheck { checks }),
+            json!({"state": "awaits-check", "checks_omitted": 1})
+        );
     }
 }

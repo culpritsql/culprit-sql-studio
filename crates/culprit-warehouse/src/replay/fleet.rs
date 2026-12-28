@@ -34,8 +34,11 @@ use culprit_protocol::{
     WarehouseFleetSort, WarehouseFleetSummary, derived_diagnosis::DerivedDiagnosisDescription,
     reports::incident_history_report::IncidentHistoryEntry,
 };
+use futures_util::future::join_all;
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
+
+const MAX_PARALLEL_MANIFESTS: usize = 4;
 
 enum FleetOriginal<D: ArchiveDomain> {
     Derived(EvidenceCapture<D>),
@@ -161,67 +164,73 @@ async fn evaluate_fleet<D: ArchiveDomain>(
 
     let mut damaged = page.damaged;
 
-    for hint in &page.candidates {
+    // Reopen only immutable manifests together, through the same metered transport. Finish each
+    // group before the serial warehouse reads so no pending download can hold a needed permit.
+    for group in page.candidates.chunks(MAX_PARALLEL_MANIFESTS) {
         fence.check()?;
-        let range = match intact(reopen(&recovery, &hint.position.range_id).await) {
-            Ok(Some(range)) => range,
-            Ok(None) => {
+        let manifests = join_all(group.iter().map(|hint| reopen(&recovery, &hint.position.range_id))).await;
+        for (hint, manifest) in group.iter().zip(manifests) {
+            fence.check()?;
+            let range = match intact(manifest) {
+                Ok(Some(range)) => range,
+                Ok(None) => {
+                    damaged.insert_capture(&hint.position.range_id, Some(&hint.collected_until));
+                    continue;
+                }
+                Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
+                    gaps.push(WarehouseFleetGap::OriginalUnavailable);
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if !culprit_evidence::analytical::evidence::matches_resource_hint(hint, &range)? {
                 damaged.insert_capture(&hint.position.range_id, Some(&hint.collected_until));
                 continue;
             }
-            Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
-                gaps.push(WarehouseFleetGap::OriginalUnavailable);
+            if !selection.accepts_acquisition(&range.manifest().collected_from, &range.manifest().collected_until) {
+                gaps.push(WarehouseFleetGap::AcquisitionClockBoundary);
                 continue;
             }
-            Err(error) => return Err(error.into()),
-        };
-        if !culprit_evidence::analytical::evidence::matches_resource_hint(hint, &range)? {
-            damaged.insert_capture(&hint.position.range_id, Some(&hint.collected_until));
-            continue;
-        }
-        if !selection.accepts_acquisition(&range.manifest().collected_from, &range.manifest().collected_until) {
-            gaps.push(WarehouseFleetGap::AcquisitionClockBoundary);
-            continue;
-        }
-        let step_budget = usage.next_read(budget, &accounting)?;
-        fence.check()?;
-        let original = if range.manifest().source.observation_envelope().diagnosis().is_some() {
-            let families =
-                [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
-            let capture = service.reader.read_capture(&range, &families, step_budget, None).await?;
-            usage.record(capture.metrics())?;
-            if capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::NotPublished) {
-                gaps.push(WarehouseFleetGap::NotPublished);
-                continue;
-            }
-            damaged.insert_gaps(capture.range_id(), capture.collected_until(), capture.gaps());
-            if !capture.is_read_complete() {
-                gaps.push(WarehouseFleetGap::IncompleteDerivedAnalysis);
-            }
-            if capture.source().observation_envelope().diagnosis().is_none() {
+            let step_budget = usage.next_read(budget, &accounting)?;
+            fence.check()?;
+            let original = if range.manifest().source.observation_envelope().diagnosis().is_some() {
+                let families =
+                    [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
+                let capture = service.reader.read_capture(&range, &families, step_budget, None).await?;
+                usage.record(capture.metrics())?;
+                if capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::NotPublished) {
+                    gaps.push(WarehouseFleetGap::NotPublished);
+                    continue;
+                }
+                damaged.insert_gaps(capture.range_id(), capture.collected_until(), capture.gaps());
+                if !capture.is_read_complete() {
+                    gaps.push(WarehouseFleetGap::IncompleteDerivedAnalysis);
+                }
+                if capture.source().observation_envelope().diagnosis().is_none() {
+                    return Err(FleetReadFailure::Reader(invalid()));
+                }
+                FleetOriginal::Derived(capture)
+            } else {
+                let metadata = service.reader.read_metadata(&range, step_budget).await?;
+                usage.record(metadata.metrics())?;
+                if !metadata.is_published() {
+                    gaps.push(WarehouseFleetGap::NotPublished);
+                    continue;
+                }
+                damaged.insert_gaps(metadata.range_id(), metadata.collected_until(), metadata.gaps());
+                FleetOriginal::Raw(metadata)
+            };
+            let source = original.source();
+            if range.manifest().source != *source {
                 return Err(FleetReadFailure::Reader(invalid()));
             }
-            FleetOriginal::Derived(capture)
-        } else {
-            let metadata = service.reader.read_metadata(&range, step_budget).await?;
-            usage.record(metadata.metrics())?;
-            if !metadata.is_published() {
-                gaps.push(WarehouseFleetGap::NotPublished);
-                continue;
-            }
-            damaged.insert_gaps(metadata.range_id(), metadata.collected_until(), metadata.gaps());
-            FleetOriginal::Raw(metadata)
-        };
-        let source = original.source();
-        if range.manifest().source != *source {
-            return Err(FleetReadFailure::Reader(invalid()));
+            let database = target::<D>(source)?.database().ok_or_else(invalid)?;
+            let selector = PublishedResourceSelector {
+                namespace_id: namespace_id.clone(),
+                database: IncidentDatabaseSelector::from_route(database)?,
+            };
+            originals.push((hint, selector, original));
         }
-        let database = target::<D>(source)?.database().ok_or_else(invalid)?;
-        let selector = PublishedResourceSelector {
-            namespace_id: namespace_id.clone(),
-            database: IncidentDatabaseSelector::from_route(database)?,
-        };
-        originals.push((hint, selector, original));
     }
 
     if page.next.is_some() {
@@ -370,6 +379,8 @@ fn project_derived<D: ArchiveDomain>(
         recent_regressions,
         recent_changes,
         input_read_complete: description.input_read_complete && capture.is_read_complete(),
+        output_coverage: Some(description.output_coverage.clone()),
+        left_out: description.left_out.clone(),
         limitations,
         telemetry: None,
     }
@@ -415,6 +426,8 @@ fn project_raw<D: ArchiveDomain>(
         recent_regressions: 0,
         recent_changes: 0,
         input_read_complete: metadata.is_read_complete(),
+        output_coverage: None,
+        left_out: None,
         limitations: vec![t!("fleet.reader.no_derived")],
         telemetry: None,
     }
@@ -459,6 +472,7 @@ fn derived_freshness(
         WarehouseFleetFreshness::Stale
     } else if !capture_complete
         || !description.input_read_complete
+        || description.left_out.is_some()
         || !description.context_issues.is_empty()
         || description.output_coverage.incidents != DerivedOutputCoverage::Evaluated
         || description.output_coverage.findings != DerivedOutputCoverage::Evaluated

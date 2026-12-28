@@ -28,7 +28,8 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         let as_of = chrono::Utc::now().to_rfc3339();
         let mut session = self.session(budget, cancellation)?;
         let selector = resolve(&mut session, resource_name, &as_of).await?;
-        let mut request = IncidentRequest::around_selector(selector.database.clone(), around, budget)?;
+        let mut request =
+            IncidentRequest::for_selector(selector.database.clone(), super::IncidentTime::Around(around), budget)?;
         // Discovery and the existing incident assembler share one fixed processing cutoff, not a new native clock.
         request.recorded_before = as_of;
         complete_resource(session, &self.contract, &selector, request).await

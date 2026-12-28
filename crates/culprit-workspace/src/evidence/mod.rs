@@ -7,7 +7,7 @@ pub use culprit_core::warehouse_projection::{
     BuiltinWarehouseReplies, WarehouseArtifactsTask, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
 };
 pub use culprit_evidence::reader_contract::{
-    FleetReadFailure, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader,
+    FleetReadFailure, IncidentTime, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader,
 };
 pub use culprit_warehouse::replay::{
     EvidenceReadPermit, EvidenceRequest, IncidentRequest, NamedWindowQuery, ReadFence, WindowArtifactChoice,

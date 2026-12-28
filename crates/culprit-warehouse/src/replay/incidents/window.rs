@@ -167,13 +167,8 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     if originals.is_empty() && !request.view.is_paged() {
         gaps.push(WarehouseWindowGap::NoPublishedOriginals);
     }
-    let incident_request = IncidentRequest {
-        database: request.resource.database.clone(),
-        from: request.window.from.clone(),
-        until: request.window.until.clone(),
-        recorded_before: request.as_of.clone(),
-        budget,
-    };
+    let incident_request =
+        IncidentRequest::in_window(request.resource.database.clone(), &request.window, &request.as_of, budget);
     let episodes = assembly.revisions.keys().map(|(controller, episode, _)| (episode.clone(), *controller)).collect();
     assembly.complete_episodes(&incident_request, episodes).await?;
     let relationships = assembly.authenticate_ancestry().await?;
