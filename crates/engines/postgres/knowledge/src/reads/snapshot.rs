@@ -382,7 +382,7 @@ impl Scan<'_> {
 }
 
 async fn unencrypted_sessions(client: &mut impl QueryRead, version_num: u32) -> Result<u64> {
-    let row = query_one(client, crate::probe::unencrypted_sessions_sql(version_num)).await?;
+    let row = query_one(client, &crate::probe::unencrypted_sessions_sql(version_num)).await?;
     let count = row.map(|row| row.unsigned_text("unencrypted_sessions")).transpose()?.flatten();
     count.and_then(|count| count.parse().ok()).ok_or_else(native::invalid)
 }
@@ -598,7 +598,7 @@ mod tests {
         for privileged in [true, false] {
             let queries = server_queries(160_000, privileged).await;
             let count = crate::probe::unencrypted_sessions_sql(160_000);
-            assert_eq!(queries.iter().any(|sql| sql == count), privileged);
+            assert_eq!(queries.iter().filter(|sql| **sql == count).count(), usize::from(privileged));
         }
     }
 

@@ -417,28 +417,33 @@ pub fn unencrypted_sessions_supported(version_num: u32) -> bool {
     version_num >= MIN_UNENCRYPTED_SESSIONS_VERSION
 }
 
-pub fn unencrypted_sessions_sql(version_num: u32) -> &'static str {
-    if version_num >= 120_000 {
-        "SELECT COUNT(*)::bigint AS unencrypted_sessions \
-           FROM pg_catalog.pg_stat_activity AS a \
-           JOIN pg_catalog.pg_stat_ssl AS s ON s.pid = a.pid \
-           LEFT JOIN pg_catalog.pg_stat_gssapi AS g ON g.pid = a.pid \
-          WHERE a.datname = pg_catalog.current_database() \
-            AND a.backend_type = 'client backend' \
-            AND a.pid <> pg_catalog.pg_backend_pid() \
-            AND a.client_addr IS NOT NULL \
-            AND s.ssl IS FALSE \
-            AND COALESCE(g.encrypted, FALSE) IS FALSE"
+/// A scan keeps its primary and other readers open while the server reader runs.
+/// Use the same application boundary as the connection and wait samples. The PID
+/// check also excludes this reader if its startup label was changed.
+pub fn unencrypted_sessions_sql(version_num: u32) -> String {
+    let client = if version_num >= 100_000 {
+        "a.backend_type = 'client backend'"
     } else {
-        "SELECT COUNT(*)::bigint AS unencrypted_sessions \
-           FROM pg_catalog.pg_stat_activity AS a \
-           JOIN pg_catalog.pg_stat_ssl AS s ON s.pid = a.pid \
-          WHERE a.datname = pg_catalog.current_database() \
-            AND a.backend_type = 'client backend' \
-            AND a.pid <> pg_catalog.pg_backend_pid() \
-            AND a.client_addr IS NOT NULL \
-            AND s.ssl IS FALSE"
-    }
+        "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_replication AS r WHERE r.pid = a.pid)"
+    };
+    let (gss_join, gss_filter) = if version_num >= 120_000 {
+        ("LEFT JOIN pg_catalog.pg_stat_gssapi AS g ON g.pid = a.pid", "AND COALESCE(g.encrypted, FALSE) IS FALSE")
+    } else {
+        ("", "")
+    };
+    format!(
+        "SELECT COUNT(*)::bigint AS unencrypted_sessions
+           FROM pg_catalog.pg_stat_activity AS a
+           JOIN pg_catalog.pg_stat_ssl AS s ON s.pid = a.pid
+           {gss_join}
+          WHERE a.datname = pg_catalog.current_database()
+            AND {client}
+            AND a.pid <> pg_catalog.pg_backend_pid()
+            AND a.application_name IS DISTINCT FROM 'culprit'
+            AND a.client_addr IS NOT NULL
+            AND s.ssl IS FALSE
+            {gss_filter}"
+    )
 }
 
 /// The managed service from what the server says about itself (its settings' prefixes, Aurora's own function), else
@@ -716,6 +721,20 @@ mod tests {
                 Some("GRANT pg_monitor TO \"Monitor\";".into())
             )
         );
+    }
+
+    #[test]
+    fn the_transport_census_excludes_the_whole_scan_and_keeps_unlabelled_tcp_clients() {
+        for version in [MIN_UNENCRYPTED_SESSIONS_VERSION, 99_999, 100_000, 119_999, 120_000, 180_000] {
+            let sql = unencrypted_sessions_sql(version);
+            assert!(sql.contains("a.application_name IS DISTINCT FROM 'culprit'"));
+            assert!(sql.contains("a.pid <> pg_catalog.pg_backend_pid()"));
+            assert!(sql.contains("a.client_addr IS NOT NULL"));
+            assert!(sql.contains("s.ssl IS FALSE"));
+            assert_eq!(sql.contains("a.backend_type = 'client backend'"), version >= 100_000);
+            assert_eq!(sql.contains("pg_stat_replication"), version < 100_000);
+            assert_eq!(sql.contains("pg_stat_gssapi"), version >= 120_000);
+        }
     }
 
     #[test]
