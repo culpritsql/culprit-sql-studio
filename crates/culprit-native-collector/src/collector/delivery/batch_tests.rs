@@ -5,7 +5,7 @@ use super::driver::DeliveryPolicy;
 use super::file_sink::FileTelemetrySink;
 use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
-use super::object_store::{ObjectRecoveryStore, files::FileObjects};
+use super::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use super::recovery::*;
 use super::sink::*;
 use super::tests::contract;
@@ -306,7 +306,13 @@ async fn transfers_larger_than_one_operation_budget_resume_at_the_next_batch_aft
     let range = empty_query_history(root.path());
     let id = range.manifest().range_id.clone();
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let transfers = Transfers {
@@ -348,7 +354,13 @@ async fn transfers_larger_than_one_operation_budget_resume_at_the_next_batch_aft
         assert_eq!(submitted.iter().collect::<std::collections::BTreeSet<_>>().len(), 4);
     }
     assert!(transfers.diagnostic_heads(None, 10).await.unwrap().heads.is_empty());
-    let reopened = ObjectRecoveryStore::open(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap();
+    let reopened = ObjectRecoveryStore::open(
+        NativeRecovery::fixture(),
+        FileObjects::at(&root.path().join("recovery")),
+        contract(),
+    )
+    .await
+    .unwrap();
     assert_eq!(reopened.load(&id).await.unwrap(), *range.manifest());
     assert!(reopened.pending_ranges(None, 10, RecoveryOrder::OldestFirst).await.unwrap().range_ids.is_empty());
 }
@@ -361,7 +373,13 @@ async fn an_unavailable_pending_index_does_not_block_already_committed_analytica
     let root = tempfile::tempdir().unwrap();
     let prepared = super::tests::prepared(root.path(), 1);
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let committed = stage_and_commit(&*store, &owner, None, &prepared).await.unwrap();
@@ -447,7 +465,13 @@ async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeate
     let first = super::tests::prepared(root.path(), 1);
     let second = super::tests::prepared(root.path(), 2);
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let first = stage_and_commit(&*store, &owner, None, &first).await.unwrap();
@@ -527,7 +551,13 @@ async fn cold_recovery_admits_fresh_commits_without_traversing_the_historical_ba
     use tokio_util::sync::CancellationToken;
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let mut head = None;

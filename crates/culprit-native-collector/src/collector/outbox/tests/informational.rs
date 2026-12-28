@@ -2,7 +2,7 @@ use super::*;
 use crate::collector::analytical::sink::AnalyticalSink;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
 use crate::collector::delivery::sink::DeliveryAttempt;
 use crate::collector::delivery::sink::VerificationBudget;
@@ -129,7 +129,13 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
         Contract::new("pipeline".into(), "shard".into(), "fixture:informational".into(), catalog.digest().into())
             .unwrap();
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let path = root.path().join("outbox");

@@ -1,6 +1,6 @@
 use super::*;
 use crate::collector::delivery::evidence::PreparedRange;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_core::evidence::RangeManifest;
 use culprit_evidence::delivery::contract::Contract;
@@ -101,8 +101,13 @@ async fn remote_receipt_skips_an_old_native_interval_after_local_payload_and_rec
     assert!(job.lane == scheduler::HistoryLane::Backfill);
     let backend = Backend::new();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&root.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let prepared = prepared_interval(root.path(), &backend, contract);
     stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
@@ -131,7 +136,13 @@ async fn receipt_storage_failure_retains_the_pending_interval_and_neither_asks_t
     let job = backfill_job(&inventory);
     let backend = Backend::new();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&root.path().join("recovery")),
+        contract,
+    )
+    .await
+    .unwrap();
     std::fs::remove_file(root.path().join("recovery").join(ROOT_KEY)).unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let mut storage = CaptureStorage { outbox: &mut outbox, recovery: Some(&store) };
@@ -157,8 +168,13 @@ async fn a_counter_receipt_arriving_after_dispatch_cannot_skip_uncommitted_defin
     let job = backfill_job(&inventory);
     let backend = Backend::new();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&root.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let mut storage = CaptureStorage { outbox: &mut outbox, recovery: Some(&store) };

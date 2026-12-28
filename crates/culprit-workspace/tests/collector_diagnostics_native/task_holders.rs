@@ -11,7 +11,9 @@ use culprit_model::plan::digest;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use culprit_native_collector::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use culprit_native_collector::collector::delivery::object_store::{
+    NativeRecovery, ObjectRecoveryStore, files::FileObjects,
+};
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::RecipeSubject;
@@ -268,8 +270,13 @@ async fn cold_pending_population_recovers_its_manifest_named_original_without_a_
         digest(b"paired-task-recovery-schema"),
     )
     .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut hot = Harness::with_recovery_store(Some(store.id())).await;
     hot.outbox.begin_remote_epoch(&owner, 0).await.unwrap();

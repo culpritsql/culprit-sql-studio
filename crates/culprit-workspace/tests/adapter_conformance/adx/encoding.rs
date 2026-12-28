@@ -35,12 +35,12 @@ impl culprit_evidence::delivery::object_store::transport::ObjectTransport for He
     async fn put_file(
         &self,
         _: &str,
-        path: &Path,
-        bytes: u64,
+        upload: culprit_evidence::delivery::object_store::transport::FileUpload,
     ) -> culprit_model::error::Result<culprit_evidence::delivery::object_store::transport::ObjectWrite> {
         self.started.notify_one();
         self.release.notified().await;
-        assert_eq!(std::fs::read(path).unwrap().len() as u64, bytes);
+        let expected = upload.bytes();
+        assert_eq!(std::io::copy(&mut upload.into_reader()?, &mut std::io::sink()).unwrap(), expected);
         self.finished.notify_one();
         Ok(culprit_evidence::delivery::object_store::transport::ObjectWrite::Written(None))
     }

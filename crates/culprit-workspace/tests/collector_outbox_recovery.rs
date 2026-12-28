@@ -4,7 +4,7 @@ use culprit_evidence::delivery::mutations::{RecoveryWrite as _, commit_staged};
 use culprit_evidence::delivery::object_store::transport::*;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
+use culprit_native_collector::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore};
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
@@ -15,7 +15,8 @@ fn typed(error: culprit_model::Error) -> DeliveryProblem {
 }
 pub async fn verify_recovery_contract(transport: Arc<dyn ObjectTransport>) {
     let contract = fixture_contract();
-    let store = ObjectRecoveryStore::create(transport.clone(), contract.clone()).await.unwrap();
+    let store =
+        ObjectRecoveryStore::create(NativeRecovery::fixture(), transport.clone(), contract.clone()).await.unwrap();
     let old = store.acquire().await.unwrap();
     let owner = store.acquire().await.unwrap();
     assert_eq!(owner.epoch(), old.epoch() + 1);
@@ -31,7 +32,7 @@ pub async fn verify_recovery_contract(transport: Arc<dyn ObjectTransport>) {
     };
     store.stage(&payload, temp.path()).await.unwrap();
     store.stage(&payload, temp.path()).await.unwrap();
-    let reopened = ObjectRecoveryStore::open(transport.clone(), contract).await.unwrap();
+    let reopened = ObjectRecoveryStore::open(NativeRecovery::fixture(), transport.clone(), contract).await.unwrap();
     assert_eq!(reopened.id(), store.id());
     let mut reader = reopened.open_object(&payload).await.unwrap();
     let mut restored = Vec::new();

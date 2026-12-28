@@ -2,7 +2,7 @@ use super::*;
 use crate::collector::delivery::driver::DeliveryPolicy;
 use crate::collector::delivery::file_sink::FileTelemetrySink;
 use crate::collector::delivery::journal::DeliveryJournal;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use crate::collector::delivery::sink::*;
 use crate::collector::delivery::worker::DeliveryJournals;
@@ -97,7 +97,13 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, cu
     let root = tempfile::tempdir().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let outbox_path = root.path().join("private-worker-artifact-canary");
@@ -299,7 +305,13 @@ async fn a_stalled_analytical_readback_does_not_block_new_native_archive_commits
     let root = tempfile::tempdir().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let mut outbox = Outbox::create_remote(
@@ -389,7 +401,13 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
     let root = tempfile::TempDir::new().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let mut outbox = Outbox::create_remote(

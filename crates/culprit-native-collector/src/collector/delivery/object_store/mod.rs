@@ -18,7 +18,20 @@ use culprit_model::Result;
 use culprit_protocol::DiagnosticCaptureRef;
 
 pub type ObjectRecoveryStore = object_store::ObjectRecoveryStore<NativeRecovery>;
-pub struct NativeRecovery;
+pub struct NativeRecovery {
+    roster: std::sync::Arc<culprit_model::Roster>,
+}
+
+impl NativeRecovery {
+    pub fn new(roster: std::sync::Arc<culprit_model::Roster>) -> Self {
+        Self { roster }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture() -> Self {
+        Self::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+    }
+}
 
 #[async_trait]
 impl RecoveryPolicy for NativeRecovery {
@@ -45,21 +58,10 @@ impl RecoveryPolicy for NativeRecovery {
     }
 
     async fn validate_staged(
+        &self,
         store: &dyn RecoveryStore<NativeRange>,
         manifest: &RangeManifest,
     ) -> Result<Vec<OriginalHistoryPointer>> {
-        let roster = culprit_portable_roster::builtin_roster();
-        diagnostic_recovery::validate_staged(&roster, store, manifest).await
-    }
-
-    async fn validate_staged_in(
-        roster: Option<&culprit_model::Roster>,
-        store: &dyn RecoveryStore<NativeRange>,
-        manifest: &RangeManifest,
-    ) -> Result<Vec<OriginalHistoryPointer>> {
-        match roster {
-            Some(roster) => diagnostic_recovery::validate_staged(roster, store, manifest).await,
-            None => Self::validate_staged(store, manifest).await,
-        }
+        diagnostic_recovery::validate_staged(&self.roster, store, manifest).await
     }
 }

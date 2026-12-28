@@ -417,7 +417,7 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
 async fn original_source_reports_and_the_complete_cleanup_negative_use_the_existing_archive_authentication_and_recovery_owner()
  {
     use culprit_native_collector::collector::delivery::{
-        object_store::{ObjectRecoveryStore, files::FileObjects},
+        object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
         recovery::RecoveryStore,
     };
     let (mut cleanup_source, cleanup_records) = diagnostic_original_evidence(Case::CleanupEmpty);
@@ -436,9 +436,13 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
             digest(b"original-source-schema"),
         )
         .unwrap();
-        let store = ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
-            .await
-            .unwrap();
+        let store = ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&archive.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut harness = Harness::with_recovery_store(Some(store.id())).await;
         harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
@@ -547,7 +551,7 @@ fn shared_failures_belong_to_one_start_of_an_instance_or_a_pool_and_a_pool_witho
 #[tokio::test]
 async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_archived_incident_work() {
     use culprit_native_collector::collector::delivery::{
-        object_store::{ObjectRecoveryStore, files::FileObjects},
+        object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
         recovery::RecoveryStore,
     };
     let (source, records) = diagnostic_original_evidence(Case::HistoryUnresolved);
@@ -559,8 +563,13 @@ async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_
         digest(b"history-original-schema"),
     )
     .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut harness = Harness::with_recovery_store(Some(store.id())).await;
     harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();

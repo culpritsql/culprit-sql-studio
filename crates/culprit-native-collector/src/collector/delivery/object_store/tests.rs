@@ -56,7 +56,7 @@ async fn publication_retirement_waits_for_the_local_commit_and_preserves_its_new
     let (committed, ()) = tokio::join!(append, acknowledge);
     committed.unwrap();
 
-    let reopened = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
+    let reopened = ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs, contract()).await.unwrap();
     let pending = reopened.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
     assert_eq!(pending.range_ids, [second.manifest().range_id.clone()]);
     assert_eq!(reopened.committed_ranges().await.unwrap().len(), 2);
@@ -66,7 +66,8 @@ async fn publication_retirement_waits_for_the_local_commit_and_preserves_its_new
 async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledgement_without_erasing_history() {
     let root = tempfile::tempdir().unwrap();
     let blobs = Arc::new(MemoryBlobs::default());
-    let store = Arc::new(ObjectRecoveryStore::create(blobs.clone(), contract()).await.unwrap());
+    let store =
+        Arc::new(ObjectRecoveryStore::create(NativeRecovery::fixture(), blobs.clone(), contract()).await.unwrap());
     let stale = store.acquire().await.unwrap();
     let first = prepared(root.path(), 1);
     let range = stage_and_commit(&*store, &stale, None, &first).await.unwrap();
@@ -83,7 +84,7 @@ async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledge
     assert_eq!(store.pending_ranges(None, 1, RecoveryOrder::OldestFirst).await.unwrap(), before);
     blobs.fail(ROOT_KEY, true);
     assert_eq!(problem(store.retire(&fence, &publication).await.err().unwrap()), DeliveryProblem::Transport);
-    let reopened = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
+    let reopened = ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs, contract()).await.unwrap();
     let pending = reopened.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
     assert_eq!(pending.range_ids, [second.manifest().range_id.clone()]);
     assert!(pending.next_cursor.is_none());
@@ -101,7 +102,8 @@ async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledge
 async fn ranges_that_finish_out_of_order_leave_the_list_one_by_one_whatever_a_crash_interrupts() {
     let root = tempfile::tempdir().unwrap();
     let blobs = Arc::new(MemoryBlobs::default());
-    let mut store = Arc::new(ObjectRecoveryStore::create(blobs.clone(), contract()).await.unwrap());
+    let mut store =
+        Arc::new(ObjectRecoveryStore::create(NativeRecovery::fixture(), blobs.clone(), contract()).await.unwrap());
     let mut fence = store.acquire().await.unwrap();
     let (mut head, mut ranges) = (None, vec![]);
     for sequence in 1..=3 {
@@ -119,7 +121,8 @@ async fn ranges_that_finish_out_of_order_leave_the_list_one_by_one_whatever_a_cr
         if after_write {
             left.retain(|id| id != &ranges[at].manifest().range_id);
         }
-        store = Arc::new(ObjectRecoveryStore::open(blobs.clone(), contract()).await.unwrap());
+        store =
+            Arc::new(ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs.clone(), contract()).await.unwrap());
         fence = store.acquire().await.unwrap();
         assert_eq!(store.undelivered(), left.len() as u64);
         for order in [RecoveryOrder::OldestFirst, RecoveryOrder::NewestFirst] {
@@ -164,7 +167,7 @@ async fn committed_capabilities_are_reused_within_one_process_but_not_across_sto
 }
 async fn fixture() -> (Arc<MemoryBlobs>, ObjectRecoveryStore, Fence) {
     let blobs = Arc::new(MemoryBlobs::default());
-    let store = ObjectRecoveryStore::create(blobs.clone(), contract()).await.unwrap();
+    let store = ObjectRecoveryStore::create(NativeRecovery::fixture(), blobs.clone(), contract()).await.unwrap();
     let fence = store.acquire().await.unwrap();
     (blobs, store, fence)
 }
@@ -204,7 +207,7 @@ async fn diagnostic_recovery_heads_follow_the_same_root_cas_even_when_index_writ
         "the root CAS acknowledges exactly this native obligation despite a lost HTTP ack"
     );
     drop(store);
-    let reopened = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
+    let reopened = ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs, contract()).await.unwrap();
     assert!(!reopened.diagnostic_input_pending(&reference, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap());
     assert_eq!(reopened.diagnostic_heads(None, 10).await.unwrap().heads, heads.heads);
     assert_eq!(reopened.load(&heads.heads[0].range_id).await.unwrap(), *prepared.manifest());
@@ -229,7 +232,7 @@ async fn restores_exact_committed_payloads_and_checkpoints_after_local_capture_l
     drop(second);
     drop(temp);
     drop(store);
-    let restored = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
+    let restored = ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs, contract()).await.unwrap();
     assert_eq!(restored.checkpoint("db/resource-history").await.unwrap().as_deref(), Some("2"));
     assert_eq!(restored.diagnostic_heads(None, 1).await.unwrap().high_sequence, 2);
     let ranges = restored.committed_ranges().await.unwrap();
@@ -301,7 +304,7 @@ async fn lost_commit_acknowledgement_and_missing_indexes_recover_without_resubmi
     assert_eq!(store.load(&first.manifest().range_id).await.unwrap(), *first.manifest());
     assert_eq!(store.committed_ranges().await.unwrap(), vec![first.manifest().clone()]);
     drop(store);
-    let store = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
+    let store = ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs, contract()).await.unwrap();
     let next_owner = store.acquire().await.unwrap();
     let second = prepared(temp.path(), 2);
     stage_and_commit(&store, &next_owner, Some(&first.manifest().range_id), &second).await.unwrap();
@@ -341,11 +344,20 @@ async fn corrupt_payload_or_manifest_never_authorizes_recovery_or_checkpoint_adv
 #[tokio::test]
 async fn namespace_creation_and_contract_identity_are_explicit() {
     let blobs = Arc::new(MemoryBlobs::default());
-    assert_eq!(failure(ObjectRecoveryStore::open(blobs.clone(), contract()).await), DeliveryProblem::NotReady);
-    ObjectRecoveryStore::create(blobs.clone(), contract()).await.unwrap();
-    assert_eq!(failure(ObjectRecoveryStore::create(blobs.clone(), contract()).await), DeliveryProblem::Conflict);
+    assert_eq!(
+        failure(ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs.clone(), contract()).await),
+        DeliveryProblem::NotReady
+    );
+    ObjectRecoveryStore::create(NativeRecovery::fixture(), blobs.clone(), contract()).await.unwrap();
+    assert_eq!(
+        failure(ObjectRecoveryStore::create(NativeRecovery::fixture(), blobs.clone(), contract()).await),
+        DeliveryProblem::Conflict
+    );
     let other = Contract::new("other".into(), "shard-0".into(), "file:warehouse".into(), digest(b"schema")).unwrap();
-    assert_eq!(failure(ObjectRecoveryStore::open(blobs.clone(), other).await), DeliveryProblem::DestinationChanged);
+    assert_eq!(
+        failure(ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs.clone(), other).await),
+        DeliveryProblem::DestinationChanged
+    );
 
     let newer = |bytes: &[u8]| {
         let mut root: serde_json::Value = serde_json::from_slice(bytes).unwrap();
@@ -357,7 +369,7 @@ async fn namespace_creation_and_contract_identity_are_explicit() {
         let root = memory.objects.get_mut(ROOT_KEY).unwrap();
         root.bytes = newer(&root.bytes);
     }
-    let refused = ObjectRecoveryStore::open(blobs, contract()).await.err().unwrap();
+    let refused = ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs, contract()).await.err().unwrap();
     assert!(!is_lost(&refused), "nobody starts a new history over the archive of a newer version");
     assert_eq!(refused.detail, DeliveryProblem::UnsupportedSchema.error().detail);
 }
@@ -366,7 +378,7 @@ async fn namespace_creation_and_contract_identity_are_explicit() {
 async fn a_late_commit_from_a_replaced_owner_loses_the_checkpoint_compare_and_swap() {
     let temp = tempfile::TempDir::new().unwrap();
     let (blobs, store, stale) = fixture().await;
-    let replacement = ObjectRecoveryStore::open(blobs.clone(), contract()).await.unwrap();
+    let replacement = ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs.clone(), contract()).await.unwrap();
     let first = prepared(temp.path(), 1);
     let pause = Arc::new(Pause::default());
     *blobs.1.lock().unwrap() = Some(pause.clone());
@@ -405,7 +417,7 @@ async fn a_commit_reads_the_root_only_after_a_lost_answer_or_another_writer() {
     assert_eq!(failure(stage_and_commit(&store, &fence, id(2), &ranges[3]).await), DeliveryProblem::Conflict);
     stage_and_commit(&store, &fence, id(2), &ranges[3]).await.unwrap();
 
-    let other = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
+    let other = ObjectRecoveryStore::open(NativeRecovery::fixture(), blobs, contract()).await.unwrap();
     let owner = other.acquire().await.unwrap();
     assert_eq!(failure(stage_and_commit(&store, &fence, id(3), &ranges[4]).await), DeliveryProblem::Fenced);
     stage_and_commit(&store, &owner, id(3), &ranges[4]).await.unwrap();

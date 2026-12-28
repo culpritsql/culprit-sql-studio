@@ -11,13 +11,15 @@ use culprit_core::telemetry::{DiagnosticEpisode, DiagnosticOriginalEvidence, ori
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::object_store::transport::{
-    ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+    FileUpload, ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem, plan::digest};
 use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 use culprit_native_collector::collector::delivery::diagnostic_recovery::authenticate_original_history;
-use culprit_native_collector::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use culprit_native_collector::collector::delivery::object_store::{
+    NativeRecovery, ObjectRecoveryStore, files::FileObjects,
+};
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::{
@@ -99,7 +101,8 @@ impl History {
         )
         .unwrap();
         let objects = FileObjects::at(&archive.path().join("recovery"));
-        let store = ObjectRecoveryStore::create(objects.clone(), contract.clone()).await.unwrap();
+        let store =
+            ObjectRecoveryStore::create(NativeRecovery::fixture(), objects.clone(), contract.clone()).await.unwrap();
         let owner = store.acquire().await.unwrap();
         let mut harness = Harness::with_recovery_store(Some(store.id())).await;
         harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
@@ -547,9 +550,9 @@ impl ObjectTransport for Silent {
         self.answer().await?;
         self.objects.put(key, bytes, condition).await
     }
-    async fn put_file(&self, key: &str, path: &std::path::Path, bytes: u64) -> culprit_model::Result<ObjectWrite> {
+    async fn put_file(&self, key: &str, upload: FileUpload) -> culprit_model::Result<ObjectWrite> {
         self.answer().await?;
-        self.objects.put_file(key, path, bytes).await
+        self.objects.put_file(key, upload).await
     }
 }
 
@@ -569,7 +572,8 @@ async fn a_silent_archive_holds_back_only_the_databases_whose_history_it_has_and
         seen_again.push(fixture.harness.capture_with_budget(repeated, budget()).await);
     }
     let archive = Silent::new(&fixture.objects, None);
-    let store = ObjectRecoveryStore::open(archive.clone(), fixture.contract.clone()).await.unwrap();
+    let store =
+        ObjectRecoveryStore::open(NativeRecovery::fixture(), archive.clone(), fixture.contract.clone()).await.unwrap();
     archive.after(0);
     let (outbox, policies) = (&mut fixture.harness.outbox, &fixture.harness.policies);
     let cancellation = CancellationToken::new();
@@ -625,7 +629,8 @@ async fn an_archive_that_goes_away_during_a_diagnosis_delays_it_and_leaves_nothi
     let mut fixture = History::new().await;
     let (originals, capture) = two_incidents_seen_again(&mut fixture).await;
     let archive = Silent::new(&fixture.objects, None);
-    let store = ObjectRecoveryStore::open(archive.clone(), fixture.contract.clone()).await.unwrap();
+    let store =
+        ObjectRecoveryStore::open(NativeRecovery::fixture(), archive.clone(), fixture.contract.clone()).await.unwrap();
     let journal = rusqlite::Connection::open(fixture.harness.path.join("journal.sqlite3")).unwrap();
     let (outbox, policies) = (&mut fixture.harness.outbox, &fixture.harness.policies);
     let cancellation = CancellationToken::new();
@@ -656,7 +661,9 @@ async fn a_diagnosis_that_was_stopped_gives_its_history_back_when_the_queue_need
     for answers in 1.. {
         let stop = CancellationToken::new();
         let archive = Silent::new(&fixture.objects, Some(stop.clone()));
-        let store = ObjectRecoveryStore::open(archive.clone(), fixture.contract.clone()).await.unwrap();
+        let store = ObjectRecoveryStore::open(NativeRecovery::fixture(), archive.clone(), fixture.contract.clone())
+            .await
+            .unwrap();
         archive.after(answers);
         assert_eq!(analyze_pending(outbox, policies, &stop, 1, Some(&store)).await.unwrap(), 0);
         if held(&journal).0 > 0 {

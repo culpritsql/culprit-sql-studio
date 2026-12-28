@@ -70,15 +70,7 @@ impl Upload {
     ) -> Result<ureq::http::Response<ureq::Body>> {
         let result = match self {
             Self::Bytes(bytes) => request.send(bytes),
-            Self::File { mut file, bytes } => {
-                use std::io::Seek;
-                let metadata = file.metadata().map_err(|_| transport_error())?;
-                if !metadata.is_file() || metadata.len() != bytes {
-                    return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
-                }
-                file.rewind().map_err(|_| transport_error())?;
-                request.send(ureq::SendBody::from_owned_reader(std::io::Read::take(file, bytes)))
-            }
+            Self::File(upload) => request.send(ureq::SendBody::from_owned_reader(upload.into_reader()?)),
         };
         result.map_err(|_| transport_error())
     }

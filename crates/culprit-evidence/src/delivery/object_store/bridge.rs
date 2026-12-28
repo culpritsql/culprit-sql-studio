@@ -123,8 +123,13 @@ fn upload_io(error: culprit_model::Error, cause: &io::Error, path: &Path) -> cul
         .attach_storage_detail(cause.to_string(), Some(path))
 }
 
-/// Pin an exact regular file before the first asynchronous yield; a cancelled caller may remove its pathname.
-pub fn open_upload(path: &Path, bytes: u64) -> Result<std::fs::File> {
+/// The caller retains the file lease until the open completes. The handle then pins the payload for transport.
+pub async fn open_upload(path: &Path, bytes: u64) -> Result<std::fs::File> {
+    let source = path.to_owned();
+    tokio::task::spawn_blocking(move || open_file(&source, bytes)).await.map_err(|_| locate_error!(transport()))?
+}
+
+fn open_file(path: &Path, bytes: u64) -> Result<std::fs::File> {
     if !std::fs::symlink_metadata(path).map_err(|io| upload_io(locate_error!(transport()), &io, path))?.is_file() {
         return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.recovery_upload.path_type"));
     }
@@ -160,12 +165,12 @@ mod tests {
         assert_eq!(diagnostic.class, None);
     }
 
-    #[test]
-    fn an_invalid_upload_path_has_only_the_transport_error_and_locator() {
+    #[tokio::test]
+    async fn an_invalid_upload_path_has_only_the_transport_error_and_locator() {
         let path = Path::new("private-upload-path-canary\0");
         let cause = std::fs::symlink_metadata(path).unwrap_err();
         assert_eq!(cause.raw_os_error(), None);
-        let error = open_upload(path, 0).unwrap_err();
+        let error = open_upload(path, 0).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
         let diagnostic = error.diagnostic().unwrap();
         assert!(diagnostic.locator_in_test().is_some());
@@ -173,12 +178,12 @@ mod tests {
         assert!(culprit_model::error::local_operation_error_detail(&error).is_none());
     }
 
-    #[test]
-    fn upload_distinguishes_a_missing_file_from_an_invalid_file_shape() {
+    #[tokio::test]
+    async fn upload_distinguishes_a_missing_file_from_an_invalid_file_shape() {
         let executable = std::env::current_exe().unwrap();
         let directory = executable.parent().unwrap();
         let missing = directory.join(culprit_admission::durable_fs::random_id().unwrap());
-        let error = open_upload(&missing, 0).unwrap_err();
+        let error = open_upload(&missing, 0).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
         let diagnostic = error.diagnostic().unwrap();
         assert!(diagnostic.locator_in_test().is_some());
@@ -192,7 +197,7 @@ mod tests {
         assert!(local.contains(&missing.display().to_string()));
         assert!(!serde_json::to_string(&error).unwrap().contains(&missing.display().to_string()));
 
-        let error = open_upload(directory, 0).unwrap_err();
+        let error = open_upload(directory, 0).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         let diagnostic = error.diagnostic().unwrap();
         assert_eq!(diagnostic.locator_in_test(), Some("evidence.recovery_upload.path_type"));

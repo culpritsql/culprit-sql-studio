@@ -4,7 +4,7 @@ use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::delivery::evidence::PreparedRange;
 use crate::collector::delivery::journal::DeliveryJournal;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use crate::collector::diagnostics::{DiagnosticPolicies, drain_pending as drain_diagnostics};
 use crate::collector::outbox::DiagnosticUpdate;
@@ -140,8 +140,13 @@ pub(super) fn inventory() -> FleetInventory {
 async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_without_saved_route_or_credentials() {
     let root = tempfile::tempdir().unwrap();
     let contract = Contract::new("pipeline".into(), "alpha".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&root.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let original_path = root.path().join("lost-outbox");
     let mut original = Outbox::create_remote(

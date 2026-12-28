@@ -38,7 +38,11 @@ pub mod test_support {
 }
 
 use crate::collector::{
-    delivery::{object_store::ObjectRecoveryStore, recovery::unreachable, worker::DeliveryWorker},
+    delivery::{
+        object_store::{NativeRecovery, ObjectRecoveryStore},
+        recovery::unreachable,
+        worker::DeliveryWorker,
+    },
     diagnostics::DiagnosticPolicies,
     health::{CollectorHealth, HealthServer},
     lifecycle::with_background,
@@ -128,14 +132,11 @@ impl<H: SourceHost> ConfiguredAdapters<H> {
     }
     pub async fn open(self, start: RecoveryStart) -> Result<OpenAdapters<H>> {
         let Self { host, credentials, recovery: transport, archive, destination, contract } = self;
-        let roster = host.roster().clone();
-        let recovery = Arc::new(
-            match start {
-                RecoveryStart::Initialize => ObjectRecoveryStore::create(transport, contract.clone()).await?,
-                RecoveryStart::Open => ObjectRecoveryStore::open(transport, contract.clone()).await?,
-            }
-            .with_roster(roster),
-        );
+        let policy = NativeRecovery::new(host.roster().clone());
+        let recovery = Arc::new(match start {
+            RecoveryStart::Initialize => ObjectRecoveryStore::create(policy, transport, contract.clone()).await?,
+            RecoveryStart::Open => ObjectRecoveryStore::open(policy, transport, contract.clone()).await?,
+        });
         Ok(Adapters { host, credentials, recovery, archive, destination, contract })
     }
 }

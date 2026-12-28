@@ -4,7 +4,7 @@ use super::{page_writers::WriterInvestigation, *};
 use crate::{
     capture_fixtures::page_task_holders::{PageTaskHolderCase, page_task_holder_fixture},
     collector::{
-        delivery::object_store::{ObjectRecoveryStore, files::FileObjects},
+        delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
         diagnostics::drop_answer,
         record_verification,
     },
@@ -55,8 +55,13 @@ impl Archive {
 async fn asked() -> (WriterInvestigation, Archive) {
     let root = tempfile::tempdir().unwrap();
     let contract = Contract::new("pipeline".into(), "shard".into(), "file:pages".into(), digest(b"pages")).unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&root.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let path = root.path().join("outbox");
     let admission = crate::collector::capture::test_capture_admission();

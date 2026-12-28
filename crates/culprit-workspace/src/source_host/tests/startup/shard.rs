@@ -9,7 +9,7 @@ use culprit_core::evidence::{NativeRange, RangeManifest, settled_diagnostic_pare
 use culprit_core::telemetry::fixture::recorded::{read_originals, replica_activity_original};
 use culprit_evidence::analytical::write_store::DeliveryAttempt;
 use culprit_evidence::delivery::object_store::transport::{
-    ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+    FileUpload, ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
 use culprit_evidence::delivery::{
     contract::Contract,
@@ -152,13 +152,13 @@ impl ObjectTransport for Archive {
         self.commits.fetch_add(u64::from(key.starts_with("ranges/")), Ordering::SeqCst);
         self.blobs.put(key, bytes, condition).await
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
         self.take().await?;
         if self.without_uploads.load(Ordering::SeqCst) {
             return Err(DeliveryProblem::Transport.error());
         }
         tokio::time::sleep(Duration::from_millis(self.upload_ms.load(Ordering::SeqCst))).await;
-        self.blobs.put_file(key, path, bytes).await
+        self.blobs.put_file(key, upload).await
     }
 }
 

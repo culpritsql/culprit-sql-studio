@@ -1,5 +1,5 @@
 use super::*;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::fleet::investigations::evidence::resolve_optional_evidence;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
@@ -52,8 +52,13 @@ async fn an_uncommitted_archive_capture_is_temporarily_unavailable_without_becom
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "file:warehouse".into(), digest(b"optional-evidence-schema"))
             .unwrap();
-    let recovery =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract).await.unwrap();
+    let recovery = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract,
+    )
+    .await
+    .unwrap();
     let owner = recovery.acquire().await.unwrap();
     let mut harness = Harness::with_recovery_store(1, Some(&owner)).await;
     let RecipeAdmission::Measured(receipt) = &harness.backend.recipe.admission else { panic!() };

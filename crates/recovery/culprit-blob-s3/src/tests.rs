@@ -2,7 +2,7 @@ use super::{Endpoint, MAX_PARALLEL_REQUESTS, S3Config, S3Transport, signing};
 use async_trait::async_trait;
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
 use culprit_evidence::delivery::object_store::transport::{
-    ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+    FileUpload, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
 use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Error, ErrorCode, Result, error_detail::DeliveryProblem};
@@ -179,10 +179,10 @@ async fn cancelled_upload_keeps_its_native_worker_and_open_file_owned_until_comp
     let transport = Arc::new(transport_at(port));
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), b"owned-native-payload").unwrap();
-    let path = file.path().to_path_buf();
+    let body = FileUpload::new(file.reopen().unwrap(), 20, &signing::sha256(b"owned-native-payload")).unwrap();
     let upload = {
         let transport = transport.clone();
-        tokio::spawn(async move { transport.put_file("payload", &path, 20).await })
+        tokio::spawn(async move { transport.put_file("payload", body).await })
     };
     ready.await.unwrap();
     upload.abort();
@@ -272,25 +272,17 @@ async fn verified_file_upload_rewinds_open_handle_and_uses_supplied_sha256_witho
     let mut handle = std::fs::File::open(&path).unwrap();
     handle.seek(SeekFrom::End(0)).unwrap();
     // Replace the pathname on disk so reopening `path` would upload the wrong bytes and wrong length.
+    std::fs::rename(&path, path.with_extension("pinned")).unwrap();
     std::fs::write(&path, b"replaced-pathname-bytes").unwrap();
 
     let (port, server) =
         server(b"HTTP/1.1 200 OK\r\nETag: \"verified\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
     let transport = transport_at(port);
-    let written =
-        transport.put_verified_file("payloads/batch.ndjson", handle, &path, payload.len() as u64, &expected_sha).await;
+    let written = transport
+        .put_file("payloads/batch.ndjson", FileUpload::new(handle, payload.len() as u64, &expected_sha).unwrap())
+        .await;
     assert!(matches!(written, Ok(ObjectWrite::Written(Some(etag))) if etag == "\"verified\""));
     let request = server.join().unwrap();
     assert!(request.to_ascii_lowercase().contains(&format!("x-amz-content-sha256: {expected_sha}\r\n")));
     assert!(request.ends_with(std::str::from_utf8(payload).unwrap()));
-
-    let bad_digest = std::fs::File::open(&path).unwrap();
-    let rejected =
-        transport.put_verified_file("payloads/bad.ndjson", bad_digest, &path, 23, "not-a-sha256").await.err().unwrap();
-    assert_eq!(rejected.detail, DeliveryProblem::Integrity.error().detail);
-
-    let wrong_len = std::fs::File::open(&path).unwrap();
-    let rejected =
-        transport.put_verified_file("payloads/short.ndjson", wrong_len, &path, 999, &expected_sha).await.err().unwrap();
-    assert_eq!(rejected.detail, DeliveryProblem::Integrity.error().detail);
 }

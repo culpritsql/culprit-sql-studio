@@ -1,7 +1,7 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::collector::delivery::evidence::PreparedRange;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_core::evidence::{CommittedRange, RangeManifest};
 use culprit_core::telemetry::EngineDiagnosis;
@@ -41,9 +41,13 @@ impl CapturedInvestigation {
         let root = tempfile::tempdir().unwrap();
         let contract =
             Contract::new("pipeline".into(), "shard".into(), "file:warehouse".into(), digest(b"schema")).unwrap();
-        let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone())
-            .await
-            .unwrap();
+        let store = ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap();
         let owner = store.acquire().await.unwrap();
         let fixture = investigation_fixture();
         let baseline = prepared(
@@ -270,6 +274,36 @@ async fn captured_event_archives_only_its_exact_owned_native_result() {
     let fixture = CapturedInvestigation::new(true).await;
     let prepared = fixture.revision(fixture.captured());
     let committed = fixture.commit(&prepared).await.unwrap();
+    assert_eq!(committed.manifest(), prepared.manifest());
+}
+
+#[tokio::test]
+async fn reopened_archive_keeps_the_hosts_engine_selection_through_commit() {
+    use culprit_portable_roster::{builtin_subset, engine_ids};
+    use std::sync::Arc;
+
+    let fixture = CapturedInvestigation::new(true).await;
+    let prepared = fixture.revision(fixture.captured());
+    let engine = prepared.manifest().source.target.engine();
+    let excluded = builtin_subset(&[engine_ids::SQLITE]).unwrap();
+    let expected = excluded.require(&engine).unwrap_err();
+    let open = |roster| {
+        ObjectRecoveryStore::open(
+            NativeRecovery::new(Arc::new(roster)),
+            FileObjects::at(&fixture.root.path().join("recovery")),
+            fixture.contract.clone(),
+        )
+    };
+    let limited = open(excluded).await.unwrap();
+    let owner = limited.acquire().await.unwrap();
+    let previous = Some(fixture.native.range_id.as_str());
+    let refused = stage_and_commit(&limited, &owner, previous, &prepared).await.err().unwrap();
+    assert_eq!((refused.code, refused.message), (expected.code, expected.message));
+    assert_eq!(limited.checkpoint_head().await.unwrap().as_deref(), previous);
+
+    let admitted = open(builtin_subset(&[engine]).unwrap()).await.unwrap();
+    let owner = admitted.acquire().await.unwrap();
+    let committed = stage_and_commit(&admitted, &owner, previous, &prepared).await.unwrap();
     assert_eq!(committed.manifest(), prepared.manifest());
 }
 

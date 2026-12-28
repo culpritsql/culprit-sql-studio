@@ -96,18 +96,8 @@ impl ObjectTransport for Watched {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
         self.ask(self.transport.put(key, bytes, condition), |_| Answer::Archive).await
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
-        self.ask(self.transport.put_file(key, path, bytes), |_| Answer::Archive).await
-    }
-    async fn put_verified_file(
-        &self,
-        key: &str,
-        file: std::fs::File,
-        path: &Path,
-        bytes: u64,
-        sha256: &str,
-    ) -> Result<ObjectWrite> {
-        self.ask(self.transport.put_verified_file(key, file, path, bytes, sha256), |_| Answer::Archive).await
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
+        self.ask(self.transport.put_file(key, upload), |_| Answer::Archive).await
     }
 }
 
@@ -144,7 +134,7 @@ mod tests {
         async fn put(&self, _: &str, _: Vec<u8>, _: WriteCondition<'_>) -> Result<ObjectWrite> {
             self.get("").await.map(|_| ObjectWrite::Written(None))
         }
-        async fn put_file(&self, _: &str, _: &Path, _: u64) -> Result<ObjectWrite> {
+        async fn put_file(&self, _: &str, _: FileUpload) -> Result<ObjectWrite> {
             self.get("").await.map(|_| ObjectWrite::Written(None))
         }
     }
@@ -158,7 +148,8 @@ mod tests {
 
         set(REFUSES);
         let since = Instant::now();
-        watched.put_file("key", Path::new("file"), 1).await.err().unwrap();
+        let upload = FileUpload::new(tempfile::tempfile().unwrap(), 0, &digest(b"")).unwrap();
+        watched.put_file("key", upload).await.err().unwrap();
         set(HANGS);
         tokio::time::timeout(Duration::from_secs(30), watched.get("key")).await.err().unwrap();
         let silence = watched.silence().unwrap();

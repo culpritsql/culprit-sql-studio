@@ -4,10 +4,9 @@ use culprit_evidence::delivery::object_store::{state::ROOT_KEY, transport::*};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::{
     collections::BTreeMap,
-    path::Path,
+    io::Read,
     sync::{Arc, Mutex},
 };
-use tokio::io::AsyncReadExt;
 
 fn transport_error() -> culprit_model::Error {
     DeliveryProblem::Transport.error()
@@ -112,10 +111,10 @@ impl ObjectTransport for MemoryBlobs {
         }
         self.write(key, bytes, condition)
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
-        let file = tokio::fs::File::open(path).await.map_err(|_| transport_error())?;
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
+        let bytes = upload.bytes();
         let mut contents = Vec::new();
-        file.take(bytes + 1).read_to_end(&mut contents).await.map_err(|_| transport_error())?;
+        upload.into_reader()?.read_to_end(&mut contents).map_err(|_| transport_error())?;
         if contents.len() as u64 != bytes {
             return Err(DeliveryProblem::Integrity.error());
         }

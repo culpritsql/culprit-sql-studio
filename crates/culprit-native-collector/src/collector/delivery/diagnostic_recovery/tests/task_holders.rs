@@ -41,9 +41,13 @@ impl ManualArchive {
             digest(b"manual-task-schema"),
         )
         .unwrap();
-        let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone())
-            .await
-            .unwrap();
+        let store = ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
         if long_running {
@@ -184,10 +188,13 @@ fn request(selection: CollectionSelection) -> CollectionRequest {
 async fn explicit_manual_unpaired_focus_authenticates_after_cold_reopen_but_cannot_be_an_automatic_task_episode() {
     let fixture = ManualArchive::new().await;
     // All reads below go through the recovery store; no local original outbox or native database is available.
-    let cold =
-        ObjectRecoveryStore::open(FileObjects::at(&fixture.root.path().join("recovery")), fixture.contract.clone())
-            .await
-            .unwrap();
+    let cold = ObjectRecoveryStore::open(
+        NativeRecovery::fixture(),
+        FileObjects::at(&fixture.root.path().join("recovery")),
+        fixture.contract.clone(),
+    )
+    .await
+    .unwrap();
     authenticate_question(&cold, &fixture.contract, &fixture.focus).await.unwrap();
     let episode = DiagnosticEpisode::start(
         fixture.original.source.diagnostic_scope().unwrap(),

@@ -360,7 +360,8 @@ async fn manual_shared_focus_never_enters_the_database_controller_and_its_parent
         digest(b"shared-durable-schema"),
     )
     .unwrap();
-    let store = crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
         crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("recovery")),
         contract.clone(),
     )
@@ -545,7 +546,8 @@ async fn cold_shared_inputs_authenticate_and_cache_both_originals_without_revivi
         digest(b"cold-shared-schema"),
     )
     .unwrap();
-    let store = crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
         crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("recovery")),
         contract.clone(),
     )

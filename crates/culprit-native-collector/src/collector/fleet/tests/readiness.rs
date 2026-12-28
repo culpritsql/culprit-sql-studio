@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::collector::{
-    delivery::object_store::{ObjectRecoveryStore, files::FileObjects},
+    delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
     fleet::{FleetRunner, PlannedWait},
 };
 use culprit_collector::health::CollectorHealth;
@@ -80,7 +80,10 @@ async fn a_refusal_that_came_too_late_ends_with_the_next_read_that_has_room() {
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let contract = Contract::new("pipeline".into(), "one".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let archive = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("archive")), contract).await.unwrap();
+    let archive =
+        ObjectRecoveryStore::create(NativeRecovery::fixture(), FileObjects::at(&root.path().join("archive")), contract)
+            .await
+            .unwrap();
     let backend = Backend::new();
     assert!(outbox.refused_for_room(&OutboxProblem::CapturesFull.error()));
     let delivery = outbox.delivery();
@@ -107,7 +110,10 @@ async fn a_queue_that_stays_full_is_a_wait_and_not_a_stop() {
         crate::collector::outbox::tests::complete(&mut outbox).await;
     }
     let contract = Contract::new("pipeline".into(), "one".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let archive = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("archive")), contract).await.unwrap();
+    let archive =
+        ObjectRecoveryStore::create(NativeRecovery::fixture(), FileObjects::at(&root.path().join("archive")), contract)
+            .await
+            .unwrap();
     let backend = Backend::new();
     let health = CollectorHealth::new(&inventory, "one").unwrap();
     let runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();

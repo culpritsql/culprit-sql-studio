@@ -6,7 +6,7 @@ use super::{
 };
 use crate::capture_fixtures::clickhouse::{clickhouse_repeated_failures, observed};
 use crate::collector::{
-    delivery::object_store::{ObjectRecoveryStore, memory_fixture::MemoryBlobs},
+    delivery::object_store::{NativeRecovery, ObjectRecoveryStore, memory_fixture::MemoryBlobs},
     diagnostics::{DiagnosticPolicies, drain_pending},
     fleet::scheduler::Outcome,
     outbox::Outbox,
@@ -173,7 +173,8 @@ async fn a_restored_answer_is_diagnosed_and_ends_no_process_when_its_execution_i
         let blobs = std::sync::Arc::new(MemoryBlobs::default());
         let contract =
             Contract::new("pipeline".into(), "one".into(), "file:archive".into(), digest(b"schema")).unwrap();
-        let store = ObjectRecoveryStore::create(blobs.clone(), contract.clone()).await.unwrap();
+        let store =
+            ObjectRecoveryStore::create(NativeRecovery::fixture(), blobs.clone(), contract.clone()).await.unwrap();
         let owner = store.acquire().await.unwrap();
         let (mut runtime, parent, policies) = incident_beside(Some(&owner)).await;
         assert!(runtime.enroll().await);

@@ -3,7 +3,7 @@
 use super::*;
 use crate::collector::delivery::{
     diagnostic_recovery::load_diagnostic_checkpoint,
-    object_store::{ObjectRecoveryStore, memory_fixture::MemoryBlobs},
+    object_store::{NativeRecovery, ObjectRecoveryStore, memory_fixture::MemoryBlobs},
     recovery::{RecoveryStore as _, stage_and_commit},
 };
 use crate::collector::outbox::Outbox;
@@ -25,7 +25,8 @@ impl Archive {
         let blobs = std::sync::Arc::new(MemoryBlobs::default());
         let contract =
             Contract::new("pipeline".into(), "one".into(), "file:archive".into(), digest(b"archive-contract")).unwrap();
-        let store = ObjectRecoveryStore::create(blobs.clone(), contract.clone()).await.unwrap();
+        let store =
+            ObjectRecoveryStore::create(NativeRecovery::fixture(), blobs.clone(), contract.clone()).await.unwrap();
         let owner = store.acquire().await.unwrap();
         Self { blobs, contract, store, owner }
     }

@@ -4,7 +4,7 @@ use super::collection::{ActivityService, LocalProfiles};
 use super::*;
 use culprit_admission::SourceGate;
 use culprit_evidence::delivery::object_store::transport::{
-    ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+    FileUpload, ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
 use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Error, ErrorCode};
@@ -56,12 +56,12 @@ impl ObjectTransport for HeldUploads {
         self.answer()?;
         self.blobs.put(key, bytes, condition).await
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
         if !self.released.load(Ordering::SeqCst) {
             self.refused.notify_one();
             return Err(DeliveryProblem::Transport.error());
         }
-        self.blobs.put_file(key, path, bytes).await
+        self.blobs.put_file(key, upload).await
     }
 }
 

@@ -16,7 +16,9 @@ use culprit_model::{
 use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use culprit_native_collector::collector::delivery::evidence::PreparedRange;
-use culprit_native_collector::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use culprit_native_collector::collector::delivery::object_store::{
+    NativeRecovery, ObjectRecoveryStore, files::FileObjects,
+};
 use culprit_native_collector::collector::delivery::recovery::*;
 use culprit_native_collector::collector::delivery::sink::PublishedRange;
 use culprit_native_collector::collector::outbox::{DiagnosticInputState, OutboxDelivery};
@@ -59,9 +61,13 @@ impl ColdCapture {
         )
         .unwrap();
         let store = Arc::new(
-            ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
-                .await
-                .unwrap(),
+            ObjectRecoveryStore::create(
+                NativeRecovery::fixture(),
+                FileObjects::at(&archive.path().join("recovery")),
+                contract.clone(),
+            )
+            .await
+            .unwrap(),
         );
         let owner = store.acquire().await.unwrap();
         let mut hot = Harness::with_recovery_store(Some(store.id())).await;
@@ -518,9 +524,13 @@ impl ArchivedCost {
         )
         .unwrap();
         let store = Arc::new(
-            ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
-                .await
-                .unwrap(),
+            ObjectRecoveryStore::create(
+                NativeRecovery::fixture(),
+                FileObjects::at(&archive.path().join("recovery")),
+                contract.clone(),
+            )
+            .await
+            .unwrap(),
         );
         let owner = store.acquire().await.unwrap();
         let proof = crate::capture_fixtures::investigations::investigation_fixture();
@@ -797,6 +807,7 @@ async fn archive_identity_and_advertised_manifest_changes_cannot_replace_the_exa
     let mut cold = ColdCapture::new().await;
     let other_directory = tempfile::tempdir().unwrap();
     let other = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
         FileObjects::at(&other_directory.path().join("different-store")),
         cold.store.capture_manifest(&cold.focus.participant().parent.capture).await.unwrap().contract,
     )

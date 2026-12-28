@@ -1,7 +1,7 @@
 use super::{AzureBlobConfig, MAX_RANGE_BYTES, fixture_transport, reader};
 use culprit_evidence::delivery::object_store::{
     bridge::DOWNLOAD_CHUNK_BYTES,
-    transport::{ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition},
+    transport::{FileUpload, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition},
 };
 use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::error_detail::DeliveryProblem;
@@ -272,6 +272,7 @@ async fn verified_file_upload_rewinds_open_handle_without_reopening_path() {
     std::fs::write(&path, payload).unwrap();
     let mut handle = std::fs::File::open(&path).unwrap();
     handle.seek(SeekFrom::End(0)).unwrap();
+    std::fs::rename(&path, path.with_extension("pinned")).unwrap();
     std::fs::write(&path, b"replaced").unwrap();
 
     let (port, task) = server(
@@ -279,16 +280,10 @@ async fn verified_file_upload_rewinds_open_handle_without_reopening_path() {
     );
     let transport = fixture_transport(port, "/test");
     let reply = transport
-        .put_verified_file("payloads/batch.ndjson", handle, &path, payload.len() as u64, sha.as_str())
+        .put_file("payloads/batch.ndjson", FileUpload::new(handle, payload.len() as u64, sha.as_str()).unwrap())
         .await
         .unwrap();
     assert!(matches!(reply, ObjectWrite::Written(Some(etag)) if etag == "\"verified\""));
     let request = task.join().unwrap();
     assert!(request.ends_with(std::str::from_utf8(payload).unwrap()));
-
-    let bad = std::fs::File::open(&path).unwrap();
-    assert_eq!(
-        typed(transport.put_verified_file("payloads/bad", bad, &path, 8, "bad-digest").await.err().unwrap()),
-        DeliveryProblem::Integrity
-    );
 }

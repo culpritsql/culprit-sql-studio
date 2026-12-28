@@ -308,15 +308,20 @@ mod tests {
     #[tokio::test]
     async fn fenced_archive_restores_a_lost_volume_and_refuses_a_checkpoint_detached_from_its_original() {
         use crate::collector::delivery::{
-            object_store::{ObjectRecoveryStore, tests::MemoryBlobs},
+            object_store::{NativeRecovery, ObjectRecoveryStore, tests::MemoryBlobs},
             recovery::stage_and_commit,
         };
         use culprit_evidence::delivery::{contract::Contract, evidence::StreamAdvance, recovery::RecoveryRead};
         let temp = tempfile::tempdir().unwrap();
         let contract =
             Contract::new("log-pickup".into(), "shard".into(), "file:warehouse".into(), digest(b"schema")).unwrap();
-        let store =
-            ObjectRecoveryStore::create(std::sync::Arc::new(MemoryBlobs::default()), contract.clone()).await.unwrap();
+        let store = ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            std::sync::Arc::new(MemoryBlobs::default()),
+            contract.clone(),
+        )
+        .await
+        .unwrap();
         let fence = store.acquire().await.unwrap();
         let mut original = Outbox::create_remote(
             crate::collector::capture::test_capture_admission(),

@@ -24,7 +24,7 @@ impl ObjectTransport for Memory {
         objects.insert(key.into(), bytes);
         Ok(ObjectWrite::Written(None))
     }
-    async fn put_file(&self, _: &str, _: &std::path::Path, _: u64) -> Result<ObjectWrite> {
+    async fn put_file(&self, _: &str, _: crate::delivery::object_store::transport::FileUpload) -> Result<ObjectWrite> {
         unreachable!("projection indexes never spool source payload files")
     }
 }

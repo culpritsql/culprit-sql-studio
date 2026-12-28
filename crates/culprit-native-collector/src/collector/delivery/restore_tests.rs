@@ -2,7 +2,7 @@ use crate::collector::delivery::{
     driver::DeliveryPolicy,
     file_sink::FileTelemetrySink,
     journal::DeliveryJournal,
-    object_store::{ObjectRecoveryStore, files::FileObjects},
+    object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
     recovery::{RecoveryStore, stage_and_commit},
     tests::{contract, prepared},
     worker::{DeliveryJournals, DeliveryWorker},
@@ -18,7 +18,13 @@ async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_loc
     let remote = tempfile::TempDir::new().unwrap();
     let original = tempfile::TempDir::new().unwrap();
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&remote.path().join("recovery")), contract()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&remote.path().join("recovery")),
+            contract(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let first = prepared(original.path(), 1);
@@ -68,7 +74,13 @@ async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_loc
 async fn cold_recovery_restores_only_unpublished_work_and_keeps_historical_source_receipts() {
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let first = prepared(root.path(), 1);
@@ -85,7 +97,13 @@ async fn cold_recovery_restores_only_unpublished_work_and_keeps_historical_sourc
     let publication = read_publication(&sink, &range).await.unwrap();
     store.retire(&owner, &publication).await.unwrap();
     drop(owner);
-    let store = ObjectRecoveryStore::open(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap();
+    let store = ObjectRecoveryStore::open(
+        NativeRecovery::fixture(),
+        FileObjects::at(&root.path().join("recovery")),
+        contract(),
+    )
+    .await
+    .unwrap();
     let page = store.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
     assert_eq!(page.range_ids, [second.manifest().range_id.clone()]);
     assert!(page.next_cursor.is_none());

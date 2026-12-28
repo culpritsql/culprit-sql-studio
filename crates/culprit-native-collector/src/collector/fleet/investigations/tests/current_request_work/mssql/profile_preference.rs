@@ -372,7 +372,7 @@ async fn restart_of_a_ready_unacknowledged_profile_keeps_exact_owner_and_reuses_
 async fn cold_archived_pending_profile_authenticates_originals_to_eof_and_retains_reuse_across_resolution() {
     use crate::collector::delivery::{
         diagnostic_recovery::{load_diagnostic_checkpoint, load_diagnostic_input},
-        object_store::{ObjectRecoveryStore, files::FileObjects},
+        object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
         recovery::RecoveryStore,
     };
     use crate::collector::fleet::investigations::tests::source_reads::recovery::archive_ready;
@@ -385,8 +385,13 @@ async fn cold_archived_pending_profile_authenticates_originals_to_eof_and_retain
         digest(b"profile-policy-schema"),
     )
     .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut runtime = prepared(ProfileRoute::Admitted, Some(&owner)).await;
     let original = episode(&runtime).await;
