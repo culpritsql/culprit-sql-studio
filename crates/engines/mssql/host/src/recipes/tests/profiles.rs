@@ -1,8 +1,8 @@
 use super::*;
 use crate::activity_routes::page_targets::{holder_focus, writer_focus};
-use culprit_core::facts::{
+use crate::{
     EngineFact, MssqlFact,
-    mssql::{page_task_holders_selection, page_wait_writers_selection},
+    selections::{page_task_holders_selection, page_wait_writers_selection},
 };
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;

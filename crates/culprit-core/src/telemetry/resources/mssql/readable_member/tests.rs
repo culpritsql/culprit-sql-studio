@@ -61,9 +61,7 @@ fn sample() -> ResourceMeasurement {
         data_io_accounting: DataIoAccounting::Unknown,
         at: "2020-01-01T06:00:15Z".into(),
         replica_id: None,
-        replica_role: Some(NativeResourceReplicaRole::MssqlDbResourceStats(
-            MssqlResourceReplicaRole::HighAvailabilitySecondary,
-        )),
+        replica_role: Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::HighAvailabilitySecondary)),
         metrics: vec![ResourceMetricSample {
             key: "cpu".into(),
             unit: ResourceUnit::Percent,
@@ -123,8 +121,8 @@ fn current_member_primary_role_scope_alias_and_sample_identity_cannot_repair_his
     let capture = CaptureIdentity { observation_id: "controlled-readable-history".into(), revision: None };
     for role in [
         None,
-        Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary)),
-        Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::NamedReplica)),
+        Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::Primary)),
+        Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::NamedReplica)),
     ] {
         let mut row = sample();
         row.replica_role = role;
@@ -260,7 +258,7 @@ fn original_primary_resource_sample_identity_remains_independent_of_capture_repl
     source.source = crate::source_id::RESOURCES.into();
     source.observation = SourceObservation::retained_samples(history);
     let mut sample = sample();
-    sample.replica_role = Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary));
+    sample.replica_role = Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::Primary));
     let a = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "primary-first".into(), revision: None },

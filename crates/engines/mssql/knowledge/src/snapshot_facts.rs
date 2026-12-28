@@ -69,4 +69,8 @@ impl DescribesScan for MssqlSnapshotFacts {
             None => Ok(()),
         }
     }
+
+    fn has_plan_cache(&self) -> bool {
+        self.plan_cache.is_some()
+    }
 }

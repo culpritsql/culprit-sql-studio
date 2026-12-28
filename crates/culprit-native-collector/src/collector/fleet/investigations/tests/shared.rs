@@ -1,5 +1,6 @@
 //! Shared execution is separately qualified; its result still belongs to the original database incident.
 
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticFocus;
 use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;

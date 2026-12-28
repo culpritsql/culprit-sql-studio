@@ -6,4 +6,4 @@ import type { PlanKind } from "./PlanKind";
 import type { PlanMeasurementRef } from "./PlanMeasurementRef";
 import type { PlanOperatorView } from "./PlanOperatorView";
 
-export type PlanView = { current_type_schema?: PlanCurrentTypeSchemaView, kind: PlanKind, query: PlanMeasurementRef | null, focus_checks: Array<string>, cost_basis: number, weighed: boolean, states_shares: boolean, real_work: boolean, hottest_cost: number | null, hottest_time: number | null, timed_total_ms: number | null, cost_note: string | null, time_note: string | null, actual: ActualSummary | null, nodes: Array<PlanOperatorView>, insights: Array<PlanInsightShare>, };
+export type PlanView = { current_type_schema?: PlanCurrentTypeSchemaView, kind: PlanKind, query: PlanMeasurementRef | null, cost_basis: number, weighed: boolean, states_shares: boolean, real_work: boolean, hottest_cost: number | null, hottest_time: number | null, timed_total_ms: number | null, cost_note: string | null, time_note: string | null, actual: ActualSummary | null, nodes: Array<PlanOperatorView>, insights: Array<PlanInsightShare>, };

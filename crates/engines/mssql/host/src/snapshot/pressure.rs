@@ -1,13 +1,12 @@
 //! Attach what a SQL Server scan read about pressure: counters, memory grants, waiting requests and replication.
-use crate::captures::{bind_execution_grant, bind_replica};
-use culprit_core::{
-    Pressure,
+use crate::{
+    captures::{bind_execution_grant, bind_replica},
     telemetry::{
         CollectionDescription, NativeDataset, ReplicationSnapshot, RequestMemorySnapshot, SnapshotDataset,
         SourceObservation, StateSnapshotDescription, StatementGrantSnapshot,
     },
-    waits::PressureNative,
 };
+use culprit_core::{Pressure, waits::PressureNative};
 use culprit_mssql::{
     plan_cache::grants::StatementGrantRead, request_work::memory::NativeRequestMemory,
     resources::scan_pressure::PressureReadings,

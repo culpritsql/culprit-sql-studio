@@ -79,7 +79,7 @@ fn point() -> SuspectPageSample {
 fn row(point: SuspectPageSample) -> crate::Observation {
     let point = sample(point.row, point.observed_at).unwrap();
     let (source, key) = (point.source.as_str().to_owned(), point.key.clone());
-    crate::Observation::engine_sample(source, key, crate::facts::MssqlFact::SuspectPages(Box::new(point)).into())
+    crate::Observation::engine_sample(source, key, crate::facts::MssqlFact::MssqlSuspectPages(Box::new(point)).into())
 }
 #[test]
 fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_id() {
@@ -378,12 +378,9 @@ fn unavailable_history_can_publish_without_a_row_but_an_empty_aggregate_is_not_a
 
 #[test]
 fn the_selected_capture_name_cannot_be_reused_for_an_unrelated_history() {
-    use crate::retained_synthesis::collected_evidence::native_operations::DeclaredCapture;
     use culprit_protocol::SampleHistoryDescription;
 
-    let roster = culprit_portable_roster::builtin_roster();
     let mut source = fixture_source();
-    let owner = crate::test_support::engine(&roster, &source.target.engine());
     source.observation = SourceObservation::retained_samples(SampleHistoryDescription {
         from: "2020-01-01T06:00:00Z".into(),
         until: "2020-01-01T06:01:00Z".into(),
@@ -393,11 +390,11 @@ fn the_selected_capture_name_cannot_be_reused_for_an_unrelated_history() {
         expected_samples: 0,
         nominal_period_ms: Some(15000),
     });
-    assert!(DeclaredCapture::admit(&source, owner).is_err());
+    assert!(crate::telemetry::check_read(&source).is_err());
     assert!(published(&source).is_err());
 
     source.source = "unrelated-history".into();
-    assert!(DeclaredCapture::admit(&source, owner).unwrap().is_none());
+    assert!(crate::telemetry::check_read(&source).is_ok());
     assert_eq!(published(&source).unwrap()["kind"], "retained-samples");
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::capture_fixtures::instance_resources::{
+use crate::capture_fixtures::mssql_instance_resources::{
     InstanceResourceCase, instance_resource_evidence,
     process_cpu_profile::{
         ProcessCpuIntervalCase, process_cpu_interval, process_cpu_interval_evidence, process_cpu_interval_originals,
@@ -10,11 +10,11 @@ use culprit_model::{coverage::SourceState, t};
 use culprit_mssql::resources::instance::report::InstanceResourceReport;
 
 fn explained(source: &CollectionDescription, rows: &[TelemetryRecord]) -> InstanceResourceReport {
-    own_reports::instance_resources::explained(source, rows)
+    own_reports::mssql_instance_resources::explained(source, rows)
 }
 
 fn words(report: &InstanceResourceReport) -> String {
-    text(own_reports::instance_resources::finished(report.clone()))
+    text(own_reports::mssql_instance_resources::finished(report.clone()))
 }
 
 fn nodes_in_words(report: &InstanceResourceReport) -> String {
@@ -30,8 +30,8 @@ fn nodes_as_json(report: &InstanceResourceReport) -> serde_json::Value {
 
 #[test]
 fn processor_cpu_text_uses_the_canonical_point_with_exact_totals_and_independent_native_clock() {
-    use crate::capture_fixtures::instance_resources::ProcessCpuCase;
-    use crate::capture_fixtures::instance_resources::instance_resource_cpu_evidence;
+    use crate::capture_fixtures::mssql_instance_resources::ProcessCpuCase;
+    use crate::capture_fixtures::mssql_instance_resources::instance_resource_cpu_evidence;
     for case in ProcessCpuCase::ALL {
         let (source, rows) = instance_resource_cpu_evidence(case);
         let report = explained(&source, &rows);
@@ -107,8 +107,8 @@ fn resource_summaries_keep_source_gaps_with_one_bounded_general_qualification() 
 
 #[test]
 fn scheduler_text_retains_each_native_field_exact_values_nullable_states_and_original_source_qualification() {
-    use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
-    use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::SchedulerCase;
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::instance_resource_scheduler_evidence;
     for case in SchedulerCase::ALL {
         let (source, rows) = instance_resource_scheduler_evidence(case);
         let report = explained(&source, &rows);
@@ -138,8 +138,8 @@ fn scheduler_text_retains_each_native_field_exact_values_nullable_states_and_ori
 
 #[test]
 fn scheduler_text_bounds_and_escapes_each_native_field_without_hiding_later_queue_values() {
-    use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
-    use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::SchedulerCase;
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::instance_resource_scheduler_evidence;
     let (source, rows) = instance_resource_scheduler_evidence(SchedulerCase::Limited);
     let mut report = explained(&source, &rows);
     let schedulers = report.schedulers.as_mut().unwrap();
@@ -157,8 +157,8 @@ fn scheduler_text_bounds_and_escapes_each_native_field_without_hiding_later_queu
 
 #[test]
 fn modern_scheduler_cli_never_words_raw_spinlock_zero_or_positive_as_measured_activity() {
-    use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
-    use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::SchedulerCase;
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::instance_resource_scheduler_evidence;
     for case in [SchedulerCase::Exact, SchedulerCase::SpinlockRawPositive] {
         let (source, rows) = instance_resource_scheduler_evidence(case);
         let report = explained(&source, &rows);

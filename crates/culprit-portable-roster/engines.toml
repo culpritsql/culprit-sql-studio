@@ -102,6 +102,12 @@ request_signals = "Troubles that only this engine sees in a request which a poll
 members = "Members of a replication group, each in a capture that was read on one of them."
 session_work = "What the server counted for the session that a read ran in."
 log_growth = "How much the engine's log grew around a wait, and whose transaction wrote it."
+diagnostic_inputs = "Which histories of statements and of database failures stay with one database."
+incident_datasets = "Incident rows from a dataset of the engine's own, and what its saved report says about one."
+lock_guidance = "What a direct wait for a lock can mean beyond the row or table."
+pressure = "Resource sampling clocks and the server's own worker queue."
+publication = "References that a row gets in the archive and gives back when read again."
+own_state = "Rows of a state that only this engine keeps in its own facts."
 
 [union_docs]
 Engine = ""
@@ -132,10 +138,12 @@ cached_statement = "plan_cache::runtime::CachedStatementIdentity"
 remote_reads = "query_store::page_server_reads::PageServers"
 session_work = "resources::session_read::qualification::accounting::RecordedSessionWork"
 over = ["Activity", "Source", "Row"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals", "wait_counters", "session_work", "settings_sources", "log_growth"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals", "waits", "wait_counters", "session_work", "settings_sources", "log_growth", "diagnostic_inputs", "incident_datasets", "lock_guidance", "pressure", "publication", "own_state"]
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 interval = "resources::managed_instance::MssqlManagedInstanceResourceSample"
+replica_role = "resources::readable_history::MssqlResourceReplicaRole"
+retained_plan = "plan_cache::retained::RetainedPlanProvenance"
 recipe = "focused_recipe::MssqlFocusedRecipeKind"
 focus = "focused_recipe::diagnostic::MssqlDiagnosticFocus"
 diagnosis = "diagnostic_report::MssqlDiagnosticReport"

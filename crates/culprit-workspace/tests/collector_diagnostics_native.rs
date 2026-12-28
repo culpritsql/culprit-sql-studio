@@ -1,4 +1,4 @@
-use culprit_core::telemetry::MssqlDiagnosticFocus;
+use crate::capture_fixtures::mssql_test_ext::{ActivityWaitFocusResult, MssqlDiagnosticFocus};
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::{
@@ -196,7 +196,7 @@ impl Harness {
             }
             SourceObservation::Snapshot {
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::FocusedPageWaitScope {
                         result,
                         ..
                     })),
@@ -207,7 +207,7 @@ impl Harness {
             ),
             SourceObservation::Snapshot {
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageWaitTargetsScope {
                         original_activity: Some(activity),
                         ..
                     })),
@@ -219,7 +219,7 @@ impl Harness {
                     .await
                     .unwrap();
                 let frame = original.activity_frame().unwrap();
-                culprit_core::facts::mssql::page_wait_tasks_selection(
+                crate::capture_fixtures::page_wait_tasks_selection(
                     activity.clone(),
                     Box::new(frame.context().clone()),
                     MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits(),
@@ -227,7 +227,7 @@ impl Harness {
             }
             SourceObservation::Snapshot {
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageWaitTargetsScope {
                         ..
                     })),
                 ..
@@ -236,12 +236,12 @@ impl Harness {
             ))),
             SourceObservation::Snapshot {
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageTaskHoldersScope {
                         focus,
                         ..
                     })),
                 ..
-            } => culprit_core::facts::mssql::page_task_holders_selection(focus.clone()),
+            } => crate::capture_fixtures::page_task_holders_selection(focus.clone()),
             observation if observation.snapshot().is_some() => {
                 CollectionSelection::plain_snapshot(observation.snapshot().unwrap().dataset)
             }
@@ -420,7 +420,7 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
                     records: 0,
                     sources: vec![StateSourceCoverage::observed(source, 0, false)],
                 },
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::FocusedPageWaitScope {
                     result: Box::new(ActivityWaitFocusResult {
                         focus,
                         observed_from: clock(second),

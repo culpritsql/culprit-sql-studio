@@ -1,7 +1,8 @@
 //! Keep the admitted readable-secondary question and original activity receipt at the host.
 
 use super::capture_binding::CaptureBinding;
-use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
+use crate::telemetry::*;
+use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::activity::reads::held::telemetry::recovery::RecoveryRequest;
@@ -19,7 +20,11 @@ fn bind_recovery_read(captured: RecoveryCapture, request: &CollectionRequest) ->
     let RecoveryCapture { read, unread_counts } = captured;
     let focus = request.selection.captured_read(&read.context)?;
     let point = bind_recovery_point(read, focus)?;
-    let (description, record) = culprit_core::telemetry::recovery_source_read(point, focus, unread_counts)?;
+    let (description, record) = culprit_core::telemetry::recovery_source_read(
+        crate::MssqlFact::ReadableSecondaryRecovery(Box::new(point)),
+        focus,
+        unread_counts,
+    )?;
     if let Err(mismatch) = description.matches_request(request) {
         return Err(invalid().with_diagnostic_from(&mismatch));
     }

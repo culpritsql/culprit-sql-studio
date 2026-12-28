@@ -1,3 +1,4 @@
+use crate::capture_fixtures::mssql_test_ext::PageWaitObservation;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::plan::digest;
@@ -12,7 +13,7 @@ fn evidence() -> (CollectionDescription, Value, PageWaitObservation) {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWait(original),
+                crate::capture_fixtures::MssqlFact::PageWait(original),
             )),
         ..
     }) = records.into_iter().next().unwrap()

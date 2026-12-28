@@ -1,5 +1,5 @@
+use super::compilation_helpers::{native as retained_native, observation};
 use crate::analysis::checks::test_own_run;
-use crate::analysis::views::compilation::tests::{native as retained_native, observation};
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, QueryCosts, telemetry::*};
 use crate::{QueryStat, SnapshotDraft as Snapshot};

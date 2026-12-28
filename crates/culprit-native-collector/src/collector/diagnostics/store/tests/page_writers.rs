@@ -1,6 +1,9 @@
 use super::shared::seal;
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::capture_fixtures::mssql_test_ext::{
+    ActivityWaitFocusResult, DiagnosticEpisodeMssqlTestExt, DiagnosticFocusMssqlTestExt, PageWaitWriterFocus,
+};
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::telemetry::EngineDiagnosis;
@@ -87,7 +90,7 @@ impl WriterInvestigation {
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(page_row),
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWait(page_row),
                 )),
             ..
         }) = &fixture.page_rows[0]
@@ -98,17 +101,19 @@ impl WriterInvestigation {
         snapshot.observed_until = page_row.observed_until.clone();
         page_source.observation = SourceObservation::engine_snapshot(
             snapshot,
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result: Box::new(ActivityWaitFocusResult {
-                    focus: original_focus.clone(),
-                    observed_from: page_row.observed_from.clone(),
-                    observed_until: page_row.observed_until.clone(),
-                    source: FocusSourceState::Matched,
-                    request: PageWaitRequestState::SameStatement,
-                    wait: PageWaitRelation::OriginalObserved,
-                    waiters: None,
-                }),
-            }),
+            culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope {
+                    result: Box::new(ActivityWaitFocusResult {
+                        focus: original_focus.clone(),
+                        observed_from: page_row.observed_from.clone(),
+                        observed_until: page_row.observed_until.clone(),
+                        source: FocusSourceState::Matched,
+                        request: PageWaitRequestState::SameStatement,
+                        wait: PageWaitRelation::OriginalObserved,
+                        waiters: None,
+                    }),
+                },
+            ),
         );
         let page_request = request(CollectionSelection::focused_wait_snapshot(
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
@@ -123,10 +128,9 @@ impl WriterInvestigation {
         let mut focus = match &fixture.source.observation {
             SourceObservation::Snapshot {
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                        focus,
-                        ..
-                    })),
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitWritersScope { focus, .. },
+                    )),
                 ..
             } => focus.as_ref().clone(),
             _ => unreachable!(),
@@ -137,7 +141,7 @@ impl WriterInvestigation {
             candidate.parent = row.reference.clone();
         }
         let selected = culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageWaitWritersSelection(Box::new(focus.clone())),
+            crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitWritersSelection(Box::new(focus.clone())),
         );
         let poll = files.verify_built_from(&selected).unwrap().unwrap();
         let page_rows = page_input.original_rows();
@@ -192,7 +196,7 @@ impl WriterInvestigation {
         let intent = DiagnosticInvestigationIntent::new(
             episode,
             &recipe,
-            DiagnosticFocus::own(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
+            DiagnosticFocus::own(crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticFocus::PageWaitWriters {
                 focus: Box::new(focus.clone()),
             }),
             &component,
@@ -202,10 +206,11 @@ impl WriterInvestigation {
         let mut source = fixture.source;
         let SourceObservation::Snapshot {
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                    focus: declared,
-                    ..
-                })),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitWritersScope {
+                        focus: declared, ..
+                    },
+                )),
             ..
         } = &mut source.observation
         else {
@@ -292,7 +297,7 @@ fn request(selection: CollectionSelection) -> CollectionRequest {
 fn rebind_writer(focus: &PageWaitWriterFocus, record: &mut TelemetryRecord) {
     let TelemetryRecord::Operational(row) = record else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::PageWaitWriters(point),
+        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitWriters(point),
     )) = &mut row.body
     else {
         unreachable!()
@@ -343,7 +348,10 @@ fn reservation_authenticates_the_original_page_and_entire_native_roster_before_a
         assert!(
             fixture
                 .files
-                .reserve("fixture", &request(culprit_core::facts::mssql::page_wait_writers_selection(Box::new(focus))),)
+                .reserve(
+                    "fixture",
+                    &request(crate::capture_fixtures::mssql_test_ext::page_wait_writers_selection(Box::new(focus))),
+                )
                 .is_err(),
             "{field}"
         );

@@ -58,6 +58,8 @@ pub(crate) async fn run(
             };
             request.validate()?;
             let workspace = args.identity.configure(Workspace::open(roster)?)?;
+            let connections = workspace.connections();
+            let connection = connections.select(&args.connection)?;
             let mut outbox = if args.outbox.exists() {
                 Outbox::open(workspace.shared_roster(), &args.outbox)?
             } else {
@@ -66,7 +68,7 @@ pub(crate) async fn run(
             let cancellation = CancellationToken::new();
             let result = crate::collection_shutdown::run(
                 &cancellation,
-                workspace.qualify_recipe(&args.connection, &args.recipe, request, &mut outbox, &cancellation),
+                workspace.qualify_recipe(&connection, &args.recipe, request, &mut outbox, &cancellation),
             )
             .await?;
             value(out, &result)?;

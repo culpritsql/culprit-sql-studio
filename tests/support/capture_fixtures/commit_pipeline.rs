@@ -190,7 +190,7 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
         for row in &mut files_after.records {
             if let TelemetryRecord::Operational(point) = row
                 && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+                    crate::capture_fixtures::MssqlFact::MssqlDatabaseFile(file),
                 )) = &mut point.body
                 && file.kind == FileKind::Log
             {
@@ -221,7 +221,7 @@ fn transaction_point(
         culprit_core::source_id::OPEN_TRANSACTIONS,
         "oldest-cleanup-transaction",
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
+            crate::capture_fixtures::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
                 oldest_confirmed: Some(Box::new(point.clone())),
                 oldest_unattributed_versioning: None,
             }),
@@ -256,7 +256,7 @@ fn files_point(primary: &CollectionDescription, case: StorageCase, after: bool) 
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
         match &mut row.body {
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlDatabaseFile(file),
+                crate::capture_fixtures::MssqlFact::MssqlDatabaseFile(file),
             )) => {
                 file.observed_at = if after { "2020-01-01T12:00:02.5Z" } else { "2020-01-01T12:00:00.5Z" }.into();
                 if after && file.kind == FileKind::Log {
@@ -264,7 +264,7 @@ fn files_point(primary: &CollectionDescription, case: StorageCase, after: bool) 
                 }
             }
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::OperationalSpace(space),
+                crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(space),
             )) => {
                 // Filegroup aggregates and file rows share their original catalog batch clock.
                 // The independent DMV log-space point keeps its separate later native timestamp.

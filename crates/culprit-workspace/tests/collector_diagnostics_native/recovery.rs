@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::ActivityWaitFocusMssqlTestExt;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::{CommittedRange, RecoveryPage};
@@ -92,7 +93,7 @@ impl ColdCapture {
         if asked {
             let incident = hot.checkpoint().await.episodes.remove(0);
             let mut question = crate::capture_fixtures::investigations::investigation_fixture().intent;
-            question.focus = focus.clone().into();
+            question.focus = focus.clone().into_diagnostic_focus();
             (question.episode_id, question.episode_revision) = (incident.id.clone(), incident.revision);
             question.qualification.measured_mut().unwrap().scope = RecipeCostScope::Activity(incident.scope.clone());
             assert!(question.is_valid());
@@ -662,7 +663,7 @@ async fn a_recovered_activity_parent_can_be_pinned_without_becoming_consumed_or_
     assert_eq!(cold.harness.outbox.status(10, None).await.unwrap().captures, 0);
     let episode = &cold.checkpoint.episodes[0];
     let mut intent = crate::capture_fixtures::investigations::investigation_fixture().intent;
-    intent.focus = cold.focus.clone().into();
+    intent.focus = cold.focus.clone().into_diagnostic_focus();
     intent.episode_id = episode.id.clone();
     intent.episode_revision = episode.revision;
     intent.qualification.measured_mut().unwrap().scope = RecipeCostScope::Activity(episode.scope.clone());

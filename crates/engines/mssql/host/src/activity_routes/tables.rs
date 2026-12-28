@@ -1,11 +1,8 @@
 //! Verify SQL Server table decoding and `TelemetryRecord` wire round-trip through the installed `MssqlBinding`.
 
+use crate::{EngineFact, MssqlFact, telemetry::*};
 use crate::{MssqlBinding, scripted::catalog::scheduled};
-use culprit_core::{
-    ObservationBody,
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
+use culprit_core::ObservationBody;
 use culprit_model::Counter;
 use culprit_mssql::{
     catalog::{MssqlCatalogAvailability, tables::MssqlTableSnapshot},

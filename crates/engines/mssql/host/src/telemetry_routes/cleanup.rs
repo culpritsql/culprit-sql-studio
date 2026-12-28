@@ -1,10 +1,8 @@
 //! Composed SQL Server Cleanup snapshot tests driven through the installed SQL Server binding.
 
 use super::*;
-use culprit_core::{
-    facts::{EngineFact, MssqlFact},
-    source_id,
-};
+use crate::{EngineFact, MssqlFact};
+use culprit_core::source_id;
 use culprit_model::Counter;
 use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},

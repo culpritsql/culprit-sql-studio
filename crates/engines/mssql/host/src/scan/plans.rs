@@ -6,10 +6,8 @@ use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetaine
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::super::MssqlBinding;
-use culprit_core::{
-    analysis::plan_presentation::{PlanInput, insights_in},
-    telemetry::*,
-};
+use crate::telemetry::*;
+use culprit_core::analysis::plan_presentation::{PlanInput, insights_in};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_model::{error::Result, identity::DatabaseIdentity};
@@ -137,9 +135,9 @@ pub(super) async fn bind_cached_row(
     authority_patch: &[(&str, Val)],
 ) -> Result<(CollectionDescription, MssqlCachedDefinition)> {
     let (completed, record) = bind_cached_record(row, authority_patch).await?;
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
-    )) = record.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlCachedDefinition(
+        definition,
+    ))) = record.fact
     else {
         panic!("cached MSSQL definition")
     };
@@ -179,9 +177,9 @@ pub(super) async fn bind_retained_row(
         };
         assert!(next_cursor.is_none());
         let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("object definition") };
-        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
-        )) = &record.fact
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+            definition,
+        ))) = &record.fact
         else {
             panic!("retained MSSQL plan")
         };

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::facts::{
     MssqlFact,
-    snapshot::{OwnRow, SnapshotSample, original_rows},
+    snapshot::{FactRow, OwnRow, SnapshotSample, original_rows},
 };
 use culprit_model::{ObservationBounds, Result, ScanReference, SourceOutcome, SourceState, locate_error};
 use culprit_protocol::{CollectionStop, NativeReadContext};
@@ -34,16 +34,21 @@ pub struct CompilationSnapshot<Row> {
 
 pub trait CompilationSample: SnapshotSample {
     fn compilation(&self) -> Option<&MssqlQueryCompilation>;
-    /// To add the statement to a saved row, which stays the same row with the same key.
+}
+
+/// A saved row whose compilation entry can receive its statement.
+pub trait EditableCompilationSample: CompilationSample {
     fn compilation_mut(&mut self) -> Option<&mut MssqlQueryCompilation>;
 }
 
-impl<Row: OwnRow> CompilationSample for Row {
+impl<Row: FactRow> CompilationSample for Row {
     fn compilation(&self) -> Option<&MssqlQueryCompilation> {
         let MssqlFact::MssqlQueryCompilation(native) = self.native_fact()? else { return None };
         Some(native)
     }
+}
 
+impl<Row: OwnRow> EditableCompilationSample for Row {
     fn compilation_mut(&mut self) -> Option<&mut MssqlQueryCompilation> {
         let MssqlFact::MssqlQueryCompilation(native) = self.lend_mut()? else { return None };
         Some(native)
@@ -179,6 +184,15 @@ impl CompilationBaseline {
             reference,
         )
     }
+
+    pub fn captured_from_source<Source: crate::facts::snapshot::OwnSource>(
+        source_name: &str,
+        description: &Source,
+        source_state: SourceState,
+        rows: &[&Source::Row],
+    ) -> Result<Self> {
+        Self::from_rows(source_name, Some(description.operational_context()?), Some(source_state), rows, None)
+    }
 }
 
 #[cfg(test)]
@@ -220,10 +234,6 @@ pub(crate) mod tests {
     impl CompilationSample for Compiled {
         fn compilation(&self) -> Option<&MssqlQueryCompilation> {
             Some(&self.native)
-        }
-
-        fn compilation_mut(&mut self) -> Option<&mut MssqlQueryCompilation> {
-            Some(&mut self.native)
         }
     }
 

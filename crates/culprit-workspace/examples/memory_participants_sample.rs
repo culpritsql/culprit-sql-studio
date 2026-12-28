@@ -29,7 +29,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                     TelemetryRecord::Operational(culprit_core::Observation {
                         body:
                             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                                crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                             )),
                         ..
                     }) => Ok(*grant),
@@ -56,7 +56,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             ),
         )?;
-        let evidence = RequestMemorySnapshot {
+        let evidence = culprit_mssql::request_work::memory::RequestMemorySnapshot {
             context,
             source: coverage.source.clone(),
             observed_at: native.observed_from.clone(),

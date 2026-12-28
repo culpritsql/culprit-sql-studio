@@ -5,8 +5,9 @@ use super::{
     SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence};
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
+use culprit_core::telemetry::SourceReadAnswer;
 use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::plan::NodeKind;
@@ -99,7 +100,7 @@ pub fn current_execution_profile_work(request: &ActivityRequestFocus) -> (Collec
     result.database_writable = request.database_writable;
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::CurrentRequestWork(point),
+        crate::capture_fixtures::MssqlFact::CurrentRequestWork(point),
     )) = &mut row.body
     else {
         panic!()
@@ -188,7 +189,7 @@ pub fn current_execution_profile_result(
     let (_, mut work_rows) = current_execution_profile_work(request);
     let TelemetryRecord::Operational(row) = work_rows.remove(0) else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::CurrentRequestWork(row),
+        crate::capture_fixtures::MssqlFact::CurrentRequestWork(row),
     )) = row.body
     else {
         panic!()
@@ -338,7 +339,7 @@ pub fn current_execution_profile_result(
         source.source.clone(),
         key,
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(Box::new(point)),
+            crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(Box::new(point)),
         )),
     ))];
     crate::capture_fixtures::assert_saves(&source, &records[0]);
@@ -522,7 +523,7 @@ pub fn assert_current_execution_profile_capture(
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
             )),
         ..
     }) = &records[0]

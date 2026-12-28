@@ -9,6 +9,7 @@
 //!    reopen -> active & resolved Gold `DerivedDiagnosis` (only the affected request, table + predicate +
 //!    conditional lock remedy, and explicit non-skew / independent-endpoint caveats).
 
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use culprit_mssql::request_work::execution_profile::{ExecutionTaskWaitKind, ParallelOperatorContextGap};
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
@@ -97,7 +98,7 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Cancell
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
             )),
         ..
     }) = &p_orig.records()[0].row().record

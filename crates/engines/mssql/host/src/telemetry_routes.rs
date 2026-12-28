@@ -25,7 +25,8 @@ mod task_space;
 mod worker_starvation;
 
 use super::MssqlBinding;
-use culprit_core::{Observation, ObservationBody, telemetry::*};
+use crate::telemetry::*;
+use culprit_core::{Observation, ObservationBody};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::scripted::{

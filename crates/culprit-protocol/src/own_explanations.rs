@@ -29,6 +29,29 @@ pub trait ReportsSessions: ReportHost {
     ) -> Result<T>;
 }
 
+/// A cached plan reopened by the host for an incident explanation.
+pub struct ReopenedCachedPlan<'a, Fact, PlanFacts: culprit_model::plan::NativePlanFacts> {
+    pub fact: Option<&'a Fact>,
+    pub view: Option<culprit_model::engine_access::PlanView<'a, PlanFacts>>,
+    pub limitations: Vec<crate::reports::cached_plans::CachedPlanLimitation>,
+}
+
+/// A report host that can reopen a cached plan record and lend its parsed view.
+pub trait ReportsCachedPlans: ReportHost {
+    type PlanFacts: culprit_model::plan::NativePlanFacts;
+
+    fn operational_row(record: &Self::Record) -> Option<&<Self::Capture as crate::own_rows::HostSource>::Row>
+    where
+        Self::Capture: crate::own_rows::HostSource;
+
+    fn with_cached_plan<T>(
+        source: &Self::Capture,
+        record: &Self::Record,
+        roster: &Roster,
+        read: impl FnOnce(ReopenedCachedPlan<'_, Self::Fact, Self::PlanFacts>) -> Result<T>,
+    ) -> Result<T>;
+}
+
 /// A saved capture that the host has opened again. Its rows are checked.
 pub trait ReopenedCapture<'r, Host: FollowupHost>: Copy {
     fn source(self) -> &'r Host::Capture;

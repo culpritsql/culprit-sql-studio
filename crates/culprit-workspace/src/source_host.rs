@@ -25,6 +25,8 @@ use tokio_util::sync::CancellationToken;
 
 pub type CollectorRuntime = culprit_native_collector::collector_service::CollectorRuntime<Workspace>;
 
+pub struct SelectedSource(crate::connection::SavedRoute);
+
 impl SourceProvider for ProviderRegistration {
     fn engine(&self) -> &EngineId {
         self.engine()
@@ -106,6 +108,7 @@ impl Workspace {
 
 impl SourceHost for Workspace {
     type Provider = ProviderRegistration;
+    type Selected<'a> = SelectedSource;
     type Publication = CaptureRoutePublication;
     type Workers = BlockingPool;
 
@@ -152,30 +155,36 @@ impl SourceHost for Workspace {
         self.bind_connection_tokens(connection, tokens)
     }
 
+    fn select<'a>(&'a self, connection: &'a str) -> Result<SelectedSource> {
+        Ok(SelectedSource(self.connections().select(connection)?.route()?))
+    }
+
     fn declared(&self, connection: &str) -> Result<Box<dyn EnrollableSource + '_>> {
         self.declaration(connection, &self.store.get_declared(connection)?, None)
     }
 
-    fn enrollable(&self, connection: &str) -> Result<Box<dyn EnrollableSource + '_>> {
-        let route = self.connections().saved_route(connection)?;
+    fn enrollable(&self, selected: &SelectedSource) -> Result<Box<dyn EnrollableSource + '_>> {
+        let route = &selected.0;
         let saved = native_revision_for(&route.stored)?;
-        self.declaration(connection, &route.stored, Some(Route { revision: route.revision, saved }))
+        self.declaration(&route.name, &route.stored, Some(Route { revision: route.revision.clone(), saved }))
     }
 
-    fn saved_source(&self, connection: &str) -> Result<SavedSource> {
-        let route = self.connections().saved_route(connection)?;
+    fn saved_source(&self, selected: &SelectedSource) -> Result<SavedSource> {
+        let route = &selected.0;
         Ok(SavedSource {
-            id: route.stored.id,
-            generation: route.stored.generation,
-            engine: route.stored.engine,
-            revision: route.revision,
+            id: route.stored.id.clone(),
+            generation: route.stored.generation.clone(),
+            engine: route.stored.engine.clone(),
+            revision: route.revision.clone(),
         })
     }
 
     fn publication(&self, connection: &str, route: &SavedSource) -> Result<CaptureRoutePublication> {
         let connections = self.connections();
-        let current = connections.saved_route(connection)?.for_collection();
-        if current.stored.id != route.id
+        let current =
+            connections.route_by_id(&route.id)?.ok_or_else(|| CollectionStop::SourceChanged.error())?.for_collection();
+        if current.name != connection
+            || current.stored.id != route.id
             || current.stored.generation != route.generation
             || current.revision != route.revision
         {

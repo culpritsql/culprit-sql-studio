@@ -23,7 +23,7 @@ pub(crate) fn query_store_statement_evidence_cases() -> Vec<QueryStoreStatementC
         .into_iter()
         .map(|case| {
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+                crate::capture_fixtures::MssqlFact::MssqlQueryCompilation(native),
             )) = &operational(&case.current.1[0]).body
             else {
                 panic!()

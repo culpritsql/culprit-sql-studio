@@ -187,9 +187,8 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
         }
         let obs = operational_rows(&rows);
         for row in &obs {
-            if let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::FileIo(file),
-            )) = &row.body
+            if let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::FileIo(file))) =
+                &row.body
             {
                 assert_eq!(file.scope, FileScope::Database);
                 assert_eq!(file.reset, ResetMarker::Unknown);
@@ -269,7 +268,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
                 .find(|row| row.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id)
                 .unwrap();
             let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(sample),
+                crate::MssqlFact::MssqlPersistentVersionStore(sample),
             )) = &row.body
             else {
                 panic!()
@@ -343,10 +342,10 @@ async fn shared_instance_operational_exports_all_thirteen_records_and_refuses_cl
             ObservationBody::CounterSample(counter) => assert_eq!(counter.scope, MeasurementScope::Server),
             ObservationBody::CounterSet(set) => assert_eq!(set.scope, MeasurementScope::Server),
             ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::OperationalSpace(space),
+                crate::MssqlFact::MssqlOperationalSpace(space),
             )) => assert_eq!(space.scope, FileScope::Server),
             ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlInstanceResources(point),
+                crate::MssqlFact::MssqlInstanceResources(point),
             )) => {
                 assert!(point.has_complete_population());
                 assert!(point.matches_context(&description.snapshot_read_context().unwrap()));
@@ -431,9 +430,8 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     assert!(resources.groups.is_empty());
 
     let tempdb = observations.iter().find(|row| row.source == culprit_core::source_id::TEMP_CAPACITY).unwrap();
-    let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::OperationalSpace(space),
-    )) = &tempdb.body
+    let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlOperationalSpace(space))) =
+        &tempdb.body
     else {
         panic!()
     };

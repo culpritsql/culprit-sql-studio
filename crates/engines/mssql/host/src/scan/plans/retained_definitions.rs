@@ -1,5 +1,5 @@
 use super::{bind_retained_row, insights_for, retained_base_row};
-use culprit_core::{analysis::mssql_plan_capture::parse_retained_definition, telemetry::*};
+use crate::{plan_capture::parse_retained_definition, telemetry::*};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{plan::facts::RelationalInputKind, t};
 use culprit_mssql::plan_cache::definitions::MAX_MSSQL_RELATIONAL_INPUT_BINDINGS;
@@ -192,9 +192,9 @@ async fn a_plan_prefix_shorter_than_the_original_source_withholds_optional_proof
     assert!(definition.parameter_context_proof.is_none());
     let record = ObjectDefinitionRecord::new(
         "retained-plan".into(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition)),
-        )),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+            Box::new(definition),
+        ))),
     )
     .unwrap();
     assert!(record.is_valid());

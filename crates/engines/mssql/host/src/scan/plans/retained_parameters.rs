@@ -1,5 +1,5 @@
 use super::{bind_retained_row, insights_for, mssql_owner, retained_base_row, roster};
-use culprit_core::{analysis::mssql_plan_capture::parse_retained_definition, telemetry::*};
+use crate::{plan_capture::parse_retained_definition, telemetry::*};
 use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
 use culprit_model::{
@@ -147,9 +147,9 @@ async fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_
     let record = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
             source.observation.snapshot().unwrap().sources[0].source.clone(),
-            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition)),
-            )),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+                Box::new(definition),
+            ))),
         )
         .unwrap(),
     );
@@ -166,9 +166,9 @@ async fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_
     .unwrap();
     assert_eq!(first, second, "canonical export may not change the content-bound original proof");
     let TelemetryRecord::ObjectDefinition(record) = &first.record else { panic!() };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
-    )) = &record.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+        retained,
+    ))) = &record.fact
     else {
         panic!()
     };

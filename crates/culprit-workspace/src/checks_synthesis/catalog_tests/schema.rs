@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::capture_fixtures::mssql_schema_catalogs::MssqlSchemaCatalogCase as Case;
+use crate::capture_fixtures::mssql_test_ext::TableMssqlTestExt;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
@@ -269,10 +270,8 @@ async fn contradictory_parent_generation_or_object_kind_withdraws_schema_while_s
 }
 
 fn table_record(table: MssqlTableSnapshot) -> TelemetryRecord {
-    use culprit_core::{
-        Observation, ObservationBody,
-        facts::{EngineFact, MssqlFact},
-    };
+    use crate::capture_fixtures::MssqlFact;
+    use culprit_core::{Observation, ObservationBody, facts::EngineFact};
     let key = table.identity.key().unwrap();
     let body = ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTable(Box::new(table))));
     TelemetryRecord::Operational(Observation::sample(sources::TABLES, key, body))
@@ -323,10 +322,8 @@ async fn a_rebuild_of_every_table_between_two_captures_says_how_many_rows_are_mi
 /// Before, one table that somebody changed between two captures silenced every check of the database's indexes.
 #[tokio::test]
 async fn one_changed_table_costs_only_itself_and_the_others_keep_their_own_options() {
-    use culprit_core::{
-        ObservationBody,
-        facts::{EngineFact, MssqlFact},
-    };
+    use crate::capture_fixtures::MssqlFact;
+    use culprit_core::{ObservationBody, facts::EngineFact};
     let query = query().await;
     let primary = query.verified_original().unwrap();
     let mut changed = native_table();
@@ -395,7 +392,7 @@ async fn weak_statistic_reference_never_hides_a_later_conflicting_modification_w
     let (source, mut rows) = table_rows(&primary, "2020-01-01T10:02:00Z", false);
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlTable(table),
+        crate::capture_fixtures::MssqlFact::MssqlTable(table),
     )) = &mut row.body
     else {
         panic!()

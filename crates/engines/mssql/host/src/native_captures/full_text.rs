@@ -1,7 +1,7 @@
 //! The existing empty OFF/NO POPULATION fixture proves native grammar/empty original capture, not a failed crawl.
 
 use super::{Captured, OwnedCaptures};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_mssql::{operations::full_text_populations, row::invalid_data};
 use culprit_mssql_provider::native_test_support::{FullTextFixture as Fixture, run_full_text_catalog};
@@ -30,10 +30,7 @@ pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::
         let SourceObservation::Snapshot {
             snapshot,
             header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
-                    ..
-                })),
+            scope: Some(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::FullTextPopulationsScope { .. })),
         } = &original.source()?.observation
         else {
             return Err(invalid_data());
@@ -71,7 +68,7 @@ async fn verify_live_tables_wire_round_trip(fixture: &Fixture<'_>) -> Result<()>
             return Err(invalid_data());
         };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTable(table),
+            crate::MssqlFact::MssqlTable(table),
         )) = &observation.body
         else {
             return Err(invalid_data());
@@ -102,7 +99,7 @@ async fn capture(fixture: &mut Fixture<'_>) -> Result<Box<(OwnedCaptures, Captur
     fixture.begin_population_capture();
     let original = captures
         .capture(
-            culprit_core::facts::mssql::full_text_populations_selection(Box::new(target.clone())),
+            crate::selections::full_text_populations_selection(Box::new(target.clone())),
             &CancellationToken::new(),
         )
         .boxed_local()
@@ -114,9 +111,8 @@ async fn capture(fixture: &mut Fixture<'_>) -> Result<Box<(OwnedCaptures, Captur
     let SourceObservation::Snapshot {
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
-                target: actual,
-                ..
+            Some(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::FullTextPopulationsScope {
+                target: actual, ..
             })),
         ..
     } = &source.observation

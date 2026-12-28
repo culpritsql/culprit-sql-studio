@@ -4,7 +4,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{Captured, OwnedCaptures};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{coverage::SourceState, error::Result};
 use culprit_mssql::{
@@ -69,7 +69,7 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
         panic!("original native backup point")
     };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
+        crate::MssqlFact::MssqlBackupHistory(point),
     )) = &observation.body
     else {
         panic!("MSDB native backup observation")
@@ -99,7 +99,7 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
         panic!("later original native point")
     };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlBackupHistory(later_point),
+        crate::MssqlFact::MssqlBackupHistory(later_point),
     )) = &later_row.body
     else {
         panic!("later backup point")
@@ -134,10 +134,7 @@ fn native_header(capture: &Captured) -> Result<(&MssqlBackupHistoryScope, &State
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
-                scope, ..
-            })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::BackupHistoryScope { scope, .. })),
     } = &source.observation
     else {
         return Err(invalid_data());

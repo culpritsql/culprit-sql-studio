@@ -1,4 +1,3 @@
-use crate::reports::mssql::CompilationReport;
 use culprit_core::{
     CachedPlanEntry, CachedPlanReport, StatementWorkReport,
     collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult},
@@ -6,46 +5,48 @@ use culprit_core::{
 use culprit_model::{derived_diagnosis::CollectedQueryPopulation, format, t};
 
 #[cfg(test)]
+#[path = "native/cache_entry_memory/tests.rs"]
+mod cache_entry_memory_tests;
+#[cfg(test)]
 mod compilation_tests;
-mod completed_spills;
+#[cfg(test)]
+#[path = "native/completed_spills/tests.rs"]
+mod completed_spills_tests;
 #[cfg(test)]
 mod maintenance_tests;
 #[cfg(test)]
 mod own_reports_tests;
 #[cfg(test)]
+#[path = "native/page_server_reads/informational_tests.rs"]
+mod page_server_reads_informational_tests;
+#[cfg(test)]
+#[path = "native/page_server_reads/tests.rs"]
+mod page_server_reads_tests;
+#[cfg(test)]
+#[path = "native/page_task_holders/tests.rs"]
+mod page_task_holders_tests;
+#[cfg(test)]
+#[path = "native/page_waits/tests.rs"]
+mod page_waits_tests;
+#[cfg(test)]
+#[path = "native/page_writers/tests.rs"]
+mod page_writers_tests;
+#[cfg(test)]
 mod participants_tests;
 #[cfg(test)]
+#[path = "native/query_wait_fragments/tests.rs"]
+mod query_wait_fragments_tests;
+#[cfg(test)]
+#[path = "native/runtime_fragments/tests.rs"]
+mod runtime_fragments_tests;
+#[cfg(test)]
 mod task_space_tests;
-pub use completed_spills::completed_spills;
-mod page_server_reads;
-mod query_wait_fragments;
-mod runtime_fragments;
-pub use page_server_reads::collected_page_server_reads;
-pub fn query_history_fragment(fragment: crate::presentation::query_history::Fragment<'_>) -> String {
-    use crate::presentation::query_history::Fragment;
-    let clocks = fragment.clocks();
-    let mut text = match fragment {
-        Fragment::Runtime(report) => runtime_fragments::runtime_fragments(report),
-        Fragment::Waits(report) => query_wait_fragments::query_wait_fragments(report),
-    };
-    if let Some((from, until)) = clocks.window {
-        text.push('\n');
-        text.push_str(&t!("view.query_wait_fragments.window", from = from, until = until));
-    }
-    if let Some((from, until)) = clocks.collected_from.zip(clocks.collected_until) {
-        text.push('\n');
-        text.push_str(&t!("ui.memory_failures.read_between", from = from, until = until));
-    }
-    text
-}
 
 mod incident_history;
 pub use incident_history::incident_history;
 mod source_overhead;
 pub use source_overhead::historical_source_overhead;
 pub use source_overhead::{collected_source_overhead, source_overhead};
-mod cache_entry_memory;
-pub use cache_entry_memory::cache_entry_memory;
 mod blocking;
 pub use blocking::blocking;
 mod connection_outcomes;
@@ -53,19 +54,13 @@ mod wait_counters;
 pub use connection_outcomes::connection_outcomes;
 pub use wait_counters::wait_counters;
 mod maintenance_blocking;
-pub use maintenance_blocking::maintenance_blocking;
-mod page_waits;
-mod page_writers;
 use crate::presentation::statement;
 use culprit_check_kit::presentation::work_summary::{
     OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, append_native_sources, append_remaining_limitations,
     metric_lines, native_work_summary, render_summary,
 };
 use culprit_check_kit::presentation::{request_labels, retained_failures::retained_failures};
-pub use page_waits::page_waits;
-pub use page_writers::page_wait_writers;
-mod page_task_holders;
-pub use page_task_holders::page_task_holders;
+pub use maintenance_blocking::maintenance_blocking;
 
 pub fn queries(analysis: &CollectedQueryAnalysis) -> String {
     let mut text = t!(
@@ -228,128 +223,6 @@ fn append_replication_fields(text: &mut String, fields: &[culprit_model::replica
     }
 }
 
-pub fn statement_grants(report: &culprit_mssql_portable::reports::statements::StatementGrantReport) -> String {
-    let title = report.title.render();
-    let summary = report.summary.render();
-    let limitations = report.limitations.iter().map(|message| message.render()).collect::<Vec<_>>();
-    let entries = report
-        .entries
-        .iter()
-        .take(crate::presentation::text::BRIEF_FINDING_LIMIT)
-        .map(|entry| {
-            t!(
-                "evidence.cli.statement_grant_entry",
-                title = entry.title.render(),
-                explanation = entry.explanation.render()
-            )
-        })
-        .collect::<Vec<_>>();
-    render_summary(
-        Summary {
-            title: &title,
-            summary: &summary,
-            source: SourceQualification::Multiple(&report.sources),
-            limitations: &limitations,
-        },
-        |text| {
-            crate::presentation::text::append_brief_details(
-                text,
-                entries.iter().map(String::as_str),
-                OBSERVATION_DETAIL_CHARS,
-            )
-        },
-    )
-}
-
-pub fn compilation(report: &CompilationReport) -> String {
-    let mut text = native_work_summary(
-        Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Single { state: report.source_state, reason: report.source_reason.as_deref() },
-            limitations: &report.limitations,
-        },
-        report.entries.iter().map(|entry| {
-            let mut details = vec![entry.explanation.to_string()];
-            details.extend(metric_lines(&entry.metrics));
-            if let Some(statement) = &entry.statement {
-                details.push(statement.explanation.to_string());
-                if let Some(sql) = &statement.preview {
-                    details.push(t!("evidence.cli.compilation.statement", sql = sql));
-                }
-                if statement.unavailable.is_some() {
-                    details.push(t!("evidence.cli.compilation.statement_unavailable"));
-                }
-            }
-            details.extend([entry.investigation.to_string(), entry.verify.to_string()]);
-            (entry.title.as_str(), details)
-        }),
-    );
-    append_remaining_limitations(&mut text, &report.limitations);
-    if let Some(definitions) = &report.definition_read {
-        text.push('\n');
-        text.push_str(&t!(
-            "evidence.cli.compilation.definition_counts",
-            selected = format::digits(definitions.selected_rows.to_string()),
-            observed = format::digits(definitions.observed_rows.to_string())
-        ));
-    }
-    if let Some(comparison) = &report.comparison {
-        text.push('\n');
-        let summary = match (&comparison.observed_from, &comparison.observed_until) {
-            (Some(from), Some(until)) => format!(
-                "{}\n{}",
-                comparison.summary,
-                t!("view.compilation.comparison.bounds", from = from, until = until)
-            ),
-            _ => comparison.summary.clone(),
-        };
-        let entries = comparison.entries.iter().map(|entry| {
-            (
-                entry.identity.query_id.as_str(),
-                vec![entry.explanation.clone(), entry.investigation.clone(), entry.verify.clone()],
-            )
-        });
-        text.push_str(&native_work_summary(
-            Summary {
-                title: &comparison.title,
-                summary: &summary,
-                source: SourceQualification::Single { state: report.source_state, reason: None },
-                limitations: &comparison.limitations,
-            },
-            entries,
-        ));
-        for limitation in comparison.limitations.iter().skip(1) {
-            text.push('\n');
-            text.push_str(limitation);
-        }
-    }
-    text
-}
-
-pub fn collected_compilation(
-    analysis: &culprit_core::collected_resource_analysis::CollectedCompilationAnalysis,
-) -> String {
-    let mut text = compilation(&analysis.report);
-    if let Some(snapshot) = analysis.context.source.observation.snapshot() {
-        text.push('\n');
-        text.push_str(&t!(
-            "evidence.cli.compilation.counter_bounds",
-            from = &snapshot.observed_from,
-            until = &snapshot.observed_until
-        ));
-    }
-    if let Some(definitions) = &analysis.definition_context {
-        text.push('\n');
-        text.push_str(&t!(
-            "evidence.cli.compilation.definition_bounds",
-            from = &definitions.collected_from,
-            until = &definitions.collected_until
-        ));
-    }
-    text
-}
-
 pub fn maintenance(report: &culprit_protocol::maintenance::MaintenanceReport) -> String {
     native_work_summary(
         Summary {
@@ -380,13 +253,13 @@ fn archived_jobs_section(
     let mut text = Section::Jobs(section).text();
     text.push('\n');
     text.push_str(&t!(
-        "view.mssql_agent_jobs.cli.bounds",
+        "evidence.cli.jobs_bounds",
         from = &report.context.observed_from,
         until = &report.context.observed_until
     ));
     text.push('\n');
     text.push_str(&t!(
-        "view.mssql_agent_jobs.cli.counts",
+        "evidence.cli.jobs_counts",
         native = format::digits(report.native_rows.to_string()),
         observed = format::digits(report.observed_rows.to_string()),
         presented = format::digits(section.rows.len().to_string())
@@ -558,9 +431,12 @@ fn render<'a>(report: Summary<'_, impl AsRef<str>>, titles: impl Iterator<Item =
 #[cfg(test)]
 mod tests {
     use culprit_check_kit::own_reports::OwnReport;
+    use culprit_mssql::{
+        own_reports::MssqlReport,
+        query_store::compilation::report::CompilationReport,
+        request_work::page_waits::report::{PageWaitExplanation, PageWaitReport},
+    };
     use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
-
-    use crate::reports::mssql::CompilationReport;
 
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
@@ -569,7 +445,6 @@ mod tests {
     };
 
     use super::*;
-    use crate::reports::mssql::PageWaitReport;
     use culprit_model::i18n::ReportText;
 
     #[test]
@@ -624,7 +499,7 @@ mod tests {
                 }],
             }),
         };
-        let text = compilation(&report);
+        let text = MssqlReport::QueryCompilation(Box::new(report.clone())).text().only().unwrap();
         assert!(text.contains("18446744073709551615"));
         assert!(text.contains("2026-11-13T09:59:00.000000001Z"));
         assert!(text.contains("2026-11-13T10:00:01.000000002Z"));
@@ -974,7 +849,7 @@ mod tests {
             summary: "one original waiter".into(),
             recorded_incident: None,
             limitations: vec![ReportText::display_only("an observed waiter is not a transient latch owner")],
-            entries: vec![crate::reports::mssql::PageWaitExplanation {
+            entries: vec![PageWaitExplanation {
                 recorded_request: None,
                 task: None,
                 observation_key: "native-key".into(),
@@ -1000,7 +875,7 @@ mod tests {
                 verify: ReportText::display_only("equivalent load"),
             }],
         };
-        let text = page_waits(&report);
+        let text = MssqlReport::PageWaits(Box::new(report.clone())).text().only().unwrap();
         assert!(text.contains("61") && text.contains("5:1:42"));
         assert!(text.contains(&t!("evidence.cli.source_partial")));
         assert!(text.contains(report.limitations[0].as_str()));

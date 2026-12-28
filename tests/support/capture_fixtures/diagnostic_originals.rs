@@ -111,7 +111,7 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             for (index, row) in rows.iter_mut().enumerate() {
                 let TelemetryRecord::Operational(row) = row else { unreachable!() };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlExtendedEvent(event),
+                    crate::capture_fixtures::MssqlFact::MssqlExtendedEvent(event),
                 )) = &mut row.body
                 else {
                     unreachable!()
@@ -179,7 +179,7 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             if case == MemoryChanged {
                 let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlOutOfMemory(row),
+                    crate::capture_fixtures::MssqlFact::MssqlOutOfMemory(row),
                 )) = &mut row.body
                 else {
                     unreachable!()
@@ -202,7 +202,7 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             for record in &mut rows {
                 let TelemetryRecord::Operational(row) = record else { unreachable!() };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::TaskSpace(task),
+                    crate::capture_fixtures::MssqlFact::TaskSpace(task),
                 )) = &mut row.body
                 else {
                     unreachable!()
@@ -216,7 +216,7 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             if case == TemporaryNegativePeer {
                 let TelemetryRecord::Operational(row) = &mut rows[1] else { unreachable!() };
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::TaskSpace(task),
+                    crate::capture_fixtures::MssqlFact::TaskSpace(task),
                 )) = &mut row.body
                 else {
                     unreachable!()
@@ -354,7 +354,7 @@ pub fn mssql_database_errors(numbers: &[u32], at: &str) -> (CollectionDescriptio
         let mut record = rows[0].clone();
         let TelemetryRecord::Operational(row) = &mut record else { unreachable!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlExtendedEvent(event),
+            crate::capture_fixtures::MssqlFact::MssqlExtendedEvent(event),
         )) = &mut row.body
         else {
             unreachable!()

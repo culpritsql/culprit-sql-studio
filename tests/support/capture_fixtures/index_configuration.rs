@@ -22,7 +22,7 @@ pub fn index_configuration_evidence(case: IndexConfigurationCase) -> (Collection
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         match &mut row.body {
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlIndex(index),
+                crate::capture_fixtures::MssqlFact::MssqlIndex(index),
             )) => {
                 index.type_code = 2;
                 index.native_type = "NONCLUSTERED".into();
@@ -48,7 +48,7 @@ pub fn index_configuration_evidence(case: IndexConfigurationCase) -> (Collection
                 row.key = index.key().unwrap();
             }
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTable(table),
+                crate::capture_fixtures::MssqlFact::MssqlTable(table),
             )) => {
                 table.is_heap = Some(true);
                 table.heap_configuration = Some(Box::new(configuration(
@@ -132,7 +132,7 @@ fn configuration(case: IndexConfigurationCase, parent: Parent<'_>) -> MssqlIndex
 pub fn plant_filter(rows: &mut [TelemetryRecord], sql: &str) {
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!("not an index") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlIndex(index),
+        crate::capture_fixtures::MssqlFact::MssqlIndex(index),
     )) = &mut row.body
     else {
         panic!("not an index")

@@ -1,16 +1,13 @@
 //! Bind SQL Server page and task evidence to the host's session and lock unions.
 use super::{
-    CaptureBinding, MssqlFact, bind_activity_point,
+    CaptureBinding, EngineFact, MssqlFact, bind_activity_point,
     operational::{native_sample, scoped_snapshot},
 };
-use culprit_core::{
-    facts::EngineFact,
-    read_adapter::FrozenObservation,
-    telemetry::{
-        ActivityObservation, CollectionRequest, CollectionSelection, NativeDataset, PageWaitObservation,
-        PageWaitSnapshot, SnapshotDataset, SnapshotInput, TelemetryRecord,
-    },
+use crate::telemetry::{
+    ActivityObservation, CollectionRequest, CollectionSelection, NativeDataset, PageWaitObservation, PageWaitSnapshot,
+    SnapshotDataset, SnapshotInput, TelemetryRecord,
 };
+use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::{Result, StateSourceCoverage};
 use culprit_mssql::{
     activity::reads::held::telemetry::pages::{HolderRequest, WriterRequest},

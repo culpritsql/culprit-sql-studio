@@ -38,7 +38,7 @@ async fn indexed_views_reuse_original_index_catalog_rows_and_keep_table_populati
                     })
                     .unwrap();
                 let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlIndex(index),
+                    crate::capture_fixtures::MssqlFact::MssqlIndex(index),
                 )) = &original.body
                 else {
                     panic!()

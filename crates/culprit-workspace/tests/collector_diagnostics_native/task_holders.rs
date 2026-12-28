@@ -1,10 +1,12 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticSignal;
+use crate::capture_fixtures::mssql_test_ext::{DiagnosticEpisodeMssqlTestExt, PageTaskHolderFocus};
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderFixture;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_core::telemetry::EngineDiagnosis;
+use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::{EngineFocus, plan_from_later_row};
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::plan::digest;
@@ -47,7 +49,7 @@ impl Scenario {
             .unwrap();
         let SourceObservation::Snapshot {
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageWaitTargetsScope {
                     original_activity,
                     ..
                 })),
@@ -70,7 +72,7 @@ impl Scenario {
             panic!("actual paired original receipts")
         };
         let DiagnosticFocus::Engine(EngineFocus::Mssql(
-            culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus },
+            crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticFocus::PageTaskHolders { focus },
         )) = *question
         else {
             panic!()
@@ -78,7 +80,7 @@ impl Scenario {
         let mut result = Frame { source, records };
         let SourceObservation::Snapshot {
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageTaskHoldersScope {
                     focus: declared,
                     ..
                 })),
@@ -90,7 +92,7 @@ impl Scenario {
         *declared = focus.clone();
         let TelemetryRecord::Operational(row) = &mut result.records[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageTaskHolders(point),
+            crate::capture_fixtures::MssqlFact::PageTaskHolders(point),
         )) = &mut row.body
         else {
             panic!()

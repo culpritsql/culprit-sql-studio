@@ -137,9 +137,10 @@ pub struct BoundFeed {
 
 impl Assignments {
     /// A feed whose saved connection can't be read, or is another engine's, joins the `unusable` ones.
-    pub fn resolve(
-        config: &CollectorConfig,
-        host: &impl SourceHost,
+    pub(super) fn resolve<'h, H: SourceHost>(
+        config: &'h CollectorConfig,
+        host: &'h H,
+        selected: &mut BTreeMap<&'h str, H::Selected<'h>>,
         unusable: &mut BTreeMap<String, Error>,
     ) -> Result<Self> {
         let mut assignments = Self::default();
@@ -148,7 +149,10 @@ impl Assignments {
             if target.shard != config.shard || unusable.contains_key(&target.connection) {
                 continue;
             }
-            let route = match host.saved_source(&target.connection).and_then(|route| of_engine(route, resource)) {
+            let route = super::monitoring::select_cached(host, selected, &target.connection)
+                .and_then(|source| host.saved_source(source))
+                .and_then(|route| of_engine(route, resource));
+            let route = match route {
                 Ok(route) => route,
                 Err(error) => {
                     unusable.insert(target.connection.clone(), error);

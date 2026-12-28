@@ -195,12 +195,13 @@ impl Cleanup {
             capture: &self.original,
             dataset: DatasetFields::Cleanup,
             execution: None,
+            description: None,
             continuity: &SourceContinuity::Unverified,
             scope: None,
             sources: vec![coverage],
             declared: std::slice::from_ref(coverage),
             records: 1,
-            rows: vec![ReadRow { sample, body: ReadBody::Own(&self.fact) }],
+            rows: vec![ReadRow { sample, body: ReadBody::Own(&self.fact), receipt: None }],
             kept,
         };
         LogSizeRead { read, context: &self.context, receipts: vec![&self.receipt] }

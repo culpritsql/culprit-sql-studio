@@ -1,5 +1,4 @@
 //! Cleanup explanations use one authenticated capture and the same pure view as native scans.
-mod mssql;
 
 use super::{
     CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, SnapshotCaptureHeader, SnapshotDataset,

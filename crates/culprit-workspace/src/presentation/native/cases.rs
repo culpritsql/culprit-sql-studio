@@ -92,12 +92,9 @@ fn append_client(output: &mut String, engine: &EngineId, participant: &DerivedPa
         return;
     }
     append_detail(output, request_labels::client(participant.client.as_ref()));
-    let step = |client| culprit_core::telemetry::SessionNativeContext::reported_agent_step(engine, client);
-    if let Some(step) = participant.client.as_ref().and_then(step) {
-        append_detail(
-            output,
-            t!("incident.cli.caller_agent_step", job = preview(&step.job_id), step = preview(&step.step_id)),
-        );
+    let step = |client| culprit_core::own_policies(engine).jobs.and_then(|jobs| (jobs.reported_client_step)?(client));
+    if let Some((job_id, step_id)) = participant.client.as_ref().and_then(step) {
+        append_detail(output, t!("incident.cli.caller_agent_step", job = preview(&job_id), step = preview(&step_id)));
     }
     append_detail(
         output,

@@ -1,24 +1,25 @@
 use super::*;
 use crate::capture_fixtures::pool_settings::PoolSettingsCase;
 use crate::capture_fixtures::pool_settings::pool_settings_evidence;
-use crate::scan::captured::mssql::POOL_SETTINGS;
+use crate::scan::captured::admit_settings;
+use culprit_core::EngineReportKind;
 use culprit_model::{error::Result, limits::OperationGuard};
-async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalPoolSettings>> {
+use culprit_mssql::own_reports::MssqlReportKind;
+
+const POOL_SETTINGS_KIND: EngineReportKind = EngineReportKind::Mssql(MssqlReportKind::PoolSettings);
+
+async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalOwnSettings>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
             route: Some(fixture_route(connection)),
             connection,
             observation_id: id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings,
-            ),
+            analysis: LocalCaptureAnalysisKind::Engine(POOL_SETTINGS_KIND),
             operation: guard.handle(),
         })
         .await?;
-    let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::PoolSettings(result)) = result else {
-        panic!("native Settings result")
-    };
+    let LocalCapturedAnalysis::Settings(result) = result else { panic!("native Settings result") };
     Ok(result)
 }
 #[tokio::test]
@@ -74,9 +75,7 @@ async fn local_pool_settings_refuse_wrong_connection_cancelled_byte_limited_and_
                 route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: id,
-                analysis: LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings
-                ),
+                analysis: LocalCaptureAnalysisKind::Engine(POOL_SETTINGS_KIND),
                 operation
             })
             .await
@@ -107,8 +106,8 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let current_database = snapshot.server.database.clone();
-    POOL_SETTINGS.admit(owner, original.clone()).unwrap().attach(&mut snapshot).unwrap();
-    POOL_SETTINGS.admit(owner, original).unwrap().attach(&mut snapshot).unwrap();
+    admit_settings(POOL_SETTINGS_KIND, original.clone(), owner).unwrap().attach(&mut snapshot).unwrap();
+    admit_settings(POOL_SETTINGS_KIND, original, owner).unwrap().attach(&mut snapshot).unwrap();
     assert_eq!(snapshot.server.database, current_database);
     let Some(RecordedPoolSettingsRead::Captured { read }) = culprit_mssql::facts::scan::pool_settings(&snapshot) else {
         panic!()
@@ -123,7 +122,7 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
     .unwrap();
     let replacement =
         analyze(&reader, "local-evidence", &other.manifest.capture.observation_id).await.unwrap().into_read();
-    assert!(POOL_SETTINGS.admit(owner, replacement).unwrap().attach(&mut snapshot).is_err());
+    assert!(admit_settings(POOL_SETTINGS_KIND, replacement, owner).unwrap().attach(&mut snapshot).is_err());
     let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     let section = report.sections.section("pool_settings").unwrap();
     let names = culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTING_NAMES;

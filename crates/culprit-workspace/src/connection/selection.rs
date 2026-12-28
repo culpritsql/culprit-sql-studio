@@ -24,11 +24,32 @@ impl Connections<'_> {
         Ok(SelectedConnection { connections: self, name, stored: self.store.get(name)? })
     }
 
+    /// The connection a name means now, if any is saved under it.
+    pub fn try_select<'a>(&'a self, name: &'a str) -> Result<Option<SelectedConnection<'a>>> {
+        Ok(self.store.get_optional(name)?.map(|stored| SelectedConnection { connections: self, name, stored }))
+    }
+
     /// Check the identity displayed by the caller before admitting a saved edit, even for an orphaned engine.
     pub fn displayed<'a>(&'a self, name: &'a str, preference_scope: &str) -> Result<SelectedConnection<'a>> {
         let selection = self.select(name)?;
         selection.stored.require_scope(preference_scope)?;
         Ok(selection)
+    }
+
+    /// Bind the alias and the displayed endpoint to the same row used for replay or provider admission.
+    pub fn displayed_target<'a>(&'a self, name: &'a str, preference_scope: &str) -> Result<SelectedConnection<'a>> {
+        let selection =
+            self.try_select(name)?.ok_or_else(|| culprit_model::error_detail::CollectionStop::SourceChanged.error())?;
+        selection.stored.require_scope(preference_scope)?;
+        Ok(selection)
+    }
+
+    /// Select the connection named in a session-action route; `Execution::interrupt_session` checks its environment and revision.
+    pub fn session_action<'a>(
+        &'a self,
+        route: &'a culprit_protocol::SessionActionRoute,
+    ) -> Result<SelectedConnection<'a>> {
+        self.select(&route.connection)
     }
 
     /// A caller prompting by alias must keep this receipt across the wait for input.
@@ -38,6 +59,18 @@ impl Connections<'_> {
 }
 
 impl<'a> SelectedConnection<'a> {
+    pub fn name(&self) -> &'a str {
+        self.name
+    }
+
+    pub(crate) fn stored(&self) -> &StoredConnection {
+        &self.stored
+    }
+
+    pub(crate) fn duplicate(&self) -> Self {
+        Self { connections: self.connections, name: self.name, stored: self.stored.clone() }
+    }
+
     pub fn info(&self) -> Result<ConnectionInfo> {
         self.connections.info(self.name, &self.stored)
     }
@@ -50,6 +83,17 @@ impl<'a> SelectedConnection<'a> {
 
     pub(crate) fn route(&self) -> Result<SavedRoute> {
         self.connections.capture_saved_route(self.name, self.stored.clone())
+    }
+
+    pub(crate) async fn probe_with_metadata(
+        &self,
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<(ConnectionInfo, crate::ProviderCall<culprit_model::ServerInfo>)> {
+        observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Probe)?;
+        let route = self.route()?;
+        let (info, _) = self.connections.connection_at_route_in(&route, self.connections.roster)?;
+        let call = self.connections.probe_saved_route(route, super::SavedProbe::Current, observation).await?;
+        Ok((info, call))
     }
 
     pub fn password_prompt(self) -> Result<PasswordPrompt<'a>> {

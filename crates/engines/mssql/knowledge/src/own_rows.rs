@@ -20,9 +20,11 @@ use culprit_model::{
 };
 use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlQuestion};
 use culprit_protocol::{
-    DatasetFields, ObservedSample,
+    CollectionStop as ProtocolStop, DatasetFields, ObservedSample, WarehousePrimary,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
-    own_rows::{Answered, CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf},
+    own_rows::{
+        Answered, CatalogEntry, FactOwner, MemberReads, OwnRows, OwnStateRow, RowFits, RowSource, RowView, RowsOf,
+    },
 };
 use serde::Serialize;
 
@@ -34,6 +36,25 @@ impl<Request, Source, Row> FactOwner for MssqlFact<Request, Source, Row> {
     const MEMBER_READS: Option<MemberReads<MssqlDataset>> = Some(crate::dataset::MEMBER_READS);
 }
 
+impl<Request, Source, Row> culprit_protocol::OwnDiagnosticInputs for MssqlFact<Request, Source, Row> {
+    fn query_history_namespace(
+        name: &str,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+        query_ids: &culprit_protocol::QueryIdGeneration,
+    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
+        crate::query_store::identity::qualify_query_history_namespace(name, target, partition, query_ids)
+    }
+
+    fn database_failure_events(
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+        source: &str,
+    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
+        crate::native_failures::extended_events::qualify_database_events(target, partition, source)
+    }
+}
+
 impl<Session, Lock, Source, Row> OwnRows<Source, Row> for Fact<Session, Lock, Source, Row>
 where
     Session: RequestSession,
@@ -42,13 +63,30 @@ where
     Source: RowSource<Row> + ScanSource<Row> + ActivityFocusSource,
     Row: ScanRow<Self> + AgentObservation + CompilerEvidence<Request = RequestPoint<Session, Lock>>,
 {
-    /// Its sources have the names of the server's own views, which another engine may use too.
-    fn reserves(_: &str) -> bool {
-        false
+    /// Only SQL Server reads its dedicated suspect-page history state source.
+    fn reserves(source: &str) -> bool {
+        source == crate::suspect_pages::CAPTURE_SOURCE
     }
 
-    /// The host's own rules for a read are enough.
-    fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
+    fn check_read(source: &Source, scope: Option<&Self>) -> Result<()> {
+        let is_source = source.source_name() == crate::suspect_pages::CAPTURE_SOURCE;
+        let is_dataset = source
+            .state_read()
+            .is_some_and(|state| *state.dataset == DatasetFields::Native(MssqlDataset::SuspectPages.into()));
+        let is_scope = matches!(scope, Some(MssqlFact::SuspectPagesScope { .. }));
+        if is_source || is_dataset || is_scope {
+            if is_source != is_dataset {
+                return Err(locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
+            }
+            let (Some(MssqlFact::SuspectPagesScope { native_database, database_writable }), Some(snapshot)) =
+                (scope, source.operational_header())
+            else {
+                return Err(locate_error!(ProtocolStop::InvalidPage.error()));
+            };
+            let description =
+                crate::suspect_pages::selected_description(source, snapshot, native_database, *database_writable)?;
+            return (crate::suspect_pages::READ.selected.context)(&description).map(drop);
+        }
         Ok(())
     }
 
@@ -87,6 +125,24 @@ where
 
     fn only_from(&self) -> Option<DatasetFields<MssqlDataset>> {
         self.catalog_dataset()
+    }
+
+    fn companion_primary(source: &Source, scope: Option<&Self>) -> Option<WarehousePrimary> {
+        crate::warehouse_replay::companion_primary(source, scope)
+    }
+}
+
+impl<Session: RequestSession, Lock: ActivityLock, Source, Row> OwnStateRow for Fact<Session, Lock, Source, Row> {
+    fn state_row_key(&self) -> Option<String> {
+        self.tuning_evidence().map(|value| value.key())
+    }
+
+    fn state_attribution_is_complete(&self) -> bool {
+        self.tuning_evidence().is_some_and(|value| value.attribution_is_complete())
+    }
+
+    fn is_valid_state_row(&self, source: &str) -> bool {
+        self.tuning_evidence().is_some_and(|value| value.is_valid_for(source))
     }
 }
 

@@ -2,7 +2,7 @@
 use super::MssqlFact;
 use culprit_core::{
     facts::EngineFact,
-    telemetry::{TelemetryRecord, TuningFact, TuningObservation},
+    telemetry::{OwnStateObservation, TelemetryRecord},
 };
 use culprit_mssql::workload_advice::capture::TuningRow;
 pub(super) fn bind_tuning_row(row: TuningRow) -> TelemetryRecord {
@@ -13,8 +13,5 @@ pub(super) fn bind_tuning_row(row: TuningRow) -> TelemetryRecord {
         TuningRow::ForcedPlan(v) => MssqlFact::MssqlTuningForcedPlan(v),
         TuningRow::Hint(v) => MssqlFact::MssqlTuningQueryHint(v),
     };
-    TelemetryRecord::Tuning(TuningObservation {
-        source: source.into(),
-        fact: TuningFact::Engine(EngineFact::Mssql(fact)),
-    })
+    TelemetryRecord::Tuning(OwnStateObservation { source: source.into(), fact: EngineFact::Mssql(fact) })
 }

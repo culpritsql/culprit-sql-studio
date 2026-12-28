@@ -41,6 +41,37 @@ pub fn is_exact_measurement(value: &str) -> bool {
     digits > 0 && prev_was_digit
 }
 
+/// Whether a scan ID is only the time of the scan, so it can be shown.
+pub fn is_timestamp_scan_id(value: &str) -> bool {
+    if is_valid_timestamp(value) {
+        return true;
+    }
+    let bytes = value.as_bytes();
+    if !(16..=26).contains(&bytes.len()) || bytes[8] != b'T' || *bytes.last().unwrap() != b'Z' {
+        return false;
+    }
+    if !bytes[..8].iter().chain(&bytes[9..15]).all(u8::is_ascii_digit) {
+        return false;
+    }
+    let fraction = &value[15..value.len() - 1];
+    if !fraction.is_empty()
+        && (fraction.len() < 2 || !fraction.starts_with('.') || !fraction[1..].bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
+    let iso = format!(
+        "{}-{}-{}T{}:{}:{}{}Z",
+        &value[0..4],
+        &value[4..6],
+        &value[6..8],
+        &value[9..11],
+        &value[11..13],
+        &value[13..15],
+        fraction
+    );
+    is_valid_timestamp(&iso)
+}
+
 /// Write the text again from its recipe. One that has none is hidden.
 pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure) {
     if policy.allows_original() {

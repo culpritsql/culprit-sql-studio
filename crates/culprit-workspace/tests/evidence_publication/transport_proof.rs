@@ -1,7 +1,7 @@
 use culprit_core::evidence::ObjectRecoveryReader;
 
 use crate::capture_fixtures::ReadOnlyFixture;
-use crate::capture_fixtures::instance_resources::InstanceResourceCase;
+use crate::capture_fixtures::mssql_instance_resources::InstanceResourceCase;
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
@@ -15,7 +15,7 @@ use std::sync::Arc;
 #[tokio::test]
 async fn read_only_root_index_manifest_and_projection_preserve_the_exact_original() {
     let (source, rows) =
-        crate::capture_fixtures::instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
+        crate::capture_fixtures::mssql_instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
     let fixture = ReadOnlyFixture::capture(source.clone(), rows.clone()).await;
     let before = fixture.objects.objects.lock().unwrap().clone();
     let recovery = ObjectRecoveryReader::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
@@ -50,7 +50,7 @@ async fn read_only_root_index_manifest_and_projection_preserve_the_exact_origina
 #[tokio::test]
 async fn root_store_identity_and_immutable_manifest_corruption_are_not_read_capabilities() {
     let (source, rows) =
-        crate::capture_fixtures::instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
+        crate::capture_fixtures::mssql_instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let recovery = ObjectRecoveryReader::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
     {
@@ -73,7 +73,7 @@ async fn root_store_identity_and_immutable_manifest_corruption_are_not_read_capa
 async fn read_only_fixture_uses_encoded_physical_cells_and_bare_json_containers_cannot_verify() {
     const READBACK_BYTES: usize = 64 * 1024;
     let (source, rows) =
-        crate::capture_fixtures::instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
+        crate::capture_fixtures::mssql_instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let recovery = ObjectRecoveryReader::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
     let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();

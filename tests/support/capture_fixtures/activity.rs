@@ -207,7 +207,7 @@ pub fn scalar_blocking_activity_evidence() -> (CollectionDescription, Vec<Teleme
     let (plan_source, definitions) = parameter_evidence(ParameterEvidenceCase::AccessMismatch);
     let TelemetryRecord::ObjectDefinition(definition) = &definitions[0] else { unreachable!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+        crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
     )) = &definition.fact
     else {
         unreachable!()

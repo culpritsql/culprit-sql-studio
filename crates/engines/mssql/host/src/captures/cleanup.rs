@@ -62,7 +62,7 @@ impl CaptureBinding for CleanupRequest {
 }
 
 fn bind_cleanup(read: CleanupRead) -> Result<FrozenObservation> {
-    use culprit_core::telemetry::*;
+    use crate::telemetry::*;
     use culprit_protocol::SourcePartition;
     let context = read.context;
     let snapshot = StateSnapshotDescription::of_rows(

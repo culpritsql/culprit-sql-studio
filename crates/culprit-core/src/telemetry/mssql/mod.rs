@@ -8,6 +8,8 @@ mod backup_history {
 }
 #[cfg(test)]
 mod cached_definitions {
+    mod cached_definitions_tests;
+    mod hints_tests;
     mod parameter_context;
     mod relational_inputs;
     mod retained_tests;
@@ -40,7 +42,6 @@ mod full_text_populations {
     mod report_tests;
     mod tests;
 }
-mod hyperscale_log_components;
 #[cfg(test)]
 mod hyperscale_replicas;
 #[cfg(test)]
@@ -71,10 +72,9 @@ pub use cleanup::CleanupSnapshot;
 pub use compilation::CompilationSnapshot;
 pub use compiler_admission::{CompilerAdmissionSnapshot, CompilerWaiterObservation};
 pub use current_execution_profile::MssqlCurrentExecutionProfilePoint;
-pub use hyperscale_log_components::HyperscaleLogComponentRead;
 pub use page_waits::{
-    MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation,
-    PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
+    MssqlPageTaskHolder, PageTaskHolderFocus, PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate,
+    PageWaitWriterFocus, PageWaitWriterObservation,
 };
 pub use request_resources::{ExecutionGrantObservation, RequestMemorySnapshot};
 
@@ -88,8 +88,27 @@ mod wait_counter_snapshot {
 
 pub type CachedRuntimeRead =
     culprit_mssql::plan_cache::runtime::read::CachedRuntimeRead<super::CollectionDescription, crate::Observation>;
-pub type RecordedChangeCaptureHistories =
-    culprit_mssql::operations::change_capture::history::RecordedChangeCaptureHistories<super::CapturedOperationalRead>;
-pub type MssqlWorkerRequest = culprit_mssql::request_work::workers::MssqlWorkerRequest<super::ActivityObservation>;
 pub type MssqlWorkerStarvationPoint =
     culprit_mssql::request_work::workers::MssqlWorkerStarvationPoint<super::ActivityObservation>;
+pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
+pub use culprit_mssql::resources::space::read::StorageRead;
+pub type TaskSpaceObservation =
+    culprit_mssql::request_work::task_space::TaskSpaceObservation<super::ActivityObservation>;
+pub type TaskSpaceSnapshot = culprit_mssql::request_work::task_space::TaskSpaceSnapshot<super::ActivityObservation>;
+pub type MssqlReadableSecondaryRecoveryPoint = culprit_protocol::secondary_recovery::SecondaryRecoveryPoint<
+    super::ActivityRequestFocus,
+    culprit_mssql::replication::recovery::MssqlRecoveryEndpoint,
+>;
+pub type MssqlAnswer = culprit_mssql::source_read::MssqlAnswer;
+pub type MssqlPrerequisite = culprit_mssql::source_read::MssqlPrerequisite<super::ActivityObservation>;
+pub type ActivityCompilationAdmissionFocusResult =
+    culprit_mssql::request_work::compiler::focus::ActivityCompilationAdmissionFocusResult<super::ActivityObservation>;
+pub type ActivityRequestMemoryFocusResult =
+    culprit_mssql::request_work::memory::focused::ActivityRequestMemoryFocusResult<super::ActivityObservation>;
+pub type ActivityWaitFocusResult =
+    culprit_mssql::request_work::page_waits::focus::ActivityWaitFocusResult<super::ActivityObservation>;
+pub use super::focus::mssql::MssqlDiagnosticFocus;
+pub use super::jobs::mssql::MssqlAgentJobsSnapshot;
+
+mod storage_tests;
+mod task_space_tests;

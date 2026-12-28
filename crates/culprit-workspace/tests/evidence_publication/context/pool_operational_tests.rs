@@ -14,7 +14,7 @@ fn public_pool_coverage_keeps_dataset_and_gaps_without_minting_native_member_or_
         snapshot,
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::MssqlPoolCurrentScope {
                 authority,
             })),
     } = &mut source.observation

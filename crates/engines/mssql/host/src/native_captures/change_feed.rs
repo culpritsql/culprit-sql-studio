@@ -9,7 +9,7 @@ use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{OwnedCaptures, shutdown_state};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::row::invalid_data;
@@ -90,7 +90,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
         .iter()
         .find_map(|row| match &row.body {
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlChangeFeed(p),
+                crate::MssqlFact::MssqlChangeFeed(p),
             )) => match &p.data {
                 MssqlChangeFeedData::Availability(a) => Some(a),
                 _ => None,
@@ -117,7 +117,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
                 | culprit_model::coverage::SourceState::Partial
         )
         || report.entries.len() + 1 != capture.records.len()
-        || !rows.iter().all(|row| matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlChangeFeed(p))) if change_capture::point_fits_source(ChangeCapturePoint::ChangeFeed(p), source)))
+        || !rows.iter().all(|row| matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlChangeFeed(p))) if change_capture::point_fits_source(ChangeCapturePoint::ChangeFeed(p), source)))
         || source.target.database().is_none_or(|db| db.database != fixture.database() || db.incarnation.is_some())
         || !source.is_partition_qualified()
         || source.continuity != SourceContinuity::Unverified

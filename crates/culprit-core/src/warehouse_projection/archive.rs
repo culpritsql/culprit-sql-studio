@@ -38,7 +38,7 @@ impl ArchiveSource for CollectionDescription {
         {
             return Some(culprit_protocol::WarehousePrimary::MaintenanceProgress);
         }
-        self.mssql_companion_primary()
+        crate::retained_synthesis::collected_evidence::captures_of(&self.target.engine()).companion_primary(self)
     }
 }
 

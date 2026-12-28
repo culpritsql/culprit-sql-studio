@@ -52,7 +52,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
                 source_id,
                 native.context.identity.row_name().unwrap().into_text(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedRuntime(Box::new(native)),
+                    crate::capture_fixtures::MssqlFact::MssqlCachedRuntime(Box::new(native)),
                 )),
             ));
             let (manifest, _) = fixture();

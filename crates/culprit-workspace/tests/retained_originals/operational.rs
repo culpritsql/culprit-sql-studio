@@ -1,4 +1,4 @@
-use crate::capture_fixtures::{ReadOnlyFixture, own_reports};
+use crate::capture_fixtures::{ReadOnlyFixture, mssql_test_ext::MssqlAnswer, own_reports};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::retained_synthesis::collected_resources::engine_report_in;
@@ -32,7 +32,7 @@ async fn the_cache_archive_reports_the_recorded_child_source() {
         &[EvidenceFamily::OperationalSamples],
     )
     .await;
-    let replay = culprit_core::retained_synthesis::collected_resources::completed_spills(&archive, None).unwrap();
+    let replay = own_reports::completed_spills::unpacked(&archive).unwrap();
     let [original] = native_sources.as_slice() else { panic!("expected one native read") };
     let [outcome] = replay.report.sources.as_slice() else { panic!("expected the native read's coverage") };
     assert_eq!(outcome.source, original.source.as_str());
@@ -623,7 +623,7 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
 
 #[tokio::test]
 async fn roster_admitted_resource_readers_refuse_excluded_engines() {
-    use culprit_core::retained_synthesis::collected_resources::{cleanup_in, completed_spills_in};
+    use culprit_core::retained_synthesis::collected_resources::cleanup_in;
     let full = culprit_portable_roster::builtin_roster();
     let sqlite_only = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let mssql_id = culprit_portable_roster::engine_ids::MSSQL;
@@ -684,6 +684,10 @@ async fn roster_admitted_resource_readers_refuse_excluded_engines() {
         &[EvidenceFamily::OperationalSamples],
     )
     .await;
-    assert!(completed_spills_in(&spill_cap, None, &full).is_ok());
-    assert_owner_refusal(completed_spills_in(&spill_cap, None, &sqlite_only).unwrap_err(), &sqlite_only, mssql_id);
+    assert!(own_reports::completed_spills::unpacked_in(&spill_cap, &full).is_ok());
+    assert_owner_refusal(
+        own_reports::completed_spills::unpacked_in(&spill_cap, &sqlite_only).unwrap_err(),
+        &sqlite_only,
+        mssql_id,
+    );
 }

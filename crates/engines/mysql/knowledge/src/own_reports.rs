@@ -22,11 +22,13 @@ use culprit_mysql_portable::reports::RuntimeDistributionReport;
 use culprit_protocol::{
     DatasetFields, WindowMemoryGrantKind,
     capture_history::SavedCapture,
+    captured_snapshot::CapturedSnapshotRead,
     own_scan::{ScanFacts, TakesReads},
     saved_report::{
-        Archive, Keep, LendsRead, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports, WindowMemory,
-        WindowPart, WithoutQueryGrant,
+        Archive, CaptureReadRequest, Keep, LendsRead, LocalReport, ReadSources, ReportPlace, SavedExplain,
+        SavedReportDecl, SavedReports, WindowMemory, WindowPart, WithoutQueryGrant,
     },
+    settings::SettingObservation,
 };
 
 culprit_check_kit::own_reports! {
@@ -84,12 +86,15 @@ where
 impl<Row, Read, Focus> SavedReports for MysqlFact<Row, Read, Focus>
 where
     Row: 'static,
-    Read: SavedCapture + 'static,
+    Read: SavedCapture + CaptureReadRequest<Source: 'static, Request: 'static> + 'static,
     Focus: 'static,
 {
     type Kind = MysqlReportKind;
     type Report = MysqlReport;
     type Read = Read;
+    type SettingRead = CapturedSnapshotRead<Read::Source, SettingObservation>;
+    type Source = Read::Source;
+    type Request = Read::Request;
     const SAVED: &'static [SavedReportDecl<Self>] = &[
         SavedReportDecl {
             kind: MysqlReportKind::GroupReplication,
@@ -97,9 +102,11 @@ where
             place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
             sources: ReadSources::All,
             archive: Archive::Masked("group-replication"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: members::local }),
             window: None,
-            explain: members::saved::<GroupReplicationReport, _, _, _>,
+            explain: SavedExplain::Plain(members::saved::<GroupReplicationReport, _, _, _>),
         },
         SavedReportDecl {
             kind: MysqlReportKind::Galera,
@@ -107,9 +114,11 @@ where
             place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
             sources: ReadSources::All,
             archive: Archive::Masked("galera"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: members::local }),
             window: None,
-            explain: members::saved::<GaleraReport, _, _, _>,
+            explain: SavedExplain::Plain(members::saved::<GaleraReport, _, _, _>),
         },
         SavedReportDecl {
             kind: MysqlReportKind::SessionMemory,
@@ -117,12 +126,14 @@ where
             place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
             sources: ReadSources::One,
             archive: Archive::Original("session-memory"),
+            related: None,
+            attach_option: None,
             local: None,
             window: Some(WindowPart::Memory(WindowMemory {
                 kind: WindowMemoryGrantKind::SessionMemory,
                 participants: session_memory::in_window,
             })),
-            explain: session_memory::saved,
+            explain: SavedExplain::Plain(session_memory::saved),
         },
         SavedReportDecl {
             kind: MysqlReportKind::RuntimeDistributions,
@@ -130,9 +141,11 @@ where
             place: ReportPlace::Database,
             sources: ReadSources::All,
             archive: Archive::Original("runtime-distributions"),
+            related: None,
+            attach_option: None,
             local: None,
             window: None,
-            explain: runtime_distributions::saved,
+            explain: SavedExplain::Plain(runtime_distributions::saved),
         },
     ];
 

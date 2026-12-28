@@ -1,5 +1,8 @@
 //! Sealed native fixture facts exercise two-stage ownership; no receipt here qualifies production query cost.
 
+use crate::capture_fixtures::mssql_test_ext::{
+    ActivityWaitFocusResult, PageWaitObservation, PageWaitWriterCandidate, PageWaitWriterFocus,
+};
 use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::EngineFocus;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
@@ -39,7 +42,7 @@ pub(in crate::collector::fleet::investigations) fn mapped_frame(focus: &Activity
     let mut records = fixture.page_rows;
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::PageWait(page),
+        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWait(page),
     )) = &mut row.body
     else {
         panic!()
@@ -53,17 +56,19 @@ pub(in crate::collector::fleet::investigations) fn mapped_frame(focus: &Activity
     source.partition = focus.participant.partition.clone();
     source.observation = SourceObservation::engine_snapshot(
         snapshot,
-        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-            result: Box::new(ActivityWaitFocusResult {
-                focus: focus.clone(),
-                observed_from: page.observed_from.clone(),
-                observed_until: page.observed_until.clone(),
-                source: FocusSourceState::Matched,
-                request: PageWaitRequestState::SameStatement,
-                wait: PageWaitRelation::OriginalObserved,
-                waiters: None,
-            }),
-        }),
+        culprit_core::facts::EngineFact::Mssql(
+            crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(ActivityWaitFocusResult {
+                    focus: focus.clone(),
+                    observed_from: page.observed_from.clone(),
+                    observed_until: page.observed_until.clone(),
+                    source: FocusSourceState::Matched,
+                    request: PageWaitRequestState::SameStatement,
+                    wait: PageWaitRelation::OriginalObserved,
+                    waiters: None,
+                }),
+            },
+        ),
     );
     Frame { source, records }
 }
@@ -77,7 +82,7 @@ pub(in crate::collector::fleet::investigations) fn focused_frame(
     let mut records = fixture.records;
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::PageWaitWriters(point),
+        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitWriters(point),
     )) = &mut row.body
     else {
         panic!()
@@ -135,10 +140,12 @@ pub(in crate::collector::fleet::investigations) fn focused_frame(
     let SourceObservation::Snapshot {
         snapshot,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                focus: declared,
-                database_writable,
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitWritersScope {
+                    focus: declared,
+                    database_writable,
+                },
+            )),
         ..
     } = &mut source.observation
     else {
@@ -230,9 +237,9 @@ async fn a_completed_mapping_dispatches_a_distinct_writer_question_with_original
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let [intent] = intents.as_slice() else { panic!() };
     let intent = intent.clone();
-    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
-        focus,
-    })) = &intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(
+        crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticFocus::PageWaitWriters { focus },
+    )) = &intent.focus
     else {
         panic!()
     };

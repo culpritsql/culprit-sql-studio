@@ -2,11 +2,8 @@
 
 use super::super::super::MssqlBinding;
 use crate::captures::CaptureBinding;
-use culprit_core::{
-    ObservationBody,
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
+use crate::{EngineFact, MssqlFact, telemetry::*};
+use culprit_core::ObservationBody;
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,

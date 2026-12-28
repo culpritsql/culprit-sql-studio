@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, CaptureRevision, coverage::SourceState, plan::digest};
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
@@ -114,7 +114,7 @@ async fn writer_request() -> CollectionRequest {
     assert!(focus.is_valid());
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::page_wait_writers_selection(Box::new(focus)),
+        selection: crate::selections::page_wait_writers_selection(Box::new(focus)),
         budget: CollectionBudget::default(),
     }
 }

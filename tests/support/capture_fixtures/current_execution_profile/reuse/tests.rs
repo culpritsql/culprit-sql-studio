@@ -83,7 +83,7 @@ fn missing_changed_or_truncated_selected_context_cannot_suppress_the_retained_qu
     let mut row = fixture.row.record.clone();
     let TelemetryRecord::Operational(observation) = &mut row else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+        crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
     )) = &mut observation.body
     else {
         panic!()
@@ -115,7 +115,7 @@ fn a_genuinely_different_current_cache_incarnation_is_complementary_instead_of_r
     );
     let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+        crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
     )) = &mut observation.body
     else {
         panic!()

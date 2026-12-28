@@ -1,7 +1,8 @@
 //! Existing scheduler/Outbox owners run sealed synthetic native facts. These are not native cost approvals.
 
+use crate::capture_fixtures::mssql_test_ext::{MssqlDiagnosticFocus, MssqlDiagnosticSignal};
 use culprit_core::telemetry::EngineFocus;
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_core::telemetry::EngineSignal;
 use culprit_mssql::request_work::{mssql_request_statement_identity, page_waits::focus};
 
 use super::{
@@ -90,10 +91,12 @@ pub(super) fn population_frame(
     let SourceObservation::Snapshot {
         snapshot,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                database_writable,
-                original_activity,
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitTargetsScope {
+                    database_writable,
+                    original_activity,
+                },
+            )),
         ..
     } = &mut source.observation
     else {
@@ -107,7 +110,7 @@ pub(super) fn population_frame(
     source.partition = current.source.partition.clone();
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::PageWait(point),
+        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWait(point),
     )) = &mut row.body
     else {
         panic!()
@@ -288,11 +291,11 @@ async fn incident_uses_its_first_authenticated_frame_and_existing_queue_then_ret
     assert!(runtime.enroll().await);
     assert!(!runtime.enroll().await);
     let intent = intent(&runtime).await;
-    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
-        focus,
-        original_context,
-        ..
-    })) = &intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(
+        crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticFocus::PageWaitTasks {
+            focus, original_context, ..
+        },
+    )) = &intent.focus
     else {
         panic!()
     };
@@ -383,7 +386,7 @@ async fn the_tasks_are_asked_about_even_when_the_general_question_may_not_run() 
     assert!(matches!(
         intent(&runtime).await.focus,
         DiagnosticFocus::Engine(EngineFocus::Mssql(
-            culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks { .. }
+            crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticFocus::PageWaitTasks { .. }
         ))
     ));
 }
@@ -403,11 +406,11 @@ async fn an_empty_partial_population_keeps_its_header_original_and_unresolved_in
     let mut runtime = Runtime::from_fixture(fixture(true, false).await).await;
     assert!(runtime.enroll().await);
     let intent = intent(&runtime).await;
-    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
-        focus,
-        original_context,
-        ..
-    })) = &intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(
+        crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticFocus::PageWaitTasks {
+            focus, original_context, ..
+        },
+    )) = &intent.focus
     else {
         panic!()
     };
@@ -415,7 +418,10 @@ async fn an_empty_partial_population_keeps_its_header_original_and_unresolved_in
     empty.records.clear();
     let SourceObservation::Snapshot {
         snapshot,
-        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitTargetsScope { .. },
+            )),
         ..
     } = &mut empty.source.observation
     else {
@@ -564,10 +570,9 @@ async fn pending_question_reopens_with_its_exact_first_frame_context_and_pin_wit
         .diagnostic_input(&intent.focus.parent().capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
         .await
         .unwrap();
-    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
-        original_context,
-        ..
-    })) = &intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(
+        crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticFocus::PageWaitTasks { original_context, .. },
+    )) = &intent.focus
     else {
         panic!()
     };

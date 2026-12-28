@@ -95,9 +95,9 @@ async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selecti
         for record in records {
             let TelemetryRecord::Operational(observation) = record else { panic!() };
             keys.push(observation.key);
-            let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlOutOfMemory(fact),
-            )) = observation.body
+            let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlOutOfMemory(
+                fact,
+            ))) = observation.body
             else {
                 panic!()
             };

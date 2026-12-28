@@ -138,7 +138,7 @@ impl ProviderReads for PlanReader {
         assert_eq!(request.query_id, self.provenance.query.as_ref().unwrap().query_id);
         let mut provenance = self.provenance.clone();
         provenance.native_plan = request.plan_id.as_ref().and_then(|id| self.native_plans.get(id)).cloned();
-        Ok(RetainedActualPlan { plan, provenance })
+        Ok(RetainedActualPlan { plan, provenance: culprit_core::telemetry::EngineRetainedPlan::Mssql(provenance) })
     }
     async fn query_progress(&self, session: &str, _: bool) -> Result<culprit_core::QueryProgress> {
         let mut progress =

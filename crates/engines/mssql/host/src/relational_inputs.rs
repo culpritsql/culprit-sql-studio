@@ -6,7 +6,7 @@ use culprit_mssql::plan_cache::definitions::scope::bind_retained_parameter_conte
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
 
 use super::saved;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::plan::facts::{PlanParameterComparison, PlanParameterValueState};
 use culprit_model::{error::Result, limits::OperationGuard};
 use culprit_model::{
@@ -77,9 +77,9 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
     );
     let (source, mut rows) = saved::retained_plan();
     let TelemetryRecord::ObjectDefinition(record) = rows.remove(0) else { panic!("retained native fixture") };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
-    )) = record.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+        definition,
+    ))) = record.fact
     else {
         panic!("SQL Server native definition")
     };
@@ -125,9 +125,9 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
 async fn seal(source: &CollectionDescription, definition: &MssqlRetainedPlanDefinition) -> LocalCaptureFixture {
     let record = ObjectDefinitionRecord::new(
         "native-object-definitions".into(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition.clone())),
-        )),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+            Box::new(definition.clone()),
+        ))),
     )
     .unwrap();
     LocalCaptureFixture::snapshot(source.clone(), vec![TelemetryRecord::ObjectDefinition(record)]).await
@@ -154,12 +154,12 @@ async fn replay(fixture: &LocalCaptureFixture) -> Result<Plan> {
                 original.reference(0)?.validate_canonical_record(original.source(), &row.record)?;
                 let TelemetryRecord::ObjectDefinition(record) = &row.record else { panic!("sealed definition") };
                 let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+                    crate::MssqlFact::MssqlRetainedPlan(definition),
                 )) = &record.fact
                 else {
                     panic!("SQL Server native definition")
                 };
-                culprit_core::analysis::mssql_plan_capture::parse_retained_definition(definition, original.source())
+                crate::plan_capture::parse_retained_definition(definition, original.source())
             },
         )
         .await
@@ -204,8 +204,7 @@ fn borrowed_runtime_claim_is_refused_even_if_a_structural_proof_digest_is_recomp
     context.parameters[0].integer_values_equal = Some(false);
     definition.parameter_context_proof = Some(bind_retained_parameter_context(&source, &definition, context).unwrap());
     assert!(definition.is_valid(), "a content digest alone is not native attribute evidence");
-    let error =
-        culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
+    let error = crate::plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
@@ -219,8 +218,7 @@ fn borrowed_compiled_claim_is_rejected_by_the_production_parser_even_with_a_reco
     context.parameters[0].integer_values_equal = Some(false);
     definition.parameter_context_proof = Some(bind_retained_parameter_context(&source, &definition, context).unwrap());
     assert!(definition.is_valid());
-    let error =
-        culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
+    let error = crate::plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
@@ -239,8 +237,7 @@ fn a_false_absence_claim_cannot_hide_either_present_native_value_attribute() {
         definition.parameter_context_proof =
             Some(bind_retained_parameter_context(&source, &definition, context).unwrap());
         assert!(definition.is_valid());
-        let error =
-            culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
+        let error = crate::plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
         assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }

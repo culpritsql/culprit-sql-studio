@@ -13,6 +13,7 @@ pub mod interpretation;
 pub mod missing_indexes;
 pub mod objects;
 pub mod partitions;
+pub mod presentation;
 pub mod projection;
 pub mod reads;
 pub mod relational_projection;

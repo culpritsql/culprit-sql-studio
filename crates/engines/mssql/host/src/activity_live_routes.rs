@@ -8,7 +8,7 @@ pub(super) mod current_execution_profile;
 mod current_request_work;
 
 use super::MssqlBinding;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ReadTrace, ScriptError, database_context, instance_epoch, instance_metadata, replace,

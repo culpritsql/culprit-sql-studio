@@ -91,7 +91,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         self.validate_target(connection).map_err(FleetMetadataFailure::not_started)?;
-        self.discover_intervals_admitted(connection, request, &admission).await
+        let connections = self.connections();
+        let selected = connections.select(connection).map_err(FleetMetadataFailure::not_started)?;
+        self.discover_intervals_admitted(&selected, request, &admission).await
     }
     async fn definitions(
         &self,
@@ -100,7 +102,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         self.validate_target(connection).map_err(FleetMetadataFailure::not_started)?;
-        self.read_definitions_admitted(connection, request, &admission).await
+        let connections = self.connections();
+        let selected = connections.select(connection).map_err(FleetMetadataFailure::not_started)?;
+        self.read_definitions_admitted(&selected, request, &admission).await
     }
     async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
         self.unsettled_reads_of(captures).await
@@ -123,14 +127,18 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         cancellation: &CancellationToken,
         admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
-        if let Err(error) = self.validate_target(connection) {
-            return FleetCaptureOutcome {
-                result: Err(error),
-                diagnostic: None,
-                source_work: SourceWorkState::NotStarted,
-                attempt: None,
-            };
-        }
-        self.collect_into_outbox_admitted(connection, request, outbox, cancellation, &admission).await
+        let connections = self.connections();
+        let selected = match self.validate_target(connection).and_then(|()| connections.select(connection)) {
+            Ok(selected) => selected,
+            Err(error) => {
+                return FleetCaptureOutcome {
+                    result: Err(error),
+                    diagnostic: None,
+                    source_work: SourceWorkState::NotStarted,
+                    attempt: None,
+                };
+            }
+        };
+        self.collect_into_outbox_admitted(&selected, request, outbox, cancellation, &admission).await
     }
 }

@@ -1,15 +1,14 @@
 //! Admit a local SQL Server allocation inventory and bind its checked participants at publication.
 
-use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
-
 use super::{CaptureBinding, MssqlFact, bind_activity_point};
-use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
+use crate::telemetry::*;
+use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::error::Result;
 use culprit_mssql::{
     activity::reads::held::telemetry::resources::TaskSpaceRequest, request_work::task_space::TaskSpaceRead,
     row::invalid_data,
 };
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 pub(crate) fn bind_task_space_snapshot(
     read: culprit_mssql::request_work::task_space::NativeTaskSpaceSnapshot,

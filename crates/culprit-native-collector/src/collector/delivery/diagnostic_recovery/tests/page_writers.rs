@@ -1,10 +1,11 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticSignal;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::EngineDiagnosis;
+use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::writers::MssqlPageWritePlanProof;
@@ -43,10 +44,9 @@ impl WriterArchive {
             SourceObservation::Snapshot {
                 header: None,
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                        focus,
-                        ..
-                    })),
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitWritersScope { focus, .. },
+                    )),
                 ..
             } => focus.as_ref().clone(),
             _ => unreachable!(),
@@ -107,7 +107,7 @@ impl WriterArchive {
         .unwrap();
         let TelemetryRecord::Operational(row) = &mut fixture.records[0] else { unreachable!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageWaitWriters(point),
+            crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitWriters(point),
         )) = &mut row.body
         else {
             unreachable!()
@@ -132,10 +132,11 @@ impl WriterArchive {
         let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                    focus: declared,
-                    ..
-                })),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitWritersScope {
+                        focus: declared, ..
+                    },
+                )),
             ..
         } = &mut fixture.source.observation
         else {
@@ -149,7 +150,7 @@ impl WriterArchive {
             root.path(),
             &contract,
             native_capture,
-            request(culprit_core::facts::mssql::page_wait_writers_selection(Box::new(focus.clone()))),
+            request(crate::capture_fixtures::mssql_test_ext::page_wait_writers_selection(Box::new(focus.clone()))),
             None,
             fixture.source.clone(),
             fixture.records.clone(),

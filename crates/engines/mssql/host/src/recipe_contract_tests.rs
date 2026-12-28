@@ -6,7 +6,7 @@ use culprit_protocol::recipes::RecipeSubject;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{MssqlBinding, MssqlProvider};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::NativeIdentity;
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_portable_roster::engine_ids;

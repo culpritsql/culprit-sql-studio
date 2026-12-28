@@ -19,14 +19,29 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CapturedRange, CollectionTarget, NativeReadContext, ObservedSample, SampleHistoryHeader, SourcePartition,
+    WarehousePrimary,
     own_cached_statements::{OwnDefinition, StatementRow},
     own_rows::{
-        Answered, BareRead, CatalogEntry, FactOwner, HostRow, HostSource, Lends, LendsMut, OwnRows, RowFits, RowSource,
-        RowView, RowsOf, SharedBody, StoredRow,
+        Answered, BareRead, CatalogEntry, FactOwner, HostRow, HostSource, Lends, LendsMut, OperationalCapture,
+        OperationalWindowSource, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow,
+        operational_capture,
     },
     redact::{ReadNames, ShareRead},
     saved_scan::SavedScans,
 };
+
+impl OperationalWindowSource for CollectionDescription {
+    fn opening_operational_window(&self) -> Option<(&CollectionTarget, &str)> {
+        self.partition_is_consistent()
+            .then(|| self.observation.opening_operational_window())
+            .flatten()
+            .map(|from| (&self.target, from))
+    }
+
+    fn operational_capture(&self) -> Result<OperationalCapture<'_>> {
+        operational_capture(self)
+    }
+}
 
 impl RowSource<Observation> for CollectionDescription {
     fn is_bare(&self) -> bool {
@@ -192,6 +207,8 @@ pub trait RowRules: Send + Sync {
         source: &CollectionDescription,
         row: &Observation,
     ) -> Result<bool>;
+    /// The primary archive capture kind that this capture serves as a companion to, if any.
+    fn companion_primary(&self, source: &CollectionDescription) -> Option<WarehousePrimary>;
 }
 
 impl<Own> RowRules for Host<Own>
@@ -241,6 +258,10 @@ where
         let single = SourceObservation::bound_read_point(source, question).map(|(_, state)| state);
         let answer = Answered { execution: &header.execution, single };
         Ok(Own::row_fits(source, RowsOf::Question(asked, answer), self.view(row))? == RowFits::Yes)
+    }
+
+    fn companion_primary(&self, source: &CollectionDescription) -> Option<WarehousePrimary> {
+        Own::companion_primary(source, self.recorded_scope(source))
     }
 }
 
@@ -341,6 +362,10 @@ impl RowRules for SharedCaptures {
 
     fn answer_holds(&self, _: SourceReadQuestion, _: &CollectionDescription, _: &Observation) -> Result<bool> {
         Ok(false)
+    }
+
+    fn companion_primary(&self, _: &CollectionDescription) -> Option<WarehousePrimary> {
+        None
     }
 }
 

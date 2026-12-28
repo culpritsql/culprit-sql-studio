@@ -1,5 +1,5 @@
 //! Shared assertion for the native decoder test and the installed page-writer archive.
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 
 pub fn focused_role_matches(
     result: &ActivityWaitFocusResult,

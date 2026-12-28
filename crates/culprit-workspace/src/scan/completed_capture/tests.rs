@@ -35,7 +35,7 @@ fn input<'a>(
         attempt,
         cancellation,
         analysis: CompletedCaptureAnalysis::from_dataset(
-            crate::capture_fixtures::own_reports::instance_resources::ANALYSIS,
+            crate::capture_fixtures::own_reports::mssql_instance_resources::ANALYSIS,
             culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
                 culprit_mssql_portable::capture::MssqlDataset::ProcessCpu,
             )),
@@ -169,7 +169,7 @@ fn original_local_deadline_includes_selection_preflight_before_any_original_work
 #[test]
 fn replay_scope_and_scan_attachment_require_independent_authority() {
     use culprit_core::LocalCaptureAnalysisKind;
-    let analysis = crate::capture_fixtures::own_reports::instance_resources::ANALYSIS;
+    let analysis = crate::capture_fixtures::own_reports::mssql_instance_resources::ANALYSIS;
     assert!(CompletedCaptureAnalysis::new(analysis).plan().is_err());
     for dataset in [
         SnapshotDataset::Settings,
@@ -185,14 +185,23 @@ fn replay_scope_and_scan_attachment_require_independent_authority() {
     // An engine's own report is kept if the engine says how. Its kind and its dataset decide, never the rows.
     for kind in culprit_core::EngineReportKind::of_captures() {
         let analysis = LocalCaptureAnalysisKind::Engine(kind);
-        let LocalCaptureReadPlan::Snapshot(datasets) = analysis.read_plan() else {
-            assert_eq!(analysis.read_plan(), LocalCaptureReadPlan::ResourceSamples, "{kind:?}");
-            assert!(CompletedCaptureAnalysis::new(analysis).plan().is_ok(), "{kind:?}: a scan keeps every history");
-            continue;
-        };
-        for &dataset in datasets {
-            let plan = CompletedCaptureAnalysis::from_dataset(analysis, dataset).plan();
-            assert_eq!(plan.is_ok(), kind.keep(dataset).is_some(), "{kind:?} {dataset:?}");
+        match analysis.read_plan() {
+            LocalCaptureReadPlan::ResourceSamples => {
+                assert!(CompletedCaptureAnalysis::new(analysis).plan().is_ok(), "{kind:?}: a scan keeps every history");
+            }
+            LocalCaptureReadPlan::QueryRuntime => {
+                assert!(
+                    CompletedCaptureAnalysis::new(analysis).plan().is_err(),
+                    "{kind:?}: query history is not attached"
+                );
+            }
+            LocalCaptureReadPlan::Snapshot(datasets) => {
+                for &dataset in datasets {
+                    let plan = CompletedCaptureAnalysis::from_dataset(analysis, dataset).plan();
+                    assert_eq!(plan.is_ok(), kind.keeps_snapshot(dataset), "{kind:?} {dataset:?}");
+                }
+            }
+            other => panic!("unexpected engine capture plan {other:?} for {kind:?}"),
         }
     }
     let counters =

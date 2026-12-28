@@ -5,10 +5,10 @@ use crate::resources::test_support::refusal;
 use culprit_model::Counter;
 use culprit_mssql_knowledge::{
     operations::storage::OperationalRows,
-    resources::space::{OperationalSpace, StoragePopulation},
+    resources::space::{MssqlOperationalSpace, StoragePopulation},
 };
 
-fn allocation(frame: &OperationalFrame) -> &OperationalSpace {
+fn allocation(frame: &OperationalFrame) -> &MssqlOperationalSpace {
     let batch = frame.batches.iter().find(|batch| batch.source == crate::sources::TEMP_CAPACITY.name).unwrap();
     let OperationalPopulation::Storage(rows) = &batch.population else { panic!() };
     let OperationalRows::Spaces(spaces) = rows.as_ref() else { panic!() };

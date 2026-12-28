@@ -92,7 +92,7 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWait(page),
+                crate::capture_fixtures::MssqlFact::PageWait(page),
             )),
         ..
     }) = &original.page_rows[0]
@@ -124,7 +124,10 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
     // Explicit evidence in this synthetic ORIGINAL page read, not a role borrowed from a later holder.
     original.page_source.observation = SourceObservation::engine_snapshot(
         snapshot,
-        culprit_core::facts::MssqlFact::PageWaitTargetsScope { database_writable: Some(true), original_activity: None },
+        crate::capture_fixtures::MssqlFact::PageWaitTargetsScope {
+            database_writable: Some(true),
+            original_activity: None,
+        },
     );
     assert!(
         original
@@ -199,7 +202,7 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
                 records: 1,
                 sources: vec![coverage],
             },
-            culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+            crate::capture_fixtures::MssqlFact::PageTaskHoldersScope {
                 focus: Box::new(focus),
                 database_writable: Some(true),
             },
@@ -208,8 +211,9 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
     let context = source.snapshot_read_context().unwrap();
     let SourceObservation::Snapshot {
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                focus, ..
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageTaskHoldersScope {
+                focus,
+                ..
             })),
         ..
     } = &source.observation
@@ -221,7 +225,7 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
         source.source.clone(),
         row.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageTaskHolders(Box::new(row)),
+            crate::capture_fixtures::MssqlFact::PageTaskHolders(Box::new(row)),
         )),
     ));
     PageTaskHolderFixture {
@@ -302,7 +306,7 @@ fn page_record(page: PageWaitObservation) -> TelemetryRecord {
         page.source.clone(),
         page.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageWait(Box::new(page)),
+            crate::capture_fixtures::MssqlFact::PageWait(Box::new(page)),
         )),
     ))
 }

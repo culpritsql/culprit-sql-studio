@@ -5,12 +5,8 @@ use culprit_protocol::{source_observation::published, source_read::ReadQuestion}
 use serde_json::Value;
 
 pub fn observation(source: &CollectionDescription) -> Result<Value> {
-    if let Some(context) =
-        crate::retained_synthesis::collected_evidence::native_operations::selected_publication(source)
-            .map_err(|error| DeliveryProblem::Integrity.error().with_diagnostic_from(&error))?
-    {
-        return published(context);
-    }
+    crate::telemetry::check_read(source)
+        .map_err(|error| DeliveryProblem::Integrity.error().with_diagnostic_from(&error))?;
     let value = &source.observation;
     if let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } = value
     {

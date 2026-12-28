@@ -121,7 +121,7 @@ pub fn database_performance_counter_evidence(
                     )
                 }],
             },
-            culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
+            crate::capture_fixtures::MssqlFact::DatabasePerformanceCountersScope {
                 native_database: Box::new(native),
                 database_writable: true,
             },

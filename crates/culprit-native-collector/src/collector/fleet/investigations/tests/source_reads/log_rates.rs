@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlDiagnosticSignal, MssqlPrerequisite};
+use culprit_core::telemetry::EngineSignal;
 use culprit_mssql::source_read::log_rate::LogRateLimit;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{

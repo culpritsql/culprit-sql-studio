@@ -338,6 +338,7 @@ fn advice_from_the_catalog_can_be_shared() {
 /// Two lookups and a request, as an engine finds them in a plan.
 static FOUND: PlanContributions<NoNativePlanFacts> = PlanContributions {
     runtime_inputs: None,
+    project_type_schema: None,
     insights: |_, _, found| {
         found.extend([insight(LOOKUP, &[2]), insight(REQUEST, &[3]), insight(LOOKUP, &[3])]);
         Ok(())

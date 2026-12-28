@@ -111,7 +111,7 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
     assert_eq!(trace.stream_count(), 1);
     let TelemetryRecord::Operational(observation) = &records[0] else { panic!("operational") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlIndexOperations(index),
+        crate::MssqlFact::MssqlIndexOperations(index),
     )) = &observation.body
     else {
         panic!("index")
@@ -152,7 +152,7 @@ async fn table_capture_shares_native_decoding_and_requires_full_metadata_visibil
         assert!(next_cursor.is_none());
         let TelemetryRecord::Operational(observation) = &records[0] else { panic!("operational") };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTable(table),
+            crate::MssqlFact::MssqlTable(table),
         )) = &observation.body
         else {
             panic!("table")
@@ -194,7 +194,7 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         let retained: TelemetryRecord = serde_json::from_slice(&bytes).unwrap();
         let TelemetryRecord::Operational(observation) = retained else { panic!("operational") };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTable(table),
+            crate::MssqlFact::MssqlTable(table),
         )) = observation.body
         else {
             panic!("table")
@@ -260,9 +260,8 @@ async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_reda
         panic!("definition page")
     };
     let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("definition") };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlColumn(column),
-    )) = &record.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlColumn(column))) =
+        &record.fact
     else {
         panic!("column")
     };
@@ -272,9 +271,8 @@ async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_reda
     ));
     assert!(trace.calls().iter().any(|call| call.sql.contains("DATALENGTH(dc.definition)<=1024")));
     let mut fact = record.fact.clone();
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlColumn(column),
-    )) = &mut fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlColumn(column))) =
+        &mut fact
     else {
         unreachable!()
     };
@@ -327,7 +325,7 @@ async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_st
     };
     let TelemetryRecord::Operational(record) = &records[0] else { panic!("observation") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlStatistics(statistics),
+        crate::MssqlFact::MssqlStatistics(statistics),
     )) = &record.body
     else {
         panic!("statistics")
@@ -354,9 +352,9 @@ async fn index_capture_uses_native_column_identities_and_preserves_counter_avail
         panic!("index page")
     };
     let TelemetryRecord::Operational(record) = &records[0] else { panic!("observation") };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlIndex(index),
-    )) = &record.body
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlIndex(
+        index,
+    ))) = &record.body
     else {
         panic!("index")
     };
@@ -408,9 +406,9 @@ async fn check_definitions_keep_native_trust_and_body_availability_in_the_defini
         panic!("definition page")
     };
     let TelemetryRecord::ObjectDefinition(definition) = &records[0] else { panic!("definition") };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCheckConstraint(constraint),
-    )) = &definition.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlCheckConstraint(
+        constraint,
+    ))) = &definition.fact
     else {
         panic!("check constraint")
     };
@@ -483,9 +481,8 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
         };
         assert!(next_cursor.is_none());
         let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("object definition") };
-        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlObject(object),
-        )) = &record.fact
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlObject(object))) =
+            &record.fact
         else {
             panic!("native object")
         };
@@ -494,9 +491,9 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
         changed.modified_without_offset = "2020-01-01T09:01:00.0070000".into();
         let second = ObjectDefinitionRecord::new(
             record.source.clone(),
-            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlObject(changed),
-            )),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlObject(
+                changed,
+            ))),
         )
         .unwrap();
         assert_eq!(record.key, second.key);
@@ -554,7 +551,7 @@ async fn an_archived_partition_boundary_has_neither_its_value_nor_a_digest_of_it
         }
         let TelemetryRecord::ObjectDefinition(definition) = &exported.record else { panic!("partition definition") };
         let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlPartitionBoundary(boundary),
+            crate::MssqlFact::MssqlPartitionBoundary(boundary),
         )) = &definition.fact
         else {
             panic!("partition boundary")

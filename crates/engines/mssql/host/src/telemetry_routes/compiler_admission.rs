@@ -7,7 +7,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::CompilationAdmissionMembership;
 
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::coverage::SourceState;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use std::collections::BTreeSet;

@@ -1,7 +1,7 @@
 //! Exercise the native Hyperscale log-components reader and its host binding on standalone and source-read scopes.
 
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::Counter;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
@@ -95,7 +95,7 @@ async fn one_native_stream_preserves_exact_components_and_full_eight_query_roste
     assert_eq!(source.query_count(), STANDALONE_QUERY_COUNT);
     let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+        crate::MssqlFact::HyperscaleLogComponent(point),
     )) = &row.body
     else {
         panic!()
@@ -246,21 +246,36 @@ async fn source_read_uses_the_same_native_stream_with_separate_logical_and_execu
     assert_eq!(source.query_count(), 6);
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     assert_eq!(source.query_count(), 8);
-    let observations = rows
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&completed.target.engine()).unwrap();
+    let identity = CaptureIdentity { observation_id: "source-read-hs-log-components".into(), revision: None };
+    for (ordinal, record) in rows.iter().enumerate() {
+        let exported = ExportedRecord::new_in(&completed, &identity, record.clone(), owner).unwrap();
+        culprit_protocol::captured_snapshot::CapturedSnapshotPosition::from_export(&exported, ordinal as u32).unwrap();
+    }
+    let observations: Vec<_> = rows
         .into_iter()
         .map(|row| {
             let TelemetryRecord::Operational(row) = row else { panic!() };
             row
         })
         .collect();
-    let read = HyperscaleLogComponentRead::from_source(&completed, observations, true).unwrap();
-    assert_eq!(read.description.as_ref(), &completed);
-    assert_eq!(read.context().unwrap().partition, SourcePartition::Target);
-    assert!(read.context().unwrap().database_writable.is_none());
-    assert!(read.description.observation.execution_context().unwrap().database_writable == Some(true));
-    let [row] = read.observations.as_slice() else { panic!("one native component") };
+    let context = completed.snapshot_read_context().unwrap();
+    assert_eq!(context.partition, SourcePartition::Target);
+    assert!(context.database_writable.is_none());
+    assert!(completed.observation.execution_context().unwrap().database_writable == Some(true));
+    assert!(
+        culprit_core::retained_synthesis::operational_reports::explain_rows(
+            culprit_core::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::HyperscaleLogComponents),
+            &completed,
+            &observations,
+            true,
+        )
+        .is_ok()
+    );
+    let [row] = observations.as_slice() else { panic!("one native component") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
+        crate::MssqlFact::HyperscaleLogComponent(point),
     )) = &row.body
     else {
         panic!("native component")

@@ -114,7 +114,7 @@ impl TelemetryRecord {
             Self::Setting(row) => {
                 RecordKey::Setting { source: &row.source, namespace: &row.namespace, name: &row.name }
             }
-            Self::Tuning(row) => RecordKey::Tuning { source: &row.source, key: row.fact.key() },
+            Self::Tuning(row) => RecordKey::Tuning { source: &row.source, key: row.key() },
             Self::ObjectDefinition(row) => {
                 RecordKey::ObjectDefinition { source: &row.source, key: &row.key, version: &row.version }
             }

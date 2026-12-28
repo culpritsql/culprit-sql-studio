@@ -557,6 +557,39 @@ class EngineRosterTests(unittest.TestCase):
                 self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::ShareOwn::share" in union, known)
                 self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::OwnTable::parts" in union,
                                  known and place == "table")
+                self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::DescribesScan::has_plan_cache" in union,
+                                 known and place == "scan")
+                self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::OwnQuery::compilation_memory" in union,
+                                 known and place == "query")
+
+    def test_replica_roles_and_retained_plans_belong_only_to_engines_that_declare_them(self):
+        text = roster.render_knowledge_union(self.manifest)
+        roles = text.split("macro_rules! engine_replica_roles")[1].split("macro_rules!")[0]
+        plans = text.split("macro_rules! engine_retained_plans")[1].split("macro_rules!")[0]
+        recipes = text.split("macro_rules! engine_recipes")[1].split("macro_rules!")[0]
+        reports = text.split("macro_rules! engine_reports")[1].split("macro_rules!")[0]
+        diagnoses = text.split("macro_rules! engine_diagnoses")[1].split("macro_rules!")[0]
+        self.assertIn("OwnReport::try_shown(own, policy)", reports)
+        self.assertIn("ExplainsDiagnosis::<Source, Request>::explain(own, read)", diagnoses)
+        for owner in self.manifest.owners:
+            module = f"$crate::{owner.tag.replace('-', '_')}"
+            role_path = f"{module}::{owner.knowledge.replica_role}"
+            self.assertEqual(f"            {owner.variant}({role_path})," in roles, owner.knowledge.replica_role is not None, owner.tag)
+            self.assertEqual(f"impl From<{role_path}> for $union" in roles, owner.knowledge.replica_role is not None, owner.tag)
+            plan_path = f"{module}::{owner.knowledge.retained_plan}"
+            self.assertEqual(f"            {owner.variant}({plan_path})," in plans, owner.knowledge.retained_plan is not None, owner.tag)
+            self.assertEqual(f"impl From<{plan_path}> for $union" in plans, owner.knowledge.retained_plan is not None, owner.tag)
+            recipe_path = f"{module}::{owner.knowledge.recipe}"
+            self.assertEqual(f"impl From<{recipe_path}> for $union" in recipes, owner.knowledge.recipe is not None, owner.tag)
+            report_path = f"{module}::{owner.knowledge.reports}"
+            self.assertEqual(f"own_rows::Lends<{report_path}> for $union" in reports, owner.knowledge.reports is not None, owner.tag)
+        nobody = deepcopy(self.data)
+        for row in nobody["engines"]:
+            row["knowledge"].pop("replica_role", None)
+            row["knowledge"].pop("retained_plan", None)
+        without = roster.render_knowledge_union(roster.parse_manifest(nobody))
+        self.assertNotIn("engine_replica_roles", without)
+        self.assertNotIn("engine_retained_plans", without)
 
     def test_each_engine_s_checks_reach_only_what_that_engine_keeps(self):
         checking = [owner for owner in self.manifest.owners if owner.knowledge.prepared]
@@ -591,6 +624,8 @@ class EngineRosterTests(unittest.TestCase):
             ({"cached_statement": "cached<Row>"}, "must be the path of a Rust type"),
             ({"remote_reads": "remote<Row>"}, "must be the path of a Rust type"),
             ({"session_work": "work()"}, "must be the path of a Rust type"),
+            ({"replica_role": "role()"}, "must be the path of a Rust type"),
+            ({"retained_plan": "plan<Row>"}, "must be the path of a Rust type"),
             ({"recipe": 7}, "must be the path of a Rust type"),
             ({"focus": "Question<Row>"}, "focus must be the path of a Rust type"),
             ({"diagnosis": "found()"}, "diagnosis must be the path of a Rust type"),

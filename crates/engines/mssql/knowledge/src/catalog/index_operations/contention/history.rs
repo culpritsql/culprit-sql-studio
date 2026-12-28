@@ -295,3 +295,23 @@ impl EscalationBaseline {
         current.escalation_delta(&key, self.tables.get(&key)?, &self.taken_at)
     }
 }
+
+/// Compared lock-wait and lock-escalation baselines between two SQL Server index populations.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IndexBaselines {
+    pub contention: Option<ContentionBaseline>,
+    pub escalations: Option<EscalationBaseline>,
+    pub unchanged_locks: bool,
+    pub unchanged_escalations: bool,
+}
+
+impl IndexBaselines {
+    pub fn from_populations(later: &IndexPopulation<'_>, earlier: &IndexPopulation<'_>) -> Self {
+        Self {
+            contention: later.locks_from(earlier),
+            escalations: later.escalations_from(earlier),
+            unchanged_locks: later.locks_since(earlier).unchanged,
+            unchanged_escalations: later.escalations_since(earlier).unchanged,
+        }
+    }
+}

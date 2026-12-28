@@ -63,7 +63,7 @@ pub fn cache_entry_memory_evidence(case: CacheEntryMemoryCase) -> (CollectionDes
     let (mut source, grants) = statement_grant_evidence(StatementGrantCase::Complete);
     let TelemetryRecord::Operational(grant) = &grants[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlStatementGrants(grant),
+        crate::capture_fixtures::MssqlFact::MssqlStatementGrants(grant),
     )) = &grant.body
     else {
         unreachable!()
@@ -120,7 +120,7 @@ pub fn cache_entry_memory_evidence(case: CacheEntryMemoryCase) -> (CollectionDes
                     CACHE_ENTRY_MEMORY.id,
                     entry.key().unwrap(),
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(Box::new(entry)),
+                        crate::capture_fixtures::MssqlFact::MssqlCacheEntryMemory(Box::new(entry)),
                     )),
                 ))
             })
@@ -144,7 +144,7 @@ pub fn cache_entry_memory_evidence(case: CacheEntryMemoryCase) -> (CollectionDes
             records: records.len() as u32,
             sources: vec![coverage],
         },
-        culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus: Box::new(focus) },
+        crate::capture_fixtures::MssqlFact::CacheEntryMemoryScope { focus: Box::new(focus) },
     );
     assert!(source.observation.covers_request() && source.partition_is_consistent());
     (source, records)
@@ -195,7 +195,7 @@ pub fn cache_entry_memory_comparison_evidence() -> [(CollectionDescription, Vec<
     let (mut source, mut rows) = cache_entry_memory_evidence(CacheEntryMemoryCase::SetOptions);
     let SourceObservation::Snapshot {
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::CacheEntryMemoryScope {
                 focus,
                 ..
             })),
@@ -208,7 +208,7 @@ pub fn cache_entry_memory_comparison_evidence() -> [(CollectionDescription, Vec<
     let mut previous = (source.clone(), vec![rows[0].clone()]);
     let SourceObservation::Snapshot {
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::CacheEntryMemoryScope {
                 focus,
                 ..
             })),
@@ -219,7 +219,7 @@ pub fn cache_entry_memory_comparison_evidence() -> [(CollectionDescription, Vec<
     };
     let TelemetryRecord::Operational(row) = &previous.1[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(anchor),
+        crate::capture_fixtures::MssqlFact::MssqlCacheEntryMemory(anchor),
     )) = &row.body
     else {
         unreachable!()
@@ -234,7 +234,9 @@ fn cache_entry_point(source: &mut CollectionDescription, rows: &mut [TelemetryRe
     let SourceObservation::Snapshot {
         snapshot,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { .. })),
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::CacheEntryMemoryScope {
+                ..
+            })),
         ..
     } = &mut source.observation
     else {
@@ -247,7 +249,7 @@ fn cache_entry_point(source: &mut CollectionDescription, rows: &mut [TelemetryRe
     for (index, row) in rows.iter_mut().enumerate() {
         let TelemetryRecord::Operational(row) = row else { unreachable!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+            crate::capture_fixtures::MssqlFact::MssqlCacheEntryMemory(entry),
         )) = &mut row.body
         else {
             unreachable!()
@@ -315,7 +317,9 @@ pub fn assert_cache_entry_memory_capture(
     let SourceObservation::Snapshot {
         snapshot,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope { focus })),
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::CacheEntryMemoryScope {
+                focus,
+            })),
         ..
     } = &source.observation
     else {
@@ -327,7 +331,7 @@ pub fn assert_cache_entry_memory_capture(
     for row in capture.records() {
         let TelemetryRecord::Operational(observation) = &row.row().record else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
+            crate::capture_fixtures::MssqlFact::MssqlCacheEntryMemory(entry),
         )) = &observation.body
         else {
             panic!()

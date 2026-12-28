@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::SourceState, error::ErrorCode, time::SourceContinuity};
 use culprit_mssql::resources::managed_instance::{MssqlManagedInstanceResourceHistory, layout};

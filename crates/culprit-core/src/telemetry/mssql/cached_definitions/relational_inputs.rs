@@ -334,8 +334,7 @@ fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_posi
     retained.relational_input_proof = Some(proof.clone());
     assert!(retained.is_valid());
     let wrong_dataset = self::source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
-    let refused =
-        crate::analysis::mssql_plan_capture::parse_retained_definition(&retained, &wrong_dataset).unwrap_err();
+    let refused = crate::facts::mssql::plan_capture::parse_retained_definition(&retained, &wrong_dataset).unwrap_err();
     assert_eq!(refused.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     retained.statement_executions = Some(Counter::new(9_007_199_254_740_994));
     assert!(

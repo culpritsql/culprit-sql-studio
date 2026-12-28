@@ -1,10 +1,8 @@
 //! Bind the original MI history and charge the complete retained archive representation.
 
-use culprit_core::{
-    facts::MssqlFact,
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use super::MssqlFact;
+use crate::telemetry::*;
+use culprit_core::read_adapter::{FrozenBinding, FrozenObservation};
 use culprit_model::error::Result;
 use culprit_mssql::row::invalid_data;
 use culprit_mssql::{

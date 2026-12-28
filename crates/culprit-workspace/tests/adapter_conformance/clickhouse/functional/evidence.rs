@@ -109,7 +109,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
                 assert_eq!(counter.scope, culprit_model::MeasurementScope::Server);
             }
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::OperationalSpace(space),
+                crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(space),
             )) => {
                 kinds.insert("space");
                 assert_eq!(space.scope, culprit_model::resources::FileScope::Server);

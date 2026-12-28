@@ -15,9 +15,8 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
     let mut cases = request_memory_evidence_cases();
     let (source, mut rows) = cases[0].clone();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
-    )) = &mut row.body
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::ExecutionGrant(grant))) =
+        &mut row.body
     else {
         panic!()
     };
@@ -33,7 +32,7 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                            MssqlFact::ExecutionGrant(grant),
                         )),
                     ..
                 }) = row
@@ -67,7 +66,7 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
                 .find_map(|row| {
                     let TelemetryRecord::Operational(row) = row else { return None };
                     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        MssqlFact::ExecutionGrant(grant),
                     )) = &row.body
                     else {
                         return None;
@@ -116,10 +115,7 @@ async fn focused_memory_keeps_the_exact_original_and_later_participant_clocks_in
         let SourceObservation::Snapshot {
             snapshot,
             header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
-                    result,
-                })),
+            scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::FocusedRequestMemoryScope { result })),
             ..
         } = &mut source.observation
         else {
@@ -197,7 +193,7 @@ async fn task_participant_context_requires_both_original_checks_and_preserves_ex
                 .find_map(|row| {
                     let TelemetryRecord::Operational(row) = row else { return None };
                     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::TaskSpace(task),
+                        MssqlFact::TaskSpace(task),
                     )) = &row.body
                     else {
                         return None;
@@ -290,7 +286,7 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                            MssqlFact::ExecutionGrant(grant),
                         )),
                     ..
                 }) = row

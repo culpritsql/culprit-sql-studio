@@ -1,5 +1,6 @@
 //! Small native controls for the demo snapshots used by these integration tests.
-use culprit_core::{SnapshotDraft, telemetry::StatementGrantSnapshot};
+use crate::capture_fixtures::mssql_test_ext::StatementGrantSnapshot;
+use culprit_core::SnapshotDraft;
 use culprit_model::{coverage::SourceOutcome, resources::OpenTransaction};
 use culprit_mssql::facts::scan::edit_statement_grants;
 use culprit_postgres_knowledge::facts as postgres;

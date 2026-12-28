@@ -122,7 +122,7 @@ pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescr
     source.continuity = SourceContinuity::Unverified;
     source.observation = SourceObservation::engine_snapshot(
         snapshot,
-        culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
+        crate::capture_fixtures::MssqlFact::MssqlPoolCurrentScope {
             authority: Box::new(MssqlPoolCurrentAuthority { before, after, native: None }),
         },
     );

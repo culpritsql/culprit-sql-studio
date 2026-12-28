@@ -391,7 +391,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
         &row.record,
         TelemetryRecord::Operational(Observation {
             body: ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point)
+                crate::MssqlFact::ConfiguredLogRateLimits(point)
             )),
             ..
         }) if point.workload_group_bytes_per_second == Some(Counter::new(9_007_199_254_740_993))
@@ -400,7 +400,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
         &row.record,
         TelemetryRecord::Operational(Observation {
             body: ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::DatabaseProperties(point)
+                crate::MssqlFact::DatabaseProperties(point)
             )),
             ..
         }) if point.database == "sample" && point.catalog_state.code == Some(0) && point.catalog_read_only == Some(false)
@@ -430,9 +430,9 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
                 if final_metadata && links { SourceState::Collected } else { SourceState::Partial }
             );
             let TelemetryRecord::Operational(obs) = &rows[0] else { panic!() };
-            let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlMissingIndex(index),
-            )) = &obs.body
+            let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlMissingIndex(
+                index,
+            ))) = &obs.body
             else {
                 panic!()
             };

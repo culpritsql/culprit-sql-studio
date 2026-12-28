@@ -68,7 +68,7 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::TaskSpace(task),
+                        crate::MssqlFact::TaskSpace(task),
                     )),
                 ..
             }) if task.task.session_id == original.task.session_id && task.task.execution_context_id == "0" => Some(task.as_ref()),

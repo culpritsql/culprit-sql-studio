@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{ActivityWaitFocusResult, DiagnosticFocusMssqlTestExt};
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
@@ -473,9 +474,9 @@ fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_inten
                 records: 0,
                 sources: vec![StateSourceCoverage::not_applicable("page wait targets".into())],
             },
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                result: Box::new(result),
-            }),
+            culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+            ),
         ),
     };
     let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();

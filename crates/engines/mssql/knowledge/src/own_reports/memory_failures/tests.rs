@@ -53,6 +53,7 @@ fn read((target, partition): (CollectionTarget, SourcePartition), kept: Kept<'_>
             database_writable: None,
         },
         execution: None,
+        description: None,
         source: SOURCE,
         capture: &capture,
         dataset: DatasetFields::Native(MssqlDataset::MemoryFailures),
@@ -61,7 +62,7 @@ fn read((target, partition): (CollectionTarget, SourcePartition), kept: Kept<'_>
         sources: vec![&coverage],
         declared: std::slice::from_ref(&coverage),
         records: 2,
-        rows: rows.iter().map(|fact| ReadRow { sample, body: ReadBody::Own(fact) }).collect(),
+        rows: rows.iter().map(|fact| ReadRow { sample, body: ReadBody::Own(fact), receipt: None }).collect(),
         kept,
     })?;
     let MssqlReport::MemoryFailures(report) = made else { panic!("another report") };

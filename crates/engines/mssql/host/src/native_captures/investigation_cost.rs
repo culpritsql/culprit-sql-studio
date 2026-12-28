@@ -3,10 +3,7 @@
 //! reads, marks where each one starts and ends, and prints what it got back.
 
 use super::*;
-use culprit_core::{
-    facts::{EngineFact, mssql as binding},
-    telemetry::MssqlDiagnosticFocus,
-};
+use crate::{EngineFact, selections as binding, telemetry::MssqlDiagnosticFocus};
 use culprit_model::{
     ActivityScopeBasis,
     error::{DeclaredRight, Error},

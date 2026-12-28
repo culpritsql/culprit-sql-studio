@@ -1,7 +1,11 @@
 use super::fixture::Fixture;
-use crate::capture_fixtures::query_compilation_policy_evidence;
+use crate::capture_fixtures::{
+    mssql_test_ext::{CompilationSnapshot, MssqlFact},
+    own_reports, query_compilation_policy_evidence,
+};
 use crate::common::collector::query_compilation;
 use culprit_core::evidence::RecoveryRecords;
+use culprit_core::retained_synthesis::collected_resources::ReportCompanions;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -17,10 +21,26 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     error::ErrorDetail,
 };
-use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
+use culprit_mssql::query_store::compilation::{MssqlQueryCompilation, report::evidence::BoundCompilation};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
-use culprit_workspace::collected_resources;
 mod intervals;
+
+fn compilation_in(
+    capture: &culprit_core::evidence::EvidenceCapture,
+    baseline: Option<&culprit_core::evidence::EvidenceCapture>,
+    definitions: Option<&culprit_core::evidence::EvidenceCapture>,
+    roster: &culprit_model::Roster,
+) -> culprit_model::Result<
+    crate::capture_fixtures::own_reports::UnwrappedEngineReport<
+        culprit_mssql::query_store::compilation::report::CompilationReport,
+    >,
+> {
+    own_reports::query_compilation::unpacked_with_in(
+        capture,
+        ReportCompanions { baseline, query_definitions: definitions, ..Default::default() },
+        roster,
+    )
+}
 
 #[tokio::test]
 async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_not_warehouse_preview() {
@@ -30,16 +50,14 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
     let before = fixture.recovery_object_reads();
     let preview = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!preview.is_read_complete());
-    let limited =
-        collected_resources::compilation_in(&preview, None, None, &culprit_portable_roster::builtin_roster()).unwrap();
+    let limited = compilation_in(&preview, None, None, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(limited.report.entries.is_empty(), "a truncated warehouse SQL preview cannot establish the policy");
     assert_eq!(fixture.recovery_object_reads(), before);
     let capture = fixture.read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default()).await;
     assert!(capture.is_read_complete());
     assert_eq!(capture.metrics().recovery_objects, 1);
     assert_eq!(fixture.recovery_object_reads(), before + 1);
-    let analysis =
-        collected_resources::compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap();
+    let analysis = compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.records[0].row.record, expected);
     assert_eq!(
@@ -65,9 +83,9 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
     );
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(recorded),
-            )),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlQueryCompilation(
+                recorded,
+            ))),
         ..
     }) = &analysis.context.records[0].row.record
     else {
@@ -89,7 +107,7 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
     let plain_fixture = Fixture::new(plain_source, plain_records).await;
     let plain_capture =
         plain_fixture.read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default()).await;
-    let plain_analysis = collected_resources::compilation_in(&plain_capture, None, None, &roster).unwrap();
+    let plain_analysis = compilation_in(&plain_capture, None, None, &roster).unwrap();
     assert!(
         !plain_analysis
             .report
@@ -105,7 +123,7 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
     let unavail_fixture = Fixture::new(unavail_source, unavail_records).await;
     let unavail_capture =
         unavail_fixture.read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default()).await;
-    let unavail_analysis = collected_resources::compilation_in(&unavail_capture, None, None, &roster).unwrap();
+    let unavail_analysis = compilation_in(&unavail_capture, None, None, &roster).unwrap();
     assert!(
         !unavail_analysis
             .report
@@ -130,9 +148,9 @@ async fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {
 fn native(row: &mut TelemetryRecord) -> &mut MssqlQueryCompilation {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
-            )),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlQueryCompilation(
+                native,
+            ))),
         ..
     }) = row
     else {
@@ -173,22 +191,19 @@ async fn archived_compilations_reuse_the_scan_explanation_and_retain_exact_nativ
     };
     let rows = snapshot.observations.iter().collect::<Vec<_>>();
     let expected =
-        culprit_core::analysis::compilation::explain(culprit_core::analysis::compilation::CompilationEvidence {
-            engine: culprit_model::engine_access::EngineAccess::admitted(
+        BoundCompilation::without_definitions(snapshot.context.as_ref(), rows.into_iter(), Some(&source_outcome))
+            .unwrap()
+            .qualify(culprit_model::engine_access::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
-            ),
-            context: snapshot.context.as_ref(),
-            observations: &rows,
-            source: Some(&source_outcome),
-            definitions: None,
-        })
-        .unwrap();
+            ))
+            .unwrap()
+            .explain(None)
+            .unwrap();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let reads_before = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis =
-        collected_resources::compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap();
+    let analysis = compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.records.len(), records.len());
@@ -247,8 +262,7 @@ async fn reused_native_query_numbers_keep_distinct_compilation_incarnations_with
     point.sources[0] = StateSourceCoverage::collected(point.sources[0].source.clone(), 2);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let analysis =
-        collected_resources::compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap();
+    let analysis = compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.report.entries.len(), 2);
     assert!(analysis.report.entries.iter().all(|entry| entry.identity.query_id == "42"));
     let mut counts = analysis
@@ -295,10 +309,7 @@ async fn native_coverage_and_missing_warehouse_rows_remain_independent_compilati
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete());
-        let report =
-            collected_resources::compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster())
-                .unwrap()
-                .report;
+        let report = compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap().report;
         assert_eq!(report.source_state, Some(state));
         assert_eq!(report.entries.len(), rows.len());
     }
@@ -306,8 +317,7 @@ async fn native_coverage_and_missing_warehouse_rows_remain_independent_compilati
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let analysis =
-        collected_resources::compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap();
+    let analysis = compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
     assert!(analysis.report.entries.is_empty());
     assert!(analysis.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
@@ -378,9 +388,7 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
                 .await
             }
         };
-        let error =
-            collected_resources::compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster())
-                .unwrap_err();
+        let error = compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap_err();
         let problem = if shape == "fact" { DeliveryProblem::Integrity } else { DeliveryProblem::UnsupportedSchema };
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(problem)), "{shape}");
     }

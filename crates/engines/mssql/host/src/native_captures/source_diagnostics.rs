@@ -1,6 +1,6 @@
 //! Owned-fixture observation only: delegates the same source and structurally checks rows with its real lease.
 
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::DefinitionPayload};
 use culprit_native_collector::collector::analytical::test_support::native_capture;
@@ -57,7 +57,7 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
     let kind = match record {
         TelemetryRecord::ObjectDefinition(row) => match &row.fact {
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlRetainedPlan(_),
+                crate::MssqlFact::MssqlRetainedPlan(_),
             )) => "mssql-retained-plan",
             _ => "other-object-definition",
         },
@@ -74,7 +74,7 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
     let retained = match record {
         TelemetryRecord::ObjectDefinition(row) => match &row.fact {
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                fact @ culprit_core::facts::MssqlFact::MssqlRetainedPlan(value),
+                fact @ crate::MssqlFact::MssqlRetainedPlan(value),
             )) => Some(json!({
                 "context_valid":value.context.is_valid(),
                 "statement_valid":value.statement.is_valid(),

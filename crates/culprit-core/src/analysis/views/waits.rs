@@ -46,6 +46,24 @@ impl crate::ResolvedSnapshot<'_> {
     }
 }
 
+impl crate::ResolvedReport<'_> {
+    /// Engine-owned retained wait drill-down reports and the section IDs re-explained here.
+    pub fn beside_wait_reports(
+        &self,
+        policy: culprit_model::disclosure::SqlDisclosure,
+    ) -> culprit_model::Result<crate::engines::waits::BesideWaitReports> {
+        let report = self.wire();
+        let owner = self.snapshot().engine();
+        let sections: Vec<_> = report.sections.engine_reports().cloned().collect();
+        let context = culprit_check_kit::own_waits::WaitReportContext {
+            scan_id: &report.snapshot.id,
+            policy: policy.for_owner(owner),
+            sections: &sections,
+        };
+        crate::engines::waits::beside_reports(&owner.id(), &report.snapshot, &context)
+    }
+}
+
 fn activity(
     snapshot: &Snapshot,
     engine: &culprit_model::EngineId,

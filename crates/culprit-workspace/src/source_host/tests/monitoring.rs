@@ -283,7 +283,13 @@ fn setup(
 }
 async fn qualify(workspace: &Workspace, outbox: &mut Outbox, fixture: &QualificationFixture, name: &str) {
     let summary = workspace
-        .qualify_recipe(name, &fixture.recipe.id, fixture.request(), outbox, &CancellationToken::new())
+        .qualify_recipe(
+            &workspace.connections().select(name).unwrap(),
+            &fixture.recipe.id,
+            fixture.request(),
+            outbox,
+            &CancellationToken::new(),
+        )
         .await
         .unwrap();
     assert_eq!(summary.state, RecipeQualificationState::Installed);

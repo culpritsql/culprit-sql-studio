@@ -191,12 +191,30 @@ pub(crate) fn instance_report<'a>(
     }
 }
 
-/// What a scan says about the requests that failed because memory ran out.
-pub(crate) fn memory_failures(
+/// What a scan says about Query Store compilation counts and durations.
+pub(crate) fn query_compilation(
     sections: &crate::SectionSet,
-) -> Option<&culprit_mssql::own_reports::MemoryFailureReport> {
-    let report = own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::MemoryFailures))?;
-    let crate::EngineReport::Mssql(MssqlReport::MemoryFailures(report)) = report else { panic!("another report") };
+) -> Option<&culprit_mssql::query_store::compilation::report::CompilationReport> {
+    let report = own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::QueryCompilation))?;
+    let crate::EngineReport::Mssql(MssqlReport::QueryCompilation(report)) = report else { panic!("another report") };
+    Some(report)
+}
+
+/// What a scan says about requests waiting on data or allocation pages.
+pub(crate) fn page_waits(
+    sections: &crate::SectionSet,
+) -> Option<&culprit_mssql::request_work::page_waits::report::PageWaitReport> {
+    let report = own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::PageWaits))?;
+    let crate::EngineReport::Mssql(MssqlReport::PageWaits(report)) = report else { panic!("another report") };
+    Some(report)
+}
+
+/// What a scan says about completed statements that spilled to tempdb.
+pub(crate) fn completed_spills(
+    sections: &crate::SectionSet,
+) -> Option<&culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport> {
+    let report = own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::CompletedSpills))?;
+    let crate::EngineReport::Mssql(MssqlReport::CompletedSpills(report)) = report else { panic!("another report") };
     Some(report)
 }
 
@@ -225,17 +243,6 @@ pub(crate) fn captured_labels(
     let access = EngineAccess::admitted(crate::telemetry::fixture::fixture_engine(culprit_mssql::ID));
     let kind = crate::EngineReportKind::Mssql(kind);
     crate::retained_synthesis::operational_reports::explain_captured(kind, read, access).map(labels)
-}
-
-/// The same for the rows of a test, as if they came from a saved capture.
-pub(crate) fn recorded_labels<'a>(
-    kind: MssqlReportKind,
-    source: &crate::telemetry::CollectionDescription,
-    rows: impl IntoIterator<Item = &'a crate::Observation>,
-    complete: bool,
-) -> culprit_model::Result<GenericSection> {
-    let kind = crate::EngineReportKind::Mssql(kind);
-    crate::retained_synthesis::operational_reports::explain_rows(kind, source, rows, complete).map(labels)
 }
 
 /// The same from a scan, as its report shows it. `Err` is a read that doesn't hold up.

@@ -2,6 +2,7 @@
 
 use super::fixture::Fixture;
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence;
+use crate::capture_fixtures::mssql_test_ext::CompilerAdmissionSnapshot;
 use culprit_core::{
     EngineReport, EngineReportKind, SnapshotDraft as Snapshot, collected_resource_analysis::CollectedResourceAnalysis,
     evidence::EvidenceCapture, telemetry::*,
@@ -32,9 +33,9 @@ fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {
         snapshot,
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                ..
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::MssqlFact::FocusedCompilationAdmissionScope { .. },
+            )),
     } = &mut source.observation
     else {
         panic!("focused compiler fixture")
@@ -112,7 +113,7 @@ async fn missing_original_or_gateway_rows_remain_partial_and_do_not_complete_the
                 record,
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::CompilerWaiter(_)
+                        crate::capture_fixtures::MssqlFact::CompilerWaiter(_)
                     )),
                     ..
                 })
@@ -143,7 +144,7 @@ async fn native_partial_empty_and_unavailable_outcomes_stay_distinct_from_a_comp
                 header: None,
                 scope:
                     Some(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result, .. },
+                        crate::capture_fixtures::MssqlFact::FocusedCompilationAdmissionScope { result, .. },
                     )),
                 ..
             } = &mut source.observation

@@ -11,10 +11,7 @@ use culprit_model::{
     coverage::{StateSourceCoverage, UnreadCount},
     error_detail::CollectionStop,
 };
-use culprit_protocol::secondary_recovery::{RecoveryWindow, SecondaryRecoveryPoint};
-
-pub type MssqlReadableSecondaryRecoveryPoint =
-    SecondaryRecoveryPoint<ActivityRequestFocus, culprit_mssql::replication::recovery::MssqlRecoveryEndpoint>;
+use culprit_protocol::secondary_recovery::RecoveryWindow;
 
 pub type ReadableSecondaryRecoveryReport =
     culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryReport<NativeRecoveryConflict>;

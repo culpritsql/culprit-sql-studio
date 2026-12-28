@@ -1,4 +1,5 @@
 //! Context is enforced at the history/analysis seams, including readers of saved data.
+use crate::capture_fixtures::mssql_test_ext::{IndexContentionMssqlTestExt, SnapshotMssqlTestExt};
 use crate::common::assert_recorded_workload_note;
 use culprit_checks::history::trends::{self, Counters};
 use culprit_core::analysis::history::{self, Preparation, counters as snapshot_counters};
@@ -50,7 +51,7 @@ fn index_snapshot(host: &str, at: &str) -> Snapshot {
     scan.taken_at = at.into();
     scan.id = at.replace(['-', ':'], "");
     scan.indexes.truncate(1);
-    scan.indexes[0].native = Some(native_contention().into());
+    scan.indexes[0].native = Some(native_contention().into_native());
     bind_index_endpoint(&mut scan, host);
     scan
 }

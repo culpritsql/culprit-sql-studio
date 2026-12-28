@@ -39,7 +39,6 @@ pub(super) mod crowds;
 pub(super) mod deadlocks;
 mod history;
 mod index_reads;
-pub mod native_operations;
 mod operational;
 pub(crate) mod own;
 pub mod settings;

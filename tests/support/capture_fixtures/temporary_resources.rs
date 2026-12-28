@@ -41,7 +41,7 @@ pub fn temporary_resource_result(
     for record in &mut records {
         let TelemetryRecord::Operational(native) = record else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::TaskSpace(task),
+            crate::capture_fixtures::MssqlFact::TaskSpace(task),
         )) = &mut native.body
         else {
             panic!()

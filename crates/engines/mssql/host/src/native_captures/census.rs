@@ -4,7 +4,7 @@ use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 
 use super::{Captured, OwnedCaptures, shutdown_state};
 use crate::MssqlBinding;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop};
 use culprit_mssql::{activity::reads::held::telemetry::participants::MAX_POLL_QUERIES, row::invalid_data};

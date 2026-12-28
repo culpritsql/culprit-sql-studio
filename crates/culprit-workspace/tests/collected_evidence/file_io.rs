@@ -19,7 +19,7 @@ fn counters(record: &TelemetryRecord) -> &FileIoCounters {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::FileIo(file),
+                crate::capture_fixtures::MssqlFact::FileIo(file),
             )),
         ..
     }) = record

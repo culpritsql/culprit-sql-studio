@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::request_work::memory::ExecutionGrantState;

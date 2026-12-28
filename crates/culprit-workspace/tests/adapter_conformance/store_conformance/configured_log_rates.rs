@@ -18,7 +18,7 @@ fn column(fixture: &Fixture, name: &str) -> usize {
 pub async fn configured_rates_original_headers_and_unrelated_sources_round_trip_without_recovery_reads<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::mssql_configured_log_rates::configured_log_rate_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(vec![fixture.rows.clone()]);
@@ -35,7 +35,7 @@ pub async fn missing_configuration_keeps_original_count_and_scope_and_never_synt
     H: StoreEvidenceHarness,
 >() {
     let (source, records) =
-        crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases().remove(0);
+        crate::capture_fixtures::mssql_configured_log_rates::configured_log_rate_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source.clone(), records).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let details = column(&fixture, "Details");
@@ -62,7 +62,7 @@ pub async fn altered_configuration_rates_native_namespace_or_clock_fail_original
     H: StoreEvidenceHarness,
 >() {
     let (source, records) =
-        crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases().remove(0);
+        crate::capture_fixtures::mssql_configured_log_rates::configured_log_rate_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let details_column = column(&fixture, "Details");

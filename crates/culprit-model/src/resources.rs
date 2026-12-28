@@ -1277,11 +1277,16 @@ pub struct ScanRequestSummary {
     pub population: PopulationIntent,
     pub collect_shared_resources: bool,
     pub collect_request_memory: bool,
-    pub collect_memory_failures: bool,
     pub collect_native_failures: bool,
-    pub collect_session_memory: bool,
-    pub collect_page_wait_targets: bool,
-    pub collect_task_space: bool,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    #[ts(as = "Option<std::collections::BTreeSet<crate::SourceId>>", optional)]
+    pub optional_sources: std::collections::BTreeSet<crate::SourceId>,
+}
+
+impl ScanRequestSummary {
+    pub fn requests_source(&self, source: &str) -> bool {
+        self.optional_sources.contains(source)
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]

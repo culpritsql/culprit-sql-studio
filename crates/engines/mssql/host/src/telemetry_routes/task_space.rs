@@ -7,7 +7,7 @@ use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::SourceState,

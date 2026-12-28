@@ -325,6 +325,22 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         self.is_blocking_focus() || self.is_valid() && class.is_some_and(ActivityWaitClass::is_shortage)
     }
 
+    /// Retained non-empty native wait token for an active database-scoped request on a qualified local partition.
+    pub fn local_request_wait_type(&self) -> Option<&str> {
+        let work = super::RequestWork::new(
+            self.original.statement_identity.as_ref(),
+            self.original.code.as_ref().map(|code| &code.identity),
+        );
+        if !self.is_valid()
+            || work == super::RequestWork::Unnamed
+            || self.original.scope != ActivityScopeBasis::RequestDatabase
+            || self.partition.native_epoch().is_none()
+        {
+            return None;
+        }
+        self.original.wait.as_ref()?.native_type.as_deref().filter(|wait| !wait.is_empty())
+    }
+
     pub fn is_valid(&self) -> bool {
         self.parent.is_valid()
             && self.parent.stream == TelemetryStream::ActivityObservations

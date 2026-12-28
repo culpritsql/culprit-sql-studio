@@ -202,13 +202,13 @@ fn inputs() -> Vec<(&'static str, String, CollectionDescription, Vec<TelemetryRe
             crate::capture_fixtures::performance_counters::database::database_performance_counter_evidence(case);
         cases.push(("database-performance-counters", format!("{case:?}"), s, r));
     }
-    for case in crate::capture_fixtures::instance_resources::InstanceResourceCase::ALL {
-        let (s, r) = crate::capture_fixtures::instance_resources::instance_resource_evidence(case);
+    for case in crate::capture_fixtures::mssql_instance_resources::InstanceResourceCase::ALL {
+        let (s, r) = crate::capture_fixtures::mssql_instance_resources::instance_resource_evidence(case);
         cases.push(("instance-resources", format!("{case:?}"), s, r));
     }
-    for case in crate::capture_fixtures::instance_resources::schedulers::SchedulerCase::ALL {
+    for case in crate::capture_fixtures::mssql_instance_resources::schedulers::SchedulerCase::ALL {
         let (s, r) =
-            crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence(case);
+            crate::capture_fixtures::mssql_instance_resources::schedulers::instance_resource_scheduler_evidence(case);
         cases.push(("schedulers", format!("{case:?}"), s, r));
     }
     for case in crate::capture_fixtures::wait_counters::WaitCounterCase::ALL {
@@ -277,8 +277,8 @@ fn inputs() -> Vec<(&'static str, String, CollectionDescription, Vec<TelemetryRe
         cases.push(("recent-clients", case.name().into(), s, r));
     }
     for (index, (s, r)) in
-        crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence(
-            crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+        crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::process_cpu_interval_evidence(
+            crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
         )
         .into_iter()
         .enumerate()
@@ -298,7 +298,7 @@ fn field_context(family: &str, source: &CollectionDescription, records: &[Teleme
         }
 
         "schedulers" => {
-            let report = crate::capture_fixtures::own_reports::instance_resources::explained(source, records);
+            let report = crate::capture_fixtures::own_reports::mssql_instance_resources::explained(source, records);
             Some(json!({"instance_resources":report}))
         }
 
@@ -322,7 +322,9 @@ fn field_context(family: &str, source: &CollectionDescription, records: &[Teleme
                 header: None,
                 scope:
                     Some(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, .. },
+                        crate::capture_fixtures::MssqlFact::DatabasePerformanceCountersScope {
+                            native_database, ..
+                        },
                     )),
                 ..
             } = &source.observation

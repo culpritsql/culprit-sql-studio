@@ -1,8 +1,5 @@
 use super::harness::{binding, compose, denied, route_probe, scan_options};
-use culprit_core::{
-    facts::{EngineFact, MssqlFact},
-    telemetry::ReplicationFact,
-};
+use crate::{EngineFact, MssqlFact, telemetry::ReplicationFact};
 use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{

@@ -60,6 +60,12 @@ impl ShareOwn for ClickHouseQueryResources {
     }
 }
 
+impl culprit_model::own_facts::OwnQuery for ClickHouseQueryResources {
+    fn compilation_memory(&self) -> Option<culprit_model::resources::CompilationMemory> {
+        None
+    }
+}
+
 pub fn valid_clickhouse_endpoint(label: &str) -> bool {
     (1..=64).contains(&label.len())
         && label.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))

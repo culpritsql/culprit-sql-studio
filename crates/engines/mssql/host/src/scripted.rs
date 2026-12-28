@@ -15,7 +15,7 @@ mod pool_discovery;
 mod query_store;
 mod table_memory;
 use super::MssqlBinding;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_mssql_provider::native_test_support::scripted::{self, ScriptError};
 use culprit_provider_contract::{TelemetryProvider, TelemetryRequest};
 

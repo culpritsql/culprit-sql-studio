@@ -93,7 +93,7 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
             culprit_model::coverage::sources::TABLES,
             table.identity.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTable(Box::new(table)),
+                crate::capture_fixtures::MssqlFact::MssqlTable(Box::new(table)),
             )),
         ))]
     };

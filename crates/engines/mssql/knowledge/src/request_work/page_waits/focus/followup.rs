@@ -75,3 +75,47 @@ where
     };
     scope.page_followup(&context, answer).map_or_else(invalid, |followup| Ok((context, followup)))
 }
+
+pub fn explain_recorded_holders<Source: OwnSource>(
+    source: &Source,
+    row: Option<&Source::Row>,
+    outcome: &culprit_model::SourceOutcome,
+) -> Result<crate::request_work::page_waits::report::holders::PageTaskHolderReport>
+where
+    RequestIn<Source::Row>: Serialize,
+    PageTaskHolderFocus<RequestIn<Source::Row>>: Serialize,
+{
+    use culprit_model::{error_detail::DeliveryProblem, locate_error};
+    let (context, followup) =
+        recorded_followup(source, row).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+    let PageFollowup::Holders { focus, observation } = followup else {
+        return Err(DeliveryProblem::UnsupportedSchema.error());
+    };
+    crate::request_work::page_waits::report::holders::explain_task_holders(focus, &context, observation, Some(outcome))
+}
+
+pub fn explain_recorded_writers<Source: OwnSource>(
+    source: &Source,
+    row: Option<&Source::Row>,
+    outcome: &culprit_model::SourceOutcome,
+    roster: &culprit_model::Roster,
+) -> Result<crate::request_work::page_waits::report::writers::PageWaitWriterReport>
+where
+    RequestIn<Source::Row>: Serialize,
+    PageWaitWriterFocus<RequestIn<Source::Row>>: Serialize,
+{
+    use culprit_model::{error_detail::DeliveryProblem, locate_error};
+    let (context, followup) =
+        recorded_followup(source, row).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+    let PageFollowup::Writers { focus, observation } = followup else {
+        return Err(DeliveryProblem::UnsupportedSchema.error());
+    };
+    let owner = roster.require(&context.target.engine())?;
+    crate::request_work::page_waits::report::writers::explain_writers(
+        focus,
+        &context,
+        observation,
+        Some(outcome),
+        owner,
+    )
+}

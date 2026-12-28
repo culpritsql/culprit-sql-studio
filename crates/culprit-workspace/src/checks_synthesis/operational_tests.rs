@@ -8,7 +8,7 @@ use culprit_mssql::{
     catalog::database_properties::{
         DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertyCode, MssqlDatabaseReplicaRole,
     },
-    resources::space::{OperationalSpace, StoragePopulation},
+    resources::space::{MssqlOperationalSpace, StoragePopulation},
 };
 
 use culprit_mssql_portable::reports::backup::{
@@ -123,10 +123,10 @@ pub(super) fn mssql_database_base(
     base
 }
 
-fn database_log(source: &CollectionDescription) -> OperationalSpace {
+fn database_log(source: &CollectionDescription) -> MssqlOperationalSpace {
     let db_name = source.target.database().unwrap().database.clone();
     let observed_at = source.observation.snapshot().unwrap().observed_until.clone();
-    OperationalSpace {
+    MssqlOperationalSpace {
         kind: FileKind::Log,
         population: StoragePopulation::DatabaseTransactionLog,
         observed_at,
@@ -153,7 +153,7 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
         3,
     );
     let log = database_log(&source);
-    let data = |name: &str, used: u64| OperationalSpace {
+    let data = |name: &str, used: u64| MssqlOperationalSpace {
         kind: FileKind::Data,
         population: StoragePopulation::WritableOnlineDataFilegroups,
         native_name: Some(name.into()),
@@ -165,7 +165,7 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
         TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             source,
             key,
-            culprit_core::facts::MssqlFact::OperationalSpace(Box::new(space)).into(),
+            crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(Box::new(space)).into(),
         ))
     };
     let mut records = vec![
@@ -208,7 +208,7 @@ fn a_storage_read_gap_has_the_same_reason_in_the_report_and_snapshot() {
     let point = TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         source_id::LOG_CAPACITY,
         "database-transaction-log",
-        culprit_core::facts::MssqlFact::OperationalSpace(Box::new(database_log(&source))).into(),
+        crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(Box::new(database_log(&source))).into(),
     ));
     let buffer = RetainedCaptureBuffer::new(source, "log-coverage", vec![point]);
     let mut original = buffer.projection();
@@ -244,7 +244,7 @@ async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage
     let records = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         source_id::LOG_CAPACITY,
         "database-transaction-log",
-        culprit_core::facts::MssqlFact::OperationalSpace(Box::new(space)).into(),
+        crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(Box::new(space)).into(),
     ))];
     let capture = seal_operational(source, records).await;
     let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
@@ -441,7 +441,7 @@ async fn retained_cleanup_preserves_an_unknown_log_count_and_zero_vs_unmeasured_
         let (source, mut records) = crate::capture_fixtures::cleanup::cleanup_evidence(case);
         let TelemetryRecord::Operational(row) = &mut records[0] else { unreachable!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+            crate::capture_fixtures::MssqlFact::MssqlCleanupHorizon(horizon),
         )) = &mut row.body
         else {
             unreachable!()
@@ -1324,10 +1324,12 @@ fn azure_backup_input(records: u32) -> (DatabaseIdentity, CollectionDescription,
                 }],
             },
             header: None,
-            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
-                scope: Box::new(scope.clone()),
-                database_writable: true,
-            })),
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::MssqlFact::BackupHistoryScope {
+                    scope: Box::new(scope.clone()),
+                    database_writable: true,
+                },
+            )),
         },
     };
     let backup_obs = MssqlBackupHistoryObservation {
@@ -1355,7 +1357,7 @@ fn backup_history_row(backup_obs: MssqlBackupHistoryObservation) -> TelemetryRec
         MSSQL_BACKUP_HISTORY_SOURCE,
         backup_obs.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlBackupHistory(Box::new(backup_obs)),
+            crate::capture_fixtures::MssqlFact::MssqlBackupHistory(Box::new(backup_obs)),
         )),
     ))
 }
@@ -1380,8 +1382,9 @@ fn an_empty_backup_history_never_becomes_the_age_of_a_backup() {
     let (_, mut source, _) = azure_backup_input(0);
     let SourceObservation::Snapshot {
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
-                scope, ..
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::BackupHistoryScope {
+                scope,
+                ..
             })),
         ..
     } = &mut source.observation
@@ -1503,7 +1506,7 @@ async fn retained_checkdb_age_requires_complete_writable_instance_scope() {
             DATABASE_PROPERTIES_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::DatabaseProperties(Box::new(point)),
+                crate::capture_fixtures::MssqlFact::DatabaseProperties(Box::new(point)),
             )),
         ));
         assert!(source.partition_is_consistent());
@@ -1594,10 +1597,12 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
                 }],
             },
             header: None,
-            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
-                scope: Box::new(hs_scope),
-                database_writable: true,
-            })),
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::MssqlFact::BackupHistoryScope {
+                    scope: Box::new(hs_scope),
+                    database_writable: true,
+                },
+            )),
         },
     };
     let hs_buf = RetainedCaptureBuffer::new(hs_source, "azure-hyperscale-backup-1", vec![]);
@@ -1620,7 +1625,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         DATABASE_PROPERTIES_SOURCE,
         local_props.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::DatabaseProperties(Box::new(local_props)),
+            crate::capture_fixtures::MssqlFact::DatabaseProperties(Box::new(local_props)),
         )),
     ));
     let local_capture = seal_operational(local_source.clone(), vec![local_row.clone()]).await;
@@ -1649,7 +1654,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         DATABASE_PROPERTIES_SOURCE,
         azure_props.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::DatabaseProperties(Box::new(azure_props)),
+            crate::capture_fixtures::MssqlFact::DatabaseProperties(Box::new(azure_props)),
         )),
     ));
     let azure_capture = seal_operational(azure_props_source, vec![azure_row]).await;

@@ -32,6 +32,8 @@ pub use section::{SECTION, build_section, from_retained, from_scan};
 
 pub const SOURCE: &str = "suspect_pages";
 pub const CAPTURE_SOURCE: &str = "suspect-page-history-state";
+pub const MSSQL_SUSPECT_PAGES_KIND: crate::own_reports::MssqlReportKind =
+    crate::own_reports::MssqlReportKind::SuspectPages;
 pub const MAX_ROWS: u32 = 1;
 /// How many damaged pages the query names, the ones that were seen last. `TOP` in [`QUERY`] is the same number.
 pub const MAX_PAGES: usize = 10;
@@ -225,7 +227,7 @@ pub trait PageHistorySample {
 impl<Row: OwnRow> PageHistorySample for Row {
     fn page_history(&self) -> Option<&SuspectPageSample> {
         let fact: &FactIn<Row> = self.lend()?;
-        let MssqlFact::SuspectPages(sample) = fact else { return None };
+        let MssqlFact::MssqlSuspectPages(sample) = fact else { return None };
         (StoredRow::is_valid(self) && self.sample().is_plain()).then_some(sample)
     }
 }
@@ -528,7 +530,7 @@ pub(crate) fn explain_saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Re
         },
     };
     let rows = read.rows.iter().map(|row| match row.own()? {
-        MssqlFact::SuspectPages(sample) if row.sample.is_plain() => Ok(&**sample),
+        MssqlFact::MssqlSuspectPages(sample) if row.sample.is_plain() => Ok(&**sample),
         _ => invalid(),
     });
     (READ.selected.section)(&READ.retain(description, rows, read.is_complete())?)

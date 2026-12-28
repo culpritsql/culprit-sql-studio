@@ -5,7 +5,7 @@ use crate::{
     resources::{
         files::{MssqlDatabaseFile, StorageFileSizeBasis},
         space::{
-            OperationalSpace, StoragePopulation,
+            MssqlOperationalSpace, StoragePopulation,
             read::{StoragePoint, StorageSample},
         },
     },
@@ -60,7 +60,7 @@ fn unreadable(id: u32) -> StorageSample {
 /// Space that grows until the disk is full.
 fn space(source: &str, key: &str, population: StoragePopulation, [total, used]: [u64; 2]) -> StorageSample {
     let kind = if source == LOG_CAPACITY_SOURCE { FileKind::Log } else { FileKind::Data };
-    let space = OperationalSpace {
+    let space = MssqlOperationalSpace {
         kind,
         population,
         observed_at: AT.into(),

@@ -4,7 +4,7 @@ use super::{
     query_store_definitions::bind_query_store_page,
     query_store_history::{bind_query_store_completion, bind_query_store_source},
 };
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_mssql::query_store::history::{HistoryMetadata, HistoryRecheck, HistoryRow};
 use culprit_protocol::{CollectionReadFields, HistoryBinding, TelemetryStream};

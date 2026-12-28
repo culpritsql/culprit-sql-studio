@@ -5,7 +5,7 @@ use culprit_mssql::backup_history;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 

@@ -7,7 +7,7 @@ use scripted::full_text as rows;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::full_text_populations_selection(Box::new(rows::selection())),
+        selection: crate::selections::full_text_populations_selection(Box::new(rows::selection())),
         budget: CollectionBudget::default(),
     }
 }
@@ -44,7 +44,7 @@ async fn selected_original_rows_finish_on_the_same_native_owner_and_close_once()
         assert_eq!(output.len(), 1);
         let TelemetryRecord::Operational(row) = &output[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlFullTextPopulation(point),
+            crate::MssqlFact::MssqlFullTextPopulation(point),
         )) = &row.body
         else {
             panic!()

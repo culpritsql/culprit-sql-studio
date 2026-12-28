@@ -67,7 +67,7 @@ export function readSharedHealth(report: Report, pressure: Pressure | null, pres
     requestMemory: requests,
     requestIssue: observationReadIssue(requests?.evidence.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, sources, requested?.collect_request_memory === true),
     sessionMemory: sessions,
-    sessionIssue: observationReadIssue(sessions?.evidence.source ?? SOURCE_IDS.SESSION_MEMORY, sources, requested?.collect_session_memory === true),
+    sessionIssue: observationReadIssue(sessions?.evidence.source ?? SOURCE_IDS.SESSION_MEMORY, sources, requested?.optional_sources?.includes(SOURCE_IDS.SESSION_MEMORY) === true),
     instance: presentation.instance,
     statementWork: statementWorkOf(snapshot),
     statementWorkReport: sectionBody(report, "shared", "statement_work"),

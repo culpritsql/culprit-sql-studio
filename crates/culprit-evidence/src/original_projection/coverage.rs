@@ -162,15 +162,7 @@ mod tests {
         others: &[],
         retained_plans: None,
         query_history: None,
-        optional: OptionalSources {
-            request_memory: &[],
-            session_memory: &[],
-            page_wait_targets: &[],
-            task_space: &[],
-            memory_failures: &[],
-            native_failures: &[],
-            shared_resources: &[],
-        },
+        optional: OptionalSources::NONE,
         in_app: &[],
     };
 

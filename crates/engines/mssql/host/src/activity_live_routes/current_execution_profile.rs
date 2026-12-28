@@ -14,10 +14,8 @@ use culprit_mssql::request_work::{
 use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::{current_request_work as current, *};
-use culprit_core::{
-    Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
-};
+use crate::{EngineFact, MssqlFact};
+use culprit_core::{Observation, ObservationBody};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, error_detail::CollectionStop,
     identity::FocusedRequestMembership, plan::digest, workload::StatementOrigin,

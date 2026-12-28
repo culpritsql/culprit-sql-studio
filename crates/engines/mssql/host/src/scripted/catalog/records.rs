@@ -43,9 +43,9 @@ async fn a_changed_partition_function_gets_a_new_version_and_its_date_stays_hidd
     else {
         panic!("partition definition")
     };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlPartitionBoundary(boundary),
-    )) = &record.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlPartitionBoundary(
+        boundary,
+    ))) = &record.fact
     else {
         panic!("partition boundary")
     };
@@ -53,9 +53,9 @@ async fn a_changed_partition_function_gets_a_new_version_and_its_date_stays_hidd
     changed.function_modified_without_offset = "2026-11-02T09:00:00.0070000".into();
     let revised = ObjectDefinitionRecord::new(
         record.source.clone(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlPartitionBoundary(Box::new(changed)),
-        )),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlPartitionBoundary(
+            Box::new(changed),
+        ))),
     )
     .unwrap();
     assert_eq!(record.key, revised.key);
@@ -117,9 +117,9 @@ async fn trigger_definition_version_tracks_disabled_flag_changes_with_same_key()
     else {
         panic!("trigger definition")
     };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlDmlTrigger(trigger),
-    )) = &record.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlDmlTrigger(
+        trigger,
+    ))) = &record.fact
     else {
         panic!("trigger")
     };
@@ -127,9 +127,9 @@ async fn trigger_definition_version_tracks_disabled_flag_changes_with_same_key()
     disabled.disabled = true;
     let changed = ObjectDefinitionRecord::new(
         record.source.clone(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlDmlTrigger(Box::new(disabled)),
-        )),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlDmlTrigger(
+            Box::new(disabled),
+        ))),
     )
     .unwrap();
     assert_eq!(record.key, changed.key);
@@ -144,9 +144,8 @@ async fn foreign_key_definitions_keep_object_identity_while_versions_follow_nati
         panic!("foreign key definition")
     };
     assert!(first.is_valid());
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlForeignKey(native),
-    )) = &first.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlForeignKey(native))) =
+        &first.fact
     else {
         panic!("foreign key")
     };
@@ -154,9 +153,9 @@ async fn foreign_key_definitions_keep_object_identity_while_versions_follow_nati
     changed.disabled = false;
     let second = ObjectDefinitionRecord::new(
         first.source.clone(),
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(changed)),
-        )),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlForeignKey(
+            Box::new(changed),
+        ))),
     )
     .unwrap();
     assert_eq!(first.key, second.key);
@@ -191,9 +190,8 @@ async fn foreign_key_definition_replay_keeps_ids_but_conflicting_versions_cannot
     };
     let record = stream_one(CatalogRead::ForeignKeys, native::row(CatalogRead::ForeignKeys)).await;
     let TelemetryRecord::ObjectDefinition(definition) = &record else { panic!("foreign key definition") };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlForeignKey(fact),
-    )) = &definition.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlForeignKey(fact))) =
+        &definition.fact
     else {
         panic!("foreign key")
     };
@@ -217,9 +215,9 @@ async fn foreign_key_definition_replay_keeps_ids_but_conflicting_versions_cannot
     let version = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
             definition.source.clone(),
-            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(changed)),
-            )),
+            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlForeignKey(
+                Box::new(changed),
+            ))),
         )
         .unwrap(),
     );
@@ -251,16 +249,15 @@ async fn decoded_foreign_key_cannot_replay_with_a_parent_from_another_native_dat
     roster.admit_value(&restored).unwrap();
     assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
 
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlForeignKey(raw),
-    )) = &original.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlForeignKey(raw))) =
+        &original.fact
     else {
         panic!("foreign key")
     };
     let mut foreign_parent = raw.as_ref().clone();
     foreign_parent.parent.database_id += 1;
     let contradictory = ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(foreign_parent)),
+        crate::MssqlFact::MssqlForeignKey(Box::new(foreign_parent)),
     ));
     assert!(roster.admit_value(&contradictory).is_err());
     assert!(ObjectDefinitionRecord::new("foreign_keys".into(), contradictory).is_err());

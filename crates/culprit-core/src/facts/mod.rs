@@ -1,20 +1,17 @@
 //! Closed per-engine fact catalogs across live scans, background captures, and warehouse storage.
 //!
-//! Each engine defines **one** fact enum (`MssqlFact`, `PostgresFact`, `MysqlFact`, `YugabyteFact`, `ClickhouseFact`,
-//! `SqliteFact`), carried inside [`EngineFact`]. Shared code may inspect portable [`crate::ObservationBody`] variants;
-//! only `<engine>` modules (`engines/<engine>/provider`, `checks/<engine>`, `views/<engine>`) may name or match any
-//! per-engine fact enum.
+//! Each engine defines **one** fact enum, carried inside [`EngineFact`]. Shared code inspects portable
+//! [`crate::ObservationBody`] variants and asks [`EngineFact`] through generated trait groups.
 
 #[cfg(test)]
 export_bindings!(EngineFact,);
 
 mod ask;
-pub(crate) use ask::{ask, native_fact};
+pub(crate) use ask::ask;
 mod failures;
 pub(crate) use failures::FailureHistory;
 pub use failures::NativeFailureRead;
 mod lock_reads;
-pub mod mssql;
 mod observation;
 mod request_work;
 pub(crate) use request_work::RequestWorkRules;
@@ -34,7 +31,6 @@ use culprit_checks::views::jobs::ScheduleView;
 use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::required_answers::RequiredAnswers;
 use culprit_protocol::{CollectionStop, SampleHistoryHeader};
-pub use mssql::MssqlFact;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -183,7 +179,7 @@ impl EngineFact {
         ask!(every, self, |fact| fact.native_engine())
     }
 
-    /// Select the physical sample owner once. SQLite currently contributes snapshot facts only.
+    /// Select the physical sample owner once. Engines without sample facts contribute snapshot facts only.
     pub(crate) fn sample_payload(&self) -> Option<&dyn culprit_protocol::SamplePayload> {
         ask!(samples, self, |fact| Some(fact), None)
     }
@@ -437,6 +433,8 @@ impl Snapshot {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::mssql::{self, MssqlFact};
 
 mod questions;
 mod report_projection;

@@ -4,7 +4,7 @@ use culprit_model::Counter;
 use culprit_mssql::{operations::transactions::MssqlCleanupHorizon, resources::session_read::NativeReadSettlement};
 
 use super::{Captured, OwnedCaptures};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::{NativeActivityIdentity, error_detail::CollectionStop, time::ObservationBounds};
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, error::Result};
 use culprit_mssql::row::invalid_data;
@@ -140,7 +140,7 @@ fn horizon(captured: &Captured) -> &MssqlCleanupHorizon {
         .find_map(|row| match &row.record {
             TelemetryRecord::Operational(row) => match &row.body {
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+                    crate::MssqlFact::MssqlCleanupHorizon(horizon),
                 )) => Some(horizon),
                 _ => None,
             },
@@ -168,7 +168,7 @@ fn version_kibibytes(captured: &Captured) -> u64 {
 fn source_session(captured: &Captured) -> &NativeActivityIdentity {
     let metrics = captured.manifest.read_metrics.as_ref().expect("original source metrics");
     let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+        crate::MssqlFact::MssqlSessionReadWork(work),
     )) = metrics.native_session_work.as_deref().expect("native source-session facts")
     else {
         panic!()
@@ -202,9 +202,9 @@ fn report(captured: &Captured) -> Result<CleanupReport> {
                 if matches!(
                     row.body,
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(_)
+                        crate::MssqlFact::MssqlCleanupHorizon(_)
                     )) | culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(_)
+                        crate::MssqlFact::MssqlPersistentVersionStore(_)
                     ))
                 ) =>
             {

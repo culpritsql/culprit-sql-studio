@@ -1,5 +1,5 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
-//! engine reports, memory grants, spills, scheduled jobs, and schema catalogs).
+//! engine reports, memory grants, scheduled jobs, and schema catalogs).
 mod schema;
 use super::operational::{WindowCapture, name_unexplained};
 use crate::engines::machines;
@@ -43,7 +43,6 @@ pub(super) fn tells_of(
                 )
                 || dataset.stream() == culprit_protocol::TelemetryStream::WaitCounterSamples
                 || EngineReportKind::in_windows(source).next().is_some()
-                || projection.operational_read(dataset).is_some()
                 || projection.spill_definitions(dataset)
         }
         None => {
@@ -241,7 +240,6 @@ fn order_telemetry(telemetry: &mut WindowTelemetry) {
     order_by_clock(&mut telemetry.replication, |point| &point.native_clock);
     order_by_clock(&mut telemetry.engine_reports, |point| &point.native_clock);
     order_by_clock(&mut telemetry.memory_grants, |point| &point.native_clock);
-    order_by_clock(&mut telemetry.spills, |point| &point.native_clock);
     order_by_clock(&mut telemetry.jobs, |point| &point.native_clock);
     culprit_model::deadlock::Deadlock::sort_newest_first(&mut telemetry.deadlocks);
 }

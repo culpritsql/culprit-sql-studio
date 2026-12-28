@@ -1,11 +1,10 @@
 //! Bind a logical database stream to its originally admitted dataset or source question.
 
 use super::{EngineFact, MssqlFact, bind_query_compilation};
-use culprit_core::telemetry::NativeDataset;
+use crate::telemetry::*;
 use culprit_core::{
     Observation,
     read_adapter::{PageBinding, SnapshotRecord},
-    telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;

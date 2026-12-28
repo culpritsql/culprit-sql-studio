@@ -1,7 +1,7 @@
 //! Composed SQL Server readable-secondary-recovery tests driven through the installed SQL Server binding.
 
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::SourceState, error_detail::CollectionStop, plan::digest,
 };

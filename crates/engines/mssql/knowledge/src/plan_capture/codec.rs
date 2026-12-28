@@ -42,6 +42,10 @@ pub fn parse(xml: &str) -> Result<MssqlPlan> {
     finish(plan::parse(xml)?)
 }
 
+pub fn parse_statement(xml: &str, query_hash: Option<&str>) -> Result<MssqlPlan> {
+    finish(plan::parse_statement(xml, query_hash)?)
+}
+
 pub fn parse_native_statement(xml: &str, query_hash: Option<&str>) -> Result<MssqlPlan> {
     finish(plan::parse_native_statement(xml, query_hash)?)
 }

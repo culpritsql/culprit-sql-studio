@@ -18,7 +18,7 @@ use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
 use crate::capture_fixtures::{
-    instance_resources::{InstanceResourceCase, process_cpu_profile::process_cpu_interval},
+    mssql_instance_resources::{InstanceResourceCase, process_cpu_profile::process_cpu_interval},
     own_reports,
 };
 use culprit_core::telemetry::*;
@@ -28,10 +28,10 @@ use culprit_model::coverage::SourceState;
 
 #[test]
 fn the_instance_report_rests_on_its_own_sources_and_refuses_a_row_that_no_source_declares() {
-    use crate::capture_fixtures::instance_resources::instance_resource_evidence;
     use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
+    use crate::capture_fixtures::mssql_instance_resources::instance_resource_evidence;
     use culprit_core::{Observation, retained_synthesis::operational_reports::explain_rows};
-    use own_reports::instance_resources::{KIND, only};
+    use own_reports::mssql_instance_resources::{KIND, only};
 
     let (mut source, points) = instance_resource_evidence(InstanceResourceCase::Exact);
     let (clerks, records) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
@@ -67,12 +67,13 @@ fn the_instance_report_rests_on_its_own_sources_and_refuses_a_row_that_no_source
 
 /// What SQL Server says about the instance that a capture of the archive is about.
 fn replayed(capture: &culprit_core::evidence::EvidenceCapture) -> InstanceResourceReport {
-    own_reports::instance_resources::only(&own_reports::instance_resources::replayed(capture).report).clone()
+    own_reports::mssql_instance_resources::only(&own_reports::mssql_instance_resources::replayed(capture).report)
+        .clone()
 }
 
 #[tokio::test]
 async fn original_processor_cpu_source_replays_separately_from_the_instance_resource_point_without_requery() {
-    use crate::capture_fixtures::instance_resources::{ProcessCpuCase, instance_resource_cpu_evidence};
+    use crate::capture_fixtures::mssql_instance_resources::{ProcessCpuCase, instance_resource_cpu_evidence};
     for case in ProcessCpuCase::ALL {
         let (source, rows) = instance_resource_cpu_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
@@ -110,8 +111,8 @@ async fn original_processor_cpu_source_replays_separately_from_the_instance_reso
 
 #[tokio::test]
 async fn missing_cpu_body_preserves_declared_original_source_and_never_borrows_the_memory_point_clock() {
-    let (source, rows) = crate::capture_fixtures::instance_resources::instance_resource_cpu_evidence(
-        crate::capture_fixtures::instance_resources::ProcessCpuCase::Exact,
+    let (source, rows) = crate::capture_fixtures::mssql_instance_resources::instance_resource_cpu_evidence(
+        crate::capture_fixtures::mssql_instance_resources::ProcessCpuCase::Exact,
     );
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_row(TelemetryStream::OperationalSamples, 4);
@@ -129,15 +130,15 @@ async fn missing_cpu_body_preserves_declared_original_source_and_never_borrows_t
 #[tokio::test]
 async fn instance_points_replay_exact_original_scope_populations_flags_and_pure_meanings_without_database_work() {
     for case in InstanceResourceCase::ALL {
-        let (source, rows) = crate::capture_fixtures::instance_resources::instance_resource_evidence(case);
+        let (source, rows) = crate::capture_fixtures::mssql_instance_resources::instance_resource_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
-        let analysis = own_reports::instance_resources::replayed(&capture);
-        let report = own_reports::instance_resources::only(&analysis.report);
+        let analysis = own_reports::mssql_instance_resources::replayed(&capture);
+        let report = own_reports::mssql_instance_resources::only(&analysis.report);
         assert_eq!(analysis.context.source, source);
-        assert_eq!(*report, own_reports::instance_resources::explained(&source, &rows));
+        assert_eq!(*report, own_reports::mssql_instance_resources::explained(&source, &rows));
         let context = report.context.as_ref().unwrap().native().unwrap();
         assert!(matches!(context.target, CollectionTarget::Shared(_)));
         assert_eq!(context.partition, source.partition);
@@ -149,15 +150,15 @@ async fn instance_points_replay_exact_original_scope_populations_flags_and_pure_
 #[tokio::test]
 async fn absent_instance_body_preserves_original_native_row_count_and_never_hydrates_or_fabricates_zero() {
     let (source, rows) =
-        crate::capture_fixtures::instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
+        crate::capture_fixtures::mssql_instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let opened = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis = own_reports::instance_resources::replayed(&capture);
-    let report = own_reports::instance_resources::only(&analysis.report);
+    let analysis = own_reports::mssql_instance_resources::replayed(&capture);
+    let report = own_reports::mssql_instance_resources::only(&analysis.report);
     assert_eq!(analysis.context.source, source);
     assert_eq!(report.source_state, SourceState::Partial);
     assert_eq!(report.native_source.as_ref().unwrap().records, 1);
@@ -170,7 +171,7 @@ async fn absent_instance_body_preserves_original_native_row_count_and_never_hydr
 
 #[tokio::test]
 async fn original_per_scheduler_rows_replay_all_states_exact_fields_and_independent_native_source_without_requery() {
-    use crate::capture_fixtures::instance_resources::schedulers::{
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::{
         SchedulerCase, instance_resource_scheduler_evidence,
     };
     for case in SchedulerCase::ALL {
@@ -235,9 +236,10 @@ async fn original_per_scheduler_rows_replay_all_states_exact_fields_and_independ
 
 #[tokio::test]
 async fn missing_scheduler_bodies_preserve_the_original_count_without_borrowing_aggregate_population_or_clock() {
-    let (source, rows) = crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence(
-        crate::capture_fixtures::instance_resources::schedulers::SchedulerCase::Exact,
-    );
+    let (source, rows) =
+        crate::capture_fixtures::mssql_instance_resources::schedulers::instance_resource_scheduler_evidence(
+            crate::capture_fixtures::mssql_instance_resources::schedulers::SchedulerCase::Exact,
+        );
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_row(TelemetryStream::OperationalSamples, 1);
     let opened = fixture.recovery_object_reads();
@@ -257,8 +259,8 @@ async fn missing_scheduler_bodies_preserve_the_original_count_without_borrowing_
 #[tokio::test]
 async fn successful_scheduler_originals_survive_an_independently_unavailable_instance_resource_family() {
     let (mut source, mut rows) =
-        crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence(
-            crate::capture_fixtures::instance_resources::schedulers::SchedulerCase::Exact,
+        crate::capture_fixtures::mssql_instance_resources::schedulers::instance_resource_scheduler_evidence(
+            crate::capture_fixtures::mssql_instance_resources::schedulers::SchedulerCase::Exact,
         );
     rows.remove(0);
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
@@ -286,7 +288,7 @@ async fn successful_scheduler_originals_survive_an_independently_unavailable_ins
 
 #[tokio::test]
 async fn modern_scheduler_originals_keep_layout_absence_nulls_and_unqualified_spinlock_zero_or_positive_separate() {
-    use crate::capture_fixtures::instance_resources::schedulers::{
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::{
         SchedulerCase, instance_resource_scheduler_evidence,
     };
     for case in [
@@ -442,7 +444,7 @@ fn foreign_or_unknown_native_node_owner_dataset_or_counter_semantics_cannot_expo
 
 #[tokio::test]
 async fn boxed_cpu_original_pairs_preserve_exact_numerators_rosters_reset_and_capacity_without_requery() {
-    use crate::capture_fixtures::instance_resources::process_cpu_profile::{
+    use crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::{
         ProcessCpuIntervalCase, process_cpu_interval_evidence, process_cpu_interval_originals,
     };
     for case in ProcessCpuIntervalCase::ALL {
@@ -454,10 +456,10 @@ async fn boxed_cpu_original_pairs_preserve_exact_numerators_rosters_reset_and_ca
         let right = second.read_families(&[EvidenceFamily::OperationalSamples]).await;
         crate::capture_fixtures::assert_operational_capture(&left, &a, &ar);
         crate::capture_fixtures::assert_operational_capture(&right, &b, &br);
-        crate::capture_fixtures::instance_resources::process_cpu_profile::assert_process_cpu_history_capture(
+        crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::assert_process_cpu_history_capture(
             &left, case,
         );
-        crate::capture_fixtures::instance_resources::process_cpu_profile::assert_process_cpu_history_capture(
+        crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::assert_process_cpu_history_capture(
             &right, case,
         );
         let report = replayed(&right);
@@ -512,7 +514,7 @@ async fn boxed_cpu_original_pairs_preserve_exact_numerators_rosters_reset_and_ca
 }
 #[tokio::test]
 async fn missing_pool_body_cannot_become_measured_cpu_but_independent_ring_history_remains_visible() {
-    use crate::capture_fixtures::instance_resources::process_cpu_profile::{
+    use crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::{
         ProcessCpuIntervalCase, process_cpu_interval_evidence, process_cpu_interval_originals,
     };
     let [(source, rows), _] = process_cpu_interval_evidence(ProcessCpuIntervalCase::Exact);
@@ -540,8 +542,8 @@ async fn missing_pool_body_cannot_become_measured_cpu_but_independent_ring_histo
 fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and_after_sharing() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let [a, b] = crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals(
-        crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+    let [a, b] = crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::process_cpu_interval_originals(
+        crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
     );
     let mut snapshot: Box<culprit_core::SnapshotDraft> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
@@ -589,8 +591,8 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
 fn boxed_cpu_nonadvancing_ticks_overlapping_acquisition_or_inconsistent_pool_cohorts_refuse_the_interval() {
     for alternative in ["equal-ticks", "backward-ticks", "overlapping-acquisition", "inconsistent-capacity"] {
         let [(a, rows), (mut b, mut other)] =
-            crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence(
-                crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+            crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::process_cpu_interval_evidence(
+                crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
             );
         if alternative == "overlapping-acquisition" {
             let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut b.observation else {
@@ -627,8 +629,8 @@ fn boxed_cpu_nonadvancing_ticks_overlapping_acquisition_or_inconsistent_pool_coh
 #[test]
 fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_receipt() {
     let [first, second] =
-        crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals(
-            crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+        crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::process_cpu_interval_originals(
+            crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
         );
     let mut changed = second.clone();
     let row = changed.observations.iter_mut().find(|row| row.source == MSSQL_CPU_POOLS_SOURCE).unwrap();
@@ -661,14 +663,14 @@ fn replay_cpu_originals(
     owner: culprit_model::Engine,
 ) -> Box<InstanceResourceReport> {
     let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], roster, owner).unwrap();
-    own_reports::instance_resources::section(&report.sections).unwrap().clone()
+    own_reports::mssql_instance_resources::section(&report.sections).unwrap().clone()
 }
 
 #[tokio::test]
 async fn missing_retained_scheduler_body_does_not_become_zero_or_borrow_native_pool_values() {
     let [(source, rows), _] =
-        crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence(
-            crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
+        crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::process_cpu_interval_evidence(
+            crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
         );
     let ordinal = rows
         .iter()

@@ -7,7 +7,8 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::captures::LogicalBinding;
 use crate::outbox_capture;
-use culprit_core::{RecipeQualificationAssessment, telemetry::*};
+use crate::telemetry::*;
+use culprit_core::RecipeQualificationAssessment;
 use culprit_mssql_provider::{
     LogicalRead,
     native_test_support::{CompilationCostFixture, compilation_cost_fixture},
@@ -53,7 +54,7 @@ async fn measurement_capture_uses_nine_original_queries_and_real_same_reader_cou
     assert!(source.observation.execution_context().is_none());
     let metrics = manifest.read_metrics.as_ref().unwrap();
     let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+        crate::MssqlFact::MssqlSessionReadWork(work),
     )) = metrics.native_session_work.as_deref().unwrap()
     else {
         panic!()
@@ -89,7 +90,7 @@ async fn measurement_capture_uses_nine_original_queries_and_real_same_reader_cou
 
 fn native_interval(manifest: &mut CollectionManifest) -> &mut MssqlSessionReadInterval {
     let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+        crate::MssqlFact::MssqlSessionReadWork(work),
     )) = manifest.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap()
     else {
         panic!()
@@ -137,7 +138,7 @@ async fn malformed_foreign_or_unsettled_proof_cannot_acquire_native_measurement_
             "tracked-active" => changed.read_metrics.as_mut().unwrap().active_tasks = 1,
             "active" => {
                 let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+                    crate::MssqlFact::MssqlSessionReadWork(work),
                 )) = changed.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap()
                 else {
                     panic!()
@@ -146,7 +147,7 @@ async fn malformed_foreign_or_unsettled_proof_cannot_acquire_native_measurement_
             }
             "unconfirmed" => {
                 let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+                    crate::MssqlFact::MssqlSessionReadWork(work),
                 )) = changed.read_metrics.as_mut().unwrap().native_session_work.as_deref_mut().unwrap()
                 else {
                     panic!()
@@ -229,7 +230,7 @@ async fn optional_self_counters_never_break_source_data_or_mint_native_measureme
     let source = manifest.description.as_ref().unwrap();
     assert_eq!(source.observation.snapshot().unwrap().records, 1);
     let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+        crate::MssqlFact::MssqlSessionReadWork(work),
     )) = manifest.read_metrics.as_ref().unwrap().native_session_work.as_deref().unwrap()
     else {
         panic!()
@@ -263,7 +264,7 @@ async fn independent_original_boundaries_and_paid_phases_remove_only_the_partial
         [RecipeQualificationGap::NativeGrantEvidenceUnavailable, RecipeQualificationGap::ActiveCancellationUnproved]
     );
     let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+        crate::MssqlFact::MssqlSessionReadWork(work),
     )) = manifest.read_metrics.as_ref().unwrap().native_session_work.as_deref().unwrap()
     else {
         panic!()
@@ -297,7 +298,7 @@ async fn aggregate_query_exhaustion_preserves_partial_evidence_and_never_borrows
     assert_ne!(manifest.status, CollectionStatus::Complete);
     let metrics = manifest.read_metrics.as_ref().unwrap();
     let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+        crate::MssqlFact::MssqlSessionReadWork(work),
     )) = metrics.native_session_work.as_deref().unwrap()
     else {
         panic!()

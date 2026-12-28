@@ -133,28 +133,13 @@ impl LocalSavedReport<'_> {
 }
 
 impl crate::Workspace {
-    /// Bind the alias and the displayed endpoint to the same row used for replay or provider admission.
-    pub(crate) fn saved_report_route(
-        &self,
-        alias: &str,
-        preference_scope: &str,
-    ) -> Result<crate::connection::SavedRoute> {
-        let route = self
-            .connections()
-            .optional_saved_route(alias)?
-            .ok_or_else(|| culprit_model::error_detail::CollectionStop::SourceChanged.error())?;
-        route.stored.require_scope(preference_scope)?;
-        Ok(route)
-    }
-
     /// Only a latest selection may return no report. An exact selection requires the named report.
     pub fn report_for_target(
         &self,
-        alias: &str,
-        preference_scope: &str,
+        connection: &crate::SelectedConnection<'_>,
         target: ReportTarget<'_>,
     ) -> Result<Option<Report>> {
-        let route = self.saved_report_route(alias, preference_scope)?;
+        let route = connection.route()?;
         let (selection, options) = match target {
             ReportTarget::Latest(options) => (RouteSelection::CachedLatest, options),
             ReportTarget::Exact(id) => (RouteSelection::Exact(id), ReportOptions::default()),
@@ -167,22 +152,17 @@ impl crate::Workspace {
     /// A saved report as the app's window receives it. Nothing is hidden from the person at this computer.
     pub fn report_for_app(
         &self,
-        alias: &str,
-        preference_scope: &str,
+        connection: &crate::SelectedConnection<'_>,
         target: ReportTarget<'_>,
     ) -> Result<Option<culprit_model::PresentedJson>> {
-        self.report_for_target(alias, preference_scope, target)?
+        self.report_for_target(connection, target)?
             .map(|report| present_report_for_app(self.roster(), report))
             .transpose()
     }
 
     /// Bind all subsequent reads to the connection shown in the window.
     pub fn selected_report(&self, selection: &crate::SelectedConnection<'_>) -> Result<LocalSavedReport<'_>> {
-        Ok(LocalSavedReport { workspace: self, route: selection.route()? })
-    }
-
-    pub fn require_local_saved_report(&self, alias: &str) -> Result<LocalSavedReport<'_>> {
-        self.local_saved_report(alias)?.ok_or_else(|| crate::store::connection_not_found(alias))
+        self.local_saved_report_for(selection)
     }
 
     /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
@@ -203,10 +183,8 @@ impl crate::Workspace {
         Ok(culprit_core::analysis::drift_in(&a, &b, a_engine, b_engine))
     }
 
-    /// Capture an exact saved alias before deciding whether the input is a local report file.
-    pub fn local_saved_report(&self, alias: &str) -> Result<Option<LocalSavedReport<'_>>> {
-        let route = self.connections().optional_saved_route(alias)?;
-        Ok(route.map(|route| LocalSavedReport { workspace: self, route }))
+    pub fn local_saved_report_for(&self, connection: &crate::SelectedConnection<'_>) -> Result<LocalSavedReport<'_>> {
+        Ok(LocalSavedReport { workspace: self, route: connection.route()? })
     }
 }
 

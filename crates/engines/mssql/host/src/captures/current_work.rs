@@ -1,7 +1,8 @@
 //! Attach the admitted activity receipt to the native SQL Server current-work point.
 
-use super::capture_binding::CaptureBinding;
-use culprit_core::{adapter_capture, facts::MssqlFact, read_adapter::FrozenObservation, telemetry::*};
+use super::{MssqlFact, capture_binding::CaptureBinding};
+use crate::telemetry::*;
+use culprit_core::{adapter_capture, read_adapter::FrozenObservation};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::request_work::original::{NativeCurrentWorkRead, current_work_origin};

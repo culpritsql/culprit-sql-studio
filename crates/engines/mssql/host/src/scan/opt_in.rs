@@ -1,8 +1,9 @@
 use super::harness::{binding, compose, denied, extend, route_probe, scan_options};
 use culprit_core::{SnapshotDraft as Snapshot, SnapshotOptIn};
-use culprit_model::{coverage::SourceState, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
+use culprit_model::{SourceId, coverage::SourceState, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
 use culprit_mssql::activity::reads::held::fixture::details;
 use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql::sources::{MEMORY_FAILURES, PAGE_WAIT_TARGETS, TASK_SPACE};
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ScriptError, activity_memory_columns, activity_metadata, database_context, instance_epoch, instance_metadata,
     instance_pressure, memory_clerks_row, pool_member, schedulers_columns, schedulers_row,
@@ -12,20 +13,19 @@ use culprit_protocol::SourceShutdown;
 use culprit_provider_contract::ProviderReads;
 use std::sync::Arc;
 
-async fn acquire_pair(handler: scripted::ScanHandler, opt_in: SnapshotOptIn) -> (Snapshot, Snapshot) {
+async fn acquire_pair(handler: scripted::ScanHandler, opt_in: &SnapshotOptIn) -> (Snapshot, Snapshot) {
     let default_driver = binding("fixture.invalid", handler.clone());
     let default = compose(default_driver.acquire("fixture", &scan_options()).await.unwrap());
     assert_eq!(default_driver.source_shutdown(), SourceShutdown::Quiescent);
 
     let mut enabled = scan_options();
     match opt_in {
-        SnapshotOptIn::TaskSpace => enabled.collect_task_space = true,
         SnapshotOptIn::SharedResources => enabled.collect_shared_resources = true,
-        SnapshotOptIn::MemoryFailures => enabled.collect_memory_failures = true,
         SnapshotOptIn::RequestMemory => enabled.collect_request_memory = true,
         SnapshotOptIn::NativeFailures => enabled.collect_native_failures = true,
-        SnapshotOptIn::PageWaitTargets => enabled.collect_page_wait_targets = true,
-        SnapshotOptIn::SessionMemory => unreachable!(),
+        SnapshotOptIn::Own(source) => {
+            enabled.optional_sources.insert(source.clone());
+        }
     }
     let opted_driver = binding("fixture.invalid", handler);
     let opted_in = compose(opted_driver.acquire("fixture", &enabled).await.unwrap());
@@ -33,7 +33,7 @@ async fn acquire_pair(handler: scripted::ScanHandler, opt_in: SnapshotOptIn) -> 
     (default, opted_in)
 }
 
-fn assert_opt_in_contract(opt_in: SnapshotOptIn, default: &Snapshot, opted_in: &Snapshot) {
+fn assert_opt_in_contract(opt_in: &SnapshotOptIn, default: &Snapshot, opted_in: &Snapshot) {
     assert!(!opt_in.has_evidence(default), "{opt_in:?} leaked into default scan");
     assert!(opt_in.has_evidence(opted_in), "{opt_in:?} produced no composed evidence");
 
@@ -280,8 +280,9 @@ async fn opt_in_spec_matches_task_space_coverage() {
         }
         (denied(), None)
     });
-    let (default, opted_in) = acquire_pair(handler, SnapshotOptIn::TaskSpace).await;
-    assert_opt_in_contract(SnapshotOptIn::TaskSpace, &default, &opted_in);
+    let opt_in = SnapshotOptIn::Own(SourceId::from_static(TASK_SPACE.name));
+    let (default, opted_in) = acquire_pair(handler, &opt_in).await;
+    assert_opt_in_contract(&opt_in, &default, &opted_in);
 }
 
 #[tokio::test]
@@ -304,8 +305,8 @@ async fn opt_in_spec_matches_shared_resources_coverage() {
         }
         (denied(), None)
     });
-    let (default, opted_in) = acquire_pair(handler, SnapshotOptIn::SharedResources).await;
-    assert_opt_in_contract(SnapshotOptIn::SharedResources, &default, &opted_in);
+    let (default, opted_in) = acquire_pair(handler, &SnapshotOptIn::SharedResources).await;
+    assert_opt_in_contract(&SnapshotOptIn::SharedResources, &default, &opted_in);
 }
 
 #[tokio::test]
@@ -348,8 +349,9 @@ async fn opt_in_spec_matches_memory_failures_coverage() {
         }
         (denied(), None)
     });
-    let (default, opted_in) = acquire_pair(handler, SnapshotOptIn::MemoryFailures).await;
-    assert_opt_in_contract(SnapshotOptIn::MemoryFailures, &default, &opted_in);
+    let opt_in = SnapshotOptIn::Own(SourceId::from_static(MEMORY_FAILURES.name));
+    let (default, opted_in) = acquire_pair(handler, &opt_in).await;
+    assert_opt_in_contract(&opt_in, &default, &opted_in);
 }
 
 #[tokio::test]
@@ -418,14 +420,14 @@ async fn opt_in_spec_matches_request_memory_coverage() {
         }
         (denied(), None)
     });
-    let (default, opted_in) = acquire_pair(handler, SnapshotOptIn::RequestMemory).await;
-    assert_opt_in_contract(SnapshotOptIn::RequestMemory, &default, &opted_in);
+    let (default, opted_in) = acquire_pair(handler, &SnapshotOptIn::RequestMemory).await;
+    assert_opt_in_contract(&SnapshotOptIn::RequestMemory, &default, &opted_in);
 }
 
 #[tokio::test]
 async fn opt_in_spec_matches_native_failures_and_agent_inventory_binding() {
-    let (default, opted_in) = acquire_pair(agent_handler(false), SnapshotOptIn::NativeFailures).await;
-    assert_opt_in_contract(SnapshotOptIn::NativeFailures, &default, &opted_in);
+    let (default, opted_in) = acquire_pair(agent_handler(false), &SnapshotOptIn::NativeFailures).await;
+    assert_opt_in_contract(&SnapshotOptIn::NativeFailures, &default, &opted_in);
     let (jobs, complete) = culprit_mssql::facts::scan::agent_jobs(&opted_in).unwrap();
     assert!(complete && jobs.is_valid_read(true));
 
@@ -466,6 +468,7 @@ async fn opt_in_spec_matches_page_wait_targets_coverage() {
         }
         (denied(), None)
     });
-    let (default, opted_in) = acquire_pair(handler, SnapshotOptIn::PageWaitTargets).await;
-    assert_opt_in_contract(SnapshotOptIn::PageWaitTargets, &default, &opted_in);
+    let opt_in = SnapshotOptIn::Own(SourceId::from_static(PAGE_WAIT_TARGETS.name));
+    let (default, opted_in) = acquire_pair(handler, &opt_in).await;
+    assert_opt_in_contract(&opt_in, &default, &opted_in);
 }

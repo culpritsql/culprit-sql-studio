@@ -169,7 +169,9 @@ async fn a_report_of_another_connection_is_refused_by_every_saved_reader() {
     );
     let saved = scan(&ws).await.unwrap();
     let path = ws.reports().directory("shop").unwrap().join(format!("{}.json", saved.snapshot.id));
-    let local = ws.require_local_saved_report("shop").unwrap();
+    let connections = ws.connections();
+    let shop = connections.select("shop").unwrap();
+    let local = ws.local_saved_report_for(&shop).unwrap();
     let mut claimed = serde_json::to_value(&saved).unwrap();
     std::fs::write(&path, serde_json::to_vec(&claimed).unwrap()).unwrap();
     assert!(local.report().unwrap().is_some(), "a report without an owner is read from its folder");

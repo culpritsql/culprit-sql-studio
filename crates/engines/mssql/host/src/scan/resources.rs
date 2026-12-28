@@ -94,10 +94,7 @@ async fn azure_scan_composes_resource_samples_replica_roles_and_deployment_basis
     assert_eq!(displayed.at, exported.at);
     assert_eq!(exported.metrics.len(), 11);
     assert_eq!(exported.replica_id, None);
-    assert_eq!(
-        exported.replica_role,
-        Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary))
-    );
+    assert_eq!(exported.replica_role, Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::Primary)));
     let metric =
         |key: &str, scope| exported.metrics.iter().find(|metric| metric.key == key && metric.scope == scope).unwrap();
     assert_eq!(displayed.cpu_pct, Some(0.0));
@@ -124,9 +121,7 @@ async fn azure_scan_composes_resource_samples_replica_roles_and_deployment_basis
         assert_eq!(measurement.replica_id, None, "profile ReplicaID does not bind an earlier row");
         assert_eq!(
             measurement.replica_role,
-            Some(NativeResourceReplicaRole::MssqlDbResourceStats(
-                MssqlResourceReplicaRole::from_native_code(role).unwrap()
-            ))
+            Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::from_native_code(role).unwrap()))
         );
         let encoded = serde_json::to_string(&sample).unwrap();
         assert!(!encoded.contains("f0c14b54-c8bc-4e56-af8c-cf991caa9401"));
@@ -294,7 +289,7 @@ async fn pool_resource_history_and_settings_bind_shared_measurements_and_setting
     .unwrap();
     let settings_request = CollectionRequest {
         subject: pool_subject,
-        selection: culprit_core::facts::mssql::resource_pool_settings_selection(),
+        selection: crate::selections::resource_pool_settings_selection(),
         budget: pool_settings_budget(&CollectionBudget::default()),
     };
     let mut source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&settings_request)).unwrap();

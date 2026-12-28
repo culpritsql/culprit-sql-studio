@@ -3,11 +3,10 @@ use super::{
     SnapshotCaptureHeader, SourceObservation, SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture,
     current_execution_profile_fixture, current_execution_profile_fixture_without_exchange_wait,
 };
-use culprit_core::telemetry::{
-    CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite, SourceReadAnswer, SourceReadPrerequisite,
-    SourceReadStageState,
-};
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticSignal;
+use crate::capture_fixtures::mssql_test_ext::{CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite};
+use culprit_core::telemetry::EngineSignal;
+use culprit_core::telemetry::{SourceReadAnswer, SourceReadPrerequisite, SourceReadStageState};
 use culprit_model::{coverage::StateSourceCoverage, plan::digest};
 use culprit_mssql::request_work::execution_profile::MssqlExecutionProfiles;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -167,7 +166,7 @@ fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_c
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                            crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
                         )),
                     ..
                 }) = &mut row.record
@@ -222,7 +221,7 @@ fn execution_profile_explanation_and_reuse_require_the_original_native_point_key
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
             )),
         ..
     }) = &fixture.row.record

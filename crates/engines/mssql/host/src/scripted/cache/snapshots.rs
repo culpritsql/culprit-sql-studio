@@ -72,7 +72,7 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
         assert!(next_cursor.is_none());
         let TelemetryRecord::Operational(record) = &records[0] else { panic!("runtime observation") };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
+            crate::MssqlFact::MssqlCachedRuntime(runtime),
         )) = &record.body
         else {
             panic!("cache runtime")
@@ -170,7 +170,7 @@ async fn an_input_is_bound_to_the_original_stream_and_only_to_a_plan_of_its_own_
         };
         let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!() };
         let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+            crate::MssqlFact::MssqlCachedDefinition(definition),
         )) = &record.fact
         else {
             panic!()
@@ -186,8 +186,7 @@ async fn an_input_is_bound_to_the_original_stream_and_only_to_a_plan_of_its_own_
                 cached_relational_inputs_match(proof, &completed, definition),
                 "final clocks and row counts do not replace the original native scope"
             );
-            let plan =
-                culprit_core::analysis::mssql_plan_capture::parse_cached_definition(definition, &completed).unwrap();
+            let plan = crate::plan_capture::parse_cached_definition(definition, &completed).unwrap();
             assert_eq!(
                 plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
                 culprit_model::plan::facts::RelationalInputKind::TableValuedParameter
@@ -250,9 +249,9 @@ async fn retained_plan_payloads_require_the_same_independent_post_stream_module_
         assert_eq!(records.len(), 1);
         assert!(next_cursor.is_none());
         let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("definition") };
-        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(plan),
-        )) = &record.fact
+        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+            plan,
+        ))) = &record.fact
         else {
             panic!("retained plan")
         };
@@ -296,9 +295,8 @@ async fn unqualified_retained_plan_tokens_keep_raw_counters_with_partial_scope_a
         panic!("retained plan page")
     };
     let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("definition") };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(plan),
-    )) = &record.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(plan))) =
+        &record.fact
     else {
         panic!("retained plan")
     };
@@ -371,7 +369,7 @@ async fn cached_definitions_keep_relational_input_binding_limit_and_literal_vers
         assert_eq!(records.len(), 1);
         let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("definition record") };
         let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+            crate::MssqlFact::MssqlCachedDefinition(definition),
         )) = &record.fact
         else {
             panic!("cached definition fact")

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{
@@ -148,7 +148,7 @@ async fn holder_request() -> CollectionRequest {
     assert!(focus.is_valid());
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::page_task_holders_selection(Box::new(focus)),
+        selection: crate::selections::page_task_holders_selection(Box::new(focus)),
         budget: CollectionBudget::default(),
     }
 }

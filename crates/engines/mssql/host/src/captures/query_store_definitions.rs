@@ -1,6 +1,6 @@
 //! Scope the original Query Store identities and their redacted definitions to the recorded source.
 
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::query_store::history::{HistoryPage, HistoryRow};
@@ -26,7 +26,7 @@ pub(super) fn bind_query_store_page(page: HistoryPage, source: &CollectionDescri
                 if !measurement.is_valid() {
                     return Err(culprit_mssql::row::invalid_data());
                 }
-                measurement.into()
+                crate::bind_fragment(measurement)
             }
         };
         bound.push(record);

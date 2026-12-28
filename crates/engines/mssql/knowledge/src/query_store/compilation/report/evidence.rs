@@ -58,12 +58,16 @@ impl<'a> BoundCompilation<'a> {
 
     pub fn qualify(self, engine: EngineAccess) -> Result<QualifiedCompilation<'a>> {
         engine.require_owner(crate::ID)?;
-        Ok(QualifiedCompilation {
+        Ok(self.qualify_own())
+    }
+
+    pub(crate) fn qualify_own(self) -> QualifiedCompilation<'a> {
+        QualifiedCompilation {
             context: self.context,
             source: self.source,
             definitions: self.definitions,
             cases: self.cases.into_iter().map(interpret).collect(),
-        })
+        }
     }
 }
 

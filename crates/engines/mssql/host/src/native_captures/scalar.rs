@@ -1,6 +1,6 @@
 //! Test native scalar work and replay its own authenticated archive through the installed SQL Server binding.
 use super::{Captured, OwnedCaptures};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::NativePlanIdentity;
 use culprit_mssql::plan_capture::{self, MssqlPlan};
 use culprit_mssql_provider::native_test_support::{

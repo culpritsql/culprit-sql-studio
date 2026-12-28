@@ -47,3 +47,17 @@ impl RetainedPlanProvenance {
             })
     }
 }
+
+impl culprit_protocol::OwnRetainedPlan for RetainedPlanProvenance {
+    fn owner(&self) -> culprit_model::EngineId {
+        self.read.target.engine()
+    }
+
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
+
+    fn matches_request(&self, request: &RetainedActualPlanRequest) -> bool {
+        Self::matches_request(self, request)
+    }
+}

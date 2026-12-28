@@ -1,7 +1,7 @@
 use super::*;
-use crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase;
-use crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence;
-use crate::capture_fixtures::own_reports::instance_resources;
+use crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::ProcessCpuIntervalCase;
+use crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::process_cpu_interval_evidence;
+use crate::capture_fixtures::own_reports::mssql_instance_resources;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -11,7 +11,7 @@ use culprit_protocol::provider_observation::ProviderReadKind;
 /// A saved read of the processors, for the report about the instance.
 fn processors() -> CompletedCaptureAnalysis {
     let dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu));
-    CompletedCaptureAnalysis::from_dataset(instance_resources::ANALYSIS, dataset)
+    CompletedCaptureAnalysis::from_dataset(mssql_instance_resources::ANALYSIS, dataset)
 }
 
 #[tokio::test]
@@ -44,7 +44,7 @@ async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_rep
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert_eq!(culprit_mssql::facts::scan::SavedOriginals::ProcessCpu.iter(&result.requested.snapshot).count(), 2);
-    let report = instance_resources::section(&result.requested.sections).unwrap();
+    let report = mssql_instance_resources::section(&result.requested.sections).unwrap();
     assert!(report.process_cpu_interval.as_ref().unwrap().available);
     assert!(
         result.populations.iter().all(|report| culprit_mssql::facts::scan::SavedOriginals::ProcessCpu
@@ -57,7 +57,7 @@ async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_rep
     drop(first);
     drop(second);
     assert_eq!(
-        serde_json::to_value(instance_resources::section(&workspace.reports().at("shop", &id).unwrap().sections))
+        serde_json::to_value(mssql_instance_resources::section(&workspace.reports().at("shop", &id).unwrap().sections))
             .unwrap(),
         expected
     );
@@ -155,7 +155,9 @@ async fn exact_repeated_originals_remain_idempotent_without_an_invented_two_poin
     .await
     .unwrap();
     assert_eq!(culprit_mssql::facts::scan::SavedOriginals::ProcessCpu.iter(&result.snapshot).count(), 1);
-    assert!(!instance_resources::section(&result.sections).unwrap().process_cpu_interval.as_ref().unwrap().available);
+    assert!(
+        !mssql_instance_resources::section(&result.sections).unwrap().process_cpu_interval.as_ref().unwrap().available
+    );
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }

@@ -18,6 +18,7 @@ impl SavedHistories for RiverFact {
         kind: RiverReport::Mouth,
         place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
         archive: Archive::Masked("tides"),
+        attach_option: None,
         without_query_grant: WithoutQueryGrant::Masked,
         json: |report, policy| Ok(json!({ "tides": report.1, "operator": policy.is_none() })),
         explain: |history| {

@@ -1,8 +1,9 @@
+use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlPrerequisite};
 use culprit_core::evidence::NativeProjection;
 use culprit_core::retained_synthesis::checks_synthesis::explanations::IncidentExplanations;
 use culprit_core::telemetry::{
-    CollectionDescription, DiagnosticEpisode, MssqlAnswer, MssqlPrerequisite, SnapshotCaptureHeader, SourceObservation,
-    SourceReadAnswer, SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TelemetryRecord,
+    CollectionDescription, DiagnosticEpisode, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TelemetryRecord,
 };
 use culprit_model::{
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole},

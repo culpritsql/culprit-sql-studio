@@ -381,6 +381,8 @@ class OneEngine(unittest.TestCase):
             self.assertEqual(self.code(item), 0, item)
         self.assertEqual(self.code("fn oak() {}", "oak/leaves.rs"), 0)
         self.assertEqual(self.code("fn oak() {}", "leaves_tests.rs"), 0)
+        self.write("crates/culprit-protocol/src/warehouse_connection.rs", "fn oak() {}")
+        self.assertEqual(budgets.one_engine_code(self.root), 0)
 
     def test_a_question_only_one_engine_answers_counts(self):
         engines = budgets.QUESTIONS

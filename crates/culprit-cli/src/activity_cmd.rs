@@ -45,9 +45,10 @@ impl ActivityArgs {
 pub(crate) async fn run(ws: &Workspace, args: ActivityArgs, out: &Out) -> Result<u8> {
     let options = args.options()?;
     let mut outbox = Outbox::open(ws.shared_roster(), &args.outbox)?;
+    let connections = ws.connections();
+    let connection = connections.select(&args.connection)?;
     let cancellation = CancellationToken::new();
-    let monitor =
-        ws.monitor_activity(&args.connection, &options, &mut outbox, &cancellation, |event| print(event, out));
+    let monitor = ws.monitor_activity(&connection, &options, &mut outbox, &cancellation, |event| print(event, out));
     let summary = crate::collection_shutdown::run(&cancellation, monitor).await?;
     Ok(if summary.unknown > 0 && summary.complete == 0 { 2 } else { 0 })
 }

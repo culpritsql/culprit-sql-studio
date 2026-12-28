@@ -14,7 +14,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
 use crate::assertions::page_writer::focused_role_matches;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::time::ObservationBounds;
 use culprit_model::{
     error::{Error, Result},
@@ -118,9 +118,9 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
             report_phase(started, "writer-question-unavailable", attempt, &outcomes);
             continue;
         };
-        let DiagnosticFocus::Engine(EngineFocus::Mssql(
-            culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus },
-        )) = *planned
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
+            focus,
+        })) = *planned
         else {
             return Err(invalid("native writer planner returned another question"));
         };
@@ -130,9 +130,8 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
             }
             Ok(())
         })?;
-        let captured = captures
-            .capture(culprit_core::facts::mssql::page_wait_writers_selection(focus.clone()), &cancellation)
-            .await;
+        let captured =
+            captures.capture(crate::selections::page_wait_writers_selection(focus.clone()), &cancellation).await;
         report_phase(started, "writer-source-returned", attempt, &outcomes);
         let captured = captured?;
         require_readable_capture(&captured)?;
@@ -203,10 +202,7 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
             SourceObservation::Snapshot {
                 header: None,
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                        result,
-                        ..
-                    })),
+                    Some(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::FocusedPageWaitScope { result, .. })),
                 ..
             } => focused_role_matches(result, &focus.waiter, original_page, window.context().database_writable),
             _ => context.database_writable == window.context().database_writable,
@@ -221,8 +217,7 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
         }
     }
     // This real ended-request control preserves originals and cannot borrow a new request or current page.
-    let ended =
-        captures.capture(culprit_core::facts::mssql::page_wait_writers_selection(focus.clone()), &cancellation).await?;
+    let ended = captures.capture(crate::selections::page_wait_writers_selection(focus.clone()), &cancellation).await?;
     require_readable_capture(&ended)?;
     let result = writers(&ended, &focus)?;
     if result.target_state == PageWriterTargetState::CurrentMapped
@@ -307,9 +302,8 @@ fn page(captured: &Captured) -> Result<Option<&PageWaitObservation>> {
     let TelemetryRecord::Operational(row) = &row.record else {
         return Err(invalid("native focused page changed stream"));
     };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::PageWait(page),
-    )) = &row.body
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::PageWait(page))) =
+        &row.body
     else {
         return Err(invalid("native focused page changed fact"));
     };
@@ -328,7 +322,7 @@ fn writers<'a>(captured: &'a Captured, focus: &PageWaitWriterFocus) -> Result<&'
         return Err(invalid("native writer source changed stream"));
     };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::PageWaitWriters(current),
+        crate::MssqlFact::PageWaitWriters(current),
     )) = &row.body
     else {
         return Err(invalid("native writer source changed fact"));

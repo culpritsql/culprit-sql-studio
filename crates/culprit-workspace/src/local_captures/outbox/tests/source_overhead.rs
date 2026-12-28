@@ -353,8 +353,11 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
         )
         .unwrap();
         let guard = OperationGuard::new(reader.timeout()).unwrap();
+        let connections = ws.connections();
+        let selected = connections.select("pg-route").unwrap();
         let err = ws
             .analyze_local_capture(
+                &selected,
                 &reader,
                 LocalCaptureRequest {
                     route: Some(LocalCaptureRoute { id: &stored_id, generation: cap_route.generation }),

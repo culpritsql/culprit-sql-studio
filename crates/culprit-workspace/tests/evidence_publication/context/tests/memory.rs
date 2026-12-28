@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::CollectionDescriptionMssqlTestExt;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 
 #[tokio::test]
@@ -47,7 +48,7 @@ async fn a_different_structurally_valid_memory_question_cannot_borrow_the_sealed
     let SourceObservation::Snapshot {
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::FocusedRequestMemoryScope {
                 result,
             })),
         ..

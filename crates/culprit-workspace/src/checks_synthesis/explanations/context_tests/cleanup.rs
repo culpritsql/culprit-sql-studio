@@ -163,7 +163,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
                 row,
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(_)
+                        crate::capture_fixtures::MssqlFact::MssqlPersistentVersionStore(_)
                     )),
                     ..
                 })
@@ -197,7 +197,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
                 &row.row().record,
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(_)
+                        crate::capture_fixtures::MssqlFact::MssqlPersistentVersionStore(_)
                     )),
                     ..
                 })

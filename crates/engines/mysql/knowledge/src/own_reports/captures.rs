@@ -69,10 +69,12 @@ impl Capture {
                 Body::Own(fact) => ReadBody::Own(fact.as_ref()),
                 Body::Distribution(point) => ReadBody::Shared(SharedBody::RuntimeDistribution(point)),
             },
+            receipt: None,
         });
         explain(&OwnRead {
             context: self.context.clone(),
             execution: None,
+            description: None,
             source: self.source,
             capture: &capture,
             dataset: DatasetFields::Native(self.dataset),

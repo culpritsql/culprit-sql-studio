@@ -32,15 +32,9 @@ pub enum WarehousePrimary {
     CachedStatements,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum OperationalWindowRead {
-    CompletedSpills,
-}
-
 /// The native owner decides which captures explain others in a portable window.
 pub trait WarehouseProjection: Send + Sync {
     type Dataset;
 
-    fn operational_read(&self, dataset: Self::Dataset) -> Option<OperationalWindowRead>;
     fn spill_definitions(&self, dataset: Self::Dataset) -> bool;
 }

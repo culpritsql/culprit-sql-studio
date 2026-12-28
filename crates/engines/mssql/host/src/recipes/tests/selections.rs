@@ -15,8 +15,8 @@ use culprit_mssql::{
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
+use crate::selections as binding;
 use culprit_core::Observation;
-use culprit_core::facts::mssql as binding;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, plan::digest, time::SourceContinuity};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
 use culprit_mssql::source_read::{
@@ -27,9 +27,9 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
 };
 use {
-    crate::saved,
+    crate::{MssqlFact, saved},
     culprit_core::{
-        facts::{EngineFact, MssqlFact},
+        facts::EngineFact,
         telemetry::fixture::{
             cases::{ColumnstoreRowgroupCase, FullTextPopulationCase, MssqlMetadataQueueCase, TableMemoryCase},
             recorded,
@@ -311,7 +311,7 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                 let Some(DiagnosticFocus::Blocking { focus, chain }) = source.diagnostic_focus() else {
                     panic!("a blocking receipt names its original participants")
                 };
-                DiagnosticFocus::own(culprit_core::telemetry::MssqlDiagnosticFocus::BlockingStatements { focus, chain })
+                DiagnosticFocus::own(crate::telemetry::MssqlDiagnosticFocus::BlockingStatements { focus, chain })
                     .activity_selection()
                     .unwrap()
             }

@@ -43,7 +43,9 @@ pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::C
                 from_file(ws, path)?
             }
             ReportSource::Alias => {
-                from_connection(ws, &args, out, &mut ws.require_local_saved_report(&args.connection)?).await?
+                let connections = ws.connections();
+                let connection = connections.select(&args.connection)?;
+                from_connection(ws, &args, out, &mut ws.local_saved_report_for(&connection)?).await?
             }
             ReportSource::Saved(mut source) => from_connection(ws, &args, out, &mut source).await?,
         };
@@ -362,7 +364,9 @@ mod tests {
             ..Default::default()
         };
         ws.connections().add(connection("original.invalid")).unwrap();
-        let mut captured = ws.require_local_saved_report("shop.json").unwrap();
+        let connections = ws.connections();
+        let selected = connections.select("shop.json").unwrap();
+        let mut captured = ws.local_saved_report_for(&selected).unwrap();
         let replace = ws.clone();
         BEFORE_SCAN.with(|hook| {
             assert!(
@@ -411,7 +415,9 @@ mod tests {
         let args =
             DashboardArgs { connection: name.clone(), window_days: None, window: None, scan: false, no_live: true };
         let out = Out::new(Format::Json);
-        let mut source = ws.require_local_saved_report(name).unwrap();
+        let connections = ws.connections();
+        let selected = connections.select(name).unwrap();
+        let mut source = ws.local_saved_report_for(&selected).unwrap();
         let saved = from_connection(&ws, &args, &out, &mut source).await.unwrap();
         assert_eq!(saved.database, report.snapshot.server.database);
         let current = source.report().unwrap().unwrap();

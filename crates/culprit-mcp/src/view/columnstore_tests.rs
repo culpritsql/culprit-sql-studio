@@ -1,4 +1,5 @@
 use super::*;
+use culprit_mssql::catalog::projection::MssqlIndexExt;
 use culprit_workspace::presentation::catalog::NativeCatalog;
 
 fn configuration(report: &Report) -> Option<Value> {
@@ -26,7 +27,7 @@ fn fixture() -> Report {
         ]
     });
     target.native = Some(culprit_core::NativeIndexFacts::Mssql(Default::default()));
-    target.mssql_mut().unwrap().columnstore = serde_json::from_value(configuration).unwrap();
+    target.own_mut::<MssqlIndexExt>().unwrap().columnstore = serde_json::from_value(configuration).unwrap();
     report
 }
 
@@ -34,7 +35,7 @@ fn fixture() -> Report {
 fn selected_index_json_keeps_native_null_zero_availability_and_bounded_exact_counts() {
     let mut report = fixture();
     let index = &mut report.snapshot.indexes[0];
-    let metadata = index.mssql_mut().unwrap().columnstore.as_mut().unwrap();
+    let metadata = index.own_mut::<MssqlIndexExt>().unwrap().columnstore.as_mut().unwrap();
     for id in 3..=20 {
         let mut column = metadata.columns[1].clone();
         column.index_column_id = id;
@@ -80,11 +81,19 @@ fn foreign_engine_unavailable_source_changed_index_or_malformed_metadata_cannot_
             }
             "name" => report.snapshot.indexes[0].name = "other-index".into(),
             "owner" => {
-                report.snapshot.indexes[0].mssql_mut().unwrap().columnstore.as_mut().unwrap().table.object_id = 0
+                report.snapshot.indexes[0]
+                    .own_mut::<MssqlIndexExt>()
+                    .unwrap()
+                    .columnstore
+                    .as_mut()
+                    .unwrap()
+                    .table
+                    .object_id = 0
             }
             "ordinal" => {
-                report.snapshot.indexes[0].mssql_mut().unwrap().columnstore.as_mut().unwrap().columns[1]
-                    .column_store_order_ordinal = Some(1)
+                report.snapshot.indexes[0].own_mut::<MssqlIndexExt>().unwrap().columnstore.as_mut().unwrap().columns
+                    [1]
+                .column_store_order_ordinal = Some(1)
             }
             _ => unreachable!(),
         }

@@ -37,6 +37,7 @@ use culprit_model::{Roster, engine_access::EngineAccess, t};
 mod connection_outcomes;
 mod jobs;
 mod maintenance_progress;
+#[cfg(test)]
 pub(crate) mod mssql;
 mod operational_reports;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
@@ -589,14 +590,17 @@ mod tests {
         assert!(!point.contains(&compilation.first_compile_at().unwrap()));
         assert!(!point.contains(&compilation.last_compile_at));
         let rows = native.observations.iter().collect::<Vec<_>>();
-        let expected = crate::analysis::compilation::explain(crate::analysis::compilation::CompilationEvidence {
-            engine: crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-            context: native.context.as_ref(),
-            observations: &rows,
-            source: Some(source),
-            definitions: None,
-        })
-        .unwrap();
+        let expected =
+            culprit_mssql::query_store::compilation::report::evidence::BoundCompilation::without_definitions(
+                native.context.as_ref(),
+                rows.iter().copied(),
+                Some(source),
+            )
+            .unwrap()
+            .qualify(crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .unwrap()
+            .explain(None)
+            .unwrap();
         let original = native.clone();
         let report = {
             let roster =
@@ -605,11 +609,11 @@ mod tests {
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         assert_eq!(
-            serde_json::to_value(report.sections.query_compilation().unwrap()).unwrap(),
+            serde_json::to_value(crate::test_support::query_compilation(&report.sections).unwrap()).unwrap(),
             serde_json::to_value(expected).unwrap()
         );
         assert_eq!(culprit_mssql::facts::scan::query_compilation(&report.snapshot), Some(&original));
-        let entry = &report.sections.query_compilation().unwrap().entries[0];
+        let entry = &crate::test_support::query_compilation(&report.sections).unwrap().entries[0];
         assert!(
             entry.metrics.iter().any(|metric| metric.is("view.compilation.metric.count")
                 && metric.text.as_deref() == Some("9007199254740993"))
@@ -647,7 +651,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let explanation = report.sections.query_compilation().unwrap();
+        let explanation = crate::test_support::query_compilation(&report.sections).unwrap();
         assert_eq!(explanation.source_state, Some(SourceState::Empty));
         assert!(explanation.entries.is_empty());
         assert_eq!(explanation.source_reason.as_deref(), original_source.reason_text());
@@ -686,7 +690,7 @@ mod tests {
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
-            let explanation = report.sections.query_compilation().unwrap();
+            let explanation = crate::test_support::query_compilation(&report.sections).unwrap();
             assert_eq!(explanation.source_state, state);
             assert_eq!(explanation.entries.is_empty(), empty);
             assert_eq!(
@@ -804,7 +808,7 @@ mod tests {
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
-            assert!(report.sections.query_compilation().is_none(), "{defect}");
+            assert!(crate::test_support::query_compilation(&report.sections).is_none(), "{defect}");
             assert_eq!(culprit_mssql::facts::scan::query_compilation(&report.snapshot), Some(&original), "{defect}");
             let failed = report.snapshot.sources.iter().find(|source| *source.source == *original.source).unwrap();
             assert_eq!(failed.state, SourceState::Unavailable);
@@ -1010,7 +1014,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let explanation = report.sections.page_waits().unwrap();
+        let explanation = crate::test_support::page_waits(&report.sections).unwrap();
         assert_eq!(explanation.source_state, Some(SourceState::Partial));
         assert_eq!(explanation.source_reason.as_deref(), Some("bounded coordinator observations"));
         assert!(explanation.entries.is_empty());
@@ -1025,7 +1029,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(report.sections.page_waits().is_none());
+        assert!(crate::test_support::page_waits(&report.sections).is_none());
         let unavailable = report.snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap();
         assert_eq!(unavailable.state, SourceState::Unavailable);
         assert_eq!(unavailable.reason_text(), Some(t!("view.page_waits.invalid_capture").as_str()));
@@ -1109,7 +1113,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(has_memory(&valid) && valid.sections.page_waits().is_some());
+        assert!(has_memory(&valid) && crate::test_support::page_waits(&valid.sections).is_some());
 
         let mut foreign = snapshot.clone();
         culprit_mssql::facts::scan::request_memory_mut(&mut foreign).unwrap().observations[0]
@@ -1126,7 +1130,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(!has_memory(&rejected) && rejected.sections.page_waits().is_none());
+        assert!(!has_memory(&rejected) && crate::test_support::page_waits(&rejected.sections).is_none());
         for source in [&grant.source, &page.source] {
             assert_eq!(
                 rejected.snapshot.sources.iter().find(|outcome| *outcome.source == **source).unwrap().state,
@@ -1160,7 +1164,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(has_memory(&unowned) && unowned.sections.page_waits().is_some());
-        assert_eq!(unowned.sections.page_waits().unwrap().entries.len(), 1);
+        assert!(has_memory(&unowned) && crate::test_support::page_waits(&unowned.sections).is_some());
+        assert_eq!(crate::test_support::page_waits(&unowned.sections).unwrap().entries.len(), 1);
     }
 }

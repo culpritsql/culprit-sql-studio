@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::mssql_test_ext::{MssqlFact, TableMssqlTestExt};
 use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::table_full_text::TableFullTextCase;
 use crate::capture_fixtures::table_full_text::assert_table_metadata_capture;
@@ -6,6 +7,10 @@ use crate::capture_fixtures::table_full_text::table_full_text_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::SourceState;
+use culprit_mssql::catalog::{
+    interpretation::scan::{CatalogScan, Table},
+    projection::MssqlTableExt,
+};
 use culprit_protocol::TelemetryStream;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
@@ -53,9 +58,9 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
                     _ => None,
                 })
                 .unwrap();
-            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTable(table),
-            )) = &original.body
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlTable(
+                table,
+            ))) = &original.body
             else {
                 panic!()
             };
@@ -71,14 +76,13 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
             scan_table.name = table.name.clone();
             scan_table.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
             scan_table.mssql_mut().unwrap().full_text = Some(table.full_text.clone());
-            let mut expected = culprit_core::analysis::table_catalog::full_text_for_tables(
-                &scan,
-                std::slice::from_ref(&scan.tables[0]),
-            )
-            .unwrap()
-            .unwrap()
-            .entries
-            .remove(0);
+            let first = &scan.tables[0];
+            let mut expected = CatalogScan { engine: &scan.server.engine, sources: &scan.sources }
+                .full_text(first.own::<MssqlTableExt>().into_iter().map(|native| Table::from((&first.base, native))))
+                .unwrap()
+                .unwrap()
+                .entries
+                .remove(0);
             expected.observation_key = entry.observation_key.clone();
             assert_eq!(serde_json::to_value(entry).unwrap(), serde_json::to_value(expected).unwrap());
             if table.full_text.index.is_none() {
@@ -128,9 +132,9 @@ async fn original_table_storage_configuration_replays_exactly_without_current_me
         assert_eq!(fixture.recovery_object_reads(), opened);
         for row in capture.records() {
             let TelemetryRecord::Operational(row) = &row.row().record else { panic!() };
-            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTable(table),
-            )) = &row.body
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlTable(
+                table,
+            ))) = &row.body
             else {
                 panic!()
             };
@@ -168,9 +172,9 @@ async fn original_temporal_configuration_keeps_exact_native_fields_and_source_co
         assert_eq!(fixture.recovery_object_reads(), opened);
         for (entry, record) in report.entries.iter().zip(&records) {
             let TelemetryRecord::Operational(row) = record else { panic!() };
-            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTable(table),
-            )) = &row.body
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlTable(
+                table,
+            ))) = &row.body
             else {
                 panic!()
             };

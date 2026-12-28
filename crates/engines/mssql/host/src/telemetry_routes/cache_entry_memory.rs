@@ -6,7 +6,7 @@ use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
 use culprit_mssql::plan_cache::memory::CacheEntryMemoryFocus;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
@@ -208,7 +208,7 @@ async fn focus() -> CacheEntryMemoryFocus {
 fn request(focus: CacheEntryMemoryFocus) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::cache_entry_memory_selection(Box::new(focus)),
+        selection: crate::selections::cache_entry_memory_selection(Box::new(focus)),
         budget: CollectionBudget { page_rows: 1, ..CollectionBudget::default() },
     }
 }

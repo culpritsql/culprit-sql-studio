@@ -374,7 +374,7 @@ async fn pvs_precision_opaque_clocks_and_native_skip_reasons_never_turn_into_an_
         .find_map(|row| match &row.row.record {
             TelemetryRecord::Operational(row) => match &row.body {
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(native),
+                    crate::capture_fixtures::MssqlFact::MssqlPersistentVersionStore(native),
                 )) => Some(native),
                 _ => None,
             },
@@ -433,7 +433,7 @@ async fn native_null_missing_columns_and_zero_keep_different_meanings_and_failur
             .find_map(|row| match &row.row.record {
                 TelemetryRecord::Operational(row) => match &row.body {
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(native),
+                        crate::capture_fixtures::MssqlFact::MssqlPersistentVersionStore(native),
                     )) => Some(native),
                     _ => None,
                 },

@@ -1,4 +1,6 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::own_reports;
+use culprit_core::retained_synthesis::collected_resources::ReportCompanions;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -8,7 +10,20 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::collected_resources;
+
+fn page_server_reads(
+    capture: &culprit_core::evidence::EvidenceCapture,
+    definitions: Option<&culprit_core::evidence::EvidenceCapture>,
+) -> culprit_model::Result<
+    crate::capture_fixtures::own_reports::UnwrappedEngineReport<
+        culprit_mssql::query_store::page_server_reads::report::CapturedPageServerReadReport,
+    >,
+> {
+    own_reports::page_server_reads::unpacked_with(
+        capture,
+        ReportCompanions { query_definitions: definitions, ..Default::default() },
+    )
+}
 use {
     crate::capture_fixtures::compilation_definitions::short_unicode_select,
     crate::common::page_server_definitions::query_store_statement_evidence_cases,
@@ -37,11 +52,10 @@ async fn original_definition_cases_have_the_same_typed_binding_in_compiler_and_p
         } else {
             None
         };
-        let pages = collected_resources::page_server_reads(&runtime, definitions.as_ref()).unwrap();
-        let compilation = collected_resources::compilation_in(
+        let pages = page_server_reads(&runtime, definitions.as_ref()).unwrap();
+        let compilation = own_reports::query_compilation::unpacked_with_in(
             &compiler,
-            None,
-            definitions.as_ref(),
+            ReportCompanions { query_definitions: definitions.as_ref(), ..Default::default() },
             &culprit_portable_roster::builtin_roster(),
         )
         .unwrap();
@@ -94,7 +108,7 @@ async fn an_explicit_same_capture_definition_family_uses_the_identical_original_
     let opens = fixture.recovery_object_reads();
     let runtime = fixture.read_families(RUNTIME).await;
     let definitions = fixture.read_families(DEFINITIONS).await;
-    let analysis = collected_resources::page_server_reads(&runtime, Some(&definitions)).unwrap();
+    let analysis = page_server_reads(&runtime, Some(&definitions)).unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Captured);
     assert!(statement.preview.is_some());
@@ -118,7 +132,7 @@ async fn equal_range_cannot_borrow_a_different_authenticated_original_descriptor
     let left = runtime.read_families(RUNTIME).await;
     let right = definitions.read_families(DEFINITIONS).await;
     assert_eq!(left.range_id(), right.range_id(), "same owned capture tuple under the same delivery contract");
-    assert!(collected_resources::page_server_reads(&left, Some(&right)).is_err());
+    assert!(page_server_reads(&left, Some(&right)).is_err());
 }
 
 #[tokio::test]
@@ -131,7 +145,7 @@ async fn incomplete_definition_read_does_not_remove_original_pages_or_pick_repre
     let opens = definitions.recovery_object_reads();
     let current = runtime.read_families(RUNTIME).await;
     let missing = definitions.read_families(DEFINITIONS).await;
-    let analysis = collected_resources::page_server_reads(&current, Some(&missing)).unwrap();
+    let analysis = page_server_reads(&current, Some(&missing)).unwrap();
     assert!(analysis.report.read_complete);
     assert_eq!(analysis.report.entries[0].executions, "17");
     assert_eq!(analysis.report.entries[0].statement.as_ref().unwrap().binding, QueryStoreStatementBinding::NotObserved);
@@ -152,7 +166,7 @@ async fn a_short_unicode_preview_requires_explicit_bounded_hydration_before_sql_
     let opens = fixture.recovery_object_reads();
     let current = runtime.read_families(RUNTIME).await;
     let preview = fixture.read_families(DEFINITIONS).await;
-    let analysis = collected_resources::page_server_reads(&current, Some(&preview)).unwrap();
+    let analysis = page_server_reads(&current, Some(&preview)).unwrap();
     assert_eq!(analysis.report.entries[0].statement.as_ref().unwrap().binding, QueryStoreStatementBinding::NotObserved);
     assert!(analysis.report.entries[0].statement.as_ref().unwrap().preview.is_none());
     assert_eq!(fixture.recovery_object_reads(), opens);
@@ -178,7 +192,7 @@ async fn a_short_unicode_preview_requires_explicit_bounded_hydration_before_sql_
     let TelemetryRecord::QueryDefinition(hydrated_def) = &hydrated.records()[0].row().record else { panic!() };
     assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
     let expected_preview = format!("{} OPTION(RECOMPILE)", short_unicode_select());
-    let analysis = collected_resources::page_server_reads(&current, Some(&hydrated)).unwrap();
+    let analysis = page_server_reads(&current, Some(&hydrated)).unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
     assert!(!statement.preview_truncated);
@@ -204,7 +218,7 @@ async fn same_capture_binding_does_not_turn_a_unicode_warehouse_prefix_into_a_co
     let opens = fixture.recovery_object_reads();
     let runtime = fixture.read_families(RUNTIME).await;
     let prefix = fixture.read_families(DEFINITIONS).await;
-    let analysis = collected_resources::page_server_reads(&runtime, Some(&prefix)).unwrap();
+    let analysis = page_server_reads(&runtime, Some(&prefix)).unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::NotObserved);
     assert!(statement.preview.is_none() && statement.definition.is_none());
@@ -232,7 +246,7 @@ async fn same_capture_binding_does_not_turn_a_unicode_warehouse_prefix_into_a_co
     let TelemetryRecord::QueryDefinition(hydrated_def) = &definitions.records()[0].row().record else { panic!() };
     assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
     let expected_preview = format!("{} OPTION(RECOMPILE)", short_unicode_select());
-    let analysis = collected_resources::page_server_reads(&runtime, Some(&definitions)).unwrap();
+    let analysis = page_server_reads(&runtime, Some(&definitions)).unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Captured);
     assert!(statement.definition.is_some());

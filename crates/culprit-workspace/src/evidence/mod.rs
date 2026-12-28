@@ -2,7 +2,9 @@
 pub mod capture;
 mod sections;
 pub use crate::presentation::native::window_artifact_choices;
+pub use culprit_core::collected_resource_analysis::CollectedEngineReport;
 use culprit_core::evidence::NativeRange;
+pub use culprit_core::retained_synthesis::collected_resources::ReportCompanions;
 pub use culprit_core::warehouse_projection::{
     BuiltinWarehouseReplies, WarehouseArtifactsTask, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
 };
@@ -12,8 +14,8 @@ pub use culprit_evidence::reader_contract::{
 pub use culprit_warehouse::replay::{
     EvidenceReadPermit, EvidenceRequest, IncidentRequest, NamedWindowQuery, ReadFence, WindowArtifactChoice,
 };
-pub use sections::archive_analyses;
 pub(crate) use sections::archived_report;
+pub use sections::{archive_analyses, archive_analysis_named};
 
 pub type BuiltinWarehouseReplay = culprit_warehouse::replay::ArchiveReplay<NativeRange>;
 pub type EvidenceService = culprit_warehouse::replay::EvidenceService<NativeRange>;

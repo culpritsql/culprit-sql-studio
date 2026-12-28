@@ -93,7 +93,7 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
                 matches!(record,
             TelemetryRecord::Operational(culprit_core::Observation {
                 body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                 )),
                 ..
             }) if grant.resource_observation.is_some())
@@ -106,7 +106,7 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
             matches!(record,
         TelemetryRecord::Operational(culprit_core::Observation {
             body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
             )),
             ..
         }) if grant.state == ExecutionGrantState::Waiting)
@@ -140,7 +140,7 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
             )),
         ..
     }) = &mut changed
@@ -365,7 +365,7 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
         serde_json::from_str::<MssqlColumnDefinition>(include_str!("../../../../fixtures/telemetry-column.json"))
             .unwrap();
     let fact = ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlColumn(Box::new(column)),
+        crate::capture_fixtures::MssqlFact::MssqlColumn(Box::new(column)),
     ));
     let row = ObjectDefinitionRecord::new("columns".into(), fact).unwrap();
     let projected = wire(
@@ -394,10 +394,10 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
         native_source_name: None,
         reset: culprit_model::ResetMarker::Unknown,
     };
-    let row = TelemetryRecord::Tuning(TuningObservation {
+    let row = TelemetryRecord::Tuning(OwnStateObservation {
         source: "query-hints".into(),
-        fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(Box::new(hint)),
+        fact: culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::MssqlTuningQueryHint(
+            Box::new(hint),
         )),
     });
     assert!(row.is_valid());

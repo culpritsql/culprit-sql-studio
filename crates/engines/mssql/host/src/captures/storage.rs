@@ -1,12 +1,15 @@
 //! Bind captured SQL Server storage rows to the native observation union.
-use culprit_core::{Observation, ObservationBody, facts::MssqlFact};
+use super::MssqlFact;
+use culprit_core::{Observation, ObservationBody};
 use culprit_mssql::operations::storage::OperationalRow;
 
 pub(super) fn bind_storage_row(source: &str, row: OperationalRow) -> Observation {
     match row {
-        OperationalRow::Allocation(reading) => {
-            Observation::engine_sample(source, reading.key, MssqlFact::OperationalSpace(Box::new(reading.space)).into())
-        }
+        OperationalRow::Allocation(reading) => Observation::engine_sample(
+            source,
+            reading.key,
+            MssqlFact::MssqlOperationalSpace(Box::new(reading.space)).into(),
+        ),
         OperationalRow::File { key, file } => {
             Observation::engine_sample(source, key, MssqlFact::MssqlDatabaseFile(Box::new(file)).into())
         }

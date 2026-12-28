@@ -39,7 +39,7 @@ pub async fn genuine_collected_sealed_published_property_points_retain_all_origi
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::DatabaseProperties(point),
+                        crate::capture_fixtures::MssqlFact::DatabaseProperties(point),
                     )),
                 ..
             }) = &actual.row().record

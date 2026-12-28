@@ -37,7 +37,7 @@ pub fn output_wait_grant_evidence() -> (CollectionDescription, Vec<TelemetryReco
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                 )),
             ..
         }) = record
@@ -120,7 +120,7 @@ pub fn assert_grant_output_capture(
                     TelemetryRecord::Operational(culprit_core::Observation {
                         body:
                             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                                crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                             )),
                         ..
                     }) => grant.as_ref(),
@@ -185,7 +185,7 @@ pub fn grant_output_evidence(case: GrantOutputCase) -> (CollectionDescription, V
         peer = TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             grant.source.clone(),
             grant.key().unwrap(),
-            culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(grant.clone())).into(),
+            crate::capture_fixtures::MssqlFact::ExecutionGrant(Box::new(grant.clone())).into(),
         ));
         records.push(peer);
     }
@@ -219,7 +219,7 @@ fn grant_mut(record: &mut TelemetryRecord) -> &mut ExecutionGrantObservation {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
             )),
         ..
     }) = record

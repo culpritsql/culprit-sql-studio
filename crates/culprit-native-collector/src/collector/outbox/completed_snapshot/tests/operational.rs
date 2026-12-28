@@ -40,10 +40,10 @@ async fn read(fixture: &LocalCaptureFixture) -> Result<CompletedSnapshot> {
 
 #[tokio::test]
 async fn replaying_verified_schedulers_asks_only_the_engine_that_declared_the_read() {
-    use crate::capture_fixtures::instance_resources::schedulers::{
+    use crate::capture_fixtures::mssql_instance_resources::schedulers::{
         SchedulerCase, instance_resource_scheduler_evidence,
     };
-    use crate::capture_fixtures::own_reports::instance_resources::{ANALYSIS, only};
+    use crate::capture_fixtures::own_reports::mssql_instance_resources::{ANALYSIS, only};
     use culprit_core::LocalSnapshotReport;
     use culprit_model::lookup_observer::observe_policy;
 

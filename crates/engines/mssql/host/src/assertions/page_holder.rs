@@ -4,7 +4,7 @@ use culprit_mssql::request_work::page_waits::holders::PageTaskIdentity;
 
 use culprit_mssql::request_work::page_waits::{capture::ActivityRequestSelector, holders::PageTaskHolderRelation};
 
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::{
     error::{Error, Result},
     wait_resources::WaitResourceKind,

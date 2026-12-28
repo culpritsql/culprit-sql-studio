@@ -24,9 +24,9 @@ pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_indepe
         snapshot,
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                result,
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::MssqlFact::FocusedCompilationAdmissionScope { result },
+            )),
     } = &source.observation
     else {
         panic!()
@@ -36,7 +36,7 @@ pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_indepe
     assert_eq!(snapshot.dataset, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)));
     assert_eq!(observations.len(), 3);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::CompilerWaiter(waiter),
+        crate::capture_fixtures::MssqlFact::CompilerWaiter(waiter),
     )) = &observations[0].body
     else {
         panic!()
@@ -81,7 +81,7 @@ pub async fn a_missing_waiter_or_gateway_keeps_the_original_roster_and_an_explic
             header: None,
             scope:
                 Some(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result },
+                    crate::capture_fixtures::MssqlFact::FocusedCompilationAdmissionScope { result },
                 )),
         } = &capture.source().observation
         else {

@@ -69,7 +69,7 @@ test("language reread replaces derived words and preserves the exact historical 
   await inject(page, pageServerReadReport(1));
   await page.locator('[data-tile="health"]').click();
   await page.evaluate(async ({ apiPath, fixturePath, storePath }) => {
-    const { setNative } = await import(storePath) as typeof import("./report-store");
+    const { setOwn } = await import(storePath) as typeof import("./report-store");
     const client = await (await import(apiPath)).api() as Pick<Api, "latestReport">;
     const original = client.latestReport.bind(client);
     client.latestReport = async (target, windowMinutes, population) => {
@@ -81,7 +81,7 @@ test("language reread replaces derived words and preserves the exact historical 
       }
       const { pageServerReadReport } = await import(fixturePath);
       const refreshed = { ...report, snapshot: { ...report.snapshot, pressure: null, resources: [] } };
-      setNative(refreshed, { kind: "page_server_reads", body: pageServerReadReport(1) });
+      setOwn(refreshed, { engine: "mssql", report: { kind: "page_server_reads", body: pageServerReadReport(1) } });
       return refreshed;
     };
   }, { apiPath: "/src/lib/api.ts", storePath: "/e2e/report-store.ts", fixturePath: "/src/test/page-server-reads.ts" });

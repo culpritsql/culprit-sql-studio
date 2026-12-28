@@ -6780,13 +6780,9 @@
       }
     ],
     "scan_request": {
-      "collect_memory_failures": false,
       "collect_native_failures": false,
-      "collect_page_wait_targets": false,
       "collect_request_memory": false,
-      "collect_session_memory": false,
       "collect_shared_resources": false,
-      "collect_task_space": false,
       "plans": 25,
       "population": "default",
       "top_queries": 60,

@@ -1,7 +1,8 @@
 use culprit_model::plan::PortablePlan;
 use culprit_model::plan::{
     CodecRegistration, ContributionInput, NativeOperand, NativePlanFacts, NativeRuntimeInputRelation, ParsedPlan,
-    PlanCodec, PlanContributions, PlanInsight, PlanView, PlanWire, Probe, RuntimeInputs, SameInputFinding,
+    PlanCodec, PlanContributions, PlanCurrentTypeSchemaView, PlanInsight, PlanView, PlanWire, Probe, RuntimeInputs,
+    SameInputFinding, TypeSchemaJson,
 };
 use culprit_model::{EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result};
 
@@ -53,18 +54,40 @@ pub(super) const fn lift_codec<L: Lift>(codec: &'static LiftedCodec<L>) -> Codec
 }
 
 pub(super) const fn lift_hooks<L: Lift>() -> Option<&'static PlanContributions<AnyNativePlan>> {
-    if L::HOOKS.is_none() {
+    let Some(hooks) = L::HOOKS else {
         return None;
-    }
-    if L::HOOKS.expect("only installed hooks are lifted").runtime_inputs.is_some() {
-        Some(&PlanContributions {
+    };
+    match (hooks.runtime_inputs.is_some(), hooks.project_type_schema.is_some()) {
+        (true, true) => Some(&PlanContributions {
             runtime_inputs: Some(RuntimeInputs { compare: compare_runtime_inputs::<L>, judge_same: judge_same::<L> }),
+            project_type_schema: Some(project_type_schema::<L>),
             insights: insights::<L>,
             view: view::<L>,
-        })
-    } else {
-        Some(&PlanContributions { runtime_inputs: None, insights: insights::<L>, view: view::<L> })
+        }),
+        (true, false) => Some(&PlanContributions {
+            runtime_inputs: Some(RuntimeInputs { compare: compare_runtime_inputs::<L>, judge_same: judge_same::<L> }),
+            project_type_schema: None,
+            insights: insights::<L>,
+            view: view::<L>,
+        }),
+        (false, true) => Some(&PlanContributions {
+            runtime_inputs: None,
+            project_type_schema: Some(project_type_schema::<L>),
+            insights: insights::<L>,
+            view: view::<L>,
+        }),
+        (false, false) => Some(&PlanContributions {
+            runtime_inputs: None,
+            project_type_schema: None,
+            insights: insights::<L>,
+            view: view::<L>,
+        }),
     }
+}
+
+fn project_type_schema<L: Lift>(facts: &AnyNativePlan, words: &PlanCurrentTypeSchemaView) -> Option<TypeSchemaJson> {
+    let project = L::HOOKS.and_then(|hooks| hooks.project_type_schema).expect("only installed hooks are lifted");
+    project(L::project(facts)?, words)
 }
 
 fn compare_runtime_inputs<L: Lift>(

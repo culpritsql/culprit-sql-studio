@@ -1,5 +1,4 @@
 //! Public projections of authenticated local captures. Tool transports keep their own authorization and limits.
-use super::query_history::Fragment;
 use crate::{LocalCapturedAnalysis, LocalSnapshotAnalysis, LocalSnapshotReport};
 use culprit_check_kit::presentation::participant::participant_for;
 use culprit_core::telemetry::CollectionDescription;
@@ -12,7 +11,6 @@ mod blocking;
 mod context;
 mod engine_report;
 mod incident_history;
-mod mssql;
 mod replication;
 mod session_census;
 mod snapshots;
@@ -48,8 +46,6 @@ pub fn allows_analysis(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDis
     match analysis {
         Kind::SourceOverhead | Kind::Jobs | Kind::CatalogObjects | Kind::CatalogMeasurements | Kind::Blocking => true,
         Kind::IncidentHistory
-        | Kind::QueryWaitFragments
-        | Kind::RuntimeFragments
         | Kind::ConnectionOutcomes
         | Kind::Replication
         | Kind::CurrentRequestWork
@@ -57,7 +53,6 @@ pub fn allows_analysis(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDis
         | Kind::MaintenanceProgress
         | Kind::SessionCensus
         | Kind::WaitCounters => false,
-        Kind::Mssql(kind) => mssql::allows_analysis(kind),
         Kind::Engine(kind) => engine_report::allows_analysis(kind),
     }
 }
@@ -84,14 +79,6 @@ fn public_json_inner(analysis: LocalCapturedAnalysis, policy: Option<SqlDisclosu
             "seal": analysis.original().map(|original| original.seal),
             "local_verification_bytes": analysis.bytes_read(),
         }),
-        LocalCapturedAnalysis::RuntimeFragments(analysis) => {
-            requires_query_grant(policy)?;
-            json!({"runtime_fragments":Fragment::Runtime(analysis.report()).public_json().inspect_err(|_| crate::RequestOperation::presentation_failed())?,"local_verification_bytes":analysis.bytes_read()})
-        }
-        LocalCapturedAnalysis::QueryWaitFragments(analysis) => {
-            requires_query_grant(policy)?;
-            json!({"query_wait_fragments": Fragment::Waits(analysis.report()).public_json().inspect_err(|_| crate::RequestOperation::presentation_failed())?, "local_verification_bytes": analysis.bytes_read()})
-        }
         LocalCapturedAnalysis::Catalog(analysis) => {
             let mut section = culprit_model::presentation::section::public_generic(analysis.section());
             let mut original = analysis.original().clone();
@@ -127,7 +114,8 @@ fn public_json_inner(analysis: LocalCapturedAnalysis, policy: Option<SqlDisclosu
             super::waits::wire::wait_counters::captured(&analysis)?
         }
         LocalCapturedAnalysis::History(analysis) => engine_report::history_with(&analysis, policy)?,
-        LocalCapturedAnalysis::Mssql(native) => mssql::captured_with(native, policy)?,
+        LocalCapturedAnalysis::Settings(analysis) => engine_report::settings_with(&analysis, policy)?,
+        LocalCapturedAnalysis::QueryHistory(analysis) => engine_report::query_history_with(&analysis, policy)?,
     })
 }
 
@@ -137,7 +125,6 @@ pub fn native_snapshot(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
 
 pub(crate) fn native_snapshot_with(analysis: &LocalSnapshotAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
     match analysis.report() {
-        LocalSnapshotReport::Mssql(report) => mssql::snapshot_with(analysis, report, policy),
         LocalSnapshotReport::Engine(report) => engine_report::snapshot_with(analysis, report, policy),
         _ => Err(DeliveryProblem::InvalidContract.error()),
     }
@@ -182,8 +169,7 @@ pub fn single_source_fact<'a>(
         .ok_or_else(|| DeliveryProblem::Integrity.error())
 }
 
-pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
-    let capture = &analysis.original().read().origin.capture;
+pub(super) fn capture_entry_reference(capture: &culprit_protocol::DiagnosticCaptureRef, key: &str) -> String {
     digest(
         format!(
             "local-snapshot-entry:{}:{}:{}:{key}",
@@ -195,9 +181,14 @@ pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
     )
 }
 
+pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
+    capture_entry_reference(&analysis.original().read().origin.capture, key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capture_fixtures::mssql_test_ext::MssqlFact;
     use crate::disclosure_probe::{SHOWN_CLIENT, stored_client};
     use culprit_check_kit::presentation::participant::participant_for_with;
     use culprit_core::{
@@ -209,7 +200,7 @@ mod tests {
     fn stored_request() -> ActivityObservation {
         let (_, records) = crate::capture_fixtures::task_space::task_space_evidence_cases().remove(0);
         let Some(TelemetryRecord::Operational(row)) = records.into_iter().next() else { panic!("no task") };
-        let ObservationBody::Engine(facts::EngineFact::Mssql(facts::MssqlFact::TaskSpace(task))) = row.body else {
+        let ObservationBody::Engine(facts::EngineFact::Mssql(MssqlFact::TaskSpace(task))) = row.body else {
             panic!("no task")
         };
         task.request.unwrap()

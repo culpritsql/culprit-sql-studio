@@ -170,13 +170,12 @@ pub(crate) async fn diff_plans(
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         let [a, b] = rebuild_pair(ws.roster(), &a, &b)?;
         let [a, b] = plan_io::open_pair(&a, &b, ws.roster())?;
-        ws.diff_plans_in(
-            a,
-            &name_a,
-            b,
-            &name_b,
+        let connections = ws.connections();
+        let selected = culprit_workspace::SelectedComparisonSource::select_pair(
+            &connections,
             sources.as_ref().map_or([None; 2], |c| c.each_ref().map(Option::as_ref)),
-        )
+        )?;
+        ws.diff_plans_in(a, &name_a, b, &name_b, selected.each_ref().map(Option::as_ref))
     })
     .await
 }
@@ -223,8 +222,18 @@ pub(crate) async fn export_diff(
     let ExportDiffRequest { a, b, name_a, name_b, format, options, sources } = request;
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         let [a, b] = rebuild_pair(ws.roster(), &a, &b)?;
-        let sources = sources.as_ref().map_or([None; 2], |c| c.each_ref().map(Option::as_ref));
-        ws.export_diff_from_plans((&a, &name_a), (&b, &name_b), sources, format, &options)
+        let connections = ws.connections();
+        let selected = culprit_workspace::SelectedComparisonSource::select_pair(
+            &connections,
+            sources.as_ref().map_or([None; 2], |c| c.each_ref().map(Option::as_ref)),
+        )?;
+        ws.export_diff_from_plans(
+            (&a, &name_a),
+            (&b, &name_b),
+            selected.each_ref().map(Option::as_ref),
+            format,
+            &options,
+        )
     })
     .await
 }

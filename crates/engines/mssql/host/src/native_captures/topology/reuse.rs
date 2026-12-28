@@ -28,7 +28,7 @@ fn quiet_report(
         return Err(invalid("the mapping control cannot manufacture a page waiter or healthy complete population"));
     }
     let source = &snapshot.sources[0];
-    culprit_core::analysis::page_waits::explain(
+    crate::page_waits::explain(
         &[],
         Some(&SourceOutcome {
             source: culprit_model::SourceId::parse(&source.source).expect("a valid source identifier"),

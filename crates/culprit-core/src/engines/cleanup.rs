@@ -8,7 +8,7 @@ use culprit_check_kit::{
     own_cleanup::ReadsCleanup,
 };
 use culprit_checks::views::cleanup::{explain_scan, finish_scan};
-use culprit_model::{EngineId, Result, cleanup_report::CleanupReport};
+use culprit_model::{EngineId, Result, cleanup_report::CleanupReport, resources::OpenTransaction};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 /// A report, or why there is none, and the sources that it refused.
@@ -25,6 +25,8 @@ pub(crate) struct CleanupEngine {
     pub(crate) check_saved: fn(&CollectionDescription, &[&Observation]) -> Result<()>,
     /// Whether the report is about this source of a saved capture.
     pub(crate) reports: fn(&str) -> bool,
+    /// Whether this operational row supports the retained oldest-transaction holder.
+    pub(crate) supports_holder: fn(&Observation, &OpenTransaction) -> bool,
 }
 
 impl CleanupEngine {
@@ -46,6 +48,7 @@ where
         explain: |snapshot| Own::scanned(snapshot, &snapshot.server.database, &snapshot.sources).map(explain_scan),
         check_saved: |source, rows| Own::check_saved(source, rows.iter().copied()),
         reports: Own::reports,
+        supports_holder: Own::supports_holder,
     }
 }
 

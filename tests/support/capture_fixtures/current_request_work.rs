@@ -433,7 +433,7 @@ pub fn assert_current_request_work_capture(
                         || snapshot.sources[0].state == SourceState::Partial
                 );
             }
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CurrentRequestWork(point)) => {
+            culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::CurrentRequestWork(point)) => {
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.work.reads, Some(Counter::new(9_007_199_254_740_993)));
                 assert_eq!(point.work.writes, Some(Counter::new(0)));

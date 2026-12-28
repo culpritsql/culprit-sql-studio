@@ -270,8 +270,37 @@ fn invalid() -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{Admission, Analysis, CompanionReadPlan, EvidenceFamily, NativeIdentity, RetainedDefinition};
+    use super::{
+        Admission, Analysis, CompanionReadPlan, EvidenceFamily, NativeIdentity, RetainedDefinition, WarehousePrimary,
+    };
+    use crate::evidence::catalog::ArchivedReport;
     use culprit_model::plan::digest;
+
+    const PAGE_WAITS: Analysis = Analysis::Report(ArchivedReport {
+        name: "page-waits",
+        family: EvidenceFamily::OperationalSamples,
+        primary: Some(WarehousePrimary::PageWaits),
+    });
+    const CACHE_ENTRY_MEMORY: Analysis = Analysis::Report(ArchivedReport {
+        name: "cache-entry-memory",
+        family: EvidenceFamily::OperationalSamples,
+        primary: Some(WarehousePrimary::CacheEntryMemory),
+    });
+    const COMPLETED_SPILLS: Analysis = Analysis::Report(ArchivedReport {
+        name: "completed-spills",
+        family: EvidenceFamily::OperationalSamples,
+        primary: Some(WarehousePrimary::CachedStatements),
+    });
+    const COMPILATION: Analysis = Analysis::Report(ArchivedReport {
+        name: "compilation",
+        family: EvidenceFamily::OperationalSamples,
+        primary: Some(WarehousePrimary::QueryCompilation),
+    });
+    const PAGE_SERVER_READS: Analysis = Analysis::Report(ArchivedReport {
+        name: "page-server-reads",
+        family: EvidenceFamily::QueryRuntime,
+        primary: Some(WarehousePrimary::QueryRuntime),
+    });
 
     #[test]
     fn catalog_entries_resolve_to_one_read_and_one_owner_admission() {
@@ -292,7 +321,7 @@ mod tests {
                 *analysis == Analysis::Queries
             );
         }
-        assert_eq!(Analysis::Compilation.admission(), Admission::Scoped);
+        assert_eq!(COMPILATION.admission(), Admission::Scoped);
         assert_eq!(Analysis::ConnectionOutcomes.admission(), Admission::Originals);
         assert!(Analysis::MaintenanceBlocking.plan(&primary, None, CompanionReadPlan::default()).is_err());
     }
@@ -300,22 +329,17 @@ mod tests {
     #[test]
     fn only_a_declared_pair_can_share_one_operational_read() {
         let primary = digest(b"primary");
+        let report_candidates = [PAGE_WAITS, CACHE_ENTRY_MEMORY, COMPLETED_SPILLS, COMPILATION];
         for (analysis, requested) in [
-            (Analysis::PageWaits, CompanionReadPlan { activity: Some(digest(b"activity")), ..Default::default() }),
+            (PAGE_WAITS, CompanionReadPlan { activity: Some(digest(b"activity")), ..Default::default() }),
             (
                 Analysis::MaintenanceBlocking,
                 CompanionReadPlan { blocking: Some(digest(b"blocking")), ..Default::default() },
             ),
+            (CACHE_ENTRY_MEMORY, CompanionReadPlan { cache_baseline: Some(digest(b"cache")), ..Default::default() }),
+            (COMPLETED_SPILLS, CompanionReadPlan { definitions: Some(digest(b"statement")), ..Default::default() }),
             (
-                Analysis::CacheEntryMemory,
-                CompanionReadPlan { cache_baseline: Some(digest(b"cache")), ..Default::default() },
-            ),
-            (
-                Analysis::CompletedSpills,
-                CompanionReadPlan { definitions: Some(digest(b"statement")), ..Default::default() },
-            ),
-            (
-                Analysis::Compilation,
+                COMPILATION,
                 CompanionReadPlan {
                     compilation_baseline: Some(digest(b"baseline")),
                     definitions: Some(digest(b"query")),
@@ -326,15 +350,15 @@ mod tests {
             let mut plan = analysis.plan(&primary, None, requested).unwrap();
             assert_eq!(plan.families, [EvidenceFamily::OperationalSamples]);
             plan.companions.check_read(&primary, &plan.families).unwrap();
-            for candidate in Analysis::OWN {
-                plan.analysis = Some(*candidate);
+            for candidate in Analysis::OWN.iter().copied().chain(report_candidates) {
+                plan.analysis = Some(candidate);
                 assert_eq!(
                     plan.check_selection(&primary, &plan.families).is_ok(),
-                    *candidate == analysis,
+                    candidate == analysis,
                     "{analysis:?} with {candidate:?}"
                 );
             }
-            if analysis == Analysis::PageWaits {
+            if analysis == PAGE_WAITS {
                 plan.companions.cache_baseline = Some(digest(b"other-cache"));
             } else {
                 plan.companions.activity = Some(digest(b"other-activity"));
@@ -351,7 +375,7 @@ mod tests {
             definitions: Some(digest(b"definitions")),
             ..Default::default()
         };
-        let mut plan = Analysis::Compilation.plan(&primary, None, requested).unwrap();
+        let mut plan = COMPILATION.plan(&primary, None, requested).unwrap();
         assert!(plan.companions.check_read(&primary, &plan.families).is_ok());
         assert!(plan.companions.check_read(&primary, &[EvidenceFamily::QueryRuntime]).is_err());
         let supplied = plan.companions.definitions.as_ref().unwrap();
@@ -367,10 +391,10 @@ mod tests {
     #[test]
     fn only_query_runtime_can_select_definitions_from_the_same_range() {
         let primary = digest(b"primary");
-        for analysis in Analysis::OWN {
+        for analysis in Analysis::OWN.iter().copied().chain([PAGE_WAITS, PAGE_SERVER_READS]) {
             let requested = CompanionReadPlan { definitions: Some(primary.clone()), ..Default::default() };
             let result = analysis.plan(&primary, None, requested);
-            if *analysis == Analysis::PageServerReads {
+            if analysis == PAGE_SERVER_READS {
                 let plan = result.unwrap();
                 assert!(plan.companions.check_read(&primary, &plan.families).is_ok());
                 assert_eq!(plan.families, [EvidenceFamily::QueryRuntime]);

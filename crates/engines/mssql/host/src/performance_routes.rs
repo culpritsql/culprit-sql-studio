@@ -1,7 +1,8 @@
 //! Composed SQL Server performance-counter routes through the installed `MssqlBinding`.
 
 use super::MssqlBinding;
-use culprit_core::{Observation, ObservationBody, telemetry::*};
+use crate::telemetry::*;
+use culprit_core::{Observation, ObservationBody};
 use culprit_model::{
     CaptureIdentity,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},

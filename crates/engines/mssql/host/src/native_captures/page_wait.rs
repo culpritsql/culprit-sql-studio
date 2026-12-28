@@ -7,7 +7,9 @@ use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
-use culprit_core::{PageWaitActivityEvidence, telemetry::*};
+use crate::{
+    MssqlInvestigationSourceExt as _, MssqlObservationBodyExt as _, page_waits::PageWaitActivityEvidence, telemetry::*,
+};
 use culprit_model::{ActivityScopeBasis, plan::DefinitionPayload};
 use culprit_model::{
     coverage::SourceOutcome,
@@ -87,8 +89,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
+        scope: Some(crate::EngineFact::Mssql(crate::MssqlFact::FocusedPageWaitScope { result })),
     } = &source.observation
     else {
         return Err(Error::invalid("native followup lost its original typed focus"));
@@ -105,7 +106,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
         let [coverage] = snapshot.sources.as_slice() else {
             return Err(Error::invalid("native source coverage changed"));
         };
-        culprit_core::analysis::page_waits::explain(
+        crate::page_waits::explain(
             &[page],
             Some(&SourceOutcome {
                 source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),

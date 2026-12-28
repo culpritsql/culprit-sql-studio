@@ -248,14 +248,18 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
         let options = self.request.options;
         let (memory_failures, memory_coverage) = memory_failures::collect(
             self.sessions,
-            options.collect_memory_failures,
+            options.requests_source(sources::MEMORY_FAILURES.name),
             self.probe.capabilities.edition.code(),
         )
         .await;
-        let (page_waits, page_coverage) =
-            page_waits::collect(self.sessions, options.collect_page_wait_targets, options.collect_shared_resources)
-                .await;
-        let (task_space, task_coverage) = task_space::collect(self.sessions, options.collect_task_space).await;
+        let (page_waits, page_coverage) = page_waits::collect(
+            self.sessions,
+            options.requests_source(sources::PAGE_WAIT_TARGETS.name),
+            options.collect_shared_resources,
+        )
+        .await;
+        let (task_space, task_coverage) =
+            task_space::collect(self.sessions, options.requests_source(sources::TASK_SPACE.name)).await;
         let mut coverage = vec![memory_coverage, page_coverage, task_coverage];
         let (jobs, extended_events) = if options.collect_native_failures {
             let (jobs, job_coverage) = jobs::collect(self.sessions).await;

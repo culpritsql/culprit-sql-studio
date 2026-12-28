@@ -1,7 +1,5 @@
 //! SQL Server and Azure SQL operational report preparation.
 
-pub(super) mod operational_sections;
-
 // These go through Core's whole preparation. The rules themselves are tested where SQL Server keeps them.
 #[cfg(test)]
 mod change_capture {

@@ -107,8 +107,8 @@ where
             | Self::FocusedRequestMemoryScope { .. }
             | Self::ReadableSecondaryRecoveryScope
             | Self::MssqlDatabaseFile(_)
-            | Self::OperationalSpace(_)
-            | Self::SuspectPages(_)
+            | Self::MssqlOperationalSpace(_)
+            | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlWorkerStarvation(_)

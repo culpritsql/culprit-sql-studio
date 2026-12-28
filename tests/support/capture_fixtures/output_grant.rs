@@ -120,7 +120,7 @@ pub fn output_grant_result(
     );
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+        crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
     )) = &mut row.body
     else {
         unreachable!()
@@ -166,7 +166,7 @@ pub fn output_grant_result(
         rows.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             peer.source.clone(),
             key,
-            culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(peer)).into(),
+            crate::capture_fixtures::MssqlFact::ExecutionGrant(Box::new(peer)).into(),
         )));
     }
     if case == OutputGrantCase::Missing {

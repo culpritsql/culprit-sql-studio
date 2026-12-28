@@ -1,31 +1,30 @@
-use super::super::statement::preview as sql_preview;
-use super::*;
+use super::statement::preview as sql_preview;
+use crate::capture_fixtures::MssqlFact;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_evidence;
+use culprit_check_kit::presentation::work_summary::OBSERVATION_DETAIL_CHARS;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::ReportText;
 use culprit_model::{format, plan::DefinitionPayload, t};
-use culprit_mssql::request_work::page_waits::{report::holders::PageTaskHolderReport, writers::PageWriterTargetState};
+use culprit_mssql::{
+    presentation::page_task_holders::{MAX_HOLDER_LIMITATIONS, native_identifier, page_task_holders},
+    request_work::page_waits::{report::holders::PageTaskHolderReport, writers::PageWriterTargetState},
+};
 
 fn report(case: PageTaskHolderCase, row_available: bool, source_available: bool) -> PageTaskHolderReport {
     let (source, rows) = page_task_holder_evidence(case);
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                focus, ..
-            })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. })),
     } = &source.observation
     else {
         panic!()
     };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageTaskHolders(row),
-            )),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageTaskHolders(row))),
         ..
     }) = &rows[0]
     else {
@@ -60,7 +59,7 @@ fn separate_native_endpoints_keep_their_own_task_request_generations_clocks_and_
         assert_eq!(task.request_id, Some(0));
         assert!(text.contains(&task.task_address));
         assert!(text.contains(&entry.observed_at));
-        assert!(text.contains(&super::super::blocking::request(entry.request.as_ref().unwrap())));
+        assert!(text.contains(&super::blocking::request(entry.request.as_ref().unwrap())));
         assert!(text.contains(entry.explanation.as_str()));
         assert!(text.contains(entry.investigation.as_str()));
         assert!(text.contains(entry.verify.as_str()));
@@ -148,7 +147,7 @@ fn final_mapping_uses_its_independent_native_timestamp_and_ids_even_when_earlier
     assert!(missing_first.entries[1].request.is_some());
     assert!(
         page_task_holders(&missing_first)
-            .contains(&super::super::blocking::request(missing_first.entries[1].request.as_ref().unwrap()))
+            .contains(&super::blocking::request(missing_first.entries[1].request.as_ref().unwrap()))
     );
 }
 

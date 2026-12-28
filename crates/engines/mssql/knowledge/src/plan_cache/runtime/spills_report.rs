@@ -18,6 +18,7 @@ use crate::plan_cache::definitions::MssqlCachedPayload;
 
 pub mod binding;
 mod native;
+pub(crate) use native::explain_saved_with_definitions;
 pub use native::{explain_captured, explain_read};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =

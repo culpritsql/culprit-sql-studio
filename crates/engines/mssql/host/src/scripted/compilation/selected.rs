@@ -1,7 +1,7 @@
 //! The actual streamed owner consumes controlled protocol rows; no durable parent/native cost is qualified.
 
+use crate::telemetry::{MssqlAnswer, SourceReadAnswer};
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
 use culprit_mssql::source_read::query_compilation::{
     QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };

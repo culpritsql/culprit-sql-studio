@@ -76,6 +76,18 @@ pub trait SelectionTarget<D, Row> {
     fn is_valid_snapshot_selection(&self, subject: &crate::CollectionSubject, dataset: DatasetFields<D>) -> bool;
     fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus<Row>>;
     fn selection_requires_authenticated_parent(&self) -> bool;
+
+    /// Reconstruct the snapshot selection that produced a capture with this recorded scope, if this fact is one.
+    fn selection_from_scope<Target, Focus, Execution>(
+        &self,
+        wrap: impl FnOnce(Self) -> Target,
+    ) -> Option<CollectionSelection<D, Row, Target, Focus, Execution>>
+    where
+        Self: Sized,
+    {
+        let _ = wrap;
+        None
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

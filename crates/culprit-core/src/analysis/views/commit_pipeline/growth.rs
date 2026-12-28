@@ -66,7 +66,7 @@ where
         return Ok(None);
     };
     let lent = rows.iter().map(|(_, row)| LentRow::stored(*row, row.body.engine_fact()));
-    let read = SavedRead::lend(
+    let read = SavedRead::lend_plain(
         source,
         original.original(),
         source.recorded_scope(),

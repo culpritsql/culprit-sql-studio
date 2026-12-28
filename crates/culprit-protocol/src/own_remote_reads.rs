@@ -19,6 +19,8 @@ pub trait OwnRemoteReads {
     type Statistics: RuntimePageStatistics;
     /// The counts of a plan over everything that was read of it.
     type Summary;
+    /// What a report says about the count of pages that a running statement read.
+    type RequestExplanation;
 
     /// Whether the history says nothing about the counts, or something that the engine knows.
     fn knows(history: &QueryHistoryDescription) -> bool;
@@ -37,6 +39,9 @@ pub trait OwnRemoteReads {
 
     /// What a shared copy says instead of counts that aren't valid.
     fn withheld() -> SharingGap;
+
+    /// Explains the count of pages that a running statement read.
+    fn explain_request(pages: &str) -> culprit_model::Result<Self::RequestExplanation>;
 }
 
 pub type Summarizer<Row, Statistics, Summary> =
@@ -72,6 +77,19 @@ pub fn summarizer<Own: OwnRemoteReads, Row>(engine: &EngineId) -> Summarizer<Row
 /// Takes out of the counts what a shared copy of this engine's scan may not show.
 pub fn share<Own: OwnRemoteReads>(engine: &EngineId, summary: &mut Own::Summary) -> Result<(), SharingGap> {
     if *engine == Own::ENGINE && Own::share(summary) { Ok(()) } else { Err(Own::withheld()) }
+}
+
+/// What the count of pages that a running statement read says. Only the engine that counts them can explain them.
+pub fn explain_request<Own: OwnRemoteReads>(
+    engine: &EngineId,
+    pages: &str,
+) -> culprit_model::Result<Own::RequestExplanation> {
+    culprit_model::record_native_lookup();
+    if *engine == Own::ENGINE {
+        Own::explain_request(pages)
+    } else {
+        Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")))
+    }
 }
 
 #[cfg(test)]

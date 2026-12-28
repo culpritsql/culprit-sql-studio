@@ -13,7 +13,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
 };
 use culprit_model::{
-    error::{ErrorCode, ErrorDetail},
+    error::ErrorDetail,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -223,7 +223,12 @@ async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before
         }
         assert!(forged.is_valid(), "{changed} is structurally valid but not the retained original");
         let error = workspace
-            .collect_into_outbox(route.name.as_str(), request(forged), &mut outbox, &CancellationToken::new())
+            .collect_into_outbox(
+                &workspace.connections().select(route.name.as_str()).unwrap(),
+                request(forged),
+                &mut outbox,
+                &CancellationToken::new(),
+            )
             .await
             .unwrap_err();
         assert!(
@@ -252,15 +257,28 @@ async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before
 #[tokio::test]
 async fn an_authenticated_focus_reaches_route_validation_before_admission_or_reservation() {
     let root = tempfile::tempdir().unwrap();
-    let (mut outbox, focus, native_calls) = retained_parent(&root.path().join("outbox")).await;
     let workspace_path = root.path().join("workspace");
     let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let route = fixture_collection_route(&workspace);
+    let binding = culprit_native_collector::collector::outbox::CaptureRoute {
+        id: &route.stored.id,
+        generation: &route.stored.generation,
+    };
+    let (mut outbox, focus, native_calls) =
+        retained_parent_for_route(&root.path().join("outbox"), None, Some(binding)).await;
+    let connections = workspace.connections();
+    let selected = connections.select(route.name.as_str()).unwrap();
+    workspace.connections().remove(route.name.as_str()).unwrap().report_retirement.unwrap();
     let error = workspace
-        .collect_into_outbox("missing-route", request(focus), &mut outbox, &CancellationToken::new())
+        .collect_into_outbox(&selected, request(focus), &mut outbox, &CancellationToken::new())
         .await
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::NotFound, "a valid parent must reach normal route validation");
-    assert_no_workspace_work(&workspace, &workspace_path);
+    assert_eq!(
+        CollectionStop::from_error(&error),
+        CollectionStop::SourceChanged,
+        "a valid parent must reach normal route validation"
+    );
+    assert!(!workspace.collection_admission_path().exists());
     let status = outbox.status(10, None).await.unwrap();
     assert_eq!((status.captures, status.source_debts, status.unfinished), (1, 0, 0));
     assert_eq!(native_calls.load(Ordering::SeqCst), 2);
@@ -272,11 +290,19 @@ async fn collect_once_refuses_focused_work_without_an_immutable_parent_resolver(
     let (_, focus, native_calls) = retained_parent(&root.path().join("outbox")).await;
     let workspace_path = root.path().join("workspace");
     let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let route = fixture_collection_route(&workspace);
     let output = root.path().join("focused-output");
-    let error =
-        workspace.collect_once("missing-route", request(focus), &output, &CancellationToken::new()).await.unwrap_err();
+    let error = workspace
+        .collect_once(
+            &workspace.connections().select(route.name.as_str()).unwrap(),
+            request(focus),
+            &output,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
-    assert_no_workspace_work(&workspace, &workspace_path);
+    assert!(!workspace.collection_admission_path().exists());
     assert!(!output.exists());
     assert_eq!(native_calls.load(Ordering::SeqCst), 2);
 }

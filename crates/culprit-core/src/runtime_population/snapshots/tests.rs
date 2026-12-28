@@ -101,7 +101,14 @@ fn foreign_duplicate_malformed_or_incomplete_population_results_are_rejected() {
             "missing" => {
                 batch.populations.pop();
             }
-            "options" => batch.populations[0].options.as_mut().unwrap().collect_page_wait_targets = true,
+            "options" => {
+                batch.populations[0]
+                    .options
+                    .as_mut()
+                    .unwrap()
+                    .optional_sources
+                    .insert(culprit_model::SourceId::from_static("page wait targets"));
+            }
             _ => batch.populations[0].workload.as_mut().unwrap().window_end = Some("2026-10-11T12:01:00Z".into()),
         }
         assert!(batch.validate(&options).is_err(), "{defect}");

@@ -18,7 +18,7 @@ pub mod collected_resources;
 #[cfg(feature = "collector")]
 mod collection;
 #[cfg(feature = "collector")]
-pub use collection::{CollectFrom, inspect_source_overhead};
+pub use collection::inspect_source_overhead;
 mod connection;
 mod connection_preview;
 pub mod connstr;
@@ -49,10 +49,9 @@ pub use local_capture_actions::LocalCaptureScan;
 pub use local_captures::{
     AuthorizedLocalCaptureRequest, AuthorizedLocalCaptureScope, LocalActivityRead, LocalBlockingAnalysis,
     LocalCaptureAnalysisKind, LocalCaptureIdsTask, LocalCaptureReader, LocalCaptureRequest, LocalCaptureRoute,
-    LocalCaptureTask, LocalCapturedAnalysis, LocalCatalogAnalysis, LocalOperationalCapture, LocalPageServerReads,
-    LocalPoolSettings, LocalQueryWaitFragments, LocalReplication, LocalRuntimeFragments, LocalSessionCensus,
-    LocalSnapshotAnalysis, LocalSnapshotReport, LocalSourceOverhead, LocalWaitCounters, MssqlCapturedAnalysis,
-    capture_scope_denied,
+    LocalCaptureTask, LocalCapturedAnalysis, LocalCatalogAnalysis, LocalOperationalCapture, LocalOwnHistory,
+    LocalOwnQueryHistory, LocalOwnSettings, LocalReplication, LocalSessionCensus, LocalSnapshotAnalysis,
+    LocalSnapshotReport, LocalSourceOverhead, LocalWaitCounters, capture_scope_denied,
 };
 #[cfg(feature = "collector")]
 pub use local_captures::{
@@ -128,7 +127,7 @@ pub use provider_observation::{
 
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
 pub use connection::{ConnectionEdit, ConnectionRemoval};
-pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, source_overhead};
+pub use culprit_core::analysis::source_overhead;
 pub use culprit_protocol::connection::SshConfig;
 /// A caller who no longer wants a read asks it to stop, and a provider hears of that.
 pub use culprit_read::{Unanswered, stoppable};
@@ -159,7 +158,10 @@ pub use scan::PopulationReports;
 #[cfg(feature = "collector")]
 pub use scan::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 use secrets::SecretStore;
-pub use share::{ComparisonOperand, PlanComparisonSource, PlanComparisonTarget, SelectedPlanComparison, VerifyOptions};
+pub use share::{
+    ComparisonOperand, PlanComparisonSource, PlanComparisonTarget, SelectedComparisonSource, SelectedPlanComparison,
+    VerifyOptions,
+};
 use store::{Paths, Store};
 pub use types::{
     ConnectionInfo, ConnectionSaveWarning, ConnectionSettings, EventLog, EventsRequest, NewConnection, ParsedConnection,
@@ -605,8 +607,20 @@ impl Workspace {
         request: impl Into<ScanRequest<'a>>,
         observation: ProviderOperationObservation,
     ) -> Result<ProviderCall<Box<Report>>> {
+        observation.require_kind(ProviderReadKind::Scan)?;
+        let connections = self.connections();
+        let connection = Box::new(connections.select(name)?);
+        self.scan_for(&connection, request, observation).await
+    }
+
+    pub async fn scan_for<'a>(
+        &self,
+        connection: &connection::SelectedConnection<'_>,
+        request: impl Into<ScanRequest<'a>>,
+        observation: ProviderOperationObservation,
+    ) -> Result<ProviderCall<Box<Report>>> {
         let ScanRequest { options, query_log } = request.into();
-        Box::pin(self.scan_observation(name, options, query_log, None, observation))
+        Box::pin(self.scan_observation_for(connection, options, query_log, None, observation))
             .await
             .map(provider_reads::requested_call)
     }
@@ -617,18 +631,31 @@ impl Workspace {
         options: &SnapshotOptions,
         observation: ProviderOperationObservation,
     ) -> Result<ProviderCall<PopulationReports>> {
-        Box::pin(self.scan_observation(name, options, None, None, observation)).await
+        observation.require_kind(ProviderReadKind::Scan)?;
+        let connections = self.connections();
+        let connection = Box::new(connections.select(name)?);
+        self.scan_populations_for(&connection, options, observation).await
     }
-    async fn scan_observation(
+
+    pub async fn scan_populations_for(
         &self,
-        name: &str,
+        connection: &connection::SelectedConnection<'_>,
+        options: &SnapshotOptions,
+        observation: ProviderOperationObservation,
+    ) -> Result<ProviderCall<PopulationReports>> {
+        Box::pin(self.scan_observation_for(connection, options, None, None, observation)).await
+    }
+
+    async fn scan_observation_for(
+        &self,
+        connection: &connection::SelectedConnection<'_>,
         options: &SnapshotOptions,
         query_log: Option<&std::path::Path>,
         captured: Option<scan::CapturedScanEvidence>,
         observation: ProviderOperationObservation,
     ) -> Result<ProviderCall<PopulationReports>> {
         observation.require_kind(ProviderReadKind::Scan)?;
-        let route = self.connections().saved_route(name)?;
+        let route = Box::new(connection.route()?);
         Box::pin(self.scan_observation_on(&route, options, query_log, captured, observation)).await
     }
 
@@ -808,8 +835,6 @@ fn ensure_source_quiet(provider: &dyn ProviderReads) -> culprit_model::error::Re
     }
     Ok(())
 }
-
-pub use local_captures::LocalOwnHistory;
 
 pub use local_captures::LocalIncidentHistory;
 mod provider_reads;

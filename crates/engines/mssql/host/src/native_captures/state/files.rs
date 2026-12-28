@@ -76,7 +76,7 @@ async fn capture_native_file_census() {
         let TelemetryRecord::Operational(row) = &record.record else { panic!("native original file row") };
         assert!(admitted.contains(&row.source.as_str()));
         if let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::FileIo(file),
+            crate::MssqlFact::FileIo(file),
         )) = &row.body
         {
             assert_eq!(file.native_database_id, expected.database_id);

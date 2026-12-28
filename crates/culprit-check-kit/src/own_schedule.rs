@@ -6,7 +6,7 @@
 use culprit_model::{
     Result, Roster,
     dialect::Dialect,
-    i18n::ReportText,
+    i18n::{Message, ReportText},
     reports::jobs::{JobEntry, NativeExecution},
 };
 use culprit_protocol::scheduler::{SchedulerMetadata, SchedulerSnapshot};
@@ -66,6 +66,9 @@ pub trait OwnSchedule<Row: 'static>: Sized {
 
     /// Every run that the rows record, each with its row. A row that isn't about a run is left out.
     fn runs<'a>(read: &ScheduleRead<'a, Self::Metadata, Row>) -> Result<Vec<(&'a Row, OwnRun<Self, Row>)>>;
+
+    /// Title and detail for a timeline event placed in a source-qualified active window, if this scheduler produces one.
+    fn active_window_event(job: &str) -> Option<(Message, Message)>;
 
     /// The host has checked the read before it asks.
     fn report(read: &ScheduleRead<'_, Self::Metadata, Row>, scope: &ReportScope<'_>) -> Result<ScheduleReport>;

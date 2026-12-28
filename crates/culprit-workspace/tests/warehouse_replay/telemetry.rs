@@ -253,7 +253,7 @@ async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_
         .expect("non-empty telemetry");
 
     // The window says of a capture what the archive says of it alone.
-    assert_eq!(projected.engine_reports.len(), 2);
+    assert_eq!(projected.engine_reports.len(), 3);
     for (kind, capture) in [(own_reports::storage::KIND, &storage_cap), (own_reports::memory_clerks::KIND, &clerk_cap)]
     {
         let listed = projected.engine_reports.iter().find(|listed| listed.report.kind() == kind).unwrap();
@@ -265,9 +265,25 @@ async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_
             false => assert!(!own_reports::labels(&alone).body.entries.is_empty()),
         }
     }
+    let listed_spills = projected
+        .engine_reports
+        .iter()
+        .find(|listed| listed.report.kind() == own_reports::completed_spills::KIND)
+        .unwrap();
+    let alone_spills = culprit_core::retained_synthesis::collected_resources::engine_report_with_in(
+        &spill_cap,
+        culprit_core::retained_synthesis::collected_resources::ReportCompanions {
+            object_definitions: Some(&defs_cap),
+            ..Default::default()
+        },
+        &culprit_portable_roster::builtin_roster(),
+        own_reports::completed_spills::KIND,
+    )
+    .unwrap()
+    .report;
+    assert_eq!(serde_json::to_value(&listed_spills.report).unwrap(), serde_json::to_value(&alone_spills).unwrap());
+    assert!(!own_reports::completed_spills::only(&listed_spills.report).entries.is_empty());
     assert_eq!(projected.memory_grants.len(), 1);
     assert_eq!(projected.memory_grants[0].kind, WindowMemoryGrantKind::RequestGrants);
-    assert_eq!(projected.spills.len(), 1);
-    assert!(!projected.spills[0].report.entries.is_empty());
     assert_eq!(projected.jobs.len(), 1);
 }

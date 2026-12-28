@@ -6,7 +6,7 @@ use culprit_mssql::plan_cache::definitions::scope::{
     source_supports_parameter_context, source_supports_relational_inputs,
 };
 
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::plan::DefinitionPayload;
 use serde_json::{Value, json};
 
@@ -20,7 +20,7 @@ pub fn report(source: &CollectionDescription, definition: &MssqlRetainedPlanDefi
 }
 
 pub fn describe(source: &CollectionDescription, definition: &MssqlRetainedPlanDefinition) -> Value {
-    let parsed = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(definition, source);
+    let parsed = crate::plan_capture::parse_retained_definition(definition, source);
     let parameters = parsed.as_ref().ok().and_then(|plan| plan.facts().parameter_context.as_ref());
     json!({
         "source_supports_relational_proof":source_supports_relational_inputs(source),

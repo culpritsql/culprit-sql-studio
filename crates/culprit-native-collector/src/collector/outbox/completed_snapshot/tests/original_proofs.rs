@@ -8,7 +8,7 @@ use culprit_protocol::OutboxCaptureState;
 fn change_counter(snapshot: &mut CompletedSnapshot) {
     let TelemetryRecord::Operational(row) = &mut snapshot.records[0].record else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedRuntime(point),
+        crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlCachedRuntime(point),
     )) = &mut row.body
     else {
         panic!()
@@ -66,7 +66,7 @@ async fn opaque_completed_original_survives_later_file_rewrite_but_the_next_read
     let read = completed.into_cached_runtime_read().unwrap();
     assert_eq!(read.captured_references().unwrap(), Some(vec![reference]));
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedRuntime(point),
+        crate::capture_fixtures::mssql_test_ext::MssqlFact::MssqlCachedRuntime(point),
     )) = &read.observations[0].body
     else {
         panic!()

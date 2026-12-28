@@ -1,4 +1,5 @@
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticSignal;
+use culprit_core::telemetry::EngineSignal;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::{mutations::Fence, recovery::RecoveryOrder};
 use culprit_model::{

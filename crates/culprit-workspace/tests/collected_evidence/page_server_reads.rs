@@ -1,14 +1,27 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::page_server_reads::assert_page_server_read_capture;
 use crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
-use culprit_core::{page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
+use culprit_core::retained_synthesis::collected_resources::ReportCompanions;
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::NativeIdentity;
-use culprit_mssql::query_store::page_server_reads::PageServerProperty;
-use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_mssql::query_store::page_server_reads::{PageServerProperty, report::CapturedPageServerReadReport};
+use culprit_mssql_portable::reports::page_reads::{
+    PageServerReadAvailability, PageServerReadEntryIdentity, PageServerReadStatistics,
+};
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::collected_resources;
+
+fn page_server_reads(
+    capture: &culprit_core::evidence::EvidenceCapture,
+    definitions: Option<&culprit_core::evidence::EvidenceCapture>,
+) -> culprit_model::Result<crate::capture_fixtures::own_reports::UnwrappedEngineReport<CapturedPageServerReadReport>> {
+    own_reports::page_server_reads::unpacked_with(
+        capture,
+        ReportCompanions { query_definitions: definitions, ..Default::default() },
+    )
+}
 
 #[tokio::test]
 async fn original_runtime_fragments_reuse_the_pure_explanation_with_no_definition_or_recovery_read() {
@@ -17,7 +30,7 @@ async fn original_runtime_fragments_reuse_the_pure_explanation_with_no_definitio
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
         assert_page_server_read_capture(&capture, &case.source, &case.records);
-        let analysis = collected_resources::page_server_reads(&capture, None).unwrap();
+        let analysis = page_server_reads(&capture, None).unwrap();
         assert_eq!(analysis.context.source, case.source);
         let native_rows = case.records.iter().filter(|row| row.stream() == TelemetryStream::QueryRuntime).count();
         assert_eq!(analysis.context.records.len(), native_rows);
@@ -124,7 +137,7 @@ async fn exact_one_fragment_plan_projection_retains_the_same_pure_statistics_wit
     let mut scan: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     scan.workload = Some(workload.clone());
-    let report: culprit_core::page_server_read_report::PageServerReadReport =
+    let report: CapturedPageServerReadReport =
         culprit_mssql::own_reports::page_server_reads::explain(&scan, &[]).unwrap().unwrap();
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.entries[0].executions, "1");
@@ -162,7 +175,7 @@ async fn generic_multi_fragment_plan_projection_discloses_omission_while_raw_exp
             .any(|limit| limit.reason == culprit_model::derived_diagnosis::CollectedAnalysisLimit::MetricNotProjected)
     );
     let runtime = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
-    let original = collected_resources::page_server_reads(&runtime, None).unwrap();
+    let original = page_server_reads(&runtime, None).unwrap();
     let last = original
         .report
         .entries
@@ -189,7 +202,7 @@ async fn tied_clocks_keep_native_fragments_plan_outcome_and_replica_groups_indep
     let fixture = Fixture::new(case.source.clone(), case.records).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
-    let analysis = collected_resources::page_server_reads(&capture, None).unwrap();
+    let analysis = page_server_reads(&capture, None).unwrap();
     let keys = analysis
         .report
         .entries
@@ -219,7 +232,7 @@ async fn runtime_history_requires_the_selected_family_and_the_original_one_based
     let case = page_server_read_evidence_cases().remove(0);
     let fixture = Fixture::new(case.source, case.records).await;
     let capture = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
-    let analysis = collected_resources::page_server_reads(&capture, None).unwrap();
+    let analysis = page_server_reads(&capture, None).unwrap();
     let read = capture.history_read(TelemetryStream::QueryRuntime).unwrap();
     assert_eq!(analysis.report.runtime_read.as_deref(), Some(&read));
     assert!(capture.history_read(TelemetryStream::QueryWaits).is_err());
@@ -257,7 +270,7 @@ async fn missing_rows_or_publication_keep_the_original_selection_as_an_explicit_
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
         assert!(!capture.is_read_complete());
-        let analysis = collected_resources::page_server_reads(&capture, None).unwrap();
+        let analysis = page_server_reads(&capture, None).unwrap();
         assert_eq!(analysis.context.source, case.source);
         assert!(analysis.report.entries.is_empty());
         assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
@@ -273,8 +286,9 @@ async fn a_valid_postgres_runtime_cannot_authorize_sql_server_page_reads_without
     let fixture = Fixture::new(source, records).await;
     let before = fixture.recovery_object_reads();
     let runtime = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
-    assert_eq!(collected_resources::query_runtime_fragments(&runtime).unwrap().entries.len(), 2);
-    assert!(collected_resources::page_server_reads(&runtime, None).is_err());
+    assert_eq!(runtime.records().len(), 2);
+    assert!(own_reports::runtime_fragments::unpacked(&runtime).is_err());
+    assert!(page_server_reads(&runtime, None).is_err());
     assert_eq!(fixture.recovery_object_reads(), before);
 }
 
@@ -289,12 +303,12 @@ async fn runtime_not_collected_and_unrelated_families_cannot_counterfeit_remote_
     }
     let fixture = Fixture::new(case.source, case.records).await;
     let capture = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
-    let analysis = collected_resources::page_server_reads(&capture, None).unwrap();
+    let analysis = page_server_reads(&capture, None).unwrap();
     assert_eq!(analysis.report.entries[0].explanation.availability, PageServerReadAvailability::Unknown);
     assert!(analysis.report.entries[0].explanation.metrics.is_empty());
     let mixed = fixture.read_families(&[EvidenceFamily::QueryRuntime, EvidenceFamily::QueryWaits]).await;
     assert!(
-        collected_resources::page_server_reads(&mixed, None).is_err(),
+        page_server_reads(&mixed, None).is_err(),
         "selected_rows must describe exactly the requested runtime family"
     );
 }

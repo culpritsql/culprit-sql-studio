@@ -5,7 +5,8 @@ use super::{
     current_execution_profile_result, fixture_from_basis,
 };
 use crate::capture_fixtures::activity::running_mssql_session;
-use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer, SourceReadStageState};
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
+use culprit_core::telemetry::{SourceReadAnswer, SourceReadStageState};
 use culprit_mssql::activity::session_context::MssqlRequestExecution;
 use culprit_protocol::source_read::AsksAboutRequest;
 

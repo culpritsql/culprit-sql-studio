@@ -1,6 +1,6 @@
 //! Only a settled read of the authenticated participants may add text to an earlier lock incident.
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_mssql::activity::blocking::statements::{BlockingStatements, SOURCE};
 
 async fn request() -> CollectionRequest {

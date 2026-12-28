@@ -68,7 +68,7 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
             MSSQL_TABLE_MEMORY_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTableMemory(Box::new(point)),
+                crate::capture_fixtures::MssqlFact::MssqlTableMemory(Box::new(point)),
             )),
         ))]
     } else {
@@ -122,7 +122,7 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            culprit_core::facts::MssqlFact::TableMemoryScope {
+            crate::capture_fixtures::MssqlFact::TableMemoryScope {
                 target: Box::new(target),
                 metadata: Box::new(metadata),
                 database_writable: case != TableMemoryCase::ReadOnly,

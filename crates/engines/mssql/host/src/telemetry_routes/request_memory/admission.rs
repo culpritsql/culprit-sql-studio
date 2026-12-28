@@ -1,6 +1,6 @@
 //! A request measurement remains tied to its database, observation interval and measured family.
 use super::{basic::memory_source, *};
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_protocol::captured_snapshot::CapturedPopulation;
 
 async fn first_point(mut reader: Box<TelemetrySource>) -> (CollectionDescription, Observation) {

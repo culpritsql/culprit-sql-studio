@@ -1984,17 +1984,18 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
         source.reason = Some(culprit_model::LocalizedText::engine("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
     }
     base.snapshot.tables[0].native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
-    base.snapshot.tables[0].mssql_mut().unwrap().full_text = serde_json::from_value(json!({
-        "availability":culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability::Available,
-        "index":{
-            "unique_index_id":1,
-            "catalog_id":2,
-            "enabled":true,
-            "change_tracking":"automatic",
-            "last_crawl_completed":true
-        }
-    }))
-    .expect("valid native full-text configuration");
+    base.snapshot.tables[0].own_mut::<culprit_mssql::catalog::projection::MssqlTableExt>().unwrap().full_text =
+        serde_json::from_value(json!({
+            "availability":culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability::Available,
+            "index":{
+                "unique_index_id":1,
+                "catalog_id":2,
+                "enabled":true,
+                "change_tracking":"automatic",
+                "last_crawl_completed":true
+            }
+        }))
+        .expect("valid native full-text configuration");
     let table_name = base.snapshot.tables[0].qualified();
     let replay_report = Arc::new(base.clone());
     let factory: culprit_workspace::ProviderFactory =

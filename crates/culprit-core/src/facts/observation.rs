@@ -172,4 +172,26 @@ impl SelectionTarget<NativeDataset, ActivityObservation> for EngineFact {
             false
         )
     }
+
+    fn selection_from_scope<Target, Focus, Execution>(
+        &self,
+        wrap: impl FnOnce(Self) -> Target,
+    ) -> Option<
+        culprit_protocol::collection_selection::CollectionSelection<
+            NativeDataset,
+            ActivityObservation,
+            Target,
+            Focus,
+            Execution,
+        >,
+    > {
+        ask!(
+            selections,
+            self,
+            |own| SelectionTarget::<NativeDataset, ActivityObservation>::selection_from_scope(own, |fact| {
+                wrap(Self::from(fact))
+            }),
+            None
+        )
+    }
 }

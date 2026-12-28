@@ -39,24 +39,13 @@ impl ScanSources {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OptionalSources {
     pub request_memory: &'static [&'static str],
-    pub session_memory: &'static [&'static str],
-    pub page_wait_targets: &'static [&'static str],
-    pub task_space: &'static [&'static str],
-    pub memory_failures: &'static [&'static str],
     pub native_failures: &'static [&'static str],
     pub shared_resources: &'static [&'static str],
+    pub own: &'static [&'static str],
 }
 
 impl OptionalSources {
-    pub const NONE: Self = Self {
-        request_memory: &[],
-        session_memory: &[],
-        page_wait_targets: &[],
-        task_space: &[],
-        memory_failures: &[],
-        native_failures: &[],
-        shared_resources: &[],
-    };
+    pub const NONE: Self = Self { request_memory: &[], native_failures: &[], shared_resources: &[], own: &[] };
 }
 
 /// A source belongs to the archive unless its independent report already

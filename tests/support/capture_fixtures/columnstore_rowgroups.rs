@@ -78,7 +78,7 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
                 MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
                 point.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(Box::new(point)),
+                    crate::capture_fixtures::MssqlFact::MssqlColumnstoreRowgroup(Box::new(point)),
                 )),
             ))
         })
@@ -108,7 +108,7 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+            crate::capture_fixtures::MssqlFact::ColumnstoreRowgroupsScope {
                 target: Box::new(target),
                 index_type: if case == ColumnstoreRowgroupCase::Nonclustered { 6 } else { 5 },
                 database_writable: context.database_writable.unwrap(),

@@ -41,7 +41,8 @@ fn explicit_xml_intake_reuses_the_native_failure_view_and_places_only_qualified_
     let input = format!("<events>{}{}</events>", xml("2020-01-01T14:00:00+02:00"), xml("2026-10-25T03:30:00"));
     let result = analyze(&input);
     assert!(result.is_read_complete());
-    let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExtendedEvents(ev)) = &result.evidence
+    let culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::ExtendedEvents(ev)) =
+        &result.evidence
     else {
         panic!()
     };
@@ -178,7 +179,7 @@ fn binary_xel_intake_preserves_buffer_locations_unassigned_resource_and_rejects_
     assert_eq!(result.input.format, named("mssql-extended-events-xel"));
     assert!(result.input.complete);
     assert_eq!(result.input.sha256, digest(SAMPLE_XEL));
-    let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExtendedEvents(evidence)) =
+    let culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::ExtendedEvents(evidence)) =
         &result.evidence
     else {
         panic!()

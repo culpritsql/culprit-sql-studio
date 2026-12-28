@@ -1,8 +1,9 @@
 //! Synthetic native inputs use the existing manifest writer and actual recovery commit/EOF verification.
 
+use crate::capture_fixtures::mssql_test_ext::{MssqlDiagnosticFocus, MssqlDiagnosticSignal, PageTaskHolderFocus};
+use culprit_core::telemetry::EngineFocus;
+use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{EngineFocus, MssqlDiagnosticFocus};
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql::request_work::mssql_request_statement_identity;
 
 use super::*;
@@ -67,7 +68,7 @@ impl ManualArchive {
                 panic!("paired native page point")
             };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWait(page),
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWait(page),
             )) = &mut row.body
             else {
                 panic!("paired native page fact")
@@ -81,10 +82,11 @@ impl ManualArchive {
         let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                    focus: template,
-                    ..
-                })),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::PageTaskHoldersScope {
+                        focus: template, ..
+                    },
+                )),
             ..
         } = &fixture.source.observation
         else {
@@ -229,10 +231,9 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
     let SourceObservation::Snapshot {
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                original_activity,
-                ..
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitTargetsScope { original_activity, .. },
+            )),
         ..
     } = &mut source.observation
     else {
@@ -246,7 +247,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
         fixture.root.path(),
         &fixture.contract,
         capture,
-        request(culprit_core::facts::mssql::page_wait_tasks_selection(
+        request(crate::capture_fixtures::mssql_test_ext::page_wait_tasks_selection(
             other,
             Box::new(fixture.original.source.activity_read_context().unwrap()),
             {

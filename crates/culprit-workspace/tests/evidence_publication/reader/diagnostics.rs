@@ -1,6 +1,7 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlDiagnosticSignal, MssqlPrerequisite};
 use culprit_core::telemetry::{
-    EngineSignal, MssqlDiagnosticSignal,
+    EngineSignal,
     publication::{self, PublishedQuestion},
 };
 use culprit_evidence::delivery::evidence::RowReceipt;

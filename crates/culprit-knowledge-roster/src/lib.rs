@@ -428,6 +428,7 @@ macro_rules! ask_engines {
     // What the engine records about waiting that no other engine does.
     (waits, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
+            $($union)+::Mssql($fact) => $answer,
             $($union)+::Yugabyte($fact) => $answer,
             _ => $none,
         }
@@ -470,6 +471,48 @@ macro_rules! ask_engines {
     };
     // How much the engine's log grew around a wait, and whose transaction wrote it.
     (log_growth, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // Which histories of statements and of database failures stay with one database.
+    (diagnostic_inputs, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // Incident rows from a dataset of the engine's own, and what its saved report says about one.
+    (incident_datasets, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // What a direct wait for a lock can mean beyond the row or table.
+    (lock_guidance, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // Resource sampling clocks and the server's own worker queue.
+    (pressure, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // References that a row gets in the archive and gives back when read again.
+    (publication, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
+    // Rows of a state that only this engine keeps in its own facts.
+    (own_state, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
             $($union)+::Mssql($fact) => $answer,
             _ => $none,
@@ -534,6 +577,7 @@ macro_rules! each_engine {
     };
     (waits, [$($union:tt)+], $each:ident) => {
         [
+            $each($crate::mssql::ID, $($union)+::Mssql),
             $each($crate::yugabyte::ID, $($union)+::Yugabyte),
         ]
     };
@@ -575,6 +619,36 @@ macro_rules! each_engine {
         ]
     };
     (log_growth, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (diagnostic_inputs, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (incident_datasets, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (lock_guidance, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (pressure, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (publication, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (own_state, [$($union:tt)+], $each:ident) => {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),
         ]
@@ -625,7 +699,9 @@ macro_rules! each_engine {
 /// Declare the closed union of the reports that only their own engine has, and what they answer.
 #[macro_export]
 macro_rules! engine_reports {
-    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident, kept in $scan:ident as $read:ident,
+    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident,
+     kept in $scan:ident as $read:ident, settings as $settings:ident,
+     query_histories on $history_source:ident with $history_statistics:ident,
      $(#[$kinds_meta:meta])* kinds $kinds:ident) => {
         $(#[$meta])*
         $vis enum $union {
@@ -679,6 +755,13 @@ macro_rules! engine_reports {
             ) -> ::culprit_check_kit::own_reports::Said<::serde_json::Value> {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), }
             }
+
+            fn try_shown(
+                &self,
+                policy: ::culprit_model::disclosure::SqlDisclosure,
+            ) -> ::culprit_model::Result<::culprit_check_kit::own_reports::Said<::serde_json::Value>> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::try_shown(own, policy), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::try_shown(own, policy), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::try_shown(own, policy), }
+            }
         }
 
         impl $kinds {
@@ -702,10 +785,39 @@ macro_rules! engine_reports {
                     Self::Mysql(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None }, own, dataset),
                 }
             }
+
+            /// How a later scan keeps a whole capture of settings for this report. `None` if no scan does.
+            $vis fn keep_settings(self) -> Option<::culprit_protocol::saved_report::Keep<$scan, $settings>> {
+                match self {
+                    Self::Mssql(own) => ::culprit_protocol::saved_report::keep_settings(|fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None }, own),
+                    Self::Yugabyte(own) => ::culprit_protocol::saved_report::keep_settings(|fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None }, own),
+                    Self::Mysql(own) => ::culprit_protocol::saved_report::keep_settings(|fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None }, own),
+                }
+            }
         }
 
         impl From<$crate::mssql::own_reports::MssqlReport> for $union {
             fn from(own: $crate::mssql::own_reports::MssqlReport) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::own_reports::MssqlReport> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::own_reports::MssqlReport> {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$union> for Option<$crate::mssql::own_reports::MssqlReport> {
+            fn from(made: $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match made { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::mssql::own_reports::MssqlReportKind> for $kinds {
+            fn from(own: $crate::mssql::own_reports::MssqlReportKind) -> Self {
                 Self::Mssql(own)
             }
         }
@@ -716,8 +828,48 @@ macro_rules! engine_reports {
             }
         }
 
+        impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::own_reports::YugabyteReport> for $union {
+            fn lend(&self) -> Option<&$crate::yugabyte::own_reports::YugabyteReport> {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match self { Self::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$union> for Option<$crate::yugabyte::own_reports::YugabyteReport> {
+            fn from(made: $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match made { $union::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::yugabyte::own_reports::YugabyteReportKind> for $kinds {
+            fn from(own: $crate::yugabyte::own_reports::YugabyteReportKind) -> Self {
+                Self::Yugabyte(own)
+            }
+        }
+
         impl From<$crate::mysql::own_reports::MysqlReport> for $union {
             fn from(own: $crate::mysql::own_reports::MysqlReport) -> Self {
+                Self::Mysql(own)
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mysql::own_reports::MysqlReport> for $union {
+            fn lend(&self) -> Option<&$crate::mysql::own_reports::MysqlReport> {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match self { Self::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$union> for Option<$crate::mysql::own_reports::MysqlReport> {
+            fn from(made: $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]
+                match made { $union::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::mysql::own_reports::MysqlReportKind> for $kinds {
+            fn from(own: $crate::mysql::own_reports::MysqlReportKind) -> Self {
                 Self::Mysql(own)
             }
         }
@@ -755,7 +907,14 @@ macro_rules! engine_reports {
             }
 
             /// What every engine makes of one saved capture.
-            $vis fn saved() -> Vec<::culprit_protocol::saved_report::SavedReport<$facts, $kinds, $datasets, Self>> {
+            $vis fn saved() -> Vec<::culprit_protocol::saved_report::SavedReport<
+                $facts,
+                $kinds,
+                $datasets,
+                Self,
+                <$read as ::culprit_protocol::saved_report::CaptureReadSource>::Source,
+                <$read as ::culprit_protocol::saved_report::CaptureReadRequest>::Request,
+            >> {
                 let mut reports = Vec::new();
                 reports.extend(::culprit_protocol::saved_report::bind_saved_reports(
                     ::culprit_protocol::saved_report::Place {
@@ -782,6 +941,31 @@ macro_rules! engine_reports {
                         kind: $kinds::Mysql,
                         report: Self::Mysql,
                         own_report: |made: &Self| match made { Self::Mysql(own) => Some(own), _ => None },
+                    },
+                ));
+                reports
+            }
+
+            /// What every engine makes of one saved query history.
+            $vis fn query_histories()
+                -> Vec<::culprit_protocol::saved_report::SavedQueryHistoryReport<
+                    $history_source,
+                    $history_statistics,
+                    $kinds,
+                    Self,
+                    $facts,
+                    $datasets,
+                    <$read as ::culprit_protocol::saved_report::CaptureReadRequest>::Request,
+                >>
+            {
+                let mut reports = Vec::new();
+                reports.extend(::culprit_protocol::saved_report::bind_saved_query_histories::<_, $facts, $datasets, _, _, _, _>(
+                    ::culprit_protocol::saved_report::Place {
+                        engine: $crate::mssql::ID,
+                        fact: |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
+                        kind: $kinds::Mssql,
+                        report: Self::Mssql,
+                        own_report: |made: &Self| match made { Self::Mssql(own) => Some(own), _ => None },
                     },
                 ));
                 reports
@@ -894,10 +1078,6 @@ macro_rules! engine_datasets {
 
             $vis fn admits_incident_original(self) -> bool {
                 match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), }
-            }
-
-            $vis fn window_read(self) -> Option<::culprit_protocol::OperationalWindowRead> {
-                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::window_read(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::window_read(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::window_read(own), }
             }
 
             $vis fn names_spilled_statements(self) -> bool {
@@ -1771,6 +1951,10 @@ macro_rules! engine_kept {
             fn validate(&self, server: &::culprit_model::ServerInfo, identity: Option<&::culprit_model::DatabaseIdentity>) -> ::culprit_model::Result<()> {
                 match self { Self::Mssql(own) => ::culprit_model::own_facts::DescribesScan::validate(&**own, server, identity), }
             }
+
+            fn has_plan_cache(&self) -> bool {
+                match self { Self::Mssql(own) => ::culprit_model::own_facts::DescribesScan::has_plan_cache(&**own), }
+            }
         }
 
         impl From<$crate::mssql::snapshot_facts::MssqlSnapshotFacts> for $union {
@@ -1979,6 +2163,12 @@ macro_rules! engine_kept {
         impl ::culprit_model::own_facts::ShareOwn for $union {
             fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
                 match self { Self::Mssql(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Yugabyte(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), Self::Clickhouse(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+            }
+        }
+
+        impl ::culprit_model::own_facts::OwnQuery for $union {
+            fn compilation_memory(&self) -> ::std::option::Option<::culprit_model::resources::CompilationMemory> {
+                match self { Self::Mssql(own) => ::culprit_model::own_facts::OwnQuery::compilation_memory(&**own), Self::Yugabyte(own) => ::culprit_model::own_facts::OwnQuery::compilation_memory(&**own), Self::Clickhouse(own) => ::culprit_model::own_facts::OwnQuery::compilation_memory(&**own), }
             }
         }
 
@@ -2828,6 +3018,18 @@ macro_rules! engine_recipes {
                 match self { $(Self::$shared => None,)* Self::Mssql(_) => Some($crate::mssql::ID), }
             }
         }
+
+        impl From<$crate::mssql::focused_recipe::MssqlFocusedRecipeKind> for $union {
+            fn from(own: $crate::mssql::focused_recipe::MssqlFocusedRecipeKind) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::focused_recipe::MssqlFocusedRecipeKind> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::focused_recipe::MssqlFocusedRecipeKind> {
+                if let Self::Mssql(own) = self { Some(own) } else { None }
+            }
+        }
     };
 }
 
@@ -3085,6 +3287,20 @@ macro_rules! engine_diagnoses {
             }
         }
 
+        impl<Source: ::culprit_protocol::own_rows::HostSource, Request>
+            ::culprit_protocol::own_focus::ExplainsDiagnosis<Source, Request> for $union
+        where
+            $crate::mssql::diagnostic_report::MssqlDiagnosticReport: ::culprit_protocol::own_focus::ExplainsDiagnosis<Source, Request>,
+        {
+            fn needs_poll(&self) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::ExplainsDiagnosis::<Source, Request>::needs_poll(own), }
+            }
+
+            fn explain(&self, read: &::culprit_protocol::own_focus::DiagnosisRead<'_, Source, Request>) -> ::culprit_model::Result<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::ExplainsDiagnosis::<Source, Request>::explain(own, read), }
+            }
+        }
+
         impl From<$crate::mssql::diagnostic_report::MssqlDiagnosticReport> for $union {
             fn from(own: $crate::mssql::diagnostic_report::MssqlDiagnosticReport) -> Self {
                 Self::Mssql(own)
@@ -3177,6 +3393,116 @@ macro_rules! engine_runs {
         impl From<$crate::postgres::timescale::jobs::recorded::TimescaleRunDiagnostics> for $whole {
             fn from(own: $crate::postgres::timescale::jobs::recorded::TimescaleRunDiagnostics) -> Self {
                 Self::Engine($union::Postgres(own))
+            }
+        }
+    };
+}
+
+/// Declare the closed union of the replica roles that an engine's own resource history records.
+#[macro_export]
+macro_rules! engine_replica_roles {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::resources::readable_history::MssqlResourceReplicaRole),
+        }
+
+        impl $union {
+            $vis fn engine(&self) -> ::culprit_model::EngineId {
+                match self { Self::Mssql(_) => $crate::mssql::ID, }
+            }
+
+            fn owner(&self) -> ::std::option::Option<::culprit_model::EngineId> {
+                Some(self.engine())
+            }
+        }
+
+        impl From<$crate::mssql::resources::readable_history::MssqlResourceReplicaRole> for $union {
+            fn from(own: $crate::mssql::resources::readable_history::MssqlResourceReplicaRole) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::mssql::resources::readable_history::MssqlResourceReplicaRole> {
+            fn from(any: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have such replica roles")]
+        impl From<$union> for Option<$crate::mssql::resources::readable_history::MssqlResourceReplicaRole> {
+            fn from(any: $union) -> Self {
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have such replica roles")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::resources::readable_history::MssqlResourceReplicaRole> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::resources::readable_history::MssqlResourceReplicaRole> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+    };
+}
+
+/// Declare the closed union of the point and statement provenance that an engine records for a retained actual plan.
+#[macro_export]
+macro_rules! engine_retained_plans {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::plan_cache::retained::RetainedPlanProvenance),
+        }
+
+        impl $union {
+            $vis fn engine(&self) -> ::culprit_model::EngineId {
+                match self { Self::Mssql(_) => $crate::mssql::ID, }
+            }
+
+            fn owner(&self) -> ::std::option::Option<::culprit_model::EngineId> {
+                Some(self.engine())
+            }
+        }
+
+        impl ::culprit_protocol::OwnRetainedPlan for $union {
+            fn owner(&self) -> ::culprit_model::EngineId {
+                match self { Self::Mssql(own) => ::culprit_protocol::OwnRetainedPlan::owner(own), }
+            }
+            fn is_valid(&self) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::OwnRetainedPlan::is_valid(own), }
+            }
+            fn matches_request(&self, request: &::culprit_protocol::RetainedActualPlanRequest) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::OwnRetainedPlan::matches_request(own, request), }
+            }
+        }
+
+        impl From<$crate::mssql::plan_cache::retained::RetainedPlanProvenance> for $union {
+            fn from(own: $crate::mssql::plan_cache::retained::RetainedPlanProvenance) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::mssql::plan_cache::retained::RetainedPlanProvenance> {
+            fn from(any: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have retained plans")]
+        impl From<$union> for Option<$crate::mssql::plan_cache::retained::RetainedPlanProvenance> {
+            fn from(any: $union) -> Self {
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may have retained plans")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::plan_cache::retained::RetainedPlanProvenance> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::plan_cache::retained::RetainedPlanProvenance> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
             }
         }
     };

@@ -265,7 +265,7 @@ async fn one_native_batch_repairs_multiple_rows_once_with_original_one_based_ord
     let mut second = records[0].clone();
     let TelemetryRecord::ObjectDefinition(definition) = &mut second else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+        crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
     )) = &mut definition.fact
     else {
         panic!()
@@ -397,7 +397,7 @@ async fn native_unavailable_payloads_remain_native_facts_without_raw_retries() {
     assert!(capture.records().iter().any(|row| match &row.row().record {
         TelemetryRecord::ObjectDefinition(row) => match &row.fact {
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(definition),
             )) => matches!(
                 definition.estimated_plan.payload,
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }

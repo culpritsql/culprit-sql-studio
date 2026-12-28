@@ -1,7 +1,7 @@
 //! Bind retained SQL history pages and completion headers against their original request.
 
 use super::resource_history::{bind_resource_header, bind_resource_sample};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_mssql::deadlock_history::DeadlockHistoryHeader;
 use culprit_mssql::resources::history::{ResourceHistoryHeader, ResourceHistorySample};

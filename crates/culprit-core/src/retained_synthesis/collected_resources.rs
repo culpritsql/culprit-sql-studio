@@ -4,10 +4,8 @@ use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 mod incident_history;
-mod mssql;
 pub use incident_history::{incident_history, incident_history_in};
 mod source_overhead;
 pub use source_overhead::{source_overhead, source_overhead_in};
@@ -17,17 +15,14 @@ use state::CapturedState;
 pub(crate) use state::KeyedRow;
 mod blocking;
 pub use blocking::blocking_in;
-mod cached_plans;
+pub(in crate::retained_synthesis) mod cached_plans;
 pub use cached_plans::cached_plans_in;
 #[cfg(any(test, feature = "test-support"))]
 pub use cached_plans::explain_cached_plan_original_in;
-pub use mssql::cache_entry_memory::{cache_entry_memory, cache_entry_memory_in};
 pub mod cleanup;
 pub use cleanup::{cleanup, cleanup_in};
-pub use mssql::compilation::compilation_in;
-pub use mssql::completed_spills::{completed_spills, completed_spills_in};
 mod engine_report;
-pub use engine_report::engine_report_in;
+pub use engine_report::{ReportCompanions, engine_report_in, engine_report_with_in};
 mod focused_requests;
 pub use focused_requests::{
     current_request_work, current_request_work_in, maintenance_progress, maintenance_progress_in,
@@ -43,16 +38,6 @@ mod counters;
 pub use counters::{connection_outcomes, connection_outcomes_in, statement_work_in};
 mod maintenance;
 pub use maintenance::maintenance;
-pub use mssql::page_server_reads;
-pub use mssql::page_server_reads::{page_server_reads, page_server_reads_in};
-pub use mssql::page_waits::page_waits_in;
-pub(in crate::retained_synthesis) use mssql::retained_plan_incident;
-pub mod query_wait_fragments;
-pub use query_wait_fragments::{query_wait_fragments, query_wait_fragments_in};
-mod query_runtime_fragments;
-pub use mssql::page_followup::{page_task_holders, page_task_holders_in, page_wait_writers};
-pub use mssql::statement_grants::{statement_grants, statement_grants_in};
-pub use query_runtime_fragments::{query_runtime_fragments, query_runtime_fragments_in};
 mod wait_counters;
 pub use wait_counters::{wait_counters, wait_counters_in};
 

@@ -106,7 +106,9 @@ async fn live_native_workspace_session_progress_and_cancel() {
             .view()
             .action_request_in(&id, SessionAction::Cancel, crate::fixture_admission::fixture_roster())?;
         assert_eq!(
-            ws.execution().interrupt_session(&original).await?,
+            ws.execution()
+                .interrupt_session(&ws.connections().select("native-session-test").unwrap(), &original)
+                .await?,
             culprit_protocol::SessionActionOutcome::SignalSent
         );
         Ok::<_, Error>(progress)
@@ -423,7 +425,14 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
                     crate::fixture_admission::fixture_roster(),
                 )
                 .unwrap();
-            assert_eq!(ws.execution().interrupt_session(&request).await.unwrap_err().code, ErrorCode::AuthFailed);
+            assert_eq!(
+                ws.execution()
+                    .interrupt_session(&ws.connections().select("first").unwrap(), &request)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ErrorCode::AuthFailed
+            );
         }
         assert_eq!(*secrets.forgotten.lock().unwrap(), vec![first_account.clone()]);
         assert!(secrets.get(&first_account).unwrap().is_some());
@@ -538,7 +547,7 @@ fn an_installed_provider_lists_the_sources_its_engine_declares() {
         } else {
             assert_eq!(sources, declared.described, "{engine:?}");
         }
-        for &opt_in in SnapshotOptIn::ALL {
+        for opt_in in SnapshotOptIn::declared() {
             assert!(source_id::ALL.contains(opt_in.fallback_source()), "{opt_in:?}");
             for id in opt_in.sources_of(&owner.id()) {
                 assert!(

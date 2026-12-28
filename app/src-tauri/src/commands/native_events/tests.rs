@@ -112,11 +112,10 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
     assert_eq!(result.input, expected.input);
     assert_eq!(result.report, expected.report);
     assert_eq!(result.native_events, expected.native_events);
-    let culprit_core::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExtendedEvents(evidence)) = &result.evidence
-    else {
-        panic!("expected mssql extended events")
-    };
-    assert!(evidence.resource.is_none());
+    assert!(matches!(result.evidence, culprit_core::EngineFact::Mssql(_)), "expected mssql extended events");
+    let evidence = serde_json::to_value(&result.evidence).unwrap();
+    assert_eq!(evidence["fact"]["kind"], "extended-events");
+    assert!(evidence["fact"]["data"]["resource"].is_null());
     assert!(!serde_json::to_string(&result).unwrap().contains(&path.display().to_string()));
     let cancellation = CancellationToken::new();
     cancellation.cancel();
@@ -171,11 +170,10 @@ async fn selected_xel_path_dispatches_binary_decoder_without_cross_fallback_or_r
     std::fs::remove_file(&path).unwrap();
     let result = result.unwrap();
     assert_eq!(result.input.format, NativeLogFormat::named("mssql-extended-events-xel").unwrap());
-    let culprit_core::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExtendedEvents(evidence)) = &result.evidence
-    else {
-        panic!("expected mssql extended events")
-    };
-    assert!(evidence.resource.is_none());
-    assert_eq!(evidence.observations.len(), 4);
+    assert!(matches!(result.evidence, culprit_core::EngineFact::Mssql(_)), "expected mssql extended events");
+    let evidence = serde_json::to_value(&result.evidence).unwrap();
+    assert_eq!(evidence["fact"]["kind"], "extended-events");
+    assert!(evidence["fact"]["data"]["resource"].is_null());
+    assert_eq!(evidence["fact"]["data"]["observations"].as_array().unwrap().len(), 4);
     assert!(!serde_json::to_string(&result).unwrap().contains(&path.display().to_string()));
 }

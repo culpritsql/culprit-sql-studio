@@ -25,6 +25,7 @@ impl OwnRemoteReads for Counting {
 
     type Statistics = Pages;
     type Summary = u64;
+    type RequestExplanation = u64;
 
     fn knows(history: &QueryHistoryDescription) -> bool {
         history.native_properties.get(Self::PROPERTY).is_none_or(|said| said == "counted")
@@ -48,6 +49,10 @@ impl OwnRemoteReads for Counting {
 
     fn withheld() -> SharingGap {
         SharingGap { source: "counting-history", reason: message!("collection.invalid_source") }
+    }
+
+    fn explain_request(pages: &str) -> culprit_model::Result<u64> {
+        pages.parse().map_err(|_| culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")))
     }
 }
 
@@ -128,4 +133,6 @@ fn nobody_sums_up_the_counts_of_an_engine_that_has_none() {
     let rows = [(&exported, &measured)];
     assert_eq!(summarizer::<Counting, ()>(&COUNTING)(&rows, &mut Vec::new()).as_deref(), Some(&3));
     assert_eq!(summarizer::<Counting, ()>(&OTHER)(&rows, &mut Vec::new()), None);
+    assert_eq!(explain_request::<Counting>(&COUNTING, "7").unwrap(), 7);
+    assert!(explain_request::<Counting>(&OTHER, "7").is_err());
 }

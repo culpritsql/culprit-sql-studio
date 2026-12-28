@@ -72,6 +72,76 @@ pub fn waiter<N: NativeSessionDetails, L: ActivityLock, Source>(
     explanation
 }
 
+pub fn explain_recorded_waiter<'a, Source>(
+    source: &'a Source,
+    observations: &[&'a Source::Row],
+    outcome: &SourceOutcome,
+    key: &str,
+    poll: Option<&'a ActivityFrameEvidence<'a, crate::facts::snapshot::RequestIn<Source::Row>, Source>>,
+    engine: culprit_model::engine_access::EngineAccess,
+) -> Result<IncidentExplanation>
+where
+    Source: crate::facts::snapshot::OwnSource
+        + culprit_protocol::activity::ActivityFrameSource<crate::facts::snapshot::RequestIn<Source::Row>>,
+    Source::Record: From<crate::facts::snapshot::RequestIn<Source::Row>>,
+    crate::facts::snapshot::RequestIn<Source::Row>: Clone + PartialEq,
+{
+    use crate::facts::{MssqlFact, snapshot::SnapshotSample as _};
+    let rows = observations
+        .iter()
+        .map(|&row| match row.native_fact() {
+            Some(MssqlFact::PageWait(page)) => Ok(page.as_ref()),
+            _ => Err(locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let activity = if let Some(frame) = poll {
+        let lookup = super::activity::PageWaitActivityEvidence::from_frame(source, frame).admit(&rows)?;
+        engine.require_owner(frame.source().target_partition().0.engine())?;
+        Some(super::activity::PageActivity { lookup, frame, grammar: engine.grammar() })
+    } else {
+        None
+    };
+    let report = super::explain_observations(&rows, Some(outcome), activity)?;
+    Ok(waiter(report, &rows, key, poll))
+}
+
+pub fn recorded_writers<Source: crate::facts::snapshot::OwnSource>(
+    source: &Source,
+    point: &Source::Row,
+    outcome: &SourceOutcome,
+    owner: Engine,
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<IncidentExplanation>
+where
+    crate::facts::snapshot::RequestIn<Source::Row>: Serialize,
+    PageWaitWriterFocus<crate::facts::snapshot::RequestIn<Source::Row>>: Serialize,
+{
+    let integrity = || locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+    let (context, followup) = super::super::focus::recorded_followup(source, Some(point)).map_err(|_| integrity())?;
+    let super::super::focus::PageFollowup::Writers { focus, observation: Some(point) } = followup else {
+        return Err(integrity());
+    };
+    writers(focus, &context, point, outcome, owner, receipt)
+}
+
+pub fn recorded_holders<Source: crate::facts::snapshot::OwnSource>(
+    source: &Source,
+    point: &Source::Row,
+    outcome: &SourceOutcome,
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<IncidentExplanation>
+where
+    crate::facts::snapshot::RequestIn<Source::Row>: Serialize,
+    PageTaskHolderFocus<crate::facts::snapshot::RequestIn<Source::Row>>: Serialize,
+{
+    let integrity = || locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+    let (context, followup) = super::super::focus::recorded_followup(source, Some(point)).map_err(|_| integrity())?;
+    let super::super::focus::PageFollowup::Holders { focus, observation: Some(point) } = followup else {
+        return Err(integrity());
+    };
+    holders(focus, &context, point, outcome, receipt)
+}
+
 /// Only the activity poll has seen this wait. It names who waited for what, and never a cause. Without the row of the
 /// request, the page alone still says what it is for.
 pub fn unexplained<N: NativeSessionDetails, L: ActivityLock, Source>(

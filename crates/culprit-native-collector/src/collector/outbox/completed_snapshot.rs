@@ -242,4 +242,8 @@ fn operational_observations(records: Vec<ExportedRecord>) -> Result<Vec<culprit_
 }
 
 #[cfg(test)]
+type CachedRuntimeRead =
+    culprit_mssql::plan_cache::runtime::read::CachedRuntimeRead<CollectionDescription, culprit_core::Observation>;
+
+#[cfg(test)]
 mod tests;

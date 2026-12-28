@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::settings::{SettingDefaultSource, SettingObservation};
 
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::CaptureIdentity;
 use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetricKey};
 use culprit_model::{MeasurementScope, coverage::SourceState};
@@ -253,13 +253,13 @@ async fn tuning_capture_redacts_driver_decoded_query_hints_through_binding() {
         assert!(!serialized.contains("fixture-private-canary"));
         assert_eq!(serde_json::from_str::<ExportedRecord>(&serialized).unwrap(), exported);
         if let TelemetryRecord::Tuning(obs) = &exported.record
-            && let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(hint))) = &obs.fact
+            && let EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(hint)) = &obs.fact
         {
             assert_eq!(obs.source, TuningSource::Hints.source().name);
             assert_eq!(hint.failures, Counter::new(9_007_199_254_740_993));
             assert_eq!(hint.native_source, Some(-1));
             assert!(serialized.contains("9007199254740993"));
-            hint_keys.push((obs.fact.key(), hint.scope.clone()));
+            hint_keys.push((obs.key(), hint.scope.clone()));
         }
     }
     assert_eq!(hint_keys.len(), 2);

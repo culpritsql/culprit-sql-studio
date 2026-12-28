@@ -20,7 +20,7 @@ use culprit_model::{
 use super::{OwnerFacts, PostgresPlanRule};
 
 pub(super) static HOOKS: PlanContributions<OwnerFacts> =
-    PlanContributions { runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
+    PlanContributions { runtime_inputs: None, project_type_schema: None, insights, view: |_, _, _| Ok(()) };
 
 fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<PlanInsight>) -> Result<()> {
     if input.plan.engine != crate::ID || input.policy.id() != crate::ID {

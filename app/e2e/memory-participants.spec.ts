@@ -60,7 +60,7 @@ async function inject(page: Page, evidence: SessionMemorySnapshot | null, view: 
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
     if (!report.snapshot.scan_request) throw new Error("The fixture scan options must be present");
-    report.snapshot.scan_request.collect_session_memory = true;
+    report.snapshot.scan_request.optional_sources = [SOURCE];
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.observations = evidence

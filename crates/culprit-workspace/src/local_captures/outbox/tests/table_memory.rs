@@ -30,7 +30,7 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
         let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::TableMemoryScope {
                     target,
                     ..
                 })),
@@ -41,10 +41,7 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
         };
         let target = target.clone();
         let fixture = LocalCaptureFixture::snapshot(source.clone(), records.clone()).await;
-        assert_eq!(
-            fixture.manifest.request.selection,
-            culprit_core::facts::mssql::table_memory_selection(target.clone())
-        );
+        assert_eq!(fixture.manifest.request.selection, crate::capture_fixtures::table_memory_selection(target.clone()));
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),

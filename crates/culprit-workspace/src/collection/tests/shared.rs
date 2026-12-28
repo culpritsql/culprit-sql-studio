@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::investigations::shared::shared_investigation_fixture;
+use crate::capture_fixtures::mssql_test_ext::{ActivityWaitFocusMssqlTestExt, DiagnosticEpisodeMssqlTestExt};
 use culprit_model::{
     error::ErrorDetail,
     error_detail::{CollectionStop, OutboxProblem},
@@ -44,7 +45,7 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     let intent = DiagnosticInvestigationIntent::new_shared(
         episode,
         recipe,
-        focus.into(),
+        focus.into_diagnostic_focus(),
         &receipt.component,
         &CollectionBudget::default(),
         DiagnosticSharedOwner { source: &fixture.owner_source, row: &fixture.owner_record, reference: owner },
@@ -65,8 +66,10 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
         definitions: None,
         statements: None,
     };
+    let connections = workspace.connections();
+    let selected = connections.select(&route.name).unwrap();
     let outcome = workspace
-        .collect_into_outbox_admitted(&route.name, request.clone(), &mut outbox, &CancellationToken::new(), &admitted)
+        .collect_into_outbox_admitted(&selected, request.clone(), &mut outbox, &CancellationToken::new(), &admitted)
         .await;
     let error = outcome.result.unwrap_err();
     assert_eq!(
@@ -81,7 +84,7 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     assert_eq!(native_calls.load(Ordering::SeqCst), 2);
 
     let output = root.path().join("shared-focus-output");
-    let error = workspace.collect_once("missing-route", request, &output, &CancellationToken::new()).await.unwrap_err();
+    let error = workspace.collect_once(&selected, request, &output, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
     assert!(!output.exists());
     assert!(!workspace.collection_admission_path().exists());

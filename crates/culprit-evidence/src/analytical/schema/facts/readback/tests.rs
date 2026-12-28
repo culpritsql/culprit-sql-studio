@@ -27,11 +27,24 @@ fn object_facts_keep_the_version_and_do_not_rebind_observation_references() {
         panic!()
     };
     assert_eq!(*object, json!({"source":"source","fact":data,"key":"locator","version":"generation-2"}));
-    let Decoded::Record(tuning) = payloads.fact_data(TelemetryStream::TuningObservations, |_, _| panic!()).unwrap()
+    let Decoded::Record(replication) =
+        payloads.fact_data(TelemetryStream::ReplicationSamples, |_, _| panic!()).unwrap()
     else {
         panic!()
     };
-    assert_eq!(*tuning, json!({"source":"source","fact":data}));
+    assert_eq!(*replication, json!({"source":"source","fact":data}));
+    assert!(payloads.fact_data(TelemetryStream::TuningObservations, |_, _| panic!()).is_err());
+
+    let mut own_row = ProjectedRow::default();
+    let own = json!({"engine":"third","fact":{"kind":"tuning","data":{"column":"count"}}});
+    NativeFact::from_own(&own, "source", "locator").unwrap().append_to(&mut own_row).unwrap();
+    let own_values = projected(own_row);
+    let own_payloads = PayloadInventory::from_row(own_values.as_object().unwrap(), Preview).unwrap();
+    let Decoded::Record(tuning) = own_payloads.fact_data(TelemetryStream::TuningObservations, |_, _| panic!()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(*tuning, json!({"source":"source","fact":own}));
 }
 
 #[test]

@@ -28,6 +28,7 @@ static MEASURES_WAITS: Profile = Profile {
     reporting: &ReportingProfile {
         native_readings: Some(&NativeReadingPresentation {
             signal_rules: &[SignalRule::new(signal_id::MEMORY_GRANTS_PENDING)],
+            check_words: &culprit_model::CheckWords::NONE,
             constraints: None,
             scoped_signal_label: |_, _| None,
             storage_file_label: |_, _, _| unreachable!(),

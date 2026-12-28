@@ -22,7 +22,7 @@ async function inject(page: Page, evidence: TaskSpaceSnapshot | null, view: Task
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
     if (!report.snapshot.scan_request) throw new Error("The fixture scan options must be present");
-    report.snapshot.scan_request.collect_task_space = true;
+    report.snapshot.scan_request.optional_sources = [TASK_SOURCE];
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "task-space-read", data: evidence } } } }] : [];

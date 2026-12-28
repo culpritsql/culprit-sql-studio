@@ -8,6 +8,7 @@
 //!    without inferring HTTP calls, application loops, sustained duration, or network faults.
 
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use crate::registry::mssql_server_tests::{FixtureSource, capture_request};
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_core::evidence::EvidenceCapture;
@@ -341,7 +342,7 @@ fn evaluate_grant(
         panic!("expected OutputGrantRetention")
     };
     let read = CapturedRows::<culprit_core::Observation>::reconstruct(&result)?;
-    let report = culprit_core::analysis::output_grant_retention::explain(focus, &answer, read.as_read(), access)?;
+    let report = crate::capture_fixtures::output_grant_retention::explain(focus, &answer, read.as_read(), access)?;
     Ok((*answer, report.status))
 }
 

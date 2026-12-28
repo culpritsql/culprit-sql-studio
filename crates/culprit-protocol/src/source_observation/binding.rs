@@ -81,6 +81,10 @@ pub trait ScopeProof<D, Source, Request>: Sized {
     ) -> bool;
     /// Whose request the read followed. `None` if the scope isn't about one request.
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus<Request>>;
+    /// Mutable access to the request focus recorded by this scope, if it holds one.
+    fn scope_activity_focus_mut(&mut self) -> Option<&mut ActivityRequestFocus<Request>> {
+        None
+    }
 }
 /// The installed engines select the native settings namespace, the replication
 /// owners and the supported kinds of local data. Protocol authenticates the read.

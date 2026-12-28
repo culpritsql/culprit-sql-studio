@@ -1,9 +1,9 @@
 use super::{bind_cached_row, decode_cached_module, decode_retained_module, insights_for, test_source};
-use culprit_core::telemetry::NativeDataset;
-use culprit_core::{
-    analysis::mssql_plan_capture::{parse_cached_definition, parse_retained_definition},
+use crate::{
+    plan_capture::{parse_cached_definition, parse_retained_definition},
     telemetry::*,
 };
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     error::ErrorDetail,
     plan::{

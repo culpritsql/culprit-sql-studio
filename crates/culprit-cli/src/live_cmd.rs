@@ -24,12 +24,16 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
         let path = args.observation.as_deref().ok_or_else(SessionActionTarget::unavailable)?;
         let observed = read_observation(path)?;
         let request = action_request(&args.connection, &observed, &id, action, ws.roster())?;
-        let outcome = ws.execution().interrupt_session(&request).await?;
+        let connections = ws.connections();
+        let connection = connections.session_action(&request.route)?;
+        let outcome = ws.execution().interrupt_session(&connection, &request).await?;
         out.session_signal(&id, outcome);
         return Ok(0);
     }
     if let Some(session) = args.progress.as_deref() {
-        let source = ws.require_local_saved_report(&args.connection)?;
+        let connections = ws.connections();
+        let connection = connections.select(&args.connection)?;
+        let source = ws.local_saved_report_for(&connection)?;
         let mut first = true;
         loop {
             let progress = source.query_progress(session, first || !args.watch).await?;

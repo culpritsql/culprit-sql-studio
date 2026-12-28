@@ -141,7 +141,7 @@ To keep routine scans lightweight, deeper `performance_schema` and cluster inspe
 
 | Opt-in reader | Flag / collector recipe | Supported versions & safety bounds |
 |---|---|---|
-| Tracked session memory | `--collect-session-memory` / `session-memory` | **MySQL 8.0.31+**: Reads current & high-water `TOTAL_MEMORY_ALLOC` / `CONTROLLED_MEMORY` from `performance_schema.threads` via in-memory thread join (never touching `sys.processlist`); 24-query, 2s/10s, 8 MiB cap |
+| Tracked session memory | `--session-memory` / `session-memory` | **MySQL 8.0.31+**: Reads current & high-water `TOTAL_MEMORY_ALLOC` / `CONTROLLED_MEMORY` from `performance_schema.threads` via in-memory thread join (never touching `sys.processlist`); 24-query, 2s/10s, 8 MiB cap |
 | Retained error log | `--collect-native-failures` / `native-failures` | **MySQL 8.0.22+**: Reads up to 128 structured rows from `performance_schema.error_log` (UTC timestamp, error code, priority, subsystem) while omitting the free-form `DATA` column so user literals never leak; 2s/10s cap |
 | Event Scheduler catalog | `--collect-native-failures` / `mysql.jobs` | **MySQL 5.7+**: Reads up to 128 visible `information_schema.EVENTS` schedules/statuses (omitting event SQL bodies and definers); 2s/10s, 512 KiB cap |
 | Group Replication | `mysql.group-replication` (collector) | **MySQL 5.7.17+**: Captures `replication_group_members` and `replication_group_member_stats` (certification/applier queues, conflicts, member roles). On 8.0 and 8.4 it runs by itself every five minutes on each server in the inventory, and ends after three short statements if the server has no group; at most 23 phases, 1s/5s, 128 rows/table cap |

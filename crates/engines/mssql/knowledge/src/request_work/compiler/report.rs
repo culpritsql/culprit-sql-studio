@@ -90,6 +90,33 @@ pub fn incident<N: NativeSessionDetails, L: ActivityLock>(
     Ok(answer)
 }
 
+pub fn explain_recorded_point<'a, N: NativeSessionDetails + 'a, L: ActivityLock + 'a, Row>(
+    point: &'a Row,
+    context: &NativeReadContext,
+    observations: &[&'a Row],
+    outcome: &SourceOutcome,
+    receipt: &DiagnosticEvidenceRef,
+    code_note: impl FnOnce(&culprit_model::request_code::RequestCode) -> culprit_model::i18n::Message,
+) -> Result<IncidentExplanation>
+where
+    Row: CompilerEvidence<Request = RequestPoint<N, L>> + 'a,
+{
+    use culprit_protocol::StatementPayload as _;
+    let sample = point.sample_identity();
+    let report = from_observations(sample.source.as_str(), Some(context), observations.iter().copied(), Some(outcome))?;
+    let waiter = match point.compiler_sample() {
+        Some(CompilerInput::Waiter(waiter)) => Some(waiter),
+        Some(CompilerInput::Gateway(_)) | None => None,
+    };
+    let mut explanation = incident(report, sample.key, waiter, receipt)?;
+    if let Some(waiter) = waiter.filter(|waiter| waiter.request.recorded_text().1.is_available())
+        && let Some(code) = &waiter.request.code
+    {
+        explanation.claim(DerivedClaimKind::Observed, code_note(code));
+    }
+    Ok(explanation)
+}
+
 enum CompilerAdmissionRow<'a> {
     Waiter { key: &'a str, activity: &'a ActivityKey, waited_ms: Option<u64>, whole_batch: bool },
     Gateway { key: &'a str, facts: CompilerGatewayFacts<'a> },

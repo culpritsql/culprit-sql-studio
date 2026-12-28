@@ -3,7 +3,8 @@ use super::{
     CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, ExportedRecord, SourceReadExecutionScope,
     SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture, current_execution_profile_fixture,
 };
-use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer, SourceReadStageState};
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
+use culprit_core::telemetry::{SourceReadAnswer, SourceReadStageState};
 use culprit_model::plan::digest;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::DiagnosticEvidenceRef;

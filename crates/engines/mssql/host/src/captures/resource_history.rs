@@ -7,7 +7,7 @@ pub(crate) fn bind_resource_measurement(fields: ResourceMeasurementFields) -> Re
         data_io_accounting: fields.data_io_accounting,
         at: fields.at,
         replica_id: fields.replica_id,
-        replica_role: fields.replica_role.map(NativeResourceReplicaRole::MssqlDbResourceStats),
+        replica_role: fields.replica_role.map(NativeResourceReplicaRole::Mssql),
         metrics: fields.metrics,
     }
 }
@@ -29,7 +29,7 @@ pub(super) fn bind_resource_header(
             culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
             SourceObservation::engine_retained_samples(
                 history.history.clone(),
-                culprit_core::facts::MssqlFact::MssqlReadableResources(history),
+                crate::MssqlFact::MssqlReadableResources(history),
             ),
         ),
     };

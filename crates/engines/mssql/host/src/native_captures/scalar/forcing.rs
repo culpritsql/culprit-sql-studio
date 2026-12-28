@@ -68,11 +68,8 @@ fn forcing<'a>(capture: &'a Captured, plan: &NativePlanIdentity) -> &'a NativeFo
         .records
         .iter()
         .filter_map(|row| match &row.record {
-            TelemetryRecord::Tuning(TuningObservation {
-                fact:
-                    TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
-                    )),
+            TelemetryRecord::Tuning(OwnStateObservation {
+                fact: culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlTuningForcedPlan(value)),
                 ..
             }) => Some(value),
             _ => None,
@@ -119,10 +116,8 @@ fn require_unforced(capture: &Captured, original_scope: &QueryStoreScope) {
     assert_eq!(coverage.records, 0);
     assert!(!capture.records.iter().any(|row| matches!(
         &row.record,
-        TelemetryRecord::Tuning(TuningObservation {
-            fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(_)
-            )),
+        TelemetryRecord::Tuning(OwnStateObservation {
+            fact: culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlTuningForcedPlan(_)),
             ..
         })
     )));
@@ -133,9 +128,9 @@ fn tuning_report(capture: &Captured) -> culprit_mssql_portable::reports::tuning:
         .records
         .iter()
         .map(|row| match &row.record {
-            TelemetryRecord::Tuning(TuningObservation {
+            TelemetryRecord::Tuning(OwnStateObservation {
                 source,
-                fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(fact)),
+                fact: culprit_core::facts::EngineFact::Mssql(fact),
             }) => Some((source.as_str(), fact.tuning_evidence()?)),
             _ => panic!("original Tuning record"),
         })

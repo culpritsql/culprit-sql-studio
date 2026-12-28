@@ -111,9 +111,9 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
     );
     let record = &retained.capture.records[retained.position];
     let TelemetryRecord::ObjectDefinition(record) = &record.record else { panic!("original retained source") };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
-    )) = &record.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+        native,
+    ))) = &record.fact
     else {
         panic!("original retained body")
     };

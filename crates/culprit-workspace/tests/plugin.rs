@@ -476,7 +476,7 @@ impl ProviderReads for SharedResourceReplay {
                     culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
                     culprit_model::MeasurementScope::Server,
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::InstanceResourcesRead(Box::new(instance_resources_read())),
+                        crate::capture_fixtures::MssqlFact::InstanceResourcesRead(Box::new(instance_resources_read())),
                     )),
                 ));
             }
@@ -1016,7 +1016,9 @@ async fn a_plugin_explains_a_statement_with_a_virtual_index_and_never_gets_other
         .unwrap();
 
     let q = recorded().workload.unwrap().queries.into_iter().find(|q| q.plan.is_some()).unwrap();
-    let source = ws.require_local_saved_report("replayed").unwrap();
+    let connections = ws.connections();
+    let replayed = connections.select("replayed").unwrap();
+    let source = ws.local_saved_report_for(&replayed).unwrap();
     let refused = source.explain_hypothetical(&q.text, &["DROP TABLE orders".into()]).await.unwrap_err();
     assert_eq!(refused.message, culprit_model::t!("engine.execution.not_an_index"));
 

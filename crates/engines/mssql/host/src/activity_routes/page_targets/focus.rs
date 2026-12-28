@@ -5,11 +5,8 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{capture_page_waits, wait_focus_from};
 use crate::MssqlBinding;
-use culprit_core::{
-    Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
+use crate::{EngineFact, MssqlFact, telemetry::*};
+use culprit_core::{Observation, ObservationBody};
 use culprit_model::{CaptureIdentity, identity::NativeIdentity, resources::SequenceCapacity};
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};
 use culprit_protocol::{

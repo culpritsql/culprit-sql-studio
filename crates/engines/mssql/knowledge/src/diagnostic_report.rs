@@ -150,3 +150,106 @@ impl NativeAnswer for MssqlDiagnosticReport {
         }
     }
 }
+
+impl<Source> culprit_protocol::own_focus::ExplainsDiagnosis<Source, crate::facts::snapshot::RequestIn<Source::Row>>
+    for MssqlDiagnosticReport
+where
+    Source: crate::facts::snapshot::OwnSource
+        + culprit_protocol::activity::ActivityFrameSource<crate::facts::snapshot::RequestIn<Source::Row>>,
+    Source::Record: From<crate::facts::snapshot::RequestIn<Source::Row>>,
+    crate::facts::snapshot::RequestIn<Source::Row>: Clone + PartialEq + Serialize,
+    crate::request_work::page_waits::focus::writers::PageWaitWriterFocus<
+        crate::facts::snapshot::RequestIn<Source::Row>,
+    >: Serialize,
+    crate::request_work::page_waits::focus::holders::PageTaskHolderFocus<
+        crate::facts::snapshot::RequestIn<Source::Row>,
+    >: Serialize,
+{
+    fn needs_poll(&self) -> bool {
+        matches!(self, Self::PageWait { .. })
+    }
+
+    fn explain(
+        &self,
+        read: &culprit_protocol::own_focus::DiagnosisRead<'_, Source, crate::facts::snapshot::RequestIn<Source::Row>>,
+    ) -> culprit_model::Result<culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
+        use crate::request_work::{compiler::report as compiler, memory, page_waits::report::incident};
+        use culprit_model::{
+            coverage::read_outcome, engine_access::EngineAccess, error_detail::DeliveryProblem, locate_error,
+        };
+        use culprit_protocol::own_rows::StoredRow as _;
+
+        let invalid = || locate_error!(DeliveryProblem::Integrity.error());
+        let registered = read.roster.require(&read.owner.id())?;
+        if !std::ptr::eq(read.owner.spec(), registered.spec()) {
+            return Err(invalid());
+        }
+        let access = EngineAccess::admitted(read.owner);
+        access.require_owner(read.source.target_partition().0.engine())?;
+
+        let observations_with_outcome = |source_id: &str| {
+            let header = read.source.operational_header().ok_or_else(invalid)?;
+            let coverage = header.sources.iter().find(|entry| entry.source == source_id).ok_or_else(invalid)?;
+            let matching = read.observations_for(source_id).count();
+            let outcome = read_outcome(coverage, matching, read.read_complete)?;
+            let observations: Vec<_> = read.rows.iter().map(|(_, row)| *row).collect();
+            Ok::<_, culprit_model::Error>((outcome, observations))
+        };
+
+        match self {
+            Self::RequestMemory { .. } => {
+                let header = read.source.operational_header().ok_or_else(invalid)?;
+                let [coverage] = header.sources.as_slice() else {
+                    return Err(invalid());
+                };
+                let point = read.selected()?;
+                memory::incident::explain_recorded(
+                    read.source,
+                    point.sample().key,
+                    coverage,
+                    read.read_complete,
+                    &read.rows,
+                    access,
+                )
+            }
+            Self::CompilationAdmission { .. } => {
+                let point = read.selected()?;
+                let (outcome, observations) = observations_with_outcome(point.sample().source.as_str())?;
+                let context = read.source.operational_context()?;
+                let receipt = &read.rows.get(read.position).ok_or_else(invalid)?.0;
+                compiler::explain_recorded_point(
+                    point,
+                    &context,
+                    &observations,
+                    &outcome,
+                    receipt,
+                    culprit_check_kit::presentation::statement::code_note,
+                )
+            }
+            Self::PageWait { .. } => {
+                let point = read.selected()?;
+                let (outcome, observations) = observations_with_outcome(point.sample().source.as_str())?;
+                incident::explain_recorded_waiter(
+                    read.source,
+                    &observations,
+                    &outcome,
+                    point.sample().key,
+                    read.poll,
+                    access,
+                )
+            }
+            Self::PageWaitWriters { .. } => {
+                let point = read.selected()?;
+                let outcome = read.sole_outcome()?;
+                let receipt = &read.rows.get(read.position).ok_or_else(invalid)?.0;
+                incident::recorded_writers(read.source, point, &outcome, read.owner, receipt)
+            }
+            Self::PageTaskHolders { .. } => {
+                let point = read.selected()?;
+                let outcome = read.sole_outcome()?;
+                let receipt = &read.rows.get(read.position).ok_or_else(invalid)?.0;
+                incident::recorded_holders(read.source, point, &outcome, receipt)
+            }
+        }
+    }
+}

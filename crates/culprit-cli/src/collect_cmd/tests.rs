@@ -136,7 +136,7 @@ fn point_collections_choose_their_dataset_and_reject_historical_windows() {
         if name == "resource-pool-settings" {
             assert_eq!(
                 args.request(test_recipes()).unwrap().selection,
-                culprit_core::facts::mssql::resource_pool_settings_selection()
+                culprit_mssql::selections::resource_pool_settings_selection()
             );
         }
         let cli = crate::Cli::try_parse_from(base.into_iter().chain([

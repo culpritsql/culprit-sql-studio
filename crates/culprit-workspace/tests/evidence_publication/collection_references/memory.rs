@@ -1,4 +1,5 @@
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
+use crate::capture_fixtures::mssql_test_ext::CollectionDescriptionMssqlTestExt;
 use culprit_core::telemetry::*;
 
 #[test]
@@ -31,7 +32,7 @@ fn native_source_and_point_are_not_replaced_by_equal_resource_or_grant_identifie
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
             }) => grant.as_ref(),

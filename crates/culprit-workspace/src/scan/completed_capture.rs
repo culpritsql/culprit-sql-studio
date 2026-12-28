@@ -1,9 +1,7 @@
 //! An explicit local capture attachment reuses the ordinary scan owner and performs no additional native read.
-mod mssql;
-
 use super::{
     CapturedScanEvidence,
-    captured::{admit_history, completed_own},
+    captured::{admit_history, completed_own_snapshot},
 };
 use crate::{PopulationReports, Workspace};
 use culprit_core::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, telemetry::SnapshotDataset};
@@ -36,7 +34,6 @@ impl CompletedCaptureAnalysis {
             (_, None) => None,
         };
         match self.analysis {
-            LocalCaptureAnalysisKind::Mssql(kind) => mssql::attachment(kind, dataset),
             LocalCaptureAnalysisKind::Engine(kind) if kind.history().is_some() => {
                 Ok(Attachment::ResourceSamples(Box::new(move |capture, owner| {
                     let bytes = capture.bytes_read();
@@ -50,8 +47,11 @@ impl CompletedCaptureAnalysis {
             }
             LocalCaptureAnalysisKind::Engine(kind) => {
                 let dataset = dataset.ok_or_else(unsupported)?;
-                kind.keep(dataset).ok_or_else(unsupported)?;
-                let decode = Box::new(move |capture, owner| completed_own(kind, capture, owner));
+                if !kind.keeps_snapshot(dataset) {
+                    return Err(unsupported());
+                }
+                let is_settings = kind.keep_settings().is_some() && kind.keep(dataset).is_none();
+                let decode = Box::new(move |capture, owner| completed_own_snapshot(kind, is_settings, capture, owner));
                 Ok(Attachment::Snapshot { dataset, decode })
             }
             _ => Err(unsupported()),
@@ -258,6 +258,19 @@ impl Workspace {
             .map(crate::provider_reads::requested_call)
     }
 
+    pub async fn scan_selected_with_completed_captures(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
+        options: &SnapshotOptions,
+        inputs: Vec<CompletedCaptureScanInput<'_>>,
+        budget: CompletedCaptureBudget,
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<Box<Report>>> {
+        self.scan_selected_populations_with_completed_captures(connection, options, inputs, budget, observation)
+            .await
+            .map(crate::provider_reads::requested_call)
+    }
+
     /// Authenticate every selected original under one absolute local deadline and total row/byte allowance before
     /// any provider acquisition. An error or cancellation returns without a native login. One ordinary scan owner
     /// settles once, then attaches all authenticated originals before analysis/persistence. Repetitions retain the
@@ -270,12 +283,46 @@ impl Workspace {
         budget: CompletedCaptureBudget,
         observation: crate::ProviderOperationObservation,
     ) -> Result<crate::ProviderCall<PopulationReports>> {
+        let allowance = self.preflight_completed_captures(&inputs, budget, &observation)?;
+        let connections = self.connections();
+        let connection = Box::new(connections.select(name)?);
+        self.admit_and_scan_completed_captures(&connection, options, inputs, allowance, observation).await
+    }
+
+    pub async fn scan_selected_populations_with_completed_captures(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
+        options: &SnapshotOptions,
+        inputs: Vec<CompletedCaptureScanInput<'_>>,
+        budget: CompletedCaptureBudget,
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<PopulationReports>> {
+        let allowance = self.preflight_completed_captures(&inputs, budget, &observation)?;
+        self.admit_and_scan_completed_captures(connection, options, inputs, allowance, observation).await
+    }
+
+    fn preflight_completed_captures(
+        &self,
+        inputs: &[CompletedCaptureScanInput<'_>],
+        budget: CompletedCaptureBudget,
+        observation: &crate::ProviderOperationObservation,
+    ) -> Result<OriginalReadAllowance> {
         observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Scan)?;
         let started = Instant::now();
-        validate_selection(&inputs)?;
-        let mut allowance = OriginalReadAllowance::new(budget, started)?;
+        validate_selection(inputs)?;
+        OriginalReadAllowance::new(budget, started)
+    }
+
+    async fn admit_and_scan_completed_captures(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
+        options: &SnapshotOptions,
+        inputs: Vec<CompletedCaptureScanInput<'_>>,
+        mut allowance: OriginalReadAllowance,
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<PopulationReports>> {
         let connections = self.connections();
-        let route = Box::new(connections.saved_route(name)?);
+        let route = Box::new(connection.route()?);
         let owner = self.roster().require(&route.stored.engine)?;
         let mut originals = Vec::with_capacity(inputs.len());
         // Keep cancellation references until every original has authenticated and the final admission check passes.

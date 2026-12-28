@@ -14,9 +14,10 @@ pub mod fixture;
 mod input;
 
 pub use codec::{
-    MssqlPlan, RetainedActualPlan, clear_unrecorded_times, finish, is_empty, parse, parse_cached_definition_plan,
-    parse_native_statement, parse_retained_definition_plan, parse_statement_observed, runtime_input_pair, scope,
-    set_current_type_schema, statement_types,
+    MssqlPlan, RetainedActualPlan, clear_unrecorded_times, finish, is_empty, parse,
+    parse_cached_definition_plan as parse_cached_definition, parse_cached_definition_plan, parse_native_statement,
+    parse_retained_definition_plan as parse_retained_definition, parse_retained_definition_plan, parse_statement,
+    parse_statement_observed, runtime_input_pair, scope, set_current_type_schema, statement_types,
 };
 pub use input::{CachedInputContext, original_statement_evidence, parse_cached_statement};
 

@@ -21,7 +21,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> culprit_model::error:
         database: snapshot.identity.clone(),
         taken_at: UtcInstant::parse(&snapshot.taken_at)?,
     };
-    let queue = crate::native_spec(engine).pressure().worker_queue(snapshot, EngineAccess::admitted(engine));
+    let queue = crate::engines::pressure::worker_queue(snapshot, EngineAccess::admitted(engine));
     let words = crate::own_policies(&engine.id()).worker_pressure.unwrap_or_default();
     Ok(WorkerPressureDiagnosis::bind(queue.map(|queue| Contributed::new(origin, queue)), words))
 }

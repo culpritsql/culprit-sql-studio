@@ -1,10 +1,10 @@
 //! Bind a connected native cache read to its admitted dataset or exact retained-plan question.
 
+use super::{EngineFact, MssqlFact};
+use crate::telemetry::*;
 use culprit_core::{
     Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
     read_adapter::{PageBinding, SnapshotRecord},
-    telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;

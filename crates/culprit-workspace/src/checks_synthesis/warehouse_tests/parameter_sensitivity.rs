@@ -1,6 +1,7 @@
 //! Canonical warehouse originals exercise Track 6.1 parameter sensitivity, healthy PSP variants,
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
 
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use culprit_model::Counter;
 use culprit_mssql::plan_cache::definitions::scope::bind_retained_parameter_context;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
@@ -158,7 +159,7 @@ fn build_scalar_retained(
             }
             let TelemetryRecord::ObjectDefinition(def) = rows.remove(0) else { panic!() };
             let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlRetainedPlan(mut inner),
+                crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(mut inner),
             )) = def.fact
             else {
                 panic!()
@@ -289,7 +290,7 @@ fn build_scalar_retained(
     let record = ObjectDefinitionRecord::new(
         culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
+            crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
         )),
     )
     .unwrap();
@@ -300,7 +301,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
     let mut fixture = relational_input_question_fixture(TvpLoopCase::MissingBinding);
     let TelemetryRecord::ObjectDefinition(template_rec) = &fixture.records[0] else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(template),
+        crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(template),
     )) = &template_rec.fact
     else {
         panic!()
@@ -391,7 +392,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
             let mut rows = built;
             let TelemetryRecord::ObjectDefinition(rec) = &mut rows[0] else { panic!() };
             let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlRetainedPlan(ret),
+                crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(ret),
             )) = &mut rec.fact
             else {
                 panic!()
@@ -861,7 +862,7 @@ async fn competing_forcing_and_same_input_ab_comparisons_keep_conditional_non_ex
 
     // Current-source same-input A/B comparison distinguishes unequal vs equal compile-time integers without exclusive blame.
     let sql = "SELECT payload FROM dbo.orders WHERE customer = @customer";
-    let reused = culprit_core::analysis::mssql_plan_capture::parse_statement(&scalar_lookup_xml(sql), None).unwrap();
+    let reused = crate::capture_fixtures::mssql_plan_capture::parse_statement(&scalar_lookup_xml(sql), None).unwrap();
     let fresh_scan_xml = r#"<ShowPlanXML Version="1.539" Build="16.0.1000.6" xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementId="1" StatementText="SELECT payload FROM dbo.orders WHERE customer = @customer" StatementType="SELECT" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="5" RetrievedFromCache="false"><QueryPlan>
 <ParameterList><ColumnReference Column="@customer" ParameterDataType="int" ParameterCompiledValue="(1)" ParameterRuntimeValue="(1)"/></ParameterList>
 <RelOp NodeId="10" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan" Parallel="false" EstimateRows="5000" EstimatedRowsRead="5000" EstimatedTotalSubtreeCost="5">
@@ -869,8 +870,8 @@ async fn competing_forcing_and_same_input_ab_comparisons_keep_conditional_non_ex
   <RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="5000" ActualRowsRead="5000" ActualExecutions="1" ActualLogicalReads="500"/></RunTimeInformation>
   <IndexScan Ordered="false"><Object Database="[app]" Schema="[dbo]" Table="[orders]" Index="[pk_orders]" Alias="[o]" IndexKind="Clustered"/></IndexScan>
 </RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
-    let fresh_scan = culprit_core::analysis::mssql_plan_capture::parse_statement(fresh_scan_xml, None).unwrap();
-    let pair = culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&reused, &fresh_scan);
+    let fresh_scan = crate::capture_fixtures::mssql_plan_capture::parse_statement(fresh_scan_xml, None).unwrap();
+    let pair = crate::capture_fixtures::mssql_plan_capture::runtime_input_pair(&reused, &fresh_scan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
     let cmp = culprit_plans::plan_compare::compare_native_pair_in(
         pair,

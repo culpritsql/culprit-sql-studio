@@ -1,7 +1,8 @@
 //! Project settled SQL Agent rows without changing their original family, key or platform metadata.
 use super::MssqlFact;
 use super::capture_binding::{CaptureBinding, require_snapshot};
-use culprit_core::{Observation, read_adapter::FrozenObservation, telemetry::*};
+use crate::telemetry::*;
+use culprit_core::{Observation, read_adapter::FrozenObservation};
 use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_mssql::agent_jobs::reads::inventory::AgentJobsRequest;
 use culprit_mssql::agent_jobs::{AgentRow, capture::AgentInventory};

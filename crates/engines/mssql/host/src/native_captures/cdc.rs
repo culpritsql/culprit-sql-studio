@@ -10,7 +10,7 @@ use culprit_mssql::{
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{Captured, OwnedCaptures};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{Counter, NativeActivityIdentity, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::row::invalid_data;
@@ -37,7 +37,7 @@ async fn exercise(fixture: &mut CdcFixture, stages: &mut Vec<Value>, cancel: &Ca
     assert_eq!(status(&enabled).permission, MssqlCdcPermission::ViewDatabasePerformanceState);
     assert_eq!(status(&enabled).has_permission, Some(true));
     assert!(status(&enabled).scan_layout_available && status(&enabled).error_layout_available);
-    assert!(enabled.records.iter().any(|row|matches!(&row.record,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlCdc(point))) if matches!(&point.data,MssqlCdcData::ScanSession(_))))),"require genuine native scan rows, not enabled metadata alone");
+    assert!(enabled.records.iter().any(|row|matches!(&row.record,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlCdc(point))) if matches!(&point.data,MssqlCdcData::ScanSession(_))))),"require genuine native scan rows, not enabled metadata alone");
     assert!(
         has_processed_scan(&enabled),
         "require genuine native processed transaction/log work after the exact owned insert"
@@ -51,7 +51,7 @@ async fn exercise(fixture: &mut CdcFixture, stages: &mut Vec<Value>, cancel: &Ca
         .filter_map(|row| match &row.record {
             TelemetryRecord::Operational(row) => match &row.body {
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCdc(point),
+                    crate::MssqlFact::MssqlCdc(point),
                 )) => match &point.data {
                     MssqlCdcData::Error(error) => Some(error),
                     _ => None,
@@ -131,7 +131,7 @@ async fn capture(
                 return Err(invalid_data());
             };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCdc(point),
+                crate::MssqlFact::MssqlCdc(point),
             )) = &row.body
             else {
                 return Err(invalid_data());
@@ -151,9 +151,9 @@ fn scan_sessions(captured: &Captured) -> impl Iterator<Item = &MssqlCdcScanSessi
         let TelemetryRecord::Operational(row) = &row.record else {
             return None;
         };
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCdc(point),
-        )) = &row.body
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlCdc(
+            point,
+        ))) = &row.body
         else {
             return None;
         };
@@ -169,7 +169,7 @@ fn has_processed_scan(captured: &Captured) -> bool {
 fn source_session(captured: &Captured) -> &NativeActivityIdentity {
     let metrics = captured.manifest.read_metrics.as_ref().expect("original native reader accounting");
     let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
+        crate::MssqlFact::MssqlSessionReadWork(work),
     )) = metrics.native_session_work.as_deref().expect("original native source session")
     else {
         panic!()
@@ -187,7 +187,7 @@ fn status(captured: &Captured) -> &MssqlCdcStatus {
         .find_map(|row| match &row.record {
             TelemetryRecord::Operational(row) => match &row.body {
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCdc(point),
+                    crate::MssqlFact::MssqlCdc(point),
                 )) => match &point.data {
                     MssqlCdcData::Status(status) => Some(status),
                     _ => None,

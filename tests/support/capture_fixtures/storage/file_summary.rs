@@ -13,7 +13,7 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlDatabaseFile(template),
+                crate::capture_fixtures::MssqlFact::MssqlDatabaseFile(template),
             )),
         ..
     }) = &original[1]
@@ -23,7 +23,7 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::OperationalSpace(mut group),
+                crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(mut group),
             )),
         ..
     }) = original[0].clone()
@@ -114,14 +114,14 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
         vec![point(
             culprit_core::source_id::LOG_CAPACITY,
             "database".into(),
-            culprit_core::facts::MssqlFact::OperationalSpace(log_point).into(),
+            crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(log_point).into(),
         )]
     };
     if case != StorageCase::FileCensusDenied {
         rows.push(point(
             culprit_core::source_id::FILE_CAPACITY,
             "filegroup:1".into(),
-            culprit_core::facts::MssqlFact::OperationalSpace(group).into(),
+            crate::capture_fixtures::MssqlFact::MssqlOperationalSpace(group).into(),
         ));
         for file in files {
             if case == StorageCase::FileCensusPartial && file.file_id != "1" {
@@ -130,7 +130,7 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
             rows.push(point(
                 culprit_core::source_id::FILE_CAPACITY,
                 file.key().unwrap(),
-                culprit_core::facts::MssqlFact::MssqlDatabaseFile(Box::new(file)).into(),
+                crate::capture_fixtures::MssqlFact::MssqlDatabaseFile(Box::new(file)).into(),
             ));
         }
     }

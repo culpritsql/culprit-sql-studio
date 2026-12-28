@@ -46,7 +46,9 @@ fn doctor_checks(
 
 pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8> {
     out.progress(&t!("cli.scanning", connection = &args.connection));
-    let mut source = ws.require_local_saved_report(&args.connection)?;
+    let connections = ws.connections();
+    let connection = connections.select(&args.connection)?;
+    let mut source = ws.local_saved_report_for(&connection)?;
     let selected = &mut source;
     let attempt = ws.scan_attempt(|operation| crate::scan_capture::scan(ws, selected, &args, operation)).await?;
     let (report, _) = finish_scan(attempt, out)?;
@@ -172,7 +174,9 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
 }
 
 pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Result<u8> {
-    let source = ws.require_local_saved_report(&args.connection)?;
+    let connections = ws.connections();
+    let connection = connections.select(&args.connection)?;
+    let source = ws.local_saved_report_for(&connection)?;
     let changes = source.changes(&args.request()).await?;
     out.changes(&changes, ws.roster())?;
     Ok(0)
@@ -209,7 +213,9 @@ pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Res
         return Ok(0);
     }
     let given = given_sql(&args)?;
-    let source = ws.require_local_saved_report(&args.connection)?;
+    let connections = ws.connections();
+    let connection = connections.select(&args.connection)?;
+    let source = ws.local_saved_report_for(&connection)?;
     let sql = match given {
         GivenSql::Text(sql) => sql,
         GivenSql::Query(id) => query_text(&source, &args.connection, id)?,

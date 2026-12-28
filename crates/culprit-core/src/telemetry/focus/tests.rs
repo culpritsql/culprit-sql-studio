@@ -1,12 +1,12 @@
 use super::{
-    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityWaitFocus, ActivityWaitFocusResult,
-    CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, TelemetryStream,
+    ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef,
+    SourcePartition, TelemetryStream,
 };
 use crate::telemetry::ActivityObservation;
 use crate::telemetry::EngineFocus;
 use crate::telemetry::{
-    ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription,
+    ActivityCompilationAdmissionFocusResult, ActivityWait, ActivityWaitFocusResult, CollectionRequest,
+    CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
 use crate::telemetry::{NativeDataset, PageWaitObservation};
 use culprit_model::identity::SessionLifecycle;
@@ -425,7 +425,7 @@ fn qualify_page_request(original: &mut ActivityRequestFocus) {
 #[test]
 fn a_question_of_one_engine_keeps_its_saved_form_and_its_engine() {
     let question = super::DiagnosticFocus::from(focus());
-    let own = Option::<&super::MssqlDiagnosticFocus>::from(match &question {
+    let own = Option::<&crate::telemetry::MssqlDiagnosticFocus>::from(match &question {
         super::DiagnosticFocus::Engine(own) => own,
         other => panic!("{other:?}"),
     });
@@ -440,7 +440,8 @@ fn a_question_of_one_engine_keeps_its_saved_form_and_its_engine() {
 
 #[test]
 fn page_and_task_questions_require_an_original_sql_server_request() {
-    use super::{DiagnosticFocus, MssqlDiagnosticFocus};
+    use super::DiagnosticFocus;
+    use crate::telemetry::MssqlDiagnosticFocus;
     use culprit_protocol::NativeReadContext;
 
     for (mut point, expected) in [(focus(), true), (postgres_page_wait(), false)] {
@@ -867,8 +868,8 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
 
 #[test]
 fn sql_server_follow_ups_keep_the_request_they_started_from() {
-    use super::ActivityRequestMemoryFocusResult;
     use crate::facts::{EngineFact, MssqlFact};
+    use crate::telemetry::ActivityRequestMemoryFocusResult;
     use crate::telemetry::{PageWaitWriterFocus, TelemetryCollection};
     use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
     use culprit_protocol::{

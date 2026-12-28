@@ -1,7 +1,7 @@
 //! Reopen sealed SQL Server pool state over the native-shaped script. The fixture establishes no native cost qualification.
 
 use crate::outbox_capture;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind, labels::explain_carried};
@@ -121,11 +121,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     );
     let mut tampered = original.clone();
     let SourceObservation::Snapshot {
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
-                authority,
-                ..
-            })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlPoolCurrentScope { authority, .. })),
         ..
     } = &mut tampered.description.observation
     else {

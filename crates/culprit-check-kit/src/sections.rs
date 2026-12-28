@@ -94,6 +94,8 @@ pub fn job_source_outcome(source: &StateSourceCoverage, rows: usize, read_comple
     })
 }
 
+pub type ReportedClientStepFn = fn(&culprit_model::plan::ActivityClient) -> Option<(String, String)>;
+
 /// One native scheduler's publication policy. The owner qualifies observations before supplying rows.
 pub struct JobsDecl {
     owner: EngineId,
@@ -102,6 +104,7 @@ pub struct JobsDecl {
     observed_title: Option<(&'static str, SectionTitle)>,
     public_fields: &'static [&'static str],
     source_fields: SourceFields<'static>,
+    pub reported_client_step: Option<ReportedClientStepFn>,
 }
 
 pub struct JobsContent<Row> {
@@ -118,7 +121,23 @@ impl JobsDecl {
         title: SectionTitle,
         public_fields: &'static [&'static str],
     ) -> Self {
-        Self { owner, sources, title, observed_title: None, public_fields, source_fields: &[] }
+        Self {
+            owner,
+            sources,
+            title,
+            observed_title: None,
+            public_fields,
+            source_fields: &[],
+            reported_client_step: None,
+        }
+    }
+
+    pub const fn with_reported_client_step(
+        mut self,
+        reported_client_step: fn(&culprit_model::plan::ActivityClient) -> Option<(String, String)>,
+    ) -> Self {
+        self.reported_client_step = Some(reported_client_step);
+        self
     }
 
     pub const fn title(&self) -> SectionTitle {

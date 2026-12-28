@@ -130,7 +130,7 @@ fn prerequisite(original: &ActivityRequestFocus) -> DiagnosticEvidenceRef {
         source_name.clone(),
         waiter.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter)),
+            crate::MssqlFact::CompilerWaiter(Box::new(waiter)),
         )),
     );
     let source = CollectionDescription {
@@ -146,7 +146,7 @@ fn prerequisite(original: &ActivityRequestFocus) -> DiagnosticEvidenceRef {
                 observed_until: FIRST.into(),
                 sources: vec![StateSourceCoverage::observed(source_name, 1, false)],
             },
-            culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+            crate::MssqlFact::FocusedCompilationAdmissionScope {
                 result: Box::new(ActivityCompilationAdmissionFocusResult {
                     focus: original.clone(),
                     observed_from: FIRST.into(),
@@ -202,7 +202,7 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_nine_que
     assert!(matches!(
         row.body,
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlQueryCompilation(_)
+            crate::MssqlFact::MssqlQueryCompilation(_)
         ))
     ));
     let completion = source.finish().await.unwrap();
@@ -296,7 +296,7 @@ async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(record) = &records[0] else { panic!("operational record") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlQueryCompilation(compilation),
+        crate::MssqlFact::MssqlQueryCompilation(compilation),
     )) = &record.body
     else {
         panic!("compilation")
@@ -380,7 +380,7 @@ async fn compilation_capture_preserves_stage_timings_and_distinguishes_incarnati
         assert!(observation.is_valid());
         assert_eq!(observation.source.as_str(), culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id);
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlQueryCompilation(compilation),
+            crate::MssqlFact::MssqlQueryCompilation(compilation),
         )) = &observation.body
         else {
             panic!("compilation observation")

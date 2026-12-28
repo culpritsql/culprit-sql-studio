@@ -1,7 +1,7 @@
 //! One inventory of definition payloads and their locations in the native export contract.
 use culprit_protocol::{DefinitionContentKind, DefinitionReference, StatementPayload};
 
-use super::{ObjectDefinitionFact, TelemetryRecord, TuningFact};
+use super::{ObjectDefinitionFact, OwnStateObservation, TelemetryRecord};
 use culprit_model::plan::DefinitionPayload;
 use std::borrow::Cow;
 
@@ -47,7 +47,7 @@ impl TelemetryRecord {
                 Some(sql_reference(format!("{}/{field}", culprit_protocol::activity::ACTIVITY_RECORD_POINTER), text))
             }
             Self::Operational(row) => return row.body.definition_fields().into_iter(),
-            Self::Tuning(row) => return row.fact.definition_fields().into_iter(),
+            Self::Tuning(row) => return row.definition_fields().into_iter(),
             Self::ObjectDefinition(row) => return row.fact.definition_fields().into_iter(),
             // Redacted derived SQL is intentionally retained directly in Gold. It is not a native definition
             // payload; canonical export sanitizes it and the derived row validates its typed payloads.
@@ -94,11 +94,9 @@ impl ObjectDefinitionFact {
         }
     }
 }
-impl TuningFact {
+impl OwnStateObservation {
     fn definition_fields(&self) -> Vec<DefinitionReference<'_>> {
-        match self {
-            Self::Engine(fact) => fact.definition_fields("/record/data/fact/data/fact/data"),
-        }
+        self.fact.definition_fields("/record/data/fact/fact/data")
     }
 }
 

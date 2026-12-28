@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlPrerequisite};
 use crate::capture_fixtures::output_grant::OutputGrantCase as Case;
 use crate::capture_fixtures::output_grant::output_grant_original;
 use crate::capture_fixtures::output_grant::output_grant_result;
@@ -26,7 +27,7 @@ fn standalone(
     read: &culprit_core::telemetry::CapturedOperationalRead,
 ) -> culprit_model::Result<culprit_mssql_portable::reports::memory::OutputGrantRetentionReport> {
     let owner = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    culprit_core::analysis::output_grant_retention::explain(
+    crate::capture_fixtures::output_grant_retention::explain(
         focus,
         answer,
         read,
@@ -94,7 +95,7 @@ async fn scenario_with_grants(
         for index in 1..peer_count {
             let TelemetryRecord::Operational(mut row) = template.clone() else { panic!() };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
             )) = &mut row.body
             else {
                 panic!()
@@ -206,7 +207,7 @@ async fn an_output_wait_peer_needs_a_measured_reservation_and_is_not_blamed_for_
         let (basis, result, episode, answer, _) = scenario_with_grants(Case::Peer, sequence, 1, |rows| {
             let TelemetryRecord::Operational(row) = &mut rows[1] else { panic!("grant peer") };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
             )) = &mut row.body
             else {
                 panic!("execution grant")

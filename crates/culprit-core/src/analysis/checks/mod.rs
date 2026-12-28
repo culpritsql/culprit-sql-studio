@@ -45,7 +45,7 @@ pub(crate) mod index_health;
 pub(crate) mod indexes;
 pub(crate) mod maintenance;
 #[cfg(test)]
-mod missing_evidence;
+mod missing_evidence_tests;
 pub(crate) mod own;
 pub(crate) mod posture;
 pub(crate) mod pressure;

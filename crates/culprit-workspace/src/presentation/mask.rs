@@ -4,9 +4,7 @@ use culprit_model::redact::public;
 
 use culprit_check_kit::presentation::{mask::is_exact_measurement, section::SectionMask};
 use culprit_core::Finding;
-use culprit_model::{
-    GenericSection, JobEntryRow, JobsSection, Metric, disclosure::SqlDisclosure, hide_secrets, plan::ActivityClient,
-};
+use culprit_model::{GenericSection, JobEntryRow, JobsSection, Metric, disclosure::SqlDisclosure, hide_secrets};
 
 /// True when `value` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
 pub fn is_timestamp(value: &str) -> bool {
@@ -15,7 +13,7 @@ pub fn is_timestamp(value: &str) -> bool {
 
 /// Whether a scan ID is only the time of the scan, so it can be shown.
 pub fn is_timestamp_scan_id(value: &str) -> bool {
-    is_timestamp(value) || crate::reports::id_time(value).is_some()
+    culprit_check_kit::presentation::mask::is_timestamp_scan_id(value)
 }
 
 /// The finding that a published ID names. Verification can see the same ID in both scans.
@@ -79,12 +77,6 @@ pub fn project_jobs_section(section: &mut JobsSection<JobEntryRow>, policy: SqlD
             }
         }
     }
-}
-
-/// The client as its engine reports it, without a password in its name. A stored record keeps the name as it was, and a
-/// password is shown to nobody.
-pub(crate) fn shown_client(client: Option<&ActivityClient>) -> Option<ActivityClient> {
-    client.map(ActivityClient::shown)
 }
 
 #[cfg(test)]

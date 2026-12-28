@@ -16,7 +16,7 @@ impl Workspace {
     /// Selection files are requests, never authority. Parent receipts are authenticated by the existing lease.
     pub async fn qualify_recipe(
         &self,
-        name: &str,
+        connection: &SelectedConnection<'_>,
         recipe_id: &str,
         mut request: CollectionRequest,
         outbox: &mut Outbox,
@@ -24,7 +24,7 @@ impl Workspace {
     ) -> Result<RecipeQualificationSummary> {
         request.validate()?;
         let connections = self.connections();
-        let route = connections.saved_route(name)?;
+        let route = connection.route()?;
         let route_revision = crate::connection::native_revision_for(&route.stored)?;
         let engine = self.roster().require(&route.stored.engine)?;
         let registration = connections.registration_in(engine)?;
@@ -45,7 +45,7 @@ impl Workspace {
                 &admission.gate,
                 &selected,
                 NativeQualificationRequest {
-                    connection: name,
+                    connection: &selected.route.name,
                     route_revision: &route_revision,
                     recipe: &recipe,
                     request,
@@ -214,7 +214,7 @@ impl NativeQualificationSource for LiveIssuer<'_> {
             sessions: Default::default(),
         })
     }
-    fn saved_route(&self) -> culprit_native_collector::collector::outbox::CaptureRoute<'_> {
+    fn capture_route(&self) -> culprit_native_collector::collector::outbox::CaptureRoute<'_> {
         culprit_native_collector::collector::outbox::CaptureRoute {
             id: &self.route.stored.id,
             generation: &self.route.stored.generation,

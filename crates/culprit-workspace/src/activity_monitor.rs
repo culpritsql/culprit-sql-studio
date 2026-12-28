@@ -19,7 +19,7 @@ const MAX_FAILURE_DELAY_SECONDS: u64 = 900;
 impl Workspace {
     pub async fn monitor_activity(
         &self,
-        name: &str,
+        connection: &crate::SelectedConnection<'_>,
         options: &ActivityMonitorOptions,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
@@ -27,10 +27,11 @@ impl Workspace {
     ) -> Result<ActivityMonitorSummary> {
         options.validate()?;
         self.restore_qualifications(&outbox.delivery(), Default::default(), cancellation).await?;
+        let name = connection.name();
         let policies = DiagnosticPolicies::for_activity(name, CollectionSubject::Database, options.policy.clone())?;
         drain_pending(outbox, &policies, cancellation, None).await?;
-        self.connections().get(name)?;
-        let policies = policies.with_recipes(name, self.connections().telemetry_recipes(name)?)?;
+        connection.info()?;
+        let policies = policies.with_recipes(name, connection.telemetry_recipes()?)?;
         let mut summary = ActivityMonitorSummary::default();
         let mut failures = 0u32;
         loop {
@@ -43,7 +44,7 @@ impl Workspace {
                 selection: CollectionSelection::plain_activity(),
                 budget: options.budget.clone(),
             };
-            let result = self.collect_into_outbox(name, request, outbox, cancellation).await;
+            let result = self.collect_into_outbox(connection, request, outbox, cancellation).await;
             let event = match result {
                 Ok(manifest) => {
                     if manifest.status == CollectionStatus::Complete {

@@ -4,13 +4,12 @@ use super::{
     InvestigationFixture, RecipeAdmission, RecipeSelector, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord, investigation_fixture, observe_diagnostic_activity,
 };
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticSignal;
+use crate::capture_fixtures::mssql_test_ext::{ActivityRequestMemoryFocusResult, ExecutionGrantObservation};
 use crate::capture_fixtures::observations::request_memory_evidence;
+use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{
-    ActivityRequestMemoryFocusResult, CollectionRequest, DiagnosticFocusPlan, DiagnosticSignal,
-    ExecutionGrantObservation,
-};
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_core::telemetry::{CollectionRequest, DiagnosticFocusPlan, DiagnosticSignal};
 use culprit_model::Counter;
 use culprit_model::NativeActivityIdentity;
 use culprit_model::plan::ActivityClient;
@@ -144,7 +143,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+        crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
     )) = &mut row.body
     else {
         unreachable!()
@@ -172,7 +171,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
         partition: focus.partition.clone(),
         source: grant.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: culprit_core::facts::mssql::focused_request_memory(
+        observation: crate::capture_fixtures::focused_request_memory(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 observed_from: at.clone(),
@@ -200,7 +199,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
         snapshot,
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedRequestMemoryScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::FocusedRequestMemoryScope {
                 result,
             })),
         ..
@@ -227,7 +226,7 @@ fn grant_observation(row: &TelemetryRecord) -> &ExecutionGrantObservation {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
             )),
         ..
     }) = row
@@ -266,6 +265,6 @@ fn peer(original: &TelemetryRecord, index: usize) -> TelemetryRecord {
     TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         grant.source.clone(),
         grant.key().unwrap(),
-        culprit_core::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(grant))),
+        culprit_core::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::ExecutionGrant(Box::new(grant))),
     ))
 }

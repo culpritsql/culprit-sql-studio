@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.compile_pressure.metric.compiles": "14d1174400a9cd6f6fb6b1232c73fe0f234d726d379eb8d4ba6b314fbd064dd6",
+      "check.compile_pressure.metric.per_minute": "40417f027437b1b1aab6a302ec1edde0f7d5e0a0bd542a979c42d869860f1ad1",
       "check.unstable_query.verify.server_log": "6a5c410877186ed09235e67bddcc6344ecd587d2fa994b576722fc7fee1d39bd",
       "check.unstable_query.wait.storage_commit": "a153e3bb40cfac69163055c326a885d355cfd2fc65e7fd2d5a34bf241194ebbd",
       "collection.admission_expired": "fd9b362eadbb3d2fffd2337ccf764f9106881bb9c802861ee6ef2f3ef90230ba",
@@ -198,6 +200,8 @@
       "view.dashboard.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
   },
+  "check.compile_pressure.metric.compiles": "Compilaciones por cada 100 lotes",
+  "check.compile_pressure.metric.per_minute": "Compilaciones por minuto",
   "check.unstable_query.verify.server_log": "registro del servidor",
   "check.unstable_query.wait.storage_commit": "al almacenamiento (el vaciado del registro al confirmar, cuando confirma por sí sola, o un punto de control)",
   "collection.admission_expired": "El recopilador no estuvo listo para iniciar esta lectura en cinco segundos, así que no se envió nada a la base de datos.",

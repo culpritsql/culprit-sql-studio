@@ -1,6 +1,7 @@
 //! SQL Server counts lock escalations over metadata-cache lifetime and keeps no time for each. Scans compare
 //! observed increases require earlier per-index native ownership/reset proof. Digests retain raw context, not that proof.
 
+use crate::capture_fixtures::mssql_test_ext::{IndexContentionMssqlTestExt, SnapshotMssqlTestExt};
 use culprit_portable_roster::engine_ids;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,7 +52,7 @@ fn demo(escalations: u32) -> Snapshot {
             lock_escalations: f64::from(escalations),
             ..Default::default()
         }
-        .into(),
+        .into_native(),
     );
     s.indexes = vec![orders];
     // Server uptime does not establish the metadata counters' epoch.

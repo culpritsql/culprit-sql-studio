@@ -2,7 +2,7 @@
 use crate::facts::MysqlFact;
 use culprit_model::{Result, SharedResourceKind};
 use culprit_protocol::{
-    CollectionStop, CollectionSubject, OperationalWindowRead, RetainedPointFamily, TelemetryStream,
+    CollectionStop, CollectionSubject, RetainedPointFamily, TelemetryStream,
     own_datasets::{OwnDatasets, ReadHeader},
     source_observation::CollectionSource,
 };
@@ -62,10 +62,6 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
 
     fn admits_incident_original(dataset: MysqlCaptureDataset) -> bool {
         matches!(dataset, MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)
-    }
-
-    fn window_read(_: MysqlCaptureDataset) -> Option<OperationalWindowRead> {
-        None
     }
 
     fn names_spilled_statements(_: MysqlCaptureDataset) -> bool {

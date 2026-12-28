@@ -178,7 +178,7 @@ def one_engine_code(root):
     for name in tracked(root, *SHARED):
         inside = name.split("/src/", 1)[1]
         # A file named after an engine is that engine's own.
-        if not name.endswith(".rs") or FOR_TESTS.search(inside) or named.search(inside):
+        if not name.endswith(".rs") or MAY_NAME_ENGINES.match(name) or FOR_TESTS.search(inside) or named.search(inside):
             continue
         text = (root / name).read_text(encoding="utf-8")
         if not named.search(text):

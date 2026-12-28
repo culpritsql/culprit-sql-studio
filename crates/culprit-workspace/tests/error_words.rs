@@ -184,13 +184,17 @@ async fn refusals_say_what_they_said() {
     out.push(said(
         dir,
         "with an index that isn't one",
-        ws.require_local_saved_report("dev")
+        ws.local_saved_report_for(&ws.connections().select("dev").unwrap())
             .unwrap()
             .explain_hypothetical("SELECT 1", &["DROP TABLE orders".into()])
             .await,
     ));
     let production = crate::session_actions::support::unbound_request("prod", SessionAction::Cancel);
-    out.push(said(dir, "cancel on production", ws.execution().interrupt_session(&production).await));
+    out.push(said(
+        dir,
+        "cancel on production",
+        ws.execution().interrupt_session(&ws.connections().select("prod").unwrap(), &production).await,
+    ));
     out.push(said(
         dir,
         "plan with no text",

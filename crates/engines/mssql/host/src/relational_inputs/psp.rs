@@ -179,9 +179,9 @@ impl RetainedVariants {
 fn definition(row: &TelemetryRecord) -> Option<&MssqlRetainedPlanDefinition> {
     let TelemetryRecord::ObjectDefinition(record) = row else { return None };
     match &record.fact {
-        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
-        )) => Some(definition.as_ref()),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+            definition,
+        ))) => Some(definition.as_ref()),
         _ => None,
     }
 }
@@ -195,7 +195,7 @@ fn explain(source: &CollectionDescription, row: &TelemetryRecord, variant: &PspV
         panic!("original native variant XML is unavailable")
     };
     assert!(variant.matches_original_plan(xml));
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(definition, source).unwrap();
+    let plan = crate::plan_capture::parse_retained_definition(definition, source).unwrap();
     let context = plan.facts().parameter_context.as_ref().unwrap();
     assert!(context.is_valid());
     let encoded = serde_json::to_string(context).unwrap();

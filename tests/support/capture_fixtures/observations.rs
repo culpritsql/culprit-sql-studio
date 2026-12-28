@@ -78,7 +78,7 @@ pub fn memory_failure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>
                 source,
                 row.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlOutOfMemory(Box::new(row)),
+                    crate::capture_fixtures::MssqlFact::MssqlOutOfMemory(Box::new(row)),
                 )),
             ))
         })
@@ -165,7 +165,7 @@ pub fn request_memory_evidence(
     let records = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         source,
         key,
-        culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(grant)).into(),
+        crate::capture_fixtures::MssqlFact::ExecutionGrant(Box::new(grant)).into(),
     ))];
     manifest.source.source = source.into();
     manifest.source.partition = SourcePartition::InstanceLocal {

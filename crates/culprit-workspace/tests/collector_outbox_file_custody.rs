@@ -384,7 +384,7 @@ fn object_definition_stream_counts_and_seals_typed_versions_without_becoming_an_
             SnapshotDataset::ForeignKeys,
             "foreign_keys",
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlForeignKey(Box::new(foreign_key)),
+                crate::capture_fixtures::MssqlFact::MssqlForeignKey(Box::new(foreign_key)),
             )),
             0,
         ),
@@ -392,7 +392,7 @@ fn object_definition_stream_counts_and_seals_typed_versions_without_becoming_an_
             SnapshotDataset::Columns,
             "columns",
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlColumn(Box::new(column)),
+                crate::capture_fixtures::MssqlFact::MssqlColumn(Box::new(column)),
             )),
             1,
         ),

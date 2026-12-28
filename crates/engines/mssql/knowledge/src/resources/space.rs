@@ -54,7 +54,7 @@ pub struct SpaceAllocation {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct OperationalSpace {
+pub struct MssqlOperationalSpace {
     pub kind: FileKind,
     pub population: StoragePopulation,
     pub observed_at: String,
@@ -68,7 +68,7 @@ pub struct OperationalSpace {
     pub reuse_wait: Option<String>,
     pub parts: Vec<SpaceAllocation>,
 }
-impl OperationalSpace {
+impl MssqlOperationalSpace {
     pub fn is_valid(&self) -> bool {
         let name = |value: &str| value.len() <= 2048;
         self.population.matches(self.kind, self.scope)
@@ -108,7 +108,7 @@ impl OperationalSpace {
 #[derive(Clone)]
 pub struct SpaceReading {
     pub key: String,
-    pub space: OperationalSpace,
+    pub space: MssqlOperationalSpace,
 }
 
 impl SpaceReading {
@@ -143,7 +143,7 @@ impl SpaceReading {
             StoragePopulation::WritableOnlineDataFilegroups => format!("filegroup:{}", integer(row, "native_id")?),
         };
         let (kind, scope) = population.kind_and_scope();
-        let space = OperationalSpace {
+        let space = MssqlOperationalSpace {
             kind,
             scope,
             population,
@@ -191,7 +191,7 @@ fn chart_bytes(bytes: Option<Counter>) -> Option<f64> {
     bytes.map(|bytes| bytes.get() as f64)
 }
 
-impl OperationalSpace {
+impl MssqlOperationalSpace {
     fn measured_parts(&self) -> impl Iterator<Item = (SpaceAllocationKind, f64)> {
         self.parts.iter().filter_map(|part| Some((part.kind, chart_bytes(part.bytes)?)))
     }
@@ -231,9 +231,9 @@ mod tests {
         native_name: Option<&str>,
         total: Option<u64>,
         used: Option<u64>,
-    ) -> OperationalSpace {
+    ) -> MssqlOperationalSpace {
         let (kind, scope) = population.kind_and_scope();
-        OperationalSpace {
+        MssqlOperationalSpace {
             kind,
             population,
             observed_at: "2026-01-01T00:00:00Z".into(),

@@ -7,8 +7,13 @@ use culprit_protocol::{
     redact::SharingGap,
 };
 
-pub(crate) type RemoteReadStatistics = <RemoteReads as OwnRemoteReads>::Statistics;
+pub type RemoteReadStatistics = <RemoteReads as OwnRemoteReads>::Statistics;
 pub(crate) type RemoteReadSummary = <RemoteReads as OwnRemoteReads>::Summary;
+pub(crate) type RequestPageReport = <RemoteReads as OwnRemoteReads>::RequestExplanation;
+
+pub(crate) fn explain_request(engine: &EngineId, pages: &str) -> culprit_model::Result<RequestPageReport> {
+    own_remote_reads::explain_request::<RemoteReads>(engine, pages)
+}
 
 pub(crate) fn admits_history(engine: &EngineId, history: &QueryHistoryDescription) -> bool {
     own_remote_reads::admits_history::<RemoteReads>(engine, history)

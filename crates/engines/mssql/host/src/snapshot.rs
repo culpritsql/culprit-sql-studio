@@ -1,7 +1,8 @@
 //! Join a finished SQL Server scan to its snapshot, and each group of replicas to its own, within one limit for a report.
+use crate::bind_plan;
 use culprit_core::{
     NativeQueryCosts, PopulationAcquisition, Snapshot, SnapshotAcquisition, SnapshotNative, WorkloadNative,
-    adapter_capture, facts::mssql::bind_plan,
+    adapter_capture,
 };
 use culprit_model::{
     Coverage, SnapshotBase, SnapshotBaseFields, error::Result, snapshot_options::SnapshotOptions, workload,

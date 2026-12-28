@@ -1,8 +1,10 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::source_partitions::replica_activity_evidence_cases;
 use crate::capture_fixtures::source_partitions::replica_workload_evidence_cases;
 use crate::capture_fixtures::source_partitions::replicated_history_evidence_cases;
+use culprit_core::retained_synthesis::collected_resources::ReportCompanions;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -41,7 +43,7 @@ async fn readable_member_workload_replays_exact_local_populations_through_existi
         } else if source.observation.snapshot().unwrap().dataset
             == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))
         {
-            let analysis = collected_resources::completed_spills(&capture, None).unwrap();
+            let analysis = own_reports::completed_spills::unpacked(&capture).unwrap();
             assert_eq!(analysis.report.entries.len(), records.len());
             assert!(
                 analysis
@@ -87,7 +89,11 @@ async fn another_member_cannot_supply_sql_to_an_identical_native_cache_handle() 
     let (source, rows) = cases[6].clone();
     let definitions = Fixture::with_sequence(source, rows, 910_001).await;
     let definitions = definitions.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    let analysis = collected_resources::completed_spills(&runtime, Some(&definitions)).unwrap();
+    let analysis = own_reports::completed_spills::unpacked_with(
+        &runtime,
+        ReportCompanions { object_definitions: Some(&definitions), ..Default::default() },
+    )
+    .unwrap();
     assert_eq!(analysis.report.entries.len(), 1);
     let entry = &analysis.report.entries[0];
     assert_eq!(entry.statement_binding, CompletedSpillStatementBinding::SourceChanged);

@@ -1,3 +1,4 @@
+use crate::capture_fixtures::mssql_test_ext::{IndexContentionMssqlTestExt, SnapshotMssqlTestExt};
 use culprit_portable_roster::engine_ids;
 use std::{path::PathBuf, sync::Arc};
 
@@ -286,7 +287,7 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
             row_lock_wait_ms: 4.0,
             ..Default::default()
         }
-        .into(),
+        .into_native(),
     );
     let mut current = previous.clone();
     current.id = "20261012T000000.456Z".into();

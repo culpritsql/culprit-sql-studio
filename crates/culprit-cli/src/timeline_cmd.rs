@@ -184,7 +184,9 @@ pub async fn cloud(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
     if request.start.is_none() && request.hours.is_none() {
         request.hours = Some(24.0);
     }
-    let source = ws.require_local_saved_report(&args.connection)?;
+    let connections = ws.connections();
+    let selected = connections.select(&args.connection)?;
+    let source = ws.local_saved_report_for(&selected)?;
     let signals = source.cloud(&request).await?;
     if out.format() == Format::Json {
         out.value(&json!(signals));

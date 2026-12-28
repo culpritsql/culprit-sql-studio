@@ -95,9 +95,9 @@ fn set_available_grant_statements(records: &mut [TelemetryRecord], statement: &D
     for record in records {
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
-                )),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::ExecutionGrant(
+                    grant,
+                ))),
             ..
         }) = record
         else {
@@ -123,7 +123,7 @@ fn original_entry_references(
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
             }) = record

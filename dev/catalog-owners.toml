@@ -105,7 +105,7 @@ keys = [
 fragment = "crates/engines/mssql/locales/knowledge"
 prefixes = [
   "check.compilation_policy.",
-  "check.compile_pressure.",
+  "check.compile_pressure.info.",
   "check.compile_queue.",
   "check.config.auto_statistics.",
   "check.config.compatibility_level.",
@@ -223,6 +223,12 @@ prefixes = [
 ]
 keys = [
   "check.audit_log.mssql",
+  "check.compile_pressure.fix",
+  "check.compile_pressure.impact",
+  "check.compile_pressure.metric.recompiles",
+  "check.compile_pressure.summary",
+  "check.compile_pressure.title",
+  "check.compile_pressure.verify",
   "check.connection_churn.accepted.mssql",
   "check.connection_churn.detail.mssql",
   "check.connection_churn.detail.pooled_reuse",
@@ -248,7 +254,6 @@ keys = [
   "check.planning_time.caveat.compile_memory",
   "check.planning_time.fix.recompile_hint",
   "check.planning_time.summary.recompile_hint",
-  "check.slow_storage.fix.azure_sql_database",
   "check.stale_stats.since.many",
   "check.stale_stats.since.many_on",
   "common.bring_back.mssql",
@@ -1760,6 +1765,7 @@ keys = [
   "check.replica_lag.summary.threads_stopped",
   "check.replica_lag.unconfirmed",
   "check.slow_storage.coverage",
+  "check.slow_storage.fix.azure_sql_database",
   "check.slow_storage.fix.managed_instance",
   "check.slow_storage.fix.volume",
   "check.slow_storage.impact",
@@ -3501,6 +3507,8 @@ prefixes = [
   "view.dashboard.span.",
 ]
 keys = [
+  "check.compile_pressure.metric.compiles",
+  "check.compile_pressure.metric.per_minute",
   "check.unstable_query.verify.server_log",
   "check.unstable_query.wait.storage_commit",
   "collection.admission_expired",

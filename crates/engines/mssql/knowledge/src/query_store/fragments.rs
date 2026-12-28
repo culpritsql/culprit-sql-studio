@@ -1,17 +1,17 @@
 //! One selected Query Store stream. Acquisition, reference coverage and body completeness stay distinct.
-use culprit_model::{Result, SourceState, error_detail::CollectionStop, locate_error};
+use culprit_model::{Result, SourceState, TelemetryInterval, error_detail::CollectionStop, locate_error};
 
 pub const MAX_FRAGMENT_ENTRIES: usize = 256;
 
-pub struct FragmentRead<Read, Description> {
+pub struct FragmentRead<Read> {
     pub source: String,
     pub selected_rows: u32,
     pub read_complete: bool,
     pub references_complete: bool,
     pub read: Box<Read>,
-    pub description: Box<Description>,
-    pub collected_from: String,
-    pub collected_until: String,
+    pub history_interval: Option<TelemetryInterval>,
+    pub collected_from: Option<String>,
+    pub collected_until: Option<String>,
 }
 
 pub(super) fn source_state(
@@ -48,16 +48,16 @@ pub(super) fn entries<Row, Entry>(
 }
 
 #[cfg(test)]
-pub(super) fn recorded(selected_rows: u32, read_complete: bool, references_complete: bool) -> FragmentRead<(), ()> {
+pub(super) fn recorded(selected_rows: u32, read_complete: bool, references_complete: bool) -> FragmentRead<()> {
     FragmentRead {
         source: super::QUERY_STORE.name.into(),
         selected_rows,
         read_complete,
         references_complete,
         read: Box::new(()),
-        description: Box::new(()),
-        collected_from: "2026-11-11T12:00:00Z".into(),
-        collected_until: "2026-11-11T12:00:01Z".into(),
+        history_interval: None,
+        collected_from: Some("2026-11-11T12:00:00Z".into()),
+        collected_until: Some("2026-11-11T12:00:01Z".into()),
     }
 }
 

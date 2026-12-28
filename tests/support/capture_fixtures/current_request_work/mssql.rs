@@ -148,7 +148,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
         vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id,
             key,
-            culprit_core::facts::MssqlFact::CurrentRequestWork(Box::new(point)).into(),
+            crate::capture_fixtures::MssqlFact::CurrentRequestWork(Box::new(point)).into(),
         ))]
     } else {
         vec![]

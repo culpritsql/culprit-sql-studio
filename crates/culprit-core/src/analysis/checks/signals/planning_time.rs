@@ -9,12 +9,13 @@ use culprit_checks::planning_time::PlanningTimeDiagnosis;
 check!(PlanningTimeCheck: culprit_checks::planning_time::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> PlanningTimeDiagnosis {
+    use culprit_model::own_facts::OwnQuery;
     let snapshot = source.wire();
     let memory = scan
         .application_queries()
         .filter_map(|(position, _)| {
             let costs = snapshot.queries().get(position)?.costs.as_ref()?;
-            Some((position, costs.compile_history()?.memory?))
+            Some((position, costs.native.as_ref().and_then(OwnQuery::compilation_memory)?))
         })
         .collect();
     PlanningTimeDiagnosis::bind(

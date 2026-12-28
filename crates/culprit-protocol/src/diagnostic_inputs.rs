@@ -63,3 +63,20 @@ impl<'a> DiagnosticInputs<'a> {
             && self.roles().all(|reference| matches!(reference.native_key, NativeRecordIdentity::Activity(_)))
     }
 }
+
+/// Which histories of statements and of database failures stay with one database across captures.
+pub trait OwnDiagnosticInputs {
+    /// Whether the hours of this query history belong to one database, so that an incident can go on from one to the next.
+    fn query_history_namespace(
+        name: &str,
+        target: &crate::CollectionTarget,
+        partition: &crate::SourcePartition,
+        query_ids: &crate::QueryIdGeneration,
+    ) -> std::result::Result<(), crate::DiagnosticInputIneligibility>;
+
+    fn database_failure_events(
+        target: &crate::CollectionTarget,
+        partition: &crate::SourcePartition,
+        source: &str,
+    ) -> std::result::Result<(), crate::DiagnosticInputIneligibility>;
+}

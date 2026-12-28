@@ -2,9 +2,12 @@
 //! recorded about itself.
 
 use crate::{
-    DatasetFields, DiagnosticCaptureRef, NativeReadContext, ObservedSample, StateSnapshotDescription,
+    CollectionStop, CollectionTarget, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
+    ObservedSample, StateSnapshotDescription,
     captured_snapshot::{CapturedSnapshotRead, HeaderSource, OperationalSource},
-    own_rows::{EngineRow, FactOwner, KeptFact, Lends, SharedBody, StoredRow},
+    own_rows::{
+        EngineRow, FactOwner, KeptFact, Lends, OperationalCapture, OperationalWindowSource, SharedBody, StoredRow,
+    },
     source_observation::CollectionSource,
 };
 use culprit_model::{
@@ -17,12 +20,27 @@ use std::collections::BTreeMap;
 pub struct ReadRow<'a, Fact> {
     pub sample: ObservedSample<'a>,
     pub body: ReadBody<'a, Fact>,
+    /// Its receipt in the capture, when the reader keeps one.
+    pub receipt: Option<DiagnosticEvidenceRef>,
+}
+
+impl<'a, Fact> Clone for ReadRow<'a, Fact> {
+    fn clone(&self) -> Self {
+        Self { sample: self.sample, body: self.body, receipt: self.receipt.clone() }
+    }
 }
 
 /// What a row holds: a fact of the engine, or a body that belongs to no engine.
 pub enum ReadBody<'a, Fact> {
     Own(&'a Fact),
     Shared(SharedBody<'a>),
+}
+
+impl<'a, Fact> Copy for ReadBody<'a, Fact> {}
+impl<'a, Fact> Clone for ReadBody<'a, Fact> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 impl<'a, Fact> ReadRow<'a, Fact> {
@@ -63,13 +81,19 @@ pub struct LentRow<'a, Fact> {
     pub sample: ObservedSample<'a>,
     /// `None` is a row that no report can be about.
     pub body: Option<ReadBody<'a, Fact>>,
+    pub receipt: Option<DiagnosticEvidenceRef>,
 }
 
 impl<'a, Fact> LentRow<'a, Fact> {
     /// A row that keeps its envelope, with the engine's fact in it, if it has one.
     pub fn stored(row: &'a impl StoredRow, fact: Option<&'a Fact>) -> Self {
         let body = fact.map(ReadBody::Own).or_else(|| row.shared_body().map(ReadBody::Shared));
-        Self { sample: row.sample(), body }
+        Self { sample: row.sample(), body, receipt: None }
+    }
+
+    pub fn with_receipt(mut self, receipt: DiagnosticEvidenceRef) -> Self {
+        self.receipt = Some(receipt);
+        self
     }
 }
 
@@ -91,10 +115,12 @@ pub enum Kept<'a> {
 }
 
 /// One saved capture, checked against its receipt. A report about some of its sources gets only what those delivered.
-pub struct SavedRead<'a, Fact, Dataset> {
+pub struct SavedRead<'a, Fact, Dataset, Source = ()> {
     pub context: NativeReadContext,
     /// Where the read itself ran, if the capture recorded that apart from the place that its rows are about.
     pub execution: Option<&'a NativeReadContext>,
+    /// The original capture envelope, when the caller retains it alongside the narrowed read.
+    pub description: Option<&'a Source>,
     /// What the read calls itself. Its `sources` can have names of their own.
     pub source: &'a str,
     pub capture: &'a DiagnosticCaptureRef,
@@ -113,13 +139,67 @@ pub struct SavedRead<'a, Fact, Dataset> {
     pub kept: Kept<'a>,
 }
 
+impl<'a, Fact, Dataset: Copy, Source> Clone for SavedRead<'a, Fact, Dataset, Source> {
+    fn clone(&self) -> Self {
+        Self {
+            context: self.context.clone(),
+            execution: self.execution,
+            description: self.description,
+            source: self.source,
+            capture: self.capture,
+            dataset: self.dataset,
+            continuity: self.continuity,
+            scope: self.scope,
+            sources: self.sources.clone(),
+            declared: self.declared,
+            records: self.records,
+            rows: self.rows.clone(),
+            kept: self.kept.clone(),
+        }
+    }
+}
+
+impl<'a, Fact, Dataset, Source> OperationalWindowSource for SavedRead<'a, Fact, Dataset, Source> {
+    fn opening_operational_window(&self) -> Option<(&CollectionTarget, &str)> {
+        None
+    }
+
+    fn operational_capture(&self) -> Result<OperationalCapture<'_>> {
+        if !matches!(self.dataset, DatasetFields::Operational)
+            || matches!(self.context.target, CollectionTarget::ConfiguredConnection(_))
+            || !self.context.is_valid()
+        {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(OperationalCapture { target: &self.context.target, context: self.context.clone(), sources: self.declared })
+    }
+}
+
 impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
+    /// Lend a saved capture while erasing its envelope type to `()`.
+    pub fn lend_plain<Source>(
+        source: &'a Source,
+        capture: &'a DiagnosticCaptureRef,
+        scope: Option<&'a Fact>,
+        rows: impl IntoIterator<Item = LentRow<'a, Fact>>,
+        complete: bool,
+        only: Option<&[&str]>,
+    ) -> Result<Self>
+    where
+        Source: HeaderSource<NativeDataset = Dataset> + CollectionSource,
+    {
+        Ok(SavedRead::<Fact, Dataset, Source>::lend(source, capture, scope, rows, complete, only)?
+            .without_description())
+    }
+}
+
+impl<'a, Fact, Dataset: Copy + 'a, Source> SavedRead<'a, Fact, Dataset, Source> {
     /// The host's capture. It has checked the receipt, the owner and the place of each row. A row without a body that
     /// an engine can read refuses the capture.
     ///
     /// A report about `only` some sources doesn't depend on what the others delivered, and is refused by none of their
     /// rows. One that asked in vain says how the read ended.
-    pub fn lend<Source>(
+    pub fn lend(
         source: &'a Source,
         capture: &'a DiagnosticCaptureRef,
         scope: Option<&'a Fact>,
@@ -141,11 +221,14 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
                 let source = row.sample.source.as_str();
                 wanted(source) || !declared(source)
             })
-            .map(|LentRow { sample, body }| Ok(ReadRow { sample, body: body.ok_or_else(|| locate_error!(broken()))? }))
+            .map(|LentRow { sample, body, receipt }| {
+                Ok(ReadRow { sample, body: body.ok_or_else(|| locate_error!(broken()))?, receipt })
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             context: source.operational_context()?,
             execution: source.execution_context(),
+            description: Some(source),
             source: source.source_name(),
             capture,
             dataset: header.dataset,
@@ -158,6 +241,26 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
             rows,
         })
     }
+}
+
+impl<'a, Fact, Dataset: Copy, Source> SavedRead<'a, Fact, Dataset, Source> {
+    pub fn without_description(&self) -> SavedRead<'a, Fact, Dataset, ()> {
+        SavedRead {
+            context: self.context.clone(),
+            execution: self.execution,
+            description: None,
+            source: self.source,
+            capture: self.capture,
+            dataset: self.dataset,
+            continuity: self.continuity,
+            scope: self.scope,
+            sources: self.sources.clone(),
+            declared: self.declared,
+            records: self.records,
+            rows: self.rows.clone(),
+            kept: self.kept.clone(),
+        }
+    }
 
     /// The same capture with the types of one engine. Another dataset, or a row or a scope of another engine, refuses
     /// it: nothing is left out.
@@ -165,7 +268,7 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
         &self,
         own: impl Fn(&'a Fact) -> Option<&'a Own>,
         dataset: DatasetFields<Narrow>,
-    ) -> Result<SavedRead<'a, Own, Narrow>>
+    ) -> Result<SavedRead<'a, Own, Narrow, Source>>
     where
         Dataset: From<Narrow> + PartialEq,
         Narrow: Copy,
@@ -179,11 +282,12 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
                 ReadBody::Own(fact) => ReadBody::Own(narrowed(fact)?),
                 ReadBody::Shared(body) => ReadBody::Shared(body),
             };
-            Ok(ReadRow { sample: row.sample, body })
+            Ok(ReadRow { sample: row.sample, body, receipt: row.receipt.clone() })
         });
         Ok(SavedRead {
             context: self.context.clone(),
             execution: self.execution,
+            description: self.description,
             source: self.source,
             capture: self.capture,
             dataset,
@@ -198,7 +302,7 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
     }
 }
 
-impl<'a, Fact, Dataset> SavedRead<'a, Fact, Dataset> {
+impl<'a, Fact, Dataset, Source> SavedRead<'a, Fact, Dataset, Source> {
     /// For a report that is about exactly one source.
     pub fn only_source(&self) -> Result<&'a StateSourceCoverage> {
         let [coverage] = self.sources[..] else { return Err(locate_error!(broken())) };
@@ -248,9 +352,9 @@ impl<'a, Fact, Dataset> SavedRead<'a, Fact, Dataset> {
 }
 
 /// A whole capture that a scan keeps beside its own facts. Its engine explains it like one from the archive.
-pub trait LendsRead<Own: FactOwner> {
+pub trait LendsRead<Own: FactOwner, Source = ()> {
     /// Refused if the capture is of another dataset or doesn't hold together.
-    fn lend_read(&self, dataset: DatasetFields<Own::Dataset>) -> Result<SavedRead<'_, Own, Own::Dataset>> {
+    fn lend_read(&self, dataset: DatasetFields<Own::Dataset>) -> Result<SavedRead<'_, Own, Own::Dataset, Source>> {
         self.lend_sources(dataset, None)
     }
 
@@ -259,10 +363,10 @@ pub trait LendsRead<Own: FactOwner> {
         &self,
         dataset: DatasetFields<Own::Dataset>,
         only: Option<&[&str]>,
-    ) -> Result<SavedRead<'_, Own, Own::Dataset>>;
+    ) -> Result<SavedRead<'_, Own, Own::Dataset, Source>>;
 }
 
-impl<Own, Source, Row> LendsRead<Own> for CapturedSnapshotRead<Source, Row>
+impl<Own, Source, Row> LendsRead<Own, Source> for CapturedSnapshotRead<Source, Row>
 where
     Own: FactOwner,
     Source: OperationalSource<Row, NativeDataset: From<Own::Dataset> + PartialEq + Copy, Record: From<Row>>
@@ -274,13 +378,30 @@ where
         &self,
         dataset: DatasetFields<Own::Dataset>,
         only: Option<&[&str]>,
-    ) -> Result<SavedRead<'_, Own, Own::Dataset>> {
+    ) -> Result<SavedRead<'_, Own, Own::Dataset, Source>> {
         if !self.is_valid() {
             return Err(locate_error!(crate::invalid_page()));
         }
         let (source, capture) = (&self.description, &self.origin.capture);
         let rows = self.observations.iter().map(|row| LentRow::stored(row, row.lend()));
         SavedRead::lend(source, capture, source.lend(), rows, self.read_complete, only)?.narrow(Some, dataset)
+    }
+}
+
+impl<Own, Source, Row> LendsRead<Own, ()> for CapturedSnapshotRead<Source, Row>
+where
+    Own: FactOwner,
+    Source: OperationalSource<Row, NativeDataset: From<Own::Dataset> + PartialEq + Copy, Record: From<Row>>
+        + CollectionSource
+        + Lends<Own>,
+    Row: StoredRow + Lends<Own> + Clone,
+{
+    fn lend_sources(
+        &self,
+        dataset: DatasetFields<Own::Dataset>,
+        only: Option<&[&str]>,
+    ) -> Result<SavedRead<'_, Own, Own::Dataset, ()>> {
+        Ok(LendsRead::<Own, Source>::lend_sources(self, dataset, only)?.without_description())
     }
 }
 

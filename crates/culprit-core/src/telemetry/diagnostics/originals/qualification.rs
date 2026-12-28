@@ -3,7 +3,6 @@ use super::{
     CollectionDescription, CollectionTarget, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,
     DiagnosticSourceKind, ProviderIncidentSource, SnapshotDataset, SourcePartition, conditions,
 };
-use crate::NativeDiagnosticInputs;
 use crate::facts::FailureHistory;
 use crate::retained_synthesis::collected_evidence::own::permits_source;
 use crate::telemetry::{SourceObservation, recorded_history::counted_source};
@@ -35,9 +34,7 @@ pub(super) fn qualify(source: &CollectionDescription) -> QualifiedDiagnosticInpu
     }
     let input = match &source.observation {
         SourceObservation::QueryHistory(history) => {
-            <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
-                owner.query_history_namespace(name, target, partition, &history.query_ids)
-            })?;
+            crate::engines::diagnostic_inputs::query_history_namespace(name, target, partition, &history.query_ids)?;
             qualify_history_reader(target, history.acquisition_owner.as_deref())?;
             if !history.is_valid() {
                 return Err(DiagnosticInputIneligibility::InvalidSource);
@@ -95,9 +92,7 @@ fn qualify_hours(scope: &DiagnosticScope) -> Result<(), DiagnosticInputIneligibi
     let query_ids = QueryIdGeneration::of_scope(scope);
     match (&scope.population, counted_source(target, source)) {
         (DiagnosticPopulation::QueryHistory { .. }, None) => {
-            <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
-                owner.query_history_namespace(source, target, partition, &query_ids)
-            })
+            crate::engines::diagnostic_inputs::query_history_namespace(source, target, partition, &query_ids)
         }
         // The history itself names the server that counts.
         (DiagnosticPopulation::CountedHistory { .. }, Some(_))
@@ -127,9 +122,7 @@ fn failure_scope(target: &CollectionTarget, partition: &SourcePartition, source:
         partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance)?;
         MeasurementScope::Server
     } else {
-        <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
-            owner.database_failure_events(target, partition, source)
-        })?;
+        crate::engines::diagnostic_inputs::database_failure_events(target, partition, source)?;
         MeasurementScope::Database
     };
     Ok((DiagnosticSourceKind::NativeFailures, measurement))

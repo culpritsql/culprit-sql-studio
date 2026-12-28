@@ -18,6 +18,9 @@ use tokio_util::sync::CancellationToken;
 pub trait SourceHost: FleetBackend<BuiltinCaptureFiles> + Sized {
     /// A trusted provider chosen by the embedding program. No configuration file can name one.
     type Provider: SourceProvider;
+    type Selected<'a>
+    where
+        Self: 'a;
     type Publication: SourcePublication;
     type Workers: SourceWorkers;
 
@@ -41,13 +44,15 @@ pub trait SourceHost: FleetBackend<BuiltinCaptureFiles> + Sized {
 
     fn bind_tokens(&mut self, connection: &str, tokens: Arc<dyn DatabaseTokenProvider>) -> Result<()>;
 
+    fn select<'a>(&'a self, connection: &'a str) -> Result<Self::Selected<'a>>;
+
     /// Read a declaration without the route's generation, so nothing it offers can start a capture.
     fn declared(&self, connection: &str) -> Result<Box<dyn EnrollableSource + '_>>;
 
     /// Bind the declaration to the saved route and the approvals installed for it.
-    fn enrollable(&self, connection: &str) -> Result<Box<dyn EnrollableSource + '_>>;
+    fn enrollable(&self, selected: &Self::Selected<'_>) -> Result<Box<dyn EnrollableSource + '_>>;
 
-    fn saved_source(&self, connection: &str) -> Result<SavedSource>;
+    fn saved_source(&self, selected: &Self::Selected<'_>) -> Result<SavedSource>;
 
     /// Hold `route` as the authority to publish a capture. A route that changed since is refused.
     fn publication(&self, connection: &str, route: &SavedSource) -> Result<Self::Publication>;

@@ -1,7 +1,7 @@
 //! Replay the canonical resource history writer over the shared scripted native owner.
 
 use crate::outbox_capture;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 use culprit_mssql_provider::native_test_support::readonly_history_fixture;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, TelemetryStream};
@@ -29,8 +29,7 @@ async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_p
     assert_eq!(manifest.source_queries, 9);
     let description = manifest.description.as_ref().unwrap();
     let SourceObservation::SampleHistory {
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReadableResources(history))),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlReadableResources(history))),
         ..
     } = &description.observation
     else {

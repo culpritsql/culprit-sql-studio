@@ -1,6 +1,8 @@
 //! Actual neutral capture/proof/EOF then the same pure synthesizer, without Collector or source credentials.
 
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticSignal;
+use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlWorkerStarvationPoint};
+use culprit_core::telemetry::EngineSignal;
 use culprit_mssql::request_work::task_space::TaskRequestState;
 use culprit_mssql::request_work::workers::report::MAX_PRESENTED_WORKER_ACTORS;
 
@@ -71,7 +73,7 @@ async fn captured_worker_point(
     let (source, mut records) = worker_starvation_result(&focus, &execution);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlWorkerStarvation(point),
+        crate::capture_fixtures::MssqlFact::MssqlWorkerStarvation(point),
     )) = &mut row.body
     else {
         panic!()
@@ -367,7 +369,7 @@ async fn query_detail_cap_is_explicit_while_the_full_bounded_worker_point_remain
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlWorkerStarvation(point),
+                crate::capture_fixtures::MssqlFact::MssqlWorkerStarvation(point),
             )),
         ..
     }) = &raw.records()[0].row().record

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact, MssqlObservationBodyExt as _};
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, plan::digest};
@@ -325,7 +325,7 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
     let activity = focus.participant.parent.capture_ref();
     let paired_request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::page_wait_tasks_selection(
+        selection: crate::selections::page_wait_tasks_selection(
             activity.clone(),
             Box::new(NativeReadContext {
                 target: focus.participant.target.clone(),

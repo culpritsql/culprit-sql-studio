@@ -89,7 +89,7 @@ async fn native_rows_stream_once_and_only_drained_final_counts_can_complete_cove
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(value) = &records[0] else { panic!("operational record") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlStatementGrants(grants),
+        crate::MssqlFact::MssqlStatementGrants(grants),
     )) = &value.body
     else {
         panic!("grant record")
@@ -179,7 +179,7 @@ async fn unknown_local_grant_owner_keeps_raw_entries_and_partial_coverage_withou
     assert!(next_cursor.is_none());
     let TelemetryRecord::Operational(row) = &records[0] else { panic!("operational grant") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlStatementGrants(grant),
+        crate::MssqlFact::MssqlStatementGrants(grant),
     )) = &row.body
     else {
         panic!("cached grant")

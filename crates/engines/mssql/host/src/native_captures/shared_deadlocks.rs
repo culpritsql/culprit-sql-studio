@@ -1,7 +1,7 @@
 //! Exercise the installed shared history reader while its original, nonce-owned XE emitter changes.
 
 use super::MssqlBinding;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::Result;
 use culprit_model::{CaptureIdentity, time::SourceContinuity};
 use culprit_mssql_provider::{

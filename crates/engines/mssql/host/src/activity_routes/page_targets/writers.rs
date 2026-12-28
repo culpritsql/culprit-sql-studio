@@ -10,11 +10,8 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use super::writer_focus;
 use crate::MssqlBinding;
 use crate::assertions::page_writer::focused_role_matches;
-use culprit_core::{
-    Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
+use crate::{EngineFact, MssqlFact, telemetry::*};
+use culprit_core::{Observation, ObservationBody};
 use culprit_model::plan::digest;
 use culprit_mssql::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation};
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};
@@ -26,7 +23,7 @@ async fn bound_writer_investigation_accepts_observation_through_installed_bindin
     let focus = writer_focus().await;
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::page_wait_writers_selection(Box::new(focus.clone())),
+        selection: crate::selections::page_wait_writers_selection(Box::new(focus.clone())),
         budget: CollectionBudget::default(),
     };
     let (provider, _) = scripted::provider("fixture.invalid", 1433, Some(7), native::writer_replies()).unwrap();

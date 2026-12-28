@@ -5,10 +5,7 @@ use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::MssqlBinding;
-use culprit_core::{
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
+use crate::{EngineFact, MssqlFact, telemetry::*};
 use culprit_model::CaptureIdentity;
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::{

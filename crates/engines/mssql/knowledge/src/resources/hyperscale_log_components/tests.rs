@@ -1,5 +1,9 @@
-use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
-use culprit_model::Counter;
+use crate::resources::hyperscale_log_components::{
+    ComponentPoint, ComponentRead, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent,
+    MAX_HYPERSCALE_LOG_COMPONENT_ROWS,
+};
+use culprit_model::{Counter, DatabaseIdentity, EngineId, EngineOwners, StateSourceCoverage};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn point() -> HyperscaleLogComponent {
     serde_json::from_str(include_str!(concat!(
@@ -7,6 +11,23 @@ fn point() -> HyperscaleLogComponent {
         "/../../../../fixtures/retained/hyperscale_log_component.json"
     )))
     .unwrap()
+}
+
+fn context(incarnation: &str) -> NativeReadContext {
+    let mut database = DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None);
+    database.incarnation = Some(incarnation.into());
+    NativeReadContext {
+        target: database.into(),
+        partition: SourcePartition::Target,
+        database_writable: None,
+        observed_from: "2026-11-18T12:00:00Z".into(),
+        observed_until: "2026-11-18T12:00:01Z".into(),
+    }
+}
+
+#[test]
+fn hyperscale_log_component_declares_mssql_fixed_owner() {
+    assert_eq!(<HyperscaleLogComponent as EngineOwners<EngineId>>::FIXED_OWNER, Some(crate::ID));
 }
 
 #[test]
@@ -27,4 +48,54 @@ fn exact_native_values_and_independent_offset_free_report_clock_survive_roundtri
     changed.role = 255;
     changed.role_desc = None;
     assert!(changed.is_valid());
+}
+
+#[test]
+fn component_read_keeps_body_completion_partial_gaps_and_duplicate_component_identity_independent() {
+    let first = point();
+    let first_key = first.key().unwrap();
+    let read_context = context(&first.database_incarnation);
+    let one = StateSourceCoverage::observed(HYPERSCALE_LOG_COMPONENTS_SOURCE.into(), 1, false);
+    assert!(
+        ComponentRead::from_original(
+            read_context.clone(),
+            None,
+            &one,
+            vec![ComponentPoint { key: &first_key, component: &first }],
+            true,
+        )
+        .is_ok()
+    );
+    assert!(ComponentRead::from_original(read_context.clone(), None, &one, vec![], false).is_ok());
+    assert!(ComponentRead::from_original(read_context.clone(), None, &one, vec![], true).is_err());
+
+    let empty = StateSourceCoverage::observed(HYPERSCALE_LOG_COMPONENTS_SOURCE.into(), 0, false);
+    assert!(ComponentRead::from_original(read_context.clone(), None, &empty, vec![], true).is_ok());
+
+    let two = StateSourceCoverage::observed(HYPERSCALE_LOG_COMPONENTS_SOURCE.into(), 2, false);
+    let mut second = point();
+    second.component_id = second.component_id.to_ascii_uppercase();
+    second.role = 1;
+    second.last_reported_time_without_offset = None;
+    let second_key = second.key().unwrap();
+    assert!(
+        ComponentRead::from_original(
+            read_context.clone(),
+            None,
+            &two,
+            vec![
+                ComponentPoint { key: &first_key, component: &first },
+                ComponentPoint { key: &second_key, component: &second },
+            ],
+            true,
+        )
+        .is_err()
+    );
+
+    let oversized = StateSourceCoverage::observed(
+        HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
+        MAX_HYPERSCALE_LOG_COMPONENT_ROWS + 1,
+        false,
+    );
+    assert!(ComponentRead::from_original(read_context, None, &oversized, vec![], false).is_err());
 }

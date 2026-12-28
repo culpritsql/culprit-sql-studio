@@ -1,5 +1,6 @@
 //! Real sealed-outbox/runtime ownership with synthetic native facts; these receipts do not qualify production cost.
 
+use crate::capture_fixtures::mssql_test_ext::{ActivityRequestMemoryFocusResult, CollectionDescriptionMssqlTestExt};
 use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
@@ -41,7 +42,7 @@ pub(super) fn focused_frame(selected: &SnapshotSelectionFocus) -> Frame {
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+        crate::capture_fixtures::mssql_test_ext::MssqlFact::ExecutionGrant(grant),
     )) = &mut row.body
     else {
         panic!()
@@ -72,7 +73,7 @@ pub(super) fn focused_frame(selected: &SnapshotSelectionFocus) -> Frame {
             partition: focus.partition.clone(),
             source: row.source.to_string(),
             continuity: SourceContinuity::Unverified,
-            observation: culprit_core::facts::mssql::focused_request_memory(
+            observation: crate::capture_fixtures::mssql_test_ext::focused_request_memory(
                 StateSnapshotDescription {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                     observed_from: at.clone(),
@@ -165,7 +166,7 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::ExecutionGrant(grant),
             )),
         ..
     }) = &input.rows[0].row.record

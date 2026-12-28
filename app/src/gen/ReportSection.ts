@@ -3,8 +3,7 @@ import type { EngineReport } from "./EngineReport";
 import type { GenericSection } from "./GenericSection";
 import type { JobEntryRow } from "./JobEntryRow";
 import type { JobsSection } from "./JobsSection";
-import type { NativeDetail } from "./NativeDetail";
 import type { SectionHeader } from "./SectionHeader";
 import type { SharedDetail } from "./SharedDetail";
 
-export type ReportSection = { "kind": "generic" } & GenericSection | { "kind": "jobs" } & JobsSection<JobEntryRow> | { "kind": "shared", header: SectionHeader, detail: SharedDetail, } | { "kind": "native", header: SectionHeader, detail: NativeDetail, } | { "kind": "engine", header: SectionHeader, detail: EngineReport, };
+export type ReportSection = { "kind": "generic" } & GenericSection | { "kind": "jobs" } & JobsSection<JobEntryRow> | { "kind": "shared", header: SectionHeader, detail: SharedDetail, } | { "kind": "engine", header: SectionHeader, detail: EngineReport, };

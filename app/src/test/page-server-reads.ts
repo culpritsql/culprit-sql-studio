@@ -1,7 +1,7 @@
 import type { PageServerReadEntry, PageServerReadReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
-import { healthReportFixture, nativeSection } from "./health-report";
+import { healthReportFixture, ownSection } from "./health-report";
 
 export const EXACT_PAGE_SERVER_PAGES = "9007199254740993";
 
@@ -45,5 +45,5 @@ export function pageServerReadHealthReport(view: PageServerReadReport | null = p
   return healthReportFixture({ snapshot: { id: "page-server-presentation", server: { engine: "mssql" }, pressure: null,
     sources: view ? [] : [{ source: "query_store", state: "unavailable", reason: { text: t("view.page_server_reads.invalid"), source: { kind: "catalog", key: "view.page_server_reads.invalid", arguments: {} } } }],
     resources: [] },
-    sections: view ? [nativeSection({ kind: "page_server_reads", body: view })] : [] });
+    sections: view ? [ownSection({ engine: "mssql", report: { kind: "page_server_reads", body: view } })] : [] });
 }

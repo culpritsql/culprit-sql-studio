@@ -44,7 +44,7 @@ pub fn explain_cached_plan_original_in(
 }
 
 /// The presentation is computed anew from the definition, whose proofs are compared with its read first.
-pub(super) fn captured_plan(
+pub(in crate::retained_synthesis) fn captured_plan(
     source: &CollectionDescription,
     definition: &ObjectDefinitionRecord,
     roster: &Roster,

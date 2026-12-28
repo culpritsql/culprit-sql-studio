@@ -1,6 +1,6 @@
 //! A saved report, an argument and an answer find a section by its name alone. So a name belongs to one section, over
 //! all engines.
-use super::super::{EngineReport, NativeDetail, SharedDetail};
+use super::super::{EngineReport, SharedDetail};
 use crate::{EngineReportKind, LocalCaptureAnalysisKind};
 use culprit_check_kit::own_reports::OwnReport;
 use std::collections::BTreeSet;
@@ -9,7 +9,7 @@ fn sections() -> Vec<&'static str> {
     let roster = culprit_portable_roster::builtin_roster();
     let owners = roster.engines().map(|engine| crate::own_policies(&engine.id()));
     let labelled = owners.flat_map(|own| (own.generic_sections)()).map(|section| section.id);
-    let typed = [SharedDetail::IDS, NativeDetail::IDS].concat();
+    let typed = SharedDetail::IDS.iter().copied();
     [culprit_check_kit::sections::JOBS_SECTION_ID]
         .into_iter()
         .chain(typed)

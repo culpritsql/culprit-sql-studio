@@ -98,7 +98,7 @@ fn sdk_json_and_human_exports_preserve_the_native_same_input_comparison_without_
                 "Reused",
                 workspace.plan_view(&b).unwrap(),
                 "Scan",
-                [None; 2],
+                [None, None],
             )
             .unwrap();
         assert!(observed(&comparison));
@@ -153,7 +153,7 @@ fn sdk_equal_compiled_inputs_preserve_only_measured_work_and_qualified_guidance_
             "Lookup",
             workspace.plan_view(&scan).unwrap(),
             "Scan",
-            [None; 2],
+            [None, None],
         )
         .unwrap();
     assert!(observed(&comparison));

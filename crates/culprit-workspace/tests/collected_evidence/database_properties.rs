@@ -1,6 +1,7 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::MssqlFact;
 use culprit_core::{
-    facts::{EngineFact, MssqlFact},
+    facts::EngineFact,
     telemetry::{SourceObservation, TelemetryRecord},
 };
 use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
@@ -198,7 +199,7 @@ fn properties_are_the_same_in_a_capture_that_also_asked_other_sources() {
     let (storage, files) = crate::capture_fixtures::storage::storage_evidence(StorageCase::Exact);
     let is_space = |row: &TelemetryRecord| {
         let fact = row.operational().unwrap().body.engine_fact();
-        matches!(fact, Some(EngineFact::Mssql(MssqlFact::OperationalSpace(_))))
+        matches!(fact, Some(EngineFact::Mssql(MssqlFact::MssqlOperationalSpace(_))))
     };
     assert!(files.iter().any(is_space));
 

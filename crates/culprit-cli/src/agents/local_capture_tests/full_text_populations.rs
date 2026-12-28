@@ -11,11 +11,7 @@ async fn actual_local_mcp_full_text_population_route_keeps_the_same_original_can
         let SourceObservation::Snapshot {
             snapshot,
             header: None,
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
-                    target,
-                    ..
-                })),
+            scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::FullTextPopulationsScope { target, .. })),
         } = &source.observation
         else {
             panic!()

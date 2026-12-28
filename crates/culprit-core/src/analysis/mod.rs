@@ -31,15 +31,15 @@ pub(crate) mod support;
 pub(crate) mod views;
 
 // Expose check areas and concrete report views from a single module.
+pub use crate::engines::own_catalog;
 pub(crate) use checks::{indexes, pressure, queries};
 #[cfg(test)]
 pub(crate) use views::waits;
 pub(crate) use views::{advisor, brief};
 pub use views::{
-    cache_entry_memory, cleanup, compilation, connection_outcomes, current_request_work, focused_blocking,
-    history_diff, jobs, maintenance, maintenance_blocking, maintenance_progress, native_failures, page_waits,
-    query_runtime_fragments, query_wait_fragments, replication, session_census, source_overhead, statement_grants,
-    statement_work, table_catalog, wait_counters,
+    cleanup, connection_outcomes, current_request_work, focused_blocking, history_diff, jobs, maintenance,
+    maintenance_blocking, maintenance_progress, native_failures, replication, session_census, source_overhead,
+    statement_work, wait_counters,
 };
 
 use std::sync::Arc;
@@ -134,7 +134,6 @@ fn test_access(id: &culprit_model::EngineId) -> culprit_model::engine_access::En
 }
 
 pub use views::commit_pipeline;
-pub use views::output_grant_retention;
 pub use views::provider_acquisition;
 
 pub use views::readable_secondary_recovery;
@@ -324,8 +323,6 @@ mod tests {
 #[cfg(test)]
 use culprit_model::plan::fixture as plan_fixture;
 
-#[path = "mssql/plan_capture/mod.rs"]
-pub mod mssql_plan_capture;
 pub(crate) mod plan_advice;
 pub mod plan_catalog;
 pub mod plan_presentation;

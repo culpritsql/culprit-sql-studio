@@ -12,6 +12,12 @@ pub struct ReportedMssqlAgentStep {
 }
 
 impl ReportedMssqlAgentStep {
+    /// Decode SQL Server Agent's client `program_name` convention only when the owning engine is SQL Server.
+    pub fn for_engine_client(engine: &culprit_model::EngineId, client: &ActivityClient) -> Option<Self> {
+        culprit_model::record_native_lookup();
+        (*engine == crate::ID).then(|| Self::from_client(client))?
+    }
+
     /// Decode SQL Server Agent's client `program_name` convention (`SQLAgent - TSQL JobStep (Job 0x..., Step N)`).
     /// Any SQL client may supply `Application Name`, so this remains DB-reported client metadata rather than verified scheduler ownership.
     pub fn from_client(client: &ActivityClient) -> Option<Self> {
@@ -67,6 +73,11 @@ mod tests {
         assert_eq!(
             ReportedMssqlAgentStep::from_client(&client),
             Some(ReportedMssqlAgentStep { job_id: "10111213-2021-3031-4041-505152535455".into(), step_id: "2".into() })
+        );
+        assert!(ReportedMssqlAgentStep::for_engine_client(&crate::ID, &client).is_some());
+        assert_eq!(
+            ReportedMssqlAgentStep::for_engine_client(&culprit_model::EngineId::from_static("postgres"), &client),
+            None
         );
         for invalid in [
             "Microsoft SQL Server Management Studio - Query",

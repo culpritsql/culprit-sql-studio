@@ -311,9 +311,9 @@ fn mssql(case: CommitPipelineIntervalCase) -> CommitPipelineFixture {
     let SourceObservation::Snapshot {
         snapshot,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
-                ..
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::MssqlFact::DatabasePerformanceCountersScope { .. },
+            )),
         ..
     } = &mut after.source.observation
     else {

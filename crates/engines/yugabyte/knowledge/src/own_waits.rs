@@ -17,7 +17,7 @@ use culprit_yugabyte_portable::reports::{MemoryLimit, NodeResources, Termination
 use serde_json::{Value, json};
 use std::fmt::Write;
 
-impl<Scan: OwnScan + ScanEvidenceSource> OwnWaits<Scan> for FactIn<RowOf<Scan>> {
+impl<Scan: OwnScan + ScanEvidenceSource, Report> OwnWaits<Scan, Report> for FactIn<RowOf<Scan>> {
     fn activity(scan: &Scan) -> Option<&ActivityHistory> {
         scan::activity_history(scan)
     }

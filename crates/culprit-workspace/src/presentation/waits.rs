@@ -1,44 +1,10 @@
 //! Select retained wait drill-downs for the shared presentation boundary.
 
-use crate::reports::mssql::{CompilationReport, CompletedSpillReport, PageWaitReport};
-use culprit_core::{
-    Report, ResolvedReport, StatementWorkReport,
-    facts::mssql::{own_reports, scan},
-    source_id,
-    telemetry::StatementCounterSnapshot,
-};
-use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, t};
+use culprit_core::{Report, StatementWorkReport, source_id, telemetry::StatementCounterSnapshot};
+use culprit_model::t;
 use culprit_protocol::reports::{
     connection_outcome_report::ConnectionOutcomeReport, wait_counter_report::WaitCounterReport,
 };
-
-/// The precomputed drill-downs with the same authority on both saved routes.
-enum WaitDetail<'a> {
-    Compilation(&'a CompilationReport),
-    PageWaits(&'a PageWaitReport),
-    Cleanup(&'a CleanupReport),
-}
-
-impl WaitDetail<'_> {
-    fn key(&self) -> &'static str {
-        match self {
-            Self::Compilation(_) => "query_compilation",
-            Self::PageWaits(_) => "page_waits",
-            Self::Cleanup(_) => "cleanup",
-        }
-    }
-}
-
-fn details<'a>(report: &ResolvedReport<'a>) -> impl Iterator<Item = WaitDetail<'a>> {
-    let report = report.wire();
-    [
-        report.sections.query_compilation().map(WaitDetail::Compilation),
-        report.sections.page_waits().map(WaitDetail::PageWaits),
-        report.sections.cleanup().map(WaitDetail::Cleanup),
-    ]
-    .into_iter()
-    .flatten()
-}
 
 struct StatementWork<'a> {
     view: &'a StatementWorkReport,
@@ -67,30 +33,6 @@ fn connection_outcomes(report: &Report) -> Result<Option<ConnectionOutcomeReport
         },
         Err(_) => Err(t!("view.connection_outcomes.invalid")),
     }
-}
-
-struct CompletedSpillsUnavailable {
-    reason: String,
-    sources: Vec<SourceOutcome>,
-}
-
-fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>, CompletedSpillsUnavailable> {
-    let snapshot = &report.snapshot;
-    match own_reports::completed_spills::explain(snapshot, &snapshot.server, snapshot.identity.as_ref()) {
-        Ok(Some(view)) => Ok(Some(view)),
-        Ok(None) | Err(_) => match completed_spills_unavailable(report) {
-            Some(gap) => Err(gap),
-            None => Ok(None),
-        },
-    }
-}
-
-fn completed_spills_unavailable(report: &Report) -> Option<CompletedSpillsUnavailable> {
-    let sources: Vec<_> = scan::cached_runtime_sources(&report.snapshot.sources).cloned().collect();
-    (scan::cached_runtime(&report.snapshot).is_some()
-        || report.sections.completed_spills().is_some()
-        || !sources.is_empty())
-    .then(|| CompletedSpillsUnavailable { reason: t!("view.completed_spills.invalid"), sources })
 }
 
 fn wait_counters(report: &Report) -> Result<Option<&WaitCounterReport>, String> {

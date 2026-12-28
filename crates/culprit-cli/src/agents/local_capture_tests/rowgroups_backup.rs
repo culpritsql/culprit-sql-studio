@@ -53,19 +53,12 @@ async fn canonical_rowgroups_and_backup_history_reach_real_mcp_with_original_val
         match &source.observation {
             SourceObservation::Snapshot {
                 header: None,
-                scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope { target, .. },
-                    )),
+                scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::ColumnstoreRowgroupsScope { target, .. })),
                 ..
             } => assert_rowgroups(&fixture, target, &rows, report),
             SourceObservation::Snapshot {
                 header: None,
-                scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
-                        scope,
-                        ..
-                    })),
+                scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::BackupHistoryScope { scope, .. })),
                 ..
             } => assert_backups(scope, &native, &rows, report),
             _ => unreachable!(),
@@ -104,7 +97,7 @@ fn assert_rowgroups(
     let entries = report["entries"].as_array().unwrap();
     assert_eq!(
         fixture.manifest.request.selection,
-        culprit_core::facts::mssql::columnstore_rowgroups_selection(target.clone())
+        culprit_mssql::selections::columnstore_rowgroups_selection(target.clone())
     );
     assert_eq!(
         report["selected_target"],
@@ -114,7 +107,7 @@ fn assert_rowgroups(
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
+                    MssqlFact::MssqlColumnstoreRowgroup(point),
                 )),
             ..
         }) = row
@@ -157,7 +150,7 @@ fn assert_backups(
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
+                    MssqlFact::MssqlBackupHistory(point),
                 )),
             ..
         }) = row
@@ -277,13 +270,13 @@ async fn five_entry_presentation_limits_do_not_rewrite_native_counts_selection_o
                 let TelemetryRecord::Operational(mut row) = rows[0].clone() else { unreachable!() };
                 match &mut row.body {
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
+                        MssqlFact::MssqlColumnstoreRowgroup(point),
                     )) => {
                         point.row_group_id = index;
                         row.key = point.key().unwrap();
                     }
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
+                        MssqlFact::MssqlBackupHistory(point),
                     )) => {
                         point.position = index + 1;
                         let MssqlBackupRecord::Msdb(backup) = &mut point.record else { unreachable!() };
@@ -300,18 +293,12 @@ async fn five_entry_presentation_limits_do_not_rewrite_native_counts_selection_o
             SourceObservation::Snapshot {
                 snapshot,
                 header: None,
-                scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope { .. },
-                    )),
+                scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::ColumnstoreRowgroupsScope { .. })),
             }
             | SourceObservation::Snapshot {
                 snapshot,
                 header: None,
-                scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
-                        ..
-                    })),
+                scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::BackupHistoryScope { .. })),
             } => snapshot,
             _ => unreachable!(),
         };

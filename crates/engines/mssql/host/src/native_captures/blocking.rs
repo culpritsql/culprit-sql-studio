@@ -1,7 +1,7 @@
 //! Retire the native blocking actors and reopen the same sealed Activity rows through Workspace.
 
 use super::{Captured, OwnedCaptures};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{
     ActivityScopeBasis,
@@ -129,7 +129,7 @@ async fn the_original_waiter_gets_its_sql_without_a_new_blocking_observation() {
 }
 
 async fn prove_original_sql(fixture: &mut PageFixture<'_>) -> Result<()> {
-    use culprit_core::facts::{EngineFact, MssqlFact};
+    use crate::{EngineFact, MssqlFact};
     use culprit_mssql::activity::reads::held::telemetry::blocking_statements;
     let cancellation = CancellationToken::new();
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;

@@ -20,6 +20,7 @@ use super::{
 use crate::catalog::index_operations::MssqlIndexCounter;
 
 pub mod activity;
+pub use activity::explain;
 pub mod holders;
 pub mod incident;
 pub mod insert_hotspot;

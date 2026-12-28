@@ -548,7 +548,7 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_foundation_knowledge_refuses_other_direct_consumers(self):
         roster = BOUNDARIES.KNOWLEDGE_ROSTER
-        allowed = {"culprit-mssql": ("culprit-core", roster, "culprit-mssql-provider"), roster: ("culprit-core",)}
+        allowed = {"culprit-mssql": (roster, "culprit-mssql-provider", "culprit-mssql-host"), roster: ("culprit-core",)}
         with self.foundation_graphs({}, allowed), redirect_stdout(StringIO()):
             BOUNDARIES.verify_foundation_dependencies()
         for package, direct in allowed.items():
@@ -881,15 +881,10 @@ class CaptureRegistrationTests(unittest.TestCase):
             path.write_text(original)
 
     def test_owner_dispatch_and_non_production_examples_are_allowed(self):
-        path = self.src / "scan/captured.rs"
-        with path.open("a") as source:
-            source.write("""
-                // unsafe fn scan_with_captured_owner() {}
-                #[doc = "SnapshotDataset::Native"]
-                const NOTE: &str = "facts::owner::append TypeId downcast";
-                #[cfg(test)]
-                mod tests { fn scan_with_captured_test() { let _ = SnapshotDataset::Indexes; } }
-            """)
+        with (self.src / "scan/captured.rs").open("a") as source:
+            source.write('// unsafe fn scan_with_captured_owner() {}\n#[doc = "SnapshotDataset::Native"]\n'
+                         'const NOTE: &str = "facts::owner::append TypeId downcast";\n'
+                         '#[cfg(test)] mod tests { fn scan_with_captured_test() { let _ = SnapshotDataset::Indexes; } }\n')
         self.check()
 
     def test_shared_scan_cannot_dispatch_or_store_concrete_originals(self):
@@ -902,13 +897,18 @@ class CaptureRegistrationTests(unittest.TestCase):
             ("scan/captured.rs", "fn save(read: Box<CapturedTideRead>) {}", "concrete source"),
             ("scan/completed_capture.rs", "mod helper { use SnapshotDataset::Indexes; }", "concrete source"),
             ("scan/captured.rs", "fn save() { facts::native::append(x) }", "concrete source"),
-            ("scan/captured/mssql.rs", "fn apply() { read.downcast_ref::<Opaque>(); }", "remain typed"),
+            ("scan/captured.rs", "fn apply() { read.downcast_ref::<Opaque>(); }", "remain typed"),
         ]:
             with self.subTest(mutation=mutation):
                 self.refused(relative, "", mutation, reason)
 
     def test_named_owner_must_use_its_registered_read(self):
         self.refused("scan.rs", "mod captured;", "", "typed capture registry")
+        (self.src / "scan/captured.rs").write_text((self.src / "scan/captured.rs").read_text() + "\nmod mssql;\n")
+        (self.src / "scan/captured").mkdir(parents=True, exist_ok=True)
+        (self.src / "scan/captured/mssql.rs").write_text("fn owner() { let _ = engine_ids::MSSQL; }\n")
+        self.check()
+        self.refused("scan/captured/mssql.rs", "", "fn apply() { read.downcast_ref::<Opaque>(); }", "remain typed")
         self.refused("scan/captured/mssql.rs", "engine_ids::MSSQL", "engine_ids::MYSQL", "another capture owner")
         self.refused("scan/captured/mssql.rs", "", "fn apply() { Evidence::authenticated(x) }", "registered validator")
 
@@ -1195,57 +1195,42 @@ class FinalArchitectureTests(unittest.TestCase):
                         ):
                             run_final(package, selection, leak)
 
-    def test_workspace_rejects_direct_normal_and_build_knowledge_while_allowing_dev(self):
+    def test_workspace_and_core_reject_direct_engine_owners_while_allowing_dev(self):
         knowledge_rules = list(BOUNDARIES.final_knowledge_rules(BOUNDARIES.ROOT))
         self.assertEqual(len(knowledge_rules), 7)
+        cases = [("culprit-core", pkg, None) for pkg in sorted(BOUNDARIES.PORTABLE_ENGINE_PACKAGES)]
         for _, knowledge_pkg, _, allowed_consumers in knowledge_rules:
-            self.assertNotIn("culprit-workspace", allowed_consumers)
+            for consumer in ("culprit-workspace", "culprit-core"):
+                self.assertNotIn(consumer, allowed_consumers)
+                cases.append((consumer, knowledge_pkg, allowed_consumers))
+        for consumer, pkg, allowed_consumers in cases:
             workspace = self.fixture()
-            workspace.workspace[knowledge_pkg] = {"path": f"crates/{knowledge_pkg}"}
-            workspace.packages["culprit-workspace"] = {
-                "dev-dependencies": {knowledge_pkg: {"workspace": True}},
-                "target": {
-                    'cfg(unix)': {
-                        "dev-dependencies": {"knowledge_alias": {"package": knowledge_pkg, "workspace": True}},
-                    },
-                },
+            workspace.workspace[pkg] = {"path": f"crates/{pkg}"}
+            workspace.packages[consumer] = {
+                "dev-dependencies": {pkg: {"workspace": True}},
+                "target": {'cfg(unix)': {"dev-dependencies": {"alias": {"package": pkg, "workspace": True}}}},
             }
             BOUNDARIES.verify_direct_owner_dependencies(workspace, knowledge_rules)
-
             forbidden_shapes = (
-                ("normal", {"dependencies": {knowledge_pkg: {"workspace": True}}}),
-                ("renamed-workspace", {"dependencies": {"knowledge_alias": {"package": knowledge_pkg, "workspace": True}}}),
-                ("optional", {"dependencies": {knowledge_pkg: {"workspace": True, "optional": True}}}),
-                ("target-normal", {
-                    "target": {'cfg(unix)': {"dependencies": {"knowledge_alias": {"package": knowledge_pkg, "optional": True}}}},
-                }),
-                ("build", {"build-dependencies": {knowledge_pkg: {"workspace": True}}}),
-                ("target-build", {
-                    "target": {
-                        'cfg(windows)': {
-                            "build-dependencies": {
-                                "knowledge_alias": {"package": knowledge_pkg, "workspace": True, "optional": True},
-                            },
-                        },
-                    },
-                }),
+                ("normal", {"dependencies": {pkg: {"workspace": True}}}),
+                ("renamed-workspace", {"dependencies": {"alias": {"package": pkg, "workspace": True}}}),
+                ("optional", {"dependencies": {pkg: {"workspace": True, "optional": True}}}),
+                ("target-normal", {"target": {'cfg(unix)': {"dependencies": {"alias": {"package": pkg, "optional": True}}}}}),
+                ("build", {"build-dependencies": {pkg: {"workspace": True}}}),
+                ("target-build", {"target": {'cfg(windows)': {"build-dependencies": {"alias": {"package": pkg, "workspace": True, "optional": True}}}}}),
             )
             for label, manifest in forbidden_shapes:
-                with self.subTest(knowledge=knowledge_pkg, shape=label):
+                with self.subTest(consumer=consumer, package=pkg, shape=label):
                     workspace = self.fixture()
-                    workspace.workspace[knowledge_pkg] = {"path": f"crates/{knowledge_pkg}"}
-                    workspace.packages["culprit-workspace"] = manifest
-                    with self.assertRaisesRegex(
-                        RuntimeError, rf"culprit-workspace directly depends on {knowledge_pkg} outside its composition boundary"
-                    ):
+                    workspace.workspace[pkg] = {"path": f"crates/{pkg}"}
+                    workspace.packages[consumer] = manifest
+                    with self.assertRaisesRegex(RuntimeError, rf"{consumer} directly depends on {pkg} outside its composition boundary"):
                         BOUNDARIES.verify_direct_owner_dependencies(workspace, knowledge_rules)
-
-            with self.subTest(knowledge=knowledge_pkg, shape="resolved-incoming"):
-                with patch.object(BOUNDARIES, "tree_output", return_value=[f"{knowledge_pkg} v0.6.5", "culprit-workspace v0.6.5"]):
-                    with self.assertRaisesRegex(
-                        RuntimeError, rf"{knowledge_pkg} has forbidden direct normal/build consumers: culprit-workspace"
-                    ):
-                        BOUNDARIES.verify_knowledge_consumers(knowledge_pkg, allowed_consumers)
+            if allowed_consumers is not None:
+                with self.subTest(consumer=consumer, package=pkg, shape="resolved-incoming"):
+                    with patch.object(BOUNDARIES, "tree_output", return_value=[f"{pkg} v0.6.5", f"{consumer} v0.6.5"]):
+                        with self.assertRaisesRegex(RuntimeError, rf"{pkg} has forbidden direct normal/build consumers: {consumer}"):
+                            BOUNDARIES.verify_knowledge_consumers(pkg, allowed_consumers)
 
     def test_protocol_rejects_transitive_tokio_core_and_drivers_in_manifest_and_resolved_graphs(self):
         forbidden_targets = ("tokio", "culprit-core", "tiberius", "tokio-postgres", "mysql_async", "rusqlite")
@@ -1311,7 +1296,7 @@ class FinalArchitectureTests(unittest.TestCase):
             with self.subTest(graph="foundation-resolved", leak=leak):
                 def foundation_tree(command, **_):
                     if "--invert" in command:
-                        packages = ("culprit-mssql", "culprit-core", "culprit-mssql-provider")
+                        packages = (command[command.index("--invert") + 1],)
                     else:
                         pkg = command[command.index("--package") + 1]
                         packages = (pkg, leak) if pkg == "culprit-protocol" else (pkg,)

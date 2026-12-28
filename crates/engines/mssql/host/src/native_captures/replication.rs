@@ -80,7 +80,7 @@ impl ReplicationQualificationHost for WorkspaceReplicationHost {
                 matches!(
                     &row.fact,
                     ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::AvailabilityGroup(_)
+                        crate::MssqlFact::AvailabilityGroup(_)
                     ))
                 ) && row.is_valid()
             );
@@ -106,9 +106,9 @@ impl ReplicationQualificationHost for WorkspaceReplicationHost {
         let mut local = 0;
         for record in &bound.records {
             let TelemetryRecord::Replication(point) = record else { panic!("replication fact") };
-            let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::AvailabilityGroup(sample),
-            )) = &point.fact
+            let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::AvailabilityGroup(
+                sample,
+            ))) = &point.fact
             else {
                 panic!("native AG fact")
             };
@@ -175,7 +175,7 @@ impl ReplicationQualificationHost for WorkspaceReplicationHost {
                 for row in &captured.records {
                     let TelemetryRecord::Replication(point) = &row.record else { panic!("replication fact") };
                     let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::AvailabilityGroup(sample),
+                        crate::MssqlFact::AvailabilityGroup(sample),
                     )) = &point.fact
                     else {
                         panic!("native AG fact")

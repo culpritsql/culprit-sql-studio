@@ -1,6 +1,6 @@
 use super::*;
 use crate::captures::CaptureBinding;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::Counter;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlQuestion;

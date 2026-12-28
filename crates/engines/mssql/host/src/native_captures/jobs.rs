@@ -6,7 +6,7 @@ use culprit_mssql::agent_jobs::{
 };
 
 use super::{OwnedCaptures, shutdown_state};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::{Error, Result};
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::row::invalid_data;
@@ -173,8 +173,7 @@ async fn capture_original(
         culprit_model::engine_access::EngineAccess::admitted(owner),
         &roster,
     )?;
-    let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs { snapshot: read, .. }) = fact
-    else {
+    let culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::AgentJobs { snapshot: read, .. }) = fact else {
         return Err(invalid_data());
     };
     record_source_receipt(directory, &captured.manifest, &read, &report, preflight_queries)?;
@@ -261,7 +260,7 @@ fn assert_native_metadata(
     assert_eq!(context.records, 2, "both original context points remain explicit even when Agent is off");
     if read.observations.iter().any(|row| {
         matches!(&row.body,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentContext(point))) if point.session.is_none()
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlAgentContext(point))) if point.session.is_none()
         )
     }) {
         assert!(!context.complete_scope, "missing Agent startup-session authority stays unknown");
@@ -271,18 +270,18 @@ fn assert_native_metadata(
 fn assert_owned_history(read: &MssqlAgentJobsSnapshot, owned: &str) {
     assert!(
         read.observations.iter().any(|row| matches!(&row.body,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentHistory(point)))
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlAgentHistory(point)))
                 if point.job_id == owned && point.step_id == "1" && point.run_status == 0
                     && point.stored_step_name.as_deref() == Some("owned failure") && point.sql_message_id == "51000"
         )),
         "the planted THROW must be the original recorded failure"
     );
     assert!(read.observations.iter().any(|row| matches!(&row.body,
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentHistory(point)))
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlAgentHistory(point)))
             if point.job_id == owned && point.step_id == "1" && point.run_status == 1
                 && point.stored_step_name.as_deref() == Some("owned healthy")
     )));
     assert!(read.observations.iter().any(|row| matches!(&row.body,
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentStep(point))) if point.job_id == owned && point.name == "owned healthy"
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlAgentStep(point))) if point.job_id == owned && point.name == "owned healthy"
     )));
 }

@@ -1,16 +1,17 @@
-use super::*;
 use crate::capture_fixtures::Recovery;
 use crate::capture_fixtures::completed_spills::completed_spill_evidence_cases;
-use crate::reports::mssql::CompletedSpillReport;
 use culprit_core::telemetry::*;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     plan::{PayloadUnavailable, digest},
     t,
 };
-use culprit_mssql::plan_cache::runtime::{
-    read::cached_statement_read_id,
-    spills_report::binding::{SpillEvidence, SpillRecord},
+use culprit_mssql::{
+    plan_cache::runtime::{
+        read::cached_statement_read_id,
+        spills_report::binding::{SpillEvidence, SpillRecord},
+    },
+    presentation::{CompletedSpillReport, completed_spills},
 };
 use culprit_protocol::DiagnosticEvidenceRef;
 

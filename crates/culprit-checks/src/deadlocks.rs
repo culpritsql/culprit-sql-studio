@@ -22,7 +22,8 @@ use culprit_model::plan::deadlock::{
 };
 use culprit_model::time::RATE_MIN_HOURS;
 use culprit_model::{
-    Digest, Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, catalog_key, format, t,
+    CheckWords, Digest, Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, catalog_key,
+    format, t,
 };
 
 /// What the deadlock report establishes about this database, or about the databases of a server.
@@ -234,7 +235,7 @@ impl Diagnosis for DeadlocksDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &DeadlockCase<'_>) -> Words {
-        words(case, wording.taken_at().as_str())
+        words(case, wording.taken_at().as_str(), wording.profile().check_words())
     }
 }
 
@@ -307,10 +308,10 @@ fn decision<'s>(case: DeadlockCase<'s>, database: &str) -> Decision<DeadlockCase
     }
 }
 
-fn words(case: &DeadlockCase<'_>, taken_at: &str) -> Words {
+fn words(case: &DeadlockCase<'_>, taken_at: &str, check_words: &CheckWords) -> Words {
     match case {
         DeadlockCase::Pattern(pattern) => pattern_words(pattern),
-        DeadlockCase::Counted(counted) => counted_words(counted, taken_at),
+        DeadlockCase::Counted(counted) => counted_words(counted, taken_at, check_words),
     }
 }
 
@@ -457,14 +458,10 @@ pub(crate) fn limited_history_note(note: Option<&LocalizedText>) -> String {
     note.map(ToString::to_string).unwrap_or_else(|| t!("evidence.deadlocks.limited_history"))
 }
 
-fn counted_words(c: &Counted<'_>, taken_at: &str) -> Words {
+fn counted_words(c: &Counted<'_>, taken_at: &str, check_words: &CheckWords) -> Words {
     let count = format::digits(format!("{:.0}", c.counted));
-    let title = match c.since {
-        Some(since) => {
-            t!("check.deadlocks.counter.title", n = c.counted, count = &count, since = friendly_date(since, taken_at))
-        }
-        None => t!("check.deadlocks.counter.title_no_reset", n = c.counted, count = &count),
-    };
+    let since = c.since.map(|since| friendly_date(since, taken_at));
+    let title = check_words.counted_deadlocks_title.map_or_else(String::new, |word| word(c.counted, &count, since));
     let mut words = Words { title, summary: c.note.map(ToString::to_string).unwrap_or_default(), ..Words::default() };
     words.impact_label = t!("check.deadlocks.impact", n = c.counted, count = &count);
     words.fix = Some(Fix { summary: t!("check.deadlocks.counter.fix"), sql: None, cost: None });

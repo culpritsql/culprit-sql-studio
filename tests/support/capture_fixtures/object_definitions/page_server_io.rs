@@ -93,7 +93,7 @@ pub fn page_server_io_evidence(case: PageServerIoCase) -> (CollectionDescription
     let record = ObjectDefinitionRecord::new(
         "native-object-definitions".into(),
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(native)),
+            crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(Box::new(native)),
         )),
     )
     .unwrap();

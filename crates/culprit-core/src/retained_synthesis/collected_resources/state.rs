@@ -1,9 +1,9 @@
 //! Bind retained snapshot families to the native record union. Evidence owns source membership and coverage.
 use super::{
-    CollectionDescription, EvidenceFamily, ObjectDefinitionRecord, ReplicationObservation, SnapshotDataset,
-    StateSnapshotDescription, TelemetryRecord, TuningObservation,
+    CollectionDescription, EvidenceFamily, ObjectDefinitionRecord, OwnStateObservation, ReplicationObservation,
+    SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
 };
-use crate::{facts::EngineFact, telemetry::WaitCounterBinding};
+use crate::telemetry::WaitCounterBinding;
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope, SnapshotRow};
 use culprit_protocol::settings::SettingObservation;
 use culprit_protocol::{CollectionTarget, wait_semantics::WaitCounterObservation};
@@ -43,22 +43,17 @@ snapshot_row!(crate::Observation, Operational, OperationalSamples);
 snapshot_row!(ObjectDefinitionRecord, ObjectDefinition, ObjectDefinitions);
 snapshot_row!(ReplicationObservation, Replication, ReplicationSamples);
 snapshot_row!(SettingObservation, Setting, SettingObservations);
-snapshot_row!(TuningObservation, Tuning, TuningObservations);
+snapshot_row!(OwnStateObservation, Tuning, TuningObservations);
 
 /// A row of a stream whose rows keep no envelope: what the row holds tells its key.
 pub(crate) trait KeyedRow: SnapshotRow<TelemetryRecord> {
     /// `None` is a row that no capture can hold.
     fn valid_key(&self) -> Option<String>;
-    fn fact(&self) -> &EngineFact;
 }
 
-impl KeyedRow for TuningObservation {
+impl KeyedRow for OwnStateObservation {
     fn valid_key(&self) -> Option<String> {
-        self.is_valid().then(|| self.fact.key())
-    }
-
-    fn fact(&self) -> &EngineFact {
-        self.own_fact()
+        self.is_valid().then(|| self.key())
     }
 }
 

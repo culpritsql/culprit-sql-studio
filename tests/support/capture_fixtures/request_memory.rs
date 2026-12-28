@@ -31,7 +31,7 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(holder),
+                crate::capture_fixtures::MssqlFact::ExecutionGrant(holder),
             )),
         ..
     }) = &rows[0]
@@ -86,7 +86,7 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                 )),
             ..
         }) = record
@@ -114,7 +114,7 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                 )),
             ..
         }) = record
@@ -152,7 +152,7 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
                 matches!(row,
             TelemetryRecord::Operational(culprit_core::Observation {
                 body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                 )),
                 ..
             }) if grant.resource_observation.is_some() && grant.workload_group_tempdb.is_none())
@@ -165,7 +165,7 @@ pub fn reservation_demand_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                            crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                         )),
                     ..
                 }) if grant.state == state => Some(grant.as_ref().clone()),
@@ -218,7 +218,7 @@ fn record(grant: ExecutionGrantObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         grant.source.clone(),
         grant.key().unwrap(),
-        culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(grant)).into(),
+        crate::capture_fixtures::MssqlFact::ExecutionGrant(Box::new(grant)).into(),
     ))
 }
 
@@ -235,7 +235,7 @@ pub fn maintenance_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                            crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                         )),
                     ..
                 }) = record
@@ -265,7 +265,7 @@ pub fn scalar_grant_pressure_evidence() -> (CollectionDescription, Vec<Telemetry
     let (plan_source, definitions) = parameter_evidence(ParameterEvidenceCase::RecordedGrantPressure);
     let TelemetryRecord::ObjectDefinition(definition) = &definitions[0] else { unreachable!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+        crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
     )) = &definition.fact
     else {
         unreachable!()
@@ -282,7 +282,7 @@ pub fn scalar_grant_pressure_evidence() -> (CollectionDescription, Vec<Telemetry
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
             }) = row

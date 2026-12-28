@@ -6,10 +6,7 @@ use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::MssqlBinding;
-use culprit_core::{
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
+use crate::{EngineFact, MssqlFact, telemetry::*};
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_mssql::row::NativeRow;
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};

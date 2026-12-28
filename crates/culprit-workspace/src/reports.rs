@@ -173,8 +173,17 @@ pub(crate) fn report_route(row: &crate::store::StoredConnection) -> Result<Strin
 /// Trusted embeddings can publish an already-collected report to a named saved source.
 pub fn save_for_connection(workspace: &crate::Workspace, name: &str, report: &Report) -> Result<()> {
     let connections = workspace.connections();
-    let route = connections.saved_route(name)?;
-    let routes = connections.durable_routes();
+    let selected = connections.select(name)?;
+    save_for_selected_connection(workspace, &selected, report)
+}
+
+pub fn save_for_selected_connection(
+    workspace: &crate::Workspace,
+    connection: &crate::SelectedConnection<'_>,
+    report: &Report,
+) -> Result<()> {
+    let route = connection.route()?;
+    let routes = workspace.connections().durable_routes();
     let _current = routes.lock_current(&route)?;
     save_owned(&workspace.paths().reports_dir(&route.stored.id), report, &route.stored)
 }
@@ -253,7 +262,7 @@ fn locator_time(id: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 }
 
 /// The time a scan writes as its ID.
-pub(crate) fn id_time(id: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+fn id_time(id: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     if id.len() > "YYYYMMDDTHHMMSS.123456789Z".len() {
         return None;
     }
@@ -1634,6 +1643,7 @@ mod tests {
 
     #[test]
     fn saved_lock_baselines_use_only_earlier_matching_scans_and_write_nothing() {
+        use crate::capture_fixtures::mssql_test_ext::*;
         let dir = std::env::temp_dir().join(format!("culprit-lock-history-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let make = |id: &str, at: &str| {
@@ -1653,7 +1663,7 @@ mod tests {
                     row_lock_wait_ms: 13_000.0,
                     ..Default::default()
                 }
-                .into(),
+                .into_native(),
             );
             r
         };
@@ -1878,5 +1888,3 @@ fn export_types() {
         <ReportSummary as ts_rs::TS>::export(&config).unwrap();
     }
 }
-
-pub(crate) mod mssql;

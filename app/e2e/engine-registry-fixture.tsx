@@ -62,7 +62,7 @@ export async function openFixtureWorkspace(unsupportedReport = false) {
       observations: [], sources: [], workload: null, constraints: [], histograms: null,
       deadlocks: null, notes: [], settings: [], foreign_keys: [], identity: undefined, scan_request: snapshot.scan_request && {
         ...snapshot.scan_request, collect_native_failures: false, collect_request_memory: false,
-        collect_session_memory: false,
+        optional_sources: undefined,
       },
     },
   };

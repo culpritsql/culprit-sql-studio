@@ -24,9 +24,9 @@ impl<Request: Clone, Source: Clone, Row: Clone> OwnCommits for MssqlFact<Request
                 Some(CommitRow::Own(Cow::Owned(Self::MssqlCleanupTransaction(transaction.clone()))))
             }
             Self::MssqlDatabaseFile(file) if !is_log_catalog_file(&file.native_type) => None,
-            Self::OperationalSpace(space) if !is_log_space(space) => None,
+            Self::MssqlOperationalSpace(space) if !is_log_space(space) => None,
             Self::MssqlDatabaseFile(_)
-            | Self::OperationalSpace(_)
+            | Self::MssqlOperationalSpace(_)
             | Self::HyperscaleLogComponent(_)
             | Self::ConfiguredLogRateLimits(_) => Some(CommitRow::Own(Cow::Borrowed(self))),
             _ => None,
@@ -36,7 +36,7 @@ impl<Request: Clone, Source: Clone, Row: Clone> OwnCommits for MssqlFact<Request
     fn commit_words(&self) -> Option<CommitWords> {
         let summary = match self {
             Self::MssqlCleanupTransaction(_) => message!("view.commit_pipeline.context.transaction"),
-            Self::MssqlDatabaseFile(_) | Self::OperationalSpace(_) => {
+            Self::MssqlDatabaseFile(_) | Self::MssqlOperationalSpace(_) => {
                 message!("view.commit_pipeline.context.allocation")
             }
             Self::HyperscaleLogComponent(_) => message!("view.commit_pipeline.context.hyperscale"),

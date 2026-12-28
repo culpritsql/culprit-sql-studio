@@ -1,5 +1,10 @@
 use super::fixture::Fixture;
-use crate::capture_fixtures::compilation_definitions::{compilation_definition_evidence_cases, short_unicode_select};
+use crate::capture_fixtures::{
+    compilation_definitions::{compilation_definition_evidence_cases, short_unicode_select},
+    mssql_test_ext::MssqlFact,
+    own_reports,
+};
+use culprit_core::retained_synthesis::collected_resources::ReportCompanions;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -9,7 +14,23 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::collected_resources;
+
+fn compilation_in(
+    capture: &culprit_core::evidence::EvidenceCapture,
+    baseline: Option<&culprit_core::evidence::EvidenceCapture>,
+    definitions: Option<&culprit_core::evidence::EvidenceCapture>,
+    roster: &culprit_model::Roster,
+) -> culprit_model::Result<
+    crate::capture_fixtures::own_reports::UnwrappedEngineReport<
+        culprit_mssql::query_store::compilation::report::CompilationReport,
+    >,
+> {
+    own_reports::query_compilation::unpacked_with_in(
+        capture,
+        ReportCompanions { baseline, query_definitions: definitions, ..Default::default() },
+        roster,
+    )
+}
 
 const COUNTERS: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 const DEFINITIONS: &[EvidenceFamily] = &[EvidenceFamily::QueryDefinitions];
@@ -31,12 +52,10 @@ async fn a_compiler_baseline_and_definition_cannot_reuse_one_original_revision_o
     assert_ne!(baseline.range_id(), definitions.range_id());
     assert_eq!(baseline.capture(), definitions.capture());
     let roster = culprit_portable_roster::builtin_roster();
-    assert!(collected_resources::compilation_in(&current, Some(&baseline), None, &roster).is_ok());
-    assert!(collected_resources::compilation_in(&current, None, Some(&definitions), &roster).is_ok());
+    assert!(compilation_in(&current, Some(&baseline), None, &roster).is_ok());
+    assert!(compilation_in(&current, None, Some(&definitions), &roster).is_ok());
     assert_eq!(
-        collected_resources::compilation_in(&current, Some(&baseline), Some(&definitions), &roster)
-            .err()
-            .and_then(|error| error.detail),
+        compilation_in(&current, Some(&baseline), Some(&definitions), &roster).err().and_then(|error| error.detail),
         Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
     );
 }
@@ -77,13 +96,9 @@ async fn original_definitions_recover_supported_compile_policy_without_replacing
             Some(fixture) => Some(fixture.read_families(DEFINITIONS).await),
             None => None,
         };
-        let result = collected_resources::compilation_in(
-            &capture,
-            Some(&baseline),
-            definitions.as_ref(),
-            &culprit_portable_roster::builtin_roster(),
-        )
-        .unwrap();
+        let result =
+            compilation_in(&capture, Some(&baseline), definitions.as_ref(), &culprit_portable_roster::builtin_roster())
+                .unwrap();
         assert_eq!(result.context.source, case.current.0, "{}", case.name);
         assert_eq!(result.context.capture, *capture.capture());
         assert_eq!(result.baseline_context.as_ref().unwrap().capture, *baseline.capture());
@@ -103,7 +118,7 @@ async fn original_definitions_recover_supported_compile_policy_without_replacing
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
+                    MssqlFact::MssqlQueryCompilation(native),
                 )),
             ..
         }) = &capture.records()[0].row().record
@@ -161,13 +176,8 @@ async fn missing_definition_rows_preserve_original_counters_and_read_gaps_withou
     definition.remove_family(TelemetryStream::QueryDefinitions);
     let capture = current.read_families(COUNTERS).await;
     let definitions = definition.read_families(DEFINITIONS).await;
-    let result = collected_resources::compilation_in(
-        &capture,
-        None,
-        Some(&definitions),
-        &culprit_portable_roster::builtin_roster(),
-    )
-    .unwrap();
+    let result =
+        compilation_in(&capture, None, Some(&definitions), &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(result.report.entries[0].statement.as_ref().unwrap().binding, QueryStoreStatementBinding::NotObserved);
     assert!(result.report.entries[0].statement.as_ref().unwrap().preview.is_none());
     let selected = result.report.definition_read.unwrap();
@@ -192,9 +202,7 @@ async fn short_unicode_previews_cannot_supply_policy_before_exact_native_definit
     let opens = fixture.recovery_object_reads();
     let preview = fixture.read_families(DEFINITIONS).await;
     assert!(!preview.is_read_complete() && preview.records().is_empty());
-    let result =
-        collected_resources::compilation_in(&capture, None, Some(&preview), &culprit_portable_roster::builtin_roster())
-            .unwrap();
+    let result = compilation_in(&capture, None, Some(&preview), &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(result.report.entries[0].statement.as_ref().unwrap().binding, QueryStoreStatementBinding::NotObserved);
     assert!(
         !result.report.entries[0].metrics.iter().any(|metric| metric.is("view.compilation.metric.lifetime_duration"))
@@ -210,13 +218,7 @@ async fn short_unicode_previews_cannot_supply_policy_before_exact_native_definit
     let hydrated = fixture
         .read_families_with_recovery(DEFINITIONS, RecoveryPayloadBudget { max_objects: 1, max_bytes: batch.bytes })
         .await;
-    let result = collected_resources::compilation_in(
-        &capture,
-        None,
-        Some(&hydrated),
-        &culprit_portable_roster::builtin_roster(),
-    )
-    .unwrap();
+    let result = compilation_in(&capture, None, Some(&hydrated), &culprit_portable_roster::builtin_roster()).unwrap();
     let TelemetryRecord::QueryDefinition(hydrated_def) = &hydrated.records()[0].row().record else { panic!() };
     assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
     let expected_preview = format!("{} OPTION(RECOMPILE)", short_unicode_select());

@@ -1,7 +1,7 @@
 //! Capture the exact native columnstore target before deletion, after deletion and after truncation.
 
 use super::{Captured, OwnedCaptures};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::columnstore_rowgroups::{self, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
@@ -11,7 +11,7 @@ use culprit_provider_contract::{TelemetryProvider, TelemetryRequest};
 use tokio_util::sync::CancellationToken;
 
 fn selection(target: &MssqlColumnstoreTarget) -> CollectionSelection {
-    culprit_core::facts::mssql::columnstore_rowgroups_selection(Box::new(target.clone()))
+    crate::selections::columnstore_rowgroups_selection(Box::new(target.clone()))
 }
 fn points(capture: &Captured) -> Vec<&MssqlColumnstoreRowgroup> {
     capture
@@ -20,7 +20,7 @@ fn points(capture: &Captured) -> Vec<&MssqlColumnstoreRowgroup> {
         .map(|record| {
             let TelemetryRecord::Operational(row) = &record.record else { panic!("original rowgroup record") };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
+                crate::MssqlFact::MssqlColumnstoreRowgroup(point),
             )) = &row.body
             else {
                 panic!("original rowgroup native fact")

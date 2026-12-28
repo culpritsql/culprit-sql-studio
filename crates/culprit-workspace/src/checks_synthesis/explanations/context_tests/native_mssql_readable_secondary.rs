@@ -11,6 +11,7 @@
 //!    `Activity` -> canonical reopen -> `DiagnosticLifecycle::Resolved` Gold retaining the reader and action.
 
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::MssqlReadableSecondaryRecoveryPoint;
 use crate::registry::mssql_server_tests::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
@@ -297,7 +298,7 @@ fn build_recovery_answer(
     let answer = *answer;
     let TelemetryRecord::Operational(obs) = &r_orig.records()[0].row().record else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::ReadableSecondaryRecovery(point),
+        crate::capture_fixtures::MssqlFact::ReadableSecondaryRecovery(point),
     )) = &obs.body
     else {
         panic!()

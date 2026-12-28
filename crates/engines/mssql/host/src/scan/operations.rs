@@ -1,12 +1,13 @@
 use super::super::MssqlBinding;
 use super::harness::{binding, compose, denied, route_probe, scan_options};
-use culprit_core::{
-    SnapshotDraft as Snapshot,
+use crate::{
+    MssqlSnapshotDraftExt as _,
     telemetry::{
         CollectionRead, CollectionRequest, CollectionSelection, SnapshotDataset, SourceCompletion, StorageRead,
         TelemetryRecord,
     },
 };
+use culprit_core::SnapshotDraft as Snapshot;
 use culprit_model::{
     CheckEngines, SectionStatus, Severity, coverage::SourceState, engine_access::EngineAccess,
     error_detail::CollectionStop, time::SourceContinuity,

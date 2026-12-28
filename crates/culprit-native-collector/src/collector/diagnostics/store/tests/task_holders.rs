@@ -1,8 +1,9 @@
 use super::shared::seal;
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticFocus;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
-use culprit_core::telemetry::{EngineFocus, MssqlDiagnosticFocus, plan_from_later_row};
+use culprit_core::telemetry::{EngineFocus, plan_from_later_row};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_mssql::request_work::page_waits::capture::{AskedRequests, MAX_ASKED_REQUESTS, can_be_asked};
 use culprit_protocol::{
@@ -17,7 +18,7 @@ fn request(
 ) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::page_wait_tasks_selection(
+        selection: crate::capture_fixtures::mssql_test_ext::page_wait_tasks_selection(
             activity,
             Box::new(original_context),
             original_requests,
@@ -161,10 +162,9 @@ fn answer_about_the_tasks(files: &mut Files, poll: &DiagnosticInput) -> Diagnost
     let mut fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     let SourceObservation::Snapshot {
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                original_activity,
-                ..
-            })),
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::mssql_test_ext::MssqlFact::PageWaitTargetsScope { original_activity, .. },
+            )),
         ..
     } = &mut fixture.page_source.observation
     else {
@@ -210,7 +210,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
                 "fixture",
                 &CollectionRequest {
                     subject: CollectionSubject::Database,
-                    selection: culprit_core::facts::mssql::page_task_holders_selection(forged),
+                    selection: crate::capture_fixtures::mssql_test_ext::page_task_holders_selection(forged),
                     budget: Default::default()
                 }
             )
@@ -219,7 +219,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
     assert_eq!(files.journal.ids().unwrap(), before);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::page_task_holders_selection(focus),
+        selection: crate::capture_fixtures::mssql_test_ext::page_task_holders_selection(focus),
         budget: Default::default(),
     };
     let reservation = files.reserve("fixture", &request).unwrap();

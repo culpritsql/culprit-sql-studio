@@ -1,7 +1,7 @@
 //! Replay the installed Query Store history reader from its sealed original.
 
 use super::{OwnedCaptures, shutdown_state};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{
     error_detail::CollectionStop,

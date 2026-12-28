@@ -24,7 +24,6 @@ use culprit_protocol::{NativeRecordIdentity, TelemetryStream, derived_diagnosis:
 
 use crate::capture_fixtures::job_executions::JobExecutionCase as Case;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_mssql::agent_jobs::ReportedMssqlAgentStep;
 fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
@@ -541,11 +540,11 @@ async fn sql_agent_tsql_step_caller_correlates_blocking_query_without_blaming_un
     let head = explanation.only(DerivedParticipantRole::HeadBlocker);
     assert_eq!(head.session_id().as_deref(), Some("43"));
     assert_eq!(
-        culprit_core::telemetry::SessionNativeContext::reported_agent_step(
+        culprit_core::telemetry::SessionNativeContext::reported_client_step(
             &culprit_portable_roster::engine_ids::MSSQL,
             head.client.as_ref().unwrap(),
         ),
-        Some(ReportedMssqlAgentStep { job_id: "10111213-2021-3031-4041-505152535455".into(), step_id: "2".into() })
+        Some(("10111213-2021-3031-4041-505152535455".into(), "2".into()))
     );
 
     // An unrelated concurrent active Agent job (`aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb` != `10111213-...`) stays a

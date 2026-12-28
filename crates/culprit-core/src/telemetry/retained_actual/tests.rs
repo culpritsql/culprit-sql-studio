@@ -1,4 +1,4 @@
-use super::RetainedActualPlan;
+use super::{EngineRetainedPlan, RetainedActualPlan};
 use crate::telemetry::native_read_context::tests::read_context;
 use culprit_model::ObservationBounds;
 use culprit_model::identity::{NativePlanIdentity, NativeQueryIdentity};
@@ -214,7 +214,8 @@ fn retained_response_requires_an_actual_plan_from_the_provenance_database_engine
     wrong_engine.plan = culprit_portable_roster::BuiltinPlan::new(postgres).unwrap();
     assert!(!wrong_engine.is_valid());
     let mut wrong_source = original;
-    wrong_source.provenance.statement.identity.sql_handle = "0x0000".into();
+    let EngineRetainedPlan::Mssql(prov) = &mut wrong_source.provenance;
+    prov.statement.identity.sql_handle = "0x0000".into();
     assert!(!wrong_source.is_valid());
 }
 
@@ -227,7 +228,7 @@ fn actual_response() -> RetainedActualPlan {
         Ok(())
     })
     .unwrap();
-    RetainedActualPlan { plan, provenance: provenance() }
+    RetainedActualPlan { plan, provenance: EngineRetainedPlan::Mssql(provenance()) }
 }
 
 #[test]
@@ -248,12 +249,14 @@ fn a_lookup_requires_its_selected_native_query_and_plan_even_without_saved_expec
     assert!(!response.matches_request(&independent));
     independent.plan_id = None;
     let mut unknown_query = response.clone();
-    unknown_query.provenance.query = None;
-    unknown_query.provenance.native_plan = None;
+    let EngineRetainedPlan::Mssql(prov) = &mut unknown_query.provenance;
+    prov.query = None;
+    prov.native_plan = None;
     assert!(unknown_query.is_valid(), "unlinked positive evidence remains a valid retained record");
     assert!(!unknown_query.matches_request(&independent), "it cannot answer a specific query lookup");
     let mut no_plan = response;
-    no_plan.provenance.native_plan = None;
+    let EngineRetainedPlan::Mssql(prov) = &mut no_plan.provenance;
+    prov.native_plan = None;
     assert!(no_plan.matches_request(&independent));
     independent.plan_id = Some("9".into());
     assert!(!no_plan.matches_request(&independent));
@@ -265,30 +268,29 @@ fn a_lookup_checks_full_saved_qualifiers_and_canonical_database_identity() {
     let expected = request();
     assert!(response.matches_request(&expected));
     let mut reused_query = response.clone();
-    reused_query.provenance.query.as_mut().unwrap().qualifiers.insert("context_settings_id".into(), "6".into());
-    reused_query.provenance.native_plan.as_mut().unwrap().query = reused_query.provenance.query.clone().unwrap();
+    let EngineRetainedPlan::Mssql(prov) = &mut reused_query.provenance;
+    prov.query.as_mut().unwrap().qualifiers.insert("context_settings_id".into(), "6".into());
+    prov.native_plan.as_mut().unwrap().query = prov.query.clone().unwrap();
     assert!(reused_query.is_valid());
     assert!(!reused_query.matches_request(&expected));
     let mut reused_plan = response.clone();
-    reused_plan
-        .provenance
-        .native_plan
-        .as_mut()
-        .unwrap()
-        .qualifiers
-        .insert("plan_hash".into(), "8899AABBCCDDEEFF".into());
+    let EngineRetainedPlan::Mssql(prov) = &mut reused_plan.provenance;
+    prov.native_plan.as_mut().unwrap().qualifiers.insert("plan_hash".into(), "8899AABBCCDDEEFF".into());
     assert!(reused_plan.is_valid());
     assert!(!reused_plan.matches_request(&expected));
     let mut different_database = response.clone();
-    let CollectionTarget::Database(database) = &mut different_database.provenance.read.target else { panic!() };
+    let EngineRetainedPlan::Mssql(prov) = &mut different_database.provenance;
+    let CollectionTarget::Database(database) = &mut prov.read.target else { panic!() };
     database.database = "other-database".into();
     assert!(!different_database.matches_request(&expected));
     let mut canonical_alias = response;
-    let CollectionTarget::Database(database) = &mut canonical_alias.provenance.read.target else { panic!() };
+    let EngineRetainedPlan::Mssql(prov) = &mut canonical_alias.provenance;
+    let CollectionTarget::Database(database) = &mut prov.read.target else { panic!() };
     let culprit_model::identity::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
     *host = "OWNED.INVALID".into();
     assert!(!canonical_alias.matches_request(&expected), "an endpoint alias alone cannot establish a native identity");
-    let CollectionTarget::Database(database) = &mut canonical_alias.provenance.read.target else { panic!() };
+    let EngineRetainedPlan::Mssql(prov) = &mut canonical_alias.provenance;
+    let CollectionTarget::Database(database) = &mut prov.read.target else { panic!() };
     database.incarnation = Some("native-database-generation".into());
     let mut native_expected = expected;
     let Some(CollectionTarget::Database(database)) = &mut native_expected.expected_target else { panic!() };

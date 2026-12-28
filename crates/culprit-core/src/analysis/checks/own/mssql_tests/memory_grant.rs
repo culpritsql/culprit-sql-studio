@@ -1,7 +1,6 @@
 use crate::analysis::{
     checks::{own_check, pressure::memory_grant},
     statement_grant_fixture::{self, original_row},
-    statement_grants as report,
 };
 use crate::{
     SnapshotDraft as Snapshot,
@@ -17,6 +16,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
     workload::{RuntimePopulation, RuntimePopulationCatalog},
 };
+use culprit_mssql::plan_cache::grants_report as report;
 use culprit_mssql::{
     facts::scan::{edit_statement_grants, statement_grants},
     read_sources::activity::STATEMENT_GRANTS,
@@ -195,7 +195,7 @@ fn ambiguous_cache_receipts_never_hide_an_independent_grant_or_authorize_a_findi
     for duplicate in [&conflicting, &shifted, &invalid] {
         for (a, b) in [(&first, duplicate), (duplicate, &first)] {
             let reads = vec![a.clone(), independent.clone(), b.clone()];
-            assert!(report::explain(&reads, &[]).is_err());
+            assert!(report::explain(&reads, &[], true).is_err());
             edit_statement_grants(&mut snapshot, |grants| *grants = reads);
             let findings = memory_grant(&snapshot);
             assert_eq!(findings.len(), 1);
@@ -223,7 +223,7 @@ fn overlapping_reads_do_not_sum_the_same_qualified_entries_counters() {
         Some("40")
     );
     let reads: Vec<_> = statement_grants(&snapshot).cloned().collect();
-    let view = report::explain(&reads, &[]).unwrap();
+    let view = report::explain(&reads, &[], true).unwrap();
     assert_eq!(view.reads.len(), 2);
     assert_eq!(view.entries.len(), 2);
     assert_ne!(view.entries[0].snapshot_key, view.entries[1].snapshot_key);

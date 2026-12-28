@@ -128,8 +128,7 @@ impl Archive {
             let row = original.records().get(position).ok_or_else(invalid)?;
             original.reference(position)?.validate_canonical_record(original.source(), &row.record)?;
             let definition = retained_definition(&row.record).ok_or_else(invalid)?;
-            let plan =
-                culprit_core::analysis::mssql_plan_capture::parse_retained_definition(definition, original.source())?;
+            let plan = crate::plan_capture::parse_retained_definition(definition, original.source())?;
             let proof = definition.parameter_context_proof.as_ref().ok_or_else(invalid)?;
             let context = plan.facts().parameter_context.as_ref().ok_or_else(invalid)?;
             assert_eq!(context, &proof.context);
@@ -375,9 +374,9 @@ impl ScalarGrantArchive for Archive {
 
 fn retained_definition(row: &TelemetryRecord) -> Option<&MssqlRetainedPlanDefinition> {
     let TelemetryRecord::ObjectDefinition(record) = row else { return None };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
-    )) = &record.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+        definition,
+    ))) = &record.fact
     else {
         return None;
     };
@@ -429,7 +428,7 @@ fn project_memory(original: CompletedSnapshot) -> Result<MemoryPoint> {
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        crate::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
             }) = &row.record

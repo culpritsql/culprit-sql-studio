@@ -428,6 +428,7 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
     let storage = Analysis::Report(culprit_workspace::evidence::ArchivedReport {
         name: "storage",
         family: EvidenceFamily::OperationalSamples,
+        primary: None,
     });
     for (analysis, format) in [(None, Format::Text), (Some(storage), Format::Json)] {
         let plan = ReadPlan {
@@ -522,10 +523,12 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
             let CollectionTarget::Database(target) = &mut page.target else { panic!("database read") };
             target.database = "warehouse".into();
         }
+        type MssqlFact =
+            culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, culprit_core::Observation>;
         let SourceObservation::Snapshot {
             snapshot,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitTargetsScope {
                     database_writable,
                     original_activity,
                 })),
@@ -543,7 +546,7 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
         let both = fixture.append(page, rows, 770_022, "2020-01-01T12:00:02Z", "2020-01-01T12:00:03Z").await;
         let mut plan = ReadPlan {
             families: vec![EvidenceFamily::OperationalSamples],
-            analysis: Some(Analysis::PageWaits),
+            analysis: culprit_workspace::evidence::archive_analysis_named("page-waits"),
             population: None,
             companions: culprit_workspace::evidence::capture::CompanionReadPlan {
                 activity: Some(fixture.manifest.range_id.clone()),
@@ -648,7 +651,9 @@ async fn malformed_focus_refuses_before_excluded_owner_on_retained_blocking() {
 
 #[tokio::test]
 async fn compilation_checks_conflicting_original_sql_before_admission_and_baseline() {
-    use culprit_core::facts::{EngineFact, MssqlFact};
+    use culprit_core::facts::EngineFact;
+    type MssqlFact =
+        culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, culprit_core::Observation>;
     let fixture = culprit_workspace::fixture_admission::recorded::compilation_definition_evidence_cases().remove(0);
     let (definition_source, definition_rows) = fixture.definitions.unwrap();
     let mut conflicting = fixture.current.1.clone();
@@ -797,29 +802,45 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
                     .emit(&report, || retained_failures(&report.report))
                     .unwrap();
             } else {
-                let report = culprit_workspace::collected_resources::compilation_in(
-                    &original,
-                    None,
-                    None,
-                    &culprit_portable_roster::builtin_roster(),
-                )
-                .unwrap();
+                use culprit_check_kit::own_reports::OwnReport;
                 use culprit_model::disclosure::SqlDisclosure;
+                use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
                 use culprit_workspace::presentation::waits::wire;
 
+                let report = culprit_workspace::collected_resources::engine_report_in(
+                    &original,
+                    &culprit_portable_roster::builtin_roster(),
+                    culprit_core::EngineReportKind::Mssql(MssqlReportKind::QueryCompilation),
+                )
+                .unwrap();
+                let culprit_core::EngineReport::Mssql(MssqlReport::QueryCompilation(compilation)) = &report.report
+                else {
+                    panic!("expected query compilation report")
+                };
                 let owner = full.roster().require(&original_engine).unwrap();
-                let public = wire::compilation_value(&report.report, SqlDisclosure::redacted(owner)).unwrap();
+                let public = report.report.try_shown(SqlDisclosure::redacted(owner)).unwrap().only().unwrap();
                 let projected = wire::collected_section(&report.context, public);
                 assert_eq!(projected["context"]["range_id"], report.context.range_id);
                 for private in ["source", "capture", "capture_manifest_sha256", "recovery_manifest_sha256", "records"] {
                     assert!(projected["context"].get(private).is_none());
                 }
-                let (entry, own) = (&projected["report"]["entries"][0], &report.report.entries[0]);
+                let (entry, own) = (&projected["report"]["entries"][0], &compilation.entries[0]);
                 assert_eq!(entry["observation_key"], own.observation_key);
                 assert_eq!(entry["identity"]["qualifiers"]["query_hash"], own.identity.qualifiers["query_hash"]);
                 saved
                     .for_source(full.roster(), original.source())
-                    .emit(&projected, || native::collected_compilation(&report))
+                    .emit(&projected, || {
+                        let mut text = report.report.text().only().unwrap();
+                        if let Some(snapshot) = report.context.source.observation.snapshot() {
+                            text.push('\n');
+                            text.push_str(&culprit_model::t!(
+                                "evidence.cli.compilation.counter_bounds",
+                                from = &snapshot.observed_from,
+                                until = &snapshot.observed_until
+                            ));
+                        }
+                        text
+                    })
                     .unwrap();
             }
             assert_eq!(output, expected);

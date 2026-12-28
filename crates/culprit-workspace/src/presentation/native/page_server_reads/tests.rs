@@ -1,6 +1,4 @@
-use super::*;
-use crate::reports::mssql::QueryStoreStatementExplanation;
-use culprit_core::{page_server_read_report::*, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::Metric;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -9,6 +7,14 @@ use culprit_model::{
     plan::{PayloadUnavailable, digest},
     t,
     workload::StatementOrigin,
+};
+use culprit_mssql::{
+    presentation::{QueryStoreStatementExplanation, page_server_reads},
+    query_store::page_server_reads::report::{
+        CapturedPageServerReadEntry as PageServerReadEntry,
+        CapturedPageServerReadEntryIdentity as PageServerReadEntryIdentity,
+        CapturedPageServerReadReport as PageServerReadReport,
+    },
 };
 use culprit_mssql_portable::reports::compilation::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,

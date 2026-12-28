@@ -251,7 +251,7 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
         let SourceObservation::Snapshot { snapshot, .. } = source.observation else { unreachable!() };
         source.observation = SourceObservation::engine_snapshot(
             snapshot,
-            culprit_core::facts::MssqlFact::MssqlReplicationScope {
+            crate::capture_fixtures::MssqlFact::MssqlReplicationScope {
                 scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: HS_OBSERVER.into() }),
                 database_writable: true,
             },
@@ -294,7 +294,7 @@ fn hyperscale(nulls: bool) -> Vec<ReplicationObservation> {
             ReplicationObservation {
                 source: MSSQL_HYPERSCALE_REPLICAS_SOURCE.into(),
                 fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::HyperscaleReplica(Box::new(MssqlHyperscaleReplica {
+                    crate::capture_fixtures::MssqlFact::HyperscaleReplica(Box::new(MssqlHyperscaleReplica {
                         selected_database_id: 7,
                         observer_replica_id: HS_OBSERVER.into(),
                         database_writable: true,
@@ -319,7 +319,7 @@ fn azure_local(nulls: bool) -> ReplicationObservation {
     ReplicationObservation {
         source: MSSQL_AZURE_REPLICA_STATE_SOURCE.into(),
         fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::AzureReplicaState(Box::new(MssqlAzureReplicaState {
+            crate::capture_fixtures::MssqlFact::AzureReplicaState(Box::new(MssqlAzureReplicaState {
                 database_id: 7,
                 replica_id: HS_OBSERVER.into(),
                 is_local: true,
@@ -776,7 +776,7 @@ fn availability_group() -> Vec<ReplicationObservation> {
     vec![ReplicationObservation {
         source: "availability-group-state".into(),
         fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::AvailabilityGroup(Box::new(point)),
+            crate::capture_fixtures::MssqlFact::AvailabilityGroup(Box::new(point)),
         )),
     }]
 }
@@ -784,8 +784,8 @@ fn availability_group() -> Vec<ReplicationObservation> {
 fn geo_links() -> Vec<ReplicationObservation> {
     vec![ReplicationObservation {
         source: "geo-replication-links".into(),
-        fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
-            Box::new(GeoReplicationSample {
+        fact: ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            crate::capture_fixtures::MssqlFact::GeoLink(Box::new(GeoReplicationSample {
                 link_id: "44444444-4444-4444-4444-444444444444".into(),
                 partner_server: Some("geo.fixture.invalid".into()),
                 partner_database: Some("app".into()),
@@ -798,8 +798,8 @@ fn geo_links() -> Vec<ReplicationObservation> {
                 secondary_allow_connections: Some(2),
                 native_secondary_allow_connections: Some("ALL".into()),
                 last_commit_at: Some("2026-11-16T01:02:04.127+02:00".into()),
-            }),
-        ))),
+            })),
+        )),
     }]
 }
 

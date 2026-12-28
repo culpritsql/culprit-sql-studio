@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 enum FactColumns<'row> {
     Observation(Operational<ReadCell<'row>>),
     Native(NativeFact<ReadCell<'row>>, Option<ObjectVersion<ReadCell<'row>>>),
+    OwnState(NativeFact<ReadCell<'row>>),
 }
 
 impl<'row> FactColumns<'row> {
@@ -18,9 +19,8 @@ impl<'row> FactColumns<'row> {
             TelemetryStream::ObjectDefinitions => {
                 FactColumns::Native(NativeFact::read(values), Some(ObjectVersion::read(values)))
             }
-            TelemetryStream::TuningObservations | TelemetryStream::ReplicationSamples => {
-                FactColumns::Native(NativeFact::read(values), None)
-            }
+            TelemetryStream::ReplicationSamples => FactColumns::Native(NativeFact::read(values), None),
+            TelemetryStream::TuningObservations => FactColumns::OwnState(NativeFact::read(values)),
             _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
         })
     }
@@ -31,6 +31,7 @@ impl<'row> FactColumns<'row> {
             (FactColumns::Observation(_), false) => "/record/data/body/data",
             (FactColumns::Native(..), true) => "/record/data/fact/data/fact/data",
             (FactColumns::Native(..), false) => "/record/data/fact/data",
+            (FactColumns::OwnState(_), _) => "/record/data/fact/fact/data",
         }
     }
 }
@@ -44,7 +45,7 @@ impl PayloadInventory<'_> {
         let fields = FactColumns::read(stream, self.values())?;
         let (state, kind, details) = match &fields {
             FactColumns::Observation(row) => (row.detail_state, row.fact_kind, row.details),
-            FactColumns::Native(row, _) => (row.detail_state, row.fact_kind, row.details),
+            FactColumns::Native(row, _) | FactColumns::OwnState(row) => (row.detail_state, row.fact_kind, row.details),
         };
         if state.text()? != "inline" {
             return Ok(Decoded::Unavailable(EvidenceGapReason::DetailInRecovery));
@@ -59,15 +60,24 @@ impl PayloadInventory<'_> {
         if matches!(fields, FactColumns::Observation(_)) {
             restore_observation(kind, &mut details)?;
         }
-        let tagged = match engine_kind {
-            Some((engine, kind)) => json!({
-                "kind":"engine","data":{"engine":engine,"fact":{"kind":kind,"data":details}}
-            }),
-            None => json!({"kind":kind,"data":details}),
-        };
         let data = match fields {
-            FactColumns::Observation(row) => row.observation(tagged)?,
-            FactColumns::Native(row, version) => row.native_data(tagged, version)?,
+            FactColumns::OwnState(row) => {
+                let Some((engine, kind)) = engine_kind else { return Err(locate_error!(invalid())) };
+                row.native_data(json!({"engine":engine,"fact":{"kind":kind,"data":details}}), None)?
+            }
+            FactColumns::Observation(_) | FactColumns::Native(..) => {
+                let tagged = match engine_kind {
+                    Some((engine, kind)) => json!({
+                        "kind":"engine","data":{"engine":engine,"fact":{"kind":kind,"data":details}}
+                    }),
+                    None => json!({"kind":kind,"data":details}),
+                };
+                match fields {
+                    FactColumns::Observation(row) => row.observation(tagged)?,
+                    FactColumns::Native(row, version) => row.native_data(tagged, version)?,
+                    FactColumns::OwnState(_) => unreachable!(),
+                }
+            }
         };
         Ok(Decoded::Record(Box::new(data)))
     }

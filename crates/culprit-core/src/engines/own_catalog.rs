@@ -1,11 +1,12 @@
 //! Finds what an engine says about its own tables and indexes, and lends it what the scan keeps of them.
 
-use crate::{IndexStat, NativeIndexFacts, NativeTableFacts, TableStat};
+use crate::{IndexStat, NativeIndexFacts, NativeTableFacts, ResolvedSnapshot, SnapshotDraft, TableStat};
+pub use culprit_check_kit::own_catalog::{OwnIndexCatalogJson, OwnTableCatalogJson};
 use culprit_check_kit::{
     index_definition::KeyLayout,
     own_catalog::{Kept, KeptIndex, KeptTable, OwnCatalog},
 };
-use culprit_model::{EngineId, catalog::TableDdlSource};
+use culprit_model::{Engine, EngineId, Result, SourceOutcome, catalog::TableDdlSource, disclosure::SqlDisclosure};
 use culprit_protocol::own_rows::Lends;
 use std::{convert::Infallible, marker::PhantomData, sync::LazyLock};
 
@@ -13,6 +14,18 @@ pub(crate) trait EngineCatalog: Send + Sync {
     fn definition_of(&self, table: &TableStat, primary_key: Option<&IndexStat>) -> TableDdlSource;
     fn key_layout<'a>(&self, index: &'a IndexStat) -> KeyLayout<'a>;
     fn accepts_index(&self, table: Option<&TableStat>, index: &IndexStat) -> bool;
+    fn project_index_json(
+        &self,
+        sources: &[SourceOutcome],
+        index: &IndexStat,
+        policy: SqlDisclosure,
+    ) -> Result<OwnIndexCatalogJson>;
+    fn project_table_json(
+        &self,
+        sources: &[SourceOutcome],
+        table: &TableStat,
+        policy: SqlDisclosure,
+    ) -> Result<OwnTableCatalogJson>;
 }
 
 struct Host<Own>(PhantomData<fn() -> Own>);
@@ -50,6 +63,58 @@ where
 
     fn accepts_index(&self, table: Option<&TableStat>, index: &IndexStat) -> bool {
         Own::accepts_index(table.map(kept_table::<Own>), kept_index::<Own>(index))
+    }
+
+    fn project_index_json(
+        &self,
+        sources: &[SourceOutcome],
+        index: &IndexStat,
+        policy: SqlDisclosure,
+    ) -> Result<OwnIndexCatalogJson> {
+        Own::project_index_json(sources, kept_index::<Own>(index), policy)
+    }
+
+    fn project_table_json(
+        &self,
+        sources: &[SourceOutcome],
+        table: &TableStat,
+        policy: SqlDisclosure,
+    ) -> Result<OwnTableCatalogJson> {
+        Own::project_table_json(sources, kept_table::<Own>(table), policy)
+    }
+}
+
+pub fn project_table_json(
+    snapshot: &SnapshotDraft,
+    owner: Engine,
+    table: &TableStat,
+    policy: SqlDisclosure,
+) -> Result<OwnTableCatalogJson> {
+    if snapshot.server.engine != owner.id() {
+        return Ok(OwnTableCatalogJson::default());
+    }
+    own_catalog(&owner.id()).project_table_json(&snapshot.sources, table, policy.for_owner(owner))
+}
+
+pub fn project_index_json(
+    snapshot: &SnapshotDraft,
+    owner: Engine,
+    index: &IndexStat,
+    policy: SqlDisclosure,
+) -> Result<OwnIndexCatalogJson> {
+    if snapshot.server.engine != owner.id() {
+        return Ok(OwnIndexCatalogJson::default());
+    }
+    own_catalog(&owner.id()).project_index_json(&snapshot.sources, index, policy.for_owner(owner))
+}
+
+impl ResolvedSnapshot<'_> {
+    pub fn project_table_json(&self, table: &TableStat, policy: SqlDisclosure) -> Result<OwnTableCatalogJson> {
+        project_table_json(self.wire(), self.engine(), table, policy)
+    }
+
+    pub fn project_index_json(&self, index: &IndexStat, policy: SqlDisclosure) -> Result<OwnIndexCatalogJson> {
+        project_index_json(self.wire(), self.engine(), index, policy)
     }
 }
 

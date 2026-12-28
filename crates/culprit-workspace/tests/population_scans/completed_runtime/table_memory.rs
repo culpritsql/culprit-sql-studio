@@ -77,7 +77,7 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
         let SourceObservation::Snapshot {
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::TableMemoryScope {
                     target,
                     ..
                 })),
@@ -94,7 +94,7 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
         }
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTableMemory(point),
+            crate::capture_fixtures::MssqlFact::MssqlTableMemory(point),
         )) = &mut row.body
         else {
             panic!()
@@ -119,8 +119,16 @@ async fn distinct_table_incarnations_members_and_captures_coexist_without_curren
             vec![RecordedOperationalRead::Captured { read: Box::new(first_analysis.original().read().clone()) }],
         );
         let (_home, workspace, state) = second.workspace(batch, SourceShutdown::Quiescent);
-        let second_analysis = second.read(ScanAttachment::TABLE_MEMORY).await;
-        let report = attach(&workspace, "shop", ScanAttachment::TABLE_MEMORY, second_analysis).await.unwrap();
+        let second_analysis =
+            second.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::TableMemory)).await;
+        let report = attach(
+            &workspace,
+            "shop",
+            mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::TableMemory),
+            second_analysis,
+        )
+        .await
+        .unwrap();
         assert_eq!(culprit_mssql::facts::scan::SavedOriginals::TableMemory.iter(&report.snapshot).count(), 2);
         assert_eq!(reports(&report).len(), 2);
         assert_eq!(reports(&report)[1].original.as_ref().unwrap().context.partition, source.partition);
@@ -161,11 +169,12 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
                 .connections()
                 .add(crate::observed::fixture_reader("foreign", &captured.source().target.engine()))
                 .unwrap();
-            let original = captured.read(ScanAttachment::TABLE_MEMORY).await;
+            let original =
+                captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::TableMemory)).await;
             attach(
                 &workspace,
                 if cause == "connection" { "foreign" } else { "shop" },
-                ScanAttachment::TABLE_MEMORY,
+                mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::TableMemory),
                 original,
             )
             .await
@@ -181,8 +190,15 @@ async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     let (source, rows) = table_memory_evidence(TableMemoryCase::Exact);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = captured.read(ScanAttachment::TABLE_MEMORY).await;
-    let report = attach(&workspace, "shop", ScanAttachment::TABLE_MEMORY, original).await.unwrap();
+    let original = captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::TableMemory)).await;
+    let report = attach(
+        &workspace,
+        "shop",
+        mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::TableMemory),
+        original,
+    )
+    .await
+    .unwrap();
     let shared = shared_replay(&workspace, &report);
     assert_same_section(
         own_reports::table_memory::section(&shared.sections),

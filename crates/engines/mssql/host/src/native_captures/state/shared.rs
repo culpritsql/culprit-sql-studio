@@ -20,7 +20,8 @@ use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKi
 
 use super::super::MssqlBinding;
 use crate::recipes::tests::in_any_order;
-use culprit_core::{source_id, telemetry::*};
+use crate::telemetry::*;
+use culprit_core::source_id;
 use culprit_model::{
     CaptureIdentity,
     identity::{SharedResourceIdentity, SharedResourceKind},
@@ -242,7 +243,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         counter_sources.insert(source);
                     }
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlInstanceResources(point),
+                        crate::MssqlFact::MssqlInstanceResources(point),
                     )) => {
                         assert_eq!(source, INSTANCE_RESOURCES_SOURCE);
                         assert!(point.is_valid());
@@ -250,7 +251,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         instance_points += 1;
                     }
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::OperationalSpace(space),
+                        crate::MssqlFact::MssqlOperationalSpace(space),
                     )) => {
                         assert_eq!(space.scope, culprit_model::resources::FileScope::Server);
                         assert_eq!(space.database, None);

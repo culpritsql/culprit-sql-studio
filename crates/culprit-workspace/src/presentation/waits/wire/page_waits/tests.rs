@@ -1,6 +1,5 @@
 use crate::disclosure_probe::{SHOWN_CLIENT, stored_client};
 use crate::reports::fixtures::ReportFixture;
-use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport};
 use culprit_core::Report;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
@@ -9,6 +8,9 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
     request_code::{CodeContent, CodeIdentity, CodePhase, RequestCode},
+};
+use culprit_mssql::presentation::{
+    PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport,
 };
 use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream};
@@ -56,7 +58,7 @@ fn report(incident: Option<PageWaitRecordedIncident>) -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
+    report.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("Current page visibility is partial.")),
         title: culprit_model::message!("view.page_waits.title").into(),
@@ -81,9 +83,10 @@ fn task_report(sql: DefinitionPayload) -> Report {
     let mut report = report(None);
     report.edit_fixture(
         |s| match s {
-            culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::PageWaits(value), .. } => {
-                Some(value)
-            }
+            culprit_core::ReportSection::Engine {
+                detail: culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::PageWaits(value)),
+                ..
+            } => Some(value),
             _ => None,
         },
         |view| {
@@ -250,7 +253,20 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
             .unwrap()
             .grammar(),
     ));
-    let original = report.sections.page_waits().unwrap().entries[0].recorded_request.as_ref().unwrap();
+    let original = report
+        .sections
+        .engine_reports()
+        .find_map(|own| match own {
+            culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::PageWaits(v)) => {
+                Some(v.as_ref())
+            }
+            _ => None,
+        })
+        .unwrap()
+        .entries[0]
+        .recorded_request
+        .as_ref()
+        .unwrap();
     let value = compact(&report);
     assert!(value["recorded_incident"].is_null());
     let entry = &value["entries"][0];
@@ -355,9 +371,10 @@ fn an_unbound_task_request_does_not_synthesize_an_earlier_context_or_discard_the
     ));
     report.edit_fixture(
         |s| match s {
-            culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::PageWaits(value), .. } => {
-                Some(value)
-            }
+            culprit_core::ReportSection::Engine {
+                detail: culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::PageWaits(value)),
+                ..
+            } => Some(value),
             _ => None,
         },
         |detail| {

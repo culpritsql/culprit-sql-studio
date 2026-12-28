@@ -5,7 +5,7 @@ use culprit_mssql::operations::change_capture::{self, ChangeCapturePoint};
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::{
     coverage::SourceState,
     error::ErrorCode,

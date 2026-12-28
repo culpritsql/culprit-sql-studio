@@ -1,7 +1,12 @@
 use super::*;
 use culprit_core::telemetry::*;
+use culprit_mssql::catalog::{
+    interpretation::scan::{CatalogScan, Table},
+    projection::MssqlTableExt,
+};
 use culprit_workspace::fixture_admission::cases::TableTemporalCase;
 use culprit_workspace::fixture_admission::recorded::table_temporal_evidence;
+type MssqlFact = culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, culprit_core::Observation>;
 fn scan(case: TableTemporalCase) -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -10,14 +15,14 @@ fn scan(case: TableTemporalCase) -> Report {
     .unwrap();
     let (_, records) = table_temporal_evidence(case);
     let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlTable(native),
-    )) = &row.body
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::MssqlTable(native))) =
+        &row.body
     else {
         panic!()
     };
     report.snapshot.tables[0].native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
-    report.snapshot.tables[0].mssql_mut().unwrap().temporal_configuration = Some(native.temporal_configuration.clone());
+    report.snapshot.tables[0].own_mut::<MssqlTableExt>().unwrap().temporal_configuration =
+        Some(native.temporal_configuration.clone());
     report
 }
 #[test]
@@ -30,12 +35,13 @@ fn selected_table_exposes_only_its_canonical_configuration_and_keeps_native_null
     ] {
         let mut report = scan(case);
         let name = format!("{}.{}", report.snapshot.tables[0].schema, report.snapshot.tables[0].name);
-        let expected = culprit_core::analysis::table_catalog::temporal_for_tables(
-            &report.snapshot,
-            std::slice::from_ref(&report.snapshot.tables[0]),
-        )
-        .unwrap()
-        .unwrap();
+        let first_table = &report.snapshot.tables[0];
+        let expected = CatalogScan { engine: &report.snapshot.server.engine, sources: &report.snapshot.sources }
+            .temporal(
+                first_table.own::<MssqlTableExt>().into_iter().map(|native| Table::from((&first_table.base, native))),
+            )
+            .unwrap()
+            .unwrap();
         let output = super::table(&report, &name).unwrap();
         assert_eq!(output["temporal_configuration"]["fields"], json!(expected.entries[0].fields));
         assert_eq!(output["temporal_configuration"]["qualification"], expected.qualification);
@@ -57,7 +63,7 @@ fn unavailable_source_and_invalid_retention_cannot_become_a_healthy_or_synthetic
     let mut report = scan(TableTemporalCase::SystemVersioned);
     let name = format!("{}.{}", report.snapshot.tables[0].schema, report.snapshot.tables[0].name);
     report.snapshot.tables[0]
-        .mssql_mut()
+        .own_mut::<MssqlTableExt>()
         .unwrap()
         .temporal_configuration
         .as_mut()

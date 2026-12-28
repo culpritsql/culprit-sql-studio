@@ -6,7 +6,7 @@ use scripted::columnstore as rows;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::columnstore_rowgroups_selection(Box::new(rows::selection())),
+        selection: crate::selections::columnstore_rowgroups_selection(Box::new(rows::selection())),
         budget: CollectionBudget::default(),
     }
 }
@@ -30,7 +30,7 @@ async fn actual_selected_owner_known_updateability_and_eleven_dispatches_remain_
         assert_eq!(records.len(), 1);
         let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
+            crate::MssqlFact::MssqlColumnstoreRowgroup(point),
         )) = &row.body
         else {
             panic!()

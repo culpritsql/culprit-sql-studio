@@ -75,7 +75,8 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
     header.records = 1;
     header.sources = vec![StateSourceCoverage::collected(queue.kind.source_id().into(), 1)];
     let (name, key) = (queue.kind.source_id(), queue.kind.observation_key());
-    let row = culprit_core::Observation::engine_sample(name, key, culprit_core::facts::MssqlFact::Queue(queue).into());
+    let row =
+        culprit_core::Observation::engine_sample(name, key, crate::capture_fixtures::MssqlFact::Queue(queue).into());
     (source, vec![TelemetryRecord::Operational(row)])
 }
 fn actor(id: &str) -> MssqlWorkerRequest {
@@ -236,7 +237,7 @@ pub fn worker_starvation_result(
         culprit_mssql::read_sources::activity::WORKER_QUEUE.id,
         point.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlWorkerStarvation(Box::new(point)),
+            crate::capture_fixtures::MssqlFact::MssqlWorkerStarvation(Box::new(point)),
         )),
     );
     let source = CollectionDescription {
@@ -300,7 +301,7 @@ pub fn assert_worker_starvation_capture(
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlWorkerStarvation(point),
+                crate::capture_fixtures::MssqlFact::MssqlWorkerStarvation(point),
             )),
         ..
     }) = &records[0]

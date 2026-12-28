@@ -5,6 +5,7 @@ pub mod capture_fixtures;
 #[path = "support/recordings.rs"]
 mod recordings;
 
+use crate::capture_fixtures::mssql_test_ext::StorageRead;
 use crate::capture_fixtures::storage::StorageCase;
 use crate::capture_fixtures::storage::storage_evidence;
 use culprit_core::telemetry::*;

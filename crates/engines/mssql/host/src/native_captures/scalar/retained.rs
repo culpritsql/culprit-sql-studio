@@ -50,7 +50,7 @@ impl Original {
                     return None;
                 };
                 let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+                    crate::MssqlFact::MssqlRetainedPlan(definition),
                 )) = &row.fact
                 else {
                     return None;
@@ -154,13 +154,13 @@ fn explain(capture: &Captured, position: usize, statement: &CachedStatementIdent
     let TelemetryRecord::ObjectDefinition(record) = &row.record else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(fact)) = &record.fact else { panic!() };
     assert!(fact.cached_statement(source).is_ok());
-    let culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition) = fact else { panic!() };
+    let crate::MssqlFact::MssqlRetainedPlan(definition) = fact else { panic!() };
     assert!(definition.context.identity.same_statement(statement));
     if definition.parameter_context_proof.is_none() {
         crate::assertions::scalar_plan_diagnostics::report(source, definition);
     }
     assert!(definition.parameter_context_proof.is_some());
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(definition, source).unwrap();
+    let plan = crate::plan_capture::parse_retained_definition(definition, source).unwrap();
     source_parameters::assert_own_metadata(definition, &plan);
     let encoded = serde_json::to_string(&plan.facts().parameter_context).unwrap();
     assert!(!encoded.contains("ParameterCompiledValue") && !encoded.contains("ParameterRuntimeValue"));

@@ -1,6 +1,6 @@
 //! Bind the observed Query Store namespace, acquisition owner and execution groups to their capture.
 
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_mssql::query_store::history::{HistoryMetadata, HistoryRecheck};
 use culprit_protocol::SourcePartition;
 

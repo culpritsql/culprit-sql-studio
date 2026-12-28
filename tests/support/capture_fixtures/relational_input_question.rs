@@ -64,7 +64,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     let writable = owner.and_then(|owner| owner.database_writable).unwrap_or(true);
     let TelemetryRecord::ObjectDefinition(native) = native_rows.remove(0) else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(mut retained),
+        crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(mut retained),
     )) = native.fact
     else {
         panic!()
@@ -126,7 +126,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     snapshot.observed_until = "2020-01-01T12:00:02Z".into();
     let TelemetryRecord::Operational(work) = &mut work_records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::CurrentRequestWork(point),
+        crate::capture_fixtures::MssqlFact::CurrentRequestWork(point),
     )) = &mut work.body
     else {
         panic!()
@@ -211,7 +211,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
         ObjectDefinitionRecord::new(
             culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
+                crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(retained),
             )),
         )
         .unwrap(),

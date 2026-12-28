@@ -29,7 +29,7 @@ fn component_attachment_requires_exactly_one_explicit_original_and_a_local_outbo
     .unwrap();
     assert_eq!(
         parsed.captured.original().unwrap().attachment.analysis(),
-        ScanAttachment::HYPERSCALE_LOG_COMPONENTS.analysis()
+        mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::HyperscaleLogComponents).analysis()
     );
     assert_eq!(parsed.captured.original().unwrap().observation_id, "original");
     assert!(!parsed.snapshot_options().collect_shared_resources);
@@ -104,7 +104,7 @@ async fn cancelled_component_read_never_dispatches_the_native_scan() {
     .unwrap();
     let selection = CapturedOriginal {
         observation_id: &fixture.manifest.capture.observation_id,
-        attachment: ScanAttachment::HYPERSCALE_LOG_COMPONENTS,
+        attachment: mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::HyperscaleLogComponents),
     };
     let cancellation = CancellationToken::new();
     cancellation.cancel();

@@ -254,7 +254,7 @@ async fn retained_memory_failures_keep_duplicate_native_rows_signed_values_and_u
         assert_eq!(actual.row_ordinal() as usize, index + 1);
         let TelemetryRecord::Operational(observation) = &actual.row().record else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlOutOfMemory(row),
+            crate::capture_fixtures::MssqlFact::MssqlOutOfMemory(row),
         )) = &observation.body
         else {
             panic!()
@@ -323,7 +323,7 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
             let TelemetryRecord::Operational(observation) = &actual.row().record else { panic!() };
             match &observation.body {
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),
                 )) => {
                     assert_eq!(grant.requested_kibibytes, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
                     assert_eq!(grant.used_kibibytes, Some(culprit_model::Counter::new(0)));

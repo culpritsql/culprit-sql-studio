@@ -38,9 +38,7 @@ def verify_native_spec_selector(root, rust, native_module):
     if not selector or len(declarations) != 1 or not declarations[0].startswith(f"{native_path.relative_to(root)}:"):
         raise RuntimeError(f"expected a single native_spec selector in Core's engines/native.rs, found {declarations}")
     end = after_balanced(native_module.syntax, selector.end(), BRACES, "{")
-    # Typed wire validators may use the same dispatch without first constructing a portable handle.
-    # Require the admitted entry to be an exact forwarder and the ID entry to be its adjacent,
-    # crate-private implementation. The rest of the module is still checked for a second selector.
+    # Require the admitted entry to forward directly to its adjacent crate-private ID helper.
     helper = re.match(
         r"\s*pub\(crate\)\s+fn\s+native_spec_for_id\s*\(\s*\w+\s*:\s*&\s*culprit_model::EngineId\s*,?\s*\)\s*->"
         r"\s*&\s*'static\s+dyn\s+NativeEngineSpec\s*\{",
@@ -149,8 +147,9 @@ def verify_native_spec_boundary(root, rust=None):
     source = root / "crates/culprit-core/src"
     native = source / "engines/native.rs"
     if not native.is_file():
-        if rust.strict:
-            raise RuntimeError("expected Core's engines/native.rs")
+        for path, code in rust.under(root / "crates") if rust.strict else ():
+            if re.search(r"\b(?:trait\s+NativeEngineSpec|fn\s+(?:r#)?native_spec)\b", mask_tokens(code, literals=True)):
+                raise RuntimeError(f"{path.relative_to(root)}: NativeEngineSpec is retired; use culprit-knowledge-roster")
         return
     modules = [module for path, _ in rust.under(source.parent) for module in rust.modules[path]]
     names = RustNames(modules, source.parent / "Cargo.toml")

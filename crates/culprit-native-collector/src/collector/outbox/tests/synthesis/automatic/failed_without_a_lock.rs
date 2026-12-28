@@ -5,13 +5,13 @@ use super::{
     held_up_hour::lock_of,
     *,
 };
+use crate::capture_fixtures::mssql_test_ext::MssqlFact;
 use crate::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::tests::eviction,
 };
 use culprit_core::{
     Observation,
-    facts::MssqlFact,
     telemetry::{SnapshotDataset, StateSnapshotDescription},
 };
 use culprit_model::{Counter, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};

@@ -1,5 +1,6 @@
 use super::focus::{admitted_intent, focus, page_activity, page_episode};
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::{ActivityWaitFocusResult, DiagnosticFocusMssqlTestExt};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, identity::NativeIdentity,
@@ -118,17 +119,19 @@ impl Harness {
                     records: 0,
                     sources: vec![StateSourceCoverage::observed(source, 0, false)],
                 },
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result: Box::new(ActivityWaitFocusResult {
-                        focus: self.intent.focus.page_wait().unwrap().clone(),
-                        observed_from: "2026-11-14T08:00:02Z".into(),
-                        observed_until: "2026-11-14T08:00:03Z".into(),
-                        source: FocusSourceState::Matched,
-                        request: PageWaitRequestState::Missing,
-                        wait: PageWaitRelation::Unqualified,
-                        waiters: None,
-                    }),
-                }),
+                culprit_core::facts::EngineFact::Mssql(
+                    crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope {
+                        result: Box::new(ActivityWaitFocusResult {
+                            focus: self.intent.focus.page_wait().unwrap().clone(),
+                            observed_from: "2026-11-14T08:00:02Z".into(),
+                            observed_until: "2026-11-14T08:00:03Z".into(),
+                            source: FocusSourceState::Matched,
+                            request: PageWaitRequestState::Missing,
+                            wait: PageWaitRelation::Unqualified,
+                            waiters: None,
+                        }),
+                    },
+                ),
             ),
         };
         let mut writer = crate::collector::record_verification::create(

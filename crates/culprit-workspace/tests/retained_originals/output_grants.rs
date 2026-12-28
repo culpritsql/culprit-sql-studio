@@ -1,7 +1,9 @@
+use crate::capture_fixtures::MssqlFact;
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use crate::capture_fixtures::output_grant::{OutputGrantCase, output_grant_original, output_grant_result};
-use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::facts::EngineFact;
+use culprit_core::telemetry::SourceReadAnswer;
 use culprit_core::telemetry::{ExportedRecord, TelemetryRecord};
-use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
 use culprit_model::plan::digest;
 use culprit_protocol::DiagnosticEvidenceRef;
 

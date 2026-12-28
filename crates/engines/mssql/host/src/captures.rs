@@ -1,9 +1,7 @@
 //! Bind what SQL Server's readers return to the records of a capture, and a question to the reader that answers it.
-use culprit_core::{
-    facts::{
-        EngineFact, MssqlFact,
-        mssql::{bind_plan, focused_request_memory, resource_pool_settings_selection},
-    },
+use crate::{
+    EngineFact, MssqlFact, bind_plan,
+    selections::{focused_request_memory, resource_pool_settings_selection},
     telemetry::*,
 };
 use culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES;

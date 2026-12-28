@@ -15,7 +15,9 @@ async fn actual_local_mcp_pool_analysis_keeps_original_settings_references_scope
         let (error, value) = analyze(
             &server,
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings),
+            LocalCaptureAnalysisKind::Engine(culprit_core::EngineReportKind::Mssql(
+                culprit_mssql::own_reports::MssqlReportKind::PoolSettings,
+            )),
         )
         .await;
         assert!(!error, "{value}");

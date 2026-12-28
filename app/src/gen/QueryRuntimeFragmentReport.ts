@@ -2,5 +2,6 @@
 import type { QueryRuntimeFragmentEntry } from "./QueryRuntimeFragmentEntry";
 import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
+import type { TelemetryInterval } from "./TelemetryInterval";
 
-export type QueryRuntimeFragmentReport<Ref, Read, Description> = { source: string, source_state: SourceState, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<string>, selected_rows: number | null, observed_rows: number, read_complete: boolean, references_complete: boolean | null, presentation_limited: boolean, read: Read | null, description: Description | null, collected_from: string | null, collected_until: string | null, entries: Array<QueryRuntimeFragmentEntry<Ref>>, };
+export type QueryRuntimeFragmentReport<Ref, Read> = { source: string, source_state: SourceState, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<string>, selected_rows: number | null, observed_rows: number, read_complete: boolean, references_complete: boolean | null, presentation_limited: boolean, read: Read | null, history_interval: TelemetryInterval | null, collected_from: string | null, collected_until: string | null, entries: Array<QueryRuntimeFragmentEntry<Ref>>, };

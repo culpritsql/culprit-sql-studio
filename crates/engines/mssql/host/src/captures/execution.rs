@@ -4,7 +4,8 @@ use super::capture_binding::CaptureBinding;
 use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::MssqlFact;
-use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
+use crate::telemetry::*;
+use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::request_work::execution_profile::{ExecutionProfileRead, NativeExecutionFocus};

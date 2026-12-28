@@ -4,7 +4,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::builtin_safety;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::{Result, SharedResourceIdentity};
 use culprit_mssql_provider::capture_budgets::declared_budget;
 use culprit_mssql_provider::capture_recipes::{CaptureRead, DECLARED, Selects};

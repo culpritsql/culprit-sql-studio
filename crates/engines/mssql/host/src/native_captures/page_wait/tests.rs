@@ -9,10 +9,7 @@ fn focus() -> ActivityWaitFocus {
         .into_iter()
         .find_map(|(source, _)| match source.observation {
             SourceObservation::Snapshot {
-                scope:
-                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                        result,
-                    })),
+                scope: Some(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::FocusedPageWaitScope { result })),
                 ..
             } => Some(result.focus),
             _ => None,
@@ -61,7 +58,7 @@ fn record(page: PageWaitObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         page.source.clone(),
         page.key().unwrap(),
-        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWait(Box::new(page))),
+        culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::PageWait(Box::new(page))),
     ))
 }
 #[test]
@@ -102,13 +99,9 @@ fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later
         ),
         unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
     };
-    let mut report = culprit_core::analysis::page_waits::explain(
-        &[],
-        None,
-        None,
-        culprit_model::engine_access::EngineAccess::admitted(owner()),
-    )
-    .unwrap();
+    let mut report =
+        crate::page_waits::explain(&[], None, None, culprit_model::engine_access::EngineAccess::admitted(owner()))
+            .unwrap();
     report.recorded_incident = Some(culprit_mssql::request_work::page_waits::report::PageWaitRecordedIncident {
         original: focus.participant.parent.clone(),
         observed_at: focus.participant.original_observed_at.clone(),

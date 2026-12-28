@@ -29,16 +29,22 @@ fn invalid() -> Error {
     Error::invalid(t!("view.jobs.invalid"))
 }
 
+pub(crate) type ActiveWindowEvent = fn(&str) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)>;
+
 fn project<'a, Identity: NativeJobIdentity + Clone, Time: ExecutionTime, Diagnostics>(
     mut entries: Vec<JobExecution<Identity, Time, Diagnostics>>,
     coverage: &[StateSourceCoverage],
     observations: impl Iterator<Item = &'a str>,
     read_complete: bool,
     maximum: usize,
+    active_window_event: ActiveWindowEvent,
 ) -> Result<JobExecutionProjection<Identity, Time, Diagnostics>> {
     let records = qualify_entries(&mut entries)?;
-    let events =
-        entries.iter().zip(&records).filter_map(|(entry, record)| event(entry, record)).collect::<Result<Vec<_>>>()?;
+    let events = entries
+        .iter()
+        .zip(&records)
+        .filter_map(|(entry, record)| event(entry, record, active_window_event))
+        .collect::<Result<Vec<_>>>()?;
     let sources = source_coverage(coverage, observations)?;
     let mut assessment = JobExecutionAssessment {
         read_complete,
@@ -217,6 +223,7 @@ fn event_bounds<Identity, Time: ExecutionTime, Diagnostics>(
 fn event<Identity: NativeJobIdentity + Clone, Time: ExecutionTime, Diagnostics>(
     entry: &JobExecution<Identity, Time, Diagnostics>,
     record: &VerifiedExecution,
+    active_window_event: ActiveWindowEvent,
 ) -> Option<Result<ChangeEvent<Identity>>> {
     let (at, until) = match event_bounds(entry) {
         Ok(bounds) => bounds?,
@@ -224,10 +231,10 @@ fn event<Identity: NativeJobIdentity + Clone, Time: ExecutionTime, Diagnostics>(
     };
     let job = &record.job;
     let (title, detail) = if entry.placement == JobExecutionPlacement::SourceQualifiedWindow {
-        (
-            culprit_model::message!("view.jobs.execution.event.active_title", job = job),
-            culprit_model::message!("view.jobs.execution.event.active_detail"),
-        )
+        let Some(messages) = active_window_event(job) else {
+            return Some(Err(locate_error!(invalid())));
+        };
+        messages
     } else {
         let status = match entry.status {
             JobExecutionStatus::Failed => "failed",

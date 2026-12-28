@@ -67,7 +67,7 @@ pub fn query_compilation_followup_result(
     let (_, mut rows) = query_compilation_evidence();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlQueryCompilation(point),
+        crate::capture_fixtures::MssqlFact::MssqlQueryCompilation(point),
     )) = &mut row.body
     else {
         unreachable!()
@@ -91,7 +91,7 @@ pub fn query_compilation_followup_result(
             let mut record = selected.clone();
             let TelemetryRecord::Operational(native) = &mut record else { unreachable!() };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlQueryCompilation(point),
+                crate::capture_fixtures::MssqlFact::MssqlQueryCompilation(point),
             )) = &mut native.body
             else {
                 unreachable!()

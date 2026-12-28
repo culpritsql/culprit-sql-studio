@@ -36,6 +36,12 @@ impl MssqlResourceReplicaRole {
     }
 }
 
+impl culprit_protocol::own_rows::Lends<Self> for MssqlResourceReplicaRole {
+    fn lend(&self) -> Option<&Self> {
+        Some(self)
+    }
+}
+
 pub const MSSQL_READABLE_RESOURCE_HISTORY_SOURCE: &str = "azure-readable-resource-history";
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,14 +78,15 @@ impl MssqlReadableResourceHistory {
             && (self.observed_role.is_some() || self.history.expected_samples == 0)
     }
 
-    pub fn accepts_point<Role: Copy + Into<MssqlResourceReplicaRole>>(
+    pub fn accepts_point<Role: culprit_protocol::own_rows::Lends<MssqlResourceReplicaRole>>(
         &self,
         point: &ResourceMeasurement<Role>,
     ) -> bool {
         self.is_valid()
             && point.is_valid()
             && point.replica_id.is_none()
-            && point.replica_role.map(Into::into) == self.observed_role
+            && point.replica_role.as_ref().and_then(culprit_protocol::own_rows::Lends::lend).copied()
+                == self.observed_role
             && self.observed_role.is_some()
             && point
                 .metrics

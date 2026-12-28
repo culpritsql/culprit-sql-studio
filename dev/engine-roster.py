@@ -96,6 +96,8 @@ class Knowledge:
     remote_reads: str | None
     # The type of what its server counted for the session of a read.
     session_work: str | None
+    replica_role: str | None
+    retained_plan: str | None
     kept: dict[str, str]
 
 
@@ -177,7 +179,7 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "interval", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings", "lock", "cached_statement", "remote_reads", "session_work"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "interval", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings", "lock", "cached_statement", "remote_reads", "session_work", "replica_role", "retained_plan"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
@@ -186,6 +188,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     session, session_of, settings = row.get("session"), row.get("session_of"), row.get("settings")
     lock, cached_statement, remote_reads = row.get("lock"), row.get("cached_statement"), row.get("remote_reads")
     session_work = row.get("session_work")
+    replica_role, retained_plan = row.get("replica_role"), row.get("retained_plan")
     kept = row.get("kept", {})
     if not isinstance(kept, dict) or not kept.keys() <= set(KEPT):
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
@@ -194,6 +197,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("interval", interval), ("recipe", recipe), ("focus", focus),
                         ("diagnosis", diagnosis), ("counted", counted), ("session", session), ("settings", settings), ("lock", lock),
                         ("cached_statement", cached_statement), ("remote_reads", remote_reads), ("session_work", session_work),
+                        ("replica_role", replica_role), ("retained_plan", retained_plan),
                         *kept.items()):
         if field in {*row, *kept} and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
@@ -231,7 +235,8 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
                      Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, interval, recipe, focus, diagnosis,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None,
-                     Runs(**runs) if runs else None, counted, session, session_of, settings, lock, cached_statement, remote_reads, session_work, kept)
+                     Runs(**runs) if runs else None, counted, session, session_of, settings, lock, cached_statement, remote_reads, session_work,
+                     replica_role, retained_plan, kept)
 
 
 def parse_owner(row: object) -> Owner:
@@ -613,7 +618,8 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
 # The groups whose engines the host lists, instead of only asking a fact that it already has.
 LISTED = ("request_work", "failures", "questions", "cleanup", "failure_files", "gaps", "settings_reads", "retries", "waits",
           "machines", "maintenance", "request_signals", "wait_counters", "investigations", "session_work",
-          "settings_sources", "log_growth")
+          "settings_sources", "log_growth", "diagnostic_inputs", "incident_datasets", "lock_guidance", "pressure",
+          "publication", "own_state")
 
 
 def variant_of(union: str, variant: str, borrowed: str = "&") -> str:
@@ -734,6 +740,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
         """The reports that only one engine has. The host's own unions go in as names, and nothing here is a rule."""
         reporting = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge.reports)
                      for owner in owners if owner.knowledge.reports]
+        query_histories = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}")
+                           for owner in owners if owner.knowledge.reports and owner.knowledge.remote_reads]
         contract = "::culprit_check_kit::own_reports"
         saved = "::culprit_protocol::saved_report"
 
@@ -745,7 +753,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "/// Declare the closed union of the reports that only their own engine has, and what they answer.",
             "#[macro_export]",
             "macro_rules! engine_reports {",
-            "    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident, kept in $scan:ident as $read:ident,",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident,",
+            "     kept in $scan:ident as $read:ident, settings as $settings:ident,",
+            "     query_histories on $history_source:ident with $history_statistics:ident,",
             "     $(#[$kinds_meta:meta])* kinds $kinds:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
@@ -795,6 +805,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
             f"            ) -> {contract}::Said<::serde_json::Value> {{",
             f"                {dispatch(f'{contract}::OwnReport::shown(own, policy)')}",
             "            }",
+            "",
+            "            fn try_shown(",
+            "                &self,",
+            "                policy: ::culprit_model::disclosure::SqlDisclosure,",
+            f"            ) -> ::culprit_model::Result<{contract}::Said<::serde_json::Value>> {{",
+            f"                {dispatch(f'{contract}::OwnReport::try_shown(own, policy)')}",
+            "            }",
             "        }",
             "",
             "        impl $kinds {",
@@ -816,11 +833,38 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *(f"                    Self::{variant}(own) => {saved}::keep({variant_of('$facts', variant)}, own, dataset)," for variant, _, _ in reporting),
             "                }",
             "            }",
+            "",
+            "            /// How a later scan keeps a whole capture of settings for this report. `None` if no scan does.",
+            f"            $vis fn keep_settings(self) -> Option<{saved}::Keep<$scan, $settings>> {{",
+            "                match self {",
+            *(f"                    Self::{variant}(own) => {saved}::keep_settings({variant_of('$facts', variant)}, own)," for variant, _, _ in reporting),
+            "                }",
+            "            }",
             "        }",
             "",
             *(line for variant, crate, path in reporting for line in (
                 f"        impl From<{crate}::{path}> for $union {{",
                 f"            fn from(own: {crate}::{path}) -> Self {{",
+                f"                Self::{variant}(own)",
+                "            }",
+                "        }",
+                "",
+                f"        impl ::culprit_protocol::own_rows::Lends<{crate}::{path}> for $union {{",
+                f"            fn lend(&self) -> Option<&{crate}::{path}> {{",
+                '                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]',
+                f"                match self {{ Self::{variant}(own) => Some(own), _ => None }}",
+                "            }",
+                "        }",
+                "",
+                f"        impl From<$union> for Option<{crate}::{path}> {{",
+                "            fn from(made: $union) -> Self {",
+                '                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]',
+                f"                match made {{ $union::{variant}(own) => Some(own), _ => None }}",
+                "            }",
+                "        }",
+                "",
+                f"        impl From<{crate}::{path}Kind> for $kinds {{",
+                f"            fn from(own: {crate}::{path}Kind) -> Self {{",
                 f"                Self::{variant}(own)",
                 "            }",
                 "        }",
@@ -852,12 +896,49 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            }",
             "",
             "            /// What every engine makes of one saved capture.",
-            f"            $vis fn saved() -> Vec<{saved}::SavedReport<$facts, $kinds, $datasets, Self>> {{",
+            f"            $vis fn saved() -> Vec<{saved}::SavedReport<",
+            "                $facts,",
+            "                $kinds,",
+            "                $datasets,",
+            "                Self,",
+            f"                <$read as {saved}::CaptureReadSource>::Source,",
+            f"                <$read as {saved}::CaptureReadRequest>::Request,",
+            "            >> {",
             "                let mut reports = Vec::new();",
         ])
         for variant, crate, _ in reporting:
             rows.extend([
                 f"                reports.extend({saved}::bind_saved_reports(",
+                f"                    {saved}::Place {{",
+                f"                        engine: {crate}::ID,",
+                f"                        fact: {variant_of('$facts', variant)},",
+                f"                        kind: $kinds::{variant},",
+                f"                        report: Self::{variant},",
+                f"                        own_report: |made: &Self| match made {{ Self::{variant}(own) => Some(own), _ => None }},",
+                "                    },",
+                "                ));",
+            ])
+        rows.extend([
+            "                reports",
+            "            }",
+            "",
+            "            /// What every engine makes of one saved query history.",
+            "            $vis fn query_histories()",
+            f"                -> Vec<{saved}::SavedQueryHistoryReport<",
+            "                    $history_source,",
+            "                    $history_statistics,",
+            "                    $kinds,",
+            "                    Self,",
+            "                    $facts,",
+            "                    $datasets,",
+            f"                    <$read as {saved}::CaptureReadRequest>::Request,",
+            "                >>",
+            "            {",
+            "                let mut reports = Vec::new();",
+        ])
+        for variant, crate in query_histories:
+            rows.extend([
+                f"                reports.extend({saved}::bind_saved_query_histories::<_, $facts, $datasets, _, _, _, _>(",
                 f"                    {saved}::Place {{",
                 f"                        engine: {crate}::ID,",
                 f"                        fact: {variant_of('$facts', variant)},",
@@ -1042,8 +1123,6 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *owner_of(),
             "",
             *dataset("$vis fn admits_incident_original(self) -> bool", "admits_incident_original(own)"),
-            "",
-            *dataset("$vis fn window_read(self) -> Option<::culprit_protocol::OperationalWindowRead>", "window_read(own)"),
             "",
             *dataset("$vis fn names_spilled_statements(self) -> bool", "names_spilled_statements(own)"),
             "",
@@ -1434,6 +1513,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 f"        impl {contract}::DescribesScan for $union {{",
                 *answer("validate(&self, server: &::culprit_model::ServerInfo, identity: Option<&::culprit_model::DatabaseIdentity>) -> ::culprit_model::Result<()>",
                         "DescribesScan::validate(&**own, server, identity)"),
+                "",
+                *answer("has_plan_cache(&self) -> bool",
+                        "DescribesScan::has_plan_cache(&**own)"),
                 "        }",
             ]
         if place == "table":
@@ -1441,6 +1523,14 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "",
                 f"        impl {contract}::OwnTable for $union {{",
                 *answer("parts(&self) -> Vec<(&str, &str)>", "OwnTable::parts(&**own)"),
+                "        }",
+            ]
+        if place == "query":
+            rows += [
+                "",
+                f"        impl {contract}::OwnQuery for $union {{",
+                *answer("compilation_memory(&self) -> ::std::option::Option<::culprit_model::resources::CompilationMemory>",
+                        "OwnQuery::compilation_memory(&**own)"),
                 "        }",
             ]
         for variant, path in having:
@@ -2226,6 +2316,20 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "                match self { $(Self::$shared => None,)* " + " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
             "            }",
             "        }",
+            *(line for variant, module, knowledge in having for line in (
+                "",
+                f"        impl From<{module}::{knowledge.recipe}> for $union {{",
+                f"            fn from(own: {module}::{knowledge.recipe}) -> Self {{",
+                f"                Self::{variant}(own)",
+                "            }",
+                "        }",
+                "",
+                f"        impl ::culprit_protocol::own_rows::Lends<{module}::{knowledge.recipe}> for $union {{",
+                f"            fn lend(&self) -> Option<&{module}::{knowledge.recipe}> {{",
+                f"                if let Self::{variant}(own) = self {{ Some(own) }} else {{ None }}",
+                "            }",
+                "        }",
+            )),
             "    };",
             "}",
         ]
@@ -2391,7 +2495,124 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "                }",
             "            }",
             "        }",
+            "",
+            "        impl<Source: ::culprit_protocol::own_rows::HostSource, Request>",
+            f"            {OWN}::ExplainsDiagnosis<Source, Request> for $union",
+            *(["        where", *(f"            {path}: {OWN}::ExplainsDiagnosis<Source, Request>," for _, path in having)] if having else []),
+            "        {",
+            *answer("needs_poll(&self) -> bool", f"{OWN}::ExplainsDiagnosis::<Source, Request>::needs_poll(own)"),
+            "",
+            *answer(
+                f"explain(&self, read: &{OWN}::DiagnosisRead<'_, Source, Request>) -> ::culprit_model::Result<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation>",
+                f"{OWN}::ExplainsDiagnosis::<Source, Request>::explain(own, read)",
+            ),
+            "        }",
             *lifts("$union", having),
+            "    };",
+            "}",
+        ]
+
+    def replica_roles() -> list[str]:
+        """The replica roles that an engine's own resource history records."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.replica_role}")
+                  for owner in owners if owner.knowledge.replica_role]
+        paths = [(variant, path) for variant, _, path in having]
+        return [
+            "",
+            "/// Declare the closed union of the replica roles that an engine's own resource history records.",
+            "#[macro_export]",
+            "macro_rules! engine_replica_roles {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({path})," for variant, path in paths),
+            "        }",
+            "",
+            "        impl $union {",
+            "            $vis fn engine(&self) -> ::culprit_model::EngineId {",
+            "                match self { " + " ".join(f"Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
+            "            }",
+            "",
+            "            fn owner(&self) -> ::std::option::Option<::culprit_model::EngineId> {",
+            "                Some(self.engine())",
+            "            }",
+            "        }",
+            *lifts("$union", paths),
+            *(line for variant, path in paths for line in (
+                "",
+                '        #[allow(unreachable_patterns, reason = "One engine alone may have such replica roles")]',
+                f"        impl From<$union> for Option<{path}> {{",
+                "            fn from(any: $union) -> Self {",
+                f"                match any {{ $union::{variant}(own) => Some(own), _ => None }}",
+                "            }",
+                "        }",
+                "",
+                '        #[allow(unreachable_patterns, reason = "One engine alone may have such replica roles")]',
+                f"        impl ::culprit_protocol::own_rows::Lends<{path}> for $union {{",
+                f"            fn lend(&self) -> Option<&{path}> {{",
+                f"                match self {{ Self::{variant}(own) => Some(own), _ => None }}",
+                "            }",
+                "        }",
+            )),
+            "    };",
+            "}",
+        ]
+
+    def retained_plans() -> list[str]:
+        """The point and statement provenance that an engine records for a retained actual plan."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.retained_plan}")
+                  for owner in owners if owner.knowledge.retained_plan]
+        paths = [(variant, path) for variant, _, path in having]
+        form = "::culprit_protocol::OwnRetainedPlan"
+
+        def answer(head: str, call: str) -> list[str]:
+            arms = " ".join(f"Self::{variant}(own) => {form}::{call}," for variant, _ in paths)
+            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+
+        return [
+            "",
+            "/// Declare the closed union of the point and statement provenance that an engine records for a retained actual plan.",
+            "#[macro_export]",
+            "macro_rules! engine_retained_plans {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({path})," for variant, path in paths),
+            "        }",
+            "",
+            "        impl $union {",
+            "            $vis fn engine(&self) -> ::culprit_model::EngineId {",
+            "                match self { " + " ".join(f"Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
+            "            }",
+            "",
+            "            fn owner(&self) -> ::std::option::Option<::culprit_model::EngineId> {",
+            "                Some(self.engine())",
+            "            }",
+            "        }",
+            "",
+            f"        impl {form} for $union {{",
+            *answer("owner(&self) -> ::culprit_model::EngineId", "owner(own)"),
+            *answer("is_valid(&self) -> bool", "is_valid(own)"),
+            *answer("matches_request(&self, request: &::culprit_protocol::RetainedActualPlanRequest) -> bool",
+                    "matches_request(own, request)"),
+            "        }",
+            *lifts("$union", paths),
+            *(line for variant, path in paths for line in (
+                "",
+                '        #[allow(unreachable_patterns, reason = "One engine alone may have retained plans")]',
+                f"        impl From<$union> for Option<{path}> {{",
+                "            fn from(any: $union) -> Self {",
+                f"                match any {{ $union::{variant}(own) => Some(own), _ => None }}",
+                "            }",
+                "        }",
+                "",
+                '        #[allow(unreachable_patterns, reason = "One engine alone may have retained plans")]',
+                f"        impl ::culprit_protocol::own_rows::Lends<{path}> for $union {{",
+                f"            fn lend(&self) -> Option<&{path}> {{",
+                f"                match self {{ Self::{variant}(own) => Some(own), _ => None }}",
+                "            }",
+                "        }",
+            )),
             "    };",
             "}",
         ]
@@ -2479,6 +2700,10 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(diagnoses())
     if any(owner.knowledge.runs for owner in owners):
         lines.extend(runs())
+    if any(owner.knowledge.replica_role for owner in owners):
+        lines.extend(replica_roles())
+    if any(owner.knowledge.retained_plan for owner in owners):
+        lines.extend(retained_plans())
     return "\n".join([*lines, ""])
 
 

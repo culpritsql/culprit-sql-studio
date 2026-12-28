@@ -239,7 +239,7 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
     };
     use culprit_mssql::{
         resources::pool::settings::{MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE},
-        resources::space::{OperationalSpace, StoragePopulation},
+        resources::space::{MssqlOperationalSpace, StoragePopulation},
     };
     use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
     use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
@@ -307,7 +307,7 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
     let space_obs = crate::Observation::engine_sample(
         crate::source_id::LOG_CAPACITY,
         "database",
-        crate::facts::MssqlFact::OperationalSpace(Box::new(OperationalSpace {
+        crate::facts::MssqlFact::MssqlOperationalSpace(Box::new(MssqlOperationalSpace {
             kind: FileKind::Log,
             population: StoragePopulation::DatabaseTransactionLog,
             observed_at: "2026-01-02T03:04:05Z".into(),

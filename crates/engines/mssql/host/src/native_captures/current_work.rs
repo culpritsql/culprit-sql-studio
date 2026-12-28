@@ -3,7 +3,7 @@
 use culprit_mssql::request_work::original::MssqlCurrentRequestPlan;
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity,
     error_detail::CollectionStop,
@@ -184,7 +184,7 @@ fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) ->
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::CurrentRequestWork(row),
+                crate::MssqlFact::CurrentRequestWork(row),
             )),
         ..
     }) = &captured.records[0].record
@@ -236,7 +236,7 @@ fn report(captured: &Captured) -> Result<CurrentRequestWorkReport> {
                 obs @ culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::CurrentRequestWork(_),
+                            crate::MssqlFact::CurrentRequestWork(_),
                         )),
                     ..
                 },

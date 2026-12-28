@@ -1,6 +1,7 @@
 use super::*;
+use crate::capture_fixtures::MssqlFact;
 use crate::reports::fixtures::{ReportFixture, set_section};
-use crate::reports::mssql::QueryStoreStatementExplanation;
+use culprit_check_kit::own_waits::{OwnWaits as _, WaitReportContext};
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     CaptureIdentity,
@@ -8,6 +9,7 @@ use culprit_model::{
     plan::{PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::{own_reports::page_server_reads::capture_shown, presentation::QueryStoreStatementExplanation};
 use culprit_mssql_portable::reports::compilation::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
 };
@@ -17,13 +19,15 @@ use culprit_mssql_portable::reports::page_reads::{
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 
+const ENTRY_LIMIT: usize = 5;
+
 fn data(count: usize) -> Box<Report> {
     let mut data: Box<Report> = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    set_section!(data, Native::PageServerReads, None);
+    set_section!(data, Mssql::PageServerReads, None);
     let workload = data.snapshot.workload.as_mut().unwrap();
     workload.source = "private-source-password-canary".into();
     workload.queries.truncate(1);
@@ -80,15 +84,21 @@ fn redacted_policy() -> SqlDisclosure {
 }
 
 fn compact(data: &Report) -> Value {
+    let sections: Vec<_> = data.sections.engine_reports().cloned().collect();
+    let context = WaitReportContext { scan_id: &data.snapshot.id, policy: redacted_policy(), sections: &sections };
     let mut response = json!({});
-    attach(&mut response, data, redacted_policy()).unwrap();
+    for (key, value) in MssqlFact::beside_reports(&data.snapshot, &context).unwrap() {
+        if key.starts_with("page_server_reads") {
+            response[key] = value;
+        }
+    }
     response
 }
 
 #[test]
 fn compact_output_reanalyzes_raw_facts_bounds_entries_and_keeps_exact_text_without_numeric_placeholders() {
     let data = data(8);
-    let value = super::super::render_redacted_fixture_report(&data).unwrap();
+    let value = super::render_redacted_fixture_report(&data).unwrap();
     let view = &value["page_server_reads"];
     assert_eq!(view["entries_retained"], 8);
     assert_eq!(view["observed_rows"], 8);
@@ -172,7 +182,7 @@ fn stale_derived_report_cannot_replace_missing_or_invalid_native_facts() {
         .unwrap()
         .unwrap();
     stale.summary = "STALE-PRIVATE-DERIVED-CANARY".into();
-    data.put_native_fixture(culprit_core::NativeDetail::PageServerReads(Box::new(stale)));
+    data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::PageServerReads(Box::new(stale)));
     let PageServerReadSummary::NativeFragment { statistics, .. } =
         data.snapshot.workload.as_mut().unwrap().queries[0].plans[0].page_server_reads.as_mut().unwrap().as_mut()
     else {
@@ -207,7 +217,7 @@ fn sharing_then_reanalysis_preserves_exact_facts_and_an_invalid_body_marker_with
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = crate::resolve_snapshot(&data.snapshot, &roster).unwrap();
     data.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
-    set_section!(data, Native::PageServerReads, None);
+    set_section!(data, Mssql::PageServerReads, None);
     let value = compact(&data);
     assert!(value.get("page_server_reads").is_none());
     assert_eq!(value["page_server_reads_unavailable"]["raw_evidence_present"], false);
@@ -244,7 +254,7 @@ fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_au
         unavailable_explanation: None,
         explanation: culprit_model::i18n::ReportText::display_only("private-stale-binding-canary"),
     }));
-    data.put_native_fixture(culprit_core::NativeDetail::PageServerReads(Box::new(stale)));
+    data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::PageServerReads(Box::new(stale)));
     let value = compact(&data);
     let view = &value["page_server_reads"];
     assert_eq!(view["definition_evidence_unavailable"], true);
@@ -294,14 +304,14 @@ fn captured_transport_keeps_the_binders_typed_statement_and_bounded_preview_with
         unavailable_explanation: None,
         explanation: culprit_model::i18n::ReportText::display_only(""),
     }));
-    let value = super::compact(&report, Origin::Capture(&read), None).unwrap();
+    let value = capture_shown(&report, &read, None).unwrap();
     assert_eq!(value["definition_read"]["namespace"], "unverified");
     assert_eq!(value["entries"][0]["statement_binding"], "captured");
     assert_eq!(value["entries"][0]["sql_preview"], preview);
     assert_eq!(value["entries"][0]["sql_preview_truncated"], true);
     assert_eq!(value["entries"][0]["executions"], "9007199254740993");
     assert!(!serde_json::to_string(&value).unwrap().contains("manifest_sha256"));
-    let redacted = super::compact(&report, Origin::Capture(&read), Some(redacted_policy())).unwrap();
+    let redacted = capture_shown(&report, &read, Some(redacted_policy())).unwrap();
     assert!(redacted["definition_read"].is_null());
     assert!(redacted["entries"][0]["sql_preview"].is_null());
     assert_eq!(redacted["entries"][0]["executions"], "9007199254740993");
@@ -310,7 +320,7 @@ fn captured_transport_keeps_the_binders_typed_statement_and_bounded_preview_with
     statement.preview = None;
     statement.preview_truncated = false;
     statement.unavailable = Some(PayloadUnavailable::NotCollected);
-    let value = super::compact(&report, Origin::Capture(&read), None).unwrap();
+    let value = capture_shown(&report, &read, None).unwrap();
     assert_eq!(value["entries"][0]["statement_binding"], "identity-unavailable");
     assert!(value["entries"][0]["sql_preview"].is_null());
     assert_eq!(value["entries"][0]["sql_preview_truncated"], false);

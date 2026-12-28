@@ -122,7 +122,7 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
                         StateSourceCoverage::observed(source_id.into(), records.len() as u32, false)
                     }],
                 },
-                culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                crate::capture_fixtures::MssqlFact::PageWaitTargetsScope {
                     database_writable: None,
                     original_activity: None,
                 },
@@ -197,12 +197,15 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
                 false,
             )],
         },
-        culprit_core::facts::MssqlFact::PageWaitTargetsScope { database_writable: None, original_activity: None },
+        crate::capture_fixtures::MssqlFact::PageWaitTargetsScope { database_writable: None, original_activity: None },
     );
     let mut empty = source.clone();
     let SourceObservation::Snapshot {
         snapshot,
-        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageWaitTargetsScope {
+                ..
+            })),
         ..
     } = &mut empty.observation
     else {
@@ -214,7 +217,10 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     let mut unavailable = empty.clone();
     let SourceObservation::Snapshot {
         snapshot,
-        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::PageWaitTargetsScope {
+                ..
+            })),
         ..
     } = &mut unavailable.observation
     else {
@@ -281,7 +287,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     };
     focused.observation = SourceObservation::engine_snapshot(
         snapshot.clone(),
-        culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+        crate::capture_fixtures::MssqlFact::FocusedPageWaitScope {
             result: Box::new(ActivityWaitFocusResult {
                 focus,
                 waiters: None,
@@ -612,7 +618,7 @@ fn record(observation: PageWaitObservation) -> TelemetryRecord {
         observation.source.clone(),
         observation.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageWait(Box::new(observation)),
+            crate::capture_fixtures::MssqlFact::PageWait(Box::new(observation)),
         )),
     ))
 }

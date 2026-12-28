@@ -85,7 +85,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
             MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlFullTextPopulation(Box::new(point)),
+                crate::capture_fixtures::MssqlFact::MssqlFullTextPopulation(Box::new(point)),
             )),
         ))]
     };
@@ -116,7 +116,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-            culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+            crate::capture_fixtures::MssqlFact::FullTextPopulationsScope {
                 metadata: Box::new(MssqlFullTextPopulationMetadata {
                     observed_at: "2020-01-01T00:00:00.5Z".into(),
                     schema: Some("dbo".into()),

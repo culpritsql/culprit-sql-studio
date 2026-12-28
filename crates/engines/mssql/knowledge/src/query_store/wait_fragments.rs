@@ -11,23 +11,21 @@ use super::fragments::{self, FragmentRead, MAX_FRAGMENT_ENTRIES};
 use super::runtime_fragments::{format_number, format_value};
 use culprit_mssql_portable::reports::fragments::QueryWaitFragmentEntry;
 
-pub type QueryWaitFragmentReport<Ref, Read, Description> =
-    culprit_mssql_portable::reports::fragments::QueryWaitFragmentReport<
-        Ref,
-        Read,
-        Description,
-        WaitCaptureState,
-        WaitCaptureCoverage,
-    >;
+pub type QueryWaitFragmentReport<Ref, Read> = culprit_mssql_portable::reports::fragments::QueryWaitFragmentReport<
+    Ref,
+    Read,
+    WaitCaptureState,
+    WaitCaptureCoverage,
+>;
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.query_wait_fragments.title"));
 
-pub fn render<'a, Ref: Clone + 'a, Read, Description>(
-    read: FragmentRead<Read, Description>,
+pub fn render<'a, Ref: Clone + 'a, Read>(
+    read: FragmentRead<Read>,
     rows: impl ExactSizeIterator<Item = Result<(&'a Ref, &'a WaitMeasurement)>>,
     capture: Option<(WaitCaptureState, WaitCaptureCoverage)>,
-) -> Result<QueryWaitFragmentReport<Ref, Read, Description>> {
+) -> Result<QueryWaitFragmentReport<Ref, Read>> {
     let observed = rows.len();
     let source_state =
         fragments::source_state(read.selected_rows, observed, read.read_complete, read.references_complete)?;
@@ -62,9 +60,9 @@ pub fn render<'a, Ref: Clone + 'a, Read, Description>(
         read_complete: read.read_complete,
         references_complete: Some(read.references_complete),
         read: Some(read.read),
-        description: Some(read.description),
-        collected_from: Some(read.collected_from),
-        collected_until: Some(read.collected_until),
+        history_interval: read.history_interval,
+        collected_from: read.collected_from,
+        collected_until: read.collected_until,
         capture: capture.map(|(state, _)| state),
         interval_coverage: capture.map(|(_, coverage)| coverage),
         source_state,
@@ -118,13 +116,13 @@ mod tests {
 
     #[test]
     fn flags_capture_and_partial_read_limitations() {
-        let partial = render::<(), _, _>(fragments::recorded(2, false, false), std::iter::empty(), None).unwrap();
+        let partial = render::<(), _>(fragments::recorded(2, false, false), std::iter::empty(), None).unwrap();
         assert_eq!(partial.source_state, SourceState::Partial);
         assert!(partial.limitations.contains(&t!("view.query_wait_fragments.limit.capture")));
         assert!(partial.limitations.contains(&t!("view.query_wait_fragments.limit.identity")));
         assert!(partial.limitations.contains(&t!("view.query_wait_fragments.limit.partial")));
 
-        let qualified = render::<(), _, _>(
+        let qualified = render::<(), _>(
             fragments::recorded(0, true, true),
             std::iter::empty(),
             Some((WaitCaptureState::Enabled, WaitCaptureCoverage::Qualified)),

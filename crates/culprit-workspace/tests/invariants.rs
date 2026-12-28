@@ -2,6 +2,7 @@
 //! the rule itself (a finding on statements that stopped gives no SQL to create anything, a verify names a number a
 //! later scan can show, …). A new rule adds a test here that iterates over [`demo_reports`].
 
+use crate::capture_fixtures::mssql_test_ext::SnapshotMssqlTestExt;
 use culprit_core::{Report, ResolvedSnapshot};
 use culprit_model::{
     CheckEngines, Counter, wait_categories::category_info_in, waits::WaitSampleCategory,

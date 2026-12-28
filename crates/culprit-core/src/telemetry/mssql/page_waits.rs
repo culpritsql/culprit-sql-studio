@@ -3,7 +3,7 @@ use crate::telemetry::ActivityObservation;
 
 mod holders;
 mod writers;
-pub use holders::{MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation};
+pub use holders::{MssqlPageTaskHolder, PageTaskHolderFocus};
 pub use writers::{PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation};
 
 pub type PageWaitObservation = culprit_mssql::request_work::page_waits::PageWaitObservation<ActivityObservation>;

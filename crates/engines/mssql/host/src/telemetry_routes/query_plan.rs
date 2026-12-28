@@ -5,7 +5,7 @@ use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::{
     coverage::SourceState,
     error::ErrorCode,
@@ -157,8 +157,8 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
     let forced = records
         .iter()
         .find_map(|record| match record {
-            TelemetryRecord::Tuning(TuningObservation {
-                fact: TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(forced))),
+            TelemetryRecord::Tuning(OwnStateObservation {
+                fact: EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(forced)),
                 ..
             }) => Some(forced),
             _ => None,
@@ -192,8 +192,8 @@ async fn completed_permission_failures_and_unknown_replica_attribution_preserve_
     assert!(!coverage[1].complete_scope);
     assert!(drain_stream(source.as_mut(), TelemetryStream::TuningObservations).await.iter().any(|row| matches!(
         row,
-        TelemetryRecord::Tuning(TuningObservation {
-            fact: TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(_))),
+        TelemetryRecord::Tuning(OwnStateObservation {
+            fact: EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(_)),
             ..
         })
     )));
@@ -216,8 +216,8 @@ async fn completed_permission_failures_and_unknown_replica_attribution_preserve_
     assert!(!forced.complete_scope);
     assert!(drain_stream(source.as_mut(), TelemetryStream::TuningObservations).await.iter().any(|row| matches!(
         row,
-        TelemetryRecord::Tuning(TuningObservation {
-            fact: TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(forced))),
+        TelemetryRecord::Tuning(OwnStateObservation {
+            fact: EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(forced)),
             ..
         }) if forced.plan_scope == QueryStoreScope::Unknown
     )));

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::facts::{EngineFact, MssqlFact};
+use crate::{EngineFact, MssqlFact};
 use culprit_model::resources::{DataIoAccounting, ResourceLimitBasis};
 use culprit_model::{
     MeasurementScope,
@@ -112,9 +112,7 @@ async fn each_native_readonly_role_retains_history_without_rebinding_its_samples
             assert!(sample.replica_id.is_none());
             assert_eq!(
                 sample.replica_role,
-                Some(NativeResourceReplicaRole::MssqlDbResourceStats(
-                    MssqlResourceReplicaRole::from_native_code(role).unwrap()
-                ))
+                Some(NativeResourceReplicaRole::Mssql(MssqlResourceReplicaRole::from_native_code(role).unwrap()))
             );
             assert_eq!(sample.data_io_accounting, DataIoAccounting::ComputeLocalSsd);
             let cpu = sample

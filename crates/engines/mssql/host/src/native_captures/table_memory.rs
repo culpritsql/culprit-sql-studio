@@ -3,7 +3,7 @@
 use culprit_mssql::operations::table_memory::{self, MssqlTableMemory, TableMemoryCoverage};
 
 use super::{Captured, OwnedCaptures};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::{Error, Result};
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::row::invalid_data;
@@ -33,9 +33,8 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
         if replacement == target {
             return Err(invalid_data());
         }
-        let refused = captures
-            .capture(culprit_core::facts::mssql::table_memory_selection(Box::new(target.clone())), &cancellation)
-            .await;
+        let refused =
+            captures.capture(crate::selections::table_memory_selection(Box::new(target.clone())), &cancellation).await;
         if !matches!(refused, Err(ref error) if matches!(
             CollectionStop::from_error(error), CollectionStop::SourceChanged | CollectionStop::SourceUnavailable
         )) {
@@ -114,17 +113,12 @@ async fn capture(
     cancellation: &CancellationToken,
     target: &MssqlObjectIdentity,
 ) -> Result<Captured> {
-    captures.capture(culprit_core::facts::mssql::table_memory_selection(Box::new(target.clone())), cancellation).await
+    captures.capture(crate::selections::table_memory_selection(Box::new(target.clone())), cancellation).await
 }
 fn point(capture: &Captured) -> &MssqlTableMemory {
     let source = capture.source().unwrap();
     let SourceObservation::Snapshot {
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
-                metadata,
-                target,
-                ..
-            })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::TableMemoryScope { metadata, target, .. })),
         ..
     } = &source.observation
     else {
@@ -135,7 +129,7 @@ fn point(capture: &Captured) -> &MssqlTableMemory {
     let [record] = capture.records.as_slice() else { panic!("one native selected table memory row") };
     let TelemetryRecord::Operational(observation) = &record.record else { panic!("native operational sample") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlTableMemory(point),
+        crate::MssqlFact::MssqlTableMemory(point),
     )) = &observation.body
     else {
         panic!("native table memory gauges")

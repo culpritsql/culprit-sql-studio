@@ -19,29 +19,8 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::SessionCensus => session_census_evidence(SessionCensusCase::Idle),
         Analysis::NativeFailures => native_failure_evidence_cases().remove(0),
         Analysis::Jobs => jobs_evidence(JobsCase::Failed),
-        Analysis::PageWaits => page_wait_evidence_cases().remove(0),
-        Analysis::PageWaitWriters => {
-            cases::page_writers::page_writer_evidence(cases::page_writers::PageWriterCase::TargetWriter)
-        }
-        Analysis::PageTaskHolders => cases::page_task_holders::page_task_holder_evidence(
-            cases::page_task_holders::PageTaskHolderCase::QualifiedBoth,
-        ),
         Analysis::StatementWork => statement_work_original(),
-        Analysis::CompletedSpills => recorded_spills(),
-        Analysis::PageServerReads => {
-            let case = page_server_read_evidence_cases().remove(0);
-            (case.source, case.records)
-        }
-        Analysis::QueryWaitFragments => query_wait_fragment_evidence(),
-        Analysis::RuntimeFragments => runtime_fragment_with_missing_mean(),
-        Analysis::StatementGrants => {
-            cases::statement_grants::statement_grant_evidence(cases::statement_grants::StatementGrantCase::Complete)
-        }
-        Analysis::CacheEntryMemory => cases::cache_entry_memory::cache_entry_memory_evidence(
-            cases::cache_entry_memory::CacheEntryMemoryCase::Complete,
-        ),
         Analysis::CachedPlans => object_definition_evidence_cases().remove(0),
-        Analysis::Compilation => query_compilation_evidence(),
         Analysis::Maintenance => activity_original(),
         Analysis::MaintenanceProgress => maintenance_progress_original(),
         Analysis::MaintenanceBlocking => {
@@ -58,10 +37,15 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::Cleanup => cases::cleanup::cleanup_evidence(cases::cleanup::CleanupCase::PersistentVersions),
         Analysis::Report(report) => match report.name {
             "backup-history" => backup_history_evidence(BackupHistoryCase::AzureNative),
+            "cache-entry-memory" => cases::cache_entry_memory::cache_entry_memory_evidence(
+                cases::cache_entry_memory::CacheEntryMemoryCase::Complete,
+            ),
             "columnstore-rowgroups" => columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States),
             "cdc" => cdc_evidence(CdcCase::ErrorAndProgress),
             "change-feed" => change_feed_evidence(ChangeFeedCase::ProgressAndError),
+            "compilation" => query_compilation_evidence(),
             "compiler-admission" => cases::investigations::compiler_admission::compiler_admission_evidence(),
+            "completed-spills" => recorded_spills(),
             "counter-ratios" => {
                 cases::counter_ratios::counter_ratio_evidence(cases::counter_ratios::CounterRatioCase::Exact)
             }
@@ -71,7 +55,27 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "indexed-views" => indexed_views_evidence(IndexedViewsCase::Present),
             "instance-resources" => instance_resource_evidence(InstanceResourceCase::Exact),
             "numa-nodes" => cases::numa_nodes::numa_node_evidence(cases::numa_nodes::NumaNodeCase::Exact),
+            "page-server-reads" => {
+                let case = page_server_read_evidence_cases().remove(0);
+                (case.source, case.records)
+            }
+            "page-task-holders" => cases::page_task_holders::page_task_holder_evidence(
+                cases::page_task_holders::PageTaskHolderCase::QualifiedBoth,
+            ),
+            "page-wait-writers" => {
+                cases::page_writers::page_writer_evidence(cases::page_writers::PageWriterCase::TargetWriter)
+            }
+            "page-waits" => page_wait_evidence_cases().remove(0),
             "performance-counters" => performance_counter_evidence(PerformanceCounterCase::Exact),
+            "query-wait-fragments" => {
+                cases::queries::query_wait_fragments_for(culprit_portable_roster::engine_ids::MSSQL)
+            }
+            "runtime-fragments" => {
+                cases::queries::query_runtime_fragments_for(culprit_portable_roster::engine_ids::MSSQL, true)
+            }
+            "statement-grants" => {
+                cases::statement_grants::statement_grant_evidence(cases::statement_grants::StatementGrantCase::Complete)
+            }
             "storage" => storage_evidence(StorageCase::Exact),
             "table-full-text" => table_full_text_evidence(TableFullTextCase::Enabled),
             "table-temporal" => table_temporal_evidence(TableTemporalCase::Ordinary),

@@ -2,7 +2,7 @@
 
 use crate::MssqlBinding;
 use crate::assertions::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe};
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_mssql::row::{NativeRow, Val};
@@ -77,9 +77,9 @@ async fn bind_retained_row(row: NativeRow) -> (CollectionDescription, MssqlRetai
     assert!(next_cursor.is_none());
     assert_eq!(trace.stream_count(), 1);
     let TelemetryRecord::ObjectDefinition(definition) = &records[0] else { panic!("object definition") };
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
-    )) = &definition.fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+        retained,
+    ))) = &definition.fact
     else {
         panic!("retained MSSQL plan")
     };

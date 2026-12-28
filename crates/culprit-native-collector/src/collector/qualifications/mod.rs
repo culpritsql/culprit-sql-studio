@@ -40,7 +40,7 @@ impl Outbox {
         if input.cancellation.is_cancelled() {
             return Err(locate_error!(CollectionStop::Cancelled.error()));
         }
-        let mut lease = self.reserve_saved(input.connection, &input.request, source.saved_route()).await?;
+        let mut lease = self.reserve_saved(input.connection, &input.request, source.capture_route()).await?;
         let identity = lease.identity().clone();
         let directory = lease.directory().to_owned();
         let factory = source.source_factory(&identity);

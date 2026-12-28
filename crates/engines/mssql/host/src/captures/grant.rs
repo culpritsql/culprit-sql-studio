@@ -3,10 +3,8 @@
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::CaptureBinding;
-use culprit_core::{
-    read_adapter::FrozenObservation,
-    telemetry::{NativeDataset, SnapshotInput, *},
-};
+use crate::telemetry::{NativeDataset, SnapshotInput, *};
+use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::{

@@ -51,7 +51,7 @@ fn agent_history_reports_only_failed_run_summaries_with_the_original_key() {
             assert!(DiagnosticOriginalCondition::from_record(&source, record).is_none());
             if let TelemetryRecord::Operational(point) = record
                 && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlAgentHistory(run),
+                    crate::capture_fixtures::MssqlFact::MssqlAgentHistory(run),
                 )) = &mut point.body
             {
                 run.step_id = "0".into();

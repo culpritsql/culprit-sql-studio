@@ -1,7 +1,7 @@
 //! After a request waited to be compiled, the collector asks which queries needed the most memory to compile. The rows
 //! go the whole way here: from the server's pages to the answer that the incident explains.
 use super::{selected::stored_answer, *};
-use culprit_core::telemetry::MssqlAnswer;
+use crate::telemetry::MssqlAnswer;
 use culprit_model::{Result, coverage::SourceState, error::SourceRefusal};
 use culprit_mssql::source_read::recent_compilations::RecentCompilationsAnswer;
 use culprit_read::ReadBatch;

@@ -86,7 +86,7 @@ async fn ordinary_temp_allocation(
         .map(|record| {
             let TelemetryRecord::Operational(row) = &record.record else { panic!("native task row") };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::TaskSpace(task),
+                crate::MssqlFact::TaskSpace(task),
             )) = &row.body
             else {
                 panic!("native task population")

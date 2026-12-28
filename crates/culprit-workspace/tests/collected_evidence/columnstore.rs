@@ -17,7 +17,7 @@ async fn persisted_columnstore_configuration_keeps_exact_original_native_scope_n
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlIndex(index),
+                    crate::capture_fixtures::MssqlFact::MssqlIndex(index),
                 )),
             ..
         }) = &row.row().record

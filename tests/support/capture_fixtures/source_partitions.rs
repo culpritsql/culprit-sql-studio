@@ -197,7 +197,7 @@ fn workload_record(original: &TelemetryRecord, index: u32, twins: &mut Twins) ->
             source,
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
+                    crate::capture_fixtures::MssqlFact::MssqlCachedRuntime(runtime),
                 )),
             ..
         }) => {
@@ -217,7 +217,7 @@ fn workload_record(original: &TelemetryRecord, index: u32, twins: &mut Twins) ->
         }
         TelemetryRecord::ObjectDefinition(definition) => match &mut definition.fact {
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
             )) => {
                 native.module_parameters = None;
                 native.relational_input_proof = None;
@@ -226,7 +226,7 @@ fn workload_record(original: &TelemetryRecord, index: u32, twins: &mut Twins) ->
                 &mut native.context
             }
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+                crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
             )) => {
                 native.module_parameters = None;
                 native.relational_input_proof = None;
@@ -250,7 +250,7 @@ fn workload_record(original: &TelemetryRecord, index: u32, twins: &mut Twins) ->
     match record {
         TelemetryRecord::Operational(mut row) => {
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
+                crate::capture_fixtures::MssqlFact::MssqlCachedRuntime(runtime),
             )) = &row.body
             else {
                 unreachable!()

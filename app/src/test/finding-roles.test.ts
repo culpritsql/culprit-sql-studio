@@ -46,6 +46,19 @@ test("saved demo reports retain their query marks, advisor counts and automatic 
   const paths = [...new Bun.Glob("**/*.report.json").scanSync({ cwd: root })].sort();
   const additionChecks = new Set(["missing-index", "filtered-scan", "unindexed-fk"]);
   const cleanupChecks = new Set(["duplicate-index", "unused-index", "overlapping-index"]);
+  const focusChecks = new Set([
+    "heavy-query",
+    "regression",
+    "plan-regression",
+    "parameter-sensitive",
+    "plan-warnings",
+    "memory-grant",
+    "missing-index",
+    "filtered-scan",
+    "scan-heavy",
+    "missing-histogram",
+    "tuning-advice",
+  ]);
   let additions = 0;
   let regressions = 0;
   let focused = 0;
@@ -71,7 +84,7 @@ test("saved demo reports retain their query marks, advisor counts and automatic 
         .map((ref) => report.snapshot.workload?.queries.find((query) => query.id === ref.id)?.plan)
         .find((candidate) => candidate != null);
       if (!plan) continue;
-      const focusBefore = plan.view?.focus_checks.includes(finding.check) ?? false;
+      const focusBefore = focusChecks.has(finding.check);
       expect(aboutThePlan(finding), `${path}: ${finding.id}`).toBe(focusBefore);
       if (focusBefore) focused++;
     }

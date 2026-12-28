@@ -272,11 +272,12 @@ async fn acquire_with_event_validation(
             .read(&sources::SCHEDULED_EVENTS, true, super::events::collect(host.clone(), validate_event_wire))
             .await;
     }
+    let session_memory = options.requests_source(sources::SESSION_MEMORY.name);
     originals.session_memory = additional
         .read(
             &sources::SESSION_MEMORY,
-            options.collect_session_memory,
-            super::session_memory::collect(host.clone(), options.collect_session_memory, &probe),
+            session_memory,
+            super::session_memory::collect(host.clone(), session_memory, &probe),
         )
         .await;
     let shutdown = additional.shutdown;
@@ -373,8 +374,7 @@ mod tests {
             let options = SnapshotOptions {
                 plans: 0,
                 collect_native_failures: true,
-                collect_session_memory: true,
-                ..Default::default()
+                ..SnapshotOptions::default().with_optional_source_name(sources::SESSION_MEMORY.name).unwrap()
             };
             let (base, originals, shutdown) = acquire_with_reader(
                 &route,
@@ -404,12 +404,11 @@ mod tests {
             let route = fixture_route();
             for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
                 let confirmed = shutdown == SourceShutdown::Quiescent;
-                let options = SnapshotOptions {
-                    plans: 0,
-                    collect_native_failures: !confirmed,
-                    collect_session_memory: !confirmed,
-                    ..Default::default()
-                };
+                let mut options =
+                    SnapshotOptions { plans: 0, collect_native_failures: !confirmed, ..Default::default() };
+                if !confirmed {
+                    options = options.with_optional_source_name(sources::SESSION_MEMORY.name).unwrap();
+                }
                 let closes = Arc::new(AtomicUsize::new(0));
                 let (base, originals, recorded_shutdown) = acquire_with_reader(
                     &route,

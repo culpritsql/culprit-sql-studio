@@ -254,19 +254,22 @@ fn an_operational_wrapper_cannot_substitute_another_source_for_the_native_sessio
 fn a_read_of_session_memory_answers_its_own_option_and_no_other() {
     let mut scan: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
+    let session_memory = SnapshotOptIn::Own(culprit_model::SourceId::from_static(
+        culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name,
+    ));
     let answered = |scan: &culprit_core::SnapshotDraft| -> Vec<_> {
-        SnapshotOptIn::ALL.iter().copied().filter(|option| option.has_evidence(scan)).collect()
+        SnapshotOptIn::declared().into_iter().filter(|option| option.has_evidence(scan)).collect()
     };
     culprit_mysql_knowledge::facts::scan::set_session_memory(&mut scan, None).unwrap();
     let before = answered(&scan);
-    assert!(!before.contains(&SnapshotOptIn::SessionMemory));
+    assert!(!before.contains(&session_memory));
     culprit_mysql_knowledge::facts::scan::set_session_memory(&mut scan, Some(snapshot())).unwrap();
     let mut after = answered(&scan);
     after.retain(|option| !before.contains(option));
-    assert_eq!(after, [SnapshotOptIn::SessionMemory]);
+    assert_eq!(after, std::slice::from_ref(&session_memory));
     // A row that claims another source is no answer.
     scan.observations.last_mut().unwrap().source = "elsewhere".into();
-    assert!(!SnapshotOptIn::SessionMemory.has_evidence(&scan));
+    assert!(!session_memory.has_evidence(&scan));
 }
 
 #[test]

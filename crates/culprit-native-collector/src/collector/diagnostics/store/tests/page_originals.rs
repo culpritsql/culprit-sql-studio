@@ -1,6 +1,7 @@
 //! A question about a page was made from a poll and the row of a later read. The ledger keeps both while somebody still
 //! needs them for the question, and not longer.
 use super::{page_writers::WriterInvestigation, *};
+use crate::capture_fixtures::mssql_test_ext::MssqlFact;
 use crate::{
     capture_fixtures::page_task_holders::{PageTaskHolderCase, page_task_holder_fixture},
     collector::{
@@ -9,10 +10,7 @@ use crate::{
         record_verification,
     },
 };
-use culprit_core::{
-    evidence::NativeRange,
-    facts::{EngineFact, MssqlFact},
-};
+use culprit_core::{evidence::NativeRange, facts::EngineFact};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal, OutboxCaptureState, RangeDomain};

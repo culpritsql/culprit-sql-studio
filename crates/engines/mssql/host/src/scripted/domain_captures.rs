@@ -7,11 +7,9 @@ use super::{
     query_store::{azure_pressure_row, clock_row, database_properties_row, drain_stream},
     *,
 };
+use crate::{EngineFact, MssqlFact};
+use culprit_core::ObservationBody;
 use culprit_core::telemetry::WaitCounterBinding;
-use culprit_core::{
-    ObservationBody,
-    facts::{EngineFact, MssqlFact},
-};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -507,7 +505,7 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
         assert!(observation.is_valid());
         match observation.body {
             ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::OperationalSpace(_),
+                crate::MssqlFact::MssqlOperationalSpace(_),
             )) => {
                 spaces += 1;
             }

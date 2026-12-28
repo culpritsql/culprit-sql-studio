@@ -1,10 +1,7 @@
 //! How long files took and how full disks are, from a saved capture to the finding.
+use crate::capture_fixtures::MssqlFact;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseDiskSpace, ClickHouseObservation, ClickhouseFact};
-use culprit_core::{
-    Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
+use culprit_core::{Observation, ObservationBody, facts::EngineFact, telemetry::*};
 use culprit_model::{
     Counter, DatabaseIdentity, FileKind, MeasurementScope, NativeIdentity, ResetMarker, Severity, StateSourceCoverage,
     check_evidence::CheckStatus,

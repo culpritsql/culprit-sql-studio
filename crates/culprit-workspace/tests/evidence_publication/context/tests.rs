@@ -1,3 +1,4 @@
+use crate::capture_fixtures::mssql_test_ext::{ActivityWaitFocusMssqlTestExt, ActivityWaitFocusResult};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -114,7 +115,7 @@ fn focused_source() -> CollectionDescription {
                     false,
                 )],
             },
-            culprit_core::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
+            crate::capture_fixtures::MssqlFact::FocusedPageWaitScope { result: Box::new(result) },
         ),
     }
 }
@@ -136,7 +137,7 @@ async fn public_focus_context_keeps_exact_work_identity_without_private_target_o
     let SourceObservation::Snapshot {
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::FocusedPageWaitScope {
                 result,
                 ..
             })),
@@ -249,7 +250,7 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
     let SourceObservation::Snapshot {
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::FocusedPageWaitScope {
                 result,
                 ..
             })),
@@ -259,7 +260,7 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
         panic!()
     };
     let mut intent = crate::capture_fixtures::investigations::investigation_fixture().intent;
-    intent.focus = result.focus.clone().into();
+    intent.focus = result.focus.clone().into_diagnostic_focus();
     let RecipeCostScope::Activity(scope) = &mut intent.qualification.measured_mut().unwrap().scope else { panic!() };
     scope.target = intent.focus.target().clone();
     scope.source = intent.focus.activity_participant().unwrap().source.clone();

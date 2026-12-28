@@ -10,6 +10,7 @@ use culprit_mssql::request_work::{memory::ExecutionGrantState, task_space::TaskR
 use super::*;
 use crate::capture_fixtures::{
     cleanup::{CleanupCase, cleanup_evidence},
+    mssql_test_ext::{MssqlAnswer, MssqlFact, mssql_plan_capture},
     own_reports,
     page_waits::shared_page_wait_evidence_cases,
     request_memory::{
@@ -113,9 +114,8 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
     if case != TaskFollowupCase::UnavailableSource {
         result_records.truncate(1);
         let TelemetryRecord::Operational(row) = &mut result_records[0] else { panic!() };
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::TaskSpace(task),
-        )) = &mut row.body
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::TaskSpace(task))) =
+            &mut row.body
         else {
             panic!()
         };
@@ -372,12 +372,12 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             .position(|r| {
                 matches!(
                     &r.row().record,
-                    TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(g))), .. }) if g.state == ExecutionGrantState::Waiting
+                    TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::ExecutionGrant(g))), .. }) if g.state == ExecutionGrantState::Waiting
                 )
             })
             .unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let explanation = explanations::mssql::request_memory(
+        let explanation = crate::checks_synthesis::test_support::mssql_explanations::request_memory(
             &orig,
             waiter_pos,
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
@@ -417,7 +417,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             rows.iter().any(|r| {
                 matches!(
                     r,
-                    TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(g))), .. }) if g.workload_group_tempdb.is_some()
+                    TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::ExecutionGrant(g))), .. }) if g.workload_group_tempdb.is_some()
                 )
             })
         })
@@ -438,13 +438,16 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         .position(|r| {
             matches!(
                 &r.row().record,
-                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(g))), .. }) if g.state == ExecutionGrantState::Waiting
+                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::ExecutionGrant(g))), .. }) if g.state == ExecutionGrantState::Waiting
             )
         })
         .unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    let gov_exp = explanations::mssql::request_memory(&gov_orig, gov_waiter, owner, &roster).unwrap();
+    let gov_exp = crate::checks_synthesis::test_support::mssql_explanations::request_memory(
+        &gov_orig, gov_waiter, owner, &roster,
+    )
+    .unwrap();
     assert!(gov_exp.claimed().contains(&t!("view.request_memory.tempdb.violations", count = "3")));
     assert!(
         gov_exp
@@ -475,11 +478,17 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         .position(|r| {
             matches!(
                 &r.row().record,
-                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(g))), .. }) if g.state == ExecutionGrantState::Waiting
+                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::ExecutionGrant(g))), .. }) if g.state == ExecutionGrantState::Waiting
             )
         })
         .unwrap();
-    let maint_exp = explanations::mssql::request_memory(&maint_orig, maint_waiter, owner, &roster).unwrap();
+    let maint_exp = crate::checks_synthesis::test_support::mssql_explanations::request_memory(
+        &maint_orig,
+        maint_waiter,
+        owner,
+        &roster,
+    )
+    .unwrap();
     let maintenance = maint_exp.only(Role::Contributor);
     let Some(DefinitionPayload::Available { text, .. }) = maintenance.sql() else { panic!("{maintenance:?}") };
     assert!(text.contains("ALTER INDEX"));
@@ -568,17 +577,13 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
         explanations::original_observation_in(&shared_orig, 0, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(page_exp.blames_no_statement() && page_exp.others().is_empty());
     let page_view =
-        crate::collected_resources::page_waits_in(&shared_cap, None, &culprit_portable_roster::builtin_roster())
-            .unwrap();
+        own_reports::page_waits::unpacked_in(&shared_cap, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(!page_view.report.entries.is_empty());
     for entry in &page_view.report.entries {
         assert!(!entry.investigation.contains("OPTIMIZE_FOR_SEQUENTIAL_KEY"));
     }
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWait(pw),
-            )),
+        body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWait(pw))),
         ..
     }) = &shared_orig.records()[0].row().record
     else {
@@ -606,8 +611,8 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
 </RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
         )
     };
-    let mut bad_est = culprit_core::analysis::mssql_plan_capture::parse_statement(&spill_xml(1), None).unwrap();
-    let mut legit_vol = culprit_core::analysis::mssql_plan_capture::parse_statement(&spill_xml(50_000), None).unwrap();
+    let mut bad_est = mssql_plan_capture::parse_statement(&spill_xml(1), None).unwrap();
+    let mut legit_vol = mssql_plan_capture::parse_statement(&spill_xml(50_000), None).unwrap();
     for plan in [&mut bad_est, &mut legit_vol] {
         let input =
             culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan));

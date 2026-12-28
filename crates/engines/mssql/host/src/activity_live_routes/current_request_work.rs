@@ -5,10 +5,8 @@ use culprit_model::Counter;
 use culprit_mssql::request_work::original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWorkObservation};
 
 use super::*;
-use culprit_core::{
-    Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
-};
+use crate::{EngineFact, MssqlFact};
+use culprit_core::{Observation, ObservationBody};
 use culprit_model::coverage::SourceState;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,

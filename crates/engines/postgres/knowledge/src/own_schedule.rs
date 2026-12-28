@@ -38,6 +38,10 @@ where
         .collect()
     }
 
+    fn active_window_event(_: &str) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
+        None
+    }
+
     fn report(read: &ScheduleRead<'_, TimescaleJobsMetadata, Row>, scope: &ReportScope<'_>) -> Result<ScheduleReport> {
         present(read, scope)
     }

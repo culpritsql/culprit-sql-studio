@@ -4,6 +4,7 @@ use super::MssqlReport;
 use crate::{
     configured_log_rates,
     facts::{
+        MssqlFact,
         scan::{self, OwnScan, SourceOf},
         snapshot::FactIn,
     },
@@ -26,8 +27,9 @@ use culprit_protocol::{
     capture_history::RecordedRead,
     captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
     own_rows::HostRow,
-    own_scan::{RowOf, TakesReads},
+    own_scan::{RowOf, ScanFacts, TakesReads},
     saved_report::{LendsRead, SavedRows},
+    scan_places,
     settings::SettingObservation,
     source_observation::CollectionSource,
 };
@@ -165,6 +167,26 @@ where
         }
     });
     pool_settings::SECTION.explained(context, section.transpose()).map(MssqlReport::PoolSettings)
+}
+
+/// A scan has one reading of its pool's settings. The same capture again changes nothing, and another one never takes
+/// its place.
+pub(super) fn keep_pool_settings<Request, Source, Row, Scan>(
+    scan: &mut Scan,
+    read: Box<CapturedSnapshotRead<Source, SettingObservation>>,
+) -> Result<()>
+where
+    Source: PartialEq,
+    Scan: ScanFacts<MssqlFact<Request, Source, Row>>,
+{
+    let original = RecordedRead::Captured { read };
+    match scan.place(scan_places!(@place MssqlFact PoolSettings))? {
+        Some(MssqlFact::PoolSettings(saved)) if **saved == original => Ok(()),
+        Some(_) => Err(DeliveryProblem::Conflict.error()),
+        None => {
+            scan.fill(scan_places!(@place MssqlFact PoolSettings), Some(MssqlFact::PoolSettings(Box::new(original))))
+        }
+    }
 }
 
 /// The operator of the machine that holds the capture sees the names as they were read.

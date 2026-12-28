@@ -113,6 +113,8 @@
   "evidence.cli.entries_shown": "Entries shown: {shown}; available: {available}.",
   "evidence.cli.family": "Evidence families to read; specify each family explicitly.",
   "evidence.cli.format": "Archive evidence supports text or JSON output.",
+  "evidence.cli.jobs_bounds": "Native observation bounds: {from} to {until}.",
+  "evidence.cli.jobs_counts": "Original captured rows: {native}; available bodies: {observed}; entries presented: {presented}.",
   "evidence.cli.maintenance_blocking.historical": "Historical maintenance progress",
   "evidence.cli.maintenance_blocking.later": "Later native blocking observation",
   "evidence.cli.maintenance_blocking.progress_bounds": "Historical source: {source}; native read bounds: {from} to {until}.",

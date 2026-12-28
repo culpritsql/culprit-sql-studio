@@ -494,7 +494,7 @@ fn tuning_uses_the_existing_archive_route_and_selects_only_its_typed_stream() {
 fn cached_statement_grants_use_operational_archive_reads_with_explicit_recovery_opt_in() {
     for options in [vec![], vec!["--with-recovery-payloads"]] {
         let args = analyze_args("statement-grants", &options);
-        assert!(args.analysis == Analysis::StatementGrants);
+        assert_eq!(args.analysis, culprit_workspace::evidence::archive_analysis_named("statement-grants").unwrap());
         let request = args.common.request(args.analysis.families(), Format::Json).unwrap();
         assert_eq!(request.families, [EvidenceFamily::OperationalSamples]);
         assert_eq!(request.budget.recovery_payloads.is_some(), !options.is_empty());
@@ -537,7 +537,7 @@ fn cached_grant_text_preserves_independent_qualification_and_bounds_entry_explan
         limitations: vec![Message::from("Native lifetime counters do not identify current pressure owners")],
         entries: vec![entry; 20],
     };
-    let output = native::statement_grants(&report);
+    let output = culprit_mssql::own_reports::statement_grants::text(&report);
     assert_eq!(output.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
     assert!(
         output.chars().filter(|character| *character == 'X').count()
@@ -886,6 +886,7 @@ fn native_counter_ratio_analysis_uses_only_operational_evidence_with_existing_cu
     let report = culprit_workspace::evidence::ArchivedReport {
         name: "counter-ratios",
         family: EvidenceFamily::OperationalSamples,
+        primary: None,
     };
     for (flags, format) in [(&["--json"][..], Format::Json), (&[][..], Format::Text)] {
         let args = analyze_args("counter-ratios", flags);
@@ -933,13 +934,11 @@ fn paired_page_tasks_use_the_explicit_activity_range_and_the_existing_shared_arc
         manifest_sha256: digest(b"original manifest").into(),
         source_scope_id: digest(b"original source scope"),
     };
+    type MssqlFact =
+        culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, culprit_core::Observation>;
     let SourceObservation::Snapshot {
         header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                original_activity,
-                ..
-            })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitTargetsScope { original_activity, .. })),
         ..
     } = &mut source.observation
     else {

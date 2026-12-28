@@ -6,6 +6,7 @@ use crate::capture_fixtures::current_execution_profile::current_execution_profil
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_result;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_work;
 use crate::capture_fixtures::current_execution_profile::same_plan::poll_of;
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use crate::collector::fleet::admission_state::FocusedJob;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::error_detail::CollectionStop;

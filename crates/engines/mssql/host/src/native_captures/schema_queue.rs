@@ -1,7 +1,8 @@
 //! Compare the original schema-queue actors with the installed capture's selected native object.
 
 use super::{Captured, OwnedCaptures};
-use culprit_core::{blocking::*, telemetry::*};
+use crate::telemetry::*;
+use culprit_core::blocking::*;
 use culprit_model::error::Result;
 use culprit_model::{
     blocking::MetadataQueueStatus,

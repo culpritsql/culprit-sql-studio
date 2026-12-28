@@ -281,15 +281,15 @@ struct ScanArgs {
     #[arg(long, help = t!("cli.scan.request_memory"))]
     collect_request_memory: bool,
     #[arg(long, help = t!("cli.scan.memory_failures"))]
-    collect_memory_failures: bool,
+    memory_failures: bool,
     #[arg(long, help = t!("cli.scan.native_failures"))]
     collect_native_failures: bool,
     #[arg(long, help = t!("cli.scan.session_memory"))]
-    collect_session_memory: bool,
+    session_memory: bool,
     #[arg(long, help = t!("cli.scan.page_wait_targets"))]
-    collect_page_wait_targets: bool,
+    page_wait_targets: bool,
     #[arg(long, help = t!("cli.scan.task_space"))]
-    collect_task_space: bool,
+    task_space: bool,
     #[arg(long, value_parser = crate::arguments::severities(), help = culprit_model::t!("cli.scan.fail_on", code = crate::EXIT_FINDINGS.to_string()))]
     fail_on: Option<Severity>,
     #[arg(long, help = t!("cli.scan.full"))]
@@ -304,20 +304,27 @@ impl ScanArgs {
     pub(crate) fn try_snapshot_options(&self) -> culprit_model::error::Result<SnapshotOptions> {
         let window = resolve_window_minutes(self.window, Some(self.window_days))?
             .unwrap_or_else(|| SnapshotOptions::default().window_in_minutes());
-        SnapshotOptions {
+        let mut options = SnapshotOptions {
             workload_population: self.workload_population.clone(),
             top_queries: self.top,
             plans: self.plans,
             collect_shared_resources: self.collect_shared_resources,
             collect_request_memory: self.collect_request_memory,
-            collect_memory_failures: self.collect_memory_failures,
             collect_native_failures: self.collect_native_failures,
-            collect_session_memory: self.collect_session_memory,
-            collect_page_wait_targets: self.collect_page_wait_targets,
-            collect_task_space: self.collect_task_space,
             ..SnapshotOptions::default()
         }
-        .with_window_minutes(window)
+        .with_window_minutes(window)?;
+        for (enabled, source) in [
+            (self.memory_failures, "memory failures"),
+            (self.session_memory, "session memory"),
+            (self.page_wait_targets, "page wait targets"),
+            (self.task_space, "task space"),
+        ] {
+            if enabled {
+                options = options.with_optional_source_name(source)?;
+            }
+        }
+        Ok(options)
     }
 
     #[cfg(test)]
@@ -693,9 +700,11 @@ pub(crate) fn select_report_source<'a>(
         if report_path.is_absolute() || report_path.components().count() > 1 {
             return Ok(ReportSource::File(report_path));
         }
-        return Ok(ws
-            .local_saved_report(connection)?
-            .map_or_else(|| ReportSource::File(report_path), |source| ReportSource::Saved(Box::new(source))));
+        let connections = ws.connections();
+        return match connections.try_select(connection)? {
+            Some(selected) => Ok(ReportSource::Saved(Box::new(ws.local_saved_report_for(&selected)?))),
+            None => Ok(ReportSource::File(report_path)),
+        };
     }
     Ok(ReportSource::Alias)
 }
@@ -1100,28 +1109,35 @@ mod tests {
 
     #[test]
     fn retained_memory_failure_reads_require_their_own_explicit_selection() {
-        assert!(!scan_args(&[]).unwrap().snapshot_options().collect_memory_failures);
+        assert!(!scan_args(&[]).unwrap().snapshot_options().requests_source("memory failures"));
         let options =
             scan_args(&["--collect-shared-resources", "--collect-request-memory"]).unwrap().snapshot_options();
-        assert!(!options.collect_memory_failures);
-        let options = scan_args(&["--collect-memory-failures", "--window", "6h"]).unwrap().snapshot_options();
-        assert!(options.collect_memory_failures);
+        assert!(!options.requests_source("memory failures"));
+        let options = scan_args(&["--memory-failures", "--window", "6h"]).unwrap().snapshot_options();
+        assert!(options.requests_source("memory failures"));
         assert!(!options.collect_shared_resources && !options.collect_request_memory);
         assert_eq!(options.window_in_minutes(), 360);
     }
 
     #[test]
     fn task_space_reads_are_an_independent_explicit_scan_selection() {
-        assert!(!scan_args(&[]).unwrap().snapshot_options().collect_task_space);
-        for flag in ["--collect-request-memory", "--collect-page-wait-targets", "--collect-shared-resources"] {
-            assert!(!scan_args(&[flag]).unwrap().snapshot_options().collect_task_space);
+        assert!(!scan_args(&[]).unwrap().snapshot_options().requests_source("task space"));
+        for flag in
+            ["--collect-request-memory", "--page-wait-targets", "--session-memory", "--collect-shared-resources"]
+        {
+            assert!(!scan_args(&[flag]).unwrap().snapshot_options().requests_source("task space"));
         }
-        let options = scan_args(&["--collect-task-space", "--window", "6h"]).unwrap().snapshot_options();
-        assert!(options.collect_task_space);
+        let options = scan_args(&["--task-space", "--window", "6h"]).unwrap().snapshot_options();
+        assert!(options.requests_source("task space"));
         assert!(
-            !options.collect_request_memory && !options.collect_page_wait_targets && !options.collect_shared_resources
+            !options.collect_request_memory
+                && !options.requests_source("page wait targets")
+                && !options.requests_source("session memory")
+                && !options.collect_shared_resources
         );
         assert_eq!(options.window_in_minutes(), 360);
+        assert!(scan_args(&["--session-memory"]).unwrap().snapshot_options().requests_source("session memory"));
+        assert!(scan_args(&["--page-wait-targets"]).unwrap().snapshot_options().requests_source("page wait targets"));
     }
 
     #[test]

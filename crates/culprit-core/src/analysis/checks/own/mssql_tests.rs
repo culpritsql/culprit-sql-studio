@@ -8,6 +8,93 @@ mod memory_queue;
 mod storage_capacity;
 mod tuning_scope;
 
+pub(in crate::analysis::checks) mod compilation_helpers {
+    use culprit_model::{
+        Counter, Result,
+        coverage::SourceOutcome,
+        identity::NativeQueryIdentity,
+        plan::{DefinitionPayload, PayloadUnavailable},
+        resources::CompilationMemory,
+        time::ResetMarker,
+        workload::StatementOrigin,
+    };
+    use culprit_mssql::query_store::compilation::{
+        MssqlQueryCompilation,
+        report::{CompilationReport, evidence::BoundCompilation},
+    };
+
+    pub(crate) fn explain_native(
+        observations: &[&crate::Observation],
+        source: Option<&SourceOutcome>,
+    ) -> Result<CompilationReport> {
+        BoundCompilation::without_definitions(None, observations.iter().copied(), source)?
+            .qualify(crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))?
+            .explain(None)
+    }
+
+    pub(crate) fn observation(count: u64) -> crate::Observation {
+        let native = MssqlQueryCompilation {
+            statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            origin: StatementOrigin::Unknown,
+            identity: NativeQueryIdentity {
+                query_id: "42".into(),
+                qualifiers: [
+                    ("context_settings_id".into(), "5".into()),
+                    ("object_id".into(), "1999".into()),
+                    ("query_hash".into(), "0123456789ABCDEF".into()),
+                    ("initial_compile_at".into(), "2020-01-01T06:00:00.1533333Z".into()),
+                ]
+                .into(),
+            },
+            compilations: Counter::new(count),
+            last_compile_at: "2020-01-01T11:59:00.1533333Z".into(),
+            average_duration_us: 1500.5,
+            timings: Default::default(),
+            memory: Some(CompilationMemory {
+                average_kb: Some(2048.5),
+                last_kb: Some(1024.0),
+                maximum_kb: Some(16384.0),
+            }),
+            seconds_since_first_compile: 21600,
+            reset: ResetMarker::Unknown,
+        };
+        crate::Observation::sample(
+            "query compilation fixture",
+            native.key().unwrap(),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
+            )),
+        )
+    }
+
+    pub(crate) fn native(row: &mut crate::Observation) -> &mut MssqlQueryCompilation {
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(native),
+        )) = &mut row.body
+        else {
+            panic!("compilation")
+        };
+        native
+    }
+
+    pub(crate) fn measured_recompile() -> crate::Observation {
+        let mut row = observation(12);
+        let fact = native(&mut row);
+        fact.average_duration_us = 1_000_000.0;
+        fact.origin = StatementOrigin::Application;
+        fact.statement = {
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            DefinitionPayload::sql_with_grammar(
+                "SELECT id FROM dbo.orders WHERE customer_id = 91234 OPTION (RECOMPILE)",
+                owner.grammar(),
+            )
+        };
+        row
+    }
+}
+
 use super::bound;
 use crate::{
     Finding, SnapshotDraft as Snapshot,

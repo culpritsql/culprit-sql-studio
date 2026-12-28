@@ -1,7 +1,7 @@
 //! Run the installed SQL Server binding under the shared sealed capture fixture.
 
 use super::MssqlBinding;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
 use culprit_mssql_provider::{MssqlProvider, native_test_support::shutdown_state};

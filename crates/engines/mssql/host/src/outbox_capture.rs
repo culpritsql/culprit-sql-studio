@@ -1,7 +1,7 @@
 //! Collect one source that a test has already opened into an outbox. It can't be opened a second time.
 
+use crate::telemetry::*;
 use culprit_admission::SourceGate;
-use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_mssql::row::invalid_data;
 use culprit_native_collector::collector::{

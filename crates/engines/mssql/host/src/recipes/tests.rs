@@ -677,7 +677,7 @@ fn selected_table_memory_recipe_uses_actual_bounded_factory_and_remains_manual_u
 fn pool_governance_settings_are_one_closed_investigation_recipe_with_a_total_including_setup() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.resource-pool-settings").unwrap();
     assert_eq!(recipe.subjects, vec![RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)]);
-    assert_eq!(recipe.selector, culprit_core::facts::mssql::resource_pool_settings_selector());
+    assert_eq!(recipe.selector, crate::selections::resource_pool_settings_selector());
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.budget.max_queries, 9);
@@ -887,7 +887,7 @@ fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keep
     let catalogs = registrations()
         .filter(|registration| {
             matches!(registration.selector, RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset))
-            if dataset.try_map_native(NativeDataset::mssql).and_then(LocalResourceRead::for_dataset) == Some(LocalResourceRead::Catalog))
+            if dataset.try_map_native(Option::<culprit_mssql_portable::capture::MssqlDataset>::from).and_then(LocalResourceRead::for_dataset) == Some(LocalResourceRead::Catalog))
         })
         .collect::<Vec<_>>();
     assert_eq!(catalogs.len(), 11);

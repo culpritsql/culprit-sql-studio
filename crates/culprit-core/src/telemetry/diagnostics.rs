@@ -20,7 +20,6 @@ use culprit_model::{
     identity::{FocusedRequestBinding, NativeIdentity},
 };
 
-pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{

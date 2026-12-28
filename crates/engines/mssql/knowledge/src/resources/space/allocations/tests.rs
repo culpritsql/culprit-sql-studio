@@ -6,8 +6,8 @@ use culprit_model::{
     resources::{FileScope, SpacePart, StoragePointRef},
 };
 
-fn native() -> OperationalSpace {
-    OperationalSpace {
+fn native() -> MssqlOperationalSpace {
+    MssqlOperationalSpace {
         kind: FileKind::Log,
         population: StoragePopulation::DatabaseTransactionLog,
         observed_at: "2026-01-01T00:00:00Z".into(),

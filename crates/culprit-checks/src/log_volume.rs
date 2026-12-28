@@ -500,7 +500,10 @@ fn advice(
                 ImagesFix::Compress { setting } => {
                     let change = setting_change(setting, &engine.spec().setting_on());
                     sql = change.sql.map(culprit_model::SuggestedSql::advice);
-                    t!("check.log_volume.fix.compress_images", how = &change.how)
+                    match engine.spec().check_words().compress_log_images {
+                        Some(word) => word(&change.how),
+                        None => change.how,
+                    }
                 }
                 ImagesFix::Compressed => t!("check.log_volume.fix.images_compressed"),
                 ImagesFix::Unknown => t!("check.log_volume.fix.images_unknown"),

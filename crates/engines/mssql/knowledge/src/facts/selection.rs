@@ -11,7 +11,7 @@ use crate::{
 use culprit_protocol::{
     CollectionSubject, DatasetFields,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
-    collection_selection::SelectionTarget,
+    collection_selection::{CollectionSelection, SelectionTarget},
 };
 use serde::Serialize;
 
@@ -96,6 +96,7 @@ where
     D: From<MssqlDataset> + PartialEq,
     N: RequestSession,
     L: ActivityLock,
+    RequestPoint<N, L>: Clone,
 {
     type Recipe = MssqlFocusedRecipeKind;
 
@@ -139,5 +140,56 @@ where
             self,
             Self::PageWaitTasksSelection { .. } | Self::PageWaitWritersSelection(_) | Self::PageTaskHoldersSelection(_)
         )
+    }
+
+    fn selection_from_scope<Target, Focus, Execution>(
+        &self,
+        wrap: impl FnOnce(Self) -> Target,
+    ) -> Option<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, Execution>>
+    where
+        Self: Sized,
+    {
+        match self {
+            Self::MssqlManagedInstanceResourcesScope(history) => {
+                Some(CollectionSelection::ResourceHistory { from: history.from.clone(), until: history.until.clone() })
+            }
+            Self::MssqlReadableResources(history) => Some(CollectionSelection::ResourceHistory {
+                from: history.history.from.clone(),
+                until: history.history.until.clone(),
+            }),
+            Self::MssqlPoolSettingsScope { .. } => Some(CollectionSelection::source_snapshot(
+                DatasetFields::Settings,
+                crate::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+            )),
+            Self::FocusedRequestMemoryScope { result } => Some(CollectionSelection::focused_request_snapshot(
+                DatasetFields::Native(D::from(MssqlDataset::CurrentRequestMemory)),
+                Box::new(result.focus.clone()),
+            )),
+            Self::TableMemoryScope { target, .. } => Some(CollectionSelection::target_snapshot(
+                DatasetFields::Native(D::from(MssqlDataset::TableMemory)),
+                wrap(Self::TableMemorySelection(target.clone())),
+            )),
+            Self::FullTextPopulationsScope { target, .. } => Some(CollectionSelection::target_snapshot(
+                DatasetFields::Native(D::from(MssqlDataset::FullTextPopulations)),
+                wrap(Self::FullTextPopulationsSelection(target.clone())),
+            )),
+            Self::ColumnstoreRowgroupsScope { target, .. } => Some(CollectionSelection::target_snapshot(
+                DatasetFields::Native(D::from(MssqlDataset::ColumnstoreRowgroups)),
+                wrap(Self::ColumnstoreRowgroupsSelection(target.clone())),
+            )),
+            Self::CacheEntryMemoryScope { focus } => Some(CollectionSelection::target_snapshot(
+                DatasetFields::Native(D::from(MssqlDataset::CacheEntryMemory)),
+                wrap(Self::CacheEntryMemorySelection(focus.clone())),
+            )),
+            Self::PageWaitWritersScope { focus, .. } => Some(CollectionSelection::target_snapshot(
+                DatasetFields::Native(D::from(MssqlDataset::PageWaitWriters)),
+                wrap(Self::PageWaitWritersSelection(focus.clone())),
+            )),
+            Self::PageTaskHoldersScope { focus, .. } => Some(CollectionSelection::target_snapshot(
+                DatasetFields::Native(D::from(MssqlDataset::PageTaskHolders)),
+                wrap(Self::PageTaskHoldersSelection(focus.clone())),
+            )),
+            _ => None,
+        }
     }
 }

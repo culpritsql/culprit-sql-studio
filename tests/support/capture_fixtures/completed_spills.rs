@@ -73,7 +73,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
             "retained_plan" => {
                 let TelemetryRecord::ObjectDefinition(record) = &definitions.1[0] else { panic!() };
                 let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                    crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
                 )) = &record.fact
                 else {
                     panic!()
@@ -94,7 +94,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                     ObjectDefinitionRecord::new(
                         record.source.clone(),
                         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
+                            crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
                         )),
                     )
                     .unwrap(),
@@ -108,7 +108,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 let TelemetryRecord::ObjectDefinition(record) = &definitions.1[0] else { panic!() };
                 let mut fact = record.fact.clone();
                 let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                    crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
                 )) = &mut fact
                 else {
                     panic!()
@@ -145,7 +145,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 let TelemetryRecord::ObjectDefinition(record) = &definitions.1[0] else { panic!("definition") };
                 let mut fact = record.fact.clone();
                 let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(native),
+                    crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(native),
                 )) = &mut fact
                 else {
                     panic!("native definition")
@@ -189,7 +189,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlCachedRuntime(native),
+                            crate::capture_fixtures::MssqlFact::MssqlCachedRuntime(native),
                         )),
                     ..
                 }) = &mut runtime.1[0]
@@ -252,7 +252,7 @@ fn definition(
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedRuntime(sample),
+                crate::capture_fixtures::MssqlFact::MssqlCachedRuntime(sample),
             )),
         ..
     }) = &runtime.1[0]
@@ -285,7 +285,7 @@ fn definition(
         ObjectDefinitionRecord::new(
             source_id.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(native)),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(native)),
             )),
         )
         .unwrap(),

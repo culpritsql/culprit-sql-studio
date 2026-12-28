@@ -2,7 +2,7 @@
 
 use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageWaitRecheck, PageWaitResolution};
 
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::{
     ActivityScopeBasis,
     coverage::StateSourceCoverage,

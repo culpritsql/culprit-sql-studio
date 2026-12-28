@@ -231,6 +231,12 @@ pub fn wait_semantics(capture: WaitCaptureState) -> QueryWaitSemantics {
 }
 
 pub fn query_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
+    query_wait_evidence_cases_for(engine_ids::POSTGRES)
+}
+
+pub fn query_wait_evidence_cases_for(
+    engine: culprit_model::EngineId,
+) -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let mut cases = [
         (Some(WaitCaptureState::Enabled), Some("native-page-io")),
         (Some(WaitCaptureState::Enabled), None),
@@ -243,7 +249,7 @@ pub fn query_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     ]
     .into_iter()
     .map(|(capture, category)| {
-        let (mut source, mut records) = query_evidence();
+        let (mut source, mut records) = query_evidence_for(engine.clone());
         let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
         history.waits = capture.map(wait_semantics);
         records.retain_mut(|record| match record {
@@ -263,7 +269,7 @@ pub fn query_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
     history.waits.as_mut().unwrap().coverage = WaitCaptureCoverage::Unverified;
     cases.push((source, records));
-    cases.push(query_wait_fragment_evidence());
+    cases.push(query_wait_fragments_for(engine));
     cases
 }
 

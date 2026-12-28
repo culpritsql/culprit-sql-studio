@@ -20,7 +20,7 @@ use culprit_protocol::{
 };
 use {
     crate::saved,
-    culprit_core::facts::{EngineFact, MssqlFact},
+    crate::{EngineFact, MssqlFact},
 };
 
 fn instance_resource() -> SharedResourceIdentity {

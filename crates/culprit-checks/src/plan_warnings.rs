@@ -386,10 +386,15 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
                 t!("check.plan_warnings.fix.spill")
             };
             if let Some(feedback) = &notice.0.feedback {
+                let feedback_words = wording
+                    .profile()
+                    .check_words()
+                    .memory_grant_feedback
+                    .map_or_else(|| feedback.detail.to_string(), |word| word());
                 f.summary = t!(
                     "check.plan_warnings.summary.spill_with_feedback",
                     spill = &f.summary,
-                    feedback = t!("insight.memory_grant_feedback.detail")
+                    feedback = feedback_words
                 );
                 f.metric_labels.push(t!("check.plan_warnings.metric.memory_feedback"));
                 f.verify.push(feedback.verify.to_string());
@@ -423,7 +428,8 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
 
         Warning::MissingStatistics => {
             f.title = t!("check.plan_warnings.title.statistics", query = query);
-            f.summary = t!("check.plan_warnings.summary.statistics");
+            f.summary =
+                wording.profile().check_words().missing_statistics_summary.map_or_else(String::new, |word| word());
             f.fix = Some(Fix { summary: t!("check.plan_warnings.fix.statistics"), sql: None, cost: None });
         }
     }

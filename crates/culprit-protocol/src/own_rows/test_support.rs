@@ -1,6 +1,6 @@
 //! A saved capture and a row of it, for the tests of an engine's rule. The host has its own.
 
-use super::{BareRead, RowSource, SharedBody, StoredRow};
+use super::{BareRead, OperationalCapture, OperationalWindowSource, RowSource, SharedBody, StoredRow};
 use crate::{
     ActivitySnapshotDescription, CaptureExport, CollectionTarget, DatasetFields, ExportedRecord, NativeReadContext,
     NativeRecordIdentity, ObservedSample, ObservedSourceId, RetainedRecord, SourcePartition, StateSnapshotDescription,
@@ -60,6 +60,18 @@ impl StoredRow for SavedRow {
     }
     fn shared_body(&self) -> Option<SharedBody<'_>> {
         None
+    }
+}
+
+impl<D> OperationalWindowSource for SavedRead<D>
+where
+    D: Clone + PartialEq + 'static,
+{
+    fn opening_operational_window(&self) -> Option<(&CollectionTarget, &str)> {
+        None
+    }
+    fn operational_capture(&self) -> Result<OperationalCapture<'_>> {
+        super::operational_capture::<Infallible>(self)
     }
 }
 

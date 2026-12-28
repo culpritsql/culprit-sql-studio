@@ -120,7 +120,7 @@ fn require_positive(report: &FullTextPopulationReport, records: &[&TelemetryReco
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlFullTextPopulation(point),
+                    crate::MssqlFact::MssqlFullTextPopulation(point),
                 )),
             ..
         }) = record

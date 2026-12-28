@@ -1,8 +1,12 @@
 use super::*;
 use crate::capture_fixtures::queries::query_wait_fragment_evidence;
-use crate::presentation::query_history::Fragment;
 use culprit_core::telemetry::*;
-use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_model::{CaptureIdentity, CaptureRevision, disclosure::SqlDisclosure, plan::digest};
+use culprit_mssql::{
+    own_reports::query_wait_fragments::{CapturedQueryWaitFragmentReport as QueryWaitFragmentReport, try_shown},
+    presentation::query_wait_fragments,
+    query_store::{fragments::FragmentRead, wait_fragments},
+};
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use culprit_protocol::{ReferenceCoverage, TelemetryStream};
 fn report() -> QueryWaitFragmentReport {
@@ -37,7 +41,24 @@ fn report() -> QueryWaitFragmentReport {
         true,
     )
     .unwrap();
-    culprit_core::analysis::query_wait_fragments::explain(&original).unwrap()
+    let scope = original.description.query_history().cloned();
+    let wait_capture = scope.as_ref().and_then(|s| s.waits.as_ref()).map(|w| (w.capture, w.coverage));
+    let fragment = FragmentRead {
+        source: original.description.source.clone(),
+        selected_rows: 2,
+        read_complete: original.read_complete,
+        references_complete: original.reference_coverage.complete,
+        read: Box::new(original.read.clone()),
+        history_interval: scope.map(|s| s.interval),
+        collected_from: Some(original.collected_from.clone()),
+        collected_until: Some(original.collected_until.clone()),
+    };
+    wait_fragments::render(
+        fragment,
+        original.rows.iter().map(|row| Ok((&row.reference, row.fragment.wait().expect("wait fragment")))),
+        wait_capture,
+    )
+    .unwrap()
 }
 #[test]
 fn human_wait_output_keeps_each_native_fragment_and_every_scope_distribution_and_history_qualification() {
@@ -53,7 +74,8 @@ fn human_wait_output_keeps_each_native_fragment_and_every_scope_distribution_and
     for limitation in &report.limitations {
         assert!(text.contains(limitation));
     }
-    let compact = Fragment::Waits(&report).public_json().unwrap();
+    let owner = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    let compact = try_shown(&report, SqlDisclosure::redacted(owner)).unwrap();
     assert_eq!(compact["entries_presented"], 2);
     assert_eq!(compact["historical_context"], true);
     assert_eq!(compact["references_complete"], report.references_complete.unwrap());

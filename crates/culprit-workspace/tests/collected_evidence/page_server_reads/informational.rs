@@ -23,7 +23,7 @@ async fn unresolved_original_rows_keep_exact_statistics_and_positions_without_di
             .is_err()
     );
 
-    let analysis = collected_resources::page_server_reads(&capture, None).unwrap();
+    let analysis = page_server_reads(&capture, None).unwrap();
     assert_eq!(fixture.recovery_object_reads(), before);
     assert_eq!(capture.metrics().recovery_objects, 0);
     assert!(analysis.report.read_complete, "physical body completeness does not invent semantic identity");
@@ -75,7 +75,7 @@ async fn a_missing_archive_body_keeps_original_stream_counts_and_nonzero_informa
     let capture = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
     assert!(!capture.is_read_complete());
     assert!(!capture.reference_coverage().complete);
-    let analysis = collected_resources::page_server_reads(&capture, None).unwrap();
+    let analysis = page_server_reads(&capture, None).unwrap();
     assert_eq!(analysis.report.selected_rows, Some(5));
     assert_eq!(analysis.report.observed_rows, 4);
     assert!(!analysis.report.read_complete);
@@ -141,7 +141,7 @@ async fn unresolved_zero_execution_or_plan_references_never_qualify_trusted_deno
             2
         );
         let runtime = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
-        let report = collected_resources::page_server_reads(&runtime, None).unwrap().report;
+        let report = page_server_reads(&runtime, None).unwrap().report;
         assert_eq!(report.entries.len(), 2);
         let PageServerReadEntryIdentity::RuntimeFragment { reference, .. } = &report.entries[1].identity else {
             panic!()

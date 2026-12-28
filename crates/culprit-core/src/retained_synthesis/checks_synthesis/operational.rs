@@ -57,7 +57,10 @@ fn references(
     let positions = original.records().iter().enumerate().filter_map(|(position, row)| {
         let record = &row.row().record;
         let matches = record.operational().is_some_and(|point| {
-            holder.is_some_and(|owner| point.retained_cleanup_point().is_some_and(|sample| sample.supports(owner)))
+            holder.is_some_and(|owner| {
+                crate::engines::cleanup::CleanupEngine::of(&original.source().target.engine())
+                    .is_some_and(|cleanup| (cleanup.supports_holder)(point, owner))
+            })
                 // A capture never holds two rows with the same source and key.
                 || finding
                     .facts

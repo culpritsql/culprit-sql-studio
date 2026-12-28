@@ -1,3 +1,4 @@
+use crate::capture_fixtures::mssql_test_ext::{MssqlReadableSecondaryRecoveryPoint, MssqlWorkerStarvationPoint};
 use culprit_core::telemetry::publication::project_record;
 use culprit_core::telemetry::*;
 use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
@@ -37,7 +38,7 @@ fn public_worker_details_retain_values_and_clocks_without_native_target_member_o
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlWorkerStarvation(point),
+                    crate::capture_fixtures::MssqlFact::MssqlWorkerStarvation(point),
                 )),
             ..
         }) = &records[0]
@@ -68,13 +69,11 @@ fn public_worker_details_retain_values_and_clocks_without_native_target_member_o
 
 #[test]
 fn recovery_points_preserve_the_original_wire_order_and_require_two_settled_endpoints() {
+    use crate::capture_fixtures::MssqlFact;
     use crate::capture_fixtures::readable_secondary_recovery::{
         ReadableSecondaryCase as Case, readable_secondary_evidence,
     };
-    use culprit_core::{
-        ObservationBody,
-        facts::{EngineFact, MssqlFact},
-    };
+    use culprit_core::{ObservationBody, facts::EngineFact};
     use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_protocol::secondary_recovery::{RecoveryEndpoint, SecondaryRecoveryPoint};
     use serde::{Serialize, Serializer, ser::SerializeStruct};

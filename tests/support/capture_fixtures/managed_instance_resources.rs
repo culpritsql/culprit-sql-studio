@@ -94,7 +94,7 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
             history.until.clone(),
             history.observed_at.clone(),
             history.coverage.clone(),
-            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(Box::new(history)),
+            crate::capture_fixtures::MssqlFact::MssqlManagedInstanceResourcesScope(Box::new(history)),
         ),
     };
     let row = TelemetryRecord::from(MssqlManagedInstanceResourceSample {
@@ -133,7 +133,7 @@ pub fn managed_instance_resource_case(
     let SourceObservation::SampleHistory {
         scope:
             Some(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(mut history),
+                crate::capture_fixtures::MssqlFact::MssqlManagedInstanceResourcesScope(mut history),
             )),
         ..
     } = source.observation
@@ -186,7 +186,7 @@ pub fn managed_instance_resource_case(
         history.until.clone(),
         history.observed_at.clone(),
         history.coverage.clone(),
-        culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+        crate::capture_fixtures::MssqlFact::MssqlManagedInstanceResourcesScope(history),
     );
     assert!(source.partition_is_consistent());
     for row in &rows {

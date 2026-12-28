@@ -1,8 +1,9 @@
 use super::*;
+use crate::capture_fixtures::mssql_test_ext::MssqlAgentJobsSnapshot;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_check_kit::presentation::section::BRIEF_ENTRY_LIMIT;
+use culprit_core::Report;
 use culprit_core::ResolvedSnapshot;
-use culprit_core::{Report, telemetry::*};
 use culprit_model::presentation::section::public_jobs;
 use culprit_model::{
     JobEntryRow, Metric,
@@ -417,21 +418,21 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
             MSSQL_AGENT_JOBS_SOURCE,
             job.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlAgentJob(Box::new(job)),
+                crate::capture_fixtures::MssqlFact::MssqlAgentJob(Box::new(job)),
             )),
         ),
         culprit_core::Observation::sample(
             MSSQL_AGENT_HISTORY_SOURCE,
             history.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlAgentHistory(Box::new(history)),
+                crate::capture_fixtures::MssqlFact::MssqlAgentHistory(Box::new(history)),
             )),
         ),
         culprit_core::Observation::sample(
             MSSQL_AGENT_HISTORY_SOURCE,
             other_history.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlAgentHistory(Box::new(other_history)),
+                crate::capture_fixtures::MssqlFact::MssqlAgentHistory(Box::new(other_history)),
             )),
         ),
     ];
@@ -486,7 +487,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
     assert!(read.is_valid_read(true));
     report
         .snapshot
-        .set_jobs_fact(Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs {
+        .set_jobs_fact(Some(culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::AgentJobs {
             snapshot: Box::new(read),
             read_complete: true,
         })))

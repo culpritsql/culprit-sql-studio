@@ -162,6 +162,7 @@ impl EnrollableSource for Declared {
 
 impl SourceHost for Host {
     type Provider = NoProvider;
+    type Selected<'a> = &'a str;
     type Publication = CurrentRoute;
     type Workers = Workers;
 
@@ -189,18 +190,21 @@ impl SourceHost for Host {
     fn bind_tokens(&mut self, _: &str, _: Arc<dyn DatabaseTokenProvider>) -> Result<()> {
         unreachable!("no connection signs in with a token")
     }
-    fn declared(&self, connection: &str) -> Result<Box<dyn EnrollableSource + '_>> {
-        self.enrollable(connection)
+    fn select<'a>(&'a self, connection: &'a str) -> Result<&'a str> {
+        self.check(connection, Wrong::Declaration).map(|()| connection)
     }
-    fn enrollable(&self, connection: &str) -> Result<Box<dyn EnrollableSource + '_>> {
+    fn declared(&self, connection: &str) -> Result<Box<dyn EnrollableSource + '_>> {
+        self.enrollable(&connection)
+    }
+    fn enrollable(&self, connection: &&str) -> Result<Box<dyn EnrollableSource + '_>> {
         self.check(connection, Wrong::Declaration)?;
         Ok(Box::new(Declared { recipes: catalog(), revision: digest(connection.as_bytes()) }))
     }
-    fn saved_source(&self, connection: &str) -> Result<SavedSource> {
+    fn saved_source(&self, connection: &&str) -> Result<SavedSource> {
         self.check(connection, Wrong::Declaration)?;
         let other = self.wrong.get(connection) == Some(&Wrong::Engine);
         Ok(SavedSource {
-            id: connection.into(),
+            id: (*connection).into(),
             generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
             engine: if other { engine_ids::MYSQL } else { engine_ids::POSTGRES },
             revision: digest(connection.as_bytes()),

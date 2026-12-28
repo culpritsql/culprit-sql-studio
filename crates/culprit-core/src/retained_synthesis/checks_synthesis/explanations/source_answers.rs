@@ -5,18 +5,18 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
-use crate::retained_synthesis::{activity, remap_integrity};
-use crate::telemetry::{ActivityFrameEvidence, IncidentJournal, SourceReadAnswer, SourceReadFocus, shared_answer};
+use crate::retained_synthesis::{activity, collected_resources::cached_plans, remap_integrity};
+use crate::telemetry::{
+    ActivityFrameEvidence, CollectionDescription, IncidentJournal, ObjectDefinitionFact, SourceReadAnswer,
+    SourceReadFocus, shared_answer,
+};
 use culprit_checks::case::CasePart;
 use culprit_evidence::original_projection::reopened::ReopenedOriginal;
+use culprit_portable_roster::AnyNativePlan;
 use culprit_protocol::{
-    DiagnosticEvidenceRef,
-    own_explanations::{Reopened, ReportHost, ReportsSessions},
-    own_followups::FollowupRecord,
-    own_rows::Lends,
+    own_explanations::{Reopened, ReopenedCachedPlan, ReportHost, ReportsCachedPlans, ReportsSessions},
     source_read::{ObservationOrdinal, ReadFocus},
 };
-mod mssql;
 mod readable_secondary_recovery;
 
 type AnswerCapture<'r> = ReopenedOriginal<'r, TelemetryRecord>;
@@ -34,6 +34,32 @@ impl ReportsSessions for IncidentJournal {
         let recorded = activity::recorded(capture.projection())?;
         let (_, sessions) = activity::blocking(&recorded, roster)?;
         read(&sessions)
+    }
+}
+
+impl ReportsCachedPlans for IncidentJournal {
+    type PlanFacts = AnyNativePlan;
+
+    fn operational_row(record: &TelemetryRecord) -> Option<&crate::Observation> {
+        record.operational()
+    }
+
+    fn with_cached_plan<T>(
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+        roster: &Roster,
+        read: impl FnOnce(ReopenedCachedPlan<'_, EngineFact, AnyNativePlan>) -> Result<T>,
+    ) -> Result<T> {
+        let TelemetryRecord::ObjectDefinition(definition) = record else {
+            return Err(locate_error!(invalid()));
+        };
+        let entry = cached_plans::captured_plan(source, definition, roster)?;
+        let fact = match &definition.fact {
+            ObjectDefinitionFact::Engine(fact) => Some(fact),
+            _ => None,
+        };
+        let view = entry.plan.as_ref().map(|plan| crate::engines::PlanView::resolve(plan, roster)).transpose()?;
+        read(ReopenedCachedPlan { fact, view, limitations: entry.limitations })
     }
 }
 
@@ -105,40 +131,6 @@ pub(super) fn append(
         case.add(CasePart::LaterAnswer(focus.question.without_answer()), said)?;
     }
     Ok(())
-}
-
-/// The row of an answer that its words quote, as the kind of fact it has to be. `None` when it can't be read anymore.
-fn row_of<'a, T>(
-    result: AnswerCapture<'a>,
-    reference: &DiagnosticEvidenceRef,
-    select: impl FnOnce(&'a crate::ObservationBody) -> Option<&'a T>,
-) -> Result<Option<&'a T>> {
-    let Some(row) = result.record(reference)? else { return Ok(None) };
-    row.operational().and_then(|point| select(&point.body)).map(Some).ok_or_else(|| locate_error!(invalid()))
-}
-
-/// As [`row_of`], in whichever kind of record the engine keeps its fact.
-fn own_fact_of<'a, Own>(result: AnswerCapture<'a>, reference: &DiagnosticEvidenceRef) -> Result<Option<&'a Own>>
-where
-    EngineFact: Lends<Own>,
-{
-    let Some(row) = result.record(reference)? else { return Ok(None) };
-    let fact = FollowupRecord::<IncidentJournal>::own_fact(row).and_then(Lends::lend);
-    fact.map(Some).ok_or_else(|| locate_error!(invalid()))
-}
-
-/// An answer that carries its rows itself is explained only while each of them can still be read.
-fn while_readable<'r>(
-    result: AnswerCapture<'_>,
-    rows: impl IntoIterator<Item = &'r DiagnosticEvidenceRef>,
-    explain: impl FnOnce() -> Explanation,
-) -> Result<Explanation> {
-    for row in rows {
-        if result.record(row)?.is_none() {
-            return Ok(Explanation::default());
-        }
-    }
-    Ok(explain())
 }
 
 fn response_rows<'a>(

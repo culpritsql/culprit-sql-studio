@@ -1,9 +1,7 @@
 use super::*;
 use crate::capture_fixtures::compilation_intervals::compilation_interval_evidence;
-use culprit_core::{
-    SnapshotDraft as Snapshot,
-    telemetry::{CompilationSnapshot, TelemetryRecord},
-};
+use crate::capture_fixtures::mssql_test_ext::{CompilationSnapshot, SnapshotMssqlTestExt};
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::TelemetryRecord};
 use culprit_model::{
     Roster,
     coverage::{SourceOutcome, SourceState},
@@ -61,10 +59,14 @@ fn comparison(
     culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner)
         .unwrap()
         .sections
-        .query_compilation()
-        .unwrap()
-        .comparison
-        .clone()
+        .engine_reports()
+        .find_map(|own| match own {
+            culprit_core::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::QueryCompilation(v)) => {
+                Some(v.comparison.clone())
+            }
+            _ => None,
+        })
+        .flatten()
         .unwrap()
 }
 

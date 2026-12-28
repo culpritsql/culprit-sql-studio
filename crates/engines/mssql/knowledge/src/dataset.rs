@@ -2,7 +2,7 @@
 use culprit_model::{EngineId, MeasurementScope, Result, SharedResourceKind, locate_error};
 use culprit_protocol::{
     CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DiagnosticInputIneligibility,
-    OperationalWindowRead, RetainedPointFamily, SourcePartition, TelemetryStream,
+    RetainedPointFamily, SourcePartition, TelemetryStream,
     own_datasets::{OwnDatasets, ReadHeader},
     own_rows::MemberReads,
     saved_scan::ScanUse,
@@ -89,13 +89,6 @@ impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
 
     fn admits_incident_original(dataset: MssqlDataset) -> bool {
         dataset.incident_family().is_some()
-    }
-
-    fn window_read(dataset: MssqlDataset) -> Option<OperationalWindowRead> {
-        match dataset {
-            MssqlDataset::CachedRuntime => Some(OperationalWindowRead::CompletedSpills),
-            _ => None,
-        }
     }
 
     fn names_spilled_statements(dataset: MssqlDataset) -> bool {
@@ -197,6 +190,79 @@ pub enum IncidentFamily {
     TaskSpace,
 }
 
+/// The source owner selects a family. Bind only the locator carried by that family's native row.
+pub enum IncidentSample<'a, Request> {
+    TaskSpace(&'a crate::request_work::task_space::TaskSpaceObservation<Request>),
+    MemoryFailure(u32),
+    NoExplanation,
+}
+
+pub fn incident_sample<Row: crate::facts::snapshot::OwnRow>(
+    dataset: Option<MssqlDataset>,
+    point: Option<&Row>,
+) -> Result<IncidentSample<'_, crate::facts::snapshot::RequestIn<Row>>> {
+    use crate::facts::snapshot::SnapshotSample;
+    let Some(family) = dataset.and_then(DatasetRules::incident_family) else {
+        return Ok(IncidentSample::NoExplanation);
+    };
+    let sample = match (family, point.and_then(SnapshotSample::native_fact)) {
+        (IncidentFamily::TaskSpace, Some(MssqlFact::TaskSpace(task))) => Some(IncidentSample::TaskSpace(task)),
+        (IncidentFamily::MemoryFailures, Some(fact)) => {
+            fact.memory_failure_point().map(|failure| IncidentSample::MemoryFailure(failure.position))
+        }
+        _ => None,
+    };
+    sample.ok_or_else(|| locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()))
+}
+
+impl<Row: crate::facts::snapshot::OwnRow> culprit_protocol::own_datasets::OwnIncidentDatasets<Row>
+    for crate::facts::snapshot::FactIn<Row>
+{
+    type Report = crate::own_reports::MssqlReport;
+    type ReportKind = crate::own_reports::MssqlReportKind;
+
+    fn validate_incident_row(dataset: MssqlDataset, point: Option<&Row>) -> Result<()> {
+        incident_sample(Some(dataset), point).map(drop)
+    }
+
+    fn explain_incident_row(
+        dataset: MssqlDataset,
+        point: Option<&Row>,
+        receipt: &culprit_protocol::DiagnosticEvidenceRef,
+        explain_report: impl FnOnce(Self::ReportKind) -> Result<Self::Report>,
+    ) -> Result<culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
+        use crate::own_reports::{MssqlReport, MssqlReportKind};
+        let broken = || locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+        match incident_sample(Some(dataset), point)? {
+            IncidentSample::TaskSpace(task) => match explain_report(MssqlReportKind::TaskSpace)? {
+                MssqlReport::TaskSpace(report) => task.retained_incident(*report, receipt),
+                _ => Err(broken()),
+            },
+            IncidentSample::MemoryFailure(position) => match explain_report(MssqlReportKind::MemoryFailures)? {
+                MssqlReport::MemoryFailures(report) => Ok(memory_failure_incident(*report, position)),
+                _ => Err(broken()),
+            },
+            IncidentSample::NoExplanation => Ok(Default::default()),
+        }
+    }
+}
+
+fn memory_failure_incident(
+    report: crate::own_reports::MemoryFailureReport,
+    position: u32,
+) -> culprit_protocol::derived_diagnosis::explanation::IncidentExplanation {
+    use culprit_model::derived_diagnosis::DerivedClaimKind;
+    use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
+    let Some(entry) = report.entries.iter().find(|entry| entry.position == position) else {
+        return IncidentExplanation::default();
+    };
+    let mut explanation =
+        IncidentExplanation::words(DerivedClaimKind::Observed, &entry.explanation, &entry.investigation, &entry.verify)
+            .with_victim(&entry.title);
+    explanation.add_limits(report.limitations);
+    explanation
+}
+
 impl IncidentFamily {
     pub fn for_dataset(dataset: DatasetFields<MssqlDataset>, owner: &EngineId) -> Option<Self> {
         if owner != &crate::ID {
@@ -269,16 +335,7 @@ mod tests {
     type Facts = MssqlFact<(), (), ()>;
 
     #[test]
-    fn the_window_of_a_warehouse_takes_memory_and_spills_and_the_definitions_that_name_them() {
-        for (dataset, read) in [
-            // `own_reports::SAVED` says what a window lists of who holds memory.
-            (MssqlDataset::CurrentRequestMemory, None),
-            (MssqlDataset::CachedRuntime, Some(OperationalWindowRead::CompletedSpills)),
-            (MssqlDataset::CachedDefinitions, None),
-            (MssqlDataset::QueryCompilation, None),
-        ] {
-            assert!(Facts::window_read(dataset) == read, "{dataset:?}");
-        }
+    fn the_window_of_a_warehouse_takes_the_definitions_that_name_spilled_statements() {
         assert!(Facts::names_spilled_statements(MssqlDataset::CachedDefinitions));
         assert!(!Facts::names_spilled_statements(MssqlDataset::CachedRuntime));
     }

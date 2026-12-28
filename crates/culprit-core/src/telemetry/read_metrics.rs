@@ -15,7 +15,7 @@ pub fn only_probed_profile(
     first: &culprit_protocol::ReadConnectionPhase,
     code: culprit_model::ErrorCode,
 ) -> bool {
-    crate::engines::native_spec_for_id(engine).source_scope().only_probed_profile(metrics, first, code)
+    session_work::only_probed_profile(engine, metrics, first, code)
 }
 
 #[cfg(test)]

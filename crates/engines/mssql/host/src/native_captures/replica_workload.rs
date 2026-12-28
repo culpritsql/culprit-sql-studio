@@ -1,7 +1,7 @@
 //! Reopen the original member's retained workload and reject the foreign compiling database.
 use super::{Captured, OwnedCaptures};
+use crate::telemetry::*;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::*;
 use culprit_mssql::{dataset::MssqlDataset, plan_cache::runtime::CachedStatementContext};
 use culprit_mssql_provider::native_test_support::{
     ReplicaWorkload, receipt_directory, save_cost_receipt, with_replica_workload,
@@ -14,22 +14,22 @@ fn native_context(record: &TelemetryRecord) -> &CachedStatementContext {
         TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedRuntime(row),
+                    crate::MssqlFact::MssqlCachedRuntime(row),
                 )),
             ..
         }) => &row.context,
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
             fact:
                 ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(row),
+                    crate::MssqlFact::MssqlCachedDefinition(row),
                 )),
             ..
         }) => &row.context,
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
             fact:
-                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlRetainedPlan(row),
-                )),
+                ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::MssqlRetainedPlan(
+                    row,
+                ))),
             ..
         }) => &row.context,
         _ => panic!("the selected original cache recipe must retain its declared native family"),
@@ -71,7 +71,7 @@ fn assert_original_cache(
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlCachedRuntime(runtime),
+                        crate::MssqlFact::MssqlCachedRuntime(runtime),
                     )),
                 ..
             }) => {
@@ -82,7 +82,7 @@ fn assert_original_cache(
             TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
                 fact:
                     ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+                        crate::MssqlFact::MssqlCachedDefinition(definition),
                     )),
                 ..
             }) => {
@@ -95,7 +95,7 @@ fn assert_original_cache(
             TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
                 fact:
                     ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+                        crate::MssqlFact::MssqlRetainedPlan(definition),
                     )),
                 ..
             }) => {

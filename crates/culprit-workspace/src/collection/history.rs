@@ -60,7 +60,7 @@ impl HistoryOperation for BodyRequest {
 impl Workspace {
     pub(super) async fn read_history<R: HistoryOperation>(
         &self,
-        name: &str,
+        connection: &crate::SelectedConnection<'_>,
         operation: &R,
         admitted: Option<&FleetSourceAdmission<'_>>,
     ) -> FleetMetadataResult<R::Output> {
@@ -68,17 +68,22 @@ impl Workspace {
         let connections = self.connections();
         let profile = admitted
             .and_then(|admission| admission.profile.as_ref())
-            .map(|profile| connections.bound_profile_in(name, &window, profile, self.roster())?.open_guard(&window))
+            .map(|profile| {
+                connections.bound_profile_in(connection.name(), &window, profile, self.roster())?.open_guard(&window)
+            })
             .transpose()?;
         if let Some(admitted) = admitted {
             admitted.start.admit(&window.budget).await.map_err(FleetMetadataFailure::not_started)?;
         }
         // Without a password or a free start slot nothing was asked, so the pool of this database owes no rest.
+        let route = connection.route().map_err(FleetMetadataFailure::not_started)?;
         let observed = match admitted {
             Some(admitted) => {
-                connections.observed_provider_admitted(name, admitted, &window.budget, self.roster()).await
+                connections
+                    .observed_provider_admitted_on(&route.for_collection(), admitted, &window.budget, self.roster())
+                    .await
             }
-            None => connections.observed_provider_at_route_in(&connections.saved_route(name)?, self.roster()).await,
+            None => connections.observed_provider_at_route_in(&route, self.roster()).await,
         };
         let observed = observed.map_err(FleetMetadataFailure::not_started)?;
         let result = async {

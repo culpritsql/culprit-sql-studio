@@ -25,7 +25,7 @@ export function sectionBody<Owner extends DetailOwner, Kind extends DetailKind<O
   kind: Kind,
 ): SectionBody<Kind> | undefined {
   for (const section of report.sections) {
-    if ((section.kind === "native" || section.kind === "shared") && section.kind === owner && matches(section.detail, kind)) return section.detail.body;
+    if (section.kind === "shared" && section.kind === owner && matches(section.detail, kind)) return section.detail.body;
   }
   return undefined;
 }

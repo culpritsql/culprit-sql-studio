@@ -3,22 +3,6 @@ use super::{ActualSummary, Guess, PlanKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Built-in plan-view focus classification. These IDs describe which findings may use a plan's working step;
-/// they are presentation facts, not an executable check registry or evidence of a cause.
-pub const PLAN_FOCUS_CHECKS: &[&str] = &[
-    "heavy-query",
-    "regression",
-    "plan-regression",
-    "parameter-sensitive",
-    "plan-warnings",
-    "memory-grant",
-    "missing-index",
-    "filtered-scan",
-    "scan-heavy",
-    "missing-histogram",
-    "tuning-advice",
-];
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct PlanView {
@@ -27,7 +11,6 @@ pub struct PlanView {
     pub current_type_schema: Option<PlanCurrentTypeSchemaView>,
     pub kind: PlanKind,
     pub query: Option<PlanMeasurementRef>,
-    pub focus_checks: Vec<String>,
     pub cost_basis: f64,
     pub weighed: bool,
     pub states_shares: bool,

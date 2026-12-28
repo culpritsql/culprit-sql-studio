@@ -52,6 +52,18 @@ pub fn focused_lock_guidance<Native: Lends<MssqlActivityLock>>(
     ))
 }
 
+impl<Request, Source, Row, Native: Lends<MssqlActivityLock>> culprit_check_kit::lock_advice::OwnLockGuidance<Native>
+    for crate::facts::MssqlFact<Request, Source, Row>
+{
+    fn focused_lock_guidance(
+        head: &ActivityKey,
+        wait_type: &str,
+        lock: &culprit_protocol::activity::LockWait<Native>,
+    ) -> Option<(Message, Message)> {
+        focused_lock_guidance(head, wait_type, lock)
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]

@@ -63,13 +63,13 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         vec![
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(cached.clone())),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(cached.clone())),
             )),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(unavailable)),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(unavailable)),
             )),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(oversized)),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(oversized)),
             )),
         ],
         SourceState::Collected,
@@ -90,7 +90,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::RetainedPlans,
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
+            crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
         ))],
         SourceState::Collected,
     ));
@@ -103,7 +103,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(changed)),
+            crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(changed)),
         ))],
         SourceState::Collected,
     ));
@@ -111,7 +111,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(cached)),
+            crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(cached)),
         ))],
         SourceState::Partial,
     ));
@@ -148,7 +148,7 @@ pub fn object_definition_recovery_only_evidence() -> (CollectionDescription, Vec
         culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
+            crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
         ))],
         SourceState::Collected,
     )
@@ -222,10 +222,10 @@ pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<Tel
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         vec![
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(first)),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(first)),
             )),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(second)),
+                crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(second)),
             )),
         ],
         SourceState::Collected,
@@ -289,7 +289,7 @@ pub fn object_definition_retained_input_evidence() -> (CollectionDescription, Ve
         culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::RetainedPlans,
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
+            crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
         ))],
         SourceState::Collected,
     )
@@ -583,7 +583,7 @@ mod tests {
             ObjectDefinitionRecord::new(
                 "native-object-definitions".into(),
                 ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(native)),
+                    crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(native)),
                 )),
             )
             .unwrap(),
@@ -608,7 +608,7 @@ mod tests {
             ObjectDefinitionRecord::new(
                 "native-object-definitions".into(),
                 ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(native)),
+                    crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(native)),
                 )),
             )
             .unwrap(),

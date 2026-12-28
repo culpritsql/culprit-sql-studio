@@ -666,8 +666,13 @@ fn saved_dashboard_fixture(
     report: &culprit_core::Report,
 ) -> (culprit_model::reports::dashboard::Dashboard, String) {
     crate::reports::save(&ws.reports().directory(connection).unwrap(), report).unwrap();
-    let (board, binding) =
-        ws.execution().select_dashboard(connection, crate::ReportTarget::Exact(&report.snapshot.id)).unwrap();
+    let (board, binding) = ws
+        .execution()
+        .select_dashboard_for(
+            &ws.connections().select(connection).unwrap(),
+            crate::ReportTarget::Exact(&report.snapshot.id),
+        )
+        .unwrap();
     (board, binding.unwrap())
 }
 
@@ -772,8 +777,10 @@ async fn dashboard_refuses_an_unsaved_report_before_opening_a_provider() {
         culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
     ] {
         ws.roster = Arc::new(roster);
-        let Err(error) = ws.execution().select_dashboard("pilot", crate::ReportTarget::Exact(&report.snapshot.id))
-        else {
+        let Err(error) = ws.execution().select_dashboard_for(
+            &ws.connections().select("pilot").unwrap(),
+            crate::ReportTarget::Exact(&report.snapshot.id),
+        ) else {
             panic!("a dashboard without a saved report got a live binding");
         };
         assert!(ws.execution().dashboard_live("pilot", &report.snapshot.id, "unissued").await.is_err());

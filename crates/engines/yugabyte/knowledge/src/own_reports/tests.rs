@@ -45,6 +45,7 @@ fn report(rows: &[NativeCounterSet], read: StateSourceCoverage) -> NodeResources
     let rows = rows.iter().map(|row| ReadRow::<Fact> {
         sample: ObservedSample::plain(&source, &row.identity.id, row.scope),
         body: ReadBody::Shared(SharedBody::Counters(row)),
+        receipt: None,
     });
     let read = SavedRead {
         context: NativeReadContext {
@@ -55,6 +56,7 @@ fn report(rows: &[NativeCounterSet], read: StateSourceCoverage) -> NodeResources
             database_writable: None,
         },
         execution: None,
+        description: None,
         source: &ysql_operational_source(NODE),
         capture: &capture,
         dataset: DatasetFields::Operational,

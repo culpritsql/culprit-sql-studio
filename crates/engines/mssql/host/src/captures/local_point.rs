@@ -43,7 +43,7 @@ fn bind_frame(frame: LocalPointFrame, request: &CollectionRequest) -> Result<Fro
         Some(LocalPointSample::DatabasePerformanceCounters(read)) => bind_performance_counters(read)?,
         Some(LocalPointSample::SuspectPages(sample)) => {
             let (source, key) = (sample.source.as_str().to_owned(), sample.key.clone());
-            let fact = super::MssqlFact::SuspectPages(Box::new(sample));
+            let fact = super::MssqlFact::MssqlSuspectPages(Box::new(sample));
             vec![culprit_core::Observation::engine_sample(source, key, fact.into())]
         }
         None => vec![],

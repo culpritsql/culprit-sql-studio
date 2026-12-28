@@ -41,7 +41,7 @@ pub use qualification::{DiagnosticInputQualification, diagnostic_original_input_
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
+#[engine_owners(validate = Self::validate_admission_source)]
 pub enum DiagnosticSourceKind {
     Provider(ProviderIncidentSource),
     NativeFailures,
@@ -52,13 +52,21 @@ pub enum DiagnosticSourceKind {
     Engine(EngineConditionSource),
 }
 impl DiagnosticSourceKind {
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::QueryHistory => Some(crate::engines::admission_ids::MSSQL),
-            Self::Provider(_) | Self::Engine(_) | Self::NativeFailures | Self::Deadlocks | Self::StatementCounters => {
-                None
-            }
+    fn validate_admission_source(
+        &self,
+        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::OwnerWalkResult {
+        if matches!(self, Self::QueryHistory) {
+            use culprit_model::engine_owners::SourceCheck;
+            static QUERY_HISTORY: SourceCheck<culprit_model::EngineId> =
+                SourceCheck { name: "query history", check: DiagnosticSourceKind::source_produces_query_history };
+            visitor.check_admitted_source(&QUERY_HISTORY)?;
         }
+        Ok(())
+    }
+
+    fn source_produces_query_history(id: &culprit_model::EngineId) -> bool {
+        crate::own_policies(id).sources.query_history.is_some()
     }
 
     /// Eligible collection families only; native original headers/rows still establish actual applicability.

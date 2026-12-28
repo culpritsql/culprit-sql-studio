@@ -98,6 +98,9 @@ impl SavedReports for RiverFact {
     type Kind = RiverReport;
     type Report = Made;
     type Read = u32;
+    type SettingRead = ();
+    type Source = SavedCapture<HostDataset>;
+    type Request = ();
     const SAVED: &'static [SavedReportDecl<Self>] = &[
         SavedReportDecl {
             kind: RiverReport::Flood,
@@ -105,6 +108,8 @@ impl SavedReports for RiverFact {
             place: ReportPlace::Database,
             sources: ReadSources::One,
             archive: Archive::Masked("flood"),
+            related: None,
+            attach_option: None,
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: |report, rows, _| {
@@ -120,7 +125,15 @@ impl SavedReports for RiverFact {
                 },
             }),
             window: None,
-            explain: |read| Ok((RiverReport::Flood, levels(read)?, vec![read.only_outcome()?.state])),
+            explain: SavedExplain::WithCompanions(|read, companions| {
+                let mut entries = levels(&read.without_description())?;
+                if let Some(baseline) = companions.baseline()? {
+                    entries.extend(
+                        levels(&baseline.without_description())?.into_iter().map(|entry| format!("before {entry}")),
+                    );
+                }
+                Ok((RiverReport::Flood, entries, vec![read.only_outcome()?.state]))
+            }),
         },
         SavedReportDecl {
             kind: RiverReport::Basin,
@@ -128,18 +141,20 @@ impl SavedReports for RiverFact {
             place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
             sources: ReadSources::All,
             archive: Archive::NoRoute,
+            related: None,
+            attach_option: None,
             local: None,
             window: Some(WindowPart::Memory(WindowMemory {
                 kind: WindowMemoryGrantKind::SessionMemory,
                 participants: |made| (made.0 == RiverReport::Basin).then(|| &*DAMS),
             })),
-            explain: |read| {
+            explain: SavedExplain::Plain(|read| {
                 let Some(RiverFact::Basin(name)) = read.scope else {
                     return Err(DeliveryProblem::UnsupportedSchema.error());
                 };
                 let named = std::iter::once((*name).to_owned()).chain(levels(read)?).collect();
                 Ok((RiverReport::Basin, named, read.outcomes()?.into_iter().map(|source| source.state).collect()))
-            },
+            }),
         },
         SavedReportDecl {
             kind: RiverReport::Mouth,
@@ -147,15 +162,17 @@ impl SavedReports for RiverFact {
             place: ReportPlace::DatabaseOr(&[SharedResourceKind::Instance]),
             sources: ReadSources::Only(&["lower"]),
             archive: Archive::NoRoute,
+            related: Some(WarehousePrimary::CachedStatements),
+            attach_option: None,
             local: None,
             window: Some(WindowPart::Listed),
-            explain: |read| {
+            explain: SavedExplain::Plain(|read| {
                 // What the read recorded about itself has to fit all of its sources.
                 if !read.header().is_valid() || read.header().sources.len() != 2 {
                     return Err(DeliveryProblem::Integrity.error());
                 }
                 Ok((RiverReport::Mouth, levels(read)?, vec![read.only_outcome()?.state]))
-            },
+            }),
         },
     ];
 
@@ -228,7 +245,8 @@ impl ScanFacts<RiverFact> for Scan {
     }
 }
 
-type Reports = Vec<SavedReport<HostFact, RiverReport, HostDataset, Made>>;
+type SavedSource = SavedCapture<HostDataset>;
+type Reports = Vec<SavedReport<HostFact, RiverReport, HostDataset, Made, SavedSource>>;
 
 fn reports() -> Reports {
     bind_saved_reports(Place::<RiverFact, HostFact, RiverReport, Made> {
@@ -241,7 +259,7 @@ fn reports() -> Reports {
     .collect()
 }
 
-fn report(kind: RiverReport) -> SavedReport<HostFact, RiverReport, HostDataset, Made> {
+fn report(kind: RiverReport) -> SavedReport<HostFact, RiverReport, HostDataset, Made, SavedSource> {
     reports().into_iter().find(|report| report.kind == kind).unwrap()
 }
 
@@ -319,11 +337,15 @@ impl Capture {
         Self { rows, scope, ..Self::new(shared(SharedResourceKind::Instance), LOCKS, &[("upper", 1), ("lower", 1)]) }
     }
 
-    fn lend(&self, complete: bool) -> Result<SavedRead<'_, HostFact, HostDataset>> {
+    fn lend(&self, complete: bool) -> Result<SavedRead<'_, HostFact, HostDataset, SavedSource>> {
         self.lend_sources(None, complete)
     }
 
-    fn lend_sources(&self, only: Option<&[&str]>, complete: bool) -> Result<SavedRead<'_, HostFact, HostDataset>> {
+    fn lend_sources(
+        &self,
+        only: Option<&[&str]>,
+        complete: bool,
+    ) -> Result<SavedRead<'_, HostFact, HostDataset, SavedSource>> {
         let rows = self.rows.iter().map(|row| LentRow::stored(row, row.fact.as_ref()));
         SavedRead::lend(&self.source, &self.reference, self.scope.as_ref(), rows, complete, only)
     }
@@ -376,9 +398,24 @@ fn assert_refused<T>(made: Result<T>, problem: DeliveryProblem) {
 #[test]
 fn a_report_gets_the_rows_and_the_source_of_its_capture() {
     let capture = Capture::flood();
-    assert_eq!(capture.lend(true).unwrap().source, "gauges");
+    let lent = capture.lend(true).unwrap();
+    assert_eq!(lent.source, "gauges");
+    assert!(lent.description.is_some());
     let made = capture.explain(RiverReport::Flood, true).unwrap();
     assert_eq!(made, (RiverReport::Flood, vec!["north 3".into(), "south 7".into()], vec![SourceState::Collected]));
+
+    let mut earlier = Capture::flood();
+    earlier.rows = vec![Row::level("gauges", "north", 1)];
+    earlier.source.snapshot.sources[0].records = 1;
+    earlier.source.snapshot.records = 1;
+    let companions = SavedCompanions {
+        baseline: Some(super::SavedBaseline::Ready(earlier.lend(true).unwrap())),
+        ..SavedCompanions::none()
+    };
+    let with_baseline = report(RiverReport::Flood).explain_with(&lent, &companions).unwrap();
+    assert_eq!(with_baseline.1, ["north 3", "south 7", "before north 1"]);
+    assert_eq!(report(RiverReport::Mouth).related, Some(WarehousePrimary::CachedStatements));
+    assert_eq!(report(RiverReport::Flood).related, None);
 }
 
 #[test]
@@ -572,7 +609,7 @@ fn a_later_scan_keeps_a_capture_beside_its_own_facts_if_the_engine_says_how() {
 
 #[test]
 fn a_local_report_shows_the_original_row_and_only_where_it_is_offered() {
-    struct Originals(HostFact, Option<HostFact>);
+    struct Originals(HostFact, Option<HostFact>, CollectionTarget);
     impl SavedRows<HostFact> for Originals {
         fn fact(&self, key: &str) -> Result<&HostFact> {
             (key == "north").then_some(&self.0).ok_or_else(|| DeliveryProblem::Integrity.error())
@@ -583,6 +620,9 @@ fn a_local_report_shows_the_original_row_and_only_where_it_is_offered() {
         fn scope(&self) -> Result<Option<&HostFact>> {
             Ok(self.1.as_ref())
         }
+        fn target_partition(&self) -> (&CollectionTarget, &SourcePartition) {
+            (&self.2, &SourcePartition::Target)
+        }
     }
     let level = || HostFact::River(RiverFact::Level(3));
     let made = Capture::flood().explain(RiverReport::Flood, true).unwrap();
@@ -590,12 +630,12 @@ fn a_local_report_shows_the_original_row_and_only_where_it_is_offered() {
     assert_eq!(local.without_query_grant, WithoutQueryGrant::Refused);
     let shown = |rows: Originals| local.json(&made, &rows, None);
     let alone = json!({ "gauges": 2, "north": 3, "row": "hidden 5", "river": null });
-    assert_eq!(shown(Originals(level(), None)).unwrap(), alone);
-    let whole = shown(Originals(level(), Some(HostFact::River(RiverFact::Basin("whole river"))))).unwrap();
+    assert_eq!(shown(Originals(level(), None, database())).unwrap(), alone);
+    let whole = shown(Originals(level(), Some(HostFact::River(RiverFact::Basin("whole river"))), database())).unwrap();
     assert_eq!(whole["river"], "whole river");
-    assert_refused(shown(Originals(HostFact::Well, None)), DeliveryProblem::Integrity);
+    assert_refused(shown(Originals(HostFact::Well, None, database())), DeliveryProblem::Integrity);
     // What another engine recorded about its read doesn't pass for the river's.
-    assert_refused(shown(Originals(level(), Some(HostFact::Well))), DeliveryProblem::Integrity);
+    assert_refused(shown(Originals(level(), Some(HostFact::Well), database())), DeliveryProblem::Integrity);
     assert!(report(RiverReport::Basin).local.is_none());
 }
 
@@ -681,8 +721,10 @@ fn one_rule_reads_the_rows_of_the_host_and_those_of_a_saved_report() {
         KeptRow::new("south", Reading::Earlier(vec![KeptRow::new("south", Reading::Level(7))])),
     ];
     assert_eq!(highest(&rows), Some(7));
-    let lent: Vec<_> =
-        rows.iter().map(|row| ReadRow { sample: row.sample(), body: ReadBody::Own(&row.reading) }).collect();
+    let lent: Vec<_> = rows
+        .iter()
+        .map(|row| ReadRow { sample: row.sample(), body: ReadBody::Own(&row.reading), receipt: None })
+        .collect();
     assert_eq!(highest(&lent), Some(7));
     assert_eq!(StoredRow::sample(&lent[1]).key, "south");
 }

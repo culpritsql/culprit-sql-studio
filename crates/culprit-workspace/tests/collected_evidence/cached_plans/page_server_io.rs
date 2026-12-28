@@ -34,7 +34,7 @@ async fn exact_page_server_corpus_keeps_original_definition_identity_scope_and_n
         }
         let original = definition(&records[0]);
         let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
+            crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(native),
         )) = &original.fact
         else {
             panic!()
@@ -61,7 +61,7 @@ fn verify_plan(
         )));
         return;
     }
-    let direct = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, source).unwrap();
+    let direct = crate::capture_fixtures::mssql_plan_capture::parse_retained_definition(native, source).unwrap();
     let plan = entry.plan.as_ref().unwrap();
     let io = |plan: &culprit_portable_roster::BuiltinPlan| {
         plan.mssql_facts().and_then(|facts| facts.page_server_io.get(&plan.root.id)).cloned()

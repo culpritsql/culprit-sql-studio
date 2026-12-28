@@ -112,7 +112,7 @@ pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecor
                 point.source(),
                 point.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCdc(Box::new(point)),
+                    crate::capture_fixtures::MssqlFact::MssqlCdc(Box::new(point)),
                 )),
             ))
         })

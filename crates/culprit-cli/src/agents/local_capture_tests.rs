@@ -26,6 +26,8 @@ use culprit_workspace::fixture_admission::recorded::page_server_read_evidence_ca
 use culprit_workspace::{LocalCaptureAnalysisKind, NewConnection, OutboxCaptureReader, ProviderRegistration};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+type MssqlFact = culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, culprit_core::Observation>;
+
 #[test]
 fn local_originals_require_one_explicit_startup_directory_and_never_per_tool_source_configuration() {
     let cli = crate::Cli::try_parse_from([
@@ -57,10 +59,7 @@ fn repeat_change_errors(
     mut records: Vec<TelemetryRecord>,
     count: u32,
 ) -> Vec<TelemetryRecord> {
-    use culprit_core::{
-        ObservationBody,
-        facts::{EngineFact, MssqlFact},
-    };
+    use culprit_core::{ObservationBody, facts::EngineFact};
     let template = records
         .iter()
         .find_map(|record| {
@@ -184,9 +183,9 @@ async fn call(server: &culprit_mcp::CulpritMcp, id: &str) -> (bool, serde_json::
     analyze(
         server,
         id,
-        culprit_workspace::LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
-        ),
+        culprit_workspace::LocalCaptureAnalysisKind::Engine(culprit_core::EngineReportKind::Mssql(
+            culprit_mssql::own_reports::MssqlReportKind::PageServerReads,
+        )),
     )
     .await
 }

@@ -1,4 +1,4 @@
-use crate::retained_synthesis::collected_resources::engine_report_in;
+use crate::retained_synthesis::collected_resources::{ReportCompanions, engine_report_in, engine_report_with_in};
 use crate::{
     EngineReport, EngineReportKind, WindowTelemetry, evidence::EvidenceCapture, telemetry::SnapshotDataset,
     warehouse_projection::BuiltinWarehouseProjection,
@@ -6,8 +6,8 @@ use crate::{
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::error::Result;
 use culprit_protocol::{
-    DiagnosticCaptureRef, WarehouseProjection, WarehouseWindowGap, WindowEngineReport, WindowJobsPoint,
-    WindowMemoryGrantPoint, WindowNativeClock, saved_report::SavedWindow,
+    DiagnosticCaptureRef, WarehousePrimary, WarehouseProjection, WarehouseWindowGap, WindowEngineReport,
+    WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock, saved_report::SavedWindow,
 };
 
 pub(super) struct WindowCapture<'a> {
@@ -44,12 +44,9 @@ impl WindowCapture<'_> {
                         section: culprit_model::presentation::section::public_jobs(&analysis.section),
                     });
                 }
-                dataset => {
+                _ => {
                     for (kind, part) in EngineReportKind::in_windows(source) {
-                        self.append_report(kind, part, telemetry, gaps)?;
-                    }
-                    if let Some(read) = projection.operational_read(dataset) {
-                        self.append_native(read, captures, projection, telemetry, gaps)?;
+                        self.append_report(kind, part, captures, projection, telemetry, gaps)?;
                     }
                 }
             }
@@ -76,10 +73,32 @@ impl WindowCapture<'_> {
         &self,
         kind: EngineReportKind,
         part: &SavedWindow<EngineReport>,
+        captures: &[&EvidenceCapture],
+        projection: &BuiltinWarehouseProjection,
         telemetry: &mut WindowTelemetry,
         gaps: &mut Vec<WarehouseWindowGap>,
     ) -> Result<()> {
-        let report = engine_report_in(self.capture, self.roster, kind).map(|analysis| analysis.report);
+        let report = if kind.saved().and_then(|saved| saved.related) == Some(WarehousePrimary::CachedStatements) {
+            let definitions = captures.iter().copied().find(|candidate| {
+                candidate.range_id() != self.capture.range_id()
+                    && candidate.families().contains(&EvidenceFamily::ObjectDefinitions)
+                    && candidate
+                        .source()
+                        .observation
+                        .snapshot()
+                        .is_some_and(|snapshot| projection.spill_definitions(snapshot.dataset))
+            });
+            // The definitions only name the statements. The counters are explained without them too.
+            definitions
+                .and_then(|definitions| {
+                    let companions = ReportCompanions { object_definitions: Some(definitions), ..Default::default() };
+                    engine_report_with_in(self.capture, companions, self.roster, kind).ok()
+                })
+                .map_or_else(|| engine_report_with_in(self.capture, ReportCompanions::default(), self.roster, kind), Ok)
+                .map(|analysis| analysis.report)
+        } else {
+            engine_report_in(self.capture, self.roster, kind).map(|analysis| analysis.report)
+        };
         let (native_clock, read_complete) = (self.native_clock.clone(), self.capture.is_read_complete());
         match part {
             SavedWindow::Listed => {

@@ -2,13 +2,12 @@
 //! asks. If a question doesn't fit, nobody asks it, and the incident never says what it was meant to find out.
 
 use super::activity_routes::page_targets::{holder_focus, polled_request, writer_focus};
-use culprit_collector::{capture_binding::ManifestWithBinding, collection_files::MAX_MANIFEST_BYTES};
-use culprit_core::telemetry::EngineFocus;
-use culprit_core::telemetry::{
+use crate::telemetry::{
     ActivityRequestFocus, CollectionManifest, CollectionRequest, CollectionSelection, CurrentExecutionPrerequisite,
-    DiagnosticFocus, DiagnosticInvestigationLineage, MssqlDiagnosticFocus, MssqlPrerequisite, SessionNativeContext,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    DiagnosticFocus, DiagnosticInvestigationLineage, EngineFocus, MssqlDiagnosticFocus, MssqlPrerequisite,
+    SessionNativeContext, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
+use culprit_collector::{capture_binding::ManifestWithBinding, collection_files::MAX_MANIFEST_BYTES};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, ClientName, Counter, Digest, OriginalName,
     plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION},

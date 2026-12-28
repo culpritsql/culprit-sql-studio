@@ -1,6 +1,7 @@
 //! Genuine owned native TVP -> production selected reader -> unchanged local canonical originals -> shared Gold.
 //! The answer is manually recorded; no cost receipt, automatic controller admission or harmful-reuse claim exists.
 
+use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use culprit_mssql::request_work::execution_profile::{ExecutionInputRows, ExecutionProfileAvailability};
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
@@ -285,7 +286,7 @@ fn require_serial_tvp(capture: &Captured, answer: &CurrentExecutionProfileAnswer
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
             )),
         ..
     }) = &row.record
@@ -414,7 +415,7 @@ fn verify_gold(
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+                crate::capture_fixtures::MssqlFact::MssqlCurrentExecutionProfile(point),
             )),
         ..
     }) = &row.record

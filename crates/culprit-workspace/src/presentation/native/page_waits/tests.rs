@@ -1,8 +1,7 @@
 use super::*;
+use crate::capture_fixtures::MssqlFact;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_evidence;
-use crate::reports::mssql::PageWaitReport;
-use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest};
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
@@ -12,16 +11,20 @@ use culprit_model::{
     request_code::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     t,
 };
+use culprit_mssql::presentation::{
+    PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport,
+};
 use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
+
+fn page_waits(report: &PageWaitReport) -> String {
+    culprit_mssql::presentation::page_waits(report, culprit_checks::blocking::code_note)
+}
 
 fn report(sql: DefinitionPayload) -> PageWaitReport {
     let (source, _) = page_writer_evidence(PageWriterCase::TargetWriter);
     let SourceObservation::Snapshot {
         header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                focus, ..
-            })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. })),
         ..
     } = source.observation
     else {
@@ -266,5 +269,5 @@ fn task_request_output_preserves_common_count_and_unicode_detail_limits() {
     assert!(!output.contains('\x1b'));
     assert!(output.contains("label\\n\\u{1b}[31m"));
     assert!(!output.contains(&"x".repeat(101)));
-    assert!(output.chars().count() < 4 * super::super::OBSERVATION_DETAIL_CHARS);
+    assert!(output.chars().count() < 4 * super::OBSERVATION_DETAIL_CHARS);
 }

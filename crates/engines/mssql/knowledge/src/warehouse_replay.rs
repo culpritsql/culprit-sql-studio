@@ -1,7 +1,8 @@
 //! Evidence eligibility for warehouse replay.
-use crate::{dataset::MssqlDataset, plan_cache::memory::CacheEntryMemoryFocus};
+use crate::{dataset::MssqlDataset, facts::MssqlFact, plan_cache::memory::CacheEntryMemoryFocus};
 use culprit_protocol::{
-    CollectionTarget, DiagnosticCaptureRef, QueryHistoryDescription, SourcePartition, WarehousePrimary,
+    CollectionTarget, DatasetFields, DiagnosticCaptureRef, QueryHistoryDescription, SourcePartition, WarehousePrimary,
+    captured_snapshot::HeaderSource, own_focus::BuildsOn, source_observation::CollectionSource,
 };
 
 /// A declaration on the authenticated primary only permits opening a candidate companion.
@@ -13,6 +14,38 @@ pub enum PrimaryObservation<'a> {
         activity: Option<&'a DiagnosticCaptureRef>,
     },
     History(&'a QueryHistoryDescription),
+}
+
+pub fn companion_primary<Source, Request, Row>(
+    source: &Source,
+    scope: Option<&MssqlFact<Request, Source, Row>>,
+) -> Option<WarehousePrimary>
+where
+    Source: CollectionSource + HeaderSource<NativeDataset: From<MssqlDataset> + PartialEq>,
+    MssqlFact<Request, Source, Row>: BuildsOn,
+{
+    let (target, partition) = source.target_partition();
+    if let Some(history) = source.query_history() {
+        return PrimaryObservation::History(history).companion_primary(target, partition);
+    }
+    let snapshot = source.operational_header()?;
+    let dataset = [
+        MssqlDataset::QueryCompilation,
+        MssqlDataset::CachedRuntime,
+        MssqlDataset::PageWaitTargets,
+        MssqlDataset::CacheEntryMemory,
+    ]
+    .into_iter()
+    .find(|&candidate| snapshot.dataset == DatasetFields::Native(candidate.into()))?;
+    let cache_focus = match scope {
+        Some(MssqlFact::CacheEntryMemoryScope { focus }) if source.execution_context().is_none() => {
+            Some(focus.as_ref())
+        }
+        _ => None,
+    };
+    let activity = scope.and_then(BuildsOn::built_from).map(|built| built.poll);
+    PrimaryObservation::Snapshot { dataset, cache_focus, activity: activity.as_ref() }
+        .companion_primary(target, partition)
 }
 
 impl PrimaryObservation<'_> {

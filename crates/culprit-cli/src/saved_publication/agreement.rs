@@ -245,7 +245,9 @@ impl QueryAccess for EveryStatement {
 /// What the app's window receives of the latest scan.
 fn app_record(ws: &Workspace) -> Value {
     let scope = ws.connections().get("demo").unwrap().preference_scope;
-    ws.report_for_app("demo", &scope, ReportTarget::Latest(Default::default())).unwrap().unwrap().0
+    let connections = ws.connections();
+    let selected = connections.displayed_target("demo", &scope).unwrap();
+    ws.report_for_app(&selected, ReportTarget::Latest(Default::default())).unwrap().unwrap().0
 }
 
 /// The last cell of a Markdown table's row.

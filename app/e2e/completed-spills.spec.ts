@@ -12,7 +12,7 @@ const TITLE = english["view.completed_spills.title"];
 async function inject(page: Page, read: CachedRuntimeRead | null, view: CompletedSpillReport | null, source?: SourceOutcome) {
   await waitForReport(page);
   await page.evaluate(async ({ read, view, source, path }) => {
-    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
+    const { getState, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
@@ -21,7 +21,7 @@ async function inject(page: Page, read: CachedRuntimeRead | null, view: Complete
       ...(read ? [{ source: "statement-runtime-cache", scope: "database" as const, body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "cached-runtime" as const, data: read } } } }] : []),
     ];
     removeDetail(report, "completed_spills");
-    if (view) setNative(report, { kind: "completed_spills", body: view });
+    if (view) setOwn(report, { engine: "mssql", report: { kind: "completed_spills", body: view } });
     report.snapshot.sources = source ? [source] : [];
     setState({ report: { ...state.report, report } });
   }, { read, view, source, path: "/e2e/report-store.ts" });

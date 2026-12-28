@@ -94,7 +94,7 @@ fn explain(
     })
 }
 
-fn original<'a>(
+pub(super) fn original<'a>(
     read_key: &str,
     records: u32,
     positions: impl Iterator<Item = &'a CompletedSpillReference>,

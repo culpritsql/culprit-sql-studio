@@ -9,7 +9,7 @@ use scripted::table_memory as rows;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::table_memory_selection(Box::new(rows::selection())),
+        selection: crate::selections::table_memory_selection(Box::new(rows::selection())),
         budget: CollectionBudget::default(),
     }
 }
@@ -42,7 +42,7 @@ async fn original_local_factory_profile_retains_exact_kibibytes_known_role_and_e
         let records = single_page(source.as_mut()).await;
         let [TelemetryRecord::Operational(row)] = records.as_slice() else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTableMemory(point),
+            crate::MssqlFact::MssqlTableMemory(point),
         )) = &row.body
         else {
             panic!()
@@ -74,12 +74,7 @@ async fn missing_dmv_row_preserves_original_selected_header_without_synthetic_me
     assert!(single_page(source.as_mut()).await.is_empty());
     let SourceObservation::Snapshot {
         snapshot,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
-                target,
-                metadata,
-                ..
-            })),
+        scope: Some(culprit_core::facts::EngineFact::Mssql(crate::MssqlFact::TableMemoryScope { target, metadata, .. })),
         ..
     } = &description.observation
     else {

@@ -7,7 +7,6 @@
 use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftSide};
 use culprit_model::{hide_secrets, without_secrets};
 
-use crate::reports::mssql::QueryStoreStatementExplanation;
 use culprit_core::actual::explain_page_reads;
 use culprit_core::{Report, ReportSection, ResolvedReport, SectionSet, SnapshotDraft};
 use culprit_model::disclosure::SqlDisclosure;
@@ -41,15 +40,6 @@ fn bound_page_server_reads(reads: &mut String) {
     if culprit_model::Counter::from_native_decimal(reads).is_none() {
         *reads = culprit_model::REDACTED_PLACEHOLDER.to_owned();
     }
-}
-
-/// A stored prefix can end inside a quoted value or an identifier. Only a complete
-/// statement carries enough context for the redactor.
-pub(super) fn query_store_preview(statement: &QueryStoreStatementExplanation, policy: SqlDisclosure) -> Option<String> {
-    if statement.preview_truncated && !policy.allows_original() {
-        return None;
-    }
-    statement.preview.as_deref().map(|sql| policy.sql(sql).into_owned())
 }
 
 /// The sections of a shared report, read again from its own snapshot, so that one place decides what is hidden. A
@@ -671,9 +661,9 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure) 
 
 #[cfg(test)]
 mod tests {
-    use crate::reports::mssql::QueryStoreStatementExplanation;
     use culprit_model::i18n::ReportText;
     use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
+    use culprit_mssql::presentation::QueryStoreStatementExplanation;
 
     use super::*;
 
@@ -760,12 +750,12 @@ mod tests {
             unavailable_explanation: None,
             explanation: culprit_model::i18n::ReportText::display_only(""),
         };
-        assert!(query_store_preview(&statement, policy).is_none());
+        assert!(culprit_mssql::presentation::page_server_reads::query_store_preview(&statement, policy).is_none());
 
         let complete = "SELECT 'tenant_private_literal'";
         statement.preview = Some(complete.into());
         statement.preview_truncated = false;
-        let shown = query_store_preview(&statement, policy).unwrap();
+        let shown = culprit_mssql::presentation::page_server_reads::query_store_preview(&statement, policy).unwrap();
         assert_eq!(shown, policy.sql(complete));
         assert!(!shown.contains("tenant_private_literal"));
     }

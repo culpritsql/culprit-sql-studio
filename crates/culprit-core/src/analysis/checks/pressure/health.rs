@@ -24,7 +24,6 @@ pub(super) fn grade_on_evidence(snapshot: &mut Snapshot) {
 
 pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess) {
     let selected = snapshot.options.as_ref().map(|o| o.window_in_minutes());
-    let pressure = crate::native_spec(access.resolved()).pressure();
     culprit_checks::health::select_measurements(
         &mut snapshot.resources,
         snapshot.deadlocks.as_mut(),
@@ -39,7 +38,13 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
             access.resolved(),
         );
     }
-    pressure.refresh_resource_signals(&snapshot.resources, &snapshot.taken_at, selected, &mut snapshot.pressure);
+    crate::engines::pressure::refresh_resource_signals(
+        &access.resolved().id(),
+        &snapshot.resources,
+        &snapshot.taken_at,
+        selected,
+        &mut snapshot.pressure,
+    );
 }
 
 #[cfg(test)]

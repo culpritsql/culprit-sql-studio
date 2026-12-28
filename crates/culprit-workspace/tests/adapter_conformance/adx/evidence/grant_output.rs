@@ -125,7 +125,7 @@ async fn missing_output_counter_or_grant_holder_remains_an_original_counted_gap_
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ExecutionGrant(waiter),
+                        crate::capture_fixtures::MssqlFact::ExecutionGrant(waiter),
                     )),
                 ..
             }) = &surviving.row().record

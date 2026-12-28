@@ -3,7 +3,7 @@ use super::CachedStatementRuntime;
 use crate::{
     facts::{
         MssqlFact,
-        snapshot::{FactIn, OwnRow, OwnSource, SnapshotSample},
+        snapshot::{FactIn, FactRow, OwnSource, SnapshotSample},
     },
     plan_cache::definitions::scope::OriginalDefinitions,
     plan_capture::cache::{CacheRead, CacheSource},
@@ -145,7 +145,7 @@ pub trait RuntimeSample: SnapshotSample {
     fn cached_runtime(&self) -> Option<&CachedStatementRuntime>;
 }
 
-impl<Row: OwnRow> RuntimeSample for Row {
+impl<Row: FactRow> RuntimeSample for Row {
     fn cached_runtime(&self) -> Option<&CachedStatementRuntime> {
         let MssqlFact::MssqlCachedRuntime(sample) = self.native_fact()? else { return None };
         Some(sample)
@@ -385,7 +385,7 @@ pub fn cached_statement_read_id(capture: &CaptureIdentity) -> Result<String> {
 }
 
 /// Live cache reads can have an opaque caller ID without an archive revision.
-pub(in crate::plan_cache) fn valid_cache_capture(capture: &CaptureIdentity) -> bool {
+pub(crate) fn valid_cache_capture(capture: &CaptureIdentity) -> bool {
     valid_key(&capture.observation_id)
         && capture.revision.as_ref().is_none_or(|revision| {
             [&revision.outbox_id, &revision.owner_epoch, &revision.sequence].into_iter().all(|field| valid_key(field))

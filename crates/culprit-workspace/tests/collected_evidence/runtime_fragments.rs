@@ -1,6 +1,9 @@
 use super::fixture::Fixture;
 use super::*;
-use crate::capture_fixtures::queries::query_runtime_fragment_evidence;
+use crate::capture_fixtures::{
+    own_reports,
+    queries::{query_runtime_fragment_evidence, query_runtime_fragments_for},
+};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::derived_diagnosis::CollectedRuntimeTimeTotal;
 use culprit_model::{
@@ -9,7 +12,7 @@ use culprit_model::{
 };
 #[tokio::test]
 async fn unknown_duration_mean_keeps_exact_population_executions_and_original_endpoints_and_the_time_of_the_others() {
-    let (source, records) = query_runtime_fragment_evidence(true);
+    let (source, records) = query_runtime_fragments_for(culprit_portable_roster::engine_ids::MSSQL, true);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
     let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
@@ -25,7 +28,7 @@ async fn unknown_duration_mean_keeps_exact_population_executions_and_original_en
     assert_eq!((workload.total_executions, workload.total_time_ms), (5.0, 3.0));
     assert!(result.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::DurationUnavailable));
     let runtime = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
-    let report = culprit_workspace::collected_resources::query_runtime_fragments(&runtime).unwrap();
+    let report = own_reports::runtime_fragments::unpacked(&runtime).unwrap().report;
     assert_eq!(report.entries.len(), 2);
     assert_eq!(report.entries[0].executions, "2");
     assert_eq!(report.entries[1].executions, "3");

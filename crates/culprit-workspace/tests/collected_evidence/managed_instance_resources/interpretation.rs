@@ -52,7 +52,7 @@ fn denied_unsupported_empty_and_partial_native_sources_keep_their_independent_qu
             header: SampleHistoryHeader::BoundedSource { coverage, .. },
             scope:
                 Some(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope { .. },
+                    crate::capture_fixtures::MssqlFact::MssqlManagedInstanceResourcesScope { .. },
                 )),
         } = &source.observation
         else {
@@ -123,7 +123,7 @@ fn foreign_source_unknown_reader_or_changed_native_values_cannot_supply_the_repo
                 let SourceObservation::SampleHistory {
                     scope:
                         Some(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+                            crate::capture_fixtures::MssqlFact::MssqlManagedInstanceResourcesScope(history),
                         )),
                     ..
                 } = &mut source.observation

@@ -84,3 +84,83 @@ impl Check for Reports {
         CaptureFinding { too_large: false }.run_in(snapshot, engine, plans).into_iter().flat_map(self.0).collect()
     }
 }
+
+pub(in crate::checks_synthesis) mod mssql_explanations {
+    use culprit_core::evidence::NativeProjection;
+    use culprit_core::retained_synthesis::checks_synthesis::explanations::Explanation;
+    use culprit_evidence::original_projection::{
+        admit_records_in,
+        state::{CapturedRows, SnapshotEnvelope},
+    };
+    use culprit_model::{Engine, Result, Roster, error_detail::DeliveryProblem, locate_error};
+    use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident};
+
+    fn operational_point<'a>(
+        original: &'a NativeProjection<'a>,
+        position: usize,
+    ) -> Result<&'a culprit_core::Observation> {
+        original
+            .records()
+            .get(position)
+            .and_then(|row| row.row().record.operational())
+            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
+    }
+
+    pub fn request_memory(
+        original: &NativeProjection<'_>,
+        position: usize,
+        owner: Engine,
+        roster: &Roster,
+    ) -> Result<Explanation> {
+        let description = original.source();
+        admit_records_in(description, original.records().iter().map(|record| record.row()), roster)?;
+        let access = description.admitted_access(owner, roster)?;
+        let (_, coverage) = description.sole_source()?;
+        let entries = CapturedRows::<culprit_core::Observation>::verified_receipts(original)?;
+        let point = operational_point(original, position)?;
+        memory::incident::explain_recorded(
+            description,
+            &point.key,
+            coverage,
+            original.is_read_complete(),
+            &entries,
+            access,
+        )
+    }
+
+    pub fn compilation(original: &NativeProjection<'_>, position: usize) -> Result<Explanation> {
+        let point = operational_point(original, position)?;
+        let (outcome, observations) =
+            CapturedRows::<culprit_core::Observation>::verified_observations(original, &point.source)?;
+        let context = original.source().snapshot_read_context()?;
+        compiler::explain_recorded_point(
+            point,
+            &context,
+            &observations,
+            &outcome,
+            &original.reference(position)?,
+            culprit_checks::blocking::code_note,
+        )
+    }
+
+    pub fn writers(original: &NativeProjection<'_>, position: usize, owner: Engine) -> Result<Explanation> {
+        let input = CapturedRows::<culprit_core::Observation>::from_single_original(original)?;
+        incident::recorded_writers(
+            original.source(),
+            input.focused_point(position)?,
+            &input.outcome()?,
+            owner,
+            &original.reference(position)?,
+        )
+    }
+
+    pub fn holders(original: &NativeProjection<'_>, position: usize) -> Result<Explanation> {
+        let input = CapturedRows::<culprit_core::Observation>::from_single_original(original)?;
+        incident::recorded_holders(
+            original.source(),
+            input.focused_point(position)?,
+            &input.outcome()?,
+            &original.reference(position)?,
+        )
+    }
+}

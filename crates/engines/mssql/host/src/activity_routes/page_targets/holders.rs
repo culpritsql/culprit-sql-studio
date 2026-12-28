@@ -1,6 +1,6 @@
 //! Composed holder binding, evidence compatibility and identity-receipt conformance over `MssqlBinding`.
 
-use culprit_core::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::MssqlDiagnosticFocus;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
 };
@@ -12,11 +12,8 @@ use crate::assertions::{
     compatible_read::{require_readable_source, require_successful_reads},
     page_holder::{NativeHolderEvidence, identity_receipt::*, validate_actual_points},
 };
-use culprit_core::{
-    Observation, ObservationBody,
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
+use crate::{EngineFact, MssqlFact, telemetry::*};
+use culprit_core::{Observation, ObservationBody};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -128,7 +125,7 @@ async fn capture_holder(
 ) -> (NativeReadContext, PageTaskHolderObservation) {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::page_task_holders_selection(Box::new(focus.clone())),
+        selection: crate::selections::page_task_holders_selection(Box::new(focus.clone())),
         budget: CollectionBudget::default(),
     };
     let (provider, _) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();

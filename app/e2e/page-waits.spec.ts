@@ -32,18 +32,18 @@ function fixture(): { evidence: PageWaitSnapshot; report: PageWaitReport } {
 async function inject(page: Page, evidence: PageWaitSnapshot | null, view: PageWaitReport | null, source: SourceOutcome) {
   await waitForReport(page);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
+    const { getState, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
     if (!report.snapshot.scan_request) throw new Error("The fixture scan options must be present");
-    report.snapshot.scan_request.collect_page_wait_targets = true;
+    report.snapshot.scan_request.optional_sources = [PAGE_SOURCE];
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "page-waits", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
     removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory", "page_waits");
-    if (view) setNative(report, { kind: "page_waits", body: view });
+    if (view) setOwn(report, { engine: "mssql", report: { kind: "page_waits", body: view } });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source });
 }

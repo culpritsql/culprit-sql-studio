@@ -6,7 +6,7 @@ use culprit_mssql::resources::performance::{self, validate_database_performance_
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::OwnedCaptures;
-use culprit_core::telemetry::*;
+use crate::telemetry::*;
 use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_mssql::catalog::settings::SettingsCatalog;
 use culprit_mssql_provider::native_test_support::{
@@ -124,7 +124,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
                 snapshot,
                 scope:
                     Some(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, .. },
+                        crate::MssqlFact::DatabasePerformanceCountersScope { native_database, .. },
                     )),
                 ..
             } = &source.observation

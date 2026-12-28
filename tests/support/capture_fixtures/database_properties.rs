@@ -119,7 +119,7 @@ pub fn database_properties_evidence(case: DatabasePropertiesCase) -> (Collection
             DATABASE_PROPERTIES_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::DatabaseProperties(Box::new(point)),
+                crate::capture_fixtures::MssqlFact::DatabaseProperties(Box::new(point)),
             )),
         ))]
     };

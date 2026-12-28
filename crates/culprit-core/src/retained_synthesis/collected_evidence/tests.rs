@@ -198,7 +198,7 @@ fn suspect_page_history_is_a_selected_report_for_every_coverage_state() {
         };
         snapshot.records = coverage.records;
         snapshot.sources = vec![coverage];
-        assert!(super::native_operations::selected_publication(&source).unwrap().is_some());
+        assert!(crate::telemetry::publication::observation(&source).is_ok());
     }
 }
 

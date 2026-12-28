@@ -177,10 +177,16 @@ async fn saved_connection_association_never_borrows_current_database_route_membe
         }
         batch.validate(&options()).expect("the current native population fixture must remain coherent");
         let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-        let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
-        let report = attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis)
-            .await
-            .unwrap_or_else(|error| panic!("{changed}: {error:?}"));
+        let analysis =
+            captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters)).await;
+        let report = attach(
+            &workspace,
+            "shop",
+            mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters),
+            analysis,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{changed}: {error:?}"));
         assert_original(&report, &source);
         assert_eq!(selected(&report).context.as_ref().unwrap().native().unwrap().partition, source.partition);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
@@ -201,11 +207,12 @@ async fn wrong_saved_connection_or_shared_counter_dataset_refuses_before_the_nat
             .connections()
             .add(crate::observed::fixture_reader("foreign-connection", &captured.source().target.engine()))
             .unwrap();
-        let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
+        let analysis =
+            captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters)).await;
         let result = attach(
             &workspace,
             if wrong == "connection" { "foreign-connection" } else { "shop" },
-            ScanAttachment::DATABASE_PERFORMANCE_COUNTERS,
+            mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters),
             analysis,
         )
         .await;
@@ -232,9 +239,16 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
         }
         let (_home, workspace, state) =
             captured.workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
-        let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
-        let error =
-            attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis).await.unwrap_err();
+        let analysis =
+            captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters)).await;
+        let error = attach(
+            &workspace,
+            "shop",
+            mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters),
+            analysis,
+        )
+        .await
+        .unwrap_err();
         if conflict {
             assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         } else {
@@ -251,8 +265,16 @@ async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     let (source, rows) = database_performance_counter_evidence(Case::Exact);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
-    let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
-    let report = attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis).await.unwrap();
+    let analysis =
+        captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters)).await;
+    let report = attach(
+        &workspace,
+        "shop",
+        mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters),
+        analysis,
+    )
+    .await
+    .unwrap();
     let shared = shared_replay(&workspace, &report);
     assert_same_section(Some(all(&shared)), Some(all(&report)));
     assert_eq!(original(&shared), original(&report));
@@ -327,8 +349,16 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
         .unwrap()
         .state = SourceState::Partial;
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-    let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
-    let report = attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis).await.unwrap();
+    let analysis =
+        captured.read(mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters)).await;
+    let report = attach(
+        &workspace,
+        "shop",
+        mssql_attachment(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters),
+        analysis,
+    )
+    .await
+    .unwrap();
     let shared = &all(&report)[0];
     assert_eq!(shared.source_state, Some(SourceState::Partial));
     assert!(shared.context.is_none(), "scan points cannot borrow the selected capture's original clock or owner");

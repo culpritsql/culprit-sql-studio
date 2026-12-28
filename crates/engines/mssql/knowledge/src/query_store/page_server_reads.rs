@@ -63,6 +63,7 @@ impl OwnRemoteReads for PageServers {
 
     type Statistics = PageServerReadStatistics;
     type Summary = PageServerReadSummary;
+    type RequestExplanation = report::PageServerReadExplanation;
 
     fn knows(history: &QueryHistoryDescription) -> bool {
         declared_availability(Some(history)).is_ok()
@@ -110,6 +111,10 @@ impl OwnRemoteReads for PageServers {
 
     fn withheld() -> SharingGap {
         SharingGap { source: QUERY_STORE.id, reason: message!("view.page_server_reads.invalid") }
+    }
+
+    fn explain_request(pages: &str) -> culprit_model::Result<Self::RequestExplanation> {
+        report::explain_request(pages)
     }
 }
 

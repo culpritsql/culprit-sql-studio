@@ -377,7 +377,7 @@ def verify_foundation_dependencies(*, include_knowledge=True):
     verify("culprit-check-kit", ALL_FEATURES, PORTABLE_FORBIDDEN, target="all", edges="normal,build,dev")
 
     if include_knowledge:
-        verify_knowledge_consumers("culprit-mssql", {"culprit-core", KNOWLEDGE_ROSTER, "culprit-mssql-provider"})
+        verify_knowledge_consumers("culprit-mssql", {KNOWLEDGE_ROSTER, "culprit-mssql-provider", "culprit-mssql-host"})
         verify_knowledge_consumers(KNOWLEDGE_ROSTER, {"culprit-core"})
 
 
@@ -408,7 +408,7 @@ def final_knowledge_rules(root):
         if owner == family:
             consumers = {packages[client] for client in FAMILY_CLIENTS}
         else:
-            consumers = {"culprit-core", KNOWLEDGE_ROSTER, f"culprit-{owner}-provider", f"culprit-{owner}-host"}
+            consumers = {KNOWLEDGE_ROSTER, f"culprit-{owner}-provider", f"culprit-{owner}-host"}
             if owner in FAMILY_CLIENTS:
                 allowed |= {packages[family], scopes[family]}
         yield owner, package, allowed, consumers
@@ -475,18 +475,18 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
             allowed_consumers[owner] = {"culprit-workspace"}
         elif owner != STORE_REGISTRY and owner.startswith(READER_ADAPTER_PREFIXES):
             allowed_consumers[owner] = {"culprit-workspace", STORE_REGISTRY}
+    core_forbidden = PORTABLE_ENGINE_PACKAGES | {"culprit-mssql"} | {f"culprit-{owner}-knowledge" for owner in (*ENGINE_DIRS, "postgres-family")}
     for consumer in workspace.packages:
         for alias, declarations in workspace.dependencies(consumer).items():
             for dependency in declarations:
                 owner = dependency.get("package", alias)
-                if owner in allowed_consumers and consumer not in allowed_consumers[owner]:
+                if (owner in allowed_consumers and consumer not in allowed_consumers[owner]) or (consumer == "culprit-core" and owner in core_forbidden):
                     raise RuntimeError(f"{consumer} directly depends on {owner} outside its composition boundary")
         for site, kind, alias, declaration in dependency_entries(workspace.packages[consumer]):
             spec = resolve_spec(workspace.workspace, alias, declaration, f"{consumer}: {site}")
             if kind == "dev-dependencies" and spec.get("package", alias) in hosts and (
                     consumer not in HOST_TESTERS or set(spec.get("features", [])) != {"test-support"}):
                 raise RuntimeError(f"{consumer} [{site}]: only the tests of {sorted(HOST_TESTERS)} may name a host, for its test-support")
-    # Core binds SQL Server's plans, but only their owner parses the XML.
     if "culprit-core" in workspace.packages:
         for alias, declarations in workspace.dependencies("culprit-core", include_dev=True).items():
             for dependency in declarations:
@@ -4943,17 +4943,16 @@ def verify_typed_capture_envelopes(root, rust):
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureAnalysisKind",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "ConnectionOutcomes",
           "Jobs", "Replication", "CurrentRequestWork", "StatementWork", "MaintenanceProgress", "Storage",
-          "Blocking", "SessionCensus", "WaitCounters", "CatalogObjects", "CatalogMeasurements", "Engine"}
-         | ENGINE_VARIANTS),
+          "Blocking", "SessionCensus", "WaitCounters", "CatalogObjects", "CatalogMeasurements", "Engine"}),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureReadPlan",
          {"IncidentHistory", "SourceOverhead", "ResourceSamples", "Replication", "Activity", "QueryRuntime",
           "QueryWaits", "Snapshot", "Blocking"}),
         ("crates/culprit-workspace/src/local_captures.rs", "LocalCapturedAnalysis",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "Replication",
-          "Snapshot", "Blocking", "SessionCensus", "WaitCounters", "Catalog", "History"} | ENGINE_VARIANTS),
+          "Snapshot", "Blocking", "SessionCensus", "WaitCounters", "Catalog", "History", "Settings", "QueryHistory"}),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalSnapshotReport",
          {"ConnectionOutcomes", "Jobs", "CurrentRequestWork", "StatementWork", "MaintenanceProgress",
-          "Storage", "Engine"} | ENGINE_VARIANTS),
+          "Storage", "Engine"}),
         ("crates/culprit-protocol/src/capture.rs", "SourceCompletionFields", STRUCTURAL_SOURCE_COMPLETIONS),
         ("crates/culprit-protocol/src/capture.rs", "ObservationFrame", {"Snapshot", "History"}),
         ("crates/culprit-protocol/src/capture.rs", "CollectionReadFields", {"Page", "Stopped"}),

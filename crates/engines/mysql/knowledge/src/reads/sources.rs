@@ -377,12 +377,9 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     query_history: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
-        session_memory: &[SESSION_MEMORY.name],
-        page_wait_targets: &[],
-        task_space: &[],
-        memory_failures: &[],
         native_failures: &[NATIVE_FAILURES.name, SCHEDULED_EVENTS.name],
         shared_resources: &[Source::SHARED_RESOURCE_DETAILS.name],
+        own: &[SESSION_MEMORY.name],
     },
     in_app: &[("MYSQL_SCHEDULED_EVENTS", SCHEDULED_EVENTS.name), ("SESSION_MEMORY", SESSION_MEMORY.name)],
 };

@@ -1,8 +1,6 @@
 use super::attach_storage;
-use culprit_core::{
-    ObservationBody, SnapshotNative,
-    facts::{EngineFact, MssqlFact},
-};
+use crate::{EngineFact, MssqlFact};
+use culprit_core::{ObservationBody, SnapshotNative};
 use culprit_model::Coverage;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, identity::DatabaseIdentity};
 use culprit_mssql::operations::storage::{FILE_CAPACITY, LOG_CAPACITY, OperationalScan, SettledOperation};

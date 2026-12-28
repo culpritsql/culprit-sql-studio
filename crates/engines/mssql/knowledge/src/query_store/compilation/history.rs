@@ -31,6 +31,12 @@ pub struct CompileHistory {
     pub memory: Option<CompilationMemory>,
 }
 
+impl culprit_model::own_facts::OwnQuery for CompileHistory {
+    fn compilation_memory(&self) -> Option<CompilationMemory> {
+        self.memory
+    }
+}
+
 pub struct Compilation {
     pub identity: NativeQueryIdentity,
     pub statement: DefinitionPayload,

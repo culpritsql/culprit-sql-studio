@@ -7,7 +7,7 @@ use culprit_model::{i18n::MessageValue, message};
 use super::{OwnerFacts, SqlitePlanRule};
 
 pub(super) static CONTRIBUTIONS: PlanContributions<OwnerFacts> =
-    PlanContributions { runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
+    PlanContributions { runtime_inputs: None, project_type_schema: None, insights, view: |_, _, _| Ok(()) };
 
 fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<PlanInsight>) -> Result<()> {
     let grammar = input.policy.grammar();
