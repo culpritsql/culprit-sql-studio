@@ -554,6 +554,54 @@ async fn exact_report_actions_cannot_export_or_verify_the_default_view_with_the_
 }
 
 #[tokio::test]
+async fn displayed_and_named_reads_share_the_same_population_and_reject_a_reused_alias() {
+    use culprit_workspace::{
+        ReportOptions, ReportTarget,
+        export::{ExportFormat, ExportOptions},
+    };
+
+    let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
+    crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
+        workspace.scan_populations("shop", &options(), operation).await
+    })
+    .await
+    .unwrap();
+    let connections = workspace.connections();
+    let shown = connections.get("shop").unwrap();
+    let binding = connections.displayed("shop", &shown.preference_scope).unwrap();
+    let displayed = workspace.selected_report(&binding).unwrap();
+    let population = NativeIdentity::new("7");
+    let selection = ReportOptions { window_minutes: Some(60), population: Some(&population) };
+    let reports = workspace.reports();
+    let report = reports.latest("shop", selection).unwrap().unwrap();
+    let report_id = &report.snapshot.id;
+    let id = "fixture.owner:shared-id";
+    let options = ExportOptions::for_local_reader();
+    let export = |target| displayed.export_finding(target, id, ExportFormat::Markdown, &options);
+    for target in [ReportTarget::Latest(selection), ReportTarget::Exact(report_id)] {
+        let captured = export(target).unwrap();
+        assert!(captured.contents.contains("Group 7 evidence"));
+        assert!(!captured.contents.contains("Overview evidence"));
+        let named = reports.index_advice("shop", target).unwrap();
+        let pinned = displayed.index_advice(target).unwrap();
+        assert_eq!(serde_json::to_value(named).unwrap(), serde_json::to_value(pinned).unwrap());
+        assert_eq!(
+            serde_json::to_value(reports.waits("shop", target).unwrap()).unwrap(),
+            serde_json::to_value(displayed.waits(target).unwrap()).unwrap()
+        );
+    }
+    assert_eq!(displayed.finding_brief(report_id, id).unwrap(), reports.finding_brief("shop", report_id, id).unwrap());
+
+    connections.rename("shop", "previous").unwrap();
+    connections.add(crate::observed::fixture_reader("shop", &shown.engine)).unwrap();
+    let exact = ReportTarget::Exact(report_id);
+    assert!(export(exact).is_err());
+    assert!(displayed.index_advice(exact).is_err());
+    assert!(displayed.waits(exact).is_err());
+    assert!(displayed.finding_brief(report_id, id).is_err());
+}
+
+#[tokio::test]
 async fn a_failed_explicit_group_cannot_borrow_an_application_logs_unpartitioned_timings() {
     let mut batch = snapshots();
     batch.populations[1].workload = None;

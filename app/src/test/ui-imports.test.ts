@@ -10,6 +10,7 @@ function runtimeSource(file: string): boolean {
 }
 
 function moduleFile(from: string, specifier: string, sources: Set<string>) {
+  if (specifier === "@culpritsql/archive-client") return "packages/culprit-archive-client/src/index.ts";
   if (specifier === "@culpritsql/plan-viewer") return "packages/culprit-plan-viewer/src/index.ts";
   if (specifier === "@culpritsql/plans") return "packages/culprit-wasm/src/index.ts";
   if (!specifier.startsWith(".")) return;

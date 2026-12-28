@@ -1,6 +1,7 @@
 //! A queue takes back what it has room for, and the rest when delivery has made room.
 use super::super::startup_tests::{NativeFrame, archive, capture_frame, inventory};
 use super::*;
+use crate::collector::delivery::object_store::NativeRecovery;
 use crate::collector::{
     capture::test_capture_admission,
     delivery::{
@@ -13,7 +14,7 @@ use culprit_collector_host::outbox::{records::diagnostics::MAX_CHECKPOINT_BYTES,
 use culprit_core::{evidence::CommittedRange, telemetry::*};
 use culprit_evidence::delivery::heads::capture_reference;
 use culprit_evidence::delivery::object_store::transport::{
-    ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+    FileUpload, ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
 use culprit_model::{
     CaptureIdentity, Error, ErrorDetail, coverage::StateSourceCoverage, error_detail::OutboxProblem, plan::digest,
@@ -55,9 +56,9 @@ impl ObjectTransport for Blobs {
         self.answer()?;
         self.kept.put(key, bytes, condition).await
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
         self.answer()?;
-        self.kept.put_file(key, path, bytes).await
+        self.kept.put_file(key, upload).await
     }
 }
 
@@ -74,7 +75,9 @@ impl Before {
     async fn new() -> Self {
         let (root, blobs) = (tempfile::tempdir().unwrap(), Blobs::default());
         let contract = Contract::new("pipeline".into(), "alpha".into(), "file:test".into(), digest(b"schema")).unwrap();
-        let store = ObjectRecoveryStore::create(Arc::new(blobs.clone()), contract.clone()).await.unwrap();
+        let store = ObjectRecoveryStore::create(NativeRecovery::fixture(), Arc::new(blobs.clone()), contract.clone())
+            .await
+            .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut outbox = queue(root.path(), "lost", OutboxLimits::default(), &store).await;
         outbox.begin_remote_epoch(&owner, 0).await.unwrap();

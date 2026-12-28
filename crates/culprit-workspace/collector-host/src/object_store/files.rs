@@ -1,7 +1,6 @@
 //! A directory that keeps the object transport's contract. Tests run the shipping protocol over it, also across the
 //! death of the process. It promises nothing after a power loss.
 use super::*;
-use culprit_evidence::delivery::object_store::bridge::open_upload;
 use std::{collections::BTreeMap, fs, io, io::Read, path::PathBuf, sync::Mutex};
 
 /// A test may open one directory twice. Comparing the ETag and replacing the file must be one step for both.
@@ -70,9 +69,13 @@ impl ObjectTransport for FileObjects {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
         self.write(key, &bytes, condition)
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
+        let bytes = upload.bytes();
         let mut contents = Vec::new();
-        open_upload(path, bytes)?.read_to_end(&mut contents).map_err(|_| locate_error!(transport_error()))?;
+        upload.into_reader()?.read_to_end(&mut contents).map_err(|_| locate_error!(transport_error()))?;
+        if contents.len() as u64 != bytes {
+            return Err(locate_error!(integrity()));
+        }
         self.write(key, &contents, WriteCondition::Absent)
     }
 }

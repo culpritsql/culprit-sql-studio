@@ -41,6 +41,7 @@ mod uncertain;
 mod unplanned;
 mod worker_queue;
 use super::*;
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore};
 use crate::collector::delivery::{recovery::*, sink::*};
 use std::sync::Arc;
 
@@ -479,7 +480,8 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     )
     .unwrap();
     let store = Arc::new(
-        crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
             crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("recovery")),
             contract.clone(),
         )
@@ -841,7 +843,8 @@ async fn caching_unknown_authenticated_history_after_epoch_binding_does_not_enqu
         digest(b"schema"),
     )
     .unwrap();
-    let store = crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
         crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("recovery")),
         contract.clone(),
     )

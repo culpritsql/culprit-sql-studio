@@ -211,14 +211,173 @@ async fn repairs_a_dropped_label_by_number_without_replacing_other_labels() {
 
 #[tokio::test]
 async fn a_full_list_without_a_match_never_creates_or_acknowledges_absence() {
+    let expected_paths: Vec<String> = (1..=crate::issues::MAX_OPEN_PAGES)
+        .map(|page| if page == 1 { OPEN_ISSUES.to_string() } else { format!("{OPEN_ISSUES}&page={page}") })
+        .collect();
+    let expected: Vec<(HttpMethod, &str)> =
+        expected_paths.iter().map(|path| (HttpMethod::Get, path.as_str())).collect();
     for transition in [AlertTransition::Triggered, AlertTransition::Resolved] {
         let issues: Vec<_> = (1..=100).map(|number| json!({"number":number,"body":null})).collect();
-        let transport = RecordedTransport::with_replies([reply(200, json!(issues))]);
+        let transport =
+            RecordedTransport::with_replies((0..crate::issues::MAX_OPEN_PAGES).map(|_| reply(200, json!(issues))));
         let error = deliver(transition, &transport).await.unwrap_err();
-        assert_eq!(error.message, t!("notify.github.lookup_limit", label = "culprit", limit = "100"));
-        assert!(error.message.contains("100"));
-        assert_requests(&transport, &[(HttpMethod::Get, OPEN_ISSUES)]);
+        assert_eq!(error.message, t!("notify.github.lookup_limit", label = "culprit", limit = "2.0K"));
+        assert!(error.message.contains("2.0K"));
+        assert_requests(&transport, &expected);
     }
+}
+
+#[tokio::test]
+async fn finds_and_closes_an_open_issue_on_a_later_page_and_creates_when_absent_past_100_issues() {
+    let sink = GitHubIssueSink::new();
+    let cfg = config();
+    let cancellation = CancellationToken::new();
+    let page_one: Vec<_> = (1..=100).map(|n| json!({"number": n, "body": "<!-- culprit-alert:other -->"})).collect();
+    let page_two: Vec<_> = (101..=200).map(|n| json!({"number": n, "body": "<!-- culprit-alert:other -->"})).collect();
+    let marker = "<!-- culprit-alert:culprit:high-finding:f7f9a17950b4a7749f73b7ee6e861dba -->";
+    let mut page_three_with_match: Vec<_> =
+        (201..=214).map(|n| json!({"number": n, "body": "<!-- culprit-alert:other -->"})).collect();
+    page_three_with_match.push(json!({"number": 215, "body": format!("{marker}\nexisting")}));
+    let page_three_without_match: Vec<_> =
+        (201..=235).map(|n| json!({"number": n, "body": "<!-- culprit-alert:other -->"})).collect();
+
+    let transport = RecordedTransport::with_replies([
+        reply(200, json!(page_one)),
+        reply(200, json!(page_two)),
+        reply(200, json!(page_three_with_match)),
+        reply(200, json!(page_one)),
+        reply(200, json!(page_two)),
+        reply(200, json!(page_three_with_match)),
+        reply(200, json!({"number": 215, "state": "closed"})),
+        reply(200, json!(page_one)),
+        reply(200, json!(page_two)),
+        reply(200, json!(page_three_without_match)),
+        push_permission(),
+        reply(200, json!({"name": "culprit"})),
+        reply(201, json!({"number": 236, "labels": [{"name": "culprit"}]})),
+    ]);
+
+    for transition in [AlertTransition::Triggered, AlertTransition::Resolved] {
+        let receipt = sink
+            .deliver(
+                &event("shop", transition, AlertSeverity::High),
+                &cfg,
+                &user_credentials(),
+                &transport,
+                &cancellation,
+            )
+            .await
+            .unwrap();
+        assert_eq!(receipt.external_id.as_deref(), Some("215"));
+    }
+
+    let created = sink
+        .deliver(
+            &event("shop", AlertTransition::Triggered, AlertSeverity::High),
+            &cfg,
+            &user_credentials(),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.external_id.as_deref(), Some("236"));
+
+    let page2 = format!("{OPEN_ISSUES}&page=2");
+    let page3 = format!("{OPEN_ISSUES}&page=3");
+    assert_requests(
+        &transport,
+        &[
+            (HttpMethod::Get, OPEN_ISSUES),
+            (HttpMethod::Get, &page2),
+            (HttpMethod::Get, &page3),
+            (HttpMethod::Get, OPEN_ISSUES),
+            (HttpMethod::Get, &page2),
+            (HttpMethod::Get, &page3),
+            (HttpMethod::Patch, "issues/215"),
+            (HttpMethod::Get, OPEN_ISSUES),
+            (HttpMethod::Get, &page2),
+            (HttpMethod::Get, &page3),
+            (HttpMethod::Get, ""),
+            (HttpMethod::Get, "labels/culprit"),
+            (HttpMethod::Post, "issues"),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn subsequent_issue_creations_reuse_confirmed_label_preflight_per_repository() {
+    let sink = GitHubIssueSink::new();
+    let cfg = config();
+    let other_repo = json!({
+        "owner": "acme",
+        "repo": "billing-service",
+        "token_credential": "gh_bot",
+        "labels": ["database"]
+    });
+    let cancellation = CancellationToken::new();
+    let transport = RecordedTransport::with_replies([
+        // First create on acme/orders-service runs preflight (GET "", GET labels/culprit).
+        reply(200, json!([])),
+        push_permission(),
+        reply(200, json!({"name": "culprit"})),
+        reply(201, json!({"number": 10, "labels": [{"name": "culprit"}]})),
+        // Second create on acme/orders-service skips preflight and posts directly after lookup.
+        reply(200, json!([])),
+        reply(201, json!({"number": 11, "labels": [{"name": "culprit"}]})),
+        // First create on acme/billing-service still runs preflight for that repository.
+        reply(200, json!([])),
+        push_permission(),
+        reply(200, json!({"name": "culprit"})),
+        reply(201, json!({"number": 1, "labels": [{"name": "culprit"}]})),
+    ]);
+
+    let first = sink
+        .deliver(
+            &event("first", AlertTransition::Triggered, AlertSeverity::High),
+            &cfg,
+            &user_credentials(),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+    let second = sink
+        .deliver(
+            &event("second", AlertTransition::Triggered, AlertSeverity::High),
+            &cfg,
+            &user_credentials(),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+    let third = sink
+        .deliver(
+            &event("third", AlertTransition::Triggered, AlertSeverity::High),
+            &other_repo,
+            &user_credentials(),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        [first.external_id.as_deref(), second.external_id.as_deref(), third.external_id.as_deref()],
+        [Some("10"), Some("11"), Some("1")]
+    );
+    let calls = transport.calls();
+    assert_eq!(calls.len(), 10);
+    assert_eq!(calls[4].url.expose_secret(), &format!("{REPO}/{OPEN_ISSUES}"));
+    assert_eq!(calls[5].method, HttpMethod::Post);
+    assert_eq!(calls[5].url.expose_secret(), &format!("{REPO}/issues"));
+    assert_eq!(
+        calls[6].url.expose_secret(),
+        &format!("https://api.github.com/repos/acme/billing-service/{OPEN_ISSUES}")
+    );
+    assert_eq!(calls[7].url.expose_secret(), "https://api.github.com/repos/acme/billing-service");
+    assert_eq!(calls[8].url.expose_secret(), "https://api.github.com/repos/acme/billing-service/labels/culprit");
+    assert_eq!(calls[9].url.expose_secret(), "https://api.github.com/repos/acme/billing-service/issues");
 }
 
 #[tokio::test]

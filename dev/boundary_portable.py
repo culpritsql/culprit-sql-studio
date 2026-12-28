@@ -428,7 +428,7 @@ def verify_owner_profile(root, rust, owner, model_modules, model_names):
         raise RuntimeError(f"{owner.path}: ordered PRODUCTS tags {product_tags} do not match {owner.products}")
     policy_module, narrow = literal_static(modules, resolve, "PLAN_POLICY", "PlanPolicy")
     fields = record_initializers(narrow)
-    for name, expected in {"id": "&ID", "plan": "&PLAN", "grammar": "&GRAMMAR", "products": "PRODUCTS"}.items():
+    for name, expected in {"id": "&ID", "plan": "&PLAN", "grammar": "&GRAMMAR", "read_safety": "&READ_SAFETY", "products": "PRODUCTS"}.items():
         if not matches_static_reference(fields.get(name, ""), expected):
             raise RuntimeError(f"{owner.path}: PLAN_POLICY.{name} must reference {expected}")
     wide = re.search(r"\b(?:PROFILE|CONNECTION|REPORTING|CAPABILITIES|CATALOG)\b", mask_tokens(narrow, literals=True))

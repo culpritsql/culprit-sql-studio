@@ -4,7 +4,7 @@ use super::archive::{Archive, open_incidents};
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
 use crate::collector::diagnostics::drain_pending;
@@ -173,8 +173,13 @@ async fn sealed_result_can_use_the_authenticated_restored_basis_without_local_fi
     let contract =
         Contract::new("pipeline".into(), "one".into(), "file:source-read".into(), digest(b"source-read-schema"))
             .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
     let (result, basis, _) = sealed_source_read(&mut runtime).await;
@@ -307,8 +312,13 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
     let contract =
         Contract::new("pipeline".into(), "one".into(), "file:source-read".into(), digest(b"source-read-schema"))
             .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
     let original = gateway_answer(&mut runtime).await;
@@ -380,8 +390,13 @@ async fn an_answer_whose_admission_was_lost_with_the_queue_ends_the_question() {
     let contract =
         Contract::new("pipeline".into(), "one".into(), "file:source-read".into(), digest(b"source-read-schema"))
             .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
     let original = gateway_answer(&mut runtime).await;
@@ -504,8 +519,13 @@ async fn archived_quiet_result_releases_its_one_capture_pin_and_charge_after_his
         digest(b"source-read-retirement-schema"),
     )
     .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
     gateway_answer(&mut runtime).await;

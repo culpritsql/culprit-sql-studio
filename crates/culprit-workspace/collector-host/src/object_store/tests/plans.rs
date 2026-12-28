@@ -17,10 +17,10 @@ impl Archive {
     }
 
     async fn create(&self) -> Store {
-        Store::create(self.files.clone(), self.contract.clone()).await.unwrap()
+        Store::create(FixturePolicy, self.files.clone(), self.contract.clone()).await.unwrap()
     }
     async fn restart(&self) -> Store {
-        Store::open(self.files.clone(), self.contract.clone()).await.unwrap()
+        Store::open(FixturePolicy, self.files.clone(), self.contract.clone()).await.unwrap()
     }
 
     async fn stage(&self, store: &Store, scope: &str, data: &[u8]) -> Result<PayloadObject> {
@@ -184,8 +184,8 @@ impl ObjectTransport for Interrupted {
         Ok(result)
     }
 
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
-        self.files.put_file(key, path, bytes).await
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
+        self.files.put_file(key, upload).await
     }
 }
 
@@ -197,7 +197,7 @@ async fn an_unreachable_pack_waits_for_a_retry_without_publishing_a_replacement(
         when: Interrupt::Reading("plan-bodies/"),
         once: AtomicBool::new(true),
     };
-    let store = Store::create(Arc::new(interrupted), archive.contract.clone()).await.unwrap();
+    let store = Store::create(FixturePolicy, Arc::new(interrupted), archive.contract.clone()).await.unwrap();
     let shared = available("<same/>");
     let first = archive.stage(&store, "database", &row(1, 1, shared.clone())).await.unwrap();
     let original = archive.packs(&first);
@@ -220,7 +220,7 @@ async fn an_unreachable_directory_never_authorizes_a_rebuild() {
         when: Interrupt::Reading("plan-directory/"),
         once: AtomicBool::new(true),
     };
-    let store = Store::open(Arc::new(interrupted), archive.contract.clone()).await.unwrap();
+    let store = Store::open(FixturePolicy, Arc::new(interrupted), archive.contract.clone()).await.unwrap();
     let next = row(2, 1, available("<new/>"));
     assert_eq!(problem(archive.stage(&store, "database", &next).await), DeliveryProblem::Transport);
     assert_eq!(fs::read(path).unwrap(), before);
@@ -287,7 +287,7 @@ async fn lost_acknowledgement_at_each_write_boundary_resumes_without_a_second_bo
         let archive = Archive::new();
         let interrupted =
             Interrupted { files: archive.files.clone(), when: Interrupt::AfterPut(after), once: AtomicBool::new(true) };
-        let store = Store::create(Arc::new(interrupted), archive.contract.clone()).await.unwrap();
+        let store = Store::create(FixturePolicy, Arc::new(interrupted), archive.contract.clone()).await.unwrap();
         assert_eq!(problem(archive.stage(&store, "database", &source).await), DeliveryProblem::Transport, "{after}");
         drop(store);
         let reopened = archive.restart().await;
@@ -424,8 +424,8 @@ impl ObjectTransport for HeldDirectory {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
         self.files.put(key, bytes, condition).await
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
-        self.files.put_file(key, path, bytes).await
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
+        self.files.put_file(key, upload).await
     }
 }
 
@@ -438,7 +438,7 @@ async fn queued_intervals_share_one_body_while_another_database_progresses() {
         read: Default::default(),
         resume: Default::default(),
     });
-    let store = Store::create(transport.clone(), archive.contract.clone()).await.unwrap();
+    let store = Store::create(FixturePolicy, transport.clone(), archive.contract.clone()).await.unwrap();
     let a = [row(1, 1, available("<same/>")), row(1, 2, available("<first/>"))].concat();
     let b = [row(2, 1, available("<same/>")), row(2, 3, available("<second/>"))].concat();
     let other = row(3, 1, available("<same/>"));

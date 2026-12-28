@@ -345,3 +345,164 @@ fn only_a_file_of_this_version_is_opened_and_another_one_says_what_to_do() {
     let error = refused().unwrap();
     assert_eq!(error.message, OutboxProblem::UnsupportedFormat.error().message, "no version of Culprit wrote it");
 }
+
+#[test]
+fn begin_retirement_is_transactional_and_never_corrupts_state_when_a_pin_or_state_change_races() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("journal.sqlite3");
+    let mut journal: CaptureJournal<FixtureCaptures> = CaptureJournal::create(
+        &path,
+        &"a".repeat(32),
+        culprit_protocol::OutboxLimits { max_bytes: 1 << 30, max_captures: 16 },
+    )
+    .unwrap();
+
+    let make_retirable = |journal: &mut CaptureJournal<FixtureCaptures>| {
+        let capture = reserve(journal, |_, _| Ok(())).unwrap();
+        let id = capture.identity.observation_id.clone();
+        journal.commit_terminal(&capture, OutboxCaptureState::Incomplete, None, 0, None, None, |_| Ok(())).unwrap();
+        journal
+            .conn
+            .execute("UPDATE captures SET connection_output='archived-output' WHERE observation_id=?1", [&id])
+            .unwrap();
+        id
+    };
+
+    let first = make_retirable(&mut journal);
+    let second = make_retirable(&mut journal);
+
+    // 1. In-transaction guard: if a candidate becomes pinned or transitions state/source_work before the
+    //    retirement UPDATE executes, `retire_candidate` refuses to overwrite its state.
+    {
+        let tx = journal.conn.transaction().unwrap();
+        assert_eq!(connection_control::next_archived(&JournalRead(&tx)).unwrap().as_deref(), Some(first.as_str()));
+        pins::pin_new(&CaptureTx::new(&tx), "attempt:race", &first).unwrap();
+        assert!(!CaptureJournal::<FixtureCaptures>::retire_candidate(&tx, &first).unwrap());
+        pins::unpin_owner(&CaptureTx::new(&tx), "attempt:race").unwrap();
+
+        tx.execute(
+            "UPDATE captures SET state=?1 WHERE observation_id=?2",
+            params![encode(&OutboxCaptureState::Quarantined).unwrap(), &first],
+        )
+        .unwrap();
+        assert!(!CaptureJournal::<FixtureCaptures>::retire_candidate(&tx, &first).unwrap());
+        tx.rollback().unwrap();
+    }
+    assert_eq!(journal.capture(&first).unwrap().state, OutboxCaptureState::Incomplete);
+
+    // 2. Concurrent connection race: another connection pins `first` and transitions `second` to Quarantined;
+    //    `begin_retirement` sees a consistent transactional snapshot and leaves both captures untouched.
+    let third = make_retirable(&mut journal);
+    let peer = Connection::open(&path).unwrap();
+    peer.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    peer.execute("INSERT INTO diagnostic_pins(owner,observation_id) VALUES('attempt:peer',?1)", [&first]).unwrap();
+    peer.execute(
+        "UPDATE captures SET state=?1 WHERE observation_id=?2",
+        params![encode(&OutboxCaptureState::Quarantined).unwrap(), &second],
+    )
+    .unwrap();
+
+    assert_eq!(journal.begin_retirement().unwrap().as_deref(), Some(third.as_str()));
+    assert_eq!(journal.capture(&first).unwrap().state, OutboxCaptureState::Incomplete);
+    assert_eq!(journal.capture(&second).unwrap().state, OutboxCaptureState::Quarantined);
+    assert_eq!(journal.capture(&third).unwrap().state, OutboxCaptureState::Evicting);
+    assert_eq!(journal.begin_retirement().unwrap(), None);
+
+    peer.execute("DELETE FROM diagnostic_pins WHERE owner='attempt:peer'", []).unwrap();
+    assert_eq!(journal.begin_retirement().unwrap().as_deref(), Some(first.as_str()));
+    assert_eq!(journal.capture(&first).unwrap().state, OutboxCaptureState::Evicting);
+    assert_eq!(journal.begin_retirement().unwrap(), None);
+}
+
+#[test]
+fn status_reads_page_entries_without_per_row_lookups_and_held_diagnoses_use_pin_prefix_index() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let mut journal: CaptureJournal<FixtureCaptures> = CaptureJournal::create(
+        &root.path().join("journal.sqlite3"),
+        &"a".repeat(32),
+        culprit_protocol::OutboxLimits { max_bytes: 1 << 30, max_captures: 16 },
+    )
+    .unwrap();
+    let mut created = Vec::new();
+    for index in 0..5 {
+        let capture = reserve(&mut journal, |_, _| Ok(())).unwrap();
+        let id = capture.identity.observation_id.clone();
+        journal
+            .commit_terminal(&capture, OutboxCaptureState::Incomplete, None, 100 + index, None, None, |_| Ok(()))
+            .unwrap();
+        created.push(id);
+    }
+
+    journal
+        .with_tx(|tx| {
+            pins::pin_new(tx, &format!("{}one", super::super::records::diagnostics::INPUT_OWNER), &created[0])?;
+            pins::pin_new(tx, &format!("{}two", queue::JOB_OWNER), &created[1])?;
+            pins::pin_new(tx, &format!("{}three", queue::PLAN_OWNER), &created[2])?;
+            pins::pin_new(tx, "focus:unrelated", &created[3])?;
+            Ok(())
+        })
+        .unwrap();
+
+    let held = journal.with_conn(held_for_diagnoses).unwrap();
+    assert_eq!((held.captures, held.bytes), (3, 100 + 101 + 102));
+
+    let plan_rows: Vec<String> = journal
+        .test_conn()
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT observation_id FROM diagnostic_pins
+             WHERE (owner>=?1 AND owner<?2) OR (owner>=?3 AND owner<?4) OR (owner>=?5 AND owner<?6)",
+        )
+        .unwrap()
+        .query_map(
+            params!["input:", "input;", "synthesis:job:", "synthesis:job;", "synthesis:plan:", "synthesis:plan;"],
+            |row| row.get(3),
+        )
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap();
+    let plan = plan_rows.join("\n");
+    assert!(plan.contains("COVERING INDEX"), "{plan}");
+    assert!(!plan.contains("SCAN diagnostic_pins"), "{plan}");
+
+    let count_request_reads = |journal: &mut CaptureJournal<FixtureCaptures>, limit: u32| {
+        let capture_reads = Arc::new(AtomicUsize::new(0));
+        let counter = capture_reads.clone();
+        journal
+            .conn
+            .authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
+                if let rusqlite::hooks::AuthAction::Read { table_name: "captures", column_name: "request_json" } =
+                    context.action
+                {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+                rusqlite::hooks::Authorization::Allow
+            }))
+            .unwrap();
+        let page = journal.status(limit, None).unwrap();
+        journal
+            .conn
+            .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>)
+            .unwrap();
+        (page, capture_reads.load(Ordering::SeqCst))
+    };
+    let (first_page, reads_for_3) = count_request_reads(&mut journal, 3);
+    let (_, reads_for_5) = count_request_reads(&mut journal, 5);
+    // SQLite authorizes `request_json` at statement compile time (O(1)), not once per returned row.
+    assert!(reads_for_5 > 0 && reads_for_5 <= 2, "expected single-query authorization, got {reads_for_5}");
+    assert_eq!(reads_for_3, reads_for_5);
+    assert_eq!(
+        first_page.entries.iter().map(|entry| entry.identity.observation_id.as_str()).collect::<Vec<_>>(),
+        [created[4].as_str(), created[3].as_str(), created[2].as_str()]
+    );
+    let second_page = journal.status(3, first_page.next_cursor.as_deref()).unwrap();
+    assert_eq!(
+        second_page.entries.iter().map(|entry| entry.identity.observation_id.as_str()).collect::<Vec<_>>(),
+        [created[1].as_str(), created[0].as_str()]
+    );
+    assert!(second_page.next_cursor.is_none());
+}

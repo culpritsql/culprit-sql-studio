@@ -264,15 +264,23 @@ function Single({ item }: { item: LoadedPlan }) {
               hint: t(engineFacts(plan.engine).native_plan_save_hint),
               redacts: true,
               unavailable: file.native || item.source ? undefined : t("ui.plans.share.no_native"),
-              run: (redact) =>
-                deliver(
-                  file.native
-                    ? hostApi().then((client) => client.exportPlan(plan, item.name, "native", exportOptions(redact)))
-                    : api().then((client) => client.exportQueryPlan(item.source!.connection, item.source!.reportId,
-                      item.source!.queryId, item.source!.planId, "native", exportOptions(redact))),
+              run: (redact) => {
+                if (file.native) {
+                  return deliver(
+                    hostApi().then((client) => client.exportPlan(plan, item.name, "native", exportOptions(redact))),
+                    "save",
+                    redact,
+                  );
+                }
+                const source = item.source!;
+                return deliver(
+                  api().then((client) =>
+                    client.exportQueryPlan(source.target, source.reportId, source.queryId, source.planId, "native", exportOptions(redact)),
+                  ),
                   "save",
                   redact,
-                ),
+                );
+              },
             },
             {
               id: "json",

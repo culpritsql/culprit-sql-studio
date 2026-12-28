@@ -1,4 +1,5 @@
 use super::*;
+use crate::collector::delivery::object_store::NativeRecovery;
 use crate::collector::{
     delivery::{journal::DeliveryJournal, object_store::files::FileObjects},
     outbox::{EvidenceRead, Outbox},
@@ -79,7 +80,7 @@ async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_h
     let archive = FileObjects::at(&root.path().join("objects"));
     let sources = HealthSources {
         outbox: outbox.delivery(),
-        recovery: Arc::new(ObjectRecoveryStore::create(archive, contract()).await.unwrap()),
+        recovery: Arc::new(ObjectRecoveryStore::create(NativeRecovery::fixture(), archive, contract()).await.unwrap()),
         backlogs: Backlogs { archive: journal("archive"), analytical: journal("analytical") },
         obstacles: Obstacles::missing("Published.Purpose"),
         store: "ADX",

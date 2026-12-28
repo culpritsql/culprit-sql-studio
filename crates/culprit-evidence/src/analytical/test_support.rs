@@ -23,12 +23,14 @@ use crate::{
     analytical::{catalog::LogicalCatalog, ranked_answers::AnalysisRules},
     delivery::{
         contract::Contract,
-        object_store::transport::{ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition},
+        object_store::transport::{
+            FileUpload, ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+        },
     },
 };
 use async_trait::async_trait;
 use culprit_model::{ComponentVersion, Result};
-use std::{collections::BTreeMap, path::Path, sync::Mutex};
+use std::{collections::BTreeMap, sync::Mutex};
 
 /// Identity used to replay the saved delivery captures across schema and preparation changes.
 pub fn replay_contract(catalog: &LogicalCatalog) -> Contract {
@@ -65,9 +67,11 @@ impl ObjectTransport for Blobs {
         objects.insert(key.into(), bytes);
         Ok(ObjectWrite::Written(None))
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
         self.uploads.lock().unwrap().push(key.into());
-        let body = std::fs::read(path).unwrap();
+        let bytes = upload.bytes();
+        let mut body = Vec::new();
+        std::io::Read::read_to_end(&mut upload.into_reader()?, &mut body).unwrap();
         assert_eq!(body.len() as u64, bytes);
         self.put(key, body, WriteCondition::Absent).await
     }

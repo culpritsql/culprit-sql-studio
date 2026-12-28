@@ -40,13 +40,14 @@ pub(super) async fn read_live(
 pub(crate) async fn dashboard_live(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     report_id: String,
     binding: String,
 ) -> Result<culprit_model::PresentedJson> {
     lang.current()
         .run_async(async {
-            let reply = ws.execution().dashboard_live(&name, &report_id, &binding).await?;
+            let connections = ws.connections();
+            let reply = ws.execution().dashboard_live_for(&target.select(&connections)?, &report_id, &binding).await?;
             dashboard_live_reply(ws.roster(), reply)
         })
         .await
@@ -64,11 +65,11 @@ fn dashboard_live_reply(
 pub(crate) async fn waits(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     report_id: String,
 ) -> Result<Option<culprit_model::waits::WaitsReport>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.reports().waits(&name, culprit_workspace::ReportTarget::Exact(&report_id))
+        target.report(ws)?.waits(culprit_workspace::ReportTarget::Exact(&report_id))
     })
     .await
 }

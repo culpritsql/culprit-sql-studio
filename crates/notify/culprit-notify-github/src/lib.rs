@@ -11,15 +11,22 @@ use culprit_notify::{
 use issues::{ALERT_LABEL, GitHubIssues};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{borrow::Cow, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::BTreeSet,
+    sync::{Arc, Mutex, PoisonError},
+};
 use tokio_util::sync::CancellationToken;
 
 const SINK_KIND: &str = "github-issues";
+const MAX_CACHED_REPOSITORIES: usize = 256;
 
 pub const REGISTRATION: SinkRegistration = SinkRegistration::new(SINK_KIND, || Arc::new(GitHubIssueSink::new()));
 
 #[derive(Default)]
-pub struct GitHubIssueSink;
+pub struct GitHubIssueSink {
+    prepared_labels: Mutex<BTreeSet<(String, String)>>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,7 +95,23 @@ fn markdown_destination(url: &str) -> String {
 
 impl GitHubIssueSink {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    fn is_label_ready(&self, key: &(String, String)) -> bool {
+        self.prepared_labels.lock().unwrap_or_else(PoisonError::into_inner).contains(key)
+    }
+
+    fn set_label_ready(&self, key: (String, String), ready: bool) {
+        let mut cache = self.prepared_labels.lock().unwrap_or_else(PoisonError::into_inner);
+        if ready {
+            if !cache.contains(&key) && cache.len() >= MAX_CACHED_REPOSITORIES {
+                cache.clear();
+            }
+            cache.insert(key);
+        } else {
+            cache.remove(&key);
+        }
     }
 
     fn parse_config(config: &Value) -> Result<(String, GitHubConfig)> {
@@ -187,8 +210,9 @@ impl NotificationSink for GitHubIssueSink {
         let token = credentials.secret(&cfg.token_credential)?;
         let marker = Self::fingerprint_marker(&event.dedup_key);
 
-        let issues =
-            GitHubIssues::new(format!("{origin}/repos/{}/{}", cfg.owner, cfg.repo), token, transport, cancellation);
+        let repository = format!("{origin}/repos/{}/{}", cfg.owner, cfg.repo);
+        let cache_key = (repository.clone(), cfg.token_credential);
+        let issues = GitHubIssues::new(repository, token, transport, cancellation);
         let existing = issues.find_open(&marker).await?;
         if let Some(number) = existing {
             if event.transition.is_resolution() {
@@ -209,7 +233,17 @@ impl NotificationSink for GitHubIssueSink {
             "body": Self::render_body(event),
             "labels": labels,
         });
-        issues.create(&create_payload).await
+        let label_ready = self.is_label_ready(&cache_key);
+        match issues.create_cached(&create_payload, label_ready).await {
+            Ok((receipt, confirmed_label)) => {
+                self.set_label_ready(cache_key, confirmed_label);
+                Ok(receipt)
+            }
+            Err(error) => {
+                self.set_label_ready(cache_key, false);
+                Err(error)
+            }
+        }
     }
 }
 

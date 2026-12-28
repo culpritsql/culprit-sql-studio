@@ -2,6 +2,7 @@
 //! reports, plans and comparisons, and check whether fixes worked.
 
 use crate::plan_io;
+use crate::reporting::ReportSource;
 use culprit_core::compare_reports;
 use culprit_model::reports::verification::Verification;
 use culprit_model::{
@@ -32,10 +33,40 @@ pub struct VerifyOptions<'a> {
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanComparisonSource {
-    pub connection: String,
+    pub target: PlanComparisonTarget,
     pub report_id: String,
     pub query_id: String,
     pub plan_id: Option<String>,
+}
+
+/// Only callers working directly on local files can select an unclaimed archive.
+/// A window always supplies the identity displayed when the plan was opened.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(untagged)]
+pub enum PlanComparisonTarget {
+    Displayed {
+        name: String,
+        preference_scope: String,
+    },
+    #[serde(skip)]
+    Archive(String),
+}
+
+impl PlanComparisonTarget {
+    fn name(&self) -> &str {
+        match self {
+            Self::Displayed { name, .. } | Self::Archive(name) => name,
+        }
+    }
+
+    fn route(&self, workspace: &Workspace) -> Result<Option<SavedRoute>> {
+        match self {
+            Self::Displayed { name, preference_scope } => {
+                workspace.saved_report_route(name, preference_scope).map(Some)
+            }
+            Self::Archive(_) => Ok(None),
+        }
+    }
 }
 
 /// A query-plan selection bound to the saved route used to acquire it.
@@ -98,7 +129,10 @@ impl Workspace {
         let operand = if selected.from_report {
             let report = report.ok_or(culprit_model::EngineRefusal::InvalidSource)?;
             let source = PlanComparisonSource {
-                connection: connection.into(),
+                target: PlanComparisonTarget::Displayed {
+                    name: connection.into(),
+                    preference_scope: route.stored.preference_scope(),
+                },
                 report_id: report.snapshot.id.clone(),
                 query_id: query_id.into(),
                 plan_id: plan_id.map(str::to_owned),
@@ -120,20 +154,17 @@ impl Workspace {
         render: impl FnOnce([PlanView<'_>; 2], CompareCatalogs<'_>) -> Result<T>,
     ) -> Result<T> {
         let connections = self.connections();
-        let a_route =
-            sources[0].map(|source| connections.optional_saved_route(&source.connection)).transpose()?.flatten();
-        let same_alias = sources[0].zip(sources[1]).is_some_and(|(a, b)| a.connection == b.connection);
-        let b_route = if same_alias {
-            a_route.clone()
-        } else {
-            sources[1].map(|source| connections.optional_saved_route(&source.connection)).transpose()?.flatten()
+        let route = |source: Option<&PlanComparisonSource>| {
+            source.map(|source| source.target.route(self)).transpose().map(Option::flatten)
         };
+        let a_route = route(sources[0])?;
+        let same_target = sources[0].zip(sources[1]).is_some_and(|(a, b)| a.target == b.target);
+        let b_route = if same_target { a_route.clone() } else { route(sources[1])? };
         let load = |source: &PlanComparisonSource, route: Option<&SavedRoute>| {
-            self.reports().comparison_snapshot(&source.connection, &source.report_id, route, Some(source))
+            self.reports().comparison_snapshot(source.target.name(), &source.report_id, route, Some(source))
         };
         let mut first = sources[0].map(|source| load(source, a_route.as_ref())).transpose()?;
-        let same_report =
-            sources[0].zip(sources[1]).is_some_and(|(a, b)| a.connection == b.connection && a.report_id == b.report_id);
+        let same_report = same_target && sources[0].zip(sources[1]).is_some_and(|(a, b)| a.report_id == b.report_id);
         let mut second =
             if same_report { None } else { sources[1].map(|source| load(source, b_route.as_ref())).transpose()? };
         let next = if same_report { first.as_ref() } else { second.as_ref() };
@@ -328,7 +359,42 @@ impl Workspace {
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<Disclosed<ExportFile>> {
-        let plan = self.execution().query_plan(name, request).await?;
+        let route = self.connections().saved_route(name)?;
+        self.export_query_plan_on(&route, request, format, options).await
+    }
+
+    /// Export the query plan on the displayed connection's verified route.
+    pub async fn export_query_plan_for(
+        &self,
+        connection: &crate::SelectedConnection<'_>,
+        request: crate::QueryPlanRequest<'_>,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
+        let route = connection.route()?;
+        self.export_query_plan_on(&route, request, format, options).await
+    }
+
+    async fn export_query_plan_on(
+        &self,
+        route: &SavedRoute,
+        request: crate::QueryPlanRequest<'_>,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
+        let plan = self.execution().query_plan_on(route, request).await?;
+        let exported = self.export_prepared_query_plan(plan, request, format, options)?;
+        self.connections().require_current_route(route)?;
+        Ok(exported)
+    }
+
+    fn export_prepared_query_plan(
+        &self,
+        plan: crate::PreparedPlan,
+        request: crate::QueryPlanRequest<'_>,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
         let title = match request.plan_id {
             Some(id) => t!("engine.share.plan_of_query_id", plan = id, query = request.query_id),
             None => t!("engine.share.plan_of_query", query = request.query_id),
@@ -499,7 +565,7 @@ fn required_comparison_plan<'a>(
 }
 
 pub(crate) fn comparison_query_missing(source: &PlanComparisonSource) -> Error {
-    Error::not_found(t!("engine.execution.no_query", query = &source.query_id, name = &source.connection))
+    Error::not_found(t!("engine.execution.no_query", query = &source.query_id, name = source.target.name()))
 }
 
 pub(crate) fn comparison_plan_missing(source: &PlanComparisonSource) -> Error {
@@ -549,6 +615,18 @@ fn same_comparison_body(a: &Plan, b: &Plan) -> bool {
     original(a).zip(original(b)).is_some_and(|(a, b)| a == b)
 }
 
+impl crate::LocalSavedReport<'_> {
+    pub fn export_finding(
+        &self,
+        target: crate::ReportTarget<'_>,
+        id: &str,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
+        self.read_current(|reports, source| reports.export_finding_from(source, target, id, format, options))
+    }
+}
+
 impl crate::Reports<'_> {
     /// Select a stable finding ID within the requested scan before admitting any unused evidence.
     pub fn export_finding(
@@ -559,13 +637,20 @@ impl crate::Reports<'_> {
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<Disclosed<ExportFile>> {
-        let select = |report: crate::ReportSelection<'_>| finding_index(report, name, id);
-        let (report, index) = match target {
-            crate::ReportTarget::Latest(selection) => {
-                self.select_from_latest(name, selection, select)?.ok_or_else(|| not_scanned(name))?
-            }
-            crate::ReportTarget::Exact(report_id) => self.select_at(name, report_id, select)?,
-        };
+        self.export_finding_from(ReportSource::Archive(name), target, id, format, options)
+    }
+
+    fn export_finding_from(
+        &self,
+        source: ReportSource<'_>,
+        target: crate::ReportTarget<'_>,
+        id: &str,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<Disclosed<ExportFile>> {
+        let (report, index) = self
+            .select_item(source, target, |selection| finding_index(selection, source.name(), id))?
+            .ok_or_else(|| not_scanned(source.name()))?;
         finding_export(&report, self.roster, index, format, options)
     }
 
@@ -645,7 +730,7 @@ mod context_tests {
         let plan = comparison_plan();
         let view = workspace.plan_view(&plan).unwrap();
         let source = PlanComparisonSource {
-            connection: connection.clone(),
+            target: PlanComparisonTarget::Archive(connection.clone()),
             report_id: report.snapshot.id.clone(),
             query_id: report.snapshot.queries().iter().find(|row| row.plan.is_some()).unwrap().id.clone(),
             plan_id: None,
@@ -706,12 +791,12 @@ mod context_tests {
             let query = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
             query.plan = Some(before.clone());
             let source = PlanComparisonSource {
-                connection: report.snapshot.connection.clone(),
+                target: PlanComparisonTarget::Archive(report.snapshot.connection.clone()),
                 report_id: report.snapshot.id.clone(),
                 query_id: query.id.clone(),
                 plan_id: None,
             };
-            crate::reports::save(&workspace.paths().reports_dir(&source.connection), &report).unwrap();
+            crate::reports::save(&workspace.paths().reports_dir(source.target.name()), &report).unwrap();
 
             let mut unrelated = before.clone();
             unrelated
@@ -724,7 +809,7 @@ mod context_tests {
             let valid = workspace.plan_view(&before).unwrap();
             assert!(workspace.diff_plans_in(bad_before, "Before", valid, "After", [Some(&source), None]).is_err());
             let snapshot =
-                workspace.reports().comparison_snapshot(&source.connection, &source.report_id, None, None).unwrap();
+                workspace.reports().comparison_snapshot(source.target.name(), &source.report_id, None, None).unwrap();
             let acquired = required_comparison_plan(&snapshot, &source).unwrap();
             // The report writer omits the derived plan view. Every retained field is still present.
             let mut retained = before.clone();
@@ -785,12 +870,12 @@ mod context_tests {
                 let row = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
                 row.plan = Some(plan);
                 let source = PlanComparisonSource {
-                    connection: report.snapshot.connection.clone(),
+                    target: PlanComparisonTarget::Archive(report.snapshot.connection.clone()),
                     report_id: report.snapshot.id.clone(),
                     query_id: row.id.clone(),
                     plan_id: None,
                 };
-                crate::reports::save(&workspace.paths().reports_dir(&source.connection), &report).unwrap();
+                crate::reports::save(&workspace.paths().reports_dir(source.target.name()), &report).unwrap();
                 source
             };
             let mut second = first.clone();
@@ -822,8 +907,10 @@ mod context_tests {
                 }
             }
 
-            let snapshot =
-                workspace.reports().comparison_snapshot(&source_a.connection, &source_a.report_id, None, None).unwrap();
+            let snapshot = workspace
+                .reports()
+                .comparison_snapshot(source_a.target.name(), &source_a.report_id, None, None)
+                .unwrap();
             let checked = crate::resolve_snapshot(&snapshot, workspace.roster()).unwrap();
             let plan = comparison_row(&snapshot, &source_a).unwrap().plan.as_ref().unwrap();
             let recorded = workspace.plan_view(plan).unwrap();
@@ -885,7 +972,10 @@ mod context_tests {
             crate::reports::save(&saved, &report).unwrap();
             let acquire = |query: &str| {
                 let source = PlanComparisonSource {
-                    connection: connection.clone(),
+                    target: PlanComparisonTarget::Displayed {
+                        name: connection.clone(),
+                        preference_scope: route.stored.preference_scope(),
+                    },
                     report_id: report.snapshot.id.clone(),
                     query_id: query.into(),
                     plan_id: None,
@@ -930,6 +1020,39 @@ mod context_tests {
                 "Different row estimates lead the optimizer to different joins and access paths. They come from different parameter values, newer statistics or a different estimator."
             );
         });
+    }
+
+    #[test]
+    fn both_plan_operands_require_their_displayed_endpoint_even_when_the_alias_and_report_match() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace =
+            Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        let current = workspace
+            .connections()
+            .add(crate::NewConnection {
+                name: "saved".into(),
+                input: "postgres://reader@reports.invalid/demo".into(),
+                auth: Some(culprit_model::AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
+        let source = |target: serde_json::Value| {
+            serde_json::from_value::<PlanComparisonSource>(serde_json::json!({
+                "target":target, "reportId":"same", "queryId":"same", "planId": null
+            }))
+        };
+        let displayed = |scope: &str| source(serde_json::json!({"name":"saved", "preference_scope":scope})).unwrap();
+        assert!(source(serde_json::json!({"name":"saved"})).is_err());
+        assert!(source(serde_json::json!("saved")).is_err());
+        let current = displayed(&current.preference_scope);
+        let earlier = displayed("earlier");
+        let plan = comparison_plan();
+        let view = workspace.plan_view(&plan).unwrap();
+        for pair in [[Some(&current), Some(&earlier)], [Some(&earlier), Some(&current)]] {
+            let error = workspace.diff_plans_in(view, "before", view, "after", pair).err().unwrap();
+            let expected = culprit_model::error_detail::CollectionStop::SourceChanged.error();
+            assert_eq!(error.detail, expected.detail);
+        }
     }
 
     #[test]
@@ -1007,14 +1130,14 @@ mod context_tests {
             rows[1].plan = Some(b.clone());
             let [first_id, second_id] = [rows[0].id.clone(), rows[1].id.clone()];
             let source = |query_id| PlanComparisonSource {
-                connection: report.snapshot.connection.clone(),
+                target: PlanComparisonTarget::Archive(report.snapshot.connection.clone()),
                 report_id: report.snapshot.id.clone(),
                 query_id,
                 plan_id: None,
             };
             let first = source(first_id);
             let second = source(second_id);
-            crate::reports::save(&workspace.paths().reports_dir(&first.connection), &report).unwrap();
+            crate::reports::save(&workspace.paths().reports_dir(first.target.name()), &report).unwrap();
 
             let [a_view, b_view] = [workspace.plan_view(&a).unwrap(), workspace.plan_view(&b).unwrap()];
             let scoped =
@@ -1093,12 +1216,12 @@ mod context_tests {
                 row.plan = Some(plan);
             }
             let [left, right] = ids.map(|query_id| PlanComparisonSource {
-                connection: report.snapshot.connection.clone(),
+                target: PlanComparisonTarget::Archive(report.snapshot.connection.clone()),
                 report_id: report.snapshot.id.clone(),
                 query_id,
                 plan_id: None,
             });
-            crate::reports::save(&workspace.paths().reports_dir(&left.connection), &report).unwrap();
+            crate::reports::save(&workspace.paths().reports_dir(left.target.name()), &report).unwrap();
             workspace
                 .with_comparison_catalogs([&before, &after], [Some(&left), Some(&right)], true, |[a, b], catalogs| {
                     assert!(a.wire().raw.is_none() && b.wire().raw.is_none());

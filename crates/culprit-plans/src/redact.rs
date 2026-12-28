@@ -625,10 +625,21 @@ mod tests {
         plan_object_labels: &[],
     };
 
+    static TEST_READ_SAFETY: culprit_model::ReadSafetyProfile = culprit_model::ReadSafetyProfile {
+        mutating_function: |_| false,
+        read_starts: &["SELECT", "WITH", "VALUES", "EXPLAIN"],
+        side_effect_functions: &[],
+        side_effect_family: |_| false,
+        deny_advisory_function_names: false,
+        deny_explain_pragma: false,
+        deny_next_value_for: false,
+    };
+
     pub(super) fn test_policy() -> PlanPolicy {
         PlanPolicy {
             id: &TEST_ENGINE,
             grammar: &TEST_GRAMMAR,
+            read_safety: &TEST_READ_SAFETY,
             plan: &TEST_PLAN_PROFILE,
             products: &[],
             label: "Portable Test",

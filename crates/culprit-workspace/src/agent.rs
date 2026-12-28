@@ -700,18 +700,23 @@ impl AgentRead<'_> {
         self.require_visible_grant()?;
         let route = self.admission.route();
         let routes = self.workspace.connections().durable_routes();
-        let result = self.workspace.reports().select_from_route(route, window_minutes, report_id, |view| {
-            #[cfg(test)]
-            BEFORE_REPORT_SELECTION.with(|hook| {
-                if let Some(hook) = hook.take() {
-                    hook();
-                }
-            });
-            let _current = routes.lock_current(route)?;
-            #[cfg(test)]
-            REPORT_SELECTIONS.with(|count| count.set(count.get() + 1));
-            select(view)
-        });
+        let result = self.workspace.reports().select_from_route(
+            route,
+            crate::ReportOptions::window(window_minutes),
+            report_id,
+            |view| {
+                #[cfg(test)]
+                BEFORE_REPORT_SELECTION.with(|hook| {
+                    if let Some(hook) = hook.take() {
+                        hook();
+                    }
+                });
+                let _current = routes.lock_current(route)?;
+                #[cfg(test)]
+                REPORT_SELECTIONS.with(|count| count.set(count.get() + 1));
+                select(view)
+            },
+        );
         self.finish_visible_read(result)
     }
 

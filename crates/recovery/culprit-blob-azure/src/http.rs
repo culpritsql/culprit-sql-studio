@@ -70,9 +70,7 @@ impl Upload {
     ) -> Result<ureq::http::Response<ureq::Body>> {
         let result = match self {
             Self::Bytes(bytes) => request.send(bytes),
-            Self::File { file, bytes } => {
-                request.send(ureq::SendBody::from_owned_reader(std::io::Read::take(file, bytes)))
-            }
+            Self::File(upload) => request.send(ureq::SendBody::from_owned_reader(upload.into_reader()?)),
         };
         result.map_err(|_| transport_error())
     }

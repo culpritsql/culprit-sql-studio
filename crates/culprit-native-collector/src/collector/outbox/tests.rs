@@ -578,13 +578,18 @@ async fn delivery_prepares_sealed_data_during_capture_and_retains_the_single_fil
 #[tokio::test]
 async fn volume_loss_preserves_the_remote_namespace_and_advances_epoch_and_sequence_before_new_capture() {
     use crate::collector::delivery::{
-        object_store::{ObjectRecoveryStore, files::FileObjects},
+        object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
         recovery::{RecoveryStore, stage_and_commit},
     };
     let remote = tempfile::TempDir::new().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&remote.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&remote.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let original = tempfile::TempDir::new().unwrap();
     let mut outbox = Outbox::create_remote(
@@ -673,13 +678,18 @@ async fn remote_epoch_activation_refuses_wrong_store_reused_owners_and_unconfirm
 #[tokio::test]
 async fn verified_remote_eviction_reclaims_payload_and_metadata_quota_without_reusing_revisions() {
     use crate::collector::delivery::{
-        object_store::{ObjectRecoveryStore, files::FileObjects},
+        object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
         recovery::{RecoveryStore, stage_and_commit},
     };
     let root = tempfile::TempDir::new().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&root.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut outbox = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),

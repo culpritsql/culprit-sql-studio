@@ -8,7 +8,7 @@ use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::limits::{OperationGuard, OperationHandle};
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_native_collector::collector::delivery::{
-    object_store::{ObjectRecoveryStore, files::FileObjects},
+    object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
     recovery::stage_and_commit,
 };
 use culprit_protocol::settings::SettingObservation;
@@ -60,7 +60,7 @@ impl NativeArchive {
             schema.digest().into(),
         )?;
         let objects = FileObjects::at(&directory.join("raw-evidence"));
-        let store = ObjectRecoveryStore::create(objects.clone(), contract.clone()).await?;
+        let store = ObjectRecoveryStore::create(NativeRecovery::fixture(), objects.clone(), contract.clone()).await?;
         operation.check()?;
         case::require_active(cancellation)?;
         let owner = case::admitted(cancellation, store.acquire()).await?;

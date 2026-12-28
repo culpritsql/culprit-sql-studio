@@ -1,4 +1,4 @@
-import { createArchiveClient, createArchivePlanClient, createArchiveTransport } from "../../../../packages/culprit-archive-client/src/index";
+import { createArchiveClient, createArchivePlanClient, createArchiveTransport } from "@culpritsql/archive-client";
 import type { ApiError, ArchiveWebApi } from "../api";
 import { language, t } from "../i18n";
 

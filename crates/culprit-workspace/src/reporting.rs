@@ -71,10 +71,27 @@ impl LocalSavedReport<'_> {
         self.workspace.execution().explain_hypothetical_on(&self.route, sql, indexes).await
     }
 
-    pub fn report(&self) -> Result<Option<Report>> {
+    /// Refuse a result if the selected database changed during replay or presentation.
+    pub(crate) fn read_current<T>(&self, read: impl FnOnce(&Reports<'_>, ReportSource<'_>) -> Result<T>) -> Result<T> {
         self.workspace
             .connections()
-            .while_current(&self.route, || self.workspace.reports().report_on(&self.route, None, None, None))
+            .while_current(&self.route, || read(&self.workspace.reports(), ReportSource::Pinned(&self.route)))
+    }
+
+    pub fn finding_brief(&self, report_id: &str, finding_id: &str) -> Result<String> {
+        self.read_current(|reports, source| reports.finding_brief_from(source, report_id, finding_id))
+    }
+
+    pub fn index_advice(&self, target: ReportTarget<'_>) -> Result<IndexAdvice> {
+        self.read_current(|reports, source| reports.index_advice_from(source, target))
+    }
+
+    pub fn waits(&self, target: ReportTarget<'_>) -> Result<Option<culprit_model::waits::WaitsReport>> {
+        self.read_current(|reports, source| reports.waits_from(source, target))
+    }
+
+    pub fn report(&self) -> Result<Option<Report>> {
+        self.read_current(|reports, source| reports.selected(source, ReportTarget::default()))
     }
 
     pub fn require_current(&self) -> Result<()> {
@@ -111,9 +128,7 @@ impl LocalSavedReport<'_> {
     }
 
     pub fn select<T>(&self, select: impl FnOnce(ReportSelection<'_>) -> Result<T>) -> Result<Option<(Report, T)>> {
-        self.workspace
-            .connections()
-            .while_current(&self.route, || self.workspace.reports().select_from_route(&self.route, None, None, select))
+        self.read_current(|reports, source| reports.select_item(source, ReportTarget::default(), select))
     }
 }
 
@@ -159,6 +174,11 @@ impl crate::Workspace {
         self.report_for_target(alias, preference_scope, target)?
             .map(|report| present_report_for_app(self.roster(), report))
             .transpose()
+    }
+
+    /// Bind all subsequent reads to the connection shown in the window.
+    pub fn selected_report(&self, selection: &crate::SelectedConnection<'_>) -> Result<LocalSavedReport<'_>> {
+        Ok(LocalSavedReport { workspace: self, route: selection.route()? })
     }
 
     pub fn require_local_saved_report(&self, alias: &str) -> Result<LocalSavedReport<'_>> {
@@ -254,6 +274,31 @@ impl ReportOptions<'_> {
 pub enum ReportTarget<'a> {
     Latest(ReportOptions<'a>),
     Exact(&'a str),
+}
+
+impl<'a> ReportTarget<'a> {
+    fn request(self) -> (Option<&'a str>, ReportOptions<'a>) {
+        match self {
+            Self::Exact(id) => (Some(id), ReportOptions::default()),
+            Self::Latest(options) => (None, options),
+        }
+    }
+}
+
+/// Archive reads may outlive a removed connection. A pinned read must use the original row throughout.
+#[derive(Clone, Copy)]
+pub(crate) enum ReportSource<'a> {
+    Archive(&'a str),
+    Pinned(&'a crate::connection::SavedRoute),
+}
+
+impl<'a> ReportSource<'a> {
+    pub(crate) fn name(self) -> &'a str {
+        match self {
+            Self::Archive(name) => name,
+            Self::Pinned(route) => &route.name,
+        }
+    }
 }
 
 impl Default for ReportTarget<'_> {
@@ -496,17 +541,35 @@ impl Reports<'_> {
         Ok((known_today(report, name, row), selected))
     }
 
+    pub(crate) fn select_item<T>(
+        &self,
+        source: ReportSource<'_>,
+        target: ReportTarget<'_>,
+        select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
+    ) -> Result<Option<(Report, T)>> {
+        match source {
+            ReportSource::Archive(name) => match target {
+                ReportTarget::Latest(options) => self.select_from_latest(name, options, select),
+                ReportTarget::Exact(id) => self.select_at(name, id, select).map(Some),
+            },
+            ReportSource::Pinned(route) => {
+                let (id, options) = target.request();
+                self.select_from_route(route, options, id, select)
+            }
+        }
+    }
+
     pub(crate) fn select_from_route<T>(
         &self,
         route: &crate::connection::SavedRoute,
-        window_minutes: Option<u32>,
+        options: ReportOptions<'_>,
         report_id: Option<&str>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
         let Some(RouteReportInput { path, input, collected }) = self.route_report_input(
             route,
             RouteSelection::requested(report_id),
-            ReportOptions::window(window_minutes),
+            options,
             reports::ReplayPurpose::SelectRoute,
         )?
         else {
@@ -549,11 +612,17 @@ impl Reports<'_> {
 
     /// The brief the app copies for a coding agent. `culprit show` and MCP print the same one, as far as they may.
     pub fn finding_brief(&self, name: &str, report_id: &str, finding_id: &str) -> Result<String> {
-        let (report, at) = self.select_at(name, report_id, |report| {
-            report.finding_index(finding_id).ok_or_else(|| {
-                Error::not_found(culprit_model::message!("engine.brief.no_finding", id = finding_id.to_owned()))
-            })
-        })?;
+        self.finding_brief_from(ReportSource::Archive(name), report_id, finding_id)
+    }
+
+    fn finding_brief_from(&self, source: ReportSource<'_>, report_id: &str, finding_id: &str) -> Result<String> {
+        let (report, at) = self
+            .select_item(source, ReportTarget::Exact(report_id), |report| {
+                report.finding_index(finding_id).ok_or_else(|| {
+                    Error::not_found(culprit_model::message!("engine.brief.no_finding", id = finding_id.to_owned()))
+                })
+            })?
+            .ok_or_else(|| no_saved_report_id(source.name(), report_id))?;
         culprit_core::analysis::agent_brief_in(&resolve_report(&report, self.roster)?, &report.findings[at])
     }
 
@@ -576,7 +645,10 @@ impl Reports<'_> {
         route: Option<&crate::connection::SavedRoute>,
         source: Option<&crate::PlanComparisonSource>,
     ) -> Result<culprit_core::SnapshotDraft> {
-        let directory = self.paths.reports_dir(route.map_or(name, |route| route.stored.id.as_str()));
+        let directory = match route {
+            Some(route) => self.paths.reports_dir(&route.stored.id),
+            None => self.unclaimed_reports_dir(name, &self.store.list()?)?,
+        };
         let path = report_path_at(&directory, name, report_id, route)?;
         let snapshot = match source {
             Some(source) => reports::decode_comparison_snapshot(
@@ -722,7 +794,11 @@ impl Reports<'_> {
 
     /// Run the advisor against the selected saved scan. Exact display selections include query previews.
     pub fn index_advice(&self, name: &str, target: ReportTarget<'_>) -> Result<IndexAdvice> {
-        let report = self.selected(name, target)?.ok_or_else(|| no_saved_report(name))?;
+        self.index_advice_from(ReportSource::Archive(name), target)
+    }
+
+    fn index_advice_from(&self, source: ReportSource<'_>, target: ReportTarget<'_>) -> Result<IndexAdvice> {
+        let report = self.selected(source, target)?.ok_or_else(|| no_saved_report(source.name()))?;
         let admitted = resolve_report(&report, self.roster)?;
         let mut advice = crate::index_advice_in(&admitted);
         if matches!(target, ReportTarget::Exact(_)) {
@@ -751,10 +827,16 @@ impl Reports<'_> {
         self.analyze_saved_file(&path, name, row.as_ref())
     }
 
-    fn selected(&self, name: &str, target: ReportTarget<'_>) -> Result<Option<Report>> {
-        match target {
-            ReportTarget::Latest(options) => self.latest(name, options),
-            ReportTarget::Exact(id) => self.at(name, id).map(Some),
+    fn selected(&self, source: ReportSource<'_>, target: ReportTarget<'_>) -> Result<Option<Report>> {
+        match source {
+            ReportSource::Archive(name) => match target {
+                ReportTarget::Latest(options) => self.latest(name, options),
+                ReportTarget::Exact(id) => self.at(name, id).map(Some),
+            },
+            ReportSource::Pinned(route) => {
+                let (id, options) = target.request();
+                self.report_on(route, id, options.window_minutes, options.population)
+            }
         }
     }
 
@@ -773,11 +855,21 @@ impl Reports<'_> {
 
     /// Wait categories and their queries. A selected report can have no recorded waits.
     pub fn waits(&self, name: &str, target: ReportTarget<'_>) -> Result<Option<culprit_model::waits::WaitsReport>> {
-        let report = self.selected(name, target)?.ok_or_else(|| {
-            Error::not_found(t!("engine.reporting.no_report_yet", name = name))
+        self.waits_from(ReportSource::Archive(name), target)
+    }
+
+    fn waits_from(
+        &self,
+        source: ReportSource<'_>,
+        target: ReportTarget<'_>,
+    ) -> Result<Option<culprit_model::waits::WaitsReport>> {
+        let report = self.selected(source, target)?.ok_or_else(|| {
+            Error::not_found(t!("engine.reporting.no_report_yet", name = source.name()))
                 .with_hint(t!("engine.reporting.no_report_yet_hint"))
         })?;
-        Ok(resolve_snapshot(&report.snapshot, self.roster)?.waits())
+        let waits = resolve_snapshot(&report.snapshot, self.roster)?.waits();
+        self.roster.admit_value(&waits)?;
+        Ok(waits)
     }
 }
 

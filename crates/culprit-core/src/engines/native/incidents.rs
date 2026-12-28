@@ -10,7 +10,7 @@ pub trait NativeIncidentReports: Send + Sync {
         _dataset: crate::telemetry::NativeDataset,
         _point: Option<&crate::Observation>,
     ) -> culprit_model::Result<()> {
-        Ok(())
+        Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()))
     }
 
     /// Explain a `SnapshotDataset::Native` incident observation selected at `position`.
@@ -36,3 +36,47 @@ pub trait NativeIncidentReports: Send + Sync {
 }
 
 impl NativeIncidentReports for super::Portable {}
+
+#[cfg(test)]
+mod tests {
+    use crate::telemetry::NativeDataset;
+    use crate::test_support::captures;
+    use culprit_model::EngineId;
+    use culprit_model::error_detail::DeliveryProblem;
+    use culprit_mssql_portable::capture::MssqlDataset;
+    use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset;
+    use culprit_postgres_knowledge::source_question::PostgresDataset;
+
+    #[test]
+    fn default_incident_dataset_validation_fails_closed_for_non_owning_and_portable_engines() {
+        let task = captures::task_row();
+        let memory = captures::memory_row();
+        let task = task.operational();
+        let memory = memory.operational();
+
+        let datasets = [
+            NativeDataset::Mssql(MssqlDataset::TaskSpace),
+            NativeDataset::Mssql(MssqlDataset::MemoryFailures),
+            NativeDataset::Postgres(PostgresDataset::TransactionMetadata),
+            NativeDataset::Mysql(MysqlCaptureDataset::Galera),
+        ];
+        for id in ["postgres", "yugabyte", "mysql", "sqlite", "clickhouse", "unregistered"] {
+            let engine = EngineId::from_static(id);
+            let incidents = super::super::native_spec_for_id(&engine).incidents();
+            for dataset in datasets {
+                for point in [None, task, memory] {
+                    let err = incidents
+                        .validate_dataset(dataset, point)
+                        .expect_err("engines without native incident datasets must fail closed");
+                    assert_eq!(err.detail, DeliveryProblem::Integrity.error().detail, "{id} / {dataset:?}");
+                }
+            }
+        }
+
+        let mssql = super::super::native_spec_for_id(&EngineId::from_static("mssql")).incidents();
+        assert!(mssql.validate_dataset(NativeDataset::Mssql(MssqlDataset::TaskSpace), task).is_ok());
+        assert!(mssql.validate_dataset(NativeDataset::Mssql(MssqlDataset::MemoryFailures), memory).is_ok());
+        assert!(mssql.validate_dataset(NativeDataset::Mssql(MssqlDataset::TaskSpace), memory).is_err());
+        assert!(mssql.validate_dataset(NativeDataset::Mssql(MssqlDataset::TaskSpace), None).is_err());
+    }
+}

@@ -1,7 +1,7 @@
 //! Completed population receipts precede any recovery work, including after actual local eviction.
 
 use super::*;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use crate::collector::delivery::sink::PublishedRange;
 use crate::collector::fleet::investigations::planning::{Questions, prepare};
@@ -106,8 +106,13 @@ async fn completed_population_skips_evicted_original_before_any_archive_cost_or_
         digest(b"population-stage-schema"),
     )
     .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut fixture = Harness::with_archived_activity(activity(true, false), &owner).await;
     configure_recipe(&mut fixture);

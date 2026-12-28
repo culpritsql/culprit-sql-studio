@@ -1,8 +1,6 @@
 //! Azure Blob recovery transport. Tokens never leave this crate or appear in errors.
 //! REST contracts: https://learn.microsoft.com/rest/api/storageservices/put-blob
 //! and https://learn.microsoft.com/rest/api/storageservices/get-blob.
-#[cfg(feature = "write")]
-use std::path::Path;
 mod config;
 mod http;
 mod registration;
@@ -17,9 +15,9 @@ use culprit_auth::{BearerTokenProvider, CredentialResolver, Secret};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::contract::MAX_MANIFEST_BYTES;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
-use culprit_evidence::delivery::object_store::transport::{ObjectRead, WriteCondition};
 #[cfg(feature = "write")]
-use culprit_evidence::delivery::object_store::transport::{ObjectTransport, ObjectWrite};
+use culprit_evidence::delivery::object_store::transport::{FileUpload, ObjectTransport, ObjectWrite};
+use culprit_evidence::delivery::object_store::transport::{ObjectRead, WriteCondition};
 use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::{
@@ -115,12 +113,8 @@ impl ObjectTransport for AzureBlobTransport {
         }
         self.upload(key, Upload::Bytes(bytes), Condition::from(condition)).await
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
-        if bytes > MAX_RANGE_BYTES {
-            return Err(DeliveryProblem::Capacity.error());
-        }
-        let file = reader::open_upload(path, bytes)?;
-        self.upload(key, Upload::File { file, bytes }, Condition::Absent).await
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
+        self.upload(key, Upload::File(upload), Condition::Absent).await
     }
 }
 #[async_trait]
@@ -149,14 +143,14 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
 #[cfg(feature = "write")]
 enum Upload {
     Bytes(Vec<u8>),
-    File { file: std::fs::File, bytes: u64 },
+    File(FileUpload),
 }
 #[cfg(feature = "write")]
 impl Upload {
     fn len(&self) -> u64 {
         match self {
             Self::Bytes(bytes) => bytes.len() as u64,
-            Self::File { bytes, .. } => *bytes,
+            Self::File(upload) => upload.bytes(),
         }
     }
 }

@@ -11,7 +11,7 @@ import { language, subscribe, t } from "../lib/i18n";
 import { displayedConnection, stillDisplayed } from "../lib/report-requests";
 import { LatestRequest } from "../lib/requests";
 import { deliver, exportOptions } from "../lib/share";
-import { currentReport, getState, showVerifiedReport } from "../lib/store";
+import { currentReport, getState, shownConnection, showVerifiedReport } from "../lib/store";
 import { ShareMenu } from "./ShareMenu";
 
 import { NativeErrorDetail } from "./NativeErrorDetail";
@@ -30,7 +30,14 @@ export function FindingShareMenu({ report, finding }: { report: Report; finding:
           label: t("ui.finding_share.copy_pr"),
           hint: t("ui.finding_share.copy_pr_hint"),
           redacts: true,
-          run: (redact) => deliver(api().then((c) => c.exportFinding(name, report.snapshot.id, finding.id, "markdown", exportOptions(redact))), "copy", redact),
+          run: (redact) => {
+            const target = shownConnection(name);
+            return deliver(
+              api().then((c) => c.exportFinding(target, report.snapshot.id, finding.id, "markdown", exportOptions(redact))),
+              "copy",
+              redact,
+            );
+          },
         },
         {
           id: "html",
@@ -38,7 +45,14 @@ export function FindingShareMenu({ report, finding }: { report: Report; finding:
           label: t("ui.finding_share.save_html"),
           hint: t("ui.finding_share.save_html_hint"),
           redacts: true,
-          run: (redact) => deliver(api().then((c) => c.exportFinding(name, report.snapshot.id, finding.id, "html", exportOptions(redact))), "save", redact),
+          run: (redact) => {
+            const target = shownConnection(name);
+            return deliver(
+              api().then((c) => c.exportFinding(target, report.snapshot.id, finding.id, "html", exportOptions(redact))),
+              "save",
+              redact,
+            );
+          },
         },
         {
           // The stable ID the CLI, agents and tickets use; people never need to read it, so it is on hover only.

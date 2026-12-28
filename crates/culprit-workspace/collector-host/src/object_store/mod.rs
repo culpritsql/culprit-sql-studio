@@ -34,6 +34,7 @@ use watched::Watched;
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
+#[cfg(any(test, feature = "test-support"))]
 fn transport_error() -> culprit_model::Error {
     DeliveryProblem::Transport.error()
 }
@@ -52,6 +53,7 @@ pub trait RecoveryPolicy: Send + Sync + 'static {
         controller_version: u32,
     ) -> Result<()>;
     async fn validate_staged(
+        &self,
         store: &dyn RecoveryStore<Self::Domain>,
         manifest: &RangeManifest<Self::Domain>,
     ) -> Result<Vec<OriginalHistoryPointer>>;
@@ -60,6 +62,7 @@ pub trait RecoveryPolicy: Send + Sync + 'static {
 pub struct ObjectRecoveryStore<P: RecoveryPolicy> {
     reader: TypedRecoveryReader<P::Domain>,
     transport: Arc<Watched>,
+    policy: P,
     /// The root and its ETag as this process last saw them. Only a conditional write proves that they are still the
     /// archive's, so whoever answers without one reads the root itself.
     kept_root: tokio::sync::Mutex<Option<(Root, String)>>,
@@ -79,7 +82,7 @@ impl<P: RecoveryPolicy> std::ops::Deref for ObjectRecoveryStore<P> {
 }
 impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     /// Explicit provisioning. Opening a missing namespace never silently creates a replacement history.
-    pub async fn create(transport: Arc<dyn ObjectTransport>, contract: Contract) -> Result<Self> {
+    pub async fn create(policy: P, transport: Arc<dyn ObjectTransport>, contract: Contract) -> Result<Self> {
         let transport = Arc::new(Watched::new(transport));
         let root = Root::new(contract.clone())?;
         let bytes = encode(&root, MAX_ROOT_BYTES)?;
@@ -87,14 +90,15 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let reader = TypedRecoveryReader::from_namespace(transport.clone(), contract, root.store_id)?;
-        Ok(Self::new(reader, transport))
+        Ok(Self::new(policy, reader, transport))
     }
 
-    fn new(reader: TypedRecoveryReader<P::Domain>, transport: Arc<Watched>) -> Self {
+    fn new(policy: P, reader: TypedRecoveryReader<P::Domain>, transport: Arc<Watched>) -> Self {
         let (kept_root, indexed, undelivered, root_bytes, numbers) = Default::default();
         Self {
             reader,
             transport,
+            policy,
             kept_root,
             indexed,
             undelivered,
@@ -103,6 +107,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
             plan_writers: Default::default(),
         }
     }
+
     /// How many ranges the warehouse didn't have when this owner last wrote the root, which it does before anything
     /// else. Asks nobody, so an archive that is silent holds nobody up.
     pub fn undelivered(&self) -> u64 {
@@ -252,10 +257,10 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         Ok(())
     }
 
-    pub async fn open(transport: Arc<dyn ObjectTransport>, contract: Contract) -> Result<Self> {
+    pub async fn open(policy: P, transport: Arc<dyn ObjectTransport>, contract: Contract) -> Result<Self> {
         let transport = Arc::new(Watched::new(transport));
         let reader = TypedRecoveryReader::open(transport.clone(), contract).await?;
-        Ok(Self::new(reader, transport))
+        Ok(Self::new(policy, reader, transport))
     }
 }
 

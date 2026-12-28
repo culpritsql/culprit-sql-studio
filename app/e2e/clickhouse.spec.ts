@@ -20,7 +20,9 @@ async function showSnapshot(page: Page, snapshot: Snapshot, view: "dashboard" | 
       provenance: store.fixtureProvenance("clickhouse-health-fixture"),
       summary: { ...report.report.summary, opportunities: 0, table_ddls: [] },
     };
-    await store.installHealthDashboard(report.report.snapshot, displayed.snapshot);
+    const source = connections.find((row) => row.name === active);
+    if (!source) throw new Error("expected displayed connection");
+    await store.installHealthDashboard(source, report.report.snapshot.id, displayed.snapshot);
     const saved = connections.map((row) => row.name !== active ? row : {
       ...row, engine: snapshot.server.engine, preference_scope: "clickhouse-fixture", database: snapshot.server.database,
     });

@@ -38,7 +38,7 @@ mod tests {
     use super::*;
     use crate::collector::{
         capture::test_capture_admission,
-        delivery::object_store::{ObjectRecoveryStore, memory_fixture::MemoryBlobs},
+        delivery::object_store::{NativeRecovery, ObjectRecoveryStore, memory_fixture::MemoryBlobs},
     };
     use culprit_evidence::delivery::contract::Contract;
     use culprit_evidence::delivery::recovery::RecoveryRead as _;
@@ -52,7 +52,7 @@ mod tests {
         let blobs = Arc::new(MemoryBlobs::default());
         let contract =
             Contract::new("pipeline".into(), "one".into(), "file:archive".into(), digest(b"schema")).unwrap();
-        let store = ObjectRecoveryStore::create(blobs.clone(), contract).await.unwrap();
+        let store = ObjectRecoveryStore::create(NativeRecovery::fixture(), blobs.clone(), contract).await.unwrap();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("outbox");
         let mut outbox =

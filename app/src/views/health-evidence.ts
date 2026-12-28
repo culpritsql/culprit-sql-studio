@@ -5,10 +5,9 @@ import type { ObservationBody } from "../gen/ObservationBody";
 import type { Report } from "../gen/Report";
 import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
 import type { Snapshot } from "../gen/Snapshot";
-import { ENGINES } from "../lib/engines";
 import type { HealthTabProps } from "../components/Health";
 import type { HealthSection, RequestMemoryRead, SessionMemoryRead } from "../components/HealthEvidence";
-import { adapterFor, firstAvailable } from "../lib/engine-adapters";
+import { adapterFor } from "../lib/engine-adapters";
 import * as readers from "./health-readers";
 
 export type InstanceHealthProps = Pick<HealthTabProps, "report" | "pressure"> & { hasResourceOriginals: boolean };
@@ -34,39 +33,39 @@ export function healthReader(engine: Engine | undefined) {
 }
 
 export function hasNativeOperationalHealth(report: Report): boolean {
-  return ENGINES.some((engine) => healthReader(engine)?.hasOperationalHealth?.(report) === true);
+  return healthReader(report.snapshot.server?.engine)?.hasOperationalHealth?.(report) === true;
 }
 
 export function hasNativeInstanceResourceOriginals(snapshot: Snapshot): boolean {
-  return ENGINES.some((engine) => healthReader(engine)?.hasInstanceResourceOriginals?.(snapshot) === true);
+  return healthReader(snapshot.server?.engine)?.hasInstanceResourceOriginals?.(snapshot) === true;
 }
 
 export function hasNativeHealthEvidence(report: Report): boolean {
-  return ENGINES.some((engine) => healthReader(engine)?.hasHealthEvidence?.(report) === true);
+  return healthReader(report.snapshot.server?.engine)?.hasHealthEvidence?.(report) === true;
 }
 
 export function hasNativeHealthReadIssue(report: Report): boolean {
-  return ENGINES.some((engine) => healthReader(engine)?.hasHealthReadIssue?.(report) === true);
+  return healthReader(report.snapshot.server?.engine)?.hasHealthReadIssue?.(report) === true;
 }
 
-export function extractNativeCleanupReads(snapshot: Pick<Snapshot, "observations">): CleanupRead[] {
-  return ENGINES.flatMap((engine) => healthReader(engine)?.extractCleanupReads?.(snapshot) ?? []);
+export function extractNativeCleanupReads(snapshot: Pick<Snapshot, "server" | "observations">): CleanupRead[] {
+  return healthReader(snapshot.server?.engine)?.extractCleanupReads?.(snapshot) ?? [];
 }
 
 export function matchNativeCleanupFact(body?: ObservationBody): { detail: ReactNode } | null {
   return body?.kind === "engine" ? healthReader(body.data.engine)?.matchCleanupFact?.(body) ?? null : null;
 }
 
-export function extractNativeRetention(snapshot: Pick<Snapshot, "observations">): RetentionSnapshot | null {
-  return firstAvailable(readers, (reader) => reader.extractRetention?.(snapshot));
+export function extractNativeRetention(snapshot: Pick<Snapshot, "server" | "observations">): RetentionSnapshot | null {
+  return healthReader(snapshot.server?.engine)?.extractRetention?.(snapshot) ?? null;
 }
 
 export function nativeRequestMemory(report: Report): RequestMemoryRead | null {
-  return firstAvailable(readers, (reader) => reader.requestMemory?.(report));
+  return healthReader(report.snapshot.server?.engine)?.requestMemory?.(report) ?? null;
 }
 
 export function nativeSessionMemory(report: Report): SessionMemoryRead | null {
-  return firstAvailable(readers, (reader) => reader.sessionMemory?.(report));
+  return healthReader(report.snapshot.server?.engine)?.sessionMemory?.(report) ?? null;
 }
 
 export function hasNativeTerminationHistory(snapshot: Pick<Snapshot, "server" | "observations" | "sources">): boolean {

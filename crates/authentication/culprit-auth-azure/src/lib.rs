@@ -113,16 +113,16 @@ fn database_resource(engine: Engine) -> Result<&'static str> {
 /// The monotonic clock stands still while the machine is paused, and somebody can set the other one back. A token has
 /// expired as soon as one of them says so.
 #[derive(Clone, Copy)]
-struct Moment {
-    monotonic: Instant,
-    wall: SystemTime,
+pub(crate) struct Moment {
+    pub(crate) monotonic: Instant,
+    pub(crate) wall: SystemTime,
 }
 impl Moment {
-    fn now() -> Self {
+    pub(crate) fn now() -> Self {
         Self { monotonic: Instant::now(), wall: SystemTime::now() }
     }
 }
-type Clock = dyn Fn() -> Moment + Send + Sync;
+pub(crate) type Clock = dyn Fn() -> Moment + Send + Sync;
 
 struct AccessToken {
     value: culprit_model::Secret,

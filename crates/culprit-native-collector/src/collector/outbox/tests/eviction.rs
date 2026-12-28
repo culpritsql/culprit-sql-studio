@@ -1,5 +1,5 @@
 use super::*;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
@@ -16,7 +16,13 @@ use culprit_protocol::{
 
 pub(in crate::collector::outbox) async fn remote_box(root: &Path) -> (ObjectRecoveryStore, Fence, Contract, Outbox) {
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = ObjectRecoveryStore::create(FileObjects::at(&root.join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&root.join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut outbox = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
@@ -70,7 +76,10 @@ async fn wrong_recovery_store_and_unconfirmed_work_never_authorize_deletion() {
     let manifest = complete(&mut outbox).await;
     let delivery = outbox.delivery();
     let prepared = delivery.prepare(&manifest.capture.observation_id, contract.clone(), vec![]).await.unwrap();
-    let other = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("other")), contract).await.unwrap();
+    let other =
+        ObjectRecoveryStore::create(NativeRecovery::fixture(), FileObjects::at(&root.path().join("other")), contract)
+            .await
+            .unwrap();
     let other_owner = other.acquire().await.unwrap();
     let foreign = stage_and_commit(&other, &other_owner, None, &prepared).await.unwrap();
     assert_eq!(

@@ -41,7 +41,7 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     use culprit_evidence::delivery::recovery::PayloadObject;
     use culprit_evidence::delivery::recovery::reopen;
     use culprit_native_collector::collector::delivery::{
-        object_store::ObjectRecoveryStore,
+        object_store::{NativeRecovery, ObjectRecoveryStore},
         sink::{DeliveryAttempt, TelemetrySink, VerificationBudget, dispatch_range, verify},
     };
     use culprit_store_clickhouse::{
@@ -91,7 +91,11 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     .unwrap();
     manifest.range_id =
         culprit_model::plan::digest(&serde_json::to_vec(&(&manifest.contract, &manifest.capture)).unwrap());
-    let store = Arc::new(ObjectRecoveryStore::create(objects.clone(), manifest.contract.clone()).await.unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(NativeRecovery::fixture(), objects.clone(), manifest.contract.clone())
+            .await
+            .unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join("native.ndjson");
@@ -121,7 +125,9 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     drop(sink);
     drop(store);
     std::fs::remove_file(path).unwrap();
-    let restored = Arc::new(ObjectRecoveryStore::open(objects.clone(), manifest.contract.clone()).await.unwrap());
+    let restored = Arc::new(
+        ObjectRecoveryStore::open(NativeRecovery::fixture(), objects.clone(), manifest.contract.clone()).await.unwrap(),
+    );
     assert_eq!(restored.load(&manifest.range_id).await.unwrap(), manifest);
     let range = reopen(restored.as_ref(), &manifest.range_id).await.unwrap();
     let resumed = culprit_native_collector::collector::analytical::sink::AnalyticalSink::new(

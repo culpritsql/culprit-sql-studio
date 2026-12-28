@@ -1,4 +1,4 @@
-import type { ArchiveReader } from "../../../../packages/culprit-archive-client/src/index";
+import type { ArchiveReader } from "@culpritsql/archive-client";
 import type { SaveWarehouseConnection } from "../../gen/SaveWarehouseConnection";
 import type { WarehouseConnectionInfo } from "../../gen/WarehouseConnectionInfo";
 import type { WarehouseConnectionRef } from "../../gen/WarehouseConnectionRef";

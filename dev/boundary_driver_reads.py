@@ -3,7 +3,7 @@ import re
 
 from boundary_rust import mask_tokens, rust_string_literals, without_doc_attributes
 
-PROVIDERS = {"mssql": "SQL Server", "mysql": "MySQL"}
+PROVIDERS = {"mssql": "SQL Server", "mysql": "MySQL", "sqlite": "SQLite", "clickhouse": "ClickHouse"}
 SQL = re.compile(
     r"(?<![\w.])(?:select|show|delete|with|values|explain|where|order\s+by|update|join|exec(?:ute)?|"
     r"group\s+by|limit|union|insert|merge|pragma|from(?!\s+replace\()|into|truncate|grant|drop|create|alter)(?=\s|\()"
@@ -21,16 +21,31 @@ POLICY = re.compile(
     r"quick_xml|roxmltree)\b|\bfn\s+(?:interpret|grade|classify_row|decode_source)(?:_\w+)?\s*\("
 )
 CANCEL_LOOKUP = "SELECT LEFT(INFO, ?) FROM information_schema.PROCESSLIST WHERE ID = ?"
+CLICKHOUSE_CANCEL = "/* culprit */ KILL QUERY WHERE query_id = '{id}'"
+SQLITE_SESSION_CONTROL = frozenset({
+    "BEGIN DEFERRED",
+    "ROLLBACK",
+    "/* culprit */ PRAGMA query_only=1",
+    "/* culprit */ PRAGMA trusted_schema=OFF",
+})
 
 
 def session_control(engine, module, sql):
     if engine == "mysql":
         return module == "cancellation.rs" and sql == CANCEL_LOOKUP
-    # SQL Server accepts an integer session number, not a parameter. Identity
-    # revalidation and the signal must execute in a single non-retriable batch.
-    return (module == "live/actions.rs" and sql.startswith("DECLARE /* culprit */ @signalled bit=0;")
-            and "KILL {id};" in sql and sql.endswith("SELECT @signalled AS signalled;")
-            and len(re.findall(r"\bSELECT\b", sql, re.I)) == 2)
+    if engine == "clickhouse":
+        # ClickHouse HTTP cancellation dispatches an owned KILL QUERY targeting the generated query_id.
+        return module == "client.rs" and sql == CLICKHOUSE_CANCEL
+    if engine == "sqlite":
+        # Read-only file sessions enforce transaction framing and untrusted-schema pragmas in the driver.
+        return module in {"read.rs", "execution.rs"} and sql in SQLITE_SESSION_CONTROL
+    if engine == "mssql":
+        # SQL Server accepts an integer session number, not a parameter. Identity
+        # revalidation and the signal must execute in a single non-retriable batch.
+        return (module == "live/actions.rs" and sql.startswith("DECLARE /* culprit */ @signalled bit=0;")
+                and "KILL {id};" in sql and sql.endswith("SELECT @signalled AS signalled;")
+                and len(re.findall(r"\bSELECT\b", sql, re.I)) == 2)
+    return False
 
 
 def verify_driver_module(engine, path, source):

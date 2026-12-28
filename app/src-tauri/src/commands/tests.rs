@@ -24,7 +24,7 @@ fn takes_a_bare_name(module: &str, command: &str) -> bool {
         .into_iter()
         .filter_map(kind)
         .any(|kind| kind.contains("String") || kind.contains("str"));
-    names_one && kind("report_id").is_none() && !NOT_A_CONNECTION.contains(&command)
+    names_one && !NOT_A_CONNECTION.contains(&command)
 }
 
 fn chooses_by_name(module: &str) -> bool {
@@ -55,12 +55,16 @@ fn a_command_that_takes_only_a_name_is_reported() {
         let helper = "#[cfg(test)]\nfn shown() {}\n";
         format!("{helper}#[tauri::command]\npub(crate) async fn read(ws: Ws<'_>, {parameters}) -> Result<()> {{}}")
     };
-    for bad in ["name: String", "connection: String", "name: Option<String>, limit: u32"] {
+    for bad in
+        ["name: String", "connection: String", "name: Option<String>, limit: u32", "name: String, report_id: String"]
+    {
         assert!(takes_a_bare_name(&read(bad), "read"), "{bad}");
     }
-    for good in
-        ["target: SavedConnectionTarget", "name: String, report_id: String", "connection: WarehouseConnectionRef"]
-    {
+    for good in [
+        "target: SavedConnectionTarget",
+        "target: SavedConnectionTarget, report_id: String",
+        "connection: WarehouseConnectionRef",
+    ] {
         assert!(!takes_a_bare_name(&read(good), "read"), "{good}");
     }
     assert!(chooses_by_name("ws.connections()\n    .select(&statement.name)?;"));

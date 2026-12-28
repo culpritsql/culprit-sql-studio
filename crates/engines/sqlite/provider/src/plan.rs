@@ -1,73 +1,63 @@
 //! Native EXPLAIN ownership remains in the provider; supplied rows use the shared source-free parser.
-use crate::map_error;
+use crate::{native::CatalogReader, read::FileAccounting};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::{Result, plan::PortablePlan};
+use culprit_protocol::CollectionBudget;
 use culprit_sqlite_knowledge::file::{
-    LIVE_PLAN_RELATIONS_SQL, bind_catalog_names, explain_statement, live_plan_indexes_sql, record_explain_parameters,
+    decode_explain_rows, enrich_live_plan_catalog, explain_statement, record_explain_parameters,
 };
 use culprit_sqlite_portable::plan::plan_from_rows_for_grammar;
 use rusqlite::Connection;
 
 /// The plan of a statement, never run. A statement with placeholders (`?`, as logs and fingerprints write it) is planned
 /// with NULL in each: EXPLAIN QUERY PLAN still runs nothing, and the plan says it had no values.
-pub fn explain(conn: &Connection, statement: &str, grammar: &GrammarProfile) -> Result<PortablePlan> {
-    let mut stmt = conn.prepare(&explain_statement(statement)).map_err(|e| map_error(&e))?;
-    let parameters = stmt.parameter_count();
-    let nulls = std::iter::repeat_n(rusqlite::types::Null, parameters);
-    let rows: Vec<(i64, i64, String)> = stmt
-        .query_map(rusqlite::params_from_iter(nulls), |r| Ok((r.get(0)?, r.get(1)?, r.get(3)?)))
-        .map_err(|e| map_error(&e))?
-        .collect::<rusqlite::Result<_>>()
-        .map_err(|e| map_error(&e))?;
+pub fn explain(conn: &Connection, statement: &str, grammar: &'static GrammarProfile) -> Result<PortablePlan> {
+    let plan_budget = CollectionBudget::upper_limits();
+    let mut plan_reader = CatalogReader::new(conn, &plan_budget, FileAccounting::with_grammar(1, grammar));
+    let (parameters, raw_rows) = plan_reader.query_with_null_parameters(&explain_statement(statement))?;
+    let rows = decode_explain_rows(&raw_rows)?;
     let mut plan = plan_from_rows_for_grammar(statement, &rows, grammar)?;
-    if let Some(catalog) = read_live_catalog_names(conn) {
-        let relation_refs: Vec<(&str, &str)> =
-            catalog.relations.iter().map(|(schema, name)| (schema.as_str(), name.as_str())).collect();
-        let index_refs: Vec<(&str, &str, &str)> = catalog
-            .indexes
-            .iter()
-            .map(|(schema, table, name)| (schema.as_str(), table.as_str(), name.as_str()))
-            .collect();
-        bind_catalog_names(&mut plan, grammar, &relation_refs, &index_refs);
-    }
+    let catalog_budget = CollectionBudget::ordinary_read();
+    let catalog_accounting = FileAccounting::with_grammar(catalog_budget.max_queries, grammar);
+    let mut catalog_reader = CatalogReader::new(conn, &catalog_budget, catalog_accounting);
+    enrich_live_plan_catalog(&mut catalog_reader, &mut plan, grammar);
     record_explain_parameters(&mut plan, parameters);
     Ok(plan)
 }
 
-struct LiveCatalogNames {
-    relations: Vec<(String, String)>,
-    indexes: Vec<(String, String, String)>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn read_live_catalog_names(conn: &Connection) -> Option<LiveCatalogNames> {
-    let mut rel_stmt = conn.prepare(LIVE_PLAN_RELATIONS_SQL).ok()?;
-    let relations: Vec<(String, String)> = rel_stmt
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
-        .ok()?
-        .collect::<rusqlite::Result<_>>()
-        .ok()?;
-    let mut schemas: Vec<&str> = Vec::new();
-    for (schema, _) in &relations {
-        if !schemas.contains(&schema.as_str()) {
-            schemas.push(schema.as_str());
-        }
+    #[test]
+    fn explain_routes_through_bounded_catalog_reader_and_accounts_enrichment_queries() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE "Orders" ("Id" INTEGER PRIMARY KEY, "CustomerId" INTEGER);
+            CREATE INDEX "ix_Orders_CustomerId" ON "Orders" ("CustomerId");
+            ATTACH ':memory:' AS aux;
+            CREATE TABLE aux."Customers" ("Id" INTEGER PRIMARY KEY);
+            "#,
+        )
+        .unwrap();
+        let grammar = crate::DRIVER.owner().grammar();
+        let plan = explain(&conn, "SELECT * FROM orders WHERE customerid = ?", grammar).unwrap();
+        let step = &plan.root.children[0];
+        let rel = step.names.relation.as_ref().unwrap();
+        assert_eq!(rel.schema.as_ref().map(|s| s.as_str()), Some("main"));
+        assert_eq!(rel.relation.as_str(), "Orders");
+        assert_eq!(step.names.index.as_ref().map(|i| i.as_str()), Some("ix_Orders_CustomerId"));
+        assert!(plan.facts.generic_plan_reason.is_some());
+
+        // Bounded catalog budget exhaustion skips enrichment without failing EXPLAIN itself.
+        let tight = CollectionBudget { max_queries: 1, ..CollectionBudget::ordinary_read() };
+        let accounting = FileAccounting::with_grammar(tight.max_queries, grammar);
+        let mut reader = CatalogReader::new(&conn, &tight, accounting.clone());
+        let mut unenriched =
+            plan_from_rows_for_grammar("SELECT * FROM orders", &[(2, 0, "SCAN orders".into())], grammar).unwrap();
+        enrich_live_plan_catalog(&mut reader, &mut unenriched, grammar);
+        assert_eq!(unenriched.root.children[0].names.relation.as_ref().unwrap().schema, None);
+        assert_eq!(accounting.snapshot().0, 1);
     }
-    let mut indexes = Vec::new();
-    for schema in schemas {
-        let Some(sql) = live_plan_indexes_sql(schema) else { continue };
-        let Ok(mut idx_stmt) = conn.prepare(&sql) else { continue };
-        let Ok(mapped) = idx_stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))) else {
-            continue;
-        };
-        for (tbl_name, idx_name) in mapped.flatten() {
-            let canonical_table =
-                relations.iter().filter(|(s, t)| s == schema && t.eq_ignore_ascii_case(&tbl_name)).collect::<Vec<_>>();
-            let table_name = match canonical_table.as_slice() {
-                [(_, t)] => t.clone(),
-                _ => tbl_name,
-            };
-            indexes.push((schema.to_owned(), table_name, idx_name));
-        }
-    }
-    Some(LiveCatalogNames { relations, indexes })
 }

@@ -23,6 +23,8 @@ import tempfile
 import tomllib
 from typing import NamedTuple
 
+from boundary_rust import mask_tokens
+
 ROOT = Path(__file__).resolve().parents[1]
 UNNOTICED = "UNNOTICED"
 OWN_TESTS = "\n#[cfg(test)]\n"
@@ -89,19 +91,35 @@ def with_line(text, step):
 
     def only(wanted, start=0, end=len(lines)):
         found = [index for index in range(start, end) if lines[index] == wanted]
+        if not found and (trimmed := wanted.strip()):
+            candidates = [index for index in range(start, end) if lines[index].strip() == trimmed]
+            if not candidates and step["file"].endswith(".rs"):
+                code, target = mask_tokens(text).split("\n"), mask_tokens(wanted).strip()
+                candidates = [index for index in range(start, end) if target and code[index].strip() == target]
+            elif not candidates and "#" not in wanted and step["file"].endswith((".toml", ".py")):
+                candidates = [index for index in range(start, end) if lines[index].split("#", 1)[0].strip() == trimmed]
+            if len(candidates) == 1:
+                found = candidates
         if len(found) != 1:
             raise moved(wanted, f"{' inside its block' if start else ''}, found it {len(found)} times")
         return found[0]
 
     start, end = 0, len(lines)
     if "within" in step:
-        start = only(step["within"]) + 1
-        indent = " " * (len(step["within"]) - len(step["within"].lstrip()))
+        within = only(step["within"])
+        start = within + 1
+        indent = " " * (len(lines[within]) - len(lines[within].lstrip()))
         closed = (f"{indent}]", f"{indent}}}")
         end = next((index for index in range(start, end) if lines[index].startswith(closed)), end)
-    at = only(step["after"], start, end) + 1
+    anchor = only(step["after"], start, end)
+    at = anchor + 1
     if "insert" in step:
-        lines.insert(at, step["insert"])
+        shift = (len(lines[anchor]) - len(lines[anchor].lstrip())) - (len(step["after"]) - len(step["after"].lstrip()))
+        inserted = "\n".join(
+            "" if not line.strip() else (" " * shift + line if shift >= 0 else line[min(-shift, len(line) - len(line.lstrip())):])
+            for line in step["insert"].split("\n")
+        ) if shift else step["insert"]
+        lines.insert(at, inserted)
     elif not PINNED_COUNT.fullmatch("".join(lines[at:at + 1])):
         raise moved(step["after"], ", followed by a count")
     return "\n".join(lines)

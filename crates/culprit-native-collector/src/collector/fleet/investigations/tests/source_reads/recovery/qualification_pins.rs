@@ -56,9 +56,13 @@ async fn focused_and_history_cost_evidence_survives_restart_until_the_exact_queu
             digest(b"qualification-retention-schema"),
         )
         .unwrap();
-        let store = ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
-            .await
-            .unwrap();
+        let store = ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&archive.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap();
         let owner = store.acquire().await.unwrap();
         let (mut runtime, intent) = enrolled_question(&owner, history).await;
         let before = runtime.native_calls();
@@ -96,9 +100,13 @@ async fn consumed_focused_and_history_results_release_cost_evidence_through_norm
             digest(b"qualification-retirement-schema"),
         )
         .unwrap();
-        let store = ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
-            .await
-            .unwrap();
+        let store = ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&archive.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap();
         let owner = store.acquire().await.unwrap();
         let (mut runtime, intent) = enrolled_question(&owner, history).await;
         let cost = archived_cost(&mut runtime, &intent, &store, &owner, &contract).await;
@@ -133,8 +141,13 @@ async fn unconfirmed_history_keeps_its_cost_evidence_across_restart_without_retr
         digest(b"qualification-unconfirmed-schema"),
     )
     .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let (mut runtime, intent) = enrolled_question(&owner, true).await;
     let cost = archived_cost(&mut runtime, &intent, &store, &owner, &contract).await;

@@ -64,6 +64,7 @@ pub use scan::captured::{AttachmentOption, ScanAttachment};
 pub mod marks;
 pub mod native_logs;
 pub use native_logs::{ImportedNativeEvents, NativeLogAnalysis, NativeLogArtifact, NativeLogFormat};
+mod authentication_tag;
 #[cfg(feature = "notify")]
 pub mod notify;
 mod operation;
@@ -158,7 +159,7 @@ pub use scan::PopulationReports;
 #[cfg(feature = "collector")]
 pub use scan::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 use secrets::SecretStore;
-pub use share::{ComparisonOperand, PlanComparisonSource, SelectedPlanComparison, VerifyOptions};
+pub use share::{ComparisonOperand, PlanComparisonSource, PlanComparisonTarget, SelectedPlanComparison, VerifyOptions};
 use store::{Paths, Store};
 pub use types::{
     ConnectionInfo, ConnectionSaveWarning, ConnectionSettings, EventLog, EventsRequest, NewConnection, ParsedConnection,

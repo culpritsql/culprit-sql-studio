@@ -14,6 +14,7 @@ import { seventh, withSeventhProfile } from "../test/seventh-engine";
 import { readsPerRun, resourceValue } from "./query-measurements";
 import { partial } from "../test/fixtures";
 import { jobsEvidence, JOBS_SOURCE } from "../test/jobs";
+import { managedInstanceHistoryHealthReport } from "../test/managed-instance-resources";
 import { t } from "../lib/i18n";
 import { extractNativeFailures, fromNativeFailureFact, matchNativeFailureRow } from "./failure-evidence";
 import { extractNativeJobs, fromNativeJobsFact, matchNativeJobEntry, renderNativeJobExecutionTime, resolveNativeJobsHeader } from "./job-evidence";
@@ -145,4 +146,17 @@ test("an admitted engine can have a complete profile and an empty native registr
     expect(healthLeadPanelFor(seventh)).toBeUndefined();
     expect(enginePanels(engine)).toBeUndefined();
   });
+});
+
+test("report health panels and evidence dispatch directly to the snapshot owner in O(1)", () => {
+  const mssqlReport = managedInstanceHistoryHealthReport();
+  expect(hasNativeHealthEvidence(mssqlReport)).toBe(true);
+  expect(renderToStaticMarkup(<NativeHealthPanels report={mssqlReport} group="cpu-memory" />)).toContain(t("view.mi_resources.title"));
+
+  const mismatched = {
+    ...mssqlReport,
+    snapshot: { ...mssqlReport.snapshot, server: { ...mssqlReport.snapshot.server, engine: "postgres" as Engine } },
+  };
+  expect(hasNativeHealthEvidence(mismatched)).toBe(false);
+  expect(renderToStaticMarkup(<NativeHealthPanels report={mismatched} group="cpu-memory" />)).toBe("");
 });

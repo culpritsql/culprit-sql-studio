@@ -11,7 +11,7 @@ import { actualSample, liveSample, shareSample } from "./fixtures";
 import { exportStem, samplePage } from "./sharing";
 import type { DemoWorkspace } from "./workspace";
 
-type PlanAccess = Pick<DemoWorkspace, "knownConnection" | "reportName" | "displayedReport">;
+type PlanAccess = Pick<DemoWorkspace, "knownConnection" | "savedConnection" | "reportName" | "displayedReport">;
 
 function replayProgress({ knownConnection, reportName }: PlanAccess, fallbackEngine: Engine): PlansApi["queryProgress"] {
   return async ({ name }, session, withPlan) => {
@@ -43,13 +43,14 @@ function replayProgress({ knownConnection, reportName }: PlanAccess, fallbackEng
 }
 
 export function demoPlans(workspace: PlanAccess, fallbackEngine: Engine): PlansApi {
-  const { knownConnection, reportName, displayedReport } = workspace;
+  const { knownConnection, savedConnection, reportName, displayedReport } = workspace;
   const findQuery = (name: string, reportId: string, queryId: string) =>
     queryLookup(displayedReport(name, reportId)?.snapshot.workload?.queries)(queryId);
   return {
     queryProgress: replayProgress(workspace, fallbackEngine),
     explain: unsupported,
-    lastActualPlan: async (name, queryId, _planId, reportId) => {
+    lastActualPlan: async (connection, queryId, _planId, reportId) => {
+      const { name } = savedConnection(connection);
       knownConnection(name, "last_actual_plan");
       const query = findQuery(name, reportId, queryId);
       const plan = query && (await actualSample())?.last_actual[reportName(name)]?.[query.id];
@@ -58,7 +59,8 @@ export function demoPlans(workspace: PlanAccess, fallbackEngine: Engine): PlansA
         Promise.reject({ code: "not_found", message: t("ui.demo_api.plan_not_cached"), hint: t("ui.demo_api.plan_not_cached_hint") })
       );
     },
-    queryPlan: async (name, queryId, planId, reportId) => {
+    queryPlan: async (connection, queryId, planId, reportId) => {
+      const { name } = savedConnection(connection);
       const query = findQuery(name, reportId, queryId);
       const history = query?.plan_history;
       if (planId && history?.captured_plan_id === planId && history.captured_plan) return history.captured_plan;
@@ -102,6 +104,9 @@ export function demoPlans(workspace: PlanAccess, fallbackEngine: Engine): PlansA
       const stem = options.redact ? "compare" : exportStem(`compare-${nameA}-${nameB}`);
       return samplePage(c, stem, format) ?? desktopOnly(t("ui.demo_api.export_comparisons_only"));
     },
-    exportQueryPlan: () => desktopOnly(t("ui.demo_api.export_query_plan")),
+    exportQueryPlan: async (connection) => {
+      savedConnection(connection);
+      return desktopOnly(t("ui.demo_api.export_query_plan"));
+    },
   };
 }

@@ -30,9 +30,13 @@ impl WriterArchive {
             digest(b"writer-proof-schema"),
         )
         .unwrap();
-        let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone())
-            .await
-            .unwrap();
+        let store = ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut fixture = page_writer_fixture(PageWriterCase::ReportedBlockingSession);
         let mut focus = match &fixture.source.observation {

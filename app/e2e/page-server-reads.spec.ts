@@ -25,7 +25,7 @@ async function inject(page: Page, view: PageServerReadReport | null) {
 }
 
 test("page-server history folds, pages exact Rust text and exposes no definition action", async ({ page }) => {
-  await openConnection(page, "pg-demo");
+  await openConnection(page, "mssql-demo");
   const report = pageServerReadReport();
   await inject(page, report);
   await page.locator('[data-tile="health"]').click();
@@ -51,7 +51,7 @@ test("page-server history folds, pages exact Rust text and exposes no definition
 });
 
 test("known unavailable columns and an absent invalid carrier stay visible without zero observations", async ({ page }) => {
-  await openConnection(page, "pg-demo");
+  await openConnection(page, "mssql-demo");
   await inject(page, unavailablePageServerReads());
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: english["view.page_server_reads.title"], exact: true });
@@ -65,7 +65,7 @@ test("known unavailable columns and an absent invalid carrier stay visible witho
 });
 
 test("language reread replaces derived words and preserves the exact historical values and selector", async ({ page }) => {
-  await openConnection(page, "pg-demo");
+  await openConnection(page, "mssql-demo");
   await inject(page, pageServerReadReport(1));
   await page.locator('[data-tile="health"]').click();
   await page.evaluate(async ({ apiPath, fixturePath, storePath }) => {

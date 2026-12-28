@@ -1,7 +1,7 @@
 //! How far a new connection got before somebody stopped waiting for it, and with that whether a statement of Culprit
 //! can still run on its server.
 use culprit_model::{
-    Error, ErrorCode, ErrorDetail, error::DatabaseFailure, error_detail::CollectionStop, format, message,
+    Error, ErrorCode, ErrorDetail, error::DatabaseFailure, error_detail::CollectionStop, i18n::MessageValue, message,
 };
 use culprit_protocol::{ReadConnectionStage, SourceShutdown};
 use std::{
@@ -117,7 +117,7 @@ impl Connecting {
             return CollectionStop::CancellationUnconfirmed.error();
         }
         let Some(waited) = self.took().filter(|_| stop == CollectionStop::TimedOut) else { return stop.error() };
-        let (address, waited) = (&*self.0.address, format::duration(waited.as_secs_f64() * 1_000.0));
+        let (address, waited) = (&*self.0.address, MessageValue::Duration(waited.as_secs_f64() * 1_000.0));
         let (message, hint) = match step {
             ConnectionStep::Connecting => (
                 message!("collection.no_connection.unanswered", address = address, waited = waited),

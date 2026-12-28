@@ -2,7 +2,7 @@
 use super::driver::*;
 use super::file_sink::FileTelemetrySink;
 use super::journal::DeliveryJournal;
-use super::object_store::{ObjectRecoveryStore, files::FileObjects};
+use super::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use super::recovery::*;
 use super::sink::*;
 use super::tests::contract;
@@ -159,8 +159,11 @@ fn crash_child() {
     let id = std::env::var("CULPRIT_DELIVERY_RANGE").unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let store =
-            Arc::new(ObjectRecoveryStore::open(FileObjects::at(&root.join("recovery")), contract()).await.unwrap());
+        let store = Arc::new(
+            ObjectRecoveryStore::open(NativeRecovery::fixture(), FileObjects::at(&root.join("recovery")), contract())
+                .await
+                .unwrap(),
+        );
         let owner = store.acquire().await.unwrap();
         let recovery = CrashStore { inner: store.clone(), root: root.clone() };
         let sink = CrashSink {
@@ -191,7 +194,13 @@ async fn process_death_across_delivery_boundaries_preserves_ids_and_cold_recover
         let prepared = prepared(root.path(), 1);
         let id = prepared.manifest().range_id.clone();
         let store = Arc::new(
-            ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+            ObjectRecoveryStore::create(
+                NativeRecovery::fixture(),
+                FileObjects::at(&root.path().join("recovery")),
+                contract(),
+            )
+            .await
+            .unwrap(),
         );
         let sink = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store).unwrap();
         drop(sink);
@@ -226,7 +235,13 @@ async fn process_death_across_delivery_boundaries_preserves_ids_and_cold_recover
         assert!(reached && retired, "{point} did not recover to retirement");
         {
             let store = Arc::new(
-                ObjectRecoveryStore::open(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+                ObjectRecoveryStore::open(
+                    NativeRecovery::fixture(),
+                    FileObjects::at(&root.path().join("recovery")),
+                    contract(),
+                )
+                .await
+                .unwrap(),
             );
             let range = reopen(store.as_ref(), &id).await.unwrap();
             assert_eq!(range.manifest(), prepared.manifest());
@@ -286,7 +301,13 @@ async fn expired_notification_redrives_a_new_physical_attempt_with_identical_log
     let prepared = prepared(root.path(), 1);
     let id = prepared.manifest().range_id.clone();
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let file = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store.clone()).unwrap();
@@ -331,7 +352,13 @@ async fn receipt_timeout_preserves_the_submitted_attempt_and_recovers_without_re
     let prepared = prepared(root.path(), 1);
     let id = prepared.manifest().range_id.clone();
     let store = Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let file = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store.clone()).unwrap();
@@ -389,7 +416,13 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
         let prepared = prepared(root.path(), 1);
         let id = prepared.manifest().range_id.clone();
         let store = Arc::new(
-            ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+            ObjectRecoveryStore::create(
+                NativeRecovery::fixture(),
+                FileObjects::at(&root.path().join("recovery")),
+                contract(),
+            )
+            .await
+            .unwrap(),
         );
         let owner = store.acquire().await.unwrap();
         let file = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store.clone()).unwrap();

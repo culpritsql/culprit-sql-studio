@@ -263,13 +263,14 @@ async fn unscoped_logs_preserve_least_privilege_and_elevated_refusal() {
 #[tokio::test]
 async fn an_interrupted_exact_lookup_rolls_back_the_same_reader_and_preserves_the_original_error() {
     let native = identity();
+    let expected_setup = format!(
+        "{}; {}",
+        culprit_pgwire::rows::tagged("BEGIN READ ONLY"),
+        culprit_pgwire::rows::tagged(culprit_pgwire_host::trust::CATALOG_PATH),
+    );
     for ended in [false, true] {
-        let mut reader = Reader::new(vec![
-            Ok(vec![privilege(true)]),
-            Ok(vec![]),
-            Ok(vec![catalog(true, true)]),
-            Err(CollectionStop::SourceChanged.error()),
-        ]);
+        let mut reader =
+            Reader::new(vec![Ok(vec![privilege(true)]), Ok(vec![]), Ok(vec![catalog(true, true)]), Ok(vec![])]);
         reader.ended = ended;
         let error = resolve(
             &mut reader,
@@ -280,8 +281,34 @@ async fn an_interrupted_exact_lookup_rolls_back_the_same_reader_and_preserves_th
         .unwrap_err();
         assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::Cancelled))));
         assert_eq!(reader.entry_calls, 1);
+        assert_eq!(reader.calls[1], expected_setup);
+        for statement in reader.calls[1].split(';') {
+            assert!(statement.trim().ends_with(culprit_pgwire::rows::TAG), "{statement:?}");
+        }
         // The transaction went with its connection. Another one has nothing to roll back.
         assert_eq!(reader.calls.last().map(String::as_str) == Some("ROLLBACK"), !ended);
         assert_eq!(reader.results.is_empty(), !ended);
     }
+}
+
+#[tokio::test]
+async fn failed_rollback_after_failed_lookup_escalates_to_unconfirmed_cancellation() {
+    let native = identity();
+    let mut reader = Reader::new(vec![
+        Ok(vec![privilege(true)]),
+        Ok(vec![]),
+        Ok(vec![catalog(true, true)]),
+        Err(CollectionStop::SourceChanged.error()),
+    ]);
+    let error = resolve(
+        &mut reader,
+        RecordedStatement::new("SELECT untrusted_input()", "opaque/id", Some(&native)),
+        crate::fixture_owner().spec(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(reader.entry_calls, 1);
+    assert_eq!(reader.calls.last().map(String::as_str), Some("ROLLBACK"));
+    assert!(reader.results.is_empty());
 }

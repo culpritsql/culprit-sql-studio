@@ -1,7 +1,10 @@
 //! Fresh ready-prefix objects are created only from completely verified, committed native batches.
 use crate::ingestion::{IngestionBatch, IngestionTransport, Payload};
 use async_trait::async_trait;
-use culprit_evidence::delivery::object_store::transport::{ObjectTransport, ObjectWrite, WriteCondition};
+use culprit_evidence::delivery::object_store::{
+    bridge::open_upload,
+    transport::{FileUpload, ObjectTransport, ObjectWrite, WriteCondition},
+};
 use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Error, Result, error_detail::DeliveryProblem};
 use sha2::{Digest, Sha256};
@@ -27,7 +30,11 @@ impl IngestionTransport for ReadyDispatcher {
         // The batch lease survives caller cancellation until the upload has settled.
         tokio::spawn(async move {
             let written = match batch.payload() {
-                Payload::Encoded(encoded) => ready.put_file(batch.key(), encoded.path(), batch.bytes()).await,
+                Payload::Encoded(encoded) => {
+                    let file = open_upload(encoded.path(), batch.bytes()).await?;
+                    let upload = FileUpload::new(file, batch.bytes(), batch.sha256())?;
+                    ready.put_file(batch.key(), upload).await
+                }
                 Payload::Publication(bytes) => ready.put(batch.key(), bytes.to_vec(), WriteCondition::Absent).await,
             };
             if matches!(written.map_err(staging)?, ObjectWrite::ConditionNotMet) {

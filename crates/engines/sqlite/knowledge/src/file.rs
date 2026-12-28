@@ -201,6 +201,79 @@ pub fn explain_statement(statement: &str) -> String {
     format!("/* culprit */ EXPLAIN QUERY PLAN {statement}")
 }
 
+pub fn decode_explain_rows(rows: &[crate::session::NativeRow]) -> Result<Vec<(i64, i64, String)>> {
+    rows.iter()
+        .map(|row| {
+            if row.len() != 4 {
+                return Err(invalid());
+            }
+            Ok((
+                crate::catalog::field(row, 0)?,
+                crate::catalog::field(row, 1)?,
+                crate::catalog::value(row, 3)?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+pub fn enrich_live_plan_catalog(
+    session: &mut impl crate::session::Session,
+    plan: &mut culprit_model::plan::PortablePlan,
+    grammar: &culprit_model::dialect::GrammarProfile,
+) {
+    let Some(catalog) = read_live_catalog_names(session) else { return };
+    let relation_refs: Vec<(&str, &str)> =
+        catalog.relations.iter().map(|(schema, name)| (schema.as_str(), name.as_str())).collect();
+    let index_refs: Vec<(&str, &str, &str)> =
+        catalog.indexes.iter().map(|(schema, table, name)| (schema.as_str(), table.as_str(), name.as_str())).collect();
+    bind_catalog_names(plan, grammar, &relation_refs, &index_refs);
+}
+
+struct LiveCatalogNames {
+    relations: Vec<(String, String)>,
+    indexes: Vec<(String, String, String)>,
+}
+
+fn read_live_catalog_names(session: &mut impl crate::session::Session) -> Option<LiveCatalogNames> {
+    let relation_rows = session.query(LIVE_PLAN_RELATIONS_SQL, &[]).ok()?;
+    let relations: Vec<(String, String)> = relation_rows
+        .iter()
+        .map(|row| {
+            Some((crate::catalog::value(row, 0).ok()?.to_owned(), crate::catalog::value(row, 1).ok()?.to_owned()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut schemas: Vec<&str> = Vec::new();
+    for (schema, _) in &relations {
+        if !schemas.contains(&schema.as_str()) {
+            schemas.push(schema.as_str());
+        }
+    }
+    let mut indexes = Vec::new();
+    for schema in schemas {
+        let Some(sql) = live_plan_indexes_sql(schema) else { continue };
+        let index_rows = match session.query(&sql, &[]) {
+            Ok(rows) => rows,
+            Err(error) if matches!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(_))) => {
+                return None;
+            }
+            Err(_) => continue,
+        };
+        for row in &index_rows {
+            let (Ok(tbl_name), Ok(idx_name)) = (crate::catalog::value(row, 0), crate::catalog::value(row, 1)) else {
+                continue;
+            };
+            let canonical_table =
+                relations.iter().filter(|(s, t)| s == schema && t.eq_ignore_ascii_case(tbl_name)).collect::<Vec<_>>();
+            let table_name = match canonical_table.as_slice() {
+                [(_, t)] => t.clone(),
+                _ => tbl_name.to_owned(),
+            };
+            indexes.push((schema.to_owned(), table_name, idx_name.to_owned()));
+        }
+    }
+    Some(LiveCatalogNames { relations, indexes })
+}
+
 pub fn record_explain_parameters(plan: &mut culprit_model::plan::PortablePlan, parameters: usize) {
     if parameters > 0 {
         let reason = culprit_model::t!("provider.sqlite.plan.without_values");

@@ -230,6 +230,7 @@ pub(crate) async fn warehouse_window_comparison(
             let permit = permit.map(culprit_workspace::evidence::EvidenceReadPermit::from);
             let fut = async {
                 let reply = ws.warehouse_window_comparison(&connection, request, token, permit).await?;
+                ws.roster().admit_value(&reply)?;
                 granted(ws.roster(), &reply)
             };
             language.run_async(fut).await

@@ -81,8 +81,6 @@ name = "mysql_snapshot"
 required-features = ["mysql"]
 
 [dependencies]
-culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
-culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-checks.workspace = true
 culprit-store-registry = { workspace = true, optional = true }
 culprit-check-kit.workspace = true
@@ -127,6 +125,7 @@ culprit-querylog.workspace = true
 base64.workspace = true
 chrono.workspace = true
 dirs.workspace = true
+hmac.workspace = true
 keyring-core.workspace = true
 ring.workspace = true
 roxmltree.workspace = true

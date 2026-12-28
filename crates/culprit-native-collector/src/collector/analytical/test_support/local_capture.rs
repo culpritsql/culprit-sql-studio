@@ -1,8 +1,5 @@
 //! One real capture owner for local-original consumer conformance. It does not contact a database.
 
-use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
-
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
@@ -310,11 +307,8 @@ pub fn fixture_collection_selection(source: &CollectionDescription) -> Collectio
     if let Some((_, result)) = source.observation.focused_blocking_result() {
         return CollectionSelection::focused_blocking(Box::new(result.focus.clone()));
     }
-    if let Some((_, result)) = source.focused_request_memory_result() {
-        return CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-            Box::new(result.focus.clone()),
-        );
+    if let Some((snapshot, result)) = source.focused_request_memory_result() {
+        return CollectionSelection::focused_request_snapshot(snapshot.dataset, Box::new(result.focus.clone()));
     }
     if let Some((_, result)) = source.observation.maintenance_progress_result() {
         return CollectionSelection::focused_request_snapshot(

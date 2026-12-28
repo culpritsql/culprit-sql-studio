@@ -41,11 +41,24 @@ impl<'a, C: Borrow<Connection>> CatalogReader<'a, C> {
         self.accounting.snapshot()
     }
     pub(crate) fn query(&mut self, sql: &str, params: impl Params) -> Result<Vec<NativeRow>> {
+        Ok(self.execute_query(sql, Some(params))?.1)
+    }
+    pub(crate) fn query_with_null_parameters(&mut self, sql: &str) -> Result<(usize, Vec<NativeRow>)> {
+        self.execute_query(sql, None::<()>)
+    }
+    fn execute_query(&mut self, sql: &str, params: Option<impl Params>) -> Result<(usize, Vec<NativeRow>)> {
         let progress = ReadProgress::default();
         self.accounting.clone().statement(sql, &progress, || {
             let mut statement = self.conn.borrow().prepare(sql).map_err(|error| crate::map_error(&error))?;
+            let parameters = statement.parameter_count();
             let width = statement.column_count();
-            let mut cursor = statement.query(params).map_err(|error| crate::map_error(&error))?;
+            let mut cursor = match params {
+                Some(params) => statement.query(params),
+                None => {
+                    statement.query(rusqlite::params_from_iter(std::iter::repeat_n(rusqlite::types::Null, parameters)))
+                }
+            }
+            .map_err(|error| crate::map_error(&error))?;
             let mut rows = vec![];
             while let Some(row) = cursor.next().map_err(|error| crate::map_error(&error))? {
                 let mut values = vec![];
@@ -78,7 +91,7 @@ impl<'a, C: Borrow<Connection>> CatalogReader<'a, C> {
                 rows.push(values);
             }
             progress.drained.store(true, Ordering::Relaxed);
-            Ok(rows)
+            Ok((parameters, rows))
         })
     }
 }

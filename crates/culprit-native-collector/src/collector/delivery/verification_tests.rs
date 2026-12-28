@@ -3,7 +3,7 @@ use crate::collector::delivery::driver::DeliveryDriver;
 use crate::collector::delivery::driver::DeliveryPolicy;
 use crate::collector::delivery::file_sink::FileTelemetrySink;
 use crate::collector::delivery::journal::DeliveryJournal;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use crate::collector::delivery::sink::*;
 use crate::collector::delivery::tests::contract;
@@ -74,13 +74,25 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
     let root = tempfile::tempdir().unwrap();
     let prepared = prepared(root.path(), 1);
     let id = prepared.manifest().range_id.clone();
-    let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&root.path().join("recovery")),
+        contract(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let warehouse = FileTelemetrySink::create(
         &root.path().join("warehouse"),
         contract(),
         std::sync::Arc::new(
-            ObjectRecoveryStore::open(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+            ObjectRecoveryStore::open(
+                NativeRecovery::fixture(),
+                FileObjects::at(&root.path().join("recovery")),
+                contract(),
+            )
+            .await
+            .unwrap(),
         ),
     )
     .unwrap();
@@ -166,7 +178,13 @@ async fn a_late_invalid_page_cannot_finish_a_proof_or_persist_partial_page_progr
     let root = tempfile::tempdir().unwrap();
     let prepared = prepared(root.path(), 1);
     let store = std::sync::Arc::new(
-        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&root.path().join("recovery")),
+            contract(),
+        )
+        .await
+        .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
     let range = stage_and_commit(store.as_ref(), &owner, None, &prepared).await.unwrap();

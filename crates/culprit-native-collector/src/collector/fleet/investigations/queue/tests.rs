@@ -1,7 +1,7 @@
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
 use crate::collector::diagnostics::DiagnosticPolicies;
@@ -494,8 +494,13 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "file:warehouse".into(), digest(b"queue-recovery-schema"))
             .unwrap();
-    let recovery =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let recovery = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = recovery.acquire().await.unwrap();
     let mut harness = Harness::with_recovery_store(1, Some(&owner)).await;
     let mut scheduler = scheduler(&harness).await;

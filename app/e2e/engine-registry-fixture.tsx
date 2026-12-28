@@ -69,7 +69,7 @@ export async function openFixtureWorkspace(unsupportedReport = false) {
   client.connections = async () => [...connections, { ...original, name, engine: seventh, auth: "none", last_report: null }];
   client.latestReport = async () => report;
   client.scan = async () => report;
-  await installHealthDashboard(sample.snapshot, report.snapshot);
+  await installHealthDashboard(original, sample.snapshot.id, report.snapshot);
   await loadConnections();
   await openConnection(name, { rescan: false });
 }

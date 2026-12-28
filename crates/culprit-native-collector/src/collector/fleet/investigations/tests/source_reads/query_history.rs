@@ -347,7 +347,7 @@ async fn large_unrelated_roster_keeps_one_original_position_through_local_restar
 async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelled_analysis_cannot_open_a_source() {
     use crate::collector::delivery::{
         diagnostic_recovery::{load_diagnostic_checkpoint, load_diagnostic_input},
-        object_store::{ObjectRecoveryStore, files::FileObjects},
+        object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
         recovery::RecoveryStore,
     };
     let archive = tempfile::tempdir().unwrap();
@@ -358,8 +358,13 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
         digest(b"query-compilation-contract"),
     )
     .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut runtime = large_runtime(Some(&owner)).await;
     let original = failing_statement(&runtime.fixture.outbox).await;

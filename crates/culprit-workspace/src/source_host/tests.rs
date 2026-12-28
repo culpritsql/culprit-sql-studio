@@ -239,8 +239,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectTransport for No
     async fn put_file(
         &self,
         _: &str,
-        _: &Path,
-        _: u64,
+        _: culprit_evidence::delivery::object_store::transport::FileUpload,
     ) -> Result<culprit_evidence::delivery::object_store::transport::ObjectWrite> {
         panic!("offline object upload")
     }

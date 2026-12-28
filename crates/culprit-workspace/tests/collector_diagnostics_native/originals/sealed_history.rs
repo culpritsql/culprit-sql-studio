@@ -6,7 +6,7 @@ use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{CaptureIdentity, plan::digest};
 use culprit_native_collector::collector::delivery::{
     diagnostic_recovery::load_diagnostic_checkpoint,
-    object_store::{ObjectRecoveryStore, files::FileObjects},
+    object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
     recovery::RecoveryStore,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle, diagnostic_revision::MomentTime};
@@ -45,9 +45,13 @@ impl SealedHistory {
         let directory = tempfile::tempdir().unwrap();
         let contract =
             Contract::new("pipeline".into(), "shard".into(), "file:counter-history".into(), digest(b"schema")).unwrap();
-        let store = ObjectRecoveryStore::create(FileObjects::at(&directory.path().join("recovery")), contract.clone())
-            .await
-            .unwrap();
+        let store = ObjectRecoveryStore::create(
+            NativeRecovery::fixture(),
+            FileObjects::at(&directory.path().join("recovery")),
+            contract.clone(),
+        )
+        .await
+        .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut harness = Harness::with_recovery_store(Some(store.id())).await;
         harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();

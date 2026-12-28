@@ -507,3 +507,62 @@ fn index_statistics_config_decisions_record_canonical_catalog_refs_and_skip_coll
         assert!(cases.is_empty());
     }
 }
+
+#[test]
+fn explain_row_decoding_and_session_catalog_enrichment_stay_conservative_under_stops() {
+    use crate::session::{NativeRow, Session};
+    use culprit_protocol::CollectionStop;
+    use culprit_sqlite_portable::plan::plan_from_rows_for_grammar;
+    use std::collections::VecDeque;
+
+    let raw = vec![vec![
+        Some("2".into()),
+        Some("0".into()),
+        Some("0".into()),
+        Some("SEARCH ORDERS USING INDEX IX_ORDERS_ID (id=?)".into()),
+    ]];
+    let decoded = file::decode_explain_rows(&raw).unwrap();
+    assert_eq!(decoded, vec![(2, 0, "SEARCH ORDERS USING INDEX IX_ORDERS_ID (id=?)".to_owned())]);
+    assert!(file::decode_explain_rows(&[vec![Some("1".into()), Some("0".into()), Some("SCAN t".into())]]).is_err());
+
+    struct ScriptedSession {
+        replies: VecDeque<culprit_model::Result<Vec<NativeRow>>>,
+    }
+    impl Session for ScriptedSession {
+        fn query(&mut self, _sql: &str, _parameters: &[&str]) -> culprit_model::Result<Vec<NativeRow>> {
+            self.replies.pop_front().expect("scripted session reply")
+        }
+    }
+
+    let grammar = culprit_sqlite_portable::PROFILE.grammar();
+    let mut plan = plan_from_rows_for_grammar("SELECT * FROM ORDERS WHERE id = ?", &decoded, grammar).unwrap();
+    let mut session = ScriptedSession {
+        replies: VecDeque::from([
+            Ok(vec![
+                vec![Some("main".into()), Some("Orders".into())],
+                vec![Some("main".into()), Some("Invoices".into())],
+                vec![Some("unreadable_aux".into()), Some("Other".into())],
+            ]),
+            Ok(vec![vec![Some("orders".into()), Some("ix_Orders_Id".into())]]),
+            Err(culprit_model::Error::new(ErrorCode::QueryFailed, "unreadable attached schema")),
+        ]),
+    };
+    file::enrich_live_plan_catalog(&mut session, &mut plan, grammar);
+    let step = &plan.root.children[0];
+    let rel = step.names.relation.as_ref().unwrap();
+    assert_eq!(rel.schema.as_ref().map(|s| s.as_str()), Some("main"));
+    assert_eq!(rel.relation.as_str(), "Orders");
+    assert_eq!(step.names.index.as_ref().map(|i| i.as_str()), Some("ix_Orders_Id"));
+
+    // Budget exhaustion (`CollectionStopped`) aborts partial enrichment instead of binding against truncated schemas.
+    let mut stopped_plan = plan_from_rows_for_grammar("SELECT * FROM ORDERS WHERE id = ?", &decoded, grammar).unwrap();
+    let mut stopped_session = ScriptedSession {
+        replies: VecDeque::from([
+            Ok(vec![vec![Some("main".into()), Some("Orders".into())], vec![Some("aux".into()), Some("Orders".into())]]),
+            Ok(vec![vec![Some("orders".into()), Some("ix_Orders_Id".into())]]),
+            Err(CollectionStop::QueryLimit.error()),
+        ]),
+    };
+    file::enrich_live_plan_catalog(&mut stopped_session, &mut stopped_plan, grammar);
+    assert_eq!(stopped_plan.root.children[0].names.relation.as_ref().unwrap().schema, None);
+}

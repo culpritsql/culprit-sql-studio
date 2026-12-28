@@ -5,8 +5,8 @@ use culprit_evidence::delivery::originals::{OriginalHistoryLookup, OriginalHisto
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::plan::digest;
-use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
 use culprit_native_collector::collector::delivery::object_store::memory_fixture::MemoryBlobs;
+use culprit_native_collector::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore};
 use culprit_protocol::{MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::io::AsyncReadExt;
@@ -193,7 +193,8 @@ async fn object_selected_lookup_uses_one_authoritative_root_and_keeps_genuine_po
     let mut fixture = History::new().await;
     let (source, original, revisions) = fixture.process(frame(0, 4)).await;
     let blobs = Arc::new(MemoryBlobs::default());
-    let store = ObjectRecoveryStore::create(blobs.clone(), fixture.contract.clone()).await.unwrap();
+    let store =
+        ObjectRecoveryStore::create(NativeRecovery::fixture(), blobs.clone(), fixture.contract.clone()).await.unwrap();
     let fence = store.acquire().await.unwrap();
     mirror_archive(&fixture, &store, &fence, &source, None).await;
     mirror_archive(&fixture, &store, &fence, &original, Some(&source.manifest().range_id)).await;

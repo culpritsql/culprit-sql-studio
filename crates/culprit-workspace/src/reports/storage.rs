@@ -724,7 +724,7 @@ mod tests {
     fn comparison_preflight_requires_one_query_before_reading_any_plan() {
         let roster = culprit_portable_roster::builtin_roster();
         let source = crate::PlanComparisonSource {
-            connection: "sample".into(),
+            target: crate::PlanComparisonTarget::Archive("sample".into()),
             report_id: "captured".into(),
             query_id: "peer".into(),
             plan_id: None,

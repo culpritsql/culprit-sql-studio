@@ -15,13 +15,13 @@ use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    authentication_tag::HmacSha256Key,
     private_fs,
     secrets::SecretStore,
     store::{Paths, StoredConnection},
 };
 
 const KEY_BYTES: usize = 32;
-const HMAC_BLOCK_BYTES: usize = 64;
 const KEY_ID_BYTES: usize = 12;
 const KEY_ID_DOMAIN: &[u8] = b"culprit:redaction:key-id\0";
 const CONNECTION_DOMAIN: &[u8] = b"culprit:redaction:connection\0";
@@ -41,9 +41,13 @@ impl From<RedactionKeyUnavailable> for Error {
 }
 
 pub(crate) struct RedactionIngress {
-    ipad: Secret<Box<[u8]>>,
-    opad: Secret<Box<[u8]>>,
+    key: HmacSha256Key,
 }
+
+culprit_model::never_implements!(RedactionIngress: std::fmt::Debug);
+culprit_model::never_implements!(RedactionIngress: Clone);
+culprit_model::never_implements!(RedactionIngress: serde::Serialize);
+culprit_model::never_implements!(RedactionIngress: serde::de::DeserializeOwned);
 
 impl RedactionIngress {
     /// Explicit provisioning for a new workspace, before configuration or reports are written.
@@ -74,11 +78,12 @@ impl RedactionIngress {
         if store.get(&account).map_err(|_| RedactionKeyUnavailable)?.is_some() {
             return Err(RedactionKeyUnavailable);
         }
-        let mut raw = Secret::new(vec![0u8; KEY_BYTES].into_boxed_slice());
-        SystemRandom::new().fill(raw.expose_value_mut()).map_err(|_| RedactionKeyUnavailable)?;
-        let mut material = Secret::new(String::with_capacity(KEY_BYTES * 2));
-        write_hex(raw.expose_value(), material.expose_value_mut());
-        let ingress = Self::from_secret(&material)?;
+        let mut raw = culprit_model::Zeroizing::new([0u8; KEY_BYTES]);
+        SystemRandom::new().fill(raw.as_mut()).map_err(|_| RedactionKeyUnavailable)?;
+        let mut hex_buf = culprit_model::Zeroizing::new(String::with_capacity(KEY_BYTES * 2));
+        write_hex(raw.as_ref(), &mut hex_buf);
+        let ingress = Self::from_key_bytes(hex_buf.as_bytes());
+        let material = Secret::new(std::mem::take(&mut *hex_buf));
         store.set(&account, &material).map_err(|_| RedactionKeyUnavailable)?;
         // The marker is the last publication. If it fails, loading refuses the incomplete workspace.
         private_fs::write_new(&marker, ingress.key_id().as_bytes()).map_err(|_| RedactionKeyUnavailable)?;
@@ -117,13 +122,13 @@ impl RedactionIngress {
     }
 
     pub(crate) fn audit_sql_fingerprint(&self, sql: &str) -> String {
-        let mac = self.hmac_sha256(&[AUDIT_SQL_DOMAIN, sql.as_bytes()]);
+        let mac = self.key.sign(&[AUDIT_SQL_DOMAIN, sql.as_bytes()]);
         format!("redacted-{}", hex(&mac))
     }
 
     fn derive(config: &Path, store: &dyn SecretStore, domain: &[u8], identity: &[u8]) -> KeyResult<Self> {
         let workspace = Self::load(config, store)?;
-        let key = workspace.hmac_sha256(&[domain, identity]);
+        let key = workspace.key.sign(&[domain, identity]);
         Ok(Self::from_key_bytes(&key))
     }
 
@@ -138,36 +143,12 @@ impl RedactionIngress {
     }
 
     fn from_key_bytes(bytes: &[u8]) -> Self {
-        // RFC 2104 pads over the 64-byte hex workspace key or a 32-byte derived key.
-        // Heap-boxed slices never reallocate and never copy key bytes across stack frames on move.
-        let mut ipad = Secret::new(vec![0x36u8; HMAC_BLOCK_BYTES].into_boxed_slice());
-        let mut opad = Secret::new(vec![0x5cu8; HMAC_BLOCK_BYTES].into_boxed_slice());
-        for (i, &byte) in bytes.iter().enumerate() {
-            ipad.expose_value_mut()[i] ^= byte;
-            opad.expose_value_mut()[i] ^= byte;
-        }
-        Self { ipad, opad }
+        Self { key: HmacSha256Key::new(bytes) }
     }
 
     fn key_id(&self) -> String {
-        let mac = self.hmac_sha256(&[KEY_ID_DOMAIN]);
+        let mac = self.key.sign(&[KEY_ID_DOMAIN]);
         hex(&mac[..KEY_ID_BYTES])
-    }
-
-    fn hmac_sha256(&self, parts: &[&[u8]]) -> culprit_model::Zeroizing<Box<[u8]>> {
-        let mut inner = Sha256::new();
-        inner.update(self.ipad.expose_value());
-        for part in parts {
-            inner.update(part);
-        }
-        let mut inner_digest = culprit_model::Zeroizing::new(vec![0u8; 32].into_boxed_slice());
-        inner.finalize_into((&mut inner_digest[..]).try_into().expect("32-byte SHA-256 digest"));
-        let mut outer = Sha256::new();
-        outer.update(self.opad.expose_value());
-        outer.update(inner_digest.as_ref());
-        let mut mac = culprit_model::Zeroizing::new(vec![0u8; 32].into_boxed_slice());
-        outer.finalize_into((&mut mac[..]).try_into().expect("32-byte SHA-256 digest"));
-        mac
     }
 }
 
@@ -311,99 +292,5 @@ mod tests {
             ctx.update(sql.as_bytes());
             assert_eq!(ingress.audit_sql_fingerprint(sql), format!("redacted-{}", hex(ctx.sign().as_ref())));
         }
-    }
-
-    #[test]
-    fn redaction_ingress_and_sha2_state_zeroize_on_drop_without_stack_pad_copies_or_leaking_traits() {
-        use std::marker::PhantomData;
-
-        trait FallbackTraits {
-            fn is_debug(&self) -> bool {
-                false
-            }
-            fn is_clone(&self) -> bool {
-                false
-            }
-            fn is_serialize(&self) -> bool {
-                false
-            }
-            fn is_deserialize(&self) -> bool {
-                false
-            }
-        }
-        impl<T: ?Sized> FallbackTraits for T {}
-
-        struct TraitProbe<T: ?Sized>(PhantomData<T>);
-        impl<T: ?Sized> TraitProbe<T> {
-            fn new() -> Self {
-                Self(PhantomData)
-            }
-        }
-        impl<T: std::fmt::Debug + ?Sized> TraitProbe<T> {
-            fn is_debug(&self) -> bool {
-                true
-            }
-        }
-        impl<T: Clone> TraitProbe<T> {
-            fn is_clone(&self) -> bool {
-                true
-            }
-        }
-        impl<T: serde::Serialize + ?Sized> TraitProbe<T> {
-            fn is_serialize(&self) -> bool {
-                true
-            }
-        }
-        impl<'de, T: serde::Deserialize<'de>> TraitProbe<T> {
-            fn is_deserialize(&self) -> bool {
-                true
-            }
-        }
-        impl<T: culprit_model::ZeroizeOnDrop + ?Sized> TraitProbe<T> {
-            fn is_zeroize_on_drop(&self) -> bool {
-                true
-            }
-        }
-
-        // Positive controls proving TraitProbe detects implemented traits.
-        assert!(TraitProbe::<String>::new().is_debug());
-        assert!(TraitProbe::<String>::new().is_clone());
-        assert!(TraitProbe::<String>::new().is_serialize());
-        assert!(TraitProbe::<String>::new().is_deserialize());
-        assert!(TraitProbe::<culprit_model::Zeroizing<Box<[u8]>>>::new().is_zeroize_on_drop());
-
-        // Sha256 must zeroize its internal state and block buffer on drop via sha2's zeroize feature.
-        assert!(
-            TraitProbe::<Sha256>::new().is_zeroize_on_drop(),
-            "sha2 must enable its zeroize feature so Sha256 implements ZeroizeOnDrop"
-        );
-        assert!(std::mem::needs_drop::<Sha256>(), "Sha256 must run Drop to wipe its internal state and block buffer");
-
-        // Every field of RedactionIngress must be a ZeroizeOnDrop holder (exhaustive destructure; no `..`),
-        // and the pads must stay heap-boxed (never inline 64-byte arrays).
-        fn assert_zeroize_on_drop<T: culprit_model::ZeroizeOnDrop>(_: &T) {}
-        let ingress = RedactionIngress::from_secret(&Secret::new("a".repeat(64))).unwrap();
-        let RedactionIngress { ref ipad, ref opad } = ingress;
-        assert_zeroize_on_drop(ipad);
-        assert_zeroize_on_drop(opad);
-        assert!(
-            TraitProbe::<Secret<Box<[u8]>>>::new().is_zeroize_on_drop(),
-            "boxed pad holder must implement ZeroizeOnDrop"
-        );
-        assert_eq!(
-            std::mem::size_of::<RedactionIngress>(),
-            2 * std::mem::size_of::<Secret<Box<[u8]>>>(),
-            "RedactionIngress pads must be heap-boxed slices rather than inline stack arrays"
-        );
-
-        // Neither RedactionIngress nor its boxed pad holder may implement Debug, Clone, Serialize, or Deserialize.
-        assert!(!TraitProbe::<RedactionIngress>::new().is_debug());
-        assert!(!TraitProbe::<RedactionIngress>::new().is_clone());
-        assert!(!TraitProbe::<RedactionIngress>::new().is_serialize());
-        assert!(!TraitProbe::<RedactionIngress>::new().is_deserialize());
-        assert!(!TraitProbe::<Secret<Box<[u8]>>>::new().is_debug());
-        assert!(!TraitProbe::<Secret<Box<[u8]>>>::new().is_clone());
-        assert!(!TraitProbe::<Secret<Box<[u8]>>>::new().is_serialize());
-        assert!(!TraitProbe::<Secret<Box<[u8]>>>::new().is_deserialize());
     }
 }

@@ -28,6 +28,15 @@ impl SavedConnectionTarget {
         connections.displayed(&self.name, &self.preference_scope)
     }
 
+    pub(crate) fn report<'a>(
+        &self,
+        workspace: &'a culprit_workspace::Workspace,
+    ) -> Result<culprit_workspace::LocalSavedReport<'a>> {
+        let connections = workspace.connections();
+        let selection = self.select(&connections)?;
+        workspace.selected_report(&selection)
+    }
+
     /// The connection as a window shows it right now.
     #[cfg(test)]
     pub(crate) fn shown(ws: &culprit_workspace::Workspace, name: &str) -> Self {

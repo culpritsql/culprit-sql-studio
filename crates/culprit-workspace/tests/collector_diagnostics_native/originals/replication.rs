@@ -287,16 +287,20 @@ fn a_channel_measurement_requires_both_its_engine_and_its_declared_acquisition()
 #[tokio::test]
 async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_recovery() {
     use culprit_native_collector::collector::delivery::{
-        object_store::{ObjectRecoveryStore, files::FileObjects},
+        object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
         recovery::RecoveryStore,
     };
     let directory = tempfile::tempdir().unwrap();
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "file:replication-pressure".into(), digest(b"schema"))
             .unwrap();
-    let store = ObjectRecoveryStore::create(FileObjects::at(&directory.path().join("recovery")), contract.clone())
-        .await
-        .unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&directory.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut harness = Harness::with_recovery_store(Some(store.id())).await;
     harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();

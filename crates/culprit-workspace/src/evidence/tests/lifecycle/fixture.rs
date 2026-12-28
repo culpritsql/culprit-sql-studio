@@ -30,7 +30,6 @@ use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, VecDeque},
-    path::Path,
     pin::Pin,
     sync::{
         Mutex,
@@ -137,8 +136,10 @@ impl ObjectTransport for Objects {
         entries.insert(key.into(), (bytes, etag.clone()));
         Ok(ObjectWrite::Written(Some(etag)))
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
-        let content = std::fs::read(path).unwrap();
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
+        let bytes = upload.bytes();
+        let mut content = Vec::new();
+        std::io::Read::read_to_end(&mut upload.into_reader()?, &mut content).unwrap();
         assert_eq!(content.len() as u64, bytes);
         self.put(key, content, WriteCondition::Absent).await
     }
@@ -486,8 +487,11 @@ impl Fixture {
         let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
         let mut native = Recovery::capture("fixture:archive", catalog.digest(), source, records, 100_000);
         describe(&mut native.manifest);
-        let archive =
-            Arc::new(ObjectRecoveryStore::create(objects.clone(), native.manifest.contract.clone()).await.unwrap());
+        let archive = Arc::new(
+            ObjectRecoveryStore::create(NativeRecovery::fixture(), objects.clone(), native.manifest.contract.clone())
+                .await
+                .unwrap(),
+        );
         let material =
             archive_capture(objects.clone(), catalog.clone(), archive, native, Arc::new(NativePublication)).await;
         let manifest = material.range.manifest().clone();
@@ -579,7 +583,7 @@ impl Fixture {
         shown: TelemetryRecord,
     ) -> CommittedRange {
         let native = Recovery::capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence);
-        self.append_written_by::<UncheckedArchive>(native, Arc::new(Contradicting(shown))).await
+        self.append_written_by(UncheckedArchive, native, Arc::new(Contradicting(shown))).await
     }
     /// A diagnosis whose references lead to captures that aren't there. The collector's archive would refuse it.
     pub(in crate::evidence::tests) async fn append_unchecked(
@@ -589,20 +593,21 @@ impl Fixture {
         sequence: u64,
     ) -> CommittedRange {
         let native = Recovery::capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence);
-        self.append_written_by::<UncheckedArchive>(native, Arc::new(NativePublication)).await
+        self.append_written_by(UncheckedArchive, native, Arc::new(NativePublication)).await
     }
     async fn append(&self, native: Recovery) -> CommittedRange {
-        self.append_written_by::<NativeRecovery>(native, Arc::new(NativePublication)).await
+        self.append_written_by(NativeRecovery::fixture(), native, Arc::new(NativePublication)).await
     }
     async fn append_written_by<P: RecoveryPolicy<Domain = NativeRange>>(
         &self,
+        policy: P,
         native: Recovery,
         writer: Arc<Writer>,
     ) -> CommittedRange {
         self.objects.readonly.store(false, Ordering::SeqCst);
         let contract = native.manifest.contract.clone();
         let archive =
-            Arc::new(object_store::ObjectRecoveryStore::<P>::open(self.objects.clone(), contract).await.unwrap());
+            Arc::new(object_store::ObjectRecoveryStore::open(policy, self.objects.clone(), contract).await.unwrap());
         let material = archive_capture(self.objects.clone(), self.store.catalog.clone(), archive, native, writer).await;
         let range = material.range;
         let mut existing = self.store.rows.lock().unwrap();
@@ -717,6 +722,7 @@ impl RecoveryPolicy for UncheckedArchive {
         NativeRecovery::validate_pending_input(manifest, input, controller)
     }
     async fn validate_staged(
+        &self,
         _: &dyn RecoveryStore<NativeRange>,
         _: &RangeManifest,
     ) -> Result<Vec<OriginalHistoryPointer>> {

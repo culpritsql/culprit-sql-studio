@@ -325,8 +325,9 @@ impl Timeline<'_> {
     }
 
     fn edit_marks<T>(&self, route: &SavedRoute, edit: impl FnOnce(&std::path::Path) -> Result<T>) -> Result<T> {
-        let _lock = crate::private_fs::lock(&self.reports.paths.connections_file())
-            .map_err(|error| Error::internal(error.to_string()))?;
+        let connections_file = self.reports.paths.connections_file();
+        let _lock = crate::private_fs::lock(&connections_file)
+            .map_err(|error| crate::private_fs::io_error(&connections_file, error))?;
         self.connections.current_route_row_locked(route)?.ok_or_else(culprit_protocol::SessionActionTarget::changed)?;
         edit(&self.reports.paths.reports_dir(&route.stored.id))
     }
@@ -655,5 +656,38 @@ mod tests {
         ));
         events.add_context(&route, &mut output, &request, vec![own.clone()], engine).await.unwrap();
         assert_eq!(output.events, vec![own]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn marks_lock_failure_uses_sanitized_private_fs_io_error() {
+        use culprit_model::error::FailureClass;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("CANARY_PRIVATE_HOME");
+        crate::private_fs::create_dir(&home).unwrap();
+        let workspace =
+            crate::Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        workspace
+            .connections()
+            .add(crate::NewConnection {
+                name: "orders".into(),
+                input: "postgres://reader@fixture.invalid/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let lock_path = home.join("connections.toml.lock");
+        std::fs::write(&lock_path, b"").unwrap();
+        std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let err = workspace.timeline().marks("orders").unwrap_err();
+        assert_eq!(err.code, ErrorCode::Internal);
+        assert!(
+            matches!(err.diagnostic().and_then(|d| d.class), Some(FailureClass::Io { .. })),
+            "lock failure must classify as FailureClass::Io via private_fs::io_error"
+        );
+        assert!(!err.message.contains("CANARY_PRIVATE_HOME"));
+        assert!(!serde_json::to_string(&err).unwrap().contains("CANARY_PRIVATE_HOME"));
     }
 }

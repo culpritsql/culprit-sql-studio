@@ -57,8 +57,16 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
 
   const language = useLanguage();
   const chosen = useMemo(() => ({ connection, queryId: query.id, planId, reportId, language }), [connection, query.id, planId, reportId, language]);
-  const kept = useResource(chosen, async ({ connection, queryId, planId, reportId }, signal) =>
-    (await api(signal)).lastActualPlan(connection, queryId, planId, reportId, takePlanRead([connection, reportId, queryId, planId, "actual"])));
+  const kept = useResource(chosen, async ({ connection, queryId, planId, reportId }, signal) => {
+    const target = shownConnection(connection);
+    return (await api(signal)).lastActualPlan(
+      target,
+      queryId,
+      planId,
+      reportId,
+      takePlanRead([connection, reportId, queryId, planId, "actual"]),
+    );
+  });
   // A person's own measurement stands in for the kept run it was started from.
   const [measured, setMeasured] = useState<{ of: typeof chosen; run: Measurement } | null>(null);
   const measurement = measured?.of === chosen ? measured.run : null;

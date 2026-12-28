@@ -6,13 +6,15 @@ use culprit_model::Secret;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::time::Instant;
 
 use base64::Engine as _;
 use culprit_model::{Engine, Error, ErrorCode, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t};
 use serde_json::Value;
 
 use crate::interactive_http::{self as http, OAuthStatus, Reply};
+use crate::{Clock, Moment};
 use culprit_model::error::{FailureClass, HttpFailure};
 
 type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
@@ -27,6 +29,10 @@ pub const AZURE_CLI_CLIENT_ID: &str = "04b07795-8ddb-461a-bbee-02f9e1bf7b46";
 const DEFAULT_TENANT: &str = "organizations";
 /// Refresh an in-memory access token this long before it expires.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
+/// Upper bound on cached access-token lifetimes so clock arithmetic never overflows.
+const MAX_CACHE_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+/// Short-lived reuse window for Azure CLI tokens (`az` refreshes tokens within 5 minutes of expiry).
+const CLI_CACHE_TTL: Duration = Duration::from_secs(60);
 /// Never poll faster than the server asks, nor slower than this.
 const MAX_INTERVAL_SECS: u64 = 30;
 
@@ -119,7 +125,35 @@ fn login_mode(options: AuthenticationOptions<'_>) -> Result<Login> {
 
 struct Cached {
     token: Secret,
-    expires: Instant,
+    expires: Moment,
+}
+
+impl Cached {
+    fn new(token: Secret, now: Moment, lifetime: Duration) -> Self {
+        let lifetime = lifetime.min(MAX_CACHE_LIFETIME);
+        Self { token, expires: Moment { monotonic: now.monotonic + lifetime, wall: now.wall + lifetime } }
+    }
+
+    fn is_fresh(&self, now: Moment, margin: Duration) -> bool {
+        self.expires.monotonic > now.monotonic + margin && self.expires.wall > now.wall + margin
+    }
+}
+
+fn fresh_token(entry: Option<&Cached>, now: Moment, margin: Duration) -> Option<Secret> {
+    entry.filter(|c| c.is_fresh(now, margin)).map(|c| c.token.copy_secret())
+}
+
+#[derive(Default)]
+struct CliSlot {
+    turn: tokio::sync::Mutex<()>,
+    state: Mutex<CliState>,
+    completed: AtomicU64,
+}
+
+#[derive(Default)]
+struct CliState {
+    cached: Option<Cached>,
+    last_error: Option<Error>,
 }
 
 /// One sign-in at a time per authority and resource. A scan, the dashboard and live polling all ask for a token at
@@ -141,8 +175,10 @@ const ASK_AGAIN_AFTER: Duration = Duration::from_secs(60);
 pub struct EntraAuth {
     endpoint: Arc<dyn LoginEndpoint>,
     runner: Arc<dyn CommandRunner>,
+    clock: Arc<Clock>,
     handler: Mutex<Option<SignInHandler>>,
     cache: Mutex<HashMap<(Authority, &'static str), Cached>>,
+    cli_slots: Mutex<HashMap<&'static str, Arc<CliSlot>>>,
     flights: Mutex<HashMap<(Authority, &'static str), Arc<Flight>>>,
     generation: AtomicU64,
 }
@@ -155,8 +191,10 @@ impl EntraAuth {
         EntraAuth {
             endpoint,
             runner,
+            clock: Arc::new(Moment::now),
             handler: Mutex::new(None),
             cache: Mutex::new(HashMap::new()),
+            cli_slots: Mutex::new(HashMap::new()),
             flights: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
         }
@@ -191,6 +229,9 @@ impl EntraAuth {
         if let Ok(mut cache) = self.cache.lock() {
             cache.clear();
         }
+        if let Ok(mut cli_slots) = self.cli_slots.lock() {
+            cli_slots.clear();
+        }
         if let Ok(mut flights) = self.flights.lock() {
             flights.clear();
         }
@@ -217,10 +258,17 @@ impl EntraAuth {
             .with_hint(t!("engine.entra.host_refused_hint")));
         }
         let mode = login_mode(input.options)?;
+        if mode == Login::Auto
+            && let Ok(authority) = Authority::from_options(input.options)
+            && let Ok(resource) = crate::database_resource(engine)
+            && let Some(token) = self.cached(&(authority, resource))
+        {
+            return Ok(token);
+        }
         let cli_error = if mode == Login::DeviceCode {
             None
         } else {
-            match azure_cli_token(self.runner.as_ref(), engine).await {
+            match self.cli_token(engine).await {
                 Ok(token) => return Ok(token),
                 Err(e) if mode == Login::AzureCli => return Err(e),
                 Err(e) => Some(e),
@@ -240,6 +288,48 @@ impl EntraAuth {
         }
     }
 
+    async fn cli_token(&self, engine: Engine) -> Result<Secret> {
+        let resource = crate::database_resource(engine)?;
+        let slot = self.cli_slot(resource);
+        if let Some(token) =
+            slot.state.lock().ok().and_then(|state| fresh_token(state.cached.as_ref(), (self.clock)(), Duration::ZERO))
+        {
+            return Ok(token);
+        }
+        let started_seq = slot.completed.load(Ordering::Acquire);
+        let _turn = slot.turn.lock().await;
+        if let Ok(state) = slot.state.lock() {
+            if let Some(token) = fresh_token(state.cached.as_ref(), (self.clock)(), Duration::ZERO) {
+                return Ok(token);
+            }
+            if slot.completed.load(Ordering::Acquire) != started_seq
+                && let Some(error) = state.last_error.clone()
+            {
+                return Err(error);
+            }
+        }
+        let result = azure_cli_token(self.runner.as_ref(), engine).await;
+        if let Ok(mut state) = slot.state.lock() {
+            match &result {
+                Ok(token) => {
+                    state.cached = Some(Cached::new(token.copy_secret(), (self.clock)(), CLI_CACHE_TTL));
+                    state.last_error = None;
+                }
+                Err(error) => {
+                    state.cached = None;
+                    state.last_error = Some(error.clone());
+                }
+            }
+            slot.completed.fetch_add(1, Ordering::Release);
+        }
+        result
+    }
+
+    fn cli_slot(&self, resource: &'static str) -> Arc<CliSlot> {
+        let mut slots = self.cli_slots.lock().unwrap_or_else(|e| e.into_inner());
+        slots.entry(resource).or_default().clone()
+    }
+
     /// A cached access token, a refreshed one, or (with a handler) a fresh device-code sign-in. Callers that arrive
     /// while a sign-in for the same authority and resource is under way wait for it and use its token, or share its
     /// error, so the person only ever sees one code; and a sign-in that just failed or was cancelled isn't reopened
@@ -255,13 +345,14 @@ impl EntraAuth {
             return Ok(token);
         }
         if let Some((at, failure)) = flight.failure.lock().ok().and_then(|f| f.clone())
-            && at.elapsed() < ASK_AGAIN_AFTER
+            && at + ASK_AGAIN_AFTER > (self.clock)().monotonic
         {
             return Err(failure);
         }
         let result = self.refresh_or_sign_in(authority, key, secrets).await;
         if let Ok(mut failure) = flight.failure.lock() {
-            *failure = result.as_ref().err().map(|e| (Instant::now(), e.clone()));
+            let now = (self.clock)().monotonic;
+            *failure = result.as_ref().err().map(|e| (now, e.clone()));
         }
         result
     }
@@ -338,7 +429,7 @@ impl EntraAuth {
             }
         };
         let (prompt, device_code, mut interval) = parse_device_code(reply)?;
-        let deadline = Instant::now() + Duration::from_secs(prompt.expires_in_secs);
+        let deadline = (self.clock)().monotonic + Duration::from_secs(prompt.expires_in_secs).min(MAX_CACHE_LIFETIME);
         self.emit(SignInEvent::Code { prompt });
         let fail = |error: Error| {
             self.emit(SignInEvent::Failed { message: error.message.clone() });
@@ -349,7 +440,7 @@ impl EntraAuth {
             if self.generation.load(Ordering::SeqCst) != generation {
                 return fail(Error::new(ErrorCode::AuthFailed, t!("engine.entra.cancelled")));
             }
-            if Instant::now() >= deadline {
+            if (self.clock)().monotonic >= deadline {
                 return fail(Error::new(ErrorCode::AuthFailed, t!("engine.entra.code_expired")));
             }
             let fields = vec![
@@ -389,7 +480,7 @@ impl EntraAuth {
 
     fn cached(&self, key: &(Authority, &'static str)) -> Option<Secret> {
         let cache = self.cache.lock().ok()?;
-        cache.get(key).filter(|c| c.expires > Instant::now() + EXPIRY_MARGIN).map(|c| c.token.copy_secret())
+        fresh_token(cache.get(key), (self.clock)(), EXPIRY_MARGIN)
     }
 
     /// Cache the access token and replace the stored refresh token with the new one.
@@ -403,11 +494,9 @@ impl EntraAuth {
         if let Some(refresh) = tokens.refresh.as_ref() {
             secrets.set(account, refresh)?;
         }
+        let now = (self.clock)();
         if let Ok(mut cache) = self.cache.lock() {
-            cache.insert(
-                key,
-                Cached { token: tokens.access.copy_secret(), expires: Instant::now() + tokens.expires_in },
-            );
+            cache.insert(key, Cached::new(tokens.access.copy_secret(), now, tokens.expires_in));
         }
         Ok(tokens.access)
     }
@@ -446,11 +535,11 @@ fn not_started_unknown(failure: HttpFailure) -> Error {
 
 fn parse_token(mut reply: Reply) -> std::result::Result<Tokens, Poll> {
     if reply.status == 200
-        && let Some(access) = reply.access_token.take().filter(|value| !value.expose_secret().is_empty())
+        && let Some(access) = reply.access_token.take().filter(|value| !value.is_empty())
     {
         return Ok(Tokens {
             access,
-            refresh: reply.refresh_token.filter(|value| !value.expose_secret().is_empty()),
+            refresh: reply.refresh_token.filter(|value| !value.is_empty()),
             expires_in: Duration::from_secs(reply.expires_in.unwrap_or(3600)),
         });
     }
@@ -474,7 +563,7 @@ fn parse_device_code(mut reply: Reply) -> Result<(DeviceCodePrompt, Secret, u64)
         return Err(rejected());
     }
     let (Some(device_code), Some(user_code), Some(uri)) = (
-        reply.device_code.take().filter(|value| !value.expose_secret().is_empty()),
+        reply.device_code.take().filter(|value| !value.is_empty()),
         reply.user_code.take().filter(|value| !value.is_empty()),
         reply.verification_uri.take().filter(|value| !value.is_empty()),
     ) else {
@@ -1173,5 +1262,177 @@ mod tests {
             e.hint.as_deref(),
             Some("Run `az login`, or run the command in a terminal to sign in with a device code")
         );
+    }
+
+    fn process_output(code: i32, stdout: &[u8]) -> std::process::Output {
+        #[cfg(unix)]
+        let status = {
+            use std::os::unix::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(code << 8)
+        };
+        #[cfg(windows)]
+        let status = {
+            use std::os::windows::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(code as u32)
+        };
+        std::process::Output { status, stdout: stdout.to_vec(), stderr: Vec::new() }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wall_clock_expiry_invalidates_cached_device_and_cli_tokens_after_os_sleep() {
+        use crate::Moment;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        struct SequenceCli {
+            calls: AtomicUsize,
+        }
+        #[async_trait::async_trait]
+        impl CommandRunner for SequenceCli {
+            async fn output(&self, _: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(process_output(0, format!("cli-token-{n}\n").as_bytes()))
+            }
+        }
+
+        let start = Moment::now();
+        let wall_offset = Arc::new(Mutex::new(Duration::ZERO));
+        let cli = Arc::new(SequenceCli { calls: AtomicUsize::new(0) });
+        let script = Script::new(vec![
+            device_code(),
+            tokens("device-before-sleep", "refresh-before-sleep"),
+            tokens("device-after-sleep", "refresh-after-sleep"),
+        ]);
+        let mut auth = EntraAuth::with_endpoint(script.clone(), cli.clone());
+        let clock_offset = wall_offset.clone();
+        auth.clock =
+            Arc::new(move || Moment { monotonic: start.monotonic, wall: start.wall + *clock_offset.lock().unwrap() });
+        auth.set_handler(Some(Arc::new(|_| {})));
+        let secrets = Memory::default();
+
+        // 1. Device-code token expires across OS sleep when SystemTime advances past expiry while Instant stands still.
+        let first = auth.device_token(test_engine("mssql"), &authority(), &secrets).await.unwrap();
+        assert_eq!(first.expose_secret(), "device-before-sleep");
+        assert_eq!(
+            auth.device_token(test_engine("mssql"), &authority(), &secrets).await.unwrap().expose_secret(),
+            "device-before-sleep"
+        );
+        assert_eq!(script.requests().len(), 2);
+
+        *wall_offset.lock().unwrap() = Duration::from_secs(3600);
+        let refreshed = auth.device_token(test_engine("mssql"), &authority(), &secrets).await.unwrap();
+        assert_eq!(refreshed.expose_secret(), "device-after-sleep");
+        assert_eq!(script.requests().len(), 3, "wall-clock sleep advance must trigger token refresh");
+
+        // 2. Cached CLI token also expires on wall-clock advance and clears on sign_out.
+        let cli_input = || {
+            let mut input = token_input("pg.postgres.database.azure.com");
+            input.options.login = Some("azure-cli");
+            input
+        };
+        assert_eq!(auth.token(cli_input(), &secrets).await.unwrap().expose_secret(), "cli-token-1");
+        assert_eq!(auth.token(cli_input(), &secrets).await.unwrap().expose_secret(), "cli-token-1");
+        assert_eq!(cli.calls.load(Ordering::SeqCst), 1);
+
+        *wall_offset.lock().unwrap() += Duration::from_secs(61);
+        assert_eq!(auth.token(cli_input(), &secrets).await.unwrap().expose_secret(), "cli-token-2");
+        assert_eq!(cli.calls.load(Ordering::SeqCst), 2, "wall-clock sleep advance must expire CLI token cache");
+
+        auth.sign_out(&[authority()], &secrets).unwrap();
+        assert_eq!(auth.token(cli_input(), &secrets).await.unwrap().expose_secret(), "cli-token-3");
+        assert_eq!(cli.calls.load(Ordering::SeqCst), 3, "sign_out must clear cached CLI tokens");
+    }
+
+    #[tokio::test]
+    async fn concurrent_cli_token_requests_coalesce_into_a_single_az_invocation() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        struct SlowCli {
+            calls: AtomicUsize,
+            succeed: AtomicBool,
+        }
+        #[async_trait::async_trait]
+        impl CommandRunner for SlowCli {
+            async fn output(&self, _: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                if self.succeed.load(Ordering::SeqCst) {
+                    Ok(process_output(0, format!("coalesced-cli-{n}\n").as_bytes()))
+                } else {
+                    Ok(process_output(1, b""))
+                }
+            }
+        }
+
+        // 1. Failing concurrent CLI calls coalesce into 1 subprocess invocation, while a later retry tries az fresh.
+        let cli = Arc::new(SlowCli { calls: AtomicUsize::new(0), succeed: AtomicBool::new(false) });
+        let auth = EntraAuth::with_endpoint(Script::new(vec![]), cli.clone());
+        let secrets = Memory::default();
+        let make_input = || {
+            let mut input = token_input("pg.postgres.database.azure.com");
+            input.options.login = Some("azure-cli");
+            input
+        };
+        let (f1, f2, f3, f4) = tokio::join!(
+            auth.token(make_input(), &secrets),
+            auth.token(make_input(), &secrets),
+            auth.token(make_input(), &secrets),
+            auth.token(make_input(), &secrets),
+        );
+        for res in [f1, f2, f3, f4] {
+            assert_eq!(res.err().expect("cli failed").code, ErrorCode::AuthFailed);
+        }
+        assert_eq!(cli.calls.load(Ordering::SeqCst), 1, "concurrent failing CLI calls must not stampede");
+
+        // 2. Once `az login` succeeds, concurrent callers coalesce into 1 invocation and share the cached CLI token.
+        cli.succeed.store(true, Ordering::SeqCst);
+        let (s1, s2, s3, s4) = tokio::join!(
+            auth.token(make_input(), &secrets),
+            auth.token(make_input(), &secrets),
+            auth.token(make_input(), &secrets),
+            auth.token(make_input(), &secrets),
+        );
+        for res in [s1, s2, s3, s4] {
+            assert_eq!(res.unwrap().expose_secret(), "coalesced-cli-2");
+        }
+        assert_eq!(cli.calls.load(Ordering::SeqCst), 2, "concurrent succeeding CLI calls must coalesce into one run");
+    }
+
+    #[tokio::test]
+    async fn post_device_sign_in_auto_mode_reuses_cached_device_token_without_respawning_az() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingMissingCli {
+            calls: AtomicUsize,
+        }
+        #[async_trait::async_trait]
+        impl CommandRunner for CountingMissingCli {
+            async fn output(&self, _: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Err(Error::not_found("az missing"))
+            }
+        }
+
+        let cli = Arc::new(CountingMissingCli { calls: AtomicUsize::new(0) });
+        let script = Script::new(vec![device_code(), tokens("auto-device-access", "auto-device-refresh")]);
+        let auth = EntraAuth::with_endpoint(script.clone(), cli.clone());
+        auth.set_handler(Some(Arc::new(|_| {})));
+        let secrets = Memory::default();
+        let auto_input = || {
+            let mut input = token_input("pg.postgres.database.azure.com");
+            input.options.login = Some("auto");
+            input
+        };
+
+        // Initial auto request tries az once, then completes device-code sign-in and caches the device token.
+        assert_eq!(auth.token(auto_input(), &secrets).await.unwrap().expose_secret(), "auto-device-access");
+        assert_eq!(cli.calls.load(Ordering::SeqCst), 1);
+
+        // Subsequent auto requests hit the cached device token directly without spawning failing az subprocesses.
+        for _ in 0..4 {
+            assert_eq!(auth.token(auto_input(), &secrets).await.unwrap().expose_secret(), "auto-device-access");
+        }
+        assert_eq!(cli.calls.load(Ordering::SeqCst), 1, "active device session must not re-spawn az on every call");
     }
 }

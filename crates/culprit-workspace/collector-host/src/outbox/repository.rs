@@ -827,8 +827,9 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             .map_err(failed_here!())?;
         let mut stmt = tx
             .prepare(
-                "SELECT observation_id,epoch,sequence FROM captures
-            WHERE (epoch,sequence)<(?1,?2) ORDER BY epoch DESC,sequence DESC LIMIT ?3",
+                "SELECT epoch,sequence,connection,request_json,state,source_work,charged_bytes,problem,quarantine_rule,saved_id,saved_generation,quarantined_at,observation_id
+                 FROM captures
+                 WHERE (epoch,sequence)<(?1,?2) ORDER BY epoch DESC,sequence DESC LIMIT ?3",
             )
             .map_err(failed_here!())?;
         let mut rows = stmt.query(params![after.0, after.1, limit + 1]).map_err(failed_here!())?;
@@ -840,9 +841,12 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                 has_more = true;
                 break;
             }
-            let id: String = row.get(0).map_err(failed_here!())?;
-            let capture = self.capture(&id)?;
-            last = Some((row.get::<_, i64>(1).map_err(failed_here!())?, row.get::<_, i64>(2).map_err(failed_here!())?));
+            let id: String = row.get(12).map_err(failed_here!())?;
+            if !valid_id(&id) {
+                return Err(locate_error!(problem(OutboxProblem::Integrity)));
+            }
+            let capture = self.row_capture(&id, row)?;
+            last = Some((row.get::<_, i64>(0).map_err(failed_here!())?, row.get::<_, i64>(1).map_err(failed_here!())?));
             entries.push(capture);
         }
         Ok(Inventory {
@@ -1015,13 +1019,23 @@ pub fn used(conn: &JournalRead<'_>) -> Result<Space> {
 
 /// The captures that a diagnosis or its analysis still needs, and every record store's rows.
 pub fn held_for_diagnoses(conn: &JournalRead<'_>) -> Result<Space> {
+    let [input_end, job_end, plan_end] =
+        [super::records::diagnostics::INPUT_OWNER, queue::JOB_OWNER, queue::PLAN_OWNER]
+            .map(|prefix| pins::prefix_upper_bound(prefix).expect("ASCII diagnostic pin prefixes have an upper bound"));
     let (captures, charged) = conn
         .db()
         .query_row(
             "SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures WHERE observation_id IN
              (SELECT observation_id FROM diagnostic_pins
-              WHERE substr(owner,1,length(?1))=?1 OR substr(owner,1,length(?2))=?2 OR substr(owner,1,length(?3))=?3)",
-            [super::records::diagnostics::INPUT_OWNER, queue::JOB_OWNER, queue::PLAN_OWNER],
+              WHERE (owner>=?1 AND owner<?2) OR (owner>=?3 AND owner<?4) OR (owner>=?5 AND owner<?6))",
+            params![
+                super::records::diagnostics::INPUT_OWNER,
+                input_end,
+                queue::JOB_OWNER,
+                job_end,
+                queue::PLAN_OWNER,
+                plan_end,
+            ],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(failed_here!())?;
@@ -1512,14 +1526,40 @@ impl<D: CaptureDomain> CaptureJournal<D> {
 
     /// The next failed read whose slot can be freed, now marked for removal.
     pub fn begin_retirement(&mut self) -> Result<Option<String>> {
-        let Some(id) = connection_control::next_archived(&JournalRead(&self.conn))? else { return Ok(None) };
-        self.conn
+        let tx =
+            self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(failed_here!())?;
+        let Some(id) = connection_control::next_archived(&JournalRead(&tx))? else {
+            return Ok(None);
+        };
+        if !Self::retire_candidate(&tx, &id)? {
+            return Ok(None);
+        }
+        tx.commit().map_err(failed_here!())?;
+        Ok(Some(id))
+    }
+
+    fn retire_candidate(tx: &Transaction<'_>, id: &str) -> Result<bool> {
+        if !connection_control::is_archived(&JournalRead(tx), id)? {
+            return Ok(false);
+        }
+        let changed = tx
             .execute(
-                "UPDATE captures SET state=?1 WHERE observation_id=?2",
-                params![encode(&OutboxCaptureState::Evicting)?, id],
+                "UPDATE captures SET state=?1
+                 WHERE observation_id=?2
+                   AND state IN (?3,?4)
+                   AND source_work IN (?5,?6)
+                   AND NOT EXISTS (SELECT 1 FROM diagnostic_pins WHERE observation_id=?2)",
+                params![
+                    encode(&OutboxCaptureState::Evicting)?,
+                    id,
+                    encode(&OutboxCaptureState::Incomplete)?,
+                    encode(&OutboxCaptureState::Interrupted)?,
+                    encode(&SourceWorkState::NotStarted)?,
+                    encode(&SourceWorkState::Quiescent)?,
+                ],
             )
             .map_err(failed_here!())?;
-        Ok(Some(id))
+        Ok(changed == 1)
     }
 
     pub fn is_capture_pinned(&self, observation_id: &str) -> Result<bool> {

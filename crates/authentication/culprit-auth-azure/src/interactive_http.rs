@@ -17,6 +17,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// OAuth token replies carry access, refresh, and device tokens in one JSON body; 256 KiB leaves
 /// headroom for Entra tokens while strictly bounding memory before decoding.
 const MAX_REPLY_BYTES: u64 = 256 * 1024;
+const MAX_CONCURRENT_SIGN_IN_REQUESTS: usize = 4;
+static SIGN_IN_REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_CONCURRENT_SIGN_IN_REQUESTS);
 
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
@@ -179,10 +181,14 @@ pub async fn post_form(url: String, fields: Vec<(&'static str, culprit_model::Se
 async fn sign_in(
     request: impl FnOnce() -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error> + Send + 'static,
 ) -> Result<Reply> {
+    let permit = SIGN_IN_REQUESTS.acquire().await.map_err(|_| Error::internal(t!("engine.http.sign_in_failed")))?;
     let language = culprit_model::i18n::LanguageContext::current();
-    tokio::task::spawn_blocking(move || language.run(|| finish(request())))
-        .await
-        .map_err(|_| Error::internal(t!("engine.http.sign_in_failed")))?
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        language.run(|| finish(request()))
+    })
+    .await
+    .map_err(|_| Error::internal(t!("engine.http.sign_in_failed")))?
 }
 
 #[cfg(test)]
@@ -270,6 +276,36 @@ mod tests {
             assert_eq!(error.message, expected.message);
             assert_eq!(error.hint, expected.hint);
         }
+    }
+
+    #[tokio::test]
+    async fn concurrent_sign_in_requests_are_bounded_by_the_blocking_semaphore() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+        for _ in 0..10 {
+            let (active, peak) = (active.clone(), peak.clone());
+            tasks.push(tokio::spawn(async move {
+                super::sign_in(move || {
+                    let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(current, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    Err(ureq::Error::Io(io::Error::other("bounded-worker")))
+                })
+                .await
+            }));
+        }
+        for task in tasks {
+            let err = task.await.unwrap().err().expect("offline fixture failure");
+            assert_eq!(err.code, ErrorCode::ConnectionFailed);
+        }
+        let observed_peak = peak.load(Ordering::SeqCst);
+        assert!(
+            (1..=super::MAX_CONCURRENT_SIGN_IN_REQUESTS).contains(&observed_peak),
+            "expected peak concurrency within 1..={}, observed {observed_peak}",
+            super::MAX_CONCURRENT_SIGN_IN_REQUESTS
+        );
     }
 
     #[test]

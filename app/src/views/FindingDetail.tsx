@@ -28,7 +28,7 @@ import { splitLead } from "../lib/finding-summary";
 import { stoppedRunning } from "../lib/last-run";
 import { aboutThePlan, doesRealWork, hottestStep, rowsRead } from "../lib/plan-format";
 import { figures } from "../lib/rates";
-import { toast, useDismissals } from "../lib/store";
+import { shownConnection, toast, useDismissals } from "../lib/store";
 import { openEditor, openQuery } from "../lib/navigation";
 import { copyAndTell } from "../lib/clipboard";
 import { useCanOpenFixInEditor } from "../components/OpenFixInEditor";
@@ -76,7 +76,8 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
     await copyAndTell(finding.fix.sql, t("ui.finding_detail.fix_copied"));
   };
   const copyBrief = async () => {
-    const brief = await (await api()).brief(report.snapshot.connection, report.snapshot.id, finding.id);
+    const target = shownConnection(report.snapshot.connection);
+    const brief = await (await api()).brief(target, report.snapshot.id, finding.id);
     await copyAndTell(brief, t("ui.finding_detail.brief_copied"));
   };
   const canOpenFix = useCanOpenFixInEditor(finding.fix?.sql, report.snapshot.server.engine);

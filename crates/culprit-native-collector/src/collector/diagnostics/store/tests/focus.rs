@@ -219,7 +219,8 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     files.finish(reservation).unwrap();
     let prepared = files.prepare_delivery(&identity.observation_id, contract.clone(), vec![]).unwrap();
     assert_eq!(prepared.manifest().investigation, Some(owner.clone()));
-    let store = crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
         crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("archive")),
         contract,
     )
@@ -610,7 +611,8 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
         digest(b"schema"),
     )
     .unwrap();
-    let store = crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
         crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("recovery")),
         contract.clone(),
     )

@@ -16,7 +16,10 @@ import { useResource, type ResourceState } from "./use-resource";
 export function useWaits({ snapshot: { connection, id: reportId } }: Report): ResourceState<WaitsReport | null> {
   const language = useLanguage();
   const request = useMemo(() => ({ connection, reportId, language }), [connection, reportId, language]);
-  return useResource(request, async ({ connection, reportId }, signal) => (await api(signal)).waits(connection, reportId));
+  return useResource(request, async ({ connection, reportId }, signal) => {
+    const target = shownConnection(connection);
+    return (await api(signal)).waits(target, reportId);
+  });
 }
 
 /** Each category's color, as a CSS variable so light and dark themes both work. */

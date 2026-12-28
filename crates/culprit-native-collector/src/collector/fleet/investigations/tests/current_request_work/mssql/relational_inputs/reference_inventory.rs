@@ -1,7 +1,7 @@
 //! The retained middle basis must survive old archive pins and later native Activity revisions.
 
 use super::*;
-use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects};
 use crate::collector::fleet::investigations::tests::source_reads::recovery::archive_ready;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::{error_detail::OutboxProblem, plan::digest};
@@ -29,8 +29,13 @@ async fn middle_basis_prerequisite_and_answer_refs_remain_known_after_archive_ev
         digest(b"retained-middle-basis-schema"),
     )
     .unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
+    let store = ObjectRecoveryStore::create(
+        NativeRecovery::fixture(),
+        FileObjects::at(&archive.path().join("recovery")),
+        contract.clone(),
+    )
+    .await
+    .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut runtime = prepared_with_fence(true, Some(&owner)).await;
     let before = episode(&runtime).await;

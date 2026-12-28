@@ -10,6 +10,7 @@ import { t } from "./i18n";
 import { planForFile } from "./plan-file";
 import { planSamples } from "./plan-samples";
 import { LatestRequest } from "./requests";
+import { savedConnectionTarget, type SavedConnectionTarget } from "./saved-target";
 import { toast } from "./store";
 import { openView } from "./navigation";
 
@@ -29,7 +30,17 @@ export type LoadedPlan = {
   comparisonSource?: PlanSource;
 };
 
-export type PlanSource = { connection: string; reportId: string; queryId: string; planId: string | null };
+export type PlanSource = { target: SavedConnectionTarget; reportId: string; queryId: string; planId: string | null };
+
+function retainSource(source: PlanSource | undefined): PlanSource | undefined {
+  return source && { ...source, target: savedConnectionTarget(source.target) };
+}
+
+function sameSource(a: PlanSource | undefined, b: PlanSource | undefined): boolean {
+  if (!a || !b) return a === b;
+  return a.target.name === b.target.name && a.target.preference_scope === b.target.preference_scope
+    && a.reportId === b.reportId && a.queryId === b.queryId && a.planId === b.planId;
+}
 
 export type PlansState = {
   items: LoadedPlan[];
@@ -66,13 +77,32 @@ export function usePlans<T>(select: (s: PlansState) => T): T {
 }
 
 /** Add a plan and show it. The same plan object sent twice (e.g. "Open in Plans" again) is not duplicated. */
-export function addPlan(plan: Plan, name: string, origin: string, options: { show?: boolean; source?: PlanSource; comparisonSource?: PlanSource; query?: QueryStat } = {}): string {
+export function addPlan(
+  plan: Plan,
+  name: string,
+  origin: string,
+  options: { show?: boolean } & Pick<LoadedPlan, "source" | "comparisonSource" | "query"> = {},
+): string {
   sampleRequest.invalidate();
-  const existing = state.items.find((p) => p.plan === plan && p.source?.connection === options.source?.connection
-    && p.source?.reportId === options.source?.reportId && p.source?.queryId === options.source?.queryId
-    && p.source?.planId === options.source?.planId);
+  const existing = state.items.find((item) => item.plan === plan && sameSource(item.source, options.source)
+    && sameSource(item.comparisonSource, options.comparisonSource));
   const id = existing?.id ?? `p${++counter}`;
-  if (!existing) update({ items: [...state.items, { id, name, origin, plan, source: options.source && { ...options.source }, comparisonSource: options.comparisonSource && { ...options.comparisonSource }, query: options.query && structuredClone(options.query) }] });
+  if (!existing) {
+    update({
+      items: [
+        ...state.items,
+        {
+          id,
+          name,
+          origin,
+          plan,
+          source: retainSource(options.source),
+          comparisonSource: retainSource(options.comparisonSource),
+          query: options.query && structuredClone(options.query),
+        },
+      ],
+    });
+  }
   if (options.show ?? true) {
     update({ selected: id, mode: "single", error: null });
     openView("plans");
@@ -120,7 +150,7 @@ export function swapSides(): void {
 }
 
 /** Open two plans side by side (from Queries' plan variants). */
-type Side = { plan: Plan; name: string; origin: string; source?: PlanSource; comparisonSource?: PlanSource; query?: QueryStat };
+type Side = Omit<LoadedPlan, "id">;
 
 export function compare(a: Side, b: Side): void {
   const idA = addPlan(a.plan, a.name, a.origin, { ...a, show: false });

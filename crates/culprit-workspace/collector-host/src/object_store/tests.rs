@@ -33,6 +33,7 @@ impl<const INCIDENTS: usize> RecoveryPolicy for FixturePolicy<INCIDENTS> {
         Err(integrity())
     }
     async fn validate_staged(
+        &self,
         _: &dyn RecoveryStore<FixtureDomain>,
         manifest: &RangeManifest<FixtureDomain>,
     ) -> Result<Vec<OriginalHistoryPointer>> {
@@ -101,9 +102,9 @@ async fn a_restart_reads_the_committed_range_back_and_fences_the_replaced_owner(
     let files = root.path().join("recovery");
     let [first, second] = [1, 2].map(|sequence| prepared(root.path(), sequence));
     let contract = first.manifest().contract.clone();
-    let store = Store::create(FileObjects::at(&files), contract.clone()).await.unwrap();
+    let store = Store::create(FixturePolicy, FileObjects::at(&files), contract.clone()).await.unwrap();
     assert_eq!(
-        problem(Store::create(FileObjects::at(&files), contract.clone()).await),
+        problem(Store::create(FixturePolicy, FileObjects::at(&files), contract.clone()).await),
         DeliveryProblem::Conflict,
         "a second creation must not replace the history"
     );
@@ -111,7 +112,7 @@ async fn a_restart_reads_the_committed_range_back_and_fences_the_replaced_owner(
     stage_and_commit(&store, &replaced, None, &first).await.unwrap();
     drop(store);
 
-    let store = Store::open(FileObjects::at(&files), contract).await.unwrap();
+    let store = Store::open(FixturePolicy, FileObjects::at(&files), contract).await.unwrap();
     let head = first.manifest().range_id.clone();
     assert_eq!(store.load(&head).await.unwrap(), *first.manifest());
     let mut payload = Vec::new();
@@ -133,7 +134,7 @@ async fn a_damaged_file_does_not_block_the_payload_it_should_have_been() {
     let root = tempfile::tempdir().unwrap();
     let range = prepared(root.path(), 1);
     let objects = FileObjects::at(&root.path().join("recovery"));
-    let store = Store::create(objects, range.manifest().contract.clone()).await.unwrap();
+    let store = Store::create(FixturePolicy, objects, range.manifest().contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let path = range.batch_path(&range.manifest().batches[0]);
     let payload = std::fs::read(&path).unwrap();
@@ -150,7 +151,7 @@ async fn a_commit_reads_its_own_payload_once_and_nothing_of_the_commit_before_it
     let root = tempfile::tempdir().unwrap();
     let [first, second] = [1, 2].map(|sequence| prepared(root.path(), sequence));
     let objects = FileObjects::at(&root.path().join("recovery"));
-    let store = Store::create(objects.clone(), first.manifest().contract.clone()).await.unwrap();
+    let store = Store::create(FixturePolicy, objects.clone(), first.manifest().contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     stage_and_commit(&store, &owner, None, &first).await.unwrap();
     objects.take_reads();
@@ -170,7 +171,7 @@ async fn the_first_commit_after_a_crash_writes_the_indexes_that_the_crash_left_o
     let [first, second] = [1, 2].map(|sequence| prepared(root.path(), sequence));
     let contract = first.manifest().contract.clone();
     let head = &first.manifest().range_id;
-    let store = Store::create(FileObjects::at(&files), contract.clone()).await.unwrap();
+    let store = Store::create(FixturePolicy, FileObjects::at(&files), contract.clone()).await.unwrap();
     stage_and_commit(&store, &store.acquire().await.unwrap(), None, &first).await.unwrap();
     drop(store);
     // The root names a commit before its indexes are written, so a crash in between leaves this.
@@ -182,7 +183,7 @@ async fn the_first_commit_after_a_crash_writes_the_indexes_that_the_crash_left_o
         std::fs::remove_file(files.join(key)).unwrap();
     }
 
-    let store = Store::open(FileObjects::at(&files), contract).await.unwrap();
+    let store = Store::open(FixturePolicy, FileObjects::at(&files), contract).await.unwrap();
     assert_eq!(listed(&store).await, std::slice::from_ref(head), "the root names it");
     stage_and_commit(&store, &store.acquire().await.unwrap(), Some(head), &second).await.unwrap();
     assert_eq!(saved(), written);
@@ -195,14 +196,14 @@ async fn a_range_is_listed_from_the_moment_that_the_root_names_it_and_only_once(
     let files = root.path().join("recovery");
     let range = prepared(root.path(), 1);
     let (contract, batch) = (range.manifest().contract.clone(), &range.manifest().batches[0]);
-    let store = Store::create(FileObjects::at(&files), contract.clone()).await.unwrap();
+    let store = Store::create(FixturePolicy, FileObjects::at(&files), contract.clone()).await.unwrap();
     store.acquire().await.unwrap();
     // The process dies when the archive has everything but the new root.
     let staged = store.stage(&batch.into(), &range.batch_path(batch)).await.unwrap();
     store.prepare(range.manifest(), &[staged]).await.unwrap();
     drop(store);
 
-    let store = Store::open(FileObjects::at(&files), contract).await.unwrap();
+    let store = Store::open(FixturePolicy, FileObjects::at(&files), contract).await.unwrap();
     assert_eq!(listed(&store).await, Vec::<String>::new(), "the queue still has it");
     let owner = store.acquire().await.unwrap();
     for _again in 0..2 {
@@ -218,7 +219,7 @@ async fn with_little_memory_the_list_is_only_slower_and_a_lost_index_is_named_an
     let ranges = [1, 2, 3, 4, 5, 6].map(|sequence| prepared(root.path(), sequence));
     let ids = ranges.each_ref().map(|range| range.manifest().range_id.clone());
     let objects = FileObjects::at(&files);
-    let mut store = Store::create(objects.clone(), ranges[0].manifest().contract.clone()).await.unwrap();
+    let mut store = Store::create(FixturePolicy, objects.clone(), ranges[0].manifest().contract.clone()).await.unwrap();
     store.numbers.room = 2;
     let owner = store.acquire().await.unwrap();
     for (at, range) in ranges.iter().enumerate() {
@@ -250,12 +251,12 @@ async fn an_archive_in_another_format_is_refused_by_name_and_left_as_it_is() {
     let root = tempfile::tempdir().unwrap();
     let files = root.path().join("recovery");
     let contract = prepared(root.path(), 1).manifest().contract.clone();
-    drop(Store::create(FileObjects::at(&files), contract.clone()).await.unwrap());
+    drop(Store::create(FixturePolicy, FileObjects::at(&files), contract.clone()).await.unwrap());
     let mut old: serde_json::Value = serde_json::from_slice(&std::fs::read(files.join(ROOT_KEY)).unwrap()).unwrap();
     // The first format had no number.
     old.as_object_mut().unwrap().remove("format").unwrap();
     std::fs::write(files.join(ROOT_KEY), old.to_string()).unwrap();
-    let refused = Store::open(FileObjects::at(&files), contract).await.err().unwrap();
+    let refused = Store::open(FixturePolicy, FileObjects::at(&files), contract).await.err().unwrap();
     assert!(refused.message.contains("another version of the collector"), "{refused:?}");
     assert_eq!(problem::<()>(Err(refused)), DeliveryProblem::UnsupportedSchema);
     assert_eq!(std::fs::read(files.join(ROOT_KEY)).unwrap(), old.to_string().as_bytes());
@@ -268,20 +269,20 @@ async fn the_next_range_does_not_wait_for_a_lost_manifest_whose_indexes_a_crash_
     let [first, second] = [1, 2].map(|sequence| prepared(root.path(), sequence));
     let contract = first.manifest().contract.clone();
     let head = &first.manifest().range_id;
-    let store = Store::create(FileObjects::at(&files), contract.clone()).await.unwrap();
+    let store = Store::create(FixturePolicy, FileObjects::at(&files), contract.clone()).await.unwrap();
     stage_and_commit(&store, &store.acquire().await.unwrap(), None, &first).await.unwrap();
     drop(store);
     std::fs::remove_file(files.join(manifest_key(&first.manifest().digest().unwrap()))).unwrap();
     std::fs::remove_file(files.join(format!("ranges/{head}.json"))).unwrap();
 
-    let store = Store::open(FileObjects::at(&files), contract).await.unwrap();
+    let store = Store::open(FixturePolicy, FileObjects::at(&files), contract).await.unwrap();
     stage_and_commit(&store, &store.acquire().await.unwrap(), Some(head), &second).await.unwrap();
     assert_eq!(store.load(&second.manifest().range_id).await.unwrap(), *second.manifest());
 }
 
 /// An archive that has committed this many ranges, none of which the warehouse has.
 async fn after_an_outage(objects: &Arc<FileObjects>, contract: &Contract, commits: u64) -> (Store, CommitIndex) {
-    drop(Store::create(objects.clone(), contract.clone()).await.unwrap());
+    drop(Store::create(FixturePolicy, objects.clone(), contract.clone()).await.unwrap());
     let (mut root, etag) = read_json::<Root>(&**objects, ROOT_KEY, MAX_ROOT_BYTES).await.unwrap().unwrap();
     for order in 1..=commits {
         root.pending.insert(order).unwrap();
@@ -299,7 +300,7 @@ async fn after_an_outage(objects: &Arc<FileObjects>, contract: &Contract, commit
     (root.head, root.indexed_order, root.high_sequence) = (Some(head.clone()), commits, commits);
     let bytes = encode(&root, MAX_ROOT_BYTES).unwrap();
     objects.put(ROOT_KEY, bytes, WriteCondition::Matches(&etag)).await.unwrap();
-    (Store::open(objects.clone(), contract.clone()).await.unwrap(), head)
+    (Store::open(FixturePolicy, objects.clone(), contract.clone()).await.unwrap(), head)
 }
 
 #[tokio::test]
@@ -322,7 +323,7 @@ async fn an_incident_is_known_from_the_moment_that_the_root_names_its_list_and_l
     let incidents = ranges.each_ref().map(|range| incident(range.manifest(), 0));
     let keys = incidents.each_ref().map(|incident| incident.group_key.clone());
     let contract = ranges[0].manifest().contract.clone();
-    let store = IncidentStore::create(FileObjects::at(&files), contract.clone()).await.unwrap();
+    let store = IncidentStore::create(FixturePolicy, FileObjects::at(&files), contract.clone()).await.unwrap();
     // The process dies when the archive has the new list, but not the root that names it.
     store.acquire().await.unwrap();
     store.lists_with(&incidents[..1]).await.unwrap();
@@ -330,7 +331,7 @@ async fn an_incident_is_known_from_the_moment_that_the_root_names_its_list_and_l
 
     let mut head = None;
     for (at, range) in ranges.iter().enumerate() {
-        let store = IncidentStore::open(FileObjects::at(&files), contract.clone()).await.unwrap();
+        let store = IncidentStore::open(FixturePolicy, FileObjects::at(&files), contract.clone()).await.unwrap();
         let owner = store.acquire().await.unwrap();
         let known = async || store.diagnostic_original_groups(&keys).await.unwrap().entries().clone();
         let expected = |count: usize| {
@@ -373,9 +374,9 @@ impl ObjectTransport for Distant {
         tokio::time::sleep(Self::ANSWERS_AFTER).await;
         self.files.put(key, bytes, condition).await
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
         tokio::time::sleep(Self::ANSWERS_AFTER).await;
-        self.files.put_file(key, path, bytes).await
+        self.files.put_file(key, upload).await
     }
 }
 
@@ -393,7 +394,7 @@ async fn a_sample_with_as_many_incidents_as_may_be_is_kept_and_found_in_time_in_
     });
     let contract = range.manifest().contract.clone();
     type Store = ObjectRecoveryStore<FixturePolicy<MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS>>;
-    let store = Store::create(archive.clone(), contract).await.unwrap();
+    let store = Store::create(FixturePolicy, archive.clone(), contract).await.unwrap();
     let owner = store.acquire().await.unwrap();
     for (what, limit) in [("commit", 15), ("lookup", 15)] {
         let started = tokio::time::Instant::now();
@@ -422,7 +423,7 @@ async fn a_lost_list_never_looks_like_new_incidents_and_stops_only_the_commits_t
     let ids = ranges.each_ref().map(|range| range.manifest().range_id.clone());
     let keys = ranges.each_ref().map(|range| incident(range.manifest(), 0).group_key);
     let contract = ranges[0].manifest().contract.clone();
-    let store = IncidentStore::create(FileObjects::at(&files), contract).await.unwrap();
+    let store = IncidentStore::create(FixturePolicy, FileObjects::at(&files), contract).await.unwrap();
     let owner = store.acquire().await.unwrap();
     stage_and_commit(&store, &owner, None, &ranges[0]).await.unwrap();
     stage_and_commit(&store, &owner, Some(&ids[0]), &ranges[1]).await.unwrap();
@@ -459,12 +460,61 @@ async fn file_objects_keep_the_conditions_that_the_protocol_relies_on() {
     assert!(written(put(b"second", WriteCondition::Matches(&etag)).await.unwrap()));
     assert!(!written(put(b"third", WriteCondition::Matches(&etag)).await.unwrap()));
     assert_eq!(std::fs::read(root.path().join("payloads/one")).unwrap(), b"second");
-    let source = root.path().join("payloads/one");
-    assert_eq!(problem(objects.put_file("payloads/two", &source, 5).await), DeliveryProblem::Integrity);
     for outside in ["../outside", "/outside", "payloads/../../outside"] {
         assert_eq!(problem(objects.put(outside, vec![], WriteCondition::Absent).await), DeliveryProblem::Integrity);
         assert_eq!(problem(objects.get(outside).await), DeliveryProblem::Integrity);
     }
+}
+
+#[test]
+fn an_upload_is_refused_when_the_file_grows_after_validation() {
+    let source = tempfile::NamedTempFile::new().unwrap();
+    let pinned = FileUpload::new(source.reopen().unwrap(), 0, &digest(b"")).unwrap();
+    std::fs::write(source.path(), b"changed").unwrap();
+    assert_eq!(problem(pinned.into_reader()), DeliveryProblem::Integrity);
+}
+
+#[tokio::test]
+async fn stage_streams_the_verified_handle_and_sha256_through_watched_without_reopening_the_path() {
+    struct VerifiedOnly {
+        source: std::path::PathBuf,
+        files: Arc<FileObjects>,
+        recorded: std::sync::Mutex<Vec<(String, u64, String)>>,
+    }
+    #[async_trait]
+    impl ObjectReadTransport for VerifiedOnly {
+        async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+            self.files.get(key).await
+        }
+    }
+    #[async_trait]
+    impl ObjectTransport for VerifiedOnly {
+        async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
+            self.files.put(key, bytes, condition).await
+        }
+        async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
+            std::fs::remove_file(&self.source).unwrap();
+            self.recorded.lock().unwrap().push((key.to_owned(), upload.bytes(), upload.sha256().to_owned()));
+            self.files.put_file(key, upload).await
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let range = prepared(root.path(), 1);
+    let spy = Arc::new(VerifiedOnly {
+        source: range.batch_path(&range.manifest().batches[0]),
+        files: FileObjects::at(&root.path().join("recovery")),
+        recorded: std::sync::Mutex::new(Vec::new()),
+    });
+    let store = Store::create(FixturePolicy, spy.clone(), range.manifest().contract.clone()).await.unwrap();
+    let owner = store.acquire().await.unwrap();
+    stage_and_commit(&store, &owner, None, &range).await.unwrap();
+
+    let batch = &range.manifest().batches[0];
+    assert_eq!(*spy.recorded.lock().unwrap(), vec![(batch.object.clone(), batch.bytes, batch.sha256.clone())],);
+    let mut stored = Vec::new();
+    store.open_object(&batch.into()).await.unwrap().read_to_end(&mut stored).await.unwrap();
+    assert_eq!(digest(&stored), batch.sha256);
 }
 
 mod plans;

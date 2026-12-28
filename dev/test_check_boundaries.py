@@ -4862,7 +4862,7 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
                 grammar: &GRAMMAR, catalog: &CATALOG, capabilities: &CAPABILITIES, reporting: &REPORTING,
             };
             pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
-                id: &ID, plan: &PLAN, grammar: &GRAMMAR, products: PRODUCTS,
+                id: &ID, plan: &PLAN, read_safety: &READ_SAFETY, grammar: &GRAMMAR, products: PRODUCTS,
             };
         """)
 

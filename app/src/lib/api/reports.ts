@@ -21,16 +21,16 @@ export interface ReportsApi {
   latestReport(target: SavedConnectionTarget, windowMinutes: number | null, population: NativeIdentity | null): Promise<Report | null>;
   reportAt(target: SavedConnectionTarget, reportId: string): Promise<Report>;
   scan(target: SavedConnectionTarget, windowMinutes: number | null, population: NativeIdentity | null, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean, recovery?: ScanRecovery): Promise<Report>;
-  brief(name: string, reportId: string, findingId: string): Promise<string>;
+  brief(target: SavedConnectionTarget, reportId: string, findingId: string): Promise<string>;
   /** What differs between the latest scans of two connections of the same engine. */
   drift(a: SavedConnectionTarget, b: SavedConnectionTarget): Promise<Drift>;
   /** The index advisor for the displayed report: indexes to add, to clean up, and tables to look at. */
-  indexAdvice(name: string, reportId: string): Promise<IndexAdvice>;
+  indexAdvice(target: SavedConnectionTarget, reportId: string): Promise<IndexAdvice>;
   /** The dashboard for the displayed report. The app polls live sessions separately. */
-  dashboard(name: string, reportId: string): Promise<[Dashboard, string | null]>;
+  dashboard(target: SavedConnectionTarget, reportId: string): Promise<[Dashboard, string | null]>;
   /** Re-scan and compare with the displayed exact report, finding by finding. */
   verifyFindings(target: SavedConnectionTarget, reportId: string, ids: string[], askedFor?: boolean): Promise<Verification>;
-  exportFinding(name: string, reportId: string, findingId: string, format: ExportFormat, options: ExportOptions): Promise<ExportFile>;
+  exportFinding(target: SavedConnectionTarget, reportId: string, findingId: string, format: ExportFormat, options: ExportOptions): Promise<ExportFile>;
 }
 
 type ScanRecovery = { retry?: ScanRecoveryRoute; captured(route: ScanRecoveryRoute): void };
@@ -48,11 +48,12 @@ export function desktopReports(invoke: Invoke): ReportsApi {
       if (route) recovery?.captured(route);
       return requireScan(decodeDesktopAttempt<ObservedScanAttempt>(wire), acquisition);
     },
-    brief: (name, reportId, findingId) => invoke("brief", { name, reportId, findingId }),
+    brief: (connection, reportId, findingId) => invoke("brief", { target: savedConnectionTarget(connection), reportId, findingId }),
     drift: (a, b) => invoke("drift", { a: savedConnectionTarget(a), b: savedConnectionTarget(b) }),
-    indexAdvice: (name, reportId) => invoke("index_advice", { name, reportId }),
-    dashboard: (name, reportId) => invoke("dashboard", { name, reportId }),
+    indexAdvice: (connection, reportId) => invoke("index_advice", { target: savedConnectionTarget(connection), reportId }),
+    dashboard: (connection, reportId) => invoke("dashboard", { target: savedConnectionTarget(connection), reportId }),
     verifyFindings: (connection, reportId, ids, askedFor) => invoke("verify_findings", { target: savedConnectionTarget(connection), reportId, ids, askedFor }),
-    exportFinding: (name, reportId, findingId, format, options) => invoke("export_finding", { name, reportId, findingId, format, options }),
+    exportFinding: (connection, reportId, findingId, format, options) =>
+      invoke("export_finding", { target: savedConnectionTarget(connection), reportId, findingId, format, options }),
   };
 }

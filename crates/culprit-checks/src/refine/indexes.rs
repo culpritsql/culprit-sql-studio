@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::finding::{FindingCause, FindingRole};
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
-use culprit_model::{format, t};
+use culprit_model::{i18n::MessageValue, message};
 
 use super::{
     RefinableFinding, RefineContext, RefinePlan, RefineTable, admitted_query_plan, lifecycle, missing_index_serves_scan,
@@ -295,21 +295,21 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     // Preserve the established order when several observations decorate the same foreign key.
     for d in decisions.iter().rev() {
         if let Action::Automatic { into, queries, .. } = &d.action {
-            let sentence = culprit_model::message!(
+            let sentence = message!(
                 "refine.indexes.built_on_every_run",
                 engine = cx.profile.label(),
                 n = queries.len(),
-                count = culprit_model::i18n::MessageValue::Digits(queries.len().to_string())
+                count = MessageValue::Digits(queries.len().to_string())
             );
             super::append_summary_message(&mut findings[*into], sentence);
         }
     }
     for d in &decisions {
         if let Action::Histogram { columns, full: false, .. } = &d.action {
-            findings[d.at]
-                .finding_mut()
-                .caveats
-                .push(t!("refine.indexes.histogram_caveat", columns = format::list(columns)));
+            super::append_caveat(
+                findings[d.at].finding_mut(),
+                message!("refine.indexes.histogram_caveat", columns = MessageValue::list(columns)),
+            );
         }
     }
     let mut at = 0;

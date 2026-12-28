@@ -134,13 +134,6 @@ pub(crate) enum Refusal {
 }
 
 impl Refusal {
-    /// What `error` refused, when a smaller request can still answer. Sign-in and permission stop both requests.
-    fn of(error: &Error) -> Option<Self> {
-        (error.code == ErrorCode::QueryFailed).then(|| {
-            if error.message.contains("Failed to find metric configuration") { Self::MetricName } else { Self::Other }
-        })
-    }
-
     fn note(self, asked: &[String], skipped: &[String]) -> String {
         let (asked, skipped) = (format::list(asked), format::list(skipped));
         match self {
@@ -219,20 +212,23 @@ fn unreadable(what: &str) -> Error {
     Error::internal(t!("engine.cloud.azure.unexpected_output", error = what))
 }
 
-fn parse_az_metrics(output: std::process::Output) -> Result<MonitorAnswer> {
+fn parse_az_metrics(output: std::process::Output) -> std::result::Result<MonitorAnswer, (Error, Option<Refusal>)> {
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let code = if stderr.contains("az login") || stderr.contains("AADSTS") {
-            ErrorCode::AuthFailed
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let (code, reason, refusal) = if stderr.contains("az login") || stderr.contains("AADSTS") {
+            (ErrorCode::AuthFailed, "authentication required", None)
         } else if stderr.contains("AuthorizationFailed") {
-            ErrorCode::PermissionDenied
+            (ErrorCode::PermissionDenied, "authorization failed", None)
+        } else if stderr.contains("Failed to find metric configuration") {
+            (ErrorCode::QueryFailed, "unsupported metric configuration", Some(Refusal::MetricName))
         } else {
-            ErrorCode::QueryFailed
+            (ErrorCode::QueryFailed, "command failed", Some(Refusal::Other))
         };
-        return Err(Error::new(code, t!("engine.cloud.azure.monitor_failed", error = &stderr))
-            .with_hint(message!("engine.cloud.azure.monitor_hint")));
+        let error = Error::new(code, t!("engine.cloud.azure.monitor_failed", error = reason))
+            .with_hint(message!("engine.cloud.azure.monitor_hint"));
+        return Err((error, refusal));
     }
-    serde_json::from_slice(&output.stdout).map_err(|e| unreadable(&e.to_string()))
+    serde_json::from_slice(&output.stdout).map_err(|e| (unreadable(super::safe_json_error(&e)), None))
 }
 
 pub(crate) async fn azure_signals(
@@ -251,17 +247,18 @@ pub(crate) async fn azure_signals(
     // Process failures (including output limits) bypass the fallback for server-rejected metric names.
     let monitor = match parse_az_metrics(az_metrics(client, &id, &names, start, end, period).await?) {
         Ok(monitor) => monitor,
-        Err(e) => {
-            refusal = Some(Refusal::of(&e).ok_or(e)?);
+        Err((e, None)) => return Err(e),
+        Err((_, Some(why))) => {
+            refusal = Some(why);
             let basic: Vec<&str> = names.iter().copied().filter(|m| EVERY_TIER.contains(m)).collect();
-            parse_az_metrics(az_metrics(client, &id, &basic, start, end, period).await?)?
+            parse_az_metrics(az_metrics(client, &id, &basic, start, end, period).await?).map_err(|(e, _)| e)?
         }
     };
     let mut raw = Answers::new();
     for metric in monitor.value {
         let mut points = Vec::new();
         for bucket in metric.timeseries.into_iter().flatten().filter_map(|series| series.data).flatten() {
-            let at = normalize_time(&bucket.time_stamp).ok_or_else(|| unreadable(&bucket.time_stamp))?;
+            let at = normalize_time(&bucket.time_stamp).ok_or_else(|| unreadable("invalid timestamp"))?;
             points.extend(bucket.average.map(|value| CloudPoint { at, value }));
         }
         points.sort_by(|a, b| a.at.cmp(&b.at));

@@ -38,7 +38,7 @@ impl Archive {
         let contract =
             Contract::new("pipeline".into(), "shard".into(), "file:warehouse".into(), digest(b"schema")).unwrap();
         let objects = FileObjects::at(&root.path().join("recovery"));
-        let store = ObjectRecoveryStore::create(objects, contract.clone()).await.unwrap();
+        let store = ObjectRecoveryStore::create(NativeRecovery::fixture(), objects, contract.clone()).await.unwrap();
         let owner = store.acquire().await.unwrap();
         Self { root, store, owner, contract, newest: None, captures: 0 }
     }

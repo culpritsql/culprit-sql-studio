@@ -1,7 +1,6 @@
-import { ownSection } from "./health-report";
+import { healthReportFixture, ownSection } from "./health-report";
 import type { GroupReplicationReport } from "../gen/GroupReplicationReport";
 import { t } from "../lib/i18n";
-import { tableMemoryHealthReport } from "./table-memory";
 export function groupReplicationReport(index = 0): GroupReplicationReport {
   const member = { engine: "mysql" as const, kind: "instance" as const, namespace: { id: "private-native-namespace", qualifiers: {} }, native: { id: "private-observer-member", qualifiers: {} } };
   return {
@@ -22,7 +21,8 @@ export function groupReplicationReport(index = 0): GroupReplicationReport {
   };
 }
 export function groupReplicationHealthReport(reports: GroupReplicationReport[]) {
-  const report = tableMemoryHealthReport([]);
-  report.sections.push(ownSection({ engine: "mysql", report: { kind: "group_replication", body: reports } }));
-  return report;
+  return healthReportFixture({
+    sections: [ownSection({ engine: "mysql", report: { kind: "group_replication", body: reports } })],
+    snapshot: { id: "selected-group-replication-presentation", server: { engine: "mysql" }, pressure: null, resources: [], sources: [] },
+  });
 }

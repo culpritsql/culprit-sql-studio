@@ -10,7 +10,7 @@ use culprit_native_collector::collector::{
         driver::DeliveryPolicy,
         file_sink::FileTelemetrySink,
         journal::DeliveryJournal,
-        object_store::{ObjectRecoveryStore, files::FileObjects},
+        object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
         recovery::RecoveryStore,
         worker::{DeliveryJournals, DeliveryWorker},
     },
@@ -54,8 +54,14 @@ impl Archive {
             "file:owned-refused-loopback".into(),
             digest(b"owned-refused-loopback-canonical-control"),
         )?;
-        let store =
-            Arc::new(ObjectRecoveryStore::create(FileObjects::at(&root.join("archive")), contract.clone()).await?);
+        let store = Arc::new(
+            ObjectRecoveryStore::create(
+                NativeRecovery::fixture(),
+                FileObjects::at(&root.join("archive")),
+                contract.clone(),
+            )
+            .await?,
+        );
         let owner = store.acquire().await?;
         let fence = owner.clone();
         let mut outbox = Outbox::create_remote(

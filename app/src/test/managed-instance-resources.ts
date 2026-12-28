@@ -19,5 +19,5 @@ export function managedInstanceResourceReport(): ManagedInstanceResourceReport {
   };
 }
 export function managedInstanceHistoryHealthReport(history = managedInstanceResourceReport()) {
-  return healthReportFixture({ snapshot: { id: "mi-original-report", server: { engine: "postgres", database: "later-current-db" }, scan_request: null }, sections: [ownSection({ engine: "mssql", report: { kind: "managed_instance_resources", body: history } })] });
+  return healthReportFixture({ snapshot: { id: "mi-original-report", server: { engine: "mssql", database: "later-current-db" }, scan_request: null }, sections: [ownSection({ engine: "mssql", report: { kind: "managed_instance_resources", body: history } })] });
 }

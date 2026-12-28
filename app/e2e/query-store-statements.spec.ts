@@ -21,7 +21,7 @@ async function inject(page: Page, view: PageServerReadReport) {
 }
 
 test("historical SQL is folded text with independent definition gaps and no live lookup or executable markup", async ({page}) => {
-  await openConnection(page,"pg-demo");
+  await openConnection(page,"mssql-demo");
   const report = pageServerStatementReport();
   const statement = report.entries[0]!.statement!;
   statement.preview = '<script>query_store_canary()</script><img src=x onerror="query_store_canary()">';

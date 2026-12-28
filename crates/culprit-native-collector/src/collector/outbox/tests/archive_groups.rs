@@ -5,7 +5,7 @@ use crate::collector::delivery::{
     driver::DeliveryPolicy,
     file_sink::FileTelemetrySink,
     journal::DeliveryJournal,
-    object_store::{ObjectRecoveryStore, memory_fixture::MemoryBlobs},
+    object_store::{NativeRecovery, ObjectRecoveryStore, memory_fixture::MemoryBlobs},
     recovery::*,
     worker::{DeliveryJournals, DeliveryWorker},
 };
@@ -63,8 +63,8 @@ impl ObjectTransport for DistantArchive {
     async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
         self.answer(self.blobs.put(key, bytes, condition)).await
     }
-    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
-        self.answer(self.blobs.put_file(key, path, bytes)).await
+    async fn put_file(&self, key: &str, upload: FileUpload) -> Result<ObjectWrite> {
+        self.answer(self.blobs.put_file(key, upload)).await
     }
 }
 
@@ -92,7 +92,10 @@ impl Machine {
         let contract =
             Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
         let machine = Self { root: tempfile::tempdir().unwrap(), archive, contract };
-        let store = ObjectRecoveryStore::create(machine.archive.clone(), machine.contract.clone()).await.unwrap();
+        let store =
+            ObjectRecoveryStore::create(NativeRecovery::fixture(), machine.archive.clone(), machine.contract.clone())
+                .await
+                .unwrap();
         let admission = crate::collector::capture::test_capture_admission();
         let outbox =
             Outbox::create_remote(admission, &machine.path("outbox"), OutboxLimits::default(), store.id()).unwrap();
@@ -118,7 +121,9 @@ impl Machine {
     }
     async fn restart(&self) -> Started {
         self.archive.last.store(usize::MAX, Ordering::SeqCst);
-        let store = ObjectRecoveryStore::open(self.archive.clone(), self.contract.clone()).await.unwrap();
+        let store = ObjectRecoveryStore::open(NativeRecovery::fixture(), self.archive.clone(), self.contract.clone())
+            .await
+            .unwrap();
         let admission = crate::collector::capture::test_capture_admission();
         Self::start(Outbox::open(admission, &self.path("outbox")).unwrap(), store).await
     }

@@ -56,3 +56,44 @@ fn token_authentication_refuses_non_verifying_tls_modes() {
         }
     }
 }
+
+#[tokio::test]
+async fn production_measurements_reject_mutations_before_connecting() {
+    use culprit_protocol::connection::{ConnectionEndpoint, ConnectionTransport};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct CountingRoute(AtomicUsize);
+    #[async_trait::async_trait]
+    impl ConnectionTransport for CountingRoute {
+        async fn endpoint(&self, _: &str, _: u16) -> Result<ConnectionEndpoint> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(Error::new(ErrorCode::ConnectionFailed, "dialed"))
+        }
+    }
+
+    let route = Arc::new(CountingRoute(AtomicUsize::new(0)));
+    let provider = YugabyteProvider::new(&ConnectionSpec {
+        engine: Some(ID),
+        host: "db.example.test".into(),
+        environment: Environment::Production,
+        transport: Some(route.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+
+    for statement in [
+        "SELECT yb_create_global_view('public', 'pg_settings')",
+        "UPDATE orders SET total = 0",
+        "SELECT * FROM orders FOR UPDATE",
+    ] {
+        let error = provider.explain(statement, ExplainMode::Analyze).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{statement}");
+        assert_eq!(error.message, t!("provider.yugabyte.error.production_analyze"), "{statement}");
+        let direct = provider.explain_ysql(statement, ExplainMode::Analyze).await.unwrap_err();
+        assert_eq!(direct.code, ErrorCode::PermissionDenied, "{statement}");
+        assert_eq!(route.0.load(Ordering::SeqCst), 0, "dialed for `{statement}`");
+    }
+}

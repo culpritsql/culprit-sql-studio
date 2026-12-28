@@ -26,6 +26,8 @@ impl ReadOptions for ClickHouseConfig {
 
     fn archive_fields(self, profile: &str) -> Result<serde_json::Map<String, serde_json::Value>> {
         self.destination_id()?;
+        // `ClickHouseConfig` holds only public endpoint/database options; the login lives in the credential profile,
+        // which `archive_fields` never resolves. `WarehouseEndpoint::Clickhouse` requires a non-empty `username` field.
         Ok([
             ("endpoint".into(), self.endpoint.into()),
             ("database".into(), self.database.into()),
@@ -34,5 +36,35 @@ impl ReadOptions for ClickHouseConfig {
         ]
         .into_iter()
         .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::READ;
+    use serde_json::json;
+
+    #[test]
+    fn public_archive_settings_preserve_warehouse_endpoint_contract_without_resolving_credentials() {
+        let settings = READ
+            .archive_settings(
+                &json!({"endpoint": "https://warehouse.example:8443", "database": "telemetry"}),
+                "ch_read",
+            )
+            .unwrap();
+        assert_eq!(
+            settings,
+            json!({
+                "kind": "clickhouse",
+                "endpoint": "https://warehouse.example:8443",
+                "database": "telemetry",
+                "username": "reader",
+                "credential_name": "ch_read",
+            })
+        );
+        assert!(
+            READ.archive_settings(&json!({"endpoint": "http://remote.example", "database": "telemetry"}), "ch_read")
+                .is_err()
+        );
     }
 }
