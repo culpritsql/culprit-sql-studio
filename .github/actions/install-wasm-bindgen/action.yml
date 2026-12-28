@@ -11,7 +11,7 @@ runs:
         curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
           https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.131/wasm-bindgen-0.2.131-x86_64-unknown-linux-musl.tar.gz \
           --output "$archive"
-        printf '7fee020e871fe4dc66dbda572e7a12f3d7d8178e026f7f287802d0c44daf5b42  %s\n' "$archive" | sha256sum --check
+        printf '98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862  %s\n' "$archive" | sha256sum --check
         tool="$RUNNER_TEMP/wasm-bindgen-0.2.131"
         mkdir -p "$tool"
         tar -xzf "$archive" --strip-components=1 -C "$tool"
