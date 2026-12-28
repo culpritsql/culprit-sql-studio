@@ -21,40 +21,42 @@ pub(super) fn snapshot_with(
     report: &EngineReport,
     policy: Option<SqlDisclosure>,
 ) -> Result<Value> {
-    let local = report.kind().saved().and_then(|saved| saved.local.as_ref());
-    let local = local.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+    snapshot_json(analysis, report, policy).map(|(_, json)| json)
+}
+
+fn snapshot_json(
+    rows: &dyn SavedRows<EngineFact>,
+    report: &EngineReport,
+    policy: Option<SqlDisclosure>,
+) -> Result<(LocalCaptureAnalysisKind, Value)> {
+    let invalid = || DeliveryProblem::InvalidContract.error();
+    let declaration = report.snapshot_declaration().ok_or_else(invalid)?;
+    let local = declaration.local.as_ref().ok_or_else(invalid)?;
     if local.without_query_grant == WithoutQueryGrant::Refused {
         requires_query_grant(policy)?;
     }
-    local.json(report, analysis, policy)
+    Ok((LocalCaptureAnalysisKind::Engine(declaration.kind), local.json(report, rows, policy)?))
 }
 
 pub(super) fn settings_with(analysis: &LocalOwnSettings, policy: Option<SqlDisclosure>) -> Result<Value> {
-    let kind = analysis.report().kind();
-    let local = kind.saved().and_then(|saved| saved.local.as_ref());
-    let local = local.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
-    if local.without_query_grant == WithoutQueryGrant::Refused {
-        requires_query_grant(policy)?;
-    }
-    let report = local.json(analysis.report(), analysis, policy)?;
+    let (kind, report) = snapshot_json(analysis, analysis.report(), policy)?;
     SavedRead {
         read: analysis.read(),
         collected_from: analysis.collected_from(),
         collected_until: analysis.collected_until(),
         bytes_read: analysis.bytes_read(),
     }
-    .with_report(LocalCaptureAnalysisKind::Engine(kind), report)
+    .with_report(kind, report)
 }
 
 /// A history has no header that says what one read covered. Its report says it, so only the collector's own times are
 /// beside it.
 pub(super) fn history_with(analysis: &LocalOwnHistory, policy: Option<SqlDisclosure>) -> Result<Value> {
-    let kind = analysis.report().kind();
-    let history = kind.history().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+    let history = analysis.report().history_declaration().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
     if history.without_query_grant == WithoutQueryGrant::Refused {
         requires_query_grant(policy)?;
     }
-    let name = name_of(LocalCaptureAnalysisKind::Engine(kind))?;
+    let name = name_of(LocalCaptureAnalysisKind::Engine(history.kind))?;
     let mut value = json!({
         "analysis": name,
         "historical_context": true,
@@ -68,12 +70,12 @@ pub(super) fn history_with(analysis: &LocalOwnHistory, policy: Option<SqlDisclos
 
 /// A query history carries either its native history window and population membership or the report's own envelope.
 pub(super) fn query_history_with(analysis: &LocalOwnQueryHistory, policy: Option<SqlDisclosure>) -> Result<Value> {
-    let kind = analysis.report().kind();
-    let history = kind.query_history().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+    let history =
+        analysis.report().query_history_declaration().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
     if history.without_query_grant == WithoutQueryGrant::Refused {
         requires_query_grant(policy)?;
     }
-    let name = name_of(LocalCaptureAnalysisKind::Engine(kind))?;
+    let name = name_of(LocalCaptureAnalysisKind::Engine(history.kind))?;
     let json =
         history.json(analysis.report(), policy).inspect_err(|_| crate::RequestOperation::presentation_failed())?;
     let mut value = match history.local_json {

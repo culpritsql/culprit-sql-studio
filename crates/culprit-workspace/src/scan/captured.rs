@@ -112,20 +112,24 @@ impl<R: Send + Sync + 'static, V: FnOnce(&R, EngineAccess) -> Result<()>> Regist
 }
 
 fn own_original(captured: LocalCapturedAnalysis, owner: Engine) -> Result<CapturedScanEvidence> {
+    let invalid = || DeliveryProblem::InvalidContract.error();
     let snapshot = match captured {
         LocalCapturedAnalysis::Snapshot(snapshot) => snapshot,
         LocalCapturedAnalysis::Settings(settings) => {
-            return admit_settings(settings.report().kind(), settings.into_read(), owner);
+            let declaration = settings.report().snapshot_declaration().ok_or_else(invalid)?;
+            return admit_settings(declaration.kind, settings.into_read(), owner);
         }
         LocalCapturedAnalysis::History(history) => {
-            return admit_history(history.report().kind(), history.into_read(), owner);
+            let declaration = history.report().history_declaration().ok_or_else(invalid)?;
+            return admit_history(declaration.kind, history.into_read(), owner);
         }
-        _ => return Err(DeliveryProblem::InvalidContract.error()),
+        _ => return Err(invalid()),
     };
     let LocalSnapshotReport::Engine(report) = snapshot.report() else {
-        return Err(DeliveryProblem::InvalidContract.error());
+        return Err(invalid());
     };
-    admit_own(report.kind(), snapshot.into_read(), owner)
+    let declaration = report.snapshot_declaration().ok_or_else(invalid)?;
+    admit_own(declaration.kind, snapshot.into_read(), owner)
 }
 
 /// The report's engine says how a scan keeps the capture, or that no scan does.

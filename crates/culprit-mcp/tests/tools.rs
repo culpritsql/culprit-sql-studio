@@ -1,5 +1,6 @@
 //! The MCP tools against a saved demo report and a replaying provider: shapes, policies, approvals and the audit log.
 
+use culprit_workspace::QuerySession;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,7 +69,7 @@ async fn progress_tool_refuses_a_foreign_native_plan_child_under_both_rosters() 
 mod native_failures;
 
 #[async_trait]
-impl ProviderReads for Replay {
+impl culprit_workspace::ScanSource for Replay {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -81,13 +82,17 @@ impl ProviderReads for Replay {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         culprit_core::SnapshotAcquisition::from_snapshot(self.report.snapshot.clone())
     }
+}
+
+#[async_trait]
+impl ProviderReads for Replay {
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
         Ok(None)
     }
 }
 
 #[async_trait]
-impl Provider for Replay {
+impl QuerySession for Replay {
     async fn explain(&self, _: &str, mode: ExplainMode) -> Result<Plan> {
         assert_eq!(mode, ExplainMode::Estimated, "agents only ever get estimated plans");
         Ok(self.report.snapshot.workload.as_ref().unwrap().queries.iter().find_map(|q| q.plan.clone()).unwrap())
@@ -116,6 +121,10 @@ impl Provider for Replay {
             messages: vec![],
         })
     }
+}
+
+#[async_trait]
+impl Provider for Replay {
     async fn explain_hypothetical(&self, sql: &str, _: &[String]) -> Result<Plan> {
         self.explain(sql, ExplainMode::Estimated).await
     }

@@ -1,5 +1,5 @@
 //! Native scan and decode qualification against an owned database on disposable loopback SQL Server.
-//! Composed snapshot assertions run through the installed binding in `scan::full_scan` of `culprit-mssql-host`.
+//! Composed snapshot assertions run through the installed binding in `bindings::mssql::scan::full_scan` of `culprit-provider-roster`.
 use super::*;
 use crate::{
     conn::Pool,

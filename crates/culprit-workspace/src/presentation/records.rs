@@ -239,7 +239,7 @@ pub fn table(table: &culprit_core::TableStat, writes: bool) -> Result<Value> {
     const TABLE: &[&str] = &["schema", "name", "rows", "total_bytes", "has_primary_key"];
     const WRITES: &[&str] = &["inserts", "updates", "deletes", "partition_of"];
     let fields = if writes { [TABLE, WRITES].concat() } else { TABLE.to_vec() };
-    Ok(Value::Object(keep(value(table)?, &fields)))
+    Ok(Value::Object(keep(value(&table.base)?, &fields)))
 }
 
 pub fn column(column: &culprit_model::catalog::ColumnInfo) -> Result<Value> {
@@ -262,7 +262,7 @@ pub fn index(index: &culprit_core::IndexStat) -> Result<Value> {
         "writes",
         "last_read",
     ];
-    Ok(Value::Object(keep(value(index)?, INDEX)))
+    Ok(Value::Object(keep(value(&index.base)?, INDEX)))
 }
 
 pub fn foreign_key(key: &culprit_model::catalog::ForeignKey) -> Result<Value> {
@@ -496,6 +496,13 @@ pub struct SharedReport<'a> {
     report: Cow<'a, Report>,
     roster: &'a Roster,
     policy: SqlDisclosure,
+}
+
+impl SharedReport<'_> {
+    /// Apply the same effective grant to native projections as to the portable fields.
+    pub fn policy(&self) -> SqlDisclosure {
+        self.policy
+    }
 }
 
 impl Deref for SharedReport<'_> {

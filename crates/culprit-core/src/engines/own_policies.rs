@@ -11,6 +11,8 @@ use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
 use culprit_protocol::wait_semantics::WaitRules;
 use std::sync::OnceLock;
 
+culprit_knowledge_roster::engine_policies!(static ENGINES);
+
 struct Registry {
     entries: Vec<&'static OwnEngine>,
     policies: AnalysisPolicies,
@@ -19,8 +21,7 @@ struct Registry {
 fn builtin() -> &'static Registry {
     static REGISTRY: OnceLock<Registry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
-        Registry::new(culprit_knowledge_roster::ENGINES.iter().copied())
-            .expect("native engine registrations must have unique IDs")
+        Registry::new(ENGINES.iter().copied()).expect("native engine registrations must have unique IDs")
     })
 }
 
@@ -135,9 +136,9 @@ pub(crate) fn permits_generic_section(engine: &OwnPolicies, id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::ENGINES;
     use super::{EngineId, OwnEngine, OwnPolicies, Registry, RosterBuildError, builtin};
     use culprit_check_kit::engine_policy::EngineAnalysisPolicy;
-    use culprit_knowledge_roster::ENGINES;
     use culprit_model::Roster;
     use std::collections::BTreeSet;
 

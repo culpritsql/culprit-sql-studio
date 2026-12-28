@@ -20,6 +20,10 @@ pub(crate) struct CheckContext<'s> {
     catalog: OnceCell<Result<AdmittedCatalog<'s>>>,
     scans: OnceCell<Result<PreparedScans<'s>>>,
     posture: OnceCell<PostureInput<'s>>,
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(dead_code, reason = "The generic native adapter has no callers in a host without native engines.")
+    )]
     pub(super) own: crate::engines::place::EnginePrepared<'s>,
     aside: RefCell<Findings<std::convert::Infallible>>,
 }

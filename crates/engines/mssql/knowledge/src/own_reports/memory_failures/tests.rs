@@ -111,3 +111,32 @@ fn an_answer_names_a_few_failures_and_how_many_there_are_and_keeps_the_server_s_
     assert!(value["source_reason"].is_null());
     assert_eq!(shown(&report, granted_policy())["source_reason"], "the words of the server");
 }
+
+#[test]
+fn an_incident_uses_the_native_position_even_when_the_buffer_was_reordered() {
+    use crate::test_support::{
+        page_waits::reference,
+        saved::{Fact, Source},
+    };
+    use culprit_protocol::{NativeRecordIdentity, own_datasets::OwnIncidentDatasets};
+
+    let instance = || of_one_process(resource(SharedResourceKind::Instance));
+    let (target, partition) = instance();
+    let context = NativeReadContext { target, partition, ..super::super::tests::context() };
+    let source = Source::new(context, MssqlDataset::MemoryFailures, SOURCE, 2);
+    let explain = |position| {
+        let point = Fact::MssqlOutOfMemory(Box::new(MssqlOutOfMemoryObservation { position, ..observation() }));
+        let key = point.sample_key().unwrap();
+        let receipt = reference(NativeRecordIdentity::Operational { source: SOURCE.into(), key: key.clone() }, 0);
+        let row = source.row(key, point);
+        Fact::explain_incident_row(MssqlDataset::MemoryFailures, Some(&row), &receipt, |_| {
+            let mut report = read(instance(), Kept::Everything)?;
+            report.entries[0].title = "First failure".into();
+            report.entries[1].title = "Second failure".into();
+            Ok(MssqlReport::MemoryFailures(Box::new(report)))
+        })
+        .unwrap()
+    };
+    assert_eq!(explain(1).victim_summary.unwrap().render(), "Second failure");
+    assert!(explain(2).victim_summary.is_none());
+}

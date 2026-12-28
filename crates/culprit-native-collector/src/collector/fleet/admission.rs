@@ -5,7 +5,7 @@ use super::{
     FleetBackend, FleetJournal, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission, Scheduler,
     schedule::recorded_cost,
 };
-use crate::collector::capture::{Admits, CaptureResult, CollectionAdmissionWindow, ReadAdmission, ReadStage};
+use crate::collector::capture::{Admits, CaptureResult, ReadAdmission, ReadStage};
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
@@ -193,7 +193,7 @@ impl<'a> AdmittedBackend<'a> {
     fn prepare(
         &self,
         connection: &str,
-        budget: &CollectionBudget,
+        _budget: &CollectionBudget,
         expected: Option<&str>,
     ) -> Result<FleetSourceAdmission<'_>> {
         if self.claimed.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_err() {
@@ -209,7 +209,11 @@ impl<'a> AdmittedBackend<'a> {
         let start = match self.turn {
             Turn::Waiting { .. } => ReadAdmission::asked_of(self),
             #[cfg(any(test, feature = "test-support"))]
-            Turn::Admitted(at) => ReadAdmission::granted(CollectionAdmissionWindow::new(at, budget)?),
+            Turn::Admitted(at) => {
+                use crate::collector::capture::CollectionAdmissionWindow;
+
+                ReadAdmission::granted(CollectionAdmissionWindow::new(at, _budget)?)
+            }
         };
         let statements = match &self.turn {
             Turn::Waiting { journal, .. } => Some(journal.seen_statements()),

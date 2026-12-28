@@ -80,7 +80,7 @@ def owner_rows(graph: dict[str, Package], manifest) -> list[str]:
         family = portable.parent
         rows.append(
             f"| `{owner.tag}` | {', '.join(owner.products)} | {owner.sql_syntax} | "
-            f"{link(portable)} | {link(family / 'knowledge')} | {link(family / 'provider')} |"
+            f"{link(portable)} | {link(family / 'knowledge')} | {link(family / 'provider')} | {link(family / 'host')} |"
         )
     return rows
 
@@ -110,10 +110,12 @@ def render(root: Path) -> str:
         "",
         "The [roster](../crates/culprit-portable-roster/engines.toml) defines which engines "
         "appear here and in what order. Portable code owns formats and contracts, Knowledge interprets evidence, and "
-        "Provider runs native reads. Shared family crates appear in the full table below.",
+        "Provider runs native reads. Host exposes typed operations through the provider contract. "
+        "The [provider roster](../crates/culprit-provider-roster/src/bindings.rs) converts only the selected "
+        "engines’ results into application types. Shared family crates appear in the full table below.",
         "",
-        "| Engine | Products | SQL syntax | Portable | Knowledge | Provider |",
-        "|---|---|---|---|---|---|",
+        "| Engine | Products | SQL syntax | Portable | Knowledge | Provider | Host |",
+        "|---|---|---|---|---|---|---|",
         *owner_rows(graph, manifest),
         "",
         "## Direct dependencies",

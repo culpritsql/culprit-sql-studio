@@ -2,7 +2,6 @@
 
 #[cfg(feature = "evidence")]
 pub mod archive;
-pub mod catalog;
 pub mod dashboard;
 pub mod disclosed;
 pub mod disclosure;

@@ -188,6 +188,27 @@ fn has_an_original(shown: &Shown) -> bool {
     matches!(shown, Shown::Gap(_, Damaged | DetailInRecovery | NativeRepresentationRequired))
 }
 
+/// The role vocabulary is scoped to the engine. A label alone cannot establish the owner.
+pub async fn assert_primary_role_requires_its_owner(archive: &impl Archive, missing: Value) {
+    let written = archive.written();
+    let role = column(written.catalog.schema(TelemetryStream::ResourceSamples).unwrap(), "ReplicaRole");
+    let stored: Value = serde_json::from_str(written.rows[0][role].as_str().unwrap()).unwrap();
+    assert_eq!(stored, json!({"engine": "mssql", "role": "primary"}));
+
+    for changed in [
+        json!({"engine": "mssql", "role": "named-replica"}),
+        json!({"engine": "sqlite", "role": "primary"}),
+        json!({"source": "mssql-db-resource-stats", "role": "primary"}),
+    ] {
+        let mut rows = written.rows.to_vec();
+        rows[0][role] = Value::String(changed.to_string());
+        assert_changes_cost_only_themselves(archive, &[EvidenceFamily::ResourceSamples], &rows).await;
+    }
+    let mut rows = written.rows.to_vec();
+    rows[0][role] = missing;
+    assert_changes_cost_only_themselves(archive, &[EvidenceFamily::ResourceSamples], &rows).await;
+}
+
 /// Whatever was changed costs only itself, and nothing of it gets into an answer:
 ///
 /// - A changed row is named as damaged, with its batch and its place. Every other row of the capture is there.

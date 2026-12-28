@@ -5,10 +5,14 @@ use super::{
 };
 use crate::facts::ask;
 use crate::telemetry::{DiagnosticOriginalRow, ProviderIncidentSource, counter_history::CounterReadings};
+#[cfg(engine_answers = "members")]
+use culprit_protocol::own_rows::Lends;
+#[cfg(engine_answers = "members")]
+use culprit_protocol::replication_pressure::{MemberRow, OwnMembers};
 use culprit_protocol::replication_pressure::{
-    MemberRow, OwnMembers, ReplicationGaugeSample, ReplicationHeader, ReplicationMemberSource, ReplicationSource,
+    ReplicationGaugeSample, ReplicationHeader, ReplicationMemberSource, ReplicationSource,
 };
-use culprit_protocol::{NativeReadContext, TelemetryStream, own_rows::Lends};
+use culprit_protocol::{NativeReadContext, TelemetryStream};
 mod channels;
 pub type ReplicationPressureTrigger =
     culprit_protocol::replication_pressure::ReplicationPressureTrigger<ReplicationGauge>;
@@ -21,6 +25,10 @@ culprit_knowledge_roster::engine_gauges! {
     pub enum ReplicationGauge found in ProviderIncidentSource
 }
 
+#[cfg_attr(
+    not(engine_answers = "members"),
+    expect(unused_variables, reason = "Only selected engines consume these arguments.")
+)]
 impl ReplicationSource for CollectionDescription {
     type Dataset = SnapshotDataset;
     type Record = TelemetryRecord;
@@ -92,6 +100,10 @@ impl ReplicationSource for CollectionDescription {
     }
 }
 
+#[cfg_attr(
+    not(engine_answers = "members"),
+    expect(unused_variables, reason = "Only selected engines consume these arguments.")
+)]
 impl ReplicationMemberSource for CollectionDescription {
     type MemberReadings = CounterReadings;
 

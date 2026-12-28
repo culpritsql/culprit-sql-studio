@@ -18,7 +18,7 @@ use culprit_model::{
 use culprit_model::{coverage::SourceState, error::ErrorCode, identity::DatabaseIdentity};
 use culprit_mssql::plan_cache::runtime::read::{CachedRuntimeReadOrigin, cached_statement_read_id};
 use culprit_mssql::{
-    own_reports::completed_spills::{point, spill_reference as reference},
+    own_reports::completed_spills::try_shown,
     plan_cache::runtime::{
         CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
     },
@@ -353,30 +353,30 @@ fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native
         ExportedRecord::new(source, &capture, TelemetryRecord::Operational(read.observations[0].clone())).unwrap();
     let receipt = DiagnosticEvidenceRef::from_export(source, &digest(b"original-manifest"), &record, 0).unwrap();
     receipt.validate_canonical_record(source, &record.record).unwrap();
-    let mut entry = culprit_mssql::own_reports::completed_spills::explain(
+    let mut report = culprit_mssql::own_reports::completed_spills::explain(
         &data.snapshot,
         &data.snapshot.server,
         data.snapshot.identity.as_ref(),
     )
     .unwrap()
-    .unwrap()
-    .entries
-    .remove(0);
+    .unwrap();
     let policy = redacted_policy();
-    let native = point(&entry, policy).unwrap();
-    entry.observation = CompletedSpillReference::Captured { reference: Box::new(receipt.clone()) };
-    entry.statement_preview = Some("SELECT private_spill_sql_canary".into());
-    let captured = point(&entry, policy).unwrap();
+    let native = try_shown(&report, policy).unwrap()["entries"][0].take();
+    report.entries[0].observation = CompletedSpillReference::Captured { reference: Box::new(receipt.clone()) };
+    report.entries[0].statement_preview = Some("SELECT private_spill_sql_canary".into());
+    let captured = try_shown(&report, policy).unwrap()["entries"][0].take();
     assert_eq!(captured["reference"], json!({ "kind": "captured", "reference": receipt.key().unwrap() }));
     assert_ne!(captured["reference"], native["reference"]);
     let body = serde_json::to_string(&captured).unwrap();
     for private in [SOURCE, "private_spill_sql_canary", "native_key", "manifest_sha256", "outbox_id"] {
         assert!(!body.contains(private));
     }
-    let shown_for = |change: fn(&mut DiagnosticEvidenceRef)| {
+    let mut shown_for = |change: fn(&mut DiagnosticEvidenceRef)| {
         let mut other = receipt.clone();
         change(&mut other);
-        (reference(&CompletedSpillReference::Captured { reference: Box::new(other.clone()) }, policy).unwrap(), other)
+        report.entries[0].observation = CompletedSpillReference::Captured { reference: Box::new(other.clone()) };
+        let shown = try_shown(&report, policy).unwrap()["entries"][0]["reference"].take();
+        (shown, other)
     };
     let (another_row, _) = shown_for(|row| row.row_ordinal += 1);
     let (another_capture, _) = shown_for(|row| row.capture.revision.as_mut().unwrap().sequence = "2".into());

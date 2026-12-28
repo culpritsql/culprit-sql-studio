@@ -1,7 +1,11 @@
 //! Recognize resource sampling clocks, queue observations and the resulting pressure signals.
 
-use crate::{Pressure, ResourceSample, SnapshotDraft, facts::EngineFact};
-use culprit_check_kit::worker_queue::{OwnPressure, WorkerQueue};
+#[cfg(engine_answers = "pressure")]
+use crate::facts::EngineFact;
+use crate::{Pressure, ResourceSample, SnapshotDraft};
+#[cfg(engine_answers = "pressure")]
+use culprit_check_kit::worker_queue::OwnPressure;
+use culprit_check_kit::worker_queue::WorkerQueue;
 use culprit_model::{EngineId, engine_access::EngineAccess, resources::Signal};
 use std::sync::LazyLock;
 
@@ -19,6 +23,7 @@ impl PressureEngine {
     }
 }
 
+#[cfg(engine_answers = "pressure")]
 fn pressure_of<Own: OwnPressure>(engine: EngineId, _: fn(Own) -> EngineFact) -> PressureEngine {
     PressureEngine {
         engine,

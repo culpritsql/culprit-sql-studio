@@ -22,7 +22,7 @@ impl HistorySource for NativeRange {
 }
 
 impl HistoryDomain for NativeRange {
-    type RemoteReads = culprit_knowledge_roster::RemoteReads;
+    type RemoteReads = crate::engines::remote_reads::RemoteReads;
     type PlanFacts = culprit_portable_roster::AnyNativePlan;
     type Costs = crate::QueryCosts;
     type Wait = crate::WaitStat;

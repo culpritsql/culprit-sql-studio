@@ -275,6 +275,16 @@ class Compiled(unittest.TestCase):
         self.write("crates/oak/src/lib.rs", "fn scan(options: &Options) -> bool {\n    options.collect_task_space // collect_task_space\n}")
         self.assertEqual(budgets.neutral_names(self.root), {"collect_task_space": 1})
 
+    def test_only_a_registered_engine_projection_may_name_its_native_fields(self):
+        self.write("crates/engines/elm/provider/src/lib.rs", "")
+        self.write("crates/culprit-provider-roster/Cargo.toml", '[package]\nname = "culprit-provider-roster"\n')
+        path = "crates/culprit-provider-roster/src"
+        self.write(f"{path}/lib.rs", "mod bindings;")
+        self.write(f"{path}/bindings.rs", "mod elm; mod adapter; mod fake;")
+        for module in ("elm", "adapter", "fake"):
+            self.write(f"{path}/bindings/{module}/mod.rs", "fn apply() { let _ = o.collect_task_space; }")
+        self.assertEqual(budgets.neutral_names(self.root), {"collect_task_space": 2})
+
     def test_each_place_that_opens_a_secret_counts_once_for_its_package(self):
         self.write("crates/oak/src/lib.rs", "mod shared;")
         self.write("crates/oak/examples/run.rs", '#[path = "../src/shared.rs"] mod shared;')

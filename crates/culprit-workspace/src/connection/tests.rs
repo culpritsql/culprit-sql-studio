@@ -299,7 +299,7 @@ async fn cached_provider_reuses_quiescent_pool_until_secret_route_or_shutdown_ch
         uncertain: Arc<AtomicBool>,
     }
     #[async_trait::async_trait]
-    impl crate::ProviderReads for CountingProvider {
+    impl crate::ScanSource for CountingProvider {
         fn engine(&self) -> culprit_model::Engine {
             culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
         }
@@ -322,8 +322,10 @@ async fn cached_provider_reuses_quiescent_pool_until_secret_route_or_shutdown_ch
         }
     }
 
+    impl crate::ProviderReads for CountingProvider {}
+
     #[async_trait::async_trait]
-    impl Provider for CountingProvider {
+    impl crate::QuerySession for CountingProvider {
         async fn live(&self) -> Result<culprit_core::LiveState> {
             unreachable!()
         }
@@ -338,6 +340,8 @@ async fn cached_provider_reuses_quiescent_pool_until_secret_route_or_shutdown_ch
             unreachable!()
         }
     }
+
+    impl Provider for CountingProvider {}
 
     #[derive(Default)]
     struct RecordingSecrets {

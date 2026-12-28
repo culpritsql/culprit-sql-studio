@@ -46,6 +46,10 @@ pub(crate) mod indexes;
 pub(crate) mod maintenance;
 #[cfg(test)]
 mod missing_evidence_tests;
+#[cfg_attr(
+    not(engine_answers = "every"),
+    expect(dead_code, reason = "The generic native adapter has no callers in a host without native engines.")
+)]
 pub(crate) mod own;
 pub(crate) mod posture;
 pub(crate) mod pressure;

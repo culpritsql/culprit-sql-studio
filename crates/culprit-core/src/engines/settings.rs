@@ -1,11 +1,14 @@
 //! The settings that only one engine has: the reads that its own checks need whole, and the sources beside a server's.
 
 use crate::{facts::EngineFact, telemetry::CollectionDescription};
-use culprit_check_kit::own_settings::{KeepsSettings, SavedSettings};
+#[cfg(engine_answers = "settings_reads")]
+use culprit_check_kit::own_settings::KeepsSettings;
+use culprit_check_kit::own_settings::SavedSettings;
 use culprit_model::{EngineId, MeasurementScope, Result, locate_error};
+#[cfg(engine_answers = "settings_sources")]
+use culprit_protocol::own_settings_sources::OwnSettingsSources;
 use culprit_protocol::{
     CollectionStop, CollectionSubject,
-    own_settings_sources::OwnSettingsSources,
     settings::{RecordedConfiguration, SettingObservation},
 };
 use std::sync::LazyLock;
@@ -19,6 +22,7 @@ pub(crate) fn keeps_settings(engine: &EngineId) -> Option<&'static KeepSettings>
     ENGINES.iter().find(|(one, _)| one == engine).map(|(_, keep)| keep)
 }
 
+#[cfg(engine_answers = "settings_reads")]
 fn keeper<Own: KeepsSettings + 'static>(engine: EngineId, fact: fn(Own) -> EngineFact) -> (EngineId, KeepSettings) {
     (engine, Box::new(move |read| Own::keep(read).map(|(recorded, own)| (recorded, fact(own)))))
 }
@@ -35,6 +39,7 @@ struct SettingsSources {
 static SOURCES: LazyLock<Vec<SettingsSources>> =
     LazyLock::new(|| culprit_knowledge_roster::each_engine!(settings_sources, [EngineFact], sources_of).into());
 
+#[cfg(engine_answers = "settings_sources")]
 fn sources_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> SettingsSources
 where
     Own: OwnSettingsSources<CollectionDescription>,

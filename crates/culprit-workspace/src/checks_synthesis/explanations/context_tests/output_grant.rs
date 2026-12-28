@@ -21,18 +21,26 @@ fn grant_focus(episode: &DiagnosticEpisode) -> SourceReadFocus {
     episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).unwrap().unwrap()
 }
 
-fn standalone(
+/// Reopen the standalone memory report so its reservation details can be compared with the incident.
+pub(super) fn standalone(
     focus: &SourceReadFocus,
     answer: &OutputGrantRetentionAnswer,
     read: &culprit_core::telemetry::CapturedOperationalRead,
-) -> culprit_model::Result<culprit_mssql_portable::reports::memory::OutputGrantRetentionReport> {
-    let owner = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    crate::capture_fixtures::output_grant_retention::explain(
-        focus,
-        answer,
-        read,
-        culprit_model::engine_access::EngineAccess::admitted(owner),
-    )
+) -> Result<culprit_mssql_portable::reports::memory::OutputGrantRetentionReport> {
+    let invalid = || DeliveryProblem::Integrity.error();
+    let request = focus.output_request().ok_or_else(invalid)?;
+    if read.origin.capture != answer.result
+        || SourceObservation::response_scope(&read.description, focus, &answer.result_context, answer.source_state)?
+            .is_none()
+    {
+        return Err(invalid());
+    }
+    let coverage = read.source_coverage(&read.description.source).ok_or_else(invalid)?;
+    let entries = read.captured_references()?.into_iter().zip(&read.observations).collect::<Vec<_>>();
+    let grants = memory::receipts::recorded_grants(&entries)?;
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL)?;
+    answer.explain(request, coverage, read.read_complete, &grants, culprit_model::EngineAccess::admitted(owner))
 }
 
 async fn scenario(

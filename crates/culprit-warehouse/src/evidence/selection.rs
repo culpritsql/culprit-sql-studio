@@ -2,7 +2,7 @@
 use super::{Admission, Analysis, catalog::ArchiveRead};
 use culprit_evidence::{analytical::evidence::EvidenceFamily, reader_contract::archive::ArchiveSource};
 use culprit_model::{Error, NativeIdentity, Result, error_detail::DeliveryProblem, t, valid_digest};
-use culprit_protocol::WarehousePrimary;
+use culprit_protocol::saved_report::{Companion, RetainedBaseline, RetainedDefinition};
 
 #[derive(Debug)]
 pub struct ReadPlan {
@@ -34,76 +34,48 @@ pub struct DefinitionRead {
     pub kind: RetainedDefinition,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RetainedBaseline {
-    Compilation,
-    CacheEntryMemory,
-}
+/// Selection chooses a family. The authenticated source must prove the same primary before the reader opens it.
+pub trait CompanionBinding: Copy {
+    fn companion(self) -> Companion;
 
-impl RetainedBaseline {
-    pub fn check_primary(self, source: &impl ArchiveSource) -> Result<()> {
-        Companion::Baseline(self).check_primary(source)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RetainedDefinition {
-    QueryStoreCompilation,
-    QueryStoreRuntime,
-    CachedStatement,
-}
-
-impl RetainedDefinition {
-    pub fn family(self) -> EvidenceFamily {
-        match self {
-            Self::QueryStoreCompilation | Self::QueryStoreRuntime => EvidenceFamily::QueryDefinitions,
-            Self::CachedStatement => EvidenceFamily::ObjectDefinitions,
-        }
-    }
-
-    pub fn check_primary(self, source: &impl ArchiveSource) -> Result<()> {
-        Companion::Definitions(self).check_primary(source)
-    }
-}
-
-/// Each additional range belongs to one native primary. The portable declaration
-/// selects a read, and the authenticated source must prove that same primary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Companion {
-    Activity,
-    Baseline(RetainedBaseline),
-    Blocking,
-    Definitions(RetainedDefinition),
-}
-
-impl Companion {
-    fn primary(self) -> WarehousePrimary {
-        match self {
-            Self::Activity => WarehousePrimary::PageWaits,
-            Self::Baseline(RetainedBaseline::Compilation)
-            | Self::Definitions(RetainedDefinition::QueryStoreCompilation) => WarehousePrimary::QueryCompilation,
-            Self::Baseline(RetainedBaseline::CacheEntryMemory) => WarehousePrimary::CacheEntryMemory,
-            Self::Blocking => WarehousePrimary::MaintenanceProgress,
-            Self::Definitions(RetainedDefinition::QueryStoreRuntime) => WarehousePrimary::QueryRuntime,
-            Self::Definitions(RetainedDefinition::CachedStatement) => WarehousePrimary::CachedStatements,
+    fn family(self) -> EvidenceFamily {
+        match self.companion() {
+            Companion::Activity | Companion::Blocking => EvidenceFamily::ActivityObservations,
+            Companion::Baseline(_) => EvidenceFamily::OperationalSamples,
+            Companion::Definitions(kind) if kind.is_query() => EvidenceFamily::QueryDefinitions,
+            Companion::Definitions(_) => EvidenceFamily::ObjectDefinitions,
         }
     }
 
     fn check_primary(self, source: &impl ArchiveSource) -> Result<()> {
-        if source.companion_primary() == Some(self.primary()) {
+        if source.companion_primary() == Some(self.companion().primary()) {
             Ok(())
         } else {
             Err(DeliveryProblem::UnsupportedSchema.error())
         }
     }
 
-    pub(crate) fn bind(self, source: &impl ArchiveSource) -> Result<EvidenceFamily> {
+    fn bind(self, source: &impl ArchiveSource) -> Result<EvidenceFamily> {
         self.check_primary(source)?;
-        Ok(match self {
-            Self::Activity | Self::Blocking => EvidenceFamily::ActivityObservations,
-            Self::Baseline(_) => EvidenceFamily::OperationalSamples,
-            Self::Definitions(kind) => kind.family(),
-        })
+        Ok(self.family())
+    }
+}
+
+impl CompanionBinding for Companion {
+    fn companion(self) -> Companion {
+        self
+    }
+}
+
+impl CompanionBinding for RetainedBaseline {
+    fn companion(self) -> Companion {
+        Companion::Baseline(self)
+    }
+}
+
+impl CompanionBinding for RetainedDefinition {
+    fn companion(self) -> Companion {
+        Companion::Definitions(self)
     }
 }
 
@@ -142,10 +114,8 @@ impl ArchiveRead {
     }
 
     fn definition(self) -> Option<RetainedDefinition> {
-        use RetainedDefinition::{CachedStatement, QueryStoreCompilation, QueryStoreRuntime};
-        [CachedStatement, QueryStoreCompilation, QueryStoreRuntime]
-            .into_iter()
-            .find(|kind| self.accepts(Companion::Definitions(*kind)))
+        let Self::Related(primary) = self else { return None };
+        RetainedDefinition::for_primary(primary)
     }
 
     fn check_inputs(
@@ -164,7 +134,7 @@ impl ArchiveRead {
         }
         for (role, range) in requested.ranges() {
             if !self.accepts(role) {
-                return Err(role.unexpected());
+                return Err(unexpected(role));
             }
             if !valid_digest(range) || range == primary {
                 return Err(invalid());
@@ -207,16 +177,14 @@ impl AsRef<str> for DefinitionRead {
     }
 }
 
-impl Companion {
-    fn unexpected(self) -> Error {
-        Error::invalid(match self {
-            Self::Activity => t!("evidence.cli.activity_page_waits_only"),
-            Self::Baseline(RetainedBaseline::Compilation) => t!("evidence.cli.compilation_baseline_only"),
-            Self::Baseline(RetainedBaseline::CacheEntryMemory) => t!("evidence.cli.cache_baseline_only"),
-            Self::Blocking => t!("evidence.cli.blocking_range_only"),
-            Self::Definitions(_) => t!("evidence.cli.definitions_only"),
-        })
-    }
+fn unexpected(role: Companion) -> Error {
+    Error::invalid(match role {
+        Companion::Activity => t!("evidence.cli.activity_page_waits_only"),
+        Companion::Baseline(RetainedBaseline::Compilation) => t!("evidence.cli.compilation_baseline_only"),
+        Companion::Baseline(RetainedBaseline::CacheEntryMemory) => t!("evidence.cli.cache_baseline_only"),
+        Companion::Blocking => t!("evidence.cli.blocking_range_only"),
+        Companion::Definitions(_) => t!("evidence.cli.definitions_only"),
+    })
 }
 
 impl CompanionReadPlan {
@@ -271,10 +239,11 @@ fn invalid() -> Error {
 #[cfg(test)]
 mod tests {
     use super::{
-        Admission, Analysis, CompanionReadPlan, EvidenceFamily, NativeIdentity, RetainedDefinition, WarehousePrimary,
+        Admission, Analysis, CompanionBinding, CompanionReadPlan, EvidenceFamily, NativeIdentity, RetainedDefinition,
     };
     use crate::evidence::catalog::ArchivedReport;
     use culprit_model::plan::digest;
+    use culprit_protocol::WarehousePrimary;
 
     const PAGE_WAITS: Analysis = Analysis::Report(ArchivedReport {
         name: "page-waits",

@@ -124,7 +124,7 @@ impl CaptureSource<BuiltinCaptureFiles> for LostSource {
 }
 
 #[async_trait]
-impl ProviderReads for Loses {
+impl crate::ScanSource for Loses {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap()
     }
@@ -139,11 +139,10 @@ impl ProviderReads for Loses {
     }
 }
 
+impl ProviderReads for Loses {}
+
 #[async_trait]
-impl Provider for Loses {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
+impl crate::QuerySession for Loses {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<BuiltinPlan> {
         unreachable!()
     }
@@ -152,6 +151,13 @@ impl Provider for Loses {
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         unreachable!()
+    }
+}
+
+#[async_trait]
+impl Provider for Loses {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
     }
 }
 

@@ -1,12 +1,16 @@
 //! The engines that measure the machines below a server.
 
-use crate::{
-    Observation, WindowRecordedCapture, evidence::NativeProjection, facts::EngineFact, telemetry::CollectionDescription,
-};
-use culprit_check_kit::own_machines::{HadLeft, OwnMachines};
+#[cfg(engine_answers = "machines")]
+use crate::Observation;
+use crate::{WindowRecordedCapture, evidence::NativeProjection, facts::EngineFact, telemetry::CollectionDescription};
+use culprit_check_kit::own_machines::HadLeft;
+#[cfg(engine_answers = "machines")]
+use culprit_check_kit::own_machines::OwnMachines;
 use culprit_checks::case::machines::{ReadAt, nearest};
+#[cfg(engine_answers = "machines")]
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{EngineId, LocalizedText, Result, error::ReadInterval, i18n::Message};
+#[cfg(engine_answers = "machines")]
 use culprit_protocol::{own_rows::Lends, saved_scan::SavedCapture};
 use std::sync::LazyLock;
 
@@ -83,6 +87,7 @@ fn engines() -> &'static [Machines] {
     &ENGINES
 }
 
+#[cfg(engine_answers = "machines")]
 fn answers_of<Own: OwnMachines>(engine: EngineId, _: fn(Own) -> EngineFact) -> Machines
 where
     EngineFact: Lends<Own>,

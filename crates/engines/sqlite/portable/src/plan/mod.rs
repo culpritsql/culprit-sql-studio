@@ -56,12 +56,10 @@ fn probe_text<'a>(probe: &Probe<'a>) -> (&'a str, bool) {
 }
 
 pub fn claim_portable_plan(
-    plan: &culprit_model::plan::PortablePlan,
+    fields: &culprit_model::plan::PlanProducerFields<'_>,
     visitor: &mut OwnerVisitor<'_, EngineId>,
 ) -> OwnerWalkResult {
-    if plan.nodes().into_iter().any(|node| {
-        node.facts().automatic_index.is_some() || node.facts().temporary_table.is_some() && plan.engine == crate::ID
-    }) {
+    if fields.has_automatic_index() || fields.has_temporary_table() && fields.plan().engine == crate::ID {
         visitor.claim(&crate::ID)?;
     }
     Ok(())

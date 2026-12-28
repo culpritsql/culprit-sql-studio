@@ -5,7 +5,7 @@ use crate::{
     dataset::MssqlDataset,
     facts::{
         MssqlFact,
-        snapshot::{FactIn, OwnSource, RequestIn, SnapshotSample as _},
+        snapshot::{FactIn, OwnSource, RequestIn},
     },
     request_work::page_waits::{
         MAX_PAGE_WAIT_OBSERVATIONS, PageWaitObservation,
@@ -72,28 +72,6 @@ pub fn check_captured_scope<Source: OwnSource + ActivityFocusSource>(
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     Ok(focused)
-}
-
-pub fn unpack_captured_pages<'a, Source: OwnSource + 'a>(
-    description: &Source,
-    focused: Option<&ActivityWaitFocusResult<RequestIn<Source::Row>>>,
-    rows: &[&'a Source::Row],
-) -> Result<Vec<&'a PageWaitObservation<RequestIn<Source::Row>>>> {
-    let integrity = || locate_error!(DeliveryProblem::Integrity.error());
-    rows.iter()
-        .map(|&row| {
-            let Some(MssqlFact::PageWait(observation)) = row.native_fact() else {
-                return Err(integrity());
-            };
-            // The authenticated source binds shared authority, original request scope and native bounds together.
-            if !page_fits_source(observation, description)
-                || focused.is_some_and(|result| !result.accepts_observation(observation))
-            {
-                return Err(integrity());
-            }
-            Ok(observation.as_ref())
-        })
-        .collect()
 }
 
 impl<'a, Source> PageWaitActivityEvidence<'a, Source, RequestIn<Source::Row>>

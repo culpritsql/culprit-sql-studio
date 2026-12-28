@@ -129,6 +129,17 @@ impl<N: NativeSessionDetails, L> RequestPoint<N, L> {
 }
 
 impl<N: NativeSessionDetails, L> ActivityRequestFocus<RequestPoint<N, L>> {
+    /// A native wait may be attributed to named work only on its own database and server epoch.
+    fn named_local_wait_type(&self) -> Option<&str> {
+        self.partition.native_epoch()?;
+        if self.original.work() == super::RequestWork::Unnamed
+            || self.original.scope != ActivityScopeBasis::RequestDatabase
+        {
+            return None;
+        }
+        self.original.wait.as_ref()?.native_type.as_deref().filter(|wait| !wait.is_empty())
+    }
+
     /// Since when the request runs, or at least since a poll saw it.
     pub fn runs_since(&self) -> Option<DateTime<Utc>> {
         let seen = UtcInstant::parse(&self.original_observed_at).ok()?.datetime();
@@ -327,18 +338,10 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
 
     /// Retained non-empty native wait token for an active database-scoped request on a qualified local partition.
     pub fn local_request_wait_type(&self) -> Option<&str> {
-        let work = super::RequestWork::new(
-            self.original.statement_identity.as_ref(),
-            self.original.code.as_ref().map(|code| &code.identity),
-        );
-        if !self.is_valid()
-            || work == super::RequestWork::Unnamed
-            || self.original.scope != ActivityScopeBasis::RequestDatabase
-            || self.partition.native_epoch().is_none()
-        {
+        if !self.is_valid() {
             return None;
         }
-        self.original.wait.as_ref()?.native_type.as_deref().filter(|wait| !wait.is_empty())
+        self.named_local_wait_type()
     }
 
     pub fn is_valid(&self) -> bool {

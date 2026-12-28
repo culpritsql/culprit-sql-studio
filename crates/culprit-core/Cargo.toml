@@ -7,7 +7,17 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-test-support = ["culprit-evidence/test-support", "dep:flate2", "serde_json/raw_value"]
+default = ["all-engines"]
+# BEGIN engine features (dev/engine-roster.py)
+all-engines = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse"]
+mssql = ["culprit-knowledge-roster/mssql", "culprit-portable-roster/mssql"]
+postgres = ["culprit-knowledge-roster/postgres", "culprit-portable-roster/postgres"]
+yugabyte = ["culprit-knowledge-roster/yugabyte", "culprit-portable-roster/yugabyte"]
+mysql = ["culprit-knowledge-roster/mysql", "culprit-portable-roster/mysql"]
+sqlite = ["culprit-knowledge-roster/sqlite", "culprit-portable-roster/sqlite"]
+clickhouse = ["culprit-knowledge-roster/clickhouse", "culprit-portable-roster/clickhouse"]
+# END engine features
+test-support = ["all-engines", "culprit-evidence/test-support", "dep:flate2", "serde_json/raw_value"]
 
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales", "native-profile"] }
@@ -16,7 +26,7 @@ culprit-plans.workspace = true
 culprit-check-kit.workspace = true
 culprit-checks.workspace = true
 culprit-evidence.workspace = true
-culprit-knowledge-roster = { path = "../culprit-knowledge-roster" }
+culprit-knowledge-roster = { path = "../culprit-knowledge-roster", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
 flate2 = { workspace = true, optional = true }
 serde.workspace = true

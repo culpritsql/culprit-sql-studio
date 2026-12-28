@@ -43,7 +43,7 @@ impl TelemetryProvider for CursorProvider {
 }
 
 #[async_trait]
-impl ProviderReads for CursorProvider {
+impl crate::ScanSource for CursorProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MYSQL)).unwrap()
     }
@@ -58,11 +58,10 @@ impl ProviderReads for CursorProvider {
     }
 }
 
+impl ProviderReads for CursorProvider {}
+
 #[async_trait]
-impl Provider for CursorProvider {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
+impl crate::QuerySession for CursorProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!()
     }
@@ -71,6 +70,13 @@ impl Provider for CursorProvider {
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         unreachable!()
+    }
+}
+
+#[async_trait]
+impl Provider for CursorProvider {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
     }
 }
 

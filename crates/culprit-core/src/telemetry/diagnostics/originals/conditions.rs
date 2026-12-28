@@ -1,20 +1,20 @@
 //! The troubles that a server's own records show. Core asks the engine of the capture which one a row shows.
+#[cfg(engine_owns = "conditions")]
 use super::provider::{read_of, view_of};
+#[cfg(engine_owns = "conditions")]
+use crate::telemetry::NativeDataset;
 use crate::{
     Observation,
     facts::EngineFact,
-    telemetry::{CollectionDescription, NativeDataset, TelemetryRecord},
+    telemetry::{CollectionDescription, TelemetryRecord},
 };
-use culprit_check_kit::{
-    incident_limit::LoggedFailure,
-    own_conditions::{OwnCondition, OwnConditions, RecordedMeaning},
-};
+#[cfg(engine_owns = "conditions")]
+use culprit_check_kit::own_conditions::{OwnCondition, OwnConditions};
+use culprit_check_kit::{incident_limit::LoggedFailure, own_conditions::RecordedMeaning};
 use culprit_model::{EngineId, MeasurementScope, Result};
-use culprit_protocol::{
-    CollectionTarget, DiagnosticInputIneligibility,
-    diagnostic_revision::Moment,
-    own_rows::{Lends, RowView},
-};
+#[cfg(engine_owns = "conditions")]
+use culprit_protocol::own_rows::{Lends, RowView};
+use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, diagnostic_revision::Moment};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::LazyLock};
 use ts_rs::TS;
@@ -88,6 +88,7 @@ fn rules_of(engine: &EngineId) -> Option<&'static dyn ConditionRules> {
     engines().iter().find(|(id, _)| id == engine).map(|(_, rules)| &**rules)
 }
 
+#[cfg(engine_owns = "conditions")]
 fn placed<Own: 'static>(engine: EngineId, lifts: fn(Own) -> EngineFact) -> (EngineId, Box<dyn ConditionRules>)
 where
     Of<Own>: ConditionRules,
@@ -96,12 +97,15 @@ where
 }
 
 /// One engine's own facts, and how the host keeps one of them.
+#[cfg(engine_owns = "conditions")]
 struct Of<Own> {
     lifts: fn(Own) -> EngineFact,
 }
 
+#[cfg(engine_owns = "conditions")]
 type Family<Own> = <<Own as OwnConditions<CollectionDescription, Observation>>::Condition as OwnCondition>::Family;
 
+#[cfg(engine_owns = "conditions")]
 impl<Own> ConditionRules for Of<Own>
 where
     Own: OwnConditions<CollectionDescription, Observation> + 'static,
@@ -196,6 +200,7 @@ where
 }
 
 /// The operational rows as this engine sees them, and `None` in the place of any other.
+#[cfg(engine_owns = "conditions")]
 fn views_of<'a, Own>(records: &[&'a TelemetryRecord]) -> Vec<Option<RowView<'a, Own, Observation>>>
 where
     EngineFact: Lends<Own>,

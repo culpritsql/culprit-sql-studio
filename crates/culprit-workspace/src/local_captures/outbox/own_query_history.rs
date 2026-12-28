@@ -36,10 +36,11 @@ pub(super) fn explain(
     let population_membership = history.population_catalog.as_ref().map(|catalog| catalog.membership.clone());
     let wait_capture = history.waits.as_ref().map(|semantics| (semantics.capture, semantics.coverage));
     let selected_rows = capture.captured_rows(declared.stream).ok_or_else(|| locate_error!(unsupported()))?;
-    let selected_definitions = match declared.stream {
-        TelemetryStream::QueryRuntime => capture.captured_rows(TelemetryStream::QueryDefinitions),
-        _ => None,
-    };
+    let selected_definitions = declared
+        .related
+        .and_then(culprit_protocol::saved_report::RetainedDefinition::for_primary)
+        .filter(|kind| kind.is_query())
+        .and_then(|_| capture.captured_rows(TelemetryStream::QueryDefinitions));
     let reference_coverage = capture.reference_coverage().clone();
     let collected_from = capture.collected_from().to_owned();
     let collected_until = capture.collected_until().to_owned();
@@ -138,9 +139,8 @@ pub(super) fn explain(
         collected_from: Some(&collected_from),
         collected_until: Some(&collected_until),
         wait_capture,
-        definitions,
     };
-    let report = Box::new(explain_query_history(kind, &saved, EngineAccess::admitted(owner))?);
+    let report = Box::new(explain_query_history(kind, &saved, definitions, EngineAccess::admitted(owner))?);
     Ok(LocalCapturedAnalysis::QueryHistory(Box::new(LocalOwnQueryHistory {
         engine: source.target.engine(),
         report,

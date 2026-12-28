@@ -231,7 +231,7 @@ impl<'a, Own, Source, Row> SavedCapture<'a, Own, Source, Row> {
     where
         Row: SavedRow,
     {
-        self.rows().filter(move |row| row.sample().source.as_str() == source).filter_map(SavedRow::counters)
+        self.rows().filter(move |row| row.sample().is_from(source)).filter_map(SavedRow::counters)
     }
 
     /// A setting that holds a number.

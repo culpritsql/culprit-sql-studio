@@ -1,8 +1,8 @@
 //! Turn a finished native read into a capture or a snapshot that passes Core's own checks.
 //!
-//! This is for the adapters: only a `host` package under `crates/engines` and Core itself may use it, and
-//! `dev/check-boundaries.py` refuses everyone else. No function here knows an engine. An adapter passes the ID of its
-//! engine and turns its own rows into Core's.
+//! Only Core and the selected projections in Provider Roster can construct a capture here.
+//! A projection supplies the admitted engine and maps its own rows to application types.
+//! The engine's host has already settled the read by this point.
 mod activity;
 mod request_work;
 mod workload;

@@ -20,6 +20,7 @@ pub(crate) fn check_query_plan<'a>(q: &'a QueryStat, plans: Option<CheckPlans<'_
 }
 
 /// The application's queries in the snapshot, without monitoring and catalog statements.
+#[cfg(any(test, engine_answers = "pressure"))]
 pub fn app_queries_in(
     snapshot: &Snapshot,
     engine: culprit_model::engine_access::EngineAccess,

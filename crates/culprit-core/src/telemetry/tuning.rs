@@ -36,12 +36,14 @@ impl OwnStateObservation {
     }
 
     pub fn key(&self) -> String {
+        #[cfg(engine_answers = "own_state")]
         use culprit_protocol::own_rows::OwnStateRow as _;
         crate::facts::ask!(own_state, &self.fact, |own| own.state_row_key(), None).unwrap_or_default()
     }
 
     /// Native positive facts remain valid when their plan attribution is unknown; that cannot establish complete scope.
     pub fn attribution_is_complete(&self) -> bool {
+        #[cfg(engine_answers = "own_state")]
         use culprit_protocol::own_rows::OwnStateRow as _;
         crate::facts::ask!(own_state, &self.fact, |own| own.state_attribution_is_complete(), false)
     }
@@ -51,6 +53,7 @@ impl OwnStateObservation {
     }
 
     pub fn is_valid(&self) -> bool {
+        #[cfg(engine_answers = "own_state")]
         use culprit_protocol::own_rows::OwnStateRow as _;
         crate::facts::ask!(own_state, &self.fact, |own| own.is_valid_state_row(&self.source), false)
     }

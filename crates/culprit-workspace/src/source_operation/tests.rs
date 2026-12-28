@@ -131,7 +131,7 @@ impl TelemetryProvider for FixtureProvider {
     }
 }
 #[async_trait]
-impl ProviderReads for FixtureProvider {
+impl crate::ScanSource for FixtureProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster()
             .require(&(self.0.engine.clone().unwrap_or(engine_ids::POSTGRES)))
@@ -153,6 +153,14 @@ impl ProviderReads for FixtureProvider {
             serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap(),
         )
     }
+    async fn probe(&self) -> Result<ServerInfo> {
+        self.work(OBSERVE_TIMEOUT).await?;
+        Err(unused())
+    }
+}
+
+#[async_trait]
+impl ProviderReads for FixtureProvider {
     async fn recorded_changes_in(
         &self,
         _: &str,
@@ -167,10 +175,6 @@ impl ProviderReads for FixtureProvider {
             return Err(Error::new(ErrorCode::PermissionDenied, "change history unavailable"));
         }
         Ok(vec![])
-    }
-    async fn probe(&self) -> Result<ServerInfo> {
-        self.work(OBSERVE_TIMEOUT).await?;
-        Err(unused())
     }
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
         Ok(self.0.plan.lock().unwrap().clone())
@@ -194,16 +198,10 @@ impl ProviderReads for FixtureProvider {
 }
 
 #[async_trait]
-impl Provider for FixtureProvider {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
+impl crate::QuerySession for FixtureProvider {
     async fn explain(&self, _: &str, mode: ExplainMode) -> Result<Plan> {
         self.0.explains.fetch_add(1, Ordering::Relaxed);
         self.work(if mode == ExplainMode::Analyze { QUERY_TIMEOUT } else { OBSERVE_TIMEOUT }).await?;
-        self.0.plan.lock().unwrap().clone().ok_or_else(unused)
-    }
-    async fn explain_hypothetical(&self, _: &str, _: &[String]) -> Result<Plan> {
         self.0.plan.lock().unwrap().clone().ok_or_else(unused)
     }
     async fn live(&self) -> Result<LiveState> {
@@ -211,13 +209,6 @@ impl Provider for FixtureProvider {
             return Err(Error::new(ErrorCode::Timeout, "unconfirmed fixture timeout"));
         }
         Err(unused())
-    }
-    async fn statement_types(&self, _: &str) -> Result<Option<Vec<ServerStatement>>> {
-        if self.0.pause_classification.load(Ordering::Acquire) {
-            self.0.classification_entered.notify_one();
-            self.0.classification_release.notified().await;
-        }
-        Ok(None)
     }
     async fn preview(&self, _: &str, _: usize) -> Result<ResultSet> {
         self.0.reads.fetch_add(1, Ordering::Relaxed);
@@ -228,6 +219,23 @@ impl Provider for FixtureProvider {
         self.0.reads.fetch_add(1, Ordering::Relaxed);
         self.work(QUERY_TIMEOUT).await?;
         Err(unused())
+    }
+}
+
+#[async_trait]
+impl Provider for FixtureProvider {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
+    }
+    async fn explain_hypothetical(&self, _: &str, _: &[String]) -> Result<Plan> {
+        self.0.plan.lock().unwrap().clone().ok_or_else(unused)
+    }
+    async fn statement_types(&self, _: &str) -> Result<Option<Vec<ServerStatement>>> {
+        if self.0.pause_classification.load(Ordering::Acquire) {
+            self.0.classification_entered.notify_one();
+            self.0.classification_release.notified().await;
+        }
+        Ok(None)
     }
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
         self.0.writes.fetch_add(1, Ordering::Relaxed);

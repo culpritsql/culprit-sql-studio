@@ -3,8 +3,9 @@ mod catalog;
 mod config;
 mod selection;
 
-pub(crate) use selection::Companion;
-pub use selection::{CompanionReadPlan, DefinitionRead, ReadPlan, RetainedBaseline, RetainedDefinition};
+pub(crate) use culprit_protocol::saved_report::Companion;
+pub use culprit_protocol::saved_report::{RetainedBaseline, RetainedDefinition};
+pub use selection::{CompanionBinding, CompanionReadPlan, DefinitionRead, ReadPlan};
 pub mod recovery;
 pub mod stores;
 

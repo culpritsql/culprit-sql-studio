@@ -20,7 +20,7 @@ impl RuntimePageStatistics for Pages {
 }
 
 impl OwnRemoteReads for Counting {
-    const ENGINE: EngineId = COUNTING;
+    const ENGINE: Option<EngineId> = Some(COUNTING);
     const PROPERTY: &'static str = "remote_pages";
 
     type Statistics = Pages;
@@ -47,7 +47,7 @@ impl OwnRemoteReads for Counting {
         *summary > 0
     }
 
-    fn withheld() -> SharingGap {
+    fn withheld(_: &Self::Summary) -> SharingGap {
         SharingGap { source: "counting-history", reason: message!("collection.invalid_source") }
     }
 
@@ -88,6 +88,17 @@ fn row(pages: Option<u64>) -> RuntimeMeasurement<Pages> {
         first_execution_at: None,
         last_execution_at: None,
     }
+}
+
+#[test]
+fn omitting_the_owner_admits_ordinary_history_but_rejects_claims_about_remote_reads() {
+    use culprit_model::workload::NoRemoteReads;
+
+    let mut capture = history(None);
+    assert!(admits_history::<NoRemoteReads>(&COUNTING, &capture));
+    capture.native_properties.insert(PAGE_READS_PROPERTY.into(), "counted".into());
+    assert!(!admits_history::<NoRemoteReads>(&COUNTING, &capture));
+    assert!(explain_request::<NoRemoteReads>(&COUNTING, "1").is_err());
 }
 
 #[test]

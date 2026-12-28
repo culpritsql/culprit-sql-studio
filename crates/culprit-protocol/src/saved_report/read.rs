@@ -165,10 +165,7 @@ impl<'a, Fact, Dataset, Source> OperationalWindowSource for SavedRead<'a, Fact, 
     }
 
     fn operational_capture(&self) -> Result<OperationalCapture<'_>> {
-        if !matches!(self.dataset, DatasetFields::Operational)
-            || matches!(self.context.target, CollectionTarget::ConfiguredConnection(_))
-            || !self.context.is_valid()
-        {
+        if !matches!(self.dataset, DatasetFields::Operational) || !self.context.is_valid() {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(OperationalCapture { target: &self.context.target, context: self.context.clone(), sources: self.declared })

@@ -3,10 +3,12 @@
 //! The host checks the capture against its receipt and its owner. The engine explains the rows, and the host puts the
 //! result where it was asked for. It finds the reports in the engine's list and names none of them.
 
+mod companions;
 mod history;
 mod query_history;
 mod read;
 
+pub use companions::{Companion, ReportInputs, RetainedBaseline, RetainedDefinition};
 pub use history::{
     SavedHistories, SavedHistory, SavedHistoryDecl, SavedHistoryReport, bind_saved_histories, keep_history,
 };
@@ -31,6 +33,7 @@ use culprit_model::{
     reports::memory_participants::MemoryParticipantsReport,
 };
 use serde_json::Value;
+use std::cell::{Cell, OnceCell};
 
 /// A capture of an engine, in its own types.
 pub type OwnRead<'a, Own, Source = ()> = SavedRead<'a, Own, <Own as FactOwner>::Dataset, Source>;
@@ -123,28 +126,42 @@ impl<'a, Fact, Source> SavedObjectDefinitions<'a, Fact, Source> {
 #[derive(Clone, Copy)]
 pub enum SavedAccess<'a> {
     Admitted(EngineAccess),
-    Deferred(&'a dyn Fn() -> Result<EngineAccess>),
+    Deferred(&'a SavedAdmission<'a>),
 }
 
+/// One owner walk shared by the engine's first demand for access and the host's final publication check.
+pub struct SavedAdmission<'a> {
+    admit: &'a dyn Fn() -> Result<EngineAccess>,
+    owner: OnceCell<Result<EngineAccess>>,
+}
+
+impl<'a> SavedAdmission<'a> {
+    pub fn new(admit: &'a dyn Fn() -> Result<EngineAccess>) -> Self {
+        Self { admit, owner: OnceCell::new() }
+    }
+
+    pub fn require(&self) -> Result<EngineAccess> {
+        self.owner.get_or_init(self.admit).clone()
+    }
+}
+
+type BaselineLoader<'a, Fact, Dataset, Source> = dyn Fn() -> Result<SavedRead<'a, Fact, Dataset, Source>> + 'a;
+
 /// Optional baseline capture evaluated on demand after primary capture and definition binding succeed.
-pub enum SavedBaseline<'a, Fact, Dataset, Source = ()> {
-    Ready(SavedRead<'a, Fact, Dataset, Source>),
-    Deferred(std::rc::Rc<dyn Fn() -> Result<SavedRead<'a, Fact, Dataset, Source>> + 'a>),
+pub struct SavedBaseline<'a, Fact, Dataset, Source = ()> {
+    load: std::rc::Rc<BaselineLoader<'a, Fact, Dataset, Source>>,
+    read: Cell<bool>,
 }
 
 impl<'a, Fact, Dataset, Source> SavedBaseline<'a, Fact, Dataset, Source> {
     pub fn deferred(load: impl Fn() -> Result<SavedRead<'a, Fact, Dataset, Source>> + 'a) -> Self {
-        Self::Deferred(std::rc::Rc::new(load))
+        Self { load: std::rc::Rc::new(load), read: Cell::new(false) }
     }
 
-    pub fn resolve(&self) -> Result<SavedRead<'a, Fact, Dataset, Source>>
-    where
-        Dataset: Copy,
-    {
-        match self {
-            Self::Ready(read) => Ok(read.clone()),
-            Self::Deferred(load) => load(),
-        }
+    pub fn resolve(&self) -> Result<SavedRead<'a, Fact, Dataset, Source>> {
+        let baseline = (self.load)()?;
+        self.read.set(true);
+        Ok(baseline)
     }
 }
 
@@ -173,7 +190,7 @@ impl<'a, Fact, Dataset, Source, Request> SavedCompanions<'a, Fact, Dataset, Sour
         self
     }
 
-    pub fn with_deferred_access(mut self, access: &'a dyn Fn() -> Result<EngineAccess>) -> Self {
+    pub fn with_deferred_access(mut self, access: &'a SavedAdmission<'a>) -> Self {
         self.access = Some(SavedAccess::Deferred(access));
         self
     }
@@ -181,7 +198,7 @@ impl<'a, Fact, Dataset, Source, Request> SavedCompanions<'a, Fact, Dataset, Sour
     pub fn optional_access(&self) -> Result<Option<EngineAccess>> {
         match self.access {
             Some(SavedAccess::Admitted(access)) => Ok(Some(access)),
-            Some(SavedAccess::Deferred(resolve)) => resolve().map(Some),
+            Some(SavedAccess::Deferred(admission)) => admission.require().map(Some),
             None => Ok(None),
         }
     }
@@ -190,10 +207,16 @@ impl<'a, Fact, Dataset, Source, Request> SavedCompanions<'a, Fact, Dataset, Sour
         self.optional_access()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
-    pub fn baseline(&self) -> Result<Option<SavedRead<'a, Fact, Dataset, Source>>>
-    where
-        Dataset: Copy,
-    {
+    fn inputs(&self) -> ReportInputs<()> {
+        ReportInputs {
+            activity: self.activity.map(|_| ()),
+            baseline: self.baseline.as_ref().map(|_| ()),
+            query_definitions: self.query_definitions.map(|_| ()),
+            object_definitions: self.object_definitions.as_ref().map(|_| ()),
+        }
+    }
+
+    pub fn baseline(&self) -> Result<Option<SavedRead<'a, Fact, Dataset, Source>>> {
         self.baseline.as_ref().map(SavedBaseline::resolve).transpose()
     }
 
@@ -206,14 +229,10 @@ impl<'a, Fact, Dataset, Source, Request> SavedCompanions<'a, Fact, Dataset, Sour
         Dataset: Copy + From<Narrow> + PartialEq + 'a,
         Narrow: Copy + 'a,
     {
-        let baseline = match &self.baseline {
-            Some(SavedBaseline::Ready(baseline)) => Some(SavedBaseline::Ready(baseline.narrow(own, dataset)?)),
-            Some(SavedBaseline::Deferred(load)) => {
-                let load = std::rc::Rc::clone(load);
-                Some(SavedBaseline::deferred(move || load()?.narrow(own, dataset)))
-            }
-            None => None,
-        };
+        let baseline = self.baseline.as_ref().map(|baseline| {
+            let load = std::rc::Rc::clone(&baseline.load);
+            SavedBaseline::deferred(move || load()?.narrow(own, dataset))
+        });
         let object_definitions = match &self.object_definitions {
             Some(definitions) => Some(definitions.narrow(own)?),
             None => None,
@@ -560,6 +579,7 @@ impl<Fact, Kind, Dataset: PartialEq, Report, Source, Request>
         companions: &SavedCompanions<'a, Fact, Dataset, Source, Request>,
     ) -> Result<Report> {
         self.is_about(&read.context.target, &read.dataset)?;
+        companions.inputs().check(self.related)?;
         let about = match self.sources {
             ReadSources::One => read.sources.len() == 1,
             ReadSources::All => !read.sources.is_empty(),
@@ -627,7 +647,10 @@ where
             kind: kind(declared.kind),
             datasets: datasets.iter().map(|dataset| dataset.map_native(Dataset::from)).collect(),
             archive: declared.archive,
-            related: declared.related,
+            related: match explain {
+                SavedExplain::Plain(_) => None,
+                SavedExplain::WithCompanions(_) => declared.related,
+            },
             attach_option: declared.attach_option,
             local: declared.local.as_ref().map(|local| {
                 let json = local.json;
@@ -659,7 +682,13 @@ where
                     SavedExplain::Plain(plain) => plain(&own_read.without_description())?,
                     SavedExplain::WithCompanions(with_companions) => {
                         let own_companions = companions.narrow(fact, dataset)?;
-                        with_companions(&own_read, &own_companions)?
+                        let made = with_companions(&own_read, &own_companions)?;
+                        if let Some(baseline) = &own_companions.baseline
+                            && !baseline.read.get()
+                        {
+                            return Err(DeliveryProblem::UnsupportedSchema.error());
+                        }
+                        made
                     }
                 };
                 Ok(report(made))

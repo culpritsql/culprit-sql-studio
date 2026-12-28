@@ -79,7 +79,7 @@ fn snapshot() -> SnapshotDraft {
 }
 
 #[async_trait::async_trait]
-impl ProviderReads for Reads {
+impl culprit_workspace::ScanSource for Reads {
     fn engine(&self) -> Engine {
         builtin_roster().require(&MSSQL).unwrap()
     }
@@ -95,13 +95,17 @@ impl ProviderReads for Reads {
         snapshot.options = Some(options.clone());
         SnapshotAcquisition::from_snapshot(snapshot)
     }
+}
+
+#[async_trait::async_trait]
+impl ProviderReads for Reads {
     async fn deadlocks_in(&self, _: f64, _: EngineAccess) -> Result<culprit_model::plan::DeadlockReport> {
         Ok(Default::default())
     }
 }
 
 #[async_trait::async_trait]
-impl Provider for Reads {
+impl culprit_workspace::QuerySession for Reads {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<BuiltinPlan> {
         Ok(snapshot().workload.unwrap().queries.into_iter().find_map(|query| query.plan).unwrap())
     }
@@ -114,6 +118,8 @@ impl Provider for Reads {
         Ok(ResultSet { columns: vec![], rows: vec![], truncated: false, elapsed_ms: 0.0, messages: vec![] })
     }
 }
+
+impl Provider for Reads {}
 
 fn scanned(directory: &std::path::Path) -> Workspace {
     let ws = Workspace::create_in(directory, Arc::new(builtin_roster()), Arc::new(Memory::default()))

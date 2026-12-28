@@ -1,7 +1,10 @@
 //! Prepare operational records for storage and reconstruct their original read on replay.
 
-use crate::{Observation, facts::EngineFact, telemetry::CollectionDescription};
+#[cfg(engine_answers = "publication")]
+use crate::facts::EngineFact;
+use crate::{Observation, telemetry::CollectionDescription};
 use culprit_model::{EngineId, Result};
+#[cfg(engine_answers = "publication")]
 use culprit_protocol::required_answers::OwnPublication;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -20,6 +23,7 @@ impl PublicationEngine {
     }
 }
 
+#[cfg(engine_answers = "publication")]
 fn publication_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> PublicationEngine
 where
     Own: OwnPublication<CollectionDescription>,

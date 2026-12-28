@@ -90,7 +90,7 @@ where
         rows,
         selected_rows: history.selected_rows,
         read_complete: history.read_complete,
-        definitions: companions.query_definitions.or(history.definitions),
+        definitions: companions.query_definitions,
     }
     .explain()?;
     Ok(MssqlReport::PageServerReads(Box::new(report)))

@@ -3,12 +3,8 @@
 use super::{Archive, Place, ReportPlace, SavedCompanions, SavedReports, WithoutQueryGrant};
 use crate::{
     CollectionTarget, ReferenceCoverage, TelemetryStream, WarehousePrimary,
-    captured_snapshot::{
-        CapturedReadRef, CapturedRecordReference,
-        history::{ReferencedRuntime, definitions::QueryDefinitionEvidence},
-    },
+    captured_snapshot::{CapturedReadRef, CapturedRecordReference, history::ReferencedRuntime},
     own_rows::FactOwner,
-    query_definitions::DefinitionSource,
     source_observation::CollectionSource,
     wait_semantics::{WaitCaptureCoverage, WaitCaptureState},
 };
@@ -47,6 +43,13 @@ impl<'a, 'rows, Statistics> Clone for SavedQueryHistoryRows<'a, 'rows, Statistic
 }
 
 impl<'a, 'rows, Statistics> SavedQueryHistoryRows<'a, 'rows, Statistics> {
+    fn stream(self) -> TelemetryStream {
+        match self {
+            Self::Runtime(_) => TelemetryStream::QueryRuntime,
+            Self::Waits(_) => TelemetryStream::QueryWaits,
+        }
+    }
+
     pub fn runtime(self) -> Result<&'rows [ReferencedRuntime<'a, Statistics>]> {
         match self {
             Self::Runtime(rows) => Ok(rows),
@@ -62,8 +65,8 @@ impl<'a, 'rows, Statistics> SavedQueryHistoryRows<'a, 'rows, Statistics> {
     }
 }
 
-/// One saved query history, checked against its receipt, with optional clocks, wait semantics, and definitions.
-pub struct SavedQueryHistory<'a, 'rows, Source: DefinitionSource, Statistics> {
+/// Query-history rows and their receipt. Independent definitions belong to the companion read.
+pub struct SavedQueryHistory<'a, 'rows, Source, Statistics> {
     pub source: &'a Source,
     pub read: &'a CapturedReadRef,
     pub reference_coverage: &'a ReferenceCoverage,
@@ -73,10 +76,9 @@ pub struct SavedQueryHistory<'a, 'rows, Source: DefinitionSource, Statistics> {
     pub collected_from: Option<&'a str>,
     pub collected_until: Option<&'a str>,
     pub wait_capture: Option<(WaitCaptureState, WaitCaptureCoverage)>,
-    pub definitions: Option<QueryDefinitionEvidence<'a, Source>>,
 }
 
-impl<'a, Source: DefinitionSource, Statistics> SavedQueryHistory<'a, '_, Source, Statistics> {
+impl<'a, Source, Statistics> SavedQueryHistory<'a, '_, Source, Statistics> {
     pub const fn runtime_read(&self) -> &'a CapturedReadRef {
         self.read
     }
@@ -90,7 +92,7 @@ type Explain<Own, Source, Statistics> = for<'a, 'rows> fn(
 /// One report about such a query history.
 pub struct SavedQueryHistoryDecl<
     Own: SavedQueryHistories<Source, Statistics>,
-    Source: DefinitionSource + CollectionSource + 'static,
+    Source: CollectionSource + 'static,
     Statistics: 'static,
 > {
     pub kind: Own::Kind,
@@ -106,7 +108,7 @@ pub struct SavedQueryHistoryDecl<
 }
 
 /// An engine with a report made from a saved query history.
-pub trait SavedQueryHistories<Source: DefinitionSource + CollectionSource + 'static, Statistics: 'static>:
+pub trait SavedQueryHistories<Source: CollectionSource + 'static, Statistics: 'static>:
     SavedReports<Source = Source>
 {
     const QUERY_HISTORIES: &'static [SavedQueryHistoryDecl<Self, Source, Statistics>];
@@ -123,15 +125,7 @@ type HostExplain<Fact, Dataset, Source, Request, Statistics, Report> = Box<
 type HostJson<Report> = Box<dyn Fn(&Report, Option<SqlDisclosure>) -> Result<Value> + Send + Sync>;
 
 /// One report about a query history of any engine, over the unions of its host.
-pub struct SavedQueryHistoryReport<
-    Source: DefinitionSource,
-    Statistics,
-    Kind,
-    Report,
-    Fact = (),
-    Dataset = (),
-    Request = (),
-> {
+pub struct SavedQueryHistoryReport<Source, Statistics, Kind, Report, Fact = (), Dataset = (), Request = ()> {
     pub engine: EngineId,
     pub kind: Kind,
     pub stream: TelemetryStream,
@@ -144,7 +138,7 @@ pub struct SavedQueryHistoryReport<
     explain: HostExplain<Fact, Dataset, Source, Request, Statistics, Report>,
 }
 
-impl<Source: DefinitionSource + CollectionSource, Statistics, Kind, Report, Fact, Dataset, Request>
+impl<Source: CollectionSource, Statistics, Kind, Report, Fact, Dataset, Request>
     SavedQueryHistoryReport<Source, Statistics, Kind, Report, Fact, Dataset, Request>
 {
     /// Whether the report can be about such a capture.
@@ -172,7 +166,8 @@ impl<Source: DefinitionSource + CollectionSource, Statistics, Kind, Report, Fact
         history: &SavedQueryHistory<'a, '_, Source, Statistics>,
         companions: &SavedCompanions<'a, Fact, Dataset, Source, Request>,
     ) -> Result<Report> {
-        self.accepts(history.source.target_partition().0)?;
+        self.accepts_stream(history.source.target_partition().0, history.rows.stream())?;
+        companions.inputs().check(self.related)?;
         (self.explain)(history, companions)
     }
 
@@ -189,12 +184,12 @@ where
     Own: SavedQueryHistories<Source, Statistics>,
     Dataset: Copy + From<Own::Dataset> + PartialEq + 'static,
     Fact: 'static,
-    Source: DefinitionSource + CollectionSource + 'static,
+    Source: CollectionSource + 'static,
     Statistics: 'static,
     Kind: 'static,
     Report: 'static,
 {
-    let Place { engine, fact, kind, report, own_report } = place;
+    let Place { engine, kind, report, own_report, .. } = place;
     Own::QUERY_HISTORIES.iter().map(move |declared| {
         let (explain, json) = (declared.explain, declared.json);
         SavedQueryHistoryReport {
@@ -202,7 +197,10 @@ where
             kind: kind(declared.kind),
             stream: declared.stream,
             archive: declared.archive,
-            related: declared.related,
+            related: match (declared.stream, declared.related) {
+                (TelemetryStream::QueryRuntime, Some(WarehousePrimary::QueryRuntime)) => declared.related,
+                _ => None,
+            },
             without_query_grant: declared.without_query_grant,
             local_json: declared.local_json,
             place: declared.place,
@@ -210,16 +208,8 @@ where
             explain: Box::new(move |history, companions| {
                 let own_companions = SavedCompanions {
                     access: companions.access,
-                    activity: companions.activity,
-                    baseline: match &companions.baseline {
-                        Some(_) => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
-                        None => None,
-                    },
-                    query_definitions: companions.query_definitions.or(history.definitions),
-                    object_definitions: match &companions.object_definitions {
-                        Some(definitions) => Some(definitions.narrow(fact)?),
-                        None => None,
-                    },
+                    query_definitions: companions.query_definitions,
+                    ..SavedCompanions::none()
                 };
                 explain(history, &own_companions).map(report)
             }),

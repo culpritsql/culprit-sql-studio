@@ -455,7 +455,7 @@ culprit_knowledge_roster::engine_diagnoses! {
     /// What a question found that only its own engine asks. Its fields already say which one it is.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
     #[serde(untagged)]
-    pub enum EngineDiagnosis about EngineSignal
+    pub enum EngineDiagnosis about EngineSignal from CollectionDescription and ActivityObservation
 }
 
 enum ReportRows {

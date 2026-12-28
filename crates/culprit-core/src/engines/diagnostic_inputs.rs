@@ -1,10 +1,11 @@
 //! Original evidence and retained diagnostic scopes qualified by their owning engine.
 
+#[cfg(engine_answers = "diagnostic_inputs")]
 use crate::facts::EngineFact;
 use culprit_model::EngineId;
-use culprit_protocol::{
-    CollectionTarget, DiagnosticInputIneligibility, OwnDiagnosticInputs, QueryIdGeneration, SourcePartition,
-};
+#[cfg(engine_answers = "diagnostic_inputs")]
+use culprit_protocol::OwnDiagnosticInputs;
+use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, QueryIdGeneration, SourcePartition};
 use std::sync::LazyLock;
 
 type QualifyHistory =
@@ -25,6 +26,7 @@ impl DiagnosticInputsEngine {
     }
 }
 
+#[cfg(engine_answers = "diagnostic_inputs")]
 fn inputs_of<Own: OwnDiagnosticInputs>(engine: EngineId, _: fn(Own) -> EngineFact) -> DiagnosticInputsEngine {
     DiagnosticInputsEngine {
         engine,

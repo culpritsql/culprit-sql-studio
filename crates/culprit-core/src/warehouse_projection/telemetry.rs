@@ -1,7 +1,7 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
 //! engine reports, memory grants, scheduled jobs, and schema catalogs).
 mod schema;
-use super::operational::{WindowCapture, name_unexplained};
+use super::operational::{WindowCapture, WindowDefinitions, name_unexplained};
 use crate::engines::machines;
 use crate::evidence::EvidenceCapture;
 use crate::retained_synthesis::collected_evidence::captures_of;
@@ -105,6 +105,7 @@ pub(super) fn project(
 
     let mut waits = WaitIntervals::default();
     let mut schema_heads = SchemaHeads::default();
+    let definitions = WindowDefinitions::collect(captures, projection, gaps, check_cancelled)?;
 
     for capture in captures {
         check_cancelled()?;
@@ -169,7 +170,7 @@ pub(super) fn project(
             });
         }
 
-        window.append_observations(captures, projection, &mut telemetry, gaps)?;
+        window.append_observations(&definitions, &mut telemetry, gaps)?;
 
         if capture.families().contains(&EvidenceFamily::WaitCounterSamples)
             && let Some(snapshot) = source.observation.snapshot()

@@ -117,8 +117,9 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::connection::ConnectionSpec;
-pub use culprit_provider_contract::{
-    Provider, ProviderReads, ServerStatement, SourceProfileAdmission, TelemetryProvider, TelemetryRequest,
+pub use culprit_provider_roster::{
+    Provider, ProviderReads, QuerySession, ScanSource, ServerStatement, SourceProfileAdmission, TelemetryProvider,
+    TelemetryRequest,
 };
 pub use provider_observation::{
     ProviderAcquisitionSummary, ProviderAttempt, ProviderCall, ProviderOperationObservation, ProviderReadContext,
@@ -829,7 +830,7 @@ pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_model::Roster> 
 #[cfg(test)]
 mod tests;
 
-fn ensure_source_quiet(provider: &dyn ProviderReads) -> culprit_model::error::Result<()> {
+fn ensure_source_quiet(provider: &dyn ScanSource) -> culprit_model::error::Result<()> {
     if provider.source_shutdown() == culprit_protocol::SourceShutdown::Unconfirmed {
         return Err(culprit_model::error_detail::CollectionStop::CancellationUnconfirmed.error());
     }

@@ -33,7 +33,7 @@ IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
 PROCESSORS = 4
 STARTUP_TIMEOUT_SECONDS = 300
 STARTUP_POLL_SECONDS = 3
-TEST = "native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source"
+TEST = "bindings::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source"
 # The collector's own budget, as its chart ships it.
 BUDGET = {name: int(value) for name, value in re.findall(
     r"^      (\w+): (\d+)$", (ROOT / "deploy/helm/culprit-collector/values.yaml").read_text(), re.M)
@@ -880,15 +880,15 @@ def main():
     parser.add_argument("--record", action="store_true", help="write the worst numbers to the file that the approvals are held against")
     parser.add_argument("--image", default=IMAGE)
     parser.add_argument("--attach", help="a running container, with its password in CULPRIT_COST_SA_PASSWORD")
-    parser.add_argument("--harness", help="the built test program of culprit-mssql-host")
+    parser.add_argument("--harness", help="the built test program of culprit-provider-roster")
     parser.add_argument("--sessions", help="the built mssql_workload example")
     chosen = parser.parse_args()
     if chosen.states and (unknown := set(chosen.states) - set(STATES)):
         parser.error(f"no such state: {', '.join(sorted(unknown))}")
     resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
-    harness = chosen.harness or built(["test", "--locked", "-p", "culprit-mssql-host", "--lib", "--no-run"])
+    harness = chosen.harness or built(["test", "--locked", "-p", "culprit-provider-roster", "--lib", "--no-run"])
     program = chosen.sessions or built(["build", "--locked", "-p", "culprit-mssql-provider", "--example", "mssql_workload"])
-    listed = subprocess.run([harness, "native_captures::investigation_cost::declared_reads", "--exact", "--ignored", "--nocapture"],
+    listed = subprocess.run([harness, "bindings::mssql::native_captures::investigation_cost::declared_reads", "--exact", "--ignored", "--nocapture"],
                             check=True, capture_output=True, text=True).stdout
     declared = [line.split() for line in listed.splitlines() if line.startswith(("INVESTIGATION ", "BASELINE "))]
     if chosen.reads:

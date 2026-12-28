@@ -31,12 +31,12 @@ culprit_knowledge_roster::engine_reports! {
     kinds EngineReportKind
 }
 
-type Saved =
+pub(crate) type Saved =
     SavedReport<EngineFact, EngineReportKind, NativeDataset, EngineReport, CollectionDescription, ActivityObservation>;
 
 type History = SavedHistoryReport<EngineFact, EngineInterval, EngineReportKind, EngineReport>;
 
-type QueryHistory = SavedQueryHistoryReport<
+pub(crate) type QueryHistory = SavedQueryHistoryReport<
     CollectionDescription,
     RemoteReadStatistics,
     EngineReportKind,
@@ -49,6 +49,23 @@ type QueryHistory = SavedQueryHistoryReport<
 static SAVED: LazyLock<Vec<Saved>> = LazyLock::new(EngineReport::saved);
 static HISTORIES: LazyLock<Vec<History>> = LazyLock::new(EngineInterval::reports);
 static QUERY_HISTORIES: LazyLock<Vec<QueryHistory>> = LazyLock::new(EngineReport::query_histories);
+
+impl EngineReport {
+    /// The declaration for a saved snapshot, including a settings read.
+    pub fn snapshot_declaration(&self) -> Option<&'static Saved> {
+        self.for_kind(EngineReportKind::saved)
+    }
+
+    /// The declaration for a whole history captured by the server.
+    pub fn history_declaration(&self) -> Option<&'static History> {
+        self.for_kind(EngineReportKind::history)
+    }
+
+    /// The declaration for a captured query history and its definitions.
+    pub fn query_history_declaration(&self) -> Option<&'static QueryHistory> {
+        self.for_kind(EngineReportKind::query_history)
+    }
+}
 
 impl EngineReportKind {
     /// Every report that one saved capture can make.

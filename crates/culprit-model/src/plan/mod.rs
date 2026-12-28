@@ -20,6 +20,7 @@ pub mod fixture;
 mod insight;
 mod native_log;
 mod node_map;
+mod origin;
 mod parse_failure;
 mod portable;
 pub mod predicates;
@@ -48,6 +49,7 @@ pub use facts::*;
 pub use insight::{InsightDraft, subtree_share};
 pub use native_log::*;
 pub use node_map::decode_node_map;
+pub use origin::PlanProducerFields;
 pub use parse_failure::json_parse_message;
 pub use portable::*;
 pub use redact::{

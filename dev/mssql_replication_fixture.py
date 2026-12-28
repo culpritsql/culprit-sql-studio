@@ -45,7 +45,7 @@ PEER_PROBE_BUDGET = 3
 VALUE_PREFIX = "culprit_fixture_value:"
 CERTIFICATE_PREFIX = "culprit_fixture_certificate:"
 JOIN_PHASE_PREFIX = "culprit_fixture_ag_join:"
-MSSQL_HOST = "culprit-mssql-host"
+PROVIDER_ROSTER = "culprit-provider-roster"
 AG_REPLICATION_TEST = ("native_captures::replication::"
                        "owned_replication_profile_measures_the_actual_reader_scope_limits_and_settlement")
 AG_SECONDARY_TEST = ("checks_synthesis::explanations::context_tests::native_mssql_readable_secondary::"
@@ -427,8 +427,8 @@ THEN N'ready' ELSE N'pending' END"""
         self.wait_until_ready()
         directories = self.receipt_directories()
         tests = selected_tests or [
-            (MSSQL_HOST, AG_REPLICATION_TEST),
-            (MSSQL_HOST, AG_WORKLOAD_TEST),
+            (PROVIDER_ROSTER, AG_REPLICATION_TEST),
+            (PROVIDER_ROSTER, AG_WORKLOAD_TEST),
         ]
         for role, database, rows in self.members:
             environment = {"CULPRIT_MSSQL_REPLICATION_EXPECT_EXPANDED_AG": "1",

@@ -1,0 +1,188 @@
+//! Query Store compilation reads keep their own clocks and physical origins.
+use super::{
+    super::{MssqlReport, query_compilation},
+    context, granted_policy, redacted_policy,
+};
+use crate::{
+    query_store::{
+        compilation::capture::CompilationSnapshot,
+        reads::{compilation::CompilationLayout, fixture::compilation_row},
+    },
+    read_sources::query_store::QUERY_COMPILATION,
+    row::{Val, replace},
+    test_support::{
+        engine,
+        saved::{Fact, Row, Source, capture, compared_with, scan::Scan},
+    },
+};
+use culprit_check_kit::own_reports::ReportContext;
+use culprit_model::{
+    EngineAccess, MeasurementScope, ScanReference, ServerInfo, SourceId, SourceOutcome, SourceState,
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    CollectionTarget,
+    captured_snapshot::{CapturedReadRef, CapturedSource, history::definitions::QueryDefinitionEvidence},
+    own_scan::ScanFacts,
+};
+
+fn inventory(at: &str, queries: u32) -> Source {
+    let mut native = context();
+    let CollectionTarget::Database(database) = &mut native.target else { unreachable!() };
+    database.incarnation = Some("native-db".into());
+    native.observed_from = at.into();
+    native.observed_until = at.into();
+    Source::new(native, MssqlDataset::QueryCompilation, QUERY_COMPILATION.id, queries)
+}
+
+fn statements(read: &Source) -> Vec<Row> {
+    (1..=read.snapshot.records)
+        .map(|id| {
+            let native = replace(&compilation_row(), &[("query_id", Val::Int(id.into()))]);
+            let mut query = CompilationLayout::Heaviest.decode(&native).unwrap();
+            query.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+            read.row(query.key().unwrap(), Fact::MssqlQueryCompilation(Box::new(query)))
+        })
+        .collect()
+}
+
+#[test]
+fn an_empty_inventory_has_its_own_state_even_when_the_source_reports_totals() {
+    let source = inventory("2020-01-01T08:00:00Z", 0);
+    let mut scan = Scan::new(&source.context.target);
+    let snapshot = CompilationSnapshot {
+        source: source.name.clone(),
+        context: Some(source.context.clone()),
+        observed_from: source.context.observed_from.clone(),
+        observed_until: source.context.observed_until.clone(),
+        observations: vec![],
+    };
+    scan.add(&source.name, MeasurementScope::Database, Fact::QueryCompilation(Box::new(snapshot)));
+    let server = ServerInfo {
+        engine: crate::ID,
+        product: "SQL Server".into(),
+        version: "16".into(),
+        edition: None,
+        cloud: None,
+        platform: None,
+        database: "orders".into(),
+        database_size_bytes: None,
+        started_at: None,
+        read_only_session: true,
+        capabilities: vec![],
+        missing: vec![],
+    };
+    for (state, expected) in
+        [(SourceState::Collected, SourceState::Empty), (SourceState::Partial, SourceState::Partial)]
+    {
+        let sources = [SourceOutcome { source: SourceId::parse(QUERY_COMPILATION.id).unwrap(), state, reason: None }];
+        let context = ReportContext {
+            server: &server,
+            identity: source.context.target.database(),
+            taken_at: &source.context.observed_until,
+            sources: &sources,
+            access: EngineAccess::admitted(engine()),
+        };
+        let explained = query_compilation::scanned(&context, &scan);
+        let Some(MssqlReport::QueryCompilation(report)) = explained.report else { panic!("missing empty inventory") };
+        assert_eq!(report.source_state, Some(expected));
+        assert!(report.entries.is_empty());
+    }
+}
+
+#[test]
+fn comparison_rejects_reuse_or_corruption_of_either_inventory() {
+    let previous = inventory("2020-01-01T07:00:00Z", 1);
+    let current = inventory("2020-01-01T08:00:00Z", 1);
+    let rows = statements(&current);
+    let (then, now) = (capture("then"), capture("now"));
+    let before = previous.read(&then, &rows);
+    let after = current.read(&now, &rows);
+    let repeated = query_compilation::saved(&after, &compared_with(after.clone())).err().unwrap();
+    assert_eq!(repeated.detail, DeliveryProblem::InvalidContract.error().detail);
+    for baseline in [false, true] {
+        let original = if baseline { &before } else { &after };
+        let mut scoped = original.clone();
+        scoped.scope = Some(&Fact::ReadableSecondaryRecoveryScope);
+        let mut execution = original.clone();
+        execution.execution = Some(&current.context);
+        let mut invalid_time = original.clone();
+        invalid_time.context.observed_until.clear();
+        for damaged in [scoped, execution, invalid_time] {
+            let failure = if baseline {
+                query_compilation::saved(&after, &compared_with(damaged))
+            } else {
+                query_compilation::saved(&damaged, &compared_with(before.clone()))
+            };
+            assert_eq!(failure.err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
+        }
+    }
+}
+
+#[test]
+fn a_published_comparison_limits_both_lists_and_observes_scan_disclosure() {
+    let previous = inventory("2020-01-01T07:00:00Z", 6);
+    let current = inventory("2020-01-01T08:00:00Z", 6);
+    let rows = statements(&current);
+    let (then, now) = (capture("then"), capture("now"));
+    let compared = compared_with(previous.read(&then, &rows));
+    let MssqlReport::QueryCompilation(mut report) =
+        query_compilation::saved(&current.read(&now, &rows), &compared).unwrap()
+    else {
+        panic!()
+    };
+    let unbound = culprit_model::t!("evidence.cli.compilation.statement_unavailable");
+    assert!(report.entries.iter().all(|entry| entry.statement.as_ref().is_some_and(|s| s.unavailable.is_some())));
+    assert!(query_compilation::text(&report).contains(&unbound));
+    let change = report.comparison.as_mut().unwrap();
+    change.baseline = Some(ScanReference {
+        id: Some("password=private".into()),
+        ..ScanReference::dated(&previous.context.observed_until)
+    });
+    let public = query_compilation::try_shown(&report, redacted_policy()).unwrap();
+    for list in [&public, &public["comparison"]] {
+        assert_eq!(list["entries_retained"], 6);
+        assert_eq!(list["entries"].as_array().unwrap().len(), 5);
+    }
+    assert!(!public.to_string().contains("private"));
+    let local = query_compilation::try_shown(&report, granted_policy()).unwrap();
+    assert_eq!(local["comparison"]["baseline"]["id"], "password=private");
+}
+
+#[test]
+fn a_definition_stream_must_be_separate_from_both_counter_captures() {
+    let previous = inventory("2020-01-01T07:00:00Z", 1);
+    let current = inventory("2020-01-01T08:00:00Z", 1);
+    let rows = statements(&current);
+    let (then, now) = (capture("then"), capture("now"));
+    let before = previous.read(&then, &rows);
+    let after = current.read(&now, &rows);
+    let definitions = Source::query_definitions(current.context.clone());
+    for id in [capture("definitions"), then.clone(), now.clone()] {
+        let original = CapturedReadRef::new(
+            &definitions,
+            id.capture.clone(),
+            id.manifest_sha256,
+            vec![definitions.snapshot_population().unwrap()],
+        )
+        .unwrap();
+        let mut together = compared_with(before.clone());
+        together.query_definitions = Some(QueryDefinitionEvidence {
+            source: &definitions,
+            read: &original,
+            rows: &[],
+            selected_rows: 0,
+            read_complete: true,
+        });
+        let result = query_compilation::saved(&after, &together);
+        if id.capture == then.capture || id.capture == now.capture {
+            assert_eq!(result.err().unwrap().detail, DeliveryProblem::InvalidContract.error().detail);
+        } else {
+            let MssqlReport::QueryCompilation(report) = result.unwrap() else { panic!() };
+            assert!(report.definition_read.is_some());
+            assert!(report.comparison.is_some());
+        }
+    }
+}

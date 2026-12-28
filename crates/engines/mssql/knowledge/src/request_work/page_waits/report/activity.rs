@@ -14,7 +14,7 @@ use culprit_protocol::{
 use std::collections::BTreeSet;
 
 mod source;
-pub use source::{PageWaitActivityEvidence, check_captured_scope, focused_page_wait, unpack_captured_pages};
+pub use source::{PageWaitActivityEvidence, check_captured_scope, focused_page_wait};
 
 pub fn explain<'a, Source>(
     observations: &[&PageWaitObservation<crate::facts::snapshot::RequestIn<Source::Row>>],

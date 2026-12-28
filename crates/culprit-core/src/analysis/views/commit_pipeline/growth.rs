@@ -2,22 +2,22 @@
 //! compares them.
 
 use super::NativeProjection;
-use crate::{
-    Observation,
-    facts::EngineFact,
-    telemetry::{ActivityFrameEvidence, NativeDataset},
-};
+use crate::{Observation, telemetry::ActivityFrameEvidence};
+#[cfg(engine_answers = "log_growth")]
+use crate::{facts::EngineFact, telemetry::NativeDataset};
+#[cfg(engine_answers = "log_growth")]
 use culprit_check_kit::own_commits::{LogSizeRead, OwnLogGrowth};
 use culprit_model::{EngineId, Result};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, reports::commit_pipeline::CommitPipelineIncrease};
+#[cfg(engine_answers = "log_growth")]
 use culprit_protocol::{
-    DiagnosticEvidenceRef, NativeReadContext,
     own_rows::Lends,
-    reports::commit_pipeline::CommitPipelineIncrease,
     saved_report::{LentRow, SavedRead},
 };
 use std::sync::LazyLock;
 
 /// A capture whose place and time the report has compared with the request.
+#[cfg_attr(not(engine_answers = "log_growth"), expect(dead_code, reason = "No selected engine measures log growth."))]
 pub(super) struct Compared<'a> {
     pub original: &'a NativeProjection<'a>,
     pub context: NativeReadContext,
@@ -38,6 +38,7 @@ pub(super) fn measure(
     measure(frame, captures)
 }
 
+#[cfg(engine_answers = "log_growth")]
 fn measured_by<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> (EngineId, Measure)
 where
     Own: OwnLogGrowth,
@@ -52,6 +53,7 @@ where
 }
 
 /// `None` for a capture that says nothing about the size of the log.
+#[cfg(engine_answers = "log_growth")]
 fn size<'a, Own>(capture: &'a Compared<'a>) -> Result<Option<LogSizeRead<'a, Own>>>
 where
     Own: OwnLogGrowth,

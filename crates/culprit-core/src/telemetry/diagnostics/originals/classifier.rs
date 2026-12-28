@@ -69,7 +69,7 @@ impl<'a> OriginalCaptureClassifier<'a> {
             CaptureContext::OfAllRows(incidents) => {
                 let row = row.operational()?;
                 let incident =
-                    ProviderIncident::Engine(incidents.get(&(row.source.as_str(), row.key.as_str()))?.clone());
+                    incidents.get(&(row.source.as_str(), row.key.as_str())).cloned().map(ProviderIncident::Engine)?;
                 return Some(DiagnosticOriginalCondition::Provider { incident });
             }
             CaptureContext::LeftOut(rows)

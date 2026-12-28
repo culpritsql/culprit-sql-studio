@@ -119,7 +119,7 @@ impl Drop for PendingSnapshot {
 
 struct ScanProvider(Arc<AtomicUsize>, Option<Arc<PendingScan>>, Option<&'static str>);
 #[async_trait::async_trait]
-impl ProviderReads for ScanProvider {
+impl culprit_workspace::ScanSource for ScanProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -149,8 +149,10 @@ impl ProviderReads for ScanProvider {
     }
 }
 
+impl ProviderReads for ScanProvider {}
+
 #[async_trait::async_trait]
-impl Provider for ScanProvider {
+impl culprit_workspace::QuerySession for ScanProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         panic!("no application execution")
     }
@@ -161,6 +163,8 @@ impl Provider for ScanProvider {
         panic!("no application execution")
     }
 }
+
+impl Provider for ScanProvider {}
 async fn snapshot_on(
     workspace: &Workspace,
     source: culprit_core::telemetry::CollectionDescription,

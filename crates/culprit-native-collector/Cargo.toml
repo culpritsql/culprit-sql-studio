@@ -10,6 +10,16 @@ publish.workspace = true
 doctest = false
 
 [features]
+default = ["culprit-core/all-engines"]
+# BEGIN engine features (dev/engine-roster.py)
+engine-mssql = ["culprit-core/mssql"]
+engine-postgres = ["culprit-core/postgres"]
+engine-yugabyte = ["culprit-core/yugabyte"]
+engine-mysql = ["culprit-core/mysql"]
+engine-sqlite = ["culprit-core/sqlite"]
+engine-clickhouse = ["culprit-core/clickhouse"]
+# END engine features
+
 # The service that recovers a journal and delivers captures to a warehouse.
 analytical-delivery = ["dep:culprit-auth", "dep:culprit-store-registry", "culprit-store-registry/analytical-delivery"]
 test-support = [
@@ -57,6 +67,8 @@ culprit-plans.workspace = true
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-process = { workspace = true, features = ["test-support"] }
+# Standalone service tests deserialize the ADX target in deploy/collector/config.example.json.
+culprit-store-registry = { workspace = true, features = ["store-adx"] }
 culprit-synthesis.workspace = true
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
 rusqlite.workspace = true

@@ -566,6 +566,10 @@ fn earlier<'a, Row>(rows: Vec<(usize, &'a Row)>, original: &NativeProjection<'_>
     Ok(EarlierCapture { rows, complete: original.is_read_complete() })
 }
 
+#[cfg_attr(
+    not(engine_answers = "every"),
+    expect(unreachable_code, reason = "EngineFact is uninhabited in a host without native engines.")
+)]
 fn write_parts<Own>(
     parts: ScanParts<Own, Recorded<Own>>,
     source: &CollectionDescription,
@@ -645,8 +649,8 @@ where
         snapshot.set_portable_workload(Some(workload), native)?;
     }
     measured.record_statements(statements);
-    if let Some(recorded) = recorded {
-        snapshot.native = Some(recorded.into());
+    if recorded.is_some() {
+        snapshot.native = recorded.map(Into::into);
     }
     if let Some(edit) = catalog {
         edit(snapshot);

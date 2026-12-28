@@ -1,7 +1,11 @@
 //! The engines that record something about waiting which no other engine does.
 
-use crate::{EngineReport, SnapshotDraft, facts::EngineFact};
-use culprit_check_kit::own_waits::{BesideWaits, OwnWaits, WaitAnswers, WaitReportContext};
+#[cfg(engine_answers = "waits")]
+use crate::facts::EngineFact;
+use crate::{EngineReport, SnapshotDraft};
+#[cfg(engine_answers = "waits")]
+use culprit_check_kit::own_waits::OwnWaits;
+use culprit_check_kit::own_waits::{BesideWaits, WaitAnswers, WaitReportContext};
 use culprit_model::{EngineId, Result, waits::ActivityHistory};
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -37,6 +41,7 @@ fn answers(engine: &EngineId) -> Option<&'static WaitAnswers<SnapshotDraft, Engi
     ENGINES.iter().find(|(one, _)| one == engine).map(|(_, answers)| answers)
 }
 
+#[cfg(engine_answers = "waits")]
 fn answers_of<Own: OwnWaits<SnapshotDraft, EngineReport>>(engine: EngineId, _: fn(Own) -> EngineFact) -> Answers {
     (engine, WaitAnswers::of::<Own>())
 }

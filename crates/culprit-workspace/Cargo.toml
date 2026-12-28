@@ -13,16 +13,19 @@ autotests = false
 doctest = false
 
 [features]
-default = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse", "auth-aws", "auth-azure"]
+default = ["all-engines", "auth-aws", "auth-azure"]
 # Built-in authentication and cloud composition; embedders can supply the existing interfaces independently.
 auth-aws = ["dep:culprit-auth-aws"]
 auth-azure = ["dep:culprit-auth-azure", "dep:culprit-http", "dep:ureq"]
-mssql = ["dep:culprit-mssql-host"]
-postgres = ["dep:culprit-postgres-host"]
-yugabyte = ["dep:culprit-yugabyte-host"]
-mysql = ["dep:culprit-mysql-host"]
-sqlite = ["dep:culprit-sqlite-host"]
-clickhouse = ["dep:culprit-clickhouse-host"]
+# BEGIN engine features (dev/engine-roster.py)
+all-engines = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse"]
+mssql = ["culprit-provider-roster/mssql"]
+postgres = ["culprit-provider-roster/postgres"]
+yugabyte = ["culprit-provider-roster/yugabyte"]
+mysql = ["culprit-provider-roster/mysql"]
+sqlite = ["culprit-provider-roster/sqlite"]
+clickhouse = ["culprit-provider-roster/clickhouse"]
+# END engine features
 collector = ["dep:culprit-native-collector", "evidence"]
 # Offline test captures bind portable engine facts. They never turn on a provider or a collector.
 test-support = [
@@ -90,7 +93,7 @@ culprit-plans.workspace = true
 culprit-protocol.workspace = true
 culprit-cloud.workspace = true
 culprit-admission.workspace = true
-culprit-provider-contract.workspace = true
+culprit-provider-roster.workspace = true
 culprit-read.workspace = true
 culprit-auth.workspace = true
 culprit-auth-aws = { workspace = true, optional = true }
@@ -108,12 +111,6 @@ culprit-store-adx = { workspace = true, optional = true, default-features = fals
 culprit-blob-azure = { workspace = true, optional = true, default-features = false }
 culprit-blob-s3 = { workspace = true, optional = true, default-features = false }
 culprit-store-clickhouse = { workspace = true, optional = true, default-features = false }
-culprit-mssql-host = { workspace = true, optional = true }
-culprit-postgres-host = { workspace = true, optional = true }
-culprit-clickhouse-host = { workspace = true, optional = true }
-culprit-yugabyte-host = { workspace = true, optional = true }
-culprit-mysql-host = { workspace = true, optional = true }
-culprit-sqlite-host = { workspace = true, optional = true }
 culprit-notify = { workspace = true, optional = true }
 culprit-notify-slack = { workspace = true, optional = true }
 culprit-notify-teams = { workspace = true, optional = true }
@@ -151,6 +148,7 @@ windows-native-keyring-store = "1.1.0"
 zbus-secret-service-keyring-store = { version = "2.0.0", features = ["crypto-rust"] }
 
 [dev-dependencies]
+culprit-provider-roster = { workspace = true, features = ["test-support", "mssql", "mysql", "postgres"] }
 flate2.workspace = true
 culprit-check-kit = { workspace = true, features = ["test-support"] }
 tokio-util.workspace = true
@@ -160,9 +158,7 @@ culprit-collector-host.workspace = true
 culprit-process = { workspace = true, features = ["test-support"] }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false, features = ["plan-codecs"] }
 culprit-warehouse = { workspace = true, features = ["test-support"] }
-culprit-mssql-host = { workspace = true, features = ["test-support"] }
 culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
-culprit-postgres-host = { workspace = true, features = ["test-support"] }
 culprit-postgres-provider = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
 tokio-postgres.workspace = true
@@ -174,7 +170,6 @@ culprit-clickhouse-knowledge.workspace = true
 culprit-clickhouse-provider = { workspace = true, features = ["native-test-support"] }
 culprit-mssql.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false, features = ["plan-codecs"] }
-culprit-mysql-host = { workspace = true, features = ["test-support"] }
 culprit-mysql-knowledge.workspace = true
 culprit-mysql-provider = { workspace = true, features = ["native-test-support"] }
 culprit-pgwire-host = { workspace = true, features=["native-test-support"] }

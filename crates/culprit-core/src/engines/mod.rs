@@ -12,6 +12,10 @@ mod lookup_observer;
 pub(crate) mod machines;
 pub mod own_catalog;
 mod own_policies;
+#[cfg_attr(
+    not(engine_answers = "every"),
+    expect(dead_code, reason = "The generic native adapter has no callers in a host without native engines.")
+)]
 pub(crate) mod place;
 pub(crate) mod pressure;
 pub(crate) mod promised_rows;

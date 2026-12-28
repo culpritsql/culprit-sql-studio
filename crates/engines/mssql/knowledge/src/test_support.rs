@@ -18,6 +18,8 @@ pub mod origin;
 pub mod page_waits;
 pub mod process_cpu;
 pub mod request_memory;
+#[cfg(test)]
+pub mod saved;
 pub mod statement;
 pub mod storage;
 pub mod task_space;

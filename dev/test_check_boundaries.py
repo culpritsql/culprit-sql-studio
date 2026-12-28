@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 
+from boundary_engines import SINGLE_ENGINE_ROOTS
 from test_boundary_driver_reads import DriverReadTests
 from test_boundary_pgwire import PgwireBoundaryTests
 from test_boundary_sentences import StoredSentenceTests
@@ -22,6 +23,16 @@ from test_signature_probes import SignatureProbeTests  # Run external signature 
 SPEC = importlib.util.spec_from_file_location("check_boundaries", Path(__file__).with_name("check-boundaries.py"))
 BOUNDARIES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BOUNDARIES)
+
+
+def installed_engine_graphs():
+    """Stand in for cargo tree using the actual per-product manifests in graph orchestration tests."""
+    workspace = runpy.run_path(str(BOUNDARIES.WAREHOUSE_GUARD))["Workspace"](BOUNDARIES.ROOT)
+    return {
+        (package, prefix + tag, "all"): set(workspace.closure([prefix + tag], package=package))
+        for package, prefix in SINGLE_ENGINE_ROOTS.items()
+        for tag in BOUNDARIES.host_packages(workspace).values()
+    }
 
 
 def check_wasm_catalog_types():
@@ -698,12 +709,15 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_main_keeps_default_package_and_read_only_adapter_proofs_separate(self):
         calls = []
+        installed = installed_engine_graphs()
         notifications = dict(BOUNDARIES.notification_selections())
         def graph(package, features=None, target=None, *, edges="normal,build"):
             calls.append((package, features))
             if package == "culprit-workspace" and features in notifications:
                 return notifications[features]
-            return {"culprit-collector"} if package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY and features is None else set()
+            if package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY and features is None:
+                return {"culprit-collector"}
+            return installed.get((package, features, target), set())
         with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
                 patch.object(BOUNDARIES, "verify_owner_derive_target") as owner_derive, \
@@ -1151,6 +1165,8 @@ class FinalArchitectureTests(unittest.TestCase):
     def test_final_graphs_checks_core_and_archive_web_across_all_selections_and_targets(self):
         notifications = dict(BOUNDARIES.notification_selections())
 
+        installed = installed_engine_graphs()
+
         def run_final(injected_package=None, injected_selection=None, injected_leak=None):
             seen = []
 
@@ -1160,7 +1176,7 @@ class FinalArchitectureTests(unittest.TestCase):
                     return set(notifications[features])
                 if (package, (features, target)) == (injected_package, injected_selection):
                     return {injected_leak}
-                return set()
+                return installed.get((package, features, target), set())
 
             with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
                     patch.object(BOUNDARIES, "verify_final_manifest_graphs"), \
@@ -1177,6 +1193,8 @@ class FinalArchitectureTests(unittest.TestCase):
             return seen, read_features
 
         seen, read_features = run_final()
+        for package, features, target in installed:
+            self.assertIn((package, features, target, "normal,build"), seen)
         for package in ("culprit-core", "culprit-archive-web"):
             for features, target in BOUNDARIES.FINAL_SELECTIONS:
                 self.assertIn((package, features, target, "normal,build"), seen)
@@ -1334,14 +1352,19 @@ class FinalArchitectureTests(unittest.TestCase):
                     BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
                 del workspace.packages[consumer]
 
-    def test_only_a_host_package_joins_an_engine_to_core(self):
+    def test_native_hosts_have_no_access_to_core_or_a_sibling(self):
         workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
         rules = list(BOUNDARIES.final_knowledge_rules(BOUNDARIES.ROOT))
         contract, host = BOUNDARIES.PROVIDER_CONTRACT, "culprit-sqlite-host"
         planted = (
             (host, "culprit-mysql-knowledge", f"{host} depends on culprit-mysql-knowledge, a package of another engine"),
             (host, "culprit-postgres-family-portable", "a package of another engine"),
-            ("culprit-sqlite-provider", "culprit-core", "only an engine's host package may do"),
+            ("culprit-sqlite-provider", "culprit-core", "a consumer of native evidence"),
+            (host, "culprit-core", "a consumer of native evidence"),
+            (host, "culprit-knowledge-roster", "native producer dependency crosses"),
+            (host, "culprit-portable-roster", "native producer dependency crosses"),
+            (contract, "culprit-core", "it may name no engine or application"),
+            ("culprit-workspace", host, "culprit-workspace directly depends on culprit-sqlite-host"),
             ("culprit-sqlite-knowledge", contract, "only an engine's host package may do"),
             (contract, "culprit-sqlite-portable", "it may name no engine"),
             ("culprit-cli", host, f"culprit-cli directly depends on {host}"),
@@ -1362,6 +1385,43 @@ class FinalArchitectureTests(unittest.TestCase):
         del workspace.manifests[host]
         with self.assertRaisesRegex(RuntimeError, f"disagree about {host}"):
             BOUNDARIES.verify_host_packages(workspace)
+
+    def test_indirect_build_dependency_cannot_smuggle_a_consumer_into_a_host(self):
+        workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+        for consumer in ("culprit-core", "culprit-portable-roster", "culprit-mssql"):
+            with self.subTest(consumer=consumer):
+                workspace.packages["culprit-sqlite-host"].setdefault("build-dependencies", {})["relay"] = {
+                    "package": "fixture-helper", "optional": True,
+                }
+                workspace.packages["fixture-helper"] = {"dependencies": {"renamed": {"package": consumer}}}
+                with self.assertRaisesRegex(RuntimeError, f"culprit-sqlite-host -> fixture-helper -> {consumer}"):
+                    BOUNDARIES.verify_host_packages(workspace)
+
+    def test_application_bindings_name_only_their_own_engine(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "crates/culprit-provider-roster/src/bindings/sqlite/mod.rs"
+            for engine in ("sqlite", "mysql"):
+                rust = unittest.mock.Mock()
+                rust.under.return_value = [(source, f"use culprit_{engine}_host::Driver;")]
+                if engine == "sqlite":
+                    BOUNDARIES.verify_provider_bindings(root, rust)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "foreign engine in provider projection"):
+                        BOUNDARIES.verify_provider_bindings(root, rust)
+
+    def test_selected_product_requires_its_host_and_rejects_sibling_features(self):
+        workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+        features = workspace.packages["culprit-cli"]["features"]
+        for additions, failure in (
+            (["culprit-workspace/mysql"], "mysql"),
+            (["culprit-workspace/default"], "postgres"),
+            ([], "missing culprit-sqlite-(host|provider)"),
+        ):
+            with self.subTest(additions=additions):
+                features["engine-sqlite"] = ["culprit-workspace/sqlite", *additions] if additions else ["culprit-core/sqlite"]
+                with self.assertRaisesRegex(RuntimeError, "culprit-cli .*" + failure):
+                    BOUNDARIES.verify_engine_subsets(workspace)
 
     def test_live_provider_execution_stops_at_native_applications(self):
         workspace = self.fixture()
@@ -1724,7 +1784,8 @@ class PlanManifestBoundaryTests(unittest.TestCase):
         original = path.read_text()
         for amended, error in (
             (original + '\n[dev-dependencies]\nbridge.workspace = true\n', "forbidden workspace dependency culprit-core"),
-            (original.replace('features = ["plan-codecs"]', 'features = ["native-profile"]'), "standalone dependency/feature"),
+            (original.replace('features = ["all-engines", "plan-codecs"]', 'features = ["plan-codecs"]'), "standalone dependency/feature"),
+            (original.replace('features = ["all-engines", "plan-codecs"]', 'features = ["all-engines", "native-profile"]'), "standalone dependency/feature"),
             (original.replace('features = ["browser-catalog"]', 'features = ["locales"]'), "standalone dependency/feature"),
         ):
             with self.subTest(error=error):
@@ -2762,16 +2823,19 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_only_an_adapter_builds_a_capture_through_core(self):
         call = "fn bind() { culprit_core::adapter_capture::activity_frame(); }"
-        self.write("crates/engines/mysql/host/src/lib.rs", call)
+        self.write("crates/culprit-provider-roster/src/bindings/mysql/mod.rs", call)
         self.write("crates/culprit-core/src/facts.rs", "use crate::adapter_capture::activity_frame;")
         self.write("crates/culprit-workspace/src/lib.rs", "// adapter_capture is for the adapters")
         BOUNDARIES.verify_adapter_capture(self.root)
         for path, planted in (("crates/culprit-workspace/tests/all.rs", call),
                               ("crates/engines/mysql/provider/src/lib.rs", "use culprit_core::{adapter_capture as frames};"),
-                              ("crates/engines/mysql/host/src/more.rs", "pub use culprit_core::{Observation, adapter_capture::activity_frame};"),
+                              ("crates/engines/mysql/host/src/lib.rs", call),
+                              ("crates/culprit-provider-roster/src/bindings/unknown/extra.rs", call),
+                              ("crates/culprit-provider-roster/src/bindings/mysql/more.rs",
+                               "pub use culprit_core::{Observation, adapter_capture::activity_frame};"),
                               ("crates/culprit-core/src/telemetry.rs", "pub(crate) use crate::adapter_capture;")):
             self.write(path, planted)
-            with self.subTest(path), self.assertRaisesRegex(RuntimeError, f"{path}:1 only an engine's host package"):
+            with self.subTest(path), self.assertRaisesRegex(RuntimeError, f"{path}:1 only Core and registered provider projections"):
                 BOUNDARIES.verify_adapter_capture(self.root)
             (self.root / path).unlink()
 
@@ -4925,6 +4989,25 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
                 manifest.write_text(change)
                 with self.assertRaisesRegex(RuntimeError, detail):
                     BOUNDARIES.verify_portable_manifests(self.root, self.manifest)
+
+    def test_portable_roster_only_activates_selected_engines(self):
+        manifest = self.root / BOUNDARIES.ROSTER_PATH / "Cargo.toml"
+        original = manifest.read_text()
+        package = self.owner.package
+        # A generator change can preserve byte-for-byte consistency while widening the Cargo graph.
+        with patch.object(BOUNDARIES, "verify_roster_sources"):
+            for old, new, detail in (
+                ("optional = true", "optional = false", "required unconditional dependencies"),
+                ('default = ["all-engines"]', 'default = ["mysql"]', "all-engines must be the default"),
+                (f'"dep:{package}"', '"dep:culprit-sqlite-portable"', "must select only its own"),
+                (f"{package}?/plan-codecs", f"{package}/plan-codecs", "plan-codecs must forward"),
+                (f"{package}?/native-profile", f"{package}/native-profile", "native-profile must forward"),
+            ):
+                with self.subTest(detail=detail):
+                    self.assertIn(old, original)
+                    manifest.write_text(original.replace(old, new))
+                    with self.assertRaisesRegex(RuntimeError, detail):
+                        BOUNDARIES.verify_portable_manifests(self.root, self.manifest)
 
     def test_owner_graph_checks_all_targets_and_standalone_browser(self):
         family = BOUNDARIES.FAMILY_PACKAGE

@@ -57,7 +57,7 @@ pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
 struct ProgressReply(QueryProgress);
 
 #[async_trait::async_trait]
-impl ProviderReads for ProgressReply {
+impl culprit_workspace::ScanSource for ProgressReply {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap()
     }
@@ -70,6 +70,10 @@ impl ProviderReads for ProgressReply {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         unreachable!("only progress is acquired")
     }
+}
+
+#[async_trait::async_trait]
+impl ProviderReads for ProgressReply {
     async fn query_progress(&self, session: &str, _: bool) -> Result<QueryProgress> {
         assert_eq!(session, SESSION);
         Ok(self.0.clone())
@@ -77,7 +81,7 @@ impl ProviderReads for ProgressReply {
 }
 
 #[async_trait::async_trait]
-impl Provider for ProgressReply {
+impl culprit_workspace::QuerySession for ProgressReply {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!("the provider supplies the original plan with progress")
     }
@@ -88,3 +92,5 @@ impl Provider for ProgressReply {
         unreachable!("no statement runs")
     }
 }
+
+impl Provider for ProgressReply {}

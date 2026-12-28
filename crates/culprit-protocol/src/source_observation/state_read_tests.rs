@@ -36,6 +36,24 @@ fn in_pages(header: Option<PagedCaptureHeader<()>>, scope: Option<&'static str>)
 }
 
 #[test]
+fn an_opening_operational_window_requires_both_the_dataset_and_a_valid_page() {
+    type Read = SourceObservation<DatasetFields<()>, (), (), (), (), &'static str>;
+    let page = |dataset, observed_from: &str, header, scope| {
+        let snapshot =
+            PagedSnapshotDescription { dataset, observed_from: observed_from.into(), sources: vec!["gauges".into()] };
+        Read::PagedSnapshot { snapshot, header, scope }
+    };
+    let opening = |read: Read| read.opening_operational_window().map(str::to_owned);
+    let operational = DatasetFields::Operational;
+    let scoped = || Some(PagedCaptureHeader::SourceRead(asked()));
+    assert_eq!(opening(page(operational, FROM, None, None)).as_deref(), Some(FROM));
+    assert_eq!(opening(page(operational, FROM, scoped(), Some("scope"))).as_deref(), Some(FROM));
+    assert_eq!(opening(page(operational, "invalid", None, None)), None);
+    assert_eq!(opening(page(DatasetFields::Settings, FROM, None, None)), None);
+    assert_eq!(opening(page(operational, FROM, scoped(), None)), None);
+}
+
+#[test]
 fn a_state_says_what_was_read_and_whether_its_end_is_known() {
     for (capture, until) in [(finished(None, None), Some(UNTIL)), (in_pages(None, None), None)] {
         let read = capture.state_read().unwrap();

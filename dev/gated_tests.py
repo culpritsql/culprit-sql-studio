@@ -27,7 +27,7 @@ RUNNER = "dev/smoke-providers.py"
 ITEM = re.compile(r"\bmod\s+(\w+)\s*([;{])|\bfn\s+(\w+)|#\s*!?\s*\[|[;{}]")
 
 # Tests that no workflow runs, and why.
-_MSSQL_HOST, _WORKSPACE = "culprit-mssql-host", "culprit-workspace"
+_PROVIDER_ROSTER, _WORKSPACE = "culprit-provider-roster", "culprit-workspace"
 _CHILD = "another test starts it as a process of its own"
 NOT_RUN = {
     ("culprit-workspace", "source_host::tests::startup::real_trouble::a_controlled_wait_is_told_with_the_statement_"
@@ -36,9 +36,9 @@ NOT_RUN = {
     ("culprit-mssql-provider", "tables::native_tests::temporal::owned_sql2016_temporal_retention_columns_remain_"
      "unsupported_without_erasing_native_roles"): "SQL Server 2016 has no container image",
     ("culprit-mssql-provider", "read::native_tests::stops::a_stopped_read_says_how_it_ended"): "a person names its server",
-    (_MSSQL_HOST, "native_captures::mars_census::owned_census_idle_connections_measure_small_medium_"
+    (_PROVIDER_ROSTER, "bindings::mssql::native_captures::mars_census::owned_census_idle_connections_measure_small_medium_"
      "and_require_real_mars_and_foreign_request_witnesses"): "needs a .NET client that downloads a package",
-    (_MSSQL_HOST, "native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_"
+    (_PROVIDER_ROSTER, "bindings::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_"
      "source"): "dev/measure_investigations.py runs it on a server of its own",
     (_WORKSPACE, "collected_evidence::vendor_conformance::export_vendor_field_conformance_from_canonical_original_"
      "evidence"): "writes a file for a person who asks for it",

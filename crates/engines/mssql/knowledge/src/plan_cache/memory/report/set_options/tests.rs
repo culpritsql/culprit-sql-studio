@@ -353,3 +353,5 @@ fn identical_set_masks_and_stubs_preserve_variant_and_single_lookup_context_with
     assert!(report.entries[0].explanation.starts_with(&t!("view.cache_entry_memory.entry.stub")));
     assert!(report.limitations.contains(&t!("view.cache_entry_memory.limit.lookups")));
 }
+
+mod replay;

@@ -1,15 +1,22 @@
 //! Qualify original incident rows of an engine's own datasets and supply their explanations.
 
+#[cfg(engine_answers = "lock_guidance")]
+use crate::blocking::NativeLockEvidence;
+#[cfg(any(engine_answers = "incident_datasets", engine_answers = "lock_guidance"))]
+use crate::facts::EngineFact;
+#[cfg(engine_answers = "incident_datasets")]
+use crate::{EngineReport, EngineReportKind, retained_synthesis::operational_reports};
 use crate::{
-    EngineReport, EngineReportKind, Observation,
-    blocking::{LockWait, NativeLockEvidence},
+    Observation,
+    blocking::LockWait,
     evidence::NativeProjection,
-    facts::EngineFact,
-    retained_synthesis::{RetainedAccess, checks_synthesis::explanations::Explanation, operational_reports},
+    retained_synthesis::{RetainedAccess, checks_synthesis::explanations::Explanation},
     telemetry::NativeDataset,
 };
+#[cfg(engine_answers = "lock_guidance")]
 use culprit_check_kit::lock_advice::OwnLockGuidance;
 use culprit_model::{ActivityKey, EngineId, Result, error_detail::DeliveryProblem, i18n::Message, locate_error};
+#[cfg(engine_answers = "incident_datasets")]
 use culprit_protocol::own_datasets::OwnIncidentDatasets;
 use std::sync::LazyLock;
 
@@ -27,6 +34,7 @@ pub(crate) fn focused_lock_guidance(
     ENGINES.iter().find(|(one, _)| one == engine).and_then(|(_, guide)| guide(head, wait_type, lock))
 }
 
+#[cfg(engine_answers = "lock_guidance")]
 fn guidance_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> (EngineId, Guidance)
 where
     Own: OwnLockGuidance<NativeLockEvidence>,
@@ -49,6 +57,7 @@ impl IncidentDatasets {
     }
 }
 
+#[cfg(engine_answers = "incident_datasets")]
 fn datasets_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> IncidentDatasets
 where
     Own: OwnIncidentDatasets<Observation>,

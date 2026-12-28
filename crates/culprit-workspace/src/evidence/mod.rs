@@ -26,7 +26,7 @@ pub use culprit_warehouse::evidence::{
     recovery, stores,
 };
 
-pub use culprit_warehouse::evidence::{RetainedBaseline, RetainedDefinition};
+pub use culprit_warehouse::evidence::{CompanionBinding, RetainedBaseline, RetainedDefinition};
 
 pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinWarehouseReplay>;
 

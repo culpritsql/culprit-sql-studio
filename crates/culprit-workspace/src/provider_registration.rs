@@ -10,8 +10,8 @@ use culprit_model::{
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::recipes::{Questions, recipe_catalog_is_valid};
 #[cfg(feature = "collector")]
-use culprit_provider_contract::CostQualification;
-use culprit_provider_contract::{BuiltinSafety, ProviderDeclaration};
+use culprit_provider_roster::CostQualification;
+use culprit_provider_roster::{BuiltinSafety, ProviderDeclaration};
 use std::sync::Arc;
 #[cfg(all(test, feature = "collector"))]
 mod profile;
@@ -41,7 +41,7 @@ pub type RecipeQualificationIssuer = Arc<
         + Sync,
 >;
 
-pub use culprit_provider_contract::{BuiltinSafetyVerifier, ProviderConstructionPolicy};
+pub use culprit_provider_roster::{BuiltinSafetyVerifier, ProviderConstructionPolicy};
 
 #[derive(Clone)]
 pub struct ProviderRegistration {

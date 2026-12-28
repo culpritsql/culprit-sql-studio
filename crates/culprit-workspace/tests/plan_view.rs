@@ -111,7 +111,7 @@ struct PlanReader {
 }
 
 #[async_trait]
-impl ProviderReads for PlanReader {
+impl culprit_workspace::ScanSource for PlanReader {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
@@ -124,6 +124,10 @@ impl ProviderReads for PlanReader {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("not needed"))
     }
+}
+
+#[async_trait]
+impl ProviderReads for PlanReader {
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
         Ok(Some(self.plan.clone()))
     }
@@ -150,7 +154,7 @@ impl ProviderReads for PlanReader {
 }
 
 #[async_trait]
-impl Provider for PlanReader {
+impl culprit_workspace::QuerySession for PlanReader {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Ok(self.plan.clone())
     }
@@ -161,6 +165,8 @@ impl Provider for PlanReader {
         Err(Error::invalid("not needed"))
     }
 }
+
+impl Provider for PlanReader {}
 
 fn known_retained_fixture() -> (inputs::Case, PlanReader, culprit_model::identity::DatabaseIdentity) {
     let mut case = inputs::cases().into_iter().find(|case| case.name == "slow-variant").unwrap();

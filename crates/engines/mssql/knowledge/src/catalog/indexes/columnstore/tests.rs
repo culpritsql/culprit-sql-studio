@@ -232,3 +232,57 @@ fn columnstore_history_notices_each_kind_of_order_only_if_it_was_measured() {
     next.columns[0].name.push_str("_renamed");
     assert!(original.definition_changed(&next));
 }
+
+#[test]
+fn the_catalog_bounds_columnstore_labels_and_uses_each_sources_own_visibility() {
+    use crate::catalog::{presentation::NativeCatalog, projection::MssqlIndexPresentation};
+    use culprit_model::{EngineId, SourceId, SourceOutcome, SourceState, coverage::sources};
+
+    let mut index = native_index();
+    let config = index.columnstore.as_mut().unwrap();
+    for id in 3..=17 {
+        let name = if id == 3 { "文".repeat(301) } else { format!("column_{id}") };
+        index.columns.push(MssqlCatalogIndexColumn {
+            index_column_id: id,
+            column_id: id,
+            name: name.clone(),
+            ..index.columns[1].clone()
+        });
+        config.columns.push(MssqlColumnstoreColumn {
+            index_column_id: id,
+            column_id: id,
+            name,
+            ..config.columns[1].clone()
+        });
+    }
+    assert!(index.is_valid());
+    let index = index
+        .into_index_stat(MssqlIndexPresentation {
+            filter: None,
+            filter_facts: None,
+            last_read: None,
+            counters_since: None,
+            created_at_latest: None,
+        })
+        .unwrap();
+
+    let engine = crate::test_support::engine();
+    let source = |name, state| SourceOutcome { source: SourceId::parse(name).unwrap(), state, reason: None };
+    let mut coverage =
+        [source(sources::TABLES, SourceState::Unavailable), source(sources::INDEXES, SourceState::Partial)];
+    assert!(NativeCatalog::open(&EngineId::from_static("other"), &coverage, engine).is_none());
+    let catalog = NativeCatalog::open(&crate::ID, &coverage, engine).unwrap();
+    assert!(catalog.change_data_capture(None).is_none());
+    let shown = catalog.columnstore_configuration(&index.row, index.native.as_ref()).unwrap();
+    assert_eq!(shown["source_state"], serde_json::json!(SourceState::Partial));
+    assert_eq!(shown["columns_total"], 17);
+    assert_eq!(shown["columns_shown"], 16);
+    assert_eq!(shown["columns"].as_array().unwrap().len(), 16);
+    assert_eq!(shown["columns"][2]["name"], format!("{}…", "文".repeat(300)));
+
+    coverage[0].state = SourceState::Collected;
+    coverage[1].state = SourceState::Unavailable;
+    let catalog = NativeCatalog::open(&crate::ID, &coverage, engine).unwrap();
+    assert!(catalog.columnstore_configuration(&index.row, index.native.as_ref()).is_none());
+    assert_eq!(catalog.change_data_capture(None).unwrap()["source_state"], serde_json::json!(SourceState::Collected));
+}

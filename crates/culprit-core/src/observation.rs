@@ -112,6 +112,10 @@ impl Observation {
         Self::sample(source, key, ObservationBody::Engine(fact))
     }
 
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(unreachable_code, reason = "EngineFact is uninhabited in a host without native engines.")
+    )]
     pub(crate) fn checked_engine_sample(
         source: impl Into<SourceId>,
         key: String,

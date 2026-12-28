@@ -23,7 +23,7 @@ use culprit_workspace::{
 struct ReplayProvider(Snapshot);
 
 #[async_trait]
-impl ProviderReads for ReplayProvider {
+impl culprit_workspace::ScanSource for ReplayProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&self.0.server.engine).unwrap()
     }
@@ -40,8 +40,10 @@ impl ProviderReads for ReplayProvider {
     }
 }
 
+impl ProviderReads for ReplayProvider {}
+
 #[async_trait]
-impl Provider for ReplayProvider {
+impl culprit_workspace::QuerySession for ReplayProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("unused"))
     }
@@ -52,6 +54,8 @@ impl Provider for ReplayProvider {
         Err(Error::invalid("unused"))
     }
 }
+
+impl Provider for ReplayProvider {}
 
 fn fixture_snapshot_with_canaries(same_label: &str) -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();

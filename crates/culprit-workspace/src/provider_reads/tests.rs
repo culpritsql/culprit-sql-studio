@@ -1,5 +1,6 @@
 //! Controlled reader/factory lifecycle only; these counters establish no native identity or cost proof.
 
+use crate::QuerySession;
 use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
 
 use super::*;
@@ -87,7 +88,7 @@ fn failure() -> Error {
         .with_detail(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::ByteLimit))
 }
 #[async_trait]
-impl ProviderReads for FixtureProvider {
+impl crate::ScanSource for FixtureProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
@@ -160,6 +161,10 @@ impl ProviderReads for FixtureProvider {
         snapshot.connection = name.into();
         culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
+}
+
+#[async_trait]
+impl ProviderReads for FixtureProvider {
     async fn query_progress(&self, _: &str, _: bool) -> Result<culprit_core::QueryProgress> {
         if self.state.hold_progress {
             self.state.entered.notify_one();
@@ -180,18 +185,22 @@ impl ProviderReads for FixtureProvider {
 }
 
 #[async_trait]
-impl Provider for FixtureProvider {
+impl QuerySession for FixtureProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::internal("unused"))
     }
     async fn live(&self) -> Result<LiveState> {
         self.state.live.lock().unwrap().clone().ok_or_else(|| Error::internal("no live fixture"))
     }
-    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_model::identity::DatabaseIdentity>)> {
-        Ok((self.live().await?, self.state.live_database.clone()))
-    }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::internal("unused"))
+    }
+}
+
+#[async_trait]
+impl Provider for FixtureProvider {
+    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_model::identity::DatabaseIdentity>)> {
+        Ok((self.live().await?, self.state.live_database.clone()))
     }
 }
 fn workspace(path: &std::path::Path, state: &Arc<State>, policy: ProviderConstructionPolicy) -> Workspace {

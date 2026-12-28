@@ -1,6 +1,9 @@
 //! What a statement read from the machines that keep its data, in the one form that a saved row has room for.
-use culprit_knowledge_roster::RemoteReads;
+#[cfg(engine_owns = "remote_reads")]
+pub(crate) use culprit_knowledge_roster::RemoteReads;
 use culprit_model::EngineId;
+#[cfg(not(engine_owns = "remote_reads"))]
+pub(crate) use culprit_model::workload::NoRemoteReads as RemoteReads;
 use culprit_protocol::{
     QueryHistoryDescription,
     own_remote_reads::{self, OwnRemoteReads},

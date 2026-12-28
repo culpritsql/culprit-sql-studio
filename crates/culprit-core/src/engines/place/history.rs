@@ -75,6 +75,10 @@ where
             || Own::COUNTERS.iter().any(|group| (group.counts)(&later))
     }
 
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(unreachable_code, reason = "EngineFact is uninhabited in a host without native engines.")
+    )]
     fn compare(&self, earlier: &SnapshotDraft, later: &mut SnapshotDraft, reference: &ScanReference) {
         let earlier = self.facts(earlier);
         for row in &mut later.observations {

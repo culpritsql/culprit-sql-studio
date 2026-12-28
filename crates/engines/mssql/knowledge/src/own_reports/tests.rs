@@ -2,6 +2,14 @@
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
 use culprit_protocol::NativeReadContext;
 
+mod cache;
+mod compilation;
+mod fragments;
+mod page_followups;
+mod page_server_reads;
+mod page_waits;
+mod retention;
+
 pub(super) fn granted_policy() -> SqlDisclosure {
     struct Granted;
     impl QueryAccess for Granted {
@@ -26,4 +34,16 @@ pub(super) fn context() -> NativeReadContext {
         observed_until: "2020-01-01T00:00:01Z".into(),
         database_writable: Some(true),
     }
+}
+
+#[test]
+fn a_detail_line_counts_unicode_characters_and_marks_only_actual_truncation() {
+    use crate::presentation::line;
+    let full = "列".repeat(1024);
+    let mut out = String::new();
+    line(&mut out, &full);
+    assert_eq!(out, format!("\n{full}"));
+    out.clear();
+    line(&mut out, &format!("{full}x"));
+    assert_eq!(out, format!("\n{full}…"));
 }

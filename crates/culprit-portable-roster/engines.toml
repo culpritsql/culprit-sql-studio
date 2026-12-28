@@ -151,6 +151,7 @@ runs = { identity = "agent_jobs::recorded::AgentRunIdentity", time = "agent_jobs
 incidents = { incident = "diagnostic_incident::MssqlDiagnosticIncident", family = "diagnostic_incident::MssqlIncidentFamily" }
 conditions = { condition = "diagnostic_signal::original::MssqlOriginalCondition", family = "dataset::IncidentFamily" }
 reports = "own_reports::MssqlReport"
+query_histories = true
 kept = { scan = "snapshot_facts::MssqlSnapshotFacts", table = "catalog::projection::MssqlTableExt", index = "catalog::projection::MssqlIndexExt", query = "query_store::compilation::CompileHistory" }
 prepared = "own_checks::MssqlPrepared"
 
@@ -204,6 +205,8 @@ host = true
 package = "culprit-yugabyte-knowledge"
 fact = "evidence::YugabyteFact"
 session_of = "postgres"
+# The wire variant stays the same when only this member of the family is selected.
+kept_of = { command = "postgres" }
 over = ["MaintenanceRead"]
 answers = ["samples", "commits", "maintenance", "wording", "gaps", "retries", "waits", "machines"]
 incidents = { incident = "diagnostic_incident::YugabyteDiagnosticIncident", family = "diagnostic_incident::YugabyteIncidentFamily" }

@@ -71,9 +71,6 @@ pub type MssqlWorkerStarvationPoint =
     culprit_mssql::request_work::workers::MssqlWorkerStarvationPoint<ActivityObservation>;
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 pub use culprit_mssql::host_ext::MssqlKeptQueryExt;
-pub mod output_grant_retention {
-    pub use culprit_mssql::source_read::output_grant::explain_captured as explain;
-}
 pub use culprit_mssql::resources::space::read::StorageRead;
 pub type TaskSpaceObservation = culprit_mssql::request_work::task_space::TaskSpaceObservation<ActivityObservation>;
 pub type TaskSpaceSnapshot = culprit_mssql::request_work::task_space::TaskSpaceSnapshot<ActivityObservation>;

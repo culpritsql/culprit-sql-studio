@@ -1,13 +1,13 @@
 //! PostgreSQL's poll already asks who is in front. Of a prepared transaction, the server says only that it is one, so both
 //! the poll and its question ask once more which one it is.
 use super::*;
-use culprit_postgres_host::test_support::{bind_postgres_activity, bind_postgres_blocking};
 use culprit_postgres_knowledge::{
     fixtures::scripted::{Reader, lock_point_at, member_at, metadata_at, row, statement_of},
     reads::recipes::Route,
 };
 use culprit_postgres_provider::native_test_support::inspection::{blocking, capture_activity};
 use culprit_protocol::{CollectionStop, text_query::Row};
+use culprit_provider_roster::postgres::test_support::{bind_postgres_activity, bind_postgres_blocking};
 
 const POLLED: &str = "2020-01-01T06:00:00.100000Z";
 const NAMED: &str = "2020-01-01T06:00:00.200000Z";

@@ -151,6 +151,9 @@ impl DiagnosticOriginalCondition {
             _ => return false,
         };
         let qualified = match self {
+            #[cfg(not(engine_owns = "incidents"))]
+            Self::Provider { .. } => return false,
+            #[cfg(engine_owns = "incidents")]
             Self::Provider { incident } => {
                 let input = incident.source();
                 return *source == DiagnosticSourceKind::Provider(input) && input.fits_scope(scope);

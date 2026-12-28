@@ -22,7 +22,7 @@ use culprit_protocol::{
     WarehousePrimary,
     own_cached_statements::{OwnDefinition, StatementRow},
     own_rows::{
-        Answered, BareRead, CatalogEntry, FactOwner, HostRow, HostSource, Lends, LendsMut, OperationalCapture,
+        Answered, BareRead, CatalogEntry, HostRow, HostSource, Lends, LendsMut, OperationalCapture,
         OperationalWindowSource, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow,
         operational_capture,
     },
@@ -333,6 +333,10 @@ impl MemberRules for SharedCaptures {
 }
 
 impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
+    #[cfg_attr(
+        not(engine_answers = "every"),
+        expect(dead_code, reason = "The generic native adapter has no callers in a host without native engines.")
+    )]
     fn view<'a>(&self, row: &'a Observation) -> RowView<'a, Own, Observation> {
         RowView { own: row.body.engine_fact().and_then(self.fact), row }
     }
@@ -389,17 +393,20 @@ pub(super) fn require_entry(source: &CollectionDescription, entry: CatalogEntry<
 }
 
 /// Some facts can only come from one dataset, though their stream carries several.
-pub(super) fn require_own_dataset(fact: &EngineFact, observed: Option<SnapshotDataset>) -> Result<()> {
+pub(super) fn require_own_dataset(fact: &EngineFact, _observed: Option<SnapshotDataset>) -> Result<()> {
+    #[cfg(engine_answers = "every")]
     fn only_from<Own>(own: &Own) -> Option<SnapshotDataset>
     where
         Own: OwnRows<CollectionDescription, Observation>,
-        NativeDataset: From<<Own as FactOwner>::Dataset>,
+        NativeDataset: From<<Own as culprit_protocol::own_rows::FactOwner>::Dataset>,
     {
         own.only_from().map(|dataset| dataset.map_native(NativeDataset::from))
     }
-    let required = ask!(every, fact, |fact| only_from(fact));
-    require_rule(required.is_none() || required == observed, || {
-        locate_error!(CollectionStop::InvalidPage.error(), "telemetry.replay.catalog_dataset_matches")
+    ask!(every, fact, |fact| {
+        let required = only_from(fact);
+        require_rule(required.is_none() || required == _observed, || {
+            locate_error!(CollectionStop::InvalidPage.error(), "telemetry.replay.catalog_dataset_matches")
+        })
     })
 }
 

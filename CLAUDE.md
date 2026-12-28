@@ -15,8 +15,8 @@ The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registr
 - Put engine code under `crates/engines/<engine>/`. Use `portable/` for profiles, grammar, products, plan codecs,
   native plan facts and public records. Use `knowledge/` for source declarations, SQL, typed rows, coverage,
   interpretation, checks, sections and wording. Use `provider/` for the driver, sessions, budgets and settlement.
-  Use `host/` for the adapter that binds the provider to the contract Workspace uses. Only this package of an engine
-  may depend on Core. Put genuinely shared engine policy in the family crate.
+  Use `host/` for the typed driver adapter. Keep all four packages independent of Core, the rosters and other
+  engines. Put genuinely shared engine policy in the family crate.
 - Preserve source IDs already stored in reports. Give new logical sources lowercase names with hyphens.
   Keep native names such as `system.query_log`. Bind the declared read to the provider. Record a failed or
   incomplete read in coverage and keep unavailable counters as `None`. Use statistics and catalog views. Scope observations to the
@@ -24,16 +24,18 @@ The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registr
   are read-only and bounded so writers can proceed.
 - Keep providers on lower contracts (Model, Protocol, Read and their engine's owner crates). PostgreSQL and
   YugabyteDB supply their planning policies to `culprit-pgwire-host`. Keep wire cancellation and settlement in
-  `culprit-pgwire`. Workspace binds settled acquisitions to Core's `SnapshotAcquisition`.
-- Implement [`ProviderReads`](crates/culprit-provider-contract/src/provider.rs) for observations and `Provider` for
-  interactive work in the engine's `host` package. Both traits live in `culprit-provider-contract`. A trait there gives
-  no default that hides a missing answer. Declare `source_shutdown` explicitly, including for stateless adapters. Use `&dyn ProviderReads` when a caller only needs observations. A successful
-  empty lock read requires an observed empty result. Keep background `TelemetryProvider` optional and list its
-  recipes from saved metadata without resolving credentials.
-- A `host` package depends on Core, the contract, and its own engine's Knowledge and provider, never on another engine.
-  Workspace reaches it only through the list that `dev/engine-roster.py` generates from `engines.toml`, switched by the
-  engine's feature.
-- Register shipped portable owners in `crates/culprit-portable-roster/engines.toml`. Resolve a saved `EngineId`
+  `culprit-pgwire`.
+- Implement [`EngineProvider` and `Connect`](crates/culprit-provider-contract/src/lib.rs) in `host/` with the
+  engine's own driver and result types. Declare `source_shutdown` explicitly, including for stateless adapters.
+  The [Provider Roster adapter](crates/culprit-provider-roster/src/bindings/adapter.rs) projects settled reads into
+  Core's types and exposes the [application interfaces](crates/culprit-provider-roster/src/provider.rs).
+  Use `ScanSource` for acquisition and settlement, `ProviderReads` for additional observations, `QuerySession`
+  for interactive reads and `Provider` for full access. Background work uses the optional `TelemetryProvider`.
+  A successful empty lock read requires an observed empty result.
+  List background recipes from saved metadata without resolving credentials.
+- Register portable owners, Knowledge capabilities and available hosts in `crates/culprit-portable-roster/engines.toml`.
+  `dev/engine-roster.py` generates the [engine features](docs/ARCHITECTURE.md#selecting-engines) and Workspace's
+  [list of provider declarations](crates/culprit-workspace/src/registry/hosts.rs). Resolve a saved `EngineId`
   through the host's roster and pass the admitted `Engine` or plan scope to generic code. Take plan policy from
   each plan's owner, and counter and catalog policy from the snapshot's owner. Keep saved plan admission,
   collection receipts and per-request language independent of process startup order.
@@ -109,7 +111,7 @@ Run commands from the repository root unless a working directory is shown. Use t
 | Change | During implementation | Final validation |
 |---|---|---|
 | Docs, instructions, comments only | Read the diff; verify paths and commands | `git diff --check`; no compilation |
-| Cargo manifests or portable engine roster | For roster changes run `python3 -B dev/engine-roster.py --write` first. Run `python3 -B dev/dependency_page.py --write` and review [the dependency page](docs/DEPENDENCIES.md) | `python3 -B dev/dependency_page.py --check` and `python3 -B dev/check-boundaries.py` plus the affected gates below |
+| Cargo manifests or engine roster | For roster changes run `python3 -B dev/engine-roster.py --write` first. Run `python3 -B dev/dependency_page.py --write` and review [the dependency page](docs/DEPENDENCIES.md) | `python3 -B dev/dependency_page.py --check` and `python3 -B dev/check-boundaries.py` plus the affected gates below |
 | Rust backend (`crates/`) | The affected crate/module: prefer `--lib` unit tests during rapid iteration (e.g. `cargo test --locked -p culprit-checks --lib` or `cargo test --locked -p culprit-postgres-provider --lib`), then run the affected integration module (`cargo test --locked -p culprit-workspace --test all check_analysis::brief::`) once edits settle | `cargo fmt --all --check`; `cargo test --locked --workspace --exclude culprit-app`; `cargo clippy --locked --workspace --exclude culprit-app --all-targets -- -D warnings` |
 | Rust model or generated UI contracts | Run the binding writer and drift check above, then affected behavioral tests | Backend gates and, after generation, `cd app && bun run check` |
 | Provider registration, feature gates or embedding API | Affected workspace/plugin tests | Backend gates plus `cargo test --locked -p culprit-workspace --no-default-features --test all plugin::` and `cargo clippy --locked -p culprit-workspace --no-default-features -- -D warnings` |

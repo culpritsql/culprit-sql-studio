@@ -67,7 +67,7 @@ class GroupReplicationOwnership(unittest.TestCase):
             })
         self.assertEqual(len(self.starts(profile)), 1)
         profile.database.test.assert_called_once_with(
-            "culprit-mysql-host", POSITIVE_SELECTION, library=True, environment=profile.environment(),
+            "culprit-provider-roster", POSITIVE_SELECTION, library=True, environment=profile.environment(),
         )
         profile.database.__exit__.assert_called_once()
 

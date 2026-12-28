@@ -622,7 +622,7 @@ impl TelemetryProvider for TestProvider {
     }
 }
 #[async_trait]
-impl ProviderReads for TestProvider {
+impl culprit_workspace::ScanSource for TestProvider {
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         if matches!(self.0.scenario, Scenario::ResourceDiscoveryUnconfirmed) {
             culprit_protocol::SourceShutdown::Unconfirmed
@@ -641,11 +641,10 @@ impl ProviderReads for TestProvider {
     }
 }
 
+impl ProviderReads for TestProvider {}
+
 #[async_trait]
-impl Provider for TestProvider {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
+impl culprit_workspace::QuerySession for TestProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!()
     }
@@ -654,6 +653,13 @@ impl Provider for TestProvider {
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         unreachable!("telemetry uses its own bounded source contract")
+    }
+}
+
+#[async_trait]
+impl Provider for TestProvider {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
     }
 }
 struct TestDirectory(tempfile::TempDir);

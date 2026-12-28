@@ -40,7 +40,7 @@ impl LocalOwnQueryHistory {
         self.bytes_read
     }
     pub(super) fn captured_engine(&self) -> Result<EngineId> {
-        let Some(declared) = self.report.kind().query_history() else {
+        let Some(declared) = self.report.query_history_declaration() else {
             return Err(DeliveryProblem::InvalidContract.error());
         };
         if declared.engine != self.engine {

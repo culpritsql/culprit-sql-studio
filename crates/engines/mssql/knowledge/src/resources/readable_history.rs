@@ -170,6 +170,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn only_a_measurement_of_the_observed_role_belongs_to_a_readable_history() {
+        use crate::resources::reads::history::{Sample, fixture};
+        let history = valid_history();
+        let sample = Sample::decode(&fixture::row(&history.history.from)).unwrap();
+        let mut point = ResourceMeasurement {
+            data_io_accounting: sample.data_io_accounting,
+            at: sample.at.clone(),
+            replica_id: None,
+            replica_role: history.observed_role,
+            metrics: sample.metrics(),
+        };
+        assert!(history.accepts_point(&point));
+        point.replica_id = Some("unproven-member".into());
+        assert!(!history.accepts_point(&point));
+        point.replica_id = None;
+        point.replica_role = Some(MssqlResourceReplicaRole::NamedReplica);
+        assert!(!history.accepts_point(&point));
+        point.replica_role = None;
+        assert!(!history.accepts_point(&point));
+    }
+
+    #[test]
     fn readable_resource_history_reports_partial_coverage_when_valid_and_rejects_invalid_history() {
         let mut history = valid_history();
         assert_eq!(history.coverage_state().unwrap(), SourceState::Partial);

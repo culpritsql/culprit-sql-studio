@@ -2,12 +2,15 @@
 //!
 //! The generated list names them. Any other engine has nothing to add to the oldest transaction, and no such report.
 
-use crate::{Observation, SnapshotDraft, facts::EngineFact, telemetry::CollectionDescription};
-use culprit_check_kit::{
-    maintenance::{RetainedCleanup, RetentionSlotProof},
-    own_cleanup::ReadsCleanup,
-};
-use culprit_checks::views::cleanup::{explain_scan, finish_scan};
+#[cfg(engine_answers = "cleanup")]
+use crate::facts::EngineFact;
+use crate::{Observation, SnapshotDraft, telemetry::CollectionDescription};
+use culprit_check_kit::maintenance::{RetainedCleanup, RetentionSlotProof};
+#[cfg(engine_answers = "cleanup")]
+use culprit_check_kit::own_cleanup::ReadsCleanup;
+#[cfg(engine_answers = "cleanup")]
+use culprit_checks::views::cleanup::explain_scan;
+use culprit_checks::views::cleanup::finish_scan;
 use culprit_model::{EngineId, Result, cleanup_report::CleanupReport, resources::OpenTransaction};
 use std::{collections::BTreeSet, sync::LazyLock};
 
@@ -37,6 +40,7 @@ impl CleanupEngine {
     }
 }
 
+#[cfg(engine_answers = "cleanup")]
 fn cleanup_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> CleanupEngine
 where
     Own: ReadsCleanup<SnapshotDraft> + 'static,

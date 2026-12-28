@@ -195,7 +195,7 @@ impl TelemetryProvider for ProviderProbe {
     }
 }
 #[async_trait::async_trait]
-impl ProviderReads for ProviderProbe {
+impl crate::ScanSource for ProviderProbe {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -210,11 +210,10 @@ impl ProviderReads for ProviderProbe {
     }
 }
 
+impl ProviderReads for ProviderProbe {}
+
 #[async_trait::async_trait]
-impl Provider for ProviderProbe {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
+impl crate::QuerySession for ProviderProbe {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(unused())
     }
@@ -223,6 +222,13 @@ impl Provider for ProviderProbe {
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(unused())
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for ProviderProbe {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
     }
 }
 struct SourceProbe(Arc<Boundaries>);

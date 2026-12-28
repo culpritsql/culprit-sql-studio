@@ -59,7 +59,7 @@ impl Default for State {
 
 struct NativeAction(Arc<State>);
 #[async_trait]
-impl ProviderReads for NativeAction {
+impl culprit_workspace::ScanSource for NativeAction {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -74,15 +74,10 @@ impl ProviderReads for NativeAction {
     }
 }
 
+impl ProviderReads for NativeAction {}
+
 #[async_trait]
-impl Provider for NativeAction {
-    fn session_actions(&self) -> Vec<SessionAction> {
-        if self.0.supported.load(Ordering::Acquire) {
-            vec![SessionAction::Cancel, SessionAction::Terminate]
-        } else {
-            vec![]
-        }
-    }
+impl culprit_workspace::QuerySession for NativeAction {
     async fn live(&self) -> Result<LiveState> {
         if let Some(live) = &*self.0.live_override.lock().unwrap() {
             return Ok(live.clone());
@@ -91,6 +86,23 @@ impl Provider for NativeAction {
         live.sessions[0].action_target = Some(self.0.current.lock().unwrap().clone());
         live.session_actions = self.session_actions();
         Ok(live)
+    }
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        Err(unused())
+    }
+    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+        Err(unused())
+    }
+}
+
+#[async_trait]
+impl Provider for NativeAction {
+    fn session_actions(&self) -> Vec<SessionAction> {
+        if self.0.supported.load(Ordering::Acquire) {
+            vec![SessionAction::Cancel, SessionAction::Terminate]
+        } else {
+            vec![]
+        }
     }
     async fn interrupt_session(
         &self,
@@ -113,12 +125,6 @@ impl Provider for NativeAction {
         self.0.uncertain.store(self.0.uncertain_after_signal.load(Ordering::Acquire), Ordering::Release);
         // This is a recorded dispatch after precheck, never an atomic native generation-CAS claim.
         Ok(SessionActionOutcome::SignalSent)
-    }
-    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
-        Err(unused())
-    }
-    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
-        Err(unused())
     }
 }
 fn unused() -> Error {

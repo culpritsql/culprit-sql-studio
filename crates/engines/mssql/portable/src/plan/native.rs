@@ -77,7 +77,7 @@ impl NativePlanFacts for MssqlPlanFacts {
         plan: &PortablePlan,
         visitor: &mut culprit_model::OwnerVisitor<'_, EngineId>,
     ) -> culprit_model::OwnerWalkResult {
-        super::claim_portable_plan(plan, visitor)
+        super::claim_portable_plan(&plan.producer_fields(), visitor)
     }
 
     fn owner(&self) -> &'static EngineId {

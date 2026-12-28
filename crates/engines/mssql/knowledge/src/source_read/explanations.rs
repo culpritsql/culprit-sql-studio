@@ -1,59 +1,36 @@
 //! Explain SQL Server's follow-up answers from reopened captures and verified receipts.
 
 use super::{
-    MssqlAnswer,
-    followups::LendsFollowups,
-    output_grant::OutputGrantRetentionAnswer,
-    prerequisite::MssqlPrerequisite,
-    query_compilation::{QueryCompilationAnswer, QueryCompilationSelection},
-    relational_input::RelationalInputSelection,
-    temporary::TemporaryResourceAnswer,
+    MssqlAnswer, followups::LendsFollowups, prerequisite::MssqlPrerequisite, relational_input::RelationalInputSelection,
 };
 use crate::{
     activity::session_context::MssqlSessionContext,
-    dataset::MssqlDataset,
-    facts::{MssqlFact, snapshot::SnapshotSample as _},
-    read_sources::query_store::QUERY_COMPILATION,
-    request_work::task_space::report as task_space_report,
+    facts::{
+        MssqlFact,
+        snapshot::{OwnRow, OwnSource},
+    },
 };
-use culprit_model::{
-    Error, Result, Roster, SourceOutcome, StateSourceCoverage, coverage::read_outcome, engine_access::EngineAccess,
-    error_detail::DeliveryProblem, locate_error,
-};
+use culprit_model::{Error, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
-    CollectionTarget, DatasetFields, DiagnosticEvidenceRef,
+    DiagnosticEvidenceRef,
     activity::{ActivityLock, RequestPoint, RequestSession},
-    captured_snapshot::{CapturedPopulation as _, HeaderSource as _},
     derived_diagnosis::explanation::IncidentExplanation,
     own_explanations::{ExplainsAnswers, Reopened, ReopenedCapture as _, ReportsCachedPlans},
     own_followups::FollowupRecord as _,
-    own_rows::{HostRow, HostSource, Lends, LendsMut, StoredRow as _},
+    own_rows::{HostSource, Lends},
 };
+mod rows;
+use rows::AnswerRows;
 
 fn invalid() -> Error {
     DeliveryProblem::Integrity.error()
 }
 
-fn sole_coverage<Source: HostSource>(source: &Source) -> Result<&StateSourceCoverage> {
-    let header = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
-    if !header.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
-    let [coverage] = header.sources.as_slice() else {
-        return Err(locate_error!(invalid()));
-    };
-    Ok(coverage)
-}
-
-type VerifiedEntry<'r, Host> =
-    (DiagnosticEvidenceRef, &'r <<Host as culprit_protocol::own_followups::FollowupHost>::Capture as HostSource>::Row);
-
-fn verified_entries<'r, Host>(result: Host::Original<'r>) -> Result<Vec<VerifiedEntry<'r, Host>>>
+fn verified_rows<'r, Host>(result: Host::Original<'r>) -> Result<AnswerRows<'r, Host::Capture>>
 where
     Host: ReportsCachedPlans,
-    Host::Capture: HostSource,
+    Host::Capture: OwnSource,
 {
-    let source = result.source();
     let entries = result
         .rows()?
         .into_iter()
@@ -62,25 +39,7 @@ where
             Ok((receipt, row))
         })
         .collect::<Result<Vec<_>>>()?;
-    source.validate_population(entries.iter().map(|(_, row)| *row), result.is_complete())?;
-    Ok(entries)
-}
-
-fn verified_observations<'r, Host>(
-    result: Host::Original<'r>,
-    name: &str,
-) -> Result<(SourceOutcome, Vec<&'r <Host::Capture as HostSource>::Row>)>
-where
-    Host: ReportsCachedPlans,
-    Host::Capture: HostSource,
-{
-    let source = result.source();
-    let header = source.operational_header().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    let coverage = header.sources.iter().find(|entry| entry.source == name).ok_or_else(|| locate_error!(invalid()))?;
-    let entries = verified_entries::<Host>(result)?;
-    let matching = entries.iter().filter(|(_, row)| row.sample().source.as_str() == name).count();
-    let outcome = read_outcome(coverage, matching, result.is_complete())?;
-    Ok((outcome, entries.into_iter().map(|(_, row)| row).collect()))
+    AnswerRows::checked(result.source(), entries, result.is_complete())
 }
 
 fn row_of<'r, Host, Own, T: 'r>(
@@ -114,13 +73,13 @@ where
     record.own_fact().and_then(Lends::lend).map(Some).ok_or_else(|| locate_error!(invalid()))
 }
 
-fn while_readable<'r, Host: ReportsCachedPlans>(
-    result: Host::Original<'_>,
+fn while_readable<'r, Record>(
+    record: impl Fn(&DiagnosticEvidenceRef) -> Result<Option<Record>>,
     rows: impl IntoIterator<Item = &'r DiagnosticEvidenceRef>,
     explain: impl FnOnce() -> IncidentExplanation,
 ) -> Result<IncidentExplanation> {
     for row in rows {
-        if result.record(row)?.is_none() {
+        if record(row)?.is_none() {
             return Ok(IncidentExplanation::default());
         }
     }
@@ -131,8 +90,8 @@ impl<Host, N, L: ActivityLock, Source, Row> ExplainsAnswers<Host> for MssqlFact<
 where
     N: RequestSession + Lends<MssqlSessionContext>,
     Host: ReportsCachedPlans<Capture = Source> + LendsFollowups<Self, N, L>,
-    Source: HostSource<Row = Row, NativeDataset: From<MssqlDataset> + PartialEq + Copy> + Lends<Self>,
-    Row: HostRow<Source = Source, Session = N, Lock = L> + Lends<Self> + LendsMut<Self>,
+    Source: OwnSource<Row = Row>,
+    Row: OwnRow<Source = Source, Session = N, Lock = L>,
     RequestPoint<N, L>: Clone + PartialEq,
     Self: 'static,
 {
@@ -141,14 +100,18 @@ where
         reopened: &Reopened<'_, Host, MssqlPrerequisite<RequestPoint<N, L>>, MssqlAnswer>,
     ) -> Result<IncidentExplanation> {
         let (result, roster) = (reopened.read, reopened.roster);
+        let record = |reference: &DiagnosticEvidenceRef| result.record(reference);
         match answer {
-            MssqlAnswer::TemporaryResources(answer) => Self::explain_temporary::<Host>(result, answer, roster),
-            MssqlAnswer::QueryCompilation(answer) => Self::explain_query_compilation::<Host>(result, answer, roster),
+            MssqlAnswer::TemporaryResources(answer) => {
+                let report = verified_rows::<Host>(result)?.task_space(roster)?;
+                answer.explained_from(report, |row| row_of::<Host, Self, _>(result, row, Self::task_space))
+            }
+            MssqlAnswer::QueryCompilation(answer) => verified_rows::<Host>(result)?.compilation(answer, roster, record),
             MssqlAnswer::RecentCompilations(answer) => {
-                while_readable::<Host>(result, answer.result_rows(), || answer.retained_explanation())
+                while_readable(record, answer.result_rows(), || answer.retained_explanation())
             }
             MssqlAnswer::LogRate(answer) => {
-                while_readable::<Host>(result, answer.result_rows(), || answer.retained_explanation())
+                while_readable(record, answer.result_rows(), || answer.retained_explanation())
             }
             MssqlAnswer::WorkerStarvation(answer) => row_of::<Host, Self, _>(result, &answer.point, |fact| {
                 if let Self::MssqlWorkerStarvation(point) = fact { Some(point.as_ref()) } else { None }
@@ -177,7 +140,7 @@ where
                 .map_or_else(|| Ok(IncidentExplanation::default()), |point| answer.retained_explanation(point))
             }
             MssqlAnswer::OutputGrantRetention(answer) => {
-                Self::explain_output_grant::<Host>(reopened.proof, result, answer, roster)
+                verified_rows::<Host>(result)?.output_grant(reopened.proof, answer, roster)
             }
             MssqlAnswer::StatementDefinitions(answer) => {
                 answer.explained_from(|row| own_fact_of::<Host, Self>(result, row))
@@ -186,79 +149,5 @@ where
     }
 }
 
-impl<N, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
-where
-    N: RequestSession + Lends<MssqlSessionContext>,
-    RequestPoint<N, L>: Clone + PartialEq,
-    Self: 'static,
-{
-    fn explain_temporary<Host>(
-        result: Host::Original<'_>,
-        answer: &TemporaryResourceAnswer,
-        roster: &Roster,
-    ) -> Result<IncidentExplanation>
-    where
-        Host: ReportsCachedPlans<Capture = Source> + LendsFollowups<Self, N, L>,
-        Source: HostSource<Row = Row, NativeDataset: From<MssqlDataset> + PartialEq + Copy> + Lends<Self>,
-        Row: HostRow<Source = Source, Session = N, Lock = L> + Lends<Self> + LendsMut<Self>,
-    {
-        let source = result.source();
-        let (target, _) = source.target_partition();
-        if !matches!(target, CollectionTarget::Database(db) if db.engine == crate::ID) {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
-        }
-        let owner = roster.require(&target.engine())?;
-        EngineAccess::admitted(owner).require_owner(&crate::ID)?;
-        let header = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
-        if header.dataset != DatasetFields::Native(MssqlDataset::TaskSpace.into()) {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
-        }
-        let coverage = sole_coverage(source)?;
-        let entries = verified_entries::<Host>(result)?;
-        let tasks = entries
-            .iter()
-            .map(|(_, row)| row.native_fact().and_then(Self::task_space).ok_or_else(|| locate_error!(invalid())))
-            .collect::<Result<Vec<_>>>()?;
-        let outcome = read_outcome(coverage, tasks.len(), result.is_complete())?;
-        let context = source.operational_context()?;
-        let report = task_space_report::explain_capture(&tasks, &outcome, &context)?;
-        answer.explained_from(report, |row| row_of::<Host, Self, _>(result, row, Self::task_space))
-    }
-
-    fn explain_query_compilation<Host>(
-        result: Host::Original<'_>,
-        answer: &QueryCompilationAnswer,
-        roster: &Roster,
-    ) -> Result<IncidentExplanation>
-    where
-        Host: ReportsCachedPlans<Capture = Source> + LendsFollowups<Self, N, L>,
-        Source: HostSource<Row = Row, NativeDataset: From<MssqlDataset> + PartialEq + Copy> + Lends<Self>,
-        Row: HostRow<Source = Source, Session = N, Lock = L> + Lends<Self> + LendsMut<Self>,
-    {
-        let (outcome, observations) = verified_observations::<Host>(result, QUERY_COMPILATION.id)?;
-        let context = result.source().operational_context()?;
-        let engine = EngineAccess::admitted(roster.require(&context.target.engine())?);
-        let selected_present = match &answer.selection {
-            QueryCompilationSelection::Observed { observation, .. } => result.record(observation)?.is_some(),
-            _ => true,
-        };
-        answer.explain_reopened(&context, &observations, &outcome, selected_present, engine)
-    }
-
-    fn explain_output_grant<Host>(
-        proof: &MssqlPrerequisite<RequestPoint<N, L>>,
-        result: Host::Original<'_>,
-        answer: &OutputGrantRetentionAnswer,
-        roster: &Roster,
-    ) -> Result<IncidentExplanation>
-    where
-        Host: ReportsCachedPlans<Capture = Source> + LendsFollowups<Self, N, L>,
-        Source: HostSource<Row = Row, NativeDataset: From<MssqlDataset> + PartialEq + Copy> + Lends<Self>,
-        Row: HostRow<Source = Source, Session = N, Lock = L> + Lends<Self> + LendsMut<Self>,
-    {
-        let source = result.source();
-        let coverage = sole_coverage(source)?;
-        let entries = verified_entries::<Host>(result)?;
-        answer.explain_reopened(proof, source, coverage, result.is_complete(), &entries, roster)
-    }
-}
+#[cfg(test)]
+mod tests;

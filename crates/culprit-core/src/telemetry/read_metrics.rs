@@ -1,6 +1,11 @@
 //! Bind native session authority and its display projection to shared read accounting.
 
+#[cfg(not(engine_owns = "session_work"))]
+mod no_session_work;
+#[cfg(engine_owns = "session_work")]
 mod session_work;
+#[cfg(not(engine_owns = "session_work"))]
+use no_session_work as session_work;
 pub use session_work::NativeSessionReadWork;
 
 pub type ReadWorkMetrics = culprit_protocol::read_metrics::ReadWorkMetrics<NativeSessionReadWork>;

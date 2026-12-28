@@ -155,6 +155,27 @@ mod tests {
     }
 
     #[test]
+    fn only_scan_ids_with_a_complete_clock_are_safe_to_show() {
+        for id in ["2026-03-08T11:15:29Z", "20260308T111529Z", "20260308T111529.1Z", "20260308T111529.123456789Z"] {
+            assert!(is_timestamp_scan_id(id), "{id:?}");
+        }
+        for id in [
+            "",
+            "20260229T111529Z",
+            "20260308X111529Z",
+            "20260308T111529X",
+            "20260308T111529.Z",
+            "20260308T111529 Z",
+            "20260308T111529.1 Z",
+            "20260308T111529.1234567890Z",
+            "20260308T111529.secretZ",
+            "20260308T11152éZ",
+        ] {
+            assert!(!is_timestamp_scan_id(id), "{id:?}");
+        }
+    }
+
+    #[test]
     fn only_a_bounded_measurement_survives_as_a_number() {
         for text in ["0", " -1.02 ", "2,145", "1_000.1", "3 000", "1\u{a0}200", "4\u{202f}500"] {
             assert!(is_exact_measurement(text), "{text:?}");

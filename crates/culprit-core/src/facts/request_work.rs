@@ -1,10 +1,14 @@
 //! How each engine follows a running request. The engine of a capture says it, because an empty or partial read has no row
 //! that could.
 
+#[cfg(engine_answers = "request_work")]
 use super::EngineFact;
 use crate::{Observation, telemetry::ActivityRequestFocus};
-use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkGuidance};
+#[cfg(engine_answers = "request_work")]
+use culprit_check_kit::request_work::OwnRequestWork;
+use culprit_check_kit::request_work::RequestWorkGuidance;
 use culprit_model::{ActivityKey, ActivityScopeBasis, EngineId, identity::NativeIdentity};
+#[cfg(engine_answers = "request_work")]
 use culprit_protocol::own_rows::Lends;
 use std::sync::LazyLock;
 
@@ -50,6 +54,7 @@ impl RequestWorkRules {
     }
 }
 
+#[cfg(engine_answers = "request_work")]
 fn rules_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> RequestWorkRules
 where
     Own: OwnRequestWork + 'static,

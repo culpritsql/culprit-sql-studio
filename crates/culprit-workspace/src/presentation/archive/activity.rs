@@ -15,26 +15,12 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
     /// A report that only its own engine has, which words it as text and as JSON.
     pub(super) fn engine_report(&mut self, asked: ArchivedReport, captures: &ReadCaptures) -> Result<()> {
         let kind = archived_report(asked).ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-        let companions = match asked.primary {
-            Some(WarehousePrimary::PageWaits) => {
-                ReportCompanions { activity: captures.activity.as_ref(), ..Default::default() }
-            }
-            Some(WarehousePrimary::CacheEntryMemory) => {
-                ReportCompanions { baseline: captures.baseline.as_ref(), ..Default::default() }
-            }
-            Some(WarehousePrimary::QueryCompilation) => ReportCompanions {
-                baseline: captures.baseline.as_ref(),
-                query_definitions: captures.definitions.as_ref(),
-                ..Default::default()
-            },
-            Some(WarehousePrimary::CachedStatements) => {
-                ReportCompanions { object_definitions: captures.definitions.as_ref(), ..Default::default() }
-            }
-            Some(WarehousePrimary::QueryRuntime) => {
-                ReportCompanions { query_definitions: captures.definitions.as_ref(), ..Default::default() }
-            }
-            Some(WarehousePrimary::MaintenanceProgress) | None => ReportCompanions::default(),
-        };
+        let companions = ReportCompanions::from_archive(
+            asked.primary,
+            captures.activity.as_ref(),
+            captures.baseline.as_ref(),
+            captures.definitions.as_ref(),
+        )?;
         let collected = resources::engine_report_with_in(self.capture, companions, self.roster, kind)?;
         let mut text = collected.report.text().only()?;
         match asked.primary {

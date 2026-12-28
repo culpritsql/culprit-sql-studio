@@ -1,6 +1,6 @@
 [package]
 name = "culprit-provider-contract"
-description = "What an engine's adapter offers to a Culprit host"
+description = "Engine-native provider operations and observed construction"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,9 +11,6 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
-async-trait.workspace = true
-culprit-core.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-protocol.workspace = true
 culprit-read.workspace = true

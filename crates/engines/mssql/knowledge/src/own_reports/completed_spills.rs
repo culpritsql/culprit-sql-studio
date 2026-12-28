@@ -24,7 +24,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     DatabaseIdentity, Result, ServerInfo, SourceOutcome, disclosure::SqlDisclosure, error_detail::DeliveryProblem,
-    locate_error, message, plan::digest, valid_digest, without_secrets,
+    locate_error, message, plan::digest,
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
@@ -120,9 +120,8 @@ pub fn shown(view: &CompletedSpillReport, policy: SqlDisclosure) -> Value {
     try_shown(view, policy).unwrap_or(Value::Null)
 }
 
-pub fn try_shown(view: &CompletedSpillReport, policy: SqlDisclosure) -> Result<Value> {
-    let entries =
-        view.entries.iter().take(SHOWN_ENTRY_LIMIT).map(|entry| point(entry, policy)).collect::<Result<Vec<_>>>()?;
+pub fn try_shown(view: &CompletedSpillReport, _: SqlDisclosure) -> Result<Value> {
+    let entries = view.entries.iter().take(SHOWN_ENTRY_LIMIT).map(point).collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "title": view.title, "summary": view.summary,
         "sources": shown_sources(&view.sources), "read_complete": view.read_complete,
@@ -151,11 +150,10 @@ pub fn shown_sources(sources: &[SourceOutcome]) -> Vec<Value> {
         .collect()
 }
 
-pub fn point(entry: &CompletedSpillEntry, policy: SqlDisclosure) -> Result<Value> {
+fn point(entry: &CompletedSpillEntry) -> Result<Value> {
     let mut value = entry_details(entry);
-    value["reference"] = spill_reference(&entry.observation, policy)?;
-    value["definition_reference"] =
-        json!(entry.definition.as_ref().map(|item| spill_reference(item, policy)).transpose()?);
+    value["reference"] = spill_reference(&entry.observation)?;
+    value["definition_reference"] = json!(entry.definition.as_ref().map(spill_reference).transpose()?);
     value["statement_preview_truncated"] = json!(entry.statement_preview_truncated);
     Ok(value)
 }
@@ -169,19 +167,14 @@ pub fn entry_details(entry: &CompletedSpillEntry) -> Value {
     })
 }
 
-pub fn spill_reference(reference: &CompletedSpillReference, policy: SqlDisclosure) -> Result<Value> {
+fn spill_reference(reference: &CompletedSpillReference) -> Result<Value> {
     if !reference.is_valid_with(DiagnosticEvidenceRef::can_be_opened) {
         return Err(DeliveryProblem::Integrity.error());
     }
     Ok(match reference {
         CompletedSpillReference::NativeRead { read_key, observation_key } => {
-            let obs_ref = if policy.allows_original() || valid_digest(observation_key) {
-                observation_key.clone()
-            } else {
-                without_secrets(observation_key).into_owned()
-            };
             json!({
-                "kind": "native-read", "read_reference": read_key, "observation_reference": obs_ref,
+                "kind": "native-read", "read_reference": read_key, "observation_reference": observation_key,
             })
         }
         CompletedSpillReference::Captured { reference } => json!({ "kind": "captured", "reference": reference.key()? }),

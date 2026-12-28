@@ -34,6 +34,24 @@ class EngineRosterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate engine tag"):
             roster.parse_manifest(self.data)
 
+    def test_selecting_a_capability_does_not_install_unselected_engines(self):
+        for render, package in (
+            (roster.render_cargo, lambda owner: owner.package),
+            (roster.render_knowledge_cargo, lambda owner: owner.knowledge.package),
+        ):
+            cargo = tomllib.loads(render(self.manifest))
+            features = cargo["features"]
+            self.assertEqual(features["default"], ["all-engines"])
+            self.assertEqual(features["all-engines"], sorted(o.tag for o in self.manifest.owners))
+            for owner in self.manifest.owners:
+                dependency = package(owner)
+                self.assertTrue(cargo["dependencies"][dependency]["optional"])
+                self.assertEqual(features[owner.tag], [f"dep:{dependency}"])
+                for capability in ("native-profile", "plan-codecs"):
+                    if capability in features:
+                        self.assertIn(f"{dependency}?/{capability}", features[capability])
+                        self.assertNotIn(f"{dependency}/{capability}", features[capability])
+
     def test_documented_sql_syntax_is_independent_of_the_public_unions(self):
         engines = {owner["tag"]: owner for owner in self.data["engines"]}
         self.assertEqual(engines["yugabyte"]["sql_syntax"], "postgres")
@@ -69,6 +87,9 @@ class EngineRosterTests(unittest.TestCase):
             source = root / roster.MANIFEST
             source.parent.mkdir(parents=True)
             source.write_bytes(self.source.read_bytes())
+            for path in roster.application_manifests(self.manifest, roster.ROOT):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes((roster.ROOT / path).read_bytes())
             app_binding = root / "app/src/gen/Engine.ts"
             app_binding.parent.mkdir(parents=True)
             app_binding.write_bytes(b"untouched")
@@ -174,8 +195,8 @@ class EngineRosterTests(unittest.TestCase):
             for row in owner.plan_codecs:
                 self.assertIn(f"::{roster.codec_name('CODEC', row.tag)}", emitted)
         features = tomllib.loads(roster.render_cargo(self.manifest))["features"]
-        self.assertEqual(features["default"], [])
-        self.assertEqual(features["plan-codecs"], sorted(f"{owner.package}/plan-codecs" for owner in self.manifest.owners))
+        self.assertEqual(features["default"], ["all-engines"])
+        self.assertEqual(features["plan-codecs"], sorted(f"{owner.package}?/plan-codecs" for owner in self.manifest.owners))
         self.assertTrue(all(entry.endswith("/native-profile") for entry in features["native-profile"]))
 
     def test_every_engine_has_a_place_among_the_facts_and_answers_only_its_groups(self):
@@ -193,9 +214,9 @@ class EngineRosterTests(unittest.TestCase):
         self.assertNotIn("$none", every)
 
     def test_every_engine_is_in_the_list_of_those_that_answer_for_themselves(self):
-        _, listed = roster.render_knowledge_union(self.manifest).split("pub static ENGINES")
+        _, listed = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_policies")
         for owner in self.manifest.owners:
-            self.assertEqual(listed.count(f"    &{owner.tag.replace('-', '_')}::own_policies::ENGINE,\n"), 1)
+            self.assertEqual(listed.count(f"    &$crate::{owner.tag.replace('-', '_')}::own_policies::ENGINE,\n"), 1)
 
     def test_only_an_engine_whose_server_counts_its_statements_has_a_report_of_them(self):
         _, listed = roster.render_knowledge_union(self.manifest).split("    (counted, $each:ident) => {")
@@ -228,6 +249,7 @@ class EngineRosterTests(unittest.TestCase):
         nobody = deepcopy(self.data)
         for row in nobody["engines"]:
             row["knowledge"].pop("reports", None)
+            row["knowledge"].pop("query_histories", None)
         self.assertNotIn("engine_reports", roster.render_knowledge_union(roster.parse_manifest(nobody)))
 
     def test_only_an_engine_with_a_history_of_its_server_s_resources_keeps_and_explains_one(self):
@@ -351,6 +373,21 @@ class EngineRosterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "room for the remote reads of one engine"):
                 roster.parse_manifest(changed)
 
+    def test_saved_query_histories_are_independent_of_counting_remote_reads(self):
+        knowledge = {row["tag"]: row["knowledge"] for row in self.data["engines"]}
+        knowledge["mssql"].pop("query_histories")
+        knowledge["mysql"]["query_histories"] = True
+        manifest = roster.parse_manifest(self.data)
+        bindings = roster.render_knowledge_union(manifest).split("fn query_histories()")[1].split("macro_rules!")[0]
+        self.assertIn("engine: $crate::mysql::ID,", bindings)
+        self.assertNotIn("engine: $crate::mssql::ID,", bindings)
+        selection = roster.render_core_selection(manifest)
+        self.assertIn('capability("engine_owns", "query_histories", MYSQL);', selection)
+        self.assertIn('capability("engine_owns", "remote_reads", MSSQL);', selection)
+        knowledge["sqlite"]["query_histories"] = True
+        with self.assertRaisesRegex(ValueError, "requires an owner of reports"):
+            roster.parse_manifest(self.data)
+
     def test_exactly_one_engine_counts_the_work_of_a_session(self):
         path = next(f"{owner.tag}::{owner.knowledge.session_work}" for owner in self.manifest.owners if owner.knowledge.session_work)
         self.assertIn(f"pub type SessionWork = {path};", roster.render_knowledge_union(self.manifest))
@@ -465,9 +502,10 @@ class EngineRosterTests(unittest.TestCase):
                 self.assertEqual(own.count(method), 1, (union, method))
                 answers = own.split(method)[1].split("            }")[0]
                 for variant in asking:
-                    self.assertIn(f"Self::{variant}(own) => ::culprit_protocol::own_focus::{call},", answers, (union, method))
-                nobody = " | ".join(f"Self::{variant}(_)" for variant in without)
-                self.assertEqual(answers.count(f"{nobody} => {nothing}," if nobody else "(_)"), 1 if nobody else 0, (union, method))
+                    self.assertIn(f"Self::{variant}(ref own) => ::culprit_protocol::own_focus::{call},", answers, (union, method))
+                for variant in without:
+                    self.assertIn(f"Self::{variant}(_) => {nothing},", answers)
+                self.assertEqual(answers.count("(_)"), len(without), (union, method))
                 self.assertNotIn(" _ =>", answers, "a new engine has to say whether it asks")
 
     def test_only_the_engine_of_an_incident_plans_its_own_questions(self):
@@ -491,7 +529,7 @@ class EngineRosterTests(unittest.TestCase):
             path = f"<$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.focus}<$Request> as "
             for call, into in (("::read(own, read)", f"answer.found.map($Answer::{owner.variant})"),
                                ("::has_rows_of(own, read, saved)", f"($Fact::{owner.variant}(own), $Answer::{owner.variant}(saved))"),
-                               ("::is_about(&own, saved)", f"$Answer::{owner.variant}(saved)"),
+                               ("::is_about(&own, saved)", f"$Answer::{owner.variant}(ref saved)"),
                                ("::called_for_by(&own)", f"map($Recipe::{owner.variant})"), ("::finds_incidents(own)", "Some(")):
                 lines = [line for line in questions.splitlines() if call in line and path in line]
                 self.assertEqual([into in line for line in lines], [True] * asks, (owner.tag, call))
@@ -518,7 +556,7 @@ class EngineRosterTests(unittest.TestCase):
                 self.assertEqual(union.count(f"            {owner.variant}({path}),"), own, (part, owner.tag))
                 self.assertEqual(union.count(f"impl From<{path}> for {into} "), own, (part, owner.tag))
                 answered = 0 if part == "diagnostics" else own
-                self.assertEqual(union.count(f"Self::{owner.variant}(own) => "), answered, (part, owner.tag))
+                self.assertEqual(union.count(f"Self::{owner.variant}(ref own) => "), answered, (part, owner.tag))
 
     def test_engines_that_record_a_session_alike_share_one_variant_and_each_answers_the_census(self):
         text = roster.render_knowledge_union(self.manifest)
@@ -530,11 +568,41 @@ class EngineRosterTests(unittest.TestCase):
             own, path = owner.knowledge.session, recorded.get(owner.knowledge.session_of or owner.tag)
             self.assertEqual(union.count(f"            {owner.variant}({path}),"), 1 if own else 0, owner.tag)
             self.assertEqual(union.count(f"own_rows::Lends<{path}> for $union "), 1 if path else 0, owner.tag)
+            self.assertEqual(union.count(f"impl From<{path}> for $union "), 1 if path else 0, owner.tag)
+            if owner.knowledge.session_of:
+                path = path.replace(f"$crate::{owner.knowledge.session_of}::", f"$crate::{owner.tag}::")
+                self.assertIn(f'#[cfg(all(feature = "{owner.tag}", not(feature = "{owner.knowledge.session_of}")))]', union)
             self.assertEqual(census.count(f"$each::<{path}>($crate::{owner.tag}::ID),"), 1 if path else 0, owner.tag)
         nobody = deepcopy(self.data)
         next(row for row in nobody["engines"] if row["tag"] == "yugabyte")["knowledge"]["session_of"] = "sqlite"
         with self.assertRaisesRegex(ValueError, "session_of must name an engine with a session of its own"):
             roster.parse_manifest(nobody)
+
+    def test_a_shared_type_keeps_its_wire_variant_whichever_family_members_are_installed(self):
+        knowledge = {row["tag"]: row["knowledge"] for row in self.data["engines"]}
+        knowledge["mysql"]["kept_of"] = {"command": "postgres"}
+        union = roster.render_knowledge_union(roster.parse_manifest(self.data))
+        # Neither the original producer nor another selected member needs to be a dependency.
+        path = knowledge["postgres"]["kept"]["command"]
+        for tag, guard in (
+            ("postgres", 'feature = "postgres"'),
+            ("yugabyte", 'all(feature = "yugabyte", not(feature = "postgres"))'),
+            ("mysql", 'all(feature = "mysql", not(any(feature = "postgres", feature = "yugabyte")))'),
+        ):
+            expected = f'#[cfg({guard})]\n            Postgres(Box<$crate::{tag}::{path}>),'
+            self.assertIn(expected, union)
+        knowledge["mysql"]["kept_of"] = {"command": "yugabyte"}
+        with self.assertRaisesRegex(ValueError, "kept_of.command must name an engine with a command type of its own"):
+            roster.parse_manifest(self.data)
+
+    def test_a_shared_scan_borrows_and_updates_the_same_family_variant(self):
+        owner = next(row["knowledge"] for row in self.data["engines"] if row["tag"] == "sqlite")
+        owner["kept_of"] = {"scan": "mssql"}
+        union = roster.render_knowledge_union(roster.parse_manifest(self.data))
+        places = union.split("macro_rules! engine_places")[1].split("macro_rules!")[0]
+        place = places.split("engine: $crate::sqlite::ID,")[1].split("}),")[0]
+        self.assertIn("recorded: |fact: &$recorded| match fact { $recorded::Mssql(own)", place)
+        self.assertIn("recorded_mut: |fact: &mut $recorded| match fact { $recorded::Mssql(own)", place)
 
     def test_an_engine_that_saves_its_settings_answers_for_its_own_formats(self):
         text = roster.render_knowledge_union(self.manifest)
@@ -554,12 +622,12 @@ class EngineRosterTests(unittest.TestCase):
                 path = f"$crate::{owner.tag}::{owner.knowledge.kept.get(place)}"
                 known = place in owner.knowledge.kept
                 self.assertEqual(f"{owner.variant}(Box<{path}>)" in union, known, (place, owner.tag))
-                self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::ShareOwn::share" in union, known)
-                self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::OwnTable::parts" in union,
+                self.assertEqual(f"Self::{owner.variant}(ref mut own) => ::culprit_model::own_facts::ShareOwn::share" in union, known)
+                self.assertEqual(f"Self::{owner.variant}(ref own) => ::culprit_model::own_facts::OwnTable::parts" in union,
                                  known and place == "table")
-                self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::DescribesScan::has_plan_cache" in union,
+                self.assertEqual(f"Self::{owner.variant}(ref own) => ::culprit_model::own_facts::DescribesScan::has_plan_cache" in union,
                                  known and place == "scan")
-                self.assertEqual(f"Self::{owner.variant}(own) => ::culprit_model::own_facts::OwnQuery::compilation_memory" in union,
+                self.assertEqual(f"Self::{owner.variant}(ref own) => ::culprit_model::own_facts::OwnQuery::compilation_memory" in union,
                                  known and place == "query")
 
     def test_replica_roles_and_retained_plans_belong_only_to_engines_that_declare_them(self):
@@ -570,7 +638,7 @@ class EngineRosterTests(unittest.TestCase):
         reports = text.split("macro_rules! engine_reports")[1].split("macro_rules!")[0]
         diagnoses = text.split("macro_rules! engine_diagnoses")[1].split("macro_rules!")[0]
         self.assertIn("OwnReport::try_shown(own, policy)", reports)
-        self.assertIn("ExplainsDiagnosis::<Source, Request>::explain(own, read)", diagnoses)
+        self.assertIn("ExplainsDiagnosis::<$Source, $Request>::explain(own, read)", diagnoses)
         for owner in self.manifest.owners:
             module = f"$crate::{owner.tag.replace('-', '_')}"
             role_path = f"{module}::{owner.knowledge.replica_role}"
@@ -637,6 +705,9 @@ class EngineRosterTests(unittest.TestCase):
             ({"kept": {"table": "table()"}}, "table must be the path of a Rust type"),
             ({"session": "session"}, "session must be the path of a Rust type"),
             ({"session": "sessions::Session", "session_of": "mysql"}, "session_of must stand alone"),
+            ({"session_of": []}, "session_of must name a producer"),
+            ({"kept_of": {"query": None}}, "kept_of must name a producer"),
+            ({"kept": {"query": "Family"}, "kept_of": {"query": "mysql"}}, "cannot also name a producer"),
             ({"session": None, "session_of": "sqlite"}, "session must be the path of a Rust type"),
             ({"settings": ["Format"]}, "settings must be the path of a Rust type"),
             ({"kept": {"column": "Column"}}, "kept must name types for scan, table, index, query, retries, command, wait"),

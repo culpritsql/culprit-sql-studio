@@ -15,7 +15,7 @@ use culprit_model::{
     t,
 };
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_provider_contract::ProviderDeclaration;
+use culprit_provider_roster::ProviderDeclaration;
 
 /// What the package of an engine's adapter says about itself.
 type Declare = fn() -> ProviderDeclaration;

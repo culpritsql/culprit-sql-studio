@@ -47,6 +47,10 @@ impl CollectionDescription {
     }
 }
 
+#[cfg_attr(
+    not(engine_answers = "every"),
+    expect(unreachable_code, unused_variables, reason = "EngineFact is uninhabited in a host without native engines.")
+)]
 pub fn recovery_source_read(
     point: impl Into<EngineFact>,
     focus: &SourceReadFocus,

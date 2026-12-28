@@ -309,7 +309,7 @@ impl<'a, Source: HostSource, Request> DiagnosisRead<'a, Source, Request> {
 
     pub fn observations_for<'b>(&'b self, source_id: &'b str) -> impl Iterator<Item = &'a Source::Row> + 'b {
         use crate::own_rows::StoredRow as _;
-        self.rows.iter().map(|(_, row)| *row).filter(move |row| row.sample().source.as_str() == source_id)
+        self.rows.iter().map(|(_, row)| *row).filter(move |row| row.sample().is_from(source_id))
     }
 
     pub fn sole_outcome(&self) -> Result<culprit_model::SourceOutcome> {

@@ -3,10 +3,9 @@
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
-use culprit_core::telemetry::fixture::{cases::*, recorded::*};
+use culprit_core::telemetry::fixture::{cases::*, recorded::*, scope_selection};
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, plan::digest, time::SourceContinuity};
-use culprit_protocol::collection_selection::SelectionTarget as _;
 use culprit_protocol::source_observation::ScopeProof;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionStatus, CollectionSubject,
@@ -320,17 +319,13 @@ pub fn fixture_collection_selection(source: &CollectionDescription) -> Collectio
             result.focus.clone().expect("focused native current-work fixture"),
         );
     }
-    if let Some(selection) = source.recorded_scope().and_then(|scope| scope.selection_from_scope(|fact| fact)) {
+    if let Some(selection) = scope_selection::snapshot(source) {
         return selection;
     }
     match &source.observation {
-        SourceObservation::SampleHistory { header, scope, .. } => scope
-            .as_ref()
-            .and_then(|scope| scope.selection_from_scope(|fact| fact))
-            .unwrap_or_else(|| CollectionSelection::ResourceHistory {
-                from: header.from().to_owned(),
-                until: header.until().to_owned(),
-            }),
+        SourceObservation::SampleHistory { header, .. } => {
+            CollectionSelection::ResourceHistory { from: header.from().to_owned(), until: header.until().to_owned() }
+        }
         SourceObservation::Activity { header: None, scope: None, .. } => CollectionSelection::plain_activity(),
         SourceObservation::QueryHistory(history) => CollectionSelection::QueryHistory {
             from: history.interval.from.clone(),
@@ -342,6 +337,33 @@ pub fn fixture_collection_selection(source: &CollectionDescription) -> Collectio
         _ => panic!("local fixture requires an original history, Activity or snapshot read"),
     }
 }
+
+fn fixture_request(source: &CollectionDescription, selection: CollectionSelection) -> CollectionRequest {
+    CollectionRequest {
+        subject: match &source.target {
+            CollectionTarget::ConfiguredConnection(_) => panic!("native fixture cannot represent collector control"),
+            CollectionTarget::Database(_) => CollectionSubject::Database,
+            CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
+        },
+        selection,
+        budget: CollectionBudget::default(),
+    }
+}
+
+#[test]
+fn replay_uses_the_captured_source_target_and_history_bounds() {
+    for (source, _) in [
+        table_memory_evidence(TableMemoryCase::Exact),
+        full_text_population_evidence(FullTextPopulationCase::Processing),
+        columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States),
+        pool_settings_evidence(PoolSettingsCase::Exact),
+        managed_instance_resource_case(ManagedInstanceResourceCase::Complete),
+    ] {
+        let request = fixture_request(&source, fixture_collection_selection(&source));
+        source.matches_request(&request).unwrap();
+    }
+}
+
 async fn collect_original(
     outbox: &mut Outbox,
     source: CollectionDescription,
@@ -369,15 +391,7 @@ async fn collect_original_mode(
     acquisition: Option<SourceAcquisitionCase>,
     (connection, route): (&str, Option<crate::collector::outbox::CaptureRoute<'_>>),
 ) -> (PathBuf, CollectionManifest) {
-    let request = CollectionRequest {
-        subject: match &source.target {
-            CollectionTarget::ConfiguredConnection(_) => panic!("native fixture cannot represent collector control"),
-            CollectionTarget::Database(_) => CollectionSubject::Database,
-            CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
-        },
-        selection,
-        budget: CollectionBudget::default(),
-    };
+    let request = fixture_request(&source, selection);
     let closed = Arc::new(AtomicBool::new(false));
     let factory = OriginalSource { source, records, shutdown, closed: closed.clone(), acquisition };
     let mut lease = match route {

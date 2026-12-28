@@ -2,11 +2,9 @@
 //! tool result never floods the agent's context.
 
 use culprit_model::{check_evidence::unlisted_findings, without_secrets};
-use std::collections::BTreeMap;
 
 use culprit_core::{Changes, Finding, LiveState, QueryStat, Report, ResolvedReport, Workload};
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::events::qualified_subject;
 use culprit_model::{
     Severity,
     error::{Error, Result},
@@ -18,13 +16,16 @@ use culprit_portable_roster::PlanView;
 #[cfg(test)]
 use culprit_workspace::AgentAccess;
 use culprit_workspace::presentation::{
-    catalog::NativeCatalog,
     findings,
     records::{self, FindingDetail, QueryDetail},
 };
 use serde_json::{Value, json};
 
 use culprit_checks::query_ranking::QueryOrder;
+mod schema;
+pub use schema::schema;
+#[cfg(test)]
+use schema::{index_usage, selected_tables};
 #[cfg(test)]
 mod columnstore_tests;
 #[cfg(test)]
@@ -276,186 +277,6 @@ pub fn live(live: &LiveState, policy: SqlDisclosure) -> Result<Value> {
     Ok(answer)
 }
 
-/// A user may select a table using a name from the list or SQL identifier syntax.
-/// Resolve that selector once. The returned catalog spelling owns every evidence join.
-fn selected_tables<'a>(
-    tables: &'a [culprit_core::TableStat],
-    wanted: &str,
-    owner: culprit_model::Engine,
-) -> Vec<&'a culprit_core::TableStat> {
-    culprit_model::catalog::select_tables_by(tables, wanted, owner.grammar(), |table| (&table.schema, &table.name))
-}
-
-pub fn tables(report: &ResolvedReport<'_>, policy: SqlDisclosure) -> Result<Value> {
-    let published = records::published(report, policy)?;
-    let s = &published.snapshot;
-    let mut indexes: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-    for i in &s.indexes {
-        *indexes.entry((&i.schema, &i.table)).or_default() += 1;
-    }
-    let mut tables: Vec<_> = s.tables.iter().collect();
-    tables.sort_by(|a, b| b.total_bytes.unwrap_or(0.0).total_cmp(&a.total_bytes.unwrap_or(0.0)));
-    let mut answer = json!({
-        "scan": records::scan(&published)?,
-        "tables": tables.into_iter().map(|t| {
-            let mut row = records::table(t, false)?;
-            row["table"] = json!(qualified_subject(&t.schema, &t.name));
-            row["indexes"] = json!(indexes.get(&(t.schema.as_str(), t.name.as_str())).copied().unwrap_or(0));
-            Ok(row)
-        }).collect::<Result<Vec<_>>>()?,
-    });
-    records::cut(&mut answer, "/tables", 300);
-    Ok(answer)
-}
-
-/// The scan's rows that belong to a table, each with its published form. The scan's rows choose them, because a published
-/// row may hide its schema. If publishing left a row out, the others would be paired wrongly.
-fn published_rows<'a, T>(
-    scan: &'a [T],
-    published: &'a [T],
-    belongs: impl Fn(&T) -> bool,
-) -> Result<Vec<(&'a T, &'a T)>> {
-    if scan.len() != published.len() {
-        return Err(Error::invalid(culprit_model::t!("collection.invalid_source")));
-    }
-    Ok(scan.iter().zip(published).filter(|rows| belongs(rows.0)).collect())
-}
-
-pub fn table_at_publication(
-    source: &ResolvedReport<'_>,
-    wanted: &str,
-    owner: culprit_model::Engine,
-    policy: SqlDisclosure,
-) -> Result<Value> {
-    let report = source.wire();
-    let s = &report.snapshot;
-    culprit_model::ResolvedServer::open(&s.server, owner)?;
-    let policy = policy.for_owner(owner);
-    let native_catalog = NativeCatalog::from_snapshot(s, owner);
-    let matches = selected_tables(&s.tables, wanted, owner);
-    // What was asked for can be anything, so only a name is repeated.
-    let named = |wanted: &str| policy.object_name(wanted).unwrap_or_else(|| "…".into());
-    let t = match matches.as_slice() {
-        [one] => *one,
-        [] => {
-            return Err(Error::not_found(culprit_model::t!("mcp.error.no_table", wanted = named(wanted)))
-                .with_hint(culprit_model::t!("mcp.error.no_table_hint")));
-        }
-        many => {
-            let names: Vec<String> = many.iter().map(|t| qualified_subject(&t.schema, &t.name)).collect();
-            return Err(Error::invalid(culprit_model::t!(
-                "mcp.error.ambiguous_table",
-                wanted = named(wanted),
-                tables = names.join(", ")
-            )));
-        }
-    };
-    let mine = |schema: &str, table: &str| schema == t.schema && table == t.name;
-    let published = records::published(source, policy)?;
-    let shown = &published.snapshot;
-    let usage = index_usage(report, t, policy);
-    let columns: Vec<Value> = {
-        let mut cols = published_rows(&s.columns, &shown.columns, |c| mine(&c.schema, &c.table))?;
-        cols.sort_by_key(|rows| rows.1.ordinal);
-        cols.into_iter().map(|rows| records::column(rows.1)).collect::<Result<_>>()?
-    };
-    let indexes: Vec<Value> = published_rows(&s.indexes, &shown.indexes, |i| mine(&i.schema, &i.table))?
-        .into_iter()
-        .map(|(i, printed)| -> Result<Value> {
-            let configuration = culprit_workspace::presentation::catalog::index_configuration(s, i, policy)?;
-            let used_by = usage.get(i.name.as_str()).map(Vec::as_slice).unwrap_or_default();
-            let mut row = records::index(printed)?;
-            row["persisted_configuration"] = json!(configuration);
-            row["columnstore_configuration"] =
-                json!(native_catalog.as_ref().and_then(|catalog| catalog.columnstore_configuration(i)));
-            row["used_by_captured_plans"] = json!(used_by);
-            Ok(row)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let foreign_keys = |of: &dyn Fn(&culprit_model::catalog::ForeignKey) -> bool| {
-        let keys = published_rows(&s.foreign_keys, &shown.foreign_keys, of)?;
-        keys.into_iter().map(|rows| records::foreign_key(rows.1)).collect::<Result<Vec<_>>>()
-    };
-    let referenced_by = foreign_keys(&|key| mine(&key.ref_schema, &key.ref_table))?;
-    let foreign_keys = foreign_keys(&|key| mine(&key.schema, &key.table))?;
-    let triggers: Vec<Value> = t
-        .storage
-        .as_ref()
-        .map(|st| {
-            st.parsed_options().triggers().map(|(name, events)| json!({ "name": name, "events": events })).collect()
-        })
-        .unwrap_or_default();
-    let partition_bounds: Vec<&str> =
-        t.storage.as_ref().map(|st| st.parsed_options().partition_bounds().collect()).unwrap_or_default();
-    let planned = s.workload.as_ref().map(|w| w.queries.iter().filter(|q| q.plan.is_some()).count()).unwrap_or(0);
-    // `t` is one of the scan's tables, so there is one.
-    let (_, table) = published_rows(&s.tables, &shown.tables, |table| mine(&table.schema, &table.name))?[0];
-    let mut out = records::table(table, true)?;
-    for (name, value) in [
-        ("scan", records::scan(&published)?),
-        ("table", json!(qualified_subject(&t.schema, &t.name))),
-        ("columns", json!(columns)),
-        ("indexes", json!(indexes)),
-        ("foreign_keys", json!(foreign_keys)),
-        ("note", json!(culprit_model::t!("mcp.table.captured_plans_note", planned = planned.to_string()))),
-    ] {
-        out[name] = value;
-    }
-    if let Some(configuration) = native_catalog.as_ref().and_then(|catalog| catalog.table_configuration(t)) {
-        out["storage_configuration"] = configuration;
-    }
-    if let Some(enrollment) = native_catalog.as_ref().and_then(|catalog| catalog.change_data_capture(t)) {
-        out["change_data_capture"] = enrollment;
-    }
-    if let Some(configuration) = culprit_workspace::presentation::catalog::heap_configuration(s, t, policy)? {
-        out["heap_configuration"] = configuration;
-    }
-    if let Some(temporal) = culprit_workspace::presentation::catalog::table_temporal(s, t, policy)? {
-        out["temporal_configuration"] = temporal;
-    }
-    if let Some(full_text) = culprit_workspace::presentation::catalog::table_full_text(s, t, policy)? {
-        out["full_text"] = full_text;
-    }
-    if !referenced_by.is_empty() {
-        out["referenced_by"] = json!(referenced_by);
-    }
-    if !triggers.is_empty() {
-        out["triggers"] = json!(triggers);
-    }
-    if !partition_bounds.is_empty() {
-        out["partition_bounds"] = json!(partition_bounds.iter().map(|sql| policy.expression(sql)).collect::<Vec<_>>());
-    }
-    Ok(out)
-}
-
-/// For each index on the table: which captured query plans read it, and with which operators.
-fn index_usage<'a>(
-    report: &'a Report,
-    table: &culprit_core::TableStat,
-    policy: SqlDisclosure,
-) -> BTreeMap<&'a str, Vec<Value>> {
-    let mut out: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
-    let Some(workload) = report.snapshot.workload.as_ref() else { return out };
-    if report.summary.index_usage.is_empty() {
-        return out;
-    }
-    let lookup = culprit_checks::summary::index_usage_lookup(&workload.queries);
-    for item in &report.summary.index_usage {
-        if item.schema != table.schema || item.table != table.name {
-            continue;
-        }
-        let Some(query) = lookup(&item.query_id) else { continue };
-        let mut usage = json!({
-            "query_id": item.query_id,
-            "db_time_share": workload.statement_share(query),
-            "ops": item.ops.iter().map(|op| policy.operator_name(op).unwrap_or("…")).collect::<Vec<_>>(),
-        });
-        records::shorten(&mut usage, policy, STATEMENT);
-        out.entry(&item.index).or_default().push(usage);
-    }
-    out
-}
-
 pub fn result_set(rs: &ResultSet) -> Value {
     let rows: Vec<Vec<Value>> = rs
         .rows
@@ -537,7 +358,7 @@ fn table_for(report: &Report, wanted: &str, access: AgentAccess) -> Result<Value
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&report.snapshot.server.engine)?;
     let source = culprit_workspace::resolve_report(report, &roster)?;
-    table_at_publication(&source, wanted, engine, test_policy(engine, access))
+    schema(&source, Some(wanted), &engine.id(), test_policy(engine, access))
 }
 
 #[cfg(test)]
@@ -628,14 +449,6 @@ mod tests {
         let whole = findings(&source, None, Severity::Low, report.findings.len(), policy).unwrap();
         assert_eq!(whole["findings"].as_array().unwrap().len(), report.findings.len());
         assert!(whole.get("findings_total").is_none());
-    }
-
-    #[test]
-    fn a_published_list_without_one_of_its_rows_is_refused() {
-        let rows = [1, 2, 3];
-        assert_eq!(published_rows(&rows, &rows, |row| *row > 1).unwrap(), [(&2, &2), (&3, &3)]);
-        let error = published_rows(&rows, &rows[..2], |row| *row > 1).unwrap_err();
-        assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     }
 
     #[test]

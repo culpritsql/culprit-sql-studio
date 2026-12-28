@@ -98,9 +98,7 @@ MSSQL_FULL_TEXT_TESTS = (
 MSSQL_SQL2016_TEST = ("tables::native_tests::temporal::"
                      "owned_sql2016_temporal_retention_columns_remain_unsupported_without_erasing_native_roles")
 MSSQL_STOP_MEASUREMENT = "read::native_tests::stops::a_stopped_read_says_how_it_ended"
-MSSQL_HOST = "culprit-mssql-host"
-POSTGRES_HOST = "culprit-postgres-host"
-YUGABYTE_HOST = "culprit-yugabyte-host"
+PROVIDER_ROSTER = "culprit-provider-roster"
 YUGABYTE_SINGLE_MODULES = ("real_server::native_tests::", "real_server::database_tests::")
 YUGABYTE_CLUSTER_MODULE = "real_server::cluster_tests::"
 YUGABYTE_MONITORING_TESTS = "source_host::tests::monitoring::yugabyte_native_tests::"
@@ -111,7 +109,7 @@ OPTIONAL_NATIVE_MODULES = {
     "culprit-postgres-provider": (RESTART_TEST,),
     "culprit-mysql-provider": (RESTART_TEST,),
     "culprit-yugabyte-provider": (RESTART_TEST,),
-    POSTGRES_HOST: (
+    PROVIDER_ROSTER: (
         "telemetry::native_tests::replication::",
         "telemetry::native_tests::jobs::",
         "telemetry::native_tests::maintenance_waits::",
@@ -383,14 +381,21 @@ def worker_fixture_file_limit():
 FAILED_TESTS = []
 
 
-def run_tests(commands, crate, selection, environment, *, library=True, skip=None, test_features=()):
+def run_tests(commands, crate, selection, environment, *, library=True, skip=None, test_features=(), engine=None):
     target = ["--lib"] if library else ["--test", "all"]
     print(f"  Testing {crate} {selection}", flush=True)
     skips = [skip] if isinstance(skip, str) else (skip or [])
     filters = [argument for selection in skips for argument in ("--skip", selection)]
+    if crate == PROVIDER_ROSTER:
+        # Many engines share module names. A broad filter must only run on its own database.
+        if not engine:
+            raise ValueError("Provider tests need the fixture's engine")
+        test_features = (engine, *test_features)
     required_features = list(dict.fromkeys([*NATIVE_TEST_FEATURES.get(crate, "").split(","), *test_features]))
     required_features = [feature for feature in required_features if feature]
     features = ["--features", ",".join(required_features)] if required_features else []
+    if crate == PROVIDER_ROSTER:
+        features.insert(0, "--no-default-features")
     worker_fixture = crate == "culprit-workspace" and selection in MSSQL_WORKER_STARVATION_TEST
     with worker_fixture_file_limit() if worker_fixture else nullcontext():
         code, output = commands.run(["cargo", "test", "--locked", "-p", crate, *features, *target, selection,
@@ -713,9 +718,11 @@ SELECT 1;"""
     def test(self, crate, selection, *, library=True, skip=None, environment=None, test_features=()):
         skips = [skip] if isinstance(skip, str) else list(skip or [])
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
-        if self.fixture.engine == "yugabyte" and crate == YUGABYTE_HOST:
+        if crate == PROVIDER_ROSTER and self.fixture.engine != "postgres":
+            optional = ()
+        if self.fixture.engine == "yugabyte" and crate == PROVIDER_ROSTER:
             skips.append(YUGABYTE_CLUSTER_MODULE)
-        if crate == MSSQL_HOST:
+        if self.fixture.engine == "mssql" and crate == PROVIDER_ROSTER:
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
                          MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_INVESTIGATION_COST_TEST,
                          MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, MSSQL_DATABASE_COUNTER_TEST,
@@ -725,7 +732,8 @@ SELECT 1;"""
         skips += [module for module in optional if module not in selection]
         with restarts_on_request(self.begin_restart) if RESTART_TEST in selection else nullcontext({}) as restarts:
             run_tests(self.commands, crate, selection, self.test_environment() | restarts | (environment or {}),
-                      library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)
+                      library=library, skip=list(dict.fromkeys(skips)), test_features=test_features,
+                      engine=self.fixture.engine)
 
     def verify(self, selected_tests=None):
         if selected_tests:
@@ -746,20 +754,20 @@ SELECT 1;"""
         if fixture.engine == "postgres":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-postgres-provider", "read::native_tests::")
-            self.test(POSTGRES_HOST, "telemetry::native_tests::")
-            self.test(POSTGRES_HOST, "scan::memory::live_")
-            self.test(POSTGRES_HOST, "scan::cleanup::live_")
+            self.test(PROVIDER_ROSTER, "telemetry::native_tests::")
+            self.test(PROVIDER_ROSTER, "scan::memory::live_")
+            self.test(PROVIDER_ROSTER, "scan::cleanup::live_")
             self.test("culprit-postgres-provider", "wire::tests::live_table_preview")
             self.test("culprit-postgres-provider", "interactive_tests::wire::live::")
             if fixture.name == "timescale":
-                self.test(POSTGRES_HOST, "scan::timescale::live_")
-                self.test(POSTGRES_HOST, "telemetry::native_tests::jobs::compatibility::")
-                self.test(POSTGRES_HOST, "telemetry::native_tests::jobs::limits::")
+                self.test(PROVIDER_ROSTER, "scan::timescale::live_")
+                self.test(PROVIDER_ROSTER, "telemetry::native_tests::jobs::compatibility::")
+                self.test(PROVIDER_ROSTER, "telemetry::native_tests::jobs::limits::")
             else:
                 self.test("culprit-postgres-provider", "wire::tests::live_postgres_hypothetical_")
                 if fixture.name == "postgres":
-                    self.test(POSTGRES_HOST, "telemetry::native_tests::jobs::absent::")
-                    selected = [(POSTGRES_HOST, selection, ()) for selection in POSTGRES_18_TESTS]
+                    self.test(PROVIDER_ROSTER, "telemetry::native_tests::jobs::absent::")
+                    selected = [(PROVIDER_ROSTER, selection, ()) for selection in POSTGRES_18_TESTS]
                     selected += [("culprit-workspace", selection, ("postgres-native-tests",))
                                  for selection in POSTGRES_18_INCIDENT_TESTS]
                     selected += [("culprit-workspace", selection, POSTGRES_COLLECTOR_FEATURES)
@@ -771,12 +779,12 @@ SELECT 1;"""
                             self.test(crate, selection, environment=environment, test_features=features)
         elif fixture.engine == "mysql":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
-            self.test("culprit-mysql-host", MYSQL_OPERATIONAL_TESTS)
-            self.test("culprit-mysql-host", "real_server::scheduled_events::")
+            self.test(PROVIDER_ROSTER, MYSQL_OPERATIONAL_TESTS)
+            self.test(PROVIDER_ROSTER, "real_server::scheduled_events::")
             if fixture.name in ("mysql", "mysql-8.0", "mariadb-11.8"):
-                self.test("culprit-mysql-host", "real_server::settings::")
+                self.test(PROVIDER_ROSTER, "real_server::settings::")
             if fixture.name in ("mysql", "mysql-8.0"):
-                self.test("culprit-mysql-host", NO_GROUP_REPLICATION_TEST)
+                self.test(PROVIDER_ROSTER, NO_GROUP_REPLICATION_TEST)
             self.test("culprit-mysql-provider", "telemetry::native_tests::")
             self.test("culprit-mysql-provider", "read::native_tests::")
             self.test("culprit-mysql-provider", "preview::tests::live_")
@@ -784,10 +792,10 @@ SELECT 1;"""
         elif fixture.engine == "mssql":
             self.test("culprit-mssql-provider", "statement::tests::live_")
             self.test("culprit-mssql-provider", "interactive_tests::live::")
-            self.test(MSSQL_HOST, MSSQL_RELATIONAL_INPUT_TESTS)
-            self.test(MSSQL_HOST, MSSQL_NATIVE_CAPTURES)
-            self.test(MSSQL_HOST, MSSQL_SCAN_FULL_TEST)
-            self.test(MSSQL_HOST, MSSQL_SCAN_STORAGE_TEST)
+            self.test(PROVIDER_ROSTER, MSSQL_RELATIONAL_INPUT_TESTS)
+            self.test(PROVIDER_ROSTER, MSSQL_NATIVE_CAPTURES)
+            self.test(PROVIDER_ROSTER, MSSQL_SCAN_FULL_TEST)
+            self.test(PROVIDER_ROSTER, MSSQL_SCAN_STORAGE_TEST)
             # Includes scheduler fields, telemetry and protocol/cancellation native tests, without a duplicate run.
             self.test("culprit-mssql-provider", "native_tests::")
             self.test("culprit-mssql-provider", "query_store::reader::native_")
@@ -800,7 +808,7 @@ SELECT 1;"""
         else:
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             for module in YUGABYTE_SINGLE_MODULES:
-                self.test(YUGABYTE_HOST, module)
+                self.test(PROVIDER_ROSTER, module)
             self.test("culprit-yugabyte-provider", "wire_tests::live_ysql_")
             self.test("culprit-yugabyte-provider", "interactive_tests::wire::live::")
             self.test("culprit-workspace", "services::live_native_", library=False)
@@ -990,10 +998,10 @@ def selected_mssql_cases(selected_tests, allowed_cases):
 
 MSSQL_DEDICATED_CASES = {
     "mssql-empty-catalog": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_EMPTY_CATALOG_TEST),)),
-    "mssql-database-counters": (Database, ((MSSQL_HOST, MSSQL_DATABASE_COUNTER_TEST),)),
-    "mssql-query-history": (EmptyCatalogDatabase, ((MSSQL_HOST, MSSQL_QUERY_HISTORY_TEST),)),
-    "mssql-scalar-grant": (ScalarGrantDatabase, ((MSSQL_HOST, MSSQL_SCALAR_GRANT_TEST),)),
-    "mssql-fulltext": (FullTextDatabase, tuple((MSSQL_HOST, case) for case in MSSQL_FULL_TEXT_TESTS)),
+    "mssql-database-counters": (Database, ((PROVIDER_ROSTER, MSSQL_DATABASE_COUNTER_TEST),)),
+    "mssql-query-history": (EmptyCatalogDatabase, ((PROVIDER_ROSTER, MSSQL_QUERY_HISTORY_TEST),)),
+    "mssql-scalar-grant": (ScalarGrantDatabase, ((PROVIDER_ROSTER, MSSQL_SCALAR_GRANT_TEST),)),
+    "mssql-fulltext": (FullTextDatabase, tuple((PROVIDER_ROSTER, case) for case in MSSQL_FULL_TEXT_TESTS)),
 }
 
 
@@ -1202,8 +1210,9 @@ class YugabyteCluster:
                                        "-X", "-v", "ON_ERROR_STOP=1", "-U", "yugabyte", "-d", database), input=sql)
 
     def verify(self, selected_tests=None):
-        for crate, selection in selected_tests or [(YUGABYTE_HOST, YUGABYTE_CLUSTER_MODULE)]:
-            run_tests(self.commands, crate, selection, self.environment, library=True, skip=YUGABYTE_SINGLE_MODULES)
+        for crate, selection in selected_tests or [(PROVIDER_ROSTER, YUGABYTE_CLUSTER_MODULE)]:
+            run_tests(self.commands, crate, selection, self.environment, library=True, skip=YUGABYTE_SINGLE_MODULES,
+                      engine="yugabyte")
 
     def close(self):
         try:
@@ -1319,7 +1328,7 @@ def main():
         fixture = next(f for f in FIXTURES if f.name == "postgres")
         options = ("-c", "logging_collector=on", "-c", "log_destination=jsonlog")
         with Database(replace(fixture, options=options)) as database:
-            database.verify(args.test or [(POSTGRES_HOST, "telemetry::native_tests::short_blocker::")])
+            database.verify(args.test or [(PROVIDER_ROSTER, "telemetry::native_tests::short_blocker::")])
         count += 1
     if "postgres-activity-cost" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")
@@ -1349,30 +1358,30 @@ SELECT pg_create_logical_replication_slot('held_catalog', 'pgoutput');
 SET synchronous_commit = off;
 DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END LOOP; END $$;
 """, timeout=180)
-            for crate, selection in args.test or [(POSTGRES_HOST, "telemetry::native_tests::cleanup::native_vacuum_horizon")]:
-                run_tests(database.commands, crate, selection, database.test_environment())
+            for crate, selection in args.test or [(PROVIDER_ROSTER, "telemetry::native_tests::cleanup::native_vacuum_horizon")]:
+                database.test(crate, selection)
         count += 1
     if "postgres-subscription-errors" in args.fixtures:
         fixture = replace(next(f for f in FIXTURES if f.name == "postgres"), name="postgres-subscription-errors")
         with Database(fixture) as database:
             seed_subscription_failure(database)
-            for crate, selection in args.test or [(POSTGRES_HOST, "telemetry::native_tests::subscription::native_subscription_error_intervals")]:
-                run_tests(database.commands, crate, selection, database.test_environment())
+            for crate, selection in args.test or [(PROVIDER_ROSTER, "telemetry::native_tests::subscription::native_subscription_error_intervals")]:
+                database.test(crate, selection)
         count += 1
     if "mssql-agent" in args.fixtures:
         fixture = replace(next(fixture for fixture in FIXTURES if fixture.name == "mssql"), name="mssql-agent")
         with AgentDatabase(fixture) as database:
             database.seed()
             database.verify(args.test or [
-                (MSSQL_HOST, MSSQL_AGENT_TESTS),
-                (MSSQL_HOST, MSSQL_CDC_TESTS),
+                (PROVIDER_ROSTER, MSSQL_AGENT_TESTS),
+                (PROVIDER_ROSTER, MSSQL_CDC_TESTS),
             ])
         count += 1
     if "mssql-hadr" in args.fixtures:
         fixture = replace(next(fixture for fixture in FIXTURES if fixture.name == "mssql"), name="mssql-hadr")
         with HadrDatabase(fixture) as database:
             database.seed()
-            database.verify(args.test or [(MSSQL_HOST, AG_REPLICATION_TEST)])
+            database.verify(args.test or [(PROVIDER_ROSTER, AG_REPLICATION_TEST)])
         count += 1
     if "mssql-replication" in args.fixtures:
         fixture = next(fixture for fixture in FIXTURES if fixture.name == "mssql")

@@ -137,7 +137,7 @@ struct ParserProvider {
 }
 
 #[async_trait]
-impl ProviderReads for ParserProvider {
+impl culprit_workspace::ScanSource for ParserProvider {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
@@ -150,6 +150,10 @@ impl ProviderReads for ParserProvider {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("not used"))
     }
+}
+
+#[async_trait]
+impl ProviderReads for ParserProvider {
     async fn period_stats(
         &self,
         baseline: &culprit_model::changes::Period,
@@ -183,7 +187,7 @@ impl ProviderReads for ParserProvider {
 }
 
 #[async_trait]
-impl Provider for ParserProvider {
+impl culprit_workspace::QuerySession for ParserProvider {
     async fn live(&self) -> Result<LiveState> {
         Ok(crate::session_actions::support::live(engine_ids::MSSQL, "123"))
     }
@@ -191,6 +195,17 @@ impl Provider for ParserProvider {
         self.calls.lock().unwrap().push((format!("explain: {sql}"), 0));
         Err(Error::invalid("a refused measurement must never reach this method"))
     }
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.calls.lock().unwrap().push((sql.into(), limit));
+        if self.reject_read {
+            return Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"));
+        }
+        Ok(ResultSet { columns: Vec::new(), rows: Vec::new(), truncated: false, elapsed_ms: 0.0, messages: Vec::new() })
+    }
+}
+
+#[async_trait]
+impl Provider for ParserProvider {
     async fn statement_types(&self, _: &str) -> Result<Option<Vec<ServerStatement>>> {
         Ok(Some(
             self.types
@@ -213,13 +228,6 @@ impl Provider for ParserProvider {
         _: culprit_model::SessionAction,
     ) -> Result<culprit_protocol::SessionActionOutcome> {
         Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"))
-    }
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.calls.lock().unwrap().push((sql.into(), limit));
-        if self.reject_read {
-            return Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"));
-        }
-        Ok(ResultSet { columns: Vec::new(), rows: Vec::new(), truncated: false, elapsed_ms: 0.0, messages: Vec::new() })
     }
 }
 

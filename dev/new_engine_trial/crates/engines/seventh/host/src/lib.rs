@@ -1,96 +1,119 @@
-//! The new engine trial's adapter. It reads the saved SQLite demo under its own name.
-
-use culprit_core::facts::EngineFact;
-use culprit_core::telemetry::{
-    RecipeAdmission, RecipeDescriptor, RecipeSelector, SnapshotDataset, TelemetryCollection,
-};
-use culprit_core::{LiveState, Observation, ObservationBody, SnapshotAcquisition, SnapshotDraft};
+//! The test engine returns portable scan fields and one native sample.
 use culprit_model::{
-    Ability, Engine, ServerInfo,
-    error::Result,
+    Ability, ComponentVersion, Coverage, Engine, EngineId, Result, ServerInfo, UtcInstant,
     interactive::{ExplainMode, ResultSet},
+    snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
     snapshot_options::SnapshotOptions,
 };
-use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_protocol::{CollectionBudget, RecipePurpose, SourceShutdown, recipes::RecipeSubject};
-use culprit_provider_contract::{Provider, ProviderConstructionPolicy, ProviderDeclaration, ProviderReads};
-use culprit_seventh_provider::{CACHE_FILE, DECLARED_READS, ID, read_cache_file};
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec, read_metrics::NativeWork, recipes::DeclaredReads};
+use culprit_provider_contract::{Connect, EngineProvider};
+use culprit_read::provider_observation::ProviderReadContext;
+use culprit_seventh_provider::{DECLARED_READS, ID, SeventhFact, read_cache_file};
+use std::convert::Infallible;
 
-struct Seventh(Engine);
+pub struct SeventhHost;
 
-pub fn declaration() -> ProviderDeclaration {
-    ProviderDeclaration {
-        engine: ID,
-        reads: DECLARED_READS,
-        construction: ProviderConstructionPolicy::DeferredNativeWork,
-        open: |spec, owner, context| {
-            // A tunnel that somebody asked for is never skipped.
-            if spec.ssh.is_some() || spec.transport.is_some() {
-                return Err(culprit_model::EngineRefusal::InvalidSource.into());
-            }
-            context.complete_reader_coverage();
-            Ok(Box::new(Seventh(owner)))
-        },
-        recipes: vec![settings_read()],
-        builtin_safety: None,
-        profile_selectors: Vec::new(),
-        cost_qualification: None,
+impl<Work: NativeWork> Connect<Work> for SeventhHost {
+    fn open(spec: &ConnectionSpec, owner: Engine, context: &ProviderReadContext<Work>) -> Result<Engine> {
+        if spec.ssh.is_some() || spec.transport.is_some() {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
+        context.complete_reader_coverage();
+        Ok(owner)
     }
 }
 
-/// What a collector can ask for. An engine that offers nothing doesn't pass the registry's tests.
-fn settings_read() -> RecipeDescriptor {
-    RecipeDescriptor {
-        id: "seventh.settings".into(),
-        version: 1,
-        late_by_seconds: 0,
-        purpose: RecipePurpose::Baseline,
-        selector: RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
-        subjects: vec![RecipeSubject::Database],
-        budget: CollectionBudget::upper_limits(),
-        admission: RecipeAdmission::Unqualified,
-        keeps_seconds: None,
-        uses: None,
-    }
-}
+impl EngineProvider for SeventhHost {
+    type Driver = Engine;
+    type Acquisition = (SnapshotBase, SeventhFact);
+    type Plan = Infallible;
+    type Live = Infallible;
+    type ScanBudget = ();
 
-fn saved() -> SnapshotDraft {
-    let demo = include_str!("../../../../../fixtures/sqlite-demo.json").replace(r#""sqlite""#, r#""seventh""#);
-    let mut demo: serde_json::Value = serde_json::from_str(&demo).unwrap();
-    for query in demo["workload"]["queries"].as_array_mut().unwrap() {
-        query["plan"].take(); // This engine has no plan format, so a plan of its own can't be read.
-    }
-    let mut scan: SnapshotDraft = serde_json::from_value(demo).unwrap();
-    let fact = EngineFact::from(read_cache_file());
-    scan.observations.push(Observation::database(CACHE_FILE, ObservationBody::Engine(fact)));
-    scan
-}
+    const ID: EngineId = ID;
+    const READS: DeclaredReads = DECLARED_READS;
 
-#[async_trait::async_trait]
-impl ProviderReads for Seventh {
-    fn engine(&self) -> Engine {
-        self.0
+    fn collector_version() -> ComponentVersion {
+        ComponentVersion::package(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"), None)
     }
-    fn source_shutdown(&self) -> SourceShutdown {
+
+    fn engine(driver: &Engine) -> Engine {
+        *driver
+    }
+
+    fn source_shutdown(_: &Engine) -> SourceShutdown {
         SourceShutdown::Quiescent
     }
-    async fn probe(&self) -> Result<ServerInfo> {
-        Ok(saved().server)
-    }
-    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        SnapshotAcquisition::from_snapshot(saved())
-    }
-}
 
-#[async_trait::async_trait]
-impl Provider for Seventh {
-    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
-        Err(self.0.refused(Ability::PlanEstimates))
+    async fn probe(_: &Engine) -> Result<ServerInfo> {
+        Ok(ServerInfo {
+            engine: ID,
+            product: "Seventh".into(),
+            version: "1.0".into(),
+            edition: None,
+            cloud: None,
+            platform: None,
+            database: "trial".into(),
+            database_size_bytes: None,
+            started_at: None,
+            read_only_session: true,
+            capabilities: Vec::new(),
+            missing: Vec::new(),
+        })
     }
-    async fn live(&self) -> Result<LiveState> {
-        Err(self.0.refused(Ability::Sessions))
+
+    async fn acquire(driver: &Engine, connection: &str, _: &SnapshotOptions, (): ()) -> Result<Self::Acquisition> {
+        let taken_at = UtcInstant::parse("2026-03-19T13:00:00Z")?;
+        let base = SnapshotBase::assemble(
+            SnapshotBaseFields {
+                id: "seventh-scan".into(),
+                connection: connection.into(),
+                environment: Environment::Local,
+                taken_at,
+                duration_ms: 0.0,
+                server: Self::probe(driver).await?,
+                identity: None,
+                runtime_populations: None,
+                workload: None,
+                query_families: Vec::new(),
+                tables: Vec::new(),
+                indexes: Vec::new(),
+                columns: Vec::new(),
+                foreign_keys: Vec::new(),
+                missing_indexes: Vec::new(),
+                statistics: Vec::new(),
+                constraints: Vec::new(),
+                histograms: None,
+                settings: Vec::new(),
+                waits: Vec::new(),
+                resources: Vec::new(),
+                pressure: None,
+                deadlocks: None,
+                evictions_before: None,
+                sizes_before: None,
+                scan_request: None,
+                notes: Vec::new(),
+                sources: Vec::new(),
+                closed: Vec::new(),
+            },
+            Coverage::default(),
+        )?;
+        Ok((base, read_cache_file()))
     }
-    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
-        Err(self.0.refused(Ability::Writes))
+
+    async fn explain(driver: &Engine, _: &str, _: ExplainMode) -> Result<Infallible> {
+        Err(driver.refused(Ability::PlanEstimates))
+    }
+
+    async fn live(driver: &Engine) -> Result<Infallible> {
+        Err(driver.refused(Ability::Sessions))
+    }
+
+    async fn run(driver: &Engine, _: &str, _: usize) -> Result<ResultSet> {
+        Err(driver.refused(Ability::Writes))
+    }
+
+    async fn preview(driver: &Engine, sql: &str, limit: usize) -> Result<ResultSet> {
+        Self::run(driver, sql, limit).await
     }
 }

@@ -3,12 +3,58 @@ use crate::{
     EngineReport, EngineReportKind, WindowTelemetry, evidence::EvidenceCapture, telemetry::SnapshotDataset,
     warehouse_projection::BuiltinWarehouseProjection,
 };
-use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_model::error::Result;
-use culprit_protocol::{
-    DiagnosticCaptureRef, WarehousePrimary, WarehouseProjection, WarehouseWindowGap, WindowEngineReport,
-    WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock, saved_report::SavedWindow,
+use culprit_evidence::{analytical::evidence::EvidenceFamily, original_projection::statements::CompanionSelection};
+use culprit_model::{
+    ErrorDetail,
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
 };
+use culprit_protocol::{
+    DiagnosticCaptureRef, NativeReadContext, WarehouseProjection, WarehouseWindowGap, WindowEngineReport,
+    WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock,
+    saved_report::{RetainedDefinition, SavedWindow},
+};
+
+/// Read only candidate headers once for a window. The selected companion is authenticated with its primary.
+pub(super) struct WindowDefinitions<'a>(Vec<(&'a EvidenceCapture, NativeReadContext)>);
+
+impl<'a> WindowDefinitions<'a> {
+    pub(super) fn collect(
+        captures: &[&'a EvidenceCapture],
+        projection: &BuiltinWarehouseProjection,
+        gaps: &mut Vec<WarehouseWindowGap>,
+        check_cancelled: &dyn Fn() -> Result<()>,
+    ) -> Result<Self> {
+        let mut candidates = Vec::new();
+        for &candidate in captures {
+            if !candidate.families().contains(&EvidenceFamily::ObjectDefinitions) || !candidate.is_read_complete() {
+                continue;
+            }
+            let source = candidate.source();
+            let Some(snapshot) = source.observation.snapshot() else { continue };
+            if !projection.spill_definitions(snapshot.dataset) {
+                continue;
+            }
+            check_cancelled()?;
+            match source.snapshot_read_context() {
+                Ok(context) => candidates.push((candidate, context)),
+                Err(_) => name_unexplained(candidate, gaps)?,
+            }
+        }
+        Ok(Self(candidates))
+    }
+
+    fn for_capture(&self, primary: &EvidenceCapture) -> Result<Option<&'a EvidenceCapture>> {
+        let context = primary.source().snapshot_read_context()?;
+        let mut choices = CompanionSelection::definitions(&context)?;
+        for (index, (candidate, context)) in self.0.iter().enumerate() {
+            if primary.require_independent_inputs(&[Some(*candidate)]).is_ok() {
+                choices.offer(index, context)?;
+            }
+        }
+        Ok(choices.selected().map(|index| self.0[index].0))
+    }
+}
 
 pub(super) struct WindowCapture<'a> {
     pub capture: &'a EvidenceCapture,
@@ -23,8 +69,7 @@ impl WindowCapture<'_> {
 
     pub(super) fn append_observations(
         &self,
-        captures: &[&EvidenceCapture],
-        projection: &BuiltinWarehouseProjection,
+        definitions: &WindowDefinitions<'_>,
         telemetry: &mut WindowTelemetry,
         gaps: &mut Vec<WarehouseWindowGap>,
     ) -> Result<()> {
@@ -46,7 +91,7 @@ impl WindowCapture<'_> {
                 }
                 _ => {
                     for (kind, part) in EngineReportKind::in_windows(source) {
-                        self.append_report(kind, part, captures, projection, telemetry, gaps)?;
+                        self.append_report(kind, part, definitions, telemetry, gaps)?;
                     }
                 }
             }
@@ -68,48 +113,63 @@ impl WindowCapture<'_> {
         }
     }
 
+    fn report(
+        &self,
+        kind: EngineReportKind,
+        definitions: &WindowDefinitions<'_>,
+        gaps: &mut Vec<WarehouseWindowGap>,
+    ) -> Result<Option<EngineReport>> {
+        let primary = || engine_report_in(self.capture, self.roster, kind).map(|analysis| analysis.report);
+        let role = kind.saved().and_then(|saved| saved.related);
+        if role.and_then(RetainedDefinition::for_primary) != Some(RetainedDefinition::CachedStatement) {
+            return self.explained(Some(primary()), gaps);
+        }
+        let Some(selected) = definitions.for_capture(self.capture)? else {
+            return self.explained(Some(primary()), gaps);
+        };
+        let companions = ReportCompanions::from_archive(role, None, None, Some(selected))?;
+        match engine_report_with_in(self.capture, companions, self.roster, kind) {
+            Ok(analysis) => Ok(Some(analysis.report)),
+            Err(error) => match error.detail {
+                // Only an independently readable primary can survive an unsupported companion.
+                Some(
+                    ErrorDetail::Delivery(
+                        DeliveryProblem::Integrity
+                        | DeliveryProblem::UnsupportedSchema
+                        | DeliveryProblem::InvalidContract,
+                    )
+                    | ErrorDetail::CollectionStopped(CollectionStop::InvalidPage),
+                ) => {
+                    let counters = self.explained(Some(primary()), gaps)?;
+                    if counters.is_some() {
+                        name_unexplained(selected, gaps)?;
+                    }
+                    Ok(counters)
+                }
+                _ => Err(error),
+            },
+        }
+    }
+
     /// A report that only this capture's engine has, where its declaration says that a window shows it.
     fn append_report(
         &self,
         kind: EngineReportKind,
         part: &SavedWindow<EngineReport>,
-        captures: &[&EvidenceCapture],
-        projection: &BuiltinWarehouseProjection,
+        definitions: &WindowDefinitions<'_>,
         telemetry: &mut WindowTelemetry,
         gaps: &mut Vec<WarehouseWindowGap>,
     ) -> Result<()> {
-        let report = if kind.saved().and_then(|saved| saved.related) == Some(WarehousePrimary::CachedStatements) {
-            let definitions = captures.iter().copied().find(|candidate| {
-                candidate.range_id() != self.capture.range_id()
-                    && candidate.families().contains(&EvidenceFamily::ObjectDefinitions)
-                    && candidate
-                        .source()
-                        .observation
-                        .snapshot()
-                        .is_some_and(|snapshot| projection.spill_definitions(snapshot.dataset))
-            });
-            // The definitions only name the statements. The counters are explained without them too.
-            definitions
-                .and_then(|definitions| {
-                    let companions = ReportCompanions { object_definitions: Some(definitions), ..Default::default() };
-                    engine_report_with_in(self.capture, companions, self.roster, kind).ok()
-                })
-                .map_or_else(|| engine_report_with_in(self.capture, ReportCompanions::default(), self.roster, kind), Ok)
-                .map(|analysis| analysis.report)
-        } else {
-            engine_report_in(self.capture, self.roster, kind).map(|analysis| analysis.report)
-        };
+        let Some(report) = self.report(kind, definitions, gaps)? else { return Ok(()) };
         let (native_clock, read_complete) = (self.native_clock.clone(), self.capture.is_read_complete());
         match part {
             SavedWindow::Listed => {
-                if let Some(report) = self.explained(Some(report), gaps)? {
-                    let original = self.reference()?;
-                    let point = WindowEngineReport { original, native_clock, read_complete, report };
-                    telemetry.engine_reports.push(point);
-                }
+                let original = self.reference()?;
+                let point = WindowEngineReport { original, native_clock, read_complete, report };
+                telemetry.engine_reports.push(point);
             }
             SavedWindow::Memory(memory) => {
-                let held = report.and_then(|report| memory.participants(&report).cloned());
+                let held = memory.participants(&report).cloned();
                 if let Some(report) = self.explained(Some(held), gaps)? {
                     let (original, kind) = (self.reference()?, memory.kind);
                     let point = WindowMemoryGrantPoint { original, native_clock, read_complete, kind, report };

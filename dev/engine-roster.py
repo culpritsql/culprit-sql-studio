@@ -70,6 +70,7 @@ class Knowledge:
     over: tuple[str, ...]
     answers: tuple[str, ...]
     reports: str | None
+    query_histories: bool
     prepared: str | None
     datasets: Datasets | None
     histories: bool
@@ -99,6 +100,7 @@ class Knowledge:
     replica_role: str | None
     retained_plan: str | None
     kept: dict[str, str]
+    kept_of: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -138,6 +140,14 @@ class Owner:
     @property
     def alias(self) -> str:
         return "owner_" + self.tag.replace("-", "_")
+
+    @property
+    def constant(self) -> str:
+        return self.tag.replace("-", "_").upper()
+
+    @property
+    def gate(self) -> str:
+        return f'#[cfg(feature = "{self.tag}")]'
 
 
 @dataclass(frozen=True)
@@ -179,7 +189,7 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "interval", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings", "lock", "cached_statement", "remote_reads", "session_work", "replica_role", "retained_plan"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "query_histories", "prepared", "datasets", "histories", "signal", "gauge", "interval", "recipe", "focus", "diagnosis", "incidents", "kept", "kept_of", "conditions", "runs", "counted", "session", "session_of", "settings", "lock", "cached_statement", "remote_reads", "session_work", "replica_role", "retained_plan"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
@@ -192,6 +202,13 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     kept = row.get("kept", {})
     if not isinstance(kept, dict) or not kept.keys() <= set(KEPT):
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
+    kept_of = row.get("kept_of", {})
+    if not isinstance(kept_of, dict) or not kept_of.keys() <= set(KEPT) or any(
+        not isinstance(source, str) or not TAG.fullmatch(source) for source in kept_of.values()
+    ):
+        raise ValueError(f"{tag}: kept_of must name a producer for each shared type")
+    if kept.keys() & kept_of.keys():
+        raise ValueError(f"{tag}: a kept type cannot also name a producer in kept_of")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("interval", interval), ("recipe", recipe), ("focus", focus),
@@ -228,15 +245,20 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if "runs" in row and (not isinstance(runs, dict) or not {"identity"} <= runs.keys() <= {"identity", "time", "diagnostics"}
                           or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in runs.values())):
         raise ValueError(f"{tag}: runs must be the path of a Rust type, identity, and may have a time and diagnostics")
+    if "session_of" in row and (not isinstance(session_of, str) or not TAG.fullmatch(session_of)):
+        raise ValueError(f"{tag}: session_of must name a producer")
     if session and session_of:
         raise ValueError(f"{tag}: session_of must stand alone, because the other engine names the type")
     if type(row.get("histories", False)) is not bool:
         raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
-    return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
+    query_histories = row.get("query_histories", False)
+    if type(query_histories) is not bool or (query_histories and not reports):
+        raise ValueError(f"{tag}: query_histories must be a boolean and requires an owner of reports")
+    return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, query_histories, prepared,
                      Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, interval, recipe, focus, diagnosis,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None,
                      Runs(**runs) if runs else None, counted, session, session_of, settings, lock, cached_statement, remote_reads, session_work,
-                     replica_role, retained_plan, kept)
+                     replica_role, retained_plan, kept, kept_of)
 
 
 def parse_owner(row: object) -> Owner:
@@ -318,6 +340,9 @@ def parse_manifest(data: dict) -> Manifest:
 
     recorded = {owner.tag for owner in owners if owner.knowledge.session}
     for owner in owners:
+        for place, producer in owner.knowledge.kept_of.items():
+            if not any(other.tag == producer and place in other.knowledge.kept for other in owners):
+                raise ValueError(f"{owner.tag}: kept_of.{place} must name an engine with a {place} type of its own")
         if owner.knowledge.session_of and owner.knowledge.session_of not in recorded:
             raise ValueError(f"{owner.tag}: session_of must name an engine with a session of its own")
 
@@ -385,11 +410,24 @@ def typescript_preview(manifest: Manifest) -> dict[str, bytes]:
     return preview
 
 
+def owner_features(packages: dict[str, str]) -> list[str]:
+    """Features choose owners. A capability such as plan-codecs adds code to selected owners only."""
+    tags = sorted(packages)
+    return [
+        "[features]",
+        'default = ["all-engines"]',
+        f'all-engines = {json.dumps(tags)}',
+        *(f'{tag} = ["dep:{packages[tag]}"]' for tag in tags),
+    ]
+
+
 def render_cargo(manifest: Manifest) -> str:
     owners = sorted(manifest.owners, key=lambda owner: owner.package)
-    packages = sorted(["culprit-model", *(owner.package for owner in owners)])
-    paths = {"culprit-model": "../culprit-model"}
-    paths.update({owner.package: "../" + owner.path.removeprefix("crates/") for owner in owners})
+    packages = {owner.tag: owner.package for owner in owners}
+    dependencies = {'culprit-model = { path = "../culprit-model", default-features = false }'}
+    for owner in owners:
+        path = "../" + owner.path.removeprefix("crates/")
+        dependencies.add(f'{owner.package} = {{ path = "{path}", default-features = false, optional = true }}')
     lines = [
         "# Generated by dev/engine-roster.py from engines.toml.",
         "[package]",
@@ -400,17 +438,17 @@ def render_cargo(manifest: Manifest) -> str:
         "license.workspace = true",
         "publish.workspace = true",
         "",
-        "[features]",
-        "default = []",
+        *owner_features(packages),
         "native-profile = [",
-        *(f'    "{package}/native-profile",' for package in packages),
+        '    "culprit-model/native-profile",',
+        *(f'    "{owner.package}?/native-profile",' for owner in owners),
         "]",
         "plan-codecs = [",
-        *(f'    "{owner.package}/plan-codecs",' for owner in owners),
+        *(f'    "{owner.package}?/plan-codecs",' for owner in owners),
         "]",
         "",
         "[dependencies]",
-        *(f'{package} = {{ path = "{paths[package]}", default-features = false }}' for package in packages),
+        *sorted(dependencies),
         "serde.workspace = true",
         "",
         "[dev-dependencies]",
@@ -421,9 +459,21 @@ def render_cargo(manifest: Manifest) -> str:
     return "\n".join(lines)
 
 
+def features(owners) -> str:
+    selected = [f'feature = "{owner.tag}"' for owner in owners]
+    if len(selected) == 1:
+        return selected[0]
+    return f'any({", ".join(selected)})'
+
+
+def portable_imports(manifest: Manifest) -> dict[str, str]:
+    return {owner.package: f'{owner.gate}\nuse {owner.package.replace("-", "_")} as {owner.alias};'
+            for owner in manifest.owners}
+
+
 def render_entries(manifest: Manifest) -> str:
     presentation = manifest.in_presentation_order()
-    imports = {owner.package: f'use {owner.package.replace("-", "_")} as {owner.alias};' for owner in manifest.owners}
+    imports = portable_imports(manifest)
     imports["culprit-model"] = "use culprit_model::{EngineId, Profile};"
     lines = [
         "//! Generated by dev/engine-roster.py from engines.toml.",
@@ -432,19 +482,20 @@ def render_entries(manifest: Manifest) -> str:
         "",
         "/// Identifiers of the built-in engines, without selecting or admitting an owner.",
         "pub mod engine_ids {",
-        *(f"    pub use super::{owner.alias}::ID as {owner.tag.upper().replace('-', '_')};"
+        "    use culprit_model::EngineId;",
+        *(f'    pub const {owner.constant}: EngineId = EngineId::from_static("{owner.tag}");'
           for owner in sorted(manifest.owners, key=lambda owner: owner.tag)),
         "}",
         "",
         "pub(super) static BUILTIN_PROFILES: &[&Profile] = &[",
-        *(f"    &{owner.alias}::PROFILE," for owner in presentation),
+        *(f"    {owner.gate}\n    &{owner.alias}::PROFILE," for owner in presentation),
         "];",
         "",
         "pub(super) static COMPARISON_ORDER: &[&EngineId] = &[",
-        *(f"    &{owner.alias}::ID," for owner in manifest.in_comparison_order()),
+        *(f"    {owner.gate}\n    &{owner.alias}::ID," for owner in manifest.in_comparison_order()),
         "];",
         "",
-        "#[cfg(test)]",
+        '#[cfg(all(test, feature = "all-engines"))]',
         "pub(super) static TYPESCRIPT_SCHEMAS: &[(&str, &str)] = &[",
     ]
     for filename, body in typescript_preview(manifest).items():
@@ -471,15 +522,16 @@ def render_plan_union(manifest: Manifest) -> list[str]:
         "pub enum AnyNativePlan {",
     ]
     for owner in arms:
+        lines.append(f"    {owner.gate}")
         if owner.native_variant.lower() != owner.tag:
             lines.append(f'    #[serde(rename = "{owner.tag}")]')
         lines.append(f"    {owner.native_variant}(Box<{owner.alias}::plan::{owner.native_plan_facts}>),")
     lines.extend([
         "}", "", "pub type BuiltinPlan = PlanWire<AnyNativePlan>;", "", "impl AnyNativePlan {",
         "    fn claimed_owner(&self) -> Option<EngineId> {", "        Some(self.owner().clone())", "    }", "",
-        "    pub fn owner(&self) -> &'static EngineId {", "        match self {",
+        "    pub fn owner(&self) -> &'static EngineId {", "        match *self {",
     ])
-    lines.extend(f"            Self::{owner.native_variant}(_) => {owner.alias}::PLAN_POLICY.id," for owner in arms)
+    lines.extend(f"            {owner.gate}\n            Self::{owner.native_variant}(_) => {owner.alias}::PLAN_POLICY.id," for owner in arms)
     lines.extend(["        }", "    }", "}", "", "impl NativePlanFacts for AnyNativePlan {",
                   "    const WIRE_TAGGED: bool = true;", "", "    fn owner(&self) -> &'static EngineId {", "        self.owner()", "    }"])
     for name, signature, args in (
@@ -488,8 +540,12 @@ def render_plan_union(manifest: Manifest) -> list[str]:
         ("rekey_nodes", "&mut self, old_to_new: &BTreeMap<u32, u32>) -> Result<()>", "old_to_new"),
         ("redact", "&mut self, plan: &PortablePlan, policy: &PlanPolicy) -> Result<()>", "plan, policy"),
     ):
-        lines.extend(["", f"    fn {name}({signature} {{", "        match self {"])
-        lines.extend(f"            Self::{owner.native_variant}(facts) => facts.{name}({args})," for owner in arms)
+        lines.extend(["", f"    fn {name}({signature} {{"])
+        if args:
+            lines.extend([f"        #[cfg(not({features(arms)}))]", f"        let _ = ({args});" if "," in args else f"        let _ = {args};"])
+        borrowed = "ref mut" if "&mut self" in signature else "ref"
+        lines.append("        match *self {")
+        lines.extend(f"            {owner.gate}\n            Self::{owner.native_variant}({borrowed} facts) => facts.{name}({args})," for owner in arms)
         lines.extend(["        }", "    }"])
     lines.extend([
         "", "    fn validate_portable(plan: &PortablePlan) -> Result<()> {",
@@ -500,15 +556,15 @@ def render_plan_union(manifest: Manifest) -> list[str]:
     lines.append("}")
     for owner in arms:
         facts = f"{owner.alias}::plan::{owner.native_plan_facts}"
-        lines.extend(["", f"impl From<{facts}> for AnyNativePlan {{", f"    fn from(facts: {facts}) -> Self {{",
+        lines.extend(["", owner.gate, f"impl From<{facts}> for AnyNativePlan {{", f"    fn from(facts: {facts}) -> Self {{",
                       f"        Self::{owner.native_variant}(Box::new(facts))", "    }", "}"])
     return [*lines, ""]
 
 
-def render_plan_owner(owner: Owner) -> list[str]:
+def render_plan_owner(owner: Owner, presentation: list[Owner]) -> list[str]:
     variant = owner.native_variant if owner.native_plan_facts else None
     marker = owner.lift
-    lines = [f"struct {marker};", f"impl Lift for {marker} {{",
+    lines = [owner.gate, f"pub(super) struct {marker};", owner.gate, f"impl Lift for {marker} {{",
              f"    type Facts = {owner.alias}::plan::OwnerFacts;",
              f"    const HOOKS: Option<&'static PlanContributions<Self::Facts>> = {owner.alias}::plan::PLAN_HOOKS;", ""]
     lines.extend([
@@ -518,15 +574,20 @@ def render_plan_owner(owner: Owner) -> list[str]:
         "    fn project(_: &AnyNativePlan) -> Option<&Self::Facts> {",
     ])
     if variant:
+        others = features(other for other in presentation if other.native_plan_facts and other != owner)
         lines.extend([
-            f"        if let AnyNativePlan::{variant}(facts) = facts {{ Some(facts) }} else {{ None }}",
+            "        match facts {",
+            f"            AnyNativePlan::{variant}(facts) => Some(facts),",
+            f"            #[cfg({others})]",
+            "            _ => None,",
+            "        }",
         ])
     else:
         lines.append("        None")
     declaration = f"const {owner.marker}_CODECS: &[CodecRegistration<AnyNativePlan>] ="
     entries = [f"lift_codec(&LiftedCodec::<{marker}>(&{owner.alias}::plan::{codec_name('CODEC', row.tag)}))"
                for row in owner.plan_codecs]
-    lines.extend(["    }", "}", ""])
+    lines.extend(["    }", "}", "", owner.gate])
     if len(entries) == 1:
         lines.extend([declaration, f"    &[{entries[0]}];"])
     elif entries:
@@ -539,30 +600,38 @@ def render_plan_owner(owner: Owner) -> list[str]:
 def render_plan_entries(manifest: Manifest) -> str:
     presentation = manifest.in_presentation_order()
     event_owner = next(owner for owner in presentation if owner.event_batch)
-    imports = {owner.package: f'use {owner.package.replace("-", "_")} as {owner.alias};' for owner in manifest.owners}
+    imports = portable_imports(manifest)
+    conditions = ",\n    ".join(features([owner]) for owner in presentation)
+    supported = f"#[cfg(any(\n    {conditions}\n))]"
     imports["culprit-model"] = (
-        "use culprit_model::plan::{\n"
-        "    CodecRegistration, NativePlanFacts, PlanContributions, PlanRegistration, PlanWire, PortablePlan,\n"
-        "};\n"
+        f"{supported}\nuse culprit_model::plan::{{CodecRegistration, PlanContributions}};\n"
+        "use culprit_model::plan::{NativePlanFacts, PlanRegistration, PlanWire, PortablePlan};\n"
         "use culprit_model::{EngineId, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result};"
     )
     lines = [
         "//! Generated by dev/engine-roster.py from engines.toml.", "",
-        "use super::plan_lift::{Lift, LiftedCodec, lift_codec, lift_hooks};",
+        supported, '#[path = "plan_codec.rs"]', "mod codec;", "",
+        supported, "pub(super) use codec::Lift;",
+        supported, "use codec::{LiftedCodec, lift_codec, lift_hooks};",
         *(imports[key] for key in sorted(imports)),
         "use serde::{Deserialize, Serialize};", "use std::collections::BTreeMap;", "",
         "pub use super::plan_edit::BuiltinPlanExt;",
-        f"pub use {event_owner.alias}::plan::{event_owner.event_batch};", "",
+        event_owner.gate, f"pub use {event_owner.alias}::plan::{event_owner.event_batch};", "",
+        f"#[cfg(not({features([event_owner])}))]",
+        "#[derive(Clone, Debug, Serialize, Deserialize, culprit_model::EngineOwners)]",
+        "#[engine_owners(api = culprit_model)]",
+        f"pub enum {event_owner.event_batch} {{}}", "",
         *render_plan_union(manifest),
     ]
     for owner in presentation:
-        lines.extend(render_plan_owner(owner))
+        lines.extend(render_plan_owner(owner, presentation))
     lines.append("pub static PLAN_REGISTRATIONS: &[PlanRegistration<AnyNativePlan, ExtendedEventsBatch>] = &[")
     for owner in presentation:
         marker = owner.lift
         deadlocks = ", ".join(f"{owner.alias}::plan::{codec_name('DEADLOCK', row.tag)}" for row in owner.deadlock_codecs)
         events = ", ".join(f"{owner.alias}::plan::{codec_name('EVENT', tag)}" for tag in owner.event_formats)
         lines.extend([
+            f"    {owner.gate}",
             "    PlanRegistration {", f"        id: &{owner.alias}::ID,", f"        policy: &{owner.alias}::PLAN_POLICY,",
             f"        codecs: {owner.marker}_CODECS,", f"        deadlocks: &[{deadlocks}],", f"        events: &[{events}],",
             f"        hooks: lift_hooks::<{marker}>(),", "    },",
@@ -572,9 +641,12 @@ def render_plan_entries(manifest: Manifest) -> str:
         "    let mut registrations = PLAN_REGISTRATIONS.iter();",
     ])
     for owner in presentation:
+        lines.extend([f"    {owner.gate}", "    {"])
+        start = len(lines)
         lines.extend([
             "    let registration = registrations.next().unwrap();",
             f"    assert_eq!(registration.id, &{owner.alias}::ID);",
+            f"    assert_eq!(registration.id, &crate::engine_ids::{owner.constant});",
         ])
         for field in ("codecs", "deadlocks"):
             codecs = owner.plan_codecs if field == "codecs" else owner.deadlock_codecs
@@ -591,6 +663,8 @@ def render_plan_entries(manifest: Manifest) -> str:
             lines.append(f"    assert!(registration.events.iter().map(|event| event.tag).eq([{fields}]));")
         else:
             lines.append("    assert!(registration.events.is_empty());")
+        lines[start:] = ["    " + line for line in lines[start:]]
+        lines.append("    }")
     return "\n".join([*lines, "    assert!(registrations.next().is_none());", "}", ""])
 
 
@@ -606,12 +680,14 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
         "license.workspace = true",
         "publish.workspace = true",
         "",
+        *owner_features({owner.tag: owner.knowledge.package for owner in owners}),
+        "",
         "[dependencies]",
         'culprit-check-kit = { path = "../culprit-check-kit", default-features = false }',
     ]
     for owner in owners:
         path = f"../{owner.path.removeprefix('crates/').removesuffix('portable')}knowledge"
-        lines.append(f'{owner.knowledge.package} = {{ path = "{path}" }}')
+        lines.append(f'{owner.knowledge.package} = {{ path = "{path}", optional = true }}')
     return "\n".join([*lines, ""])
 
 
@@ -632,6 +708,20 @@ def render_knowledge_union(manifest: Manifest) -> str:
     owners = manifest.in_presentation_order()
     host = sorted({name for owner in owners for name in owner.knowledge.over})
 
+    by_variant = {owner.variant: owner for owner in owners}
+    by_tag = {owner.tag: owner for owner in owners}
+
+    def gate(variant: str) -> str:
+        return by_variant[variant].gate
+
+    def receiver(head: str) -> tuple[str, str]:
+        """Match the value, not a reference: with zero selected variants, only the value is uninhabited."""
+        if "&mut self" in head:
+            return "*self", "ref mut own"
+        if "&self" in head:
+            return "*self", "ref own"
+        return "self", "own"
+
     def fact(owner: Owner) -> str:
         over = ", ".join(f"${name}" for name in owner.knowledge.over)
         return f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.fact}" + (f"<{over}>" if over else "")
@@ -641,10 +731,26 @@ def render_knowledge_union(manifest: Manifest) -> str:
         over = ", ".join("()" for _ in owner.knowledge.over)
         return f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.fact}" + (f"<{over}>" if over else "")
 
+    def family_paths(declared: dict[str, str], shared: dict[str, str]) -> list[tuple[str, str, str]]:
+        """Choose the first selected re-export of each family type. Its wire variant never depends on feature order."""
+        bindings = []
+        for producer in owners:
+            if producer.tag not in declared:
+                continue
+            providers = [producer, *(other for other in owners if shared.get(other.tag) == producer.tag)]
+            for index, owner in enumerate(providers):
+                condition = owner.gate
+                if index:
+                    previous = features(providers[:index])
+                    condition = f'#[cfg(all(feature = "{owner.tag}", not({previous})))]'
+                path = f"$crate::{owner.tag.replace('-', '_')}::{declared[producer.tag]}"
+                bindings.append((producer.variant, path, condition))
+        return bindings
+
     def session_path(owner: Owner) -> str:
         """What the engine records about a session. An engine that shares another one's record names that engine."""
-        whose = next(other for other in owners if other.tag == (owner.knowledge.session_of or owner.tag))
-        return f"$crate::{whose.tag.replace('-', '_')}::{whose.knowledge.session}"
+        whose = by_tag[owner.knowledge.session_of or owner.tag]
+        return f"$crate::{owner.tag.replace('-', '_')}::{whose.knowledge.session}"
 
     lines = [
         "//! Generated by dev/engine-roster.py from engines.toml.",
@@ -652,41 +758,49 @@ def render_knowledge_union(manifest: Manifest) -> str:
         "//! The one place that names every engine's own facts. A union over the host's rows has to be declared by the host,",
         "//! so this package gives it the declaration and the full `match`. The host names no engine.",
         "",
-        *(f"#[doc(hidden)]\npub use {owner.knowledge.package.replace('-', '_')} as {owner.tag.replace('-', '_')};"
+        *(f"{owner.gate}\n#[doc(hidden)]\npub use {owner.knowledge.package.replace('-', '_')} as {owner.tag.replace('-', '_')};"
           for owner in sorted(owners, key=lambda owner: owner.knowledge.package)),
         "",
-        "/// What each engine answers about itself, in the order in which the engines are presented.",
-        "pub static ENGINES: &[&culprit_check_kit::own_policies::OwnEngine] = &[",
-        *(f"    &{owner.tag.replace('-', '_')}::own_policies::ENGINE," for owner in owners),
-        "];",
+        "#[doc(hidden)]",
+        "pub use culprit_check_kit::own_policies::OwnEngine;",
+        "",
+        "/// Select policies at the call site like the unions, even when another crate enables more roster features.",
+        "#[macro_export]",
+        "macro_rules! engine_policies {",
+        "    (static $engines:ident) => {",
+        "        static $engines: &[&$crate::OwnEngine] = &[",
+        *(f"            {owner.gate}\n            &$crate::{owner.tag.replace('-', '_')}::own_policies::ENGINE," for owner in owners),
+        "        ];",
+        "    };",
+        "}",
         "",
         "/// The one engine whose server counts what a statement read from the machines that keep its data.",
-        *(f"pub type RemoteReads = {owner.tag.replace('-', '_')}::{owner.knowledge.remote_reads};" for owner in owners if owner.knowledge.remote_reads),
+        *(f"{owner.gate}\npub type RemoteReads = {owner.tag.replace('-', '_')}::{owner.knowledge.remote_reads};" for owner in owners if owner.knowledge.remote_reads),
         "",
         "/// What the one engine records whose server counts what the session of a read did.",
-        *(f"pub type SessionWork = {owner.tag.replace('-', '_')}::{owner.knowledge.session_work};" for owner in owners if owner.knowledge.session_work),
+        *(f"{owner.gate}\npub type SessionWork = {owner.tag.replace('-', '_')}::{owner.knowledge.session_work};" for owner in owners if owner.knowledge.session_work),
         "",
         "/// Declare the closed union of what the engines recorded, one variant for each of them.",
         "#[macro_export]",
         "macro_rules! engine_facts {",
         "    ($(#[$meta:meta])* $vis:vis enum $union:ident {",
-        *(f"        {name} = ${name}:ident," for name in host),
+        *(f"        {name} = ${name}:ty," for name in host),
         "    } kinds $kinds:ident) => {",
         "        $(#[$meta])*",
         "        $vis enum $union {",
-        *(f"            {owner.variant}({fact(owner)})," for owner in owners),
+        *(f"            {owner.gate}\n            {owner.variant}({fact(owner)})," for owner in owners),
         "        }",
         "",
         "        /// Which of an engine's facts it is, without what the fact says.",
         "        #[derive(Clone, Copy, PartialEq, Eq, Hash)]",
         "        $vis enum $kinds {",
-        *(f"            {owner.variant}(::std::mem::Discriminant<{fact(owner)}>)," for owner in owners),
+        *(f"            {owner.gate}\n            {owner.variant}(::std::mem::Discriminant<{fact(owner)}>)," for owner in owners),
         "        }",
         "",
         "        impl $union {",
         "            $vis fn kind(&self) -> $kinds {",
-        "                match self {",
-        *(f"                    Self::{owner.variant}(fact) => $kinds::{owner.variant}(::std::mem::discriminant(fact)),"
+        "                match *self {",
+        *(f"                    {owner.gate}\n                    Self::{owner.variant}(ref fact) => $kinds::{owner.variant}(::std::mem::discriminant(fact)),"
           for owner in owners),
         "                }",
         "            }",
@@ -695,24 +809,28 @@ def render_knowledge_union(manifest: Manifest) -> str:
     for owner in owners:
         lines.extend([
             "",
+            f"        {owner.gate}",
             f"        impl From<{fact(owner)}> for $union {{",
             f"            fn from(fact: {fact(owner)}) -> Self {{",
             f"                Self::{owner.variant}(fact)",
             "            }",
             "        }",
             "",
+            f"        {owner.gate}",
             f"        impl ::culprit_protocol::own_rows::Lends<{fact(owner)}> for $union {{",
             f"            fn lend(&self) -> Option<&{fact(owner)}> {{",
             f"                if let Self::{owner.variant}(fact) = self {{ Some(fact) }} else {{ None }}",
             "            }",
             "        }",
             "",
+            f"        {owner.gate}",
             f"        impl ::culprit_protocol::own_rows::LendsMut<{fact(owner)}> for $union {{",
             f"            fn lend_mut(&mut self) -> Option<&mut {fact(owner)}> {{",
             f"                if let Self::{owner.variant}(fact) = self {{ Some(fact) }} else {{ None }}",
             "            }",
             "        }",
             "",
+            f"        {owner.gate}",
             f"        impl ::culprit_protocol::own_rows::Holds<{unfilled(owner)}> for $union {{",
             f"            type Own = {fact(owner)};",
             "        }",
@@ -731,9 +849,11 @@ def render_knowledge_union(manifest: Manifest) -> str:
         tail = ", $none:expr" if otherwise else ""
         lines.append(f"    ({group}, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr{tail}) => {{")
         lines.append("        match $of {")
-        lines.extend(f"            $($union)+::{owner.variant}($fact) => $answer," for owner in asked)
+        lines.extend(f"            {owner.gate}\n            $($union)+::{owner.variant}($fact) => $answer," for owner in asked)
         if otherwise:
             lines.append("            _ => $none,")
+        else:
+            lines.append(f"            #[cfg(not({features(owners)}))] empty => match *empty {{}},")
         lines.extend(["        }", "    };"])
 
     def own_reports() -> list[str]:
@@ -741,12 +861,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
         reporting = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge.reports)
                      for owner in owners if owner.knowledge.reports]
         query_histories = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}")
-                           for owner in owners if owner.knowledge.reports and owner.knowledge.remote_reads]
+                           for owner in owners if owner.knowledge.query_histories]
         contract = "::culprit_check_kit::own_reports"
         saved = "::culprit_protocol::saved_report"
 
-        def dispatch(answer: str) -> str:
-            return "match self { " + " ".join(f"Self::{variant}(own) => {answer}," for variant, _, _ in reporting) + " }"
+        def dispatch(answer: str, *, moved: bool = False) -> str:
+            subject, own = ("self", "own") if moved else ("*self", "ref own")
+            return f"match {subject} {{ " + " ".join(f"{gate(variant)} Self::{variant}({own}) => {answer}," for variant, _, _ in reporting) + " }"
 
         rows = [
             "",
@@ -759,21 +880,24 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "     $(#[$kinds_meta:meta])* kinds $kinds:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({crate}::{path})," for variant, crate, path in reporting),
+            *(f"            {gate(variant)}\n            {variant}({crate}::{path})," for variant, crate, path in reporting),
             "        }",
             "",
             "        $(#[$kinds_meta])*",
             "        $vis enum $kinds {",
-            *(f"            {variant}({crate}::{path}Kind)," for variant, crate, path in reporting),
+            *(f"            {gate(variant)}\n            {variant}({crate}::{path}Kind)," for variant, crate, path in reporting),
             "        }",
             "",
             f"        impl {contract}::OwnReport for $union {{",
             "            fn ids() -> impl Iterator<Item = &'static str> {",
-            "                ::std::iter::empty()" + "".join(f".chain(<{crate}::{path} as {contract}::OwnReport>::ids())" for _, crate, path in reporting),
+            "                let ids = ::std::iter::empty();",
+            *(f"                {gate(variant)}\n                let ids = ids.chain(<{crate}::{path} as {contract}::OwnReport>::ids());"
+              for variant, crate, path in reporting),
+            "                ids",
             "            }",
             "",
             "            fn into_labels(self) -> ::culprit_model::Result<Box<::culprit_model::GenericSection>, Self> {",
-            "                match self { " + " ".join(f"Self::{variant}(own) => {contract}::OwnReport::into_labels(own).map_err(Self::{variant})," for variant, _, _ in reporting) + " }",
+            "                match self { " + " ".join(f"{gate(variant)} Self::{variant}(own) => {contract}::OwnReport::into_labels(own).map_err(Self::{variant})," for variant, _, _ in reporting) + " }",
             "            }",
             "",
             "            fn id(&self) -> &'static str {",
@@ -817,12 +941,15 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        impl $kinds {",
             "            /// Every report of every engine.",
             "            $vis fn all() -> impl Iterator<Item = Self> {",
-            "                ::std::iter::empty()" + "".join(f".chain({crate}::{path}Kind::ALL.iter().copied().map(Self::{variant}))" for variant, crate, path in reporting),
+            "                let kinds = ::std::iter::empty();",
+            *(f"                {gate(variant)}\n                let kinds = kinds.chain({crate}::{path}Kind::ALL.iter().copied().map(Self::{variant}));"
+              for variant, crate, path in reporting),
+            "                kinds",
             "            }",
             "",
             "            /// The name of the section that holds the report. The kind is written with the same one.",
             "            $vis fn id(self) -> &'static str {",
-            f"                {dispatch('own.id()')}",
+            f"                {dispatch('own.id()', moved=True)}",
             "            }",
             "",
             "            /// How a later scan keeps a whole capture of this dataset for this report. `None` if no scan does.",
@@ -830,25 +957,27 @@ def render_knowledge_union(manifest: Manifest) -> str:
             f"                -> Option<{saved}::Keep<$scan, $read>>",
             "            {",
             "                match self {",
-            *(f"                    Self::{variant}(own) => {saved}::keep({variant_of('$facts', variant)}, own, dataset)," for variant, _, _ in reporting),
+            *(f"                    {gate(variant)}\n                    Self::{variant}(own) => {saved}::keep({variant_of('$facts', variant)}, own, dataset)," for variant, _, _ in reporting),
             "                }",
             "            }",
             "",
             "            /// How a later scan keeps a whole capture of settings for this report. `None` if no scan does.",
             f"            $vis fn keep_settings(self) -> Option<{saved}::Keep<$scan, $settings>> {{",
             "                match self {",
-            *(f"                    Self::{variant}(own) => {saved}::keep_settings({variant_of('$facts', variant)}, own)," for variant, _, _ in reporting),
+            *(f"                    {gate(variant)}\n                    Self::{variant}(own) => {saved}::keep_settings({variant_of('$facts', variant)}, own)," for variant, _, _ in reporting),
             "                }",
             "            }",
             "        }",
             "",
             *(line for variant, crate, path in reporting for line in (
+                f"        {gate(variant)}",
                 f"        impl From<{crate}::{path}> for $union {{",
                 f"            fn from(own: {crate}::{path}) -> Self {{",
                 f"                Self::{variant}(own)",
                 "            }",
                 "        }",
                 "",
+                f"        {gate(variant)}",
                 f"        impl ::culprit_protocol::own_rows::Lends<{crate}::{path}> for $union {{",
                 f"            fn lend(&self) -> Option<&{crate}::{path}> {{",
                 '                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]',
@@ -856,6 +985,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "            }",
                 "        }",
                 "",
+                f"        {gate(variant)}",
                 f"        impl From<$union> for Option<{crate}::{path}> {{",
                 "            fn from(made: $union) -> Self {",
                 '                #[allow(unreachable_patterns, reason = "One engine alone may have such reports")]',
@@ -863,6 +993,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "            }",
                 "        }",
                 "",
+                f"        {gate(variant)}",
                 f"        impl From<{crate}::{path}Kind> for $kinds {{",
                 f"            fn from(own: {crate}::{path}Kind) -> Self {{",
                 f"                Self::{variant}(own)",
@@ -873,7 +1004,14 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        #[allow(unreachable_patterns, reason = \"One engine alone may have such reports\")]",
             "        impl $union {",
             "            $vis fn kind(&self) -> $kinds {",
-            "                match self { " + " ".join(f"Self::{v}(own) => $kinds::{v}(own.kind())," for v, _, _ in reporting) + " }",
+            "                self.for_kind(::std::convert::identity)",
+            "            }",
+            "",
+            "            fn for_kind<T>(&self, _lookup: fn($kinds) -> T) -> T {",
+            "                match *self {",
+            *(f"                    {gate(v)}\n                    Self::{v}(ref own) => _lookup($kinds::{v}(own.kind())),"
+              for v, _, _ in reporting),
+            "                }",
             "            }",
             "",
             "            /// The reports that this engine makes of a scan, in the places its owner chose.",
@@ -884,7 +1022,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
         ]
         for variant, crate, _ in reporting:
             rows.extend([
-                f"                if *engine == {crate}::ID {{",
+                f"                {gate(variant)}\n                if *engine == {crate}::ID {{",
                 f"                    steps.extend({contract}::bind_reports::<_, $scan, _, _>(",
                 f"                        {variant_of('$facts', variant)},",
                 f"                        Self::{variant},",
@@ -908,7 +1046,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
         ])
         for variant, crate, _ in reporting:
             rows.extend([
-                f"                reports.extend({saved}::bind_saved_reports(",
+                f"                {gate(variant)}\n                reports.extend({saved}::bind_saved_reports(",
                 f"                    {saved}::Place {{",
                 f"                        engine: {crate}::ID,",
                 f"                        fact: {variant_of('$facts', variant)},",
@@ -938,7 +1076,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
         ])
         for variant, crate in query_histories:
             rows.extend([
-                f"                reports.extend({saved}::bind_saved_query_histories::<_, $facts, $datasets, _, _, _, _>(",
+                f"                {gate(variant)}\n                reports.extend({saved}::bind_saved_query_histories::<_, $facts, $datasets, _, _, _, _>(",
                 f"                    {saved}::Place {{",
                 f"                        engine: {crate}::ID,",
                 f"                        fact: {variant_of('$facts', variant)},",
@@ -955,6 +1093,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
         checking = [(owner, owner.tag.replace("-", "_"), owner.knowledge) for owner in owners if owner.knowledge.prepared]
         kept_at = (("scan", "recorded"), ("query", "measured"), ("index", "on_index"))
 
+        def field_of(owner: Owner, place: str, field: str, borrowed: str = "&") -> str:
+            producer = owner.knowledge.kept_of.get(place, owner.tag)
+            source = by_tag[producer]
+            if place not in source.knowledge.kept:
+                return "|_| None"
+            return variant_of(f"${field}", source.variant, borrowed)
+
         rows = [
             "",
             "/// Declare what one scan prepares for the checks that only its engine has, and hand each engine's place in the",
@@ -965,7 +1110,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "     placed by $place:ident) => {",
             "        #[derive(Default)]",
             "        $vis struct $prepared<'s> {",
-            *(f"            {module}: $crate::{module}::{knowledge.prepared}<'s>," for _, module, knowledge in checking),
+            f"            #[cfg(not({features(owner for owner, _, _ in checking)}))]",
+            "            _scan: ::core::marker::PhantomData<&'s ()>,",
+            *(f"            {owner.gate}\n            {module}: $crate::{module}::{knowledge.prepared}<'s>," for owner, module, knowledge in checking),
             "        }",
             "",
             "        #[allow(unreachable_patterns, reason = \"One engine alone may record such facts\")]",
@@ -973,14 +1120,15 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            $vis fn engines() -> Vec<Box<dyn $place>> {",
             "                vec![",
         ]
-        for owner, module, knowledge in checking:
+        for owner, module, _ in checking:
             rows.extend([
+                f"                    {owner.gate}",
                 "                    Box::new(Place {",
                 f"                        engine: $crate::{module}::ID,",
                 f"                        fact: {variant_of('$facts', owner.variant)},",
-                *(f"                        {field}: {variant_of(f'${field}', owner.variant) if place in knowledge.kept else '|_| None'},"
+                *(f"                        {field}: {field_of(owner, place, field)},"
                   for place, field in kept_at),
-                f"                        recorded_mut: {variant_of('$recorded', owner.variant, '&mut ') if 'scan' in knowledge.kept else '|_| None'},",
+                f"                        recorded_mut: {field_of(owner, 'scan', 'recorded', '&mut ')},",
                 f"                        planned: {variant_of('$planned', owner.native_variant) if owner.native_plan_facts else '|_| None'},",
                 f"                        prepared: |prepared| &prepared.{module},",
                 "                    }),",
@@ -1001,13 +1149,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
         host_type = f"<$host as {asks}::FollowupHost>"
 
         def dataset(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => <{facts} as {asked}::OwnDatasets>::{call}," for variant, _, facts in having)
+            arms = " ".join(f"{gate(variant)} Self::{variant}(own) => <{facts} as {asked}::OwnDatasets>::{call}," for variant, _, facts in having)
             return [f"            {head} {{", f"                match self {{ {arms} }}", "            }"]
 
         def owner_of(shared: str = "") -> list[str]:
-            arms = " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having)
+            arms = " ".join(f"{gate(variant)} Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having)
             return ["            fn owner(&self) -> Option<::culprit_model::EngineId> {",
-                    f"                match self {{ {shared}{arms} }}", "            }"]
+                    f"                match *self {{ {shared}{arms} }}", "            }"]
 
         def own_type(variant: str, kind: str) -> str:
             owner = next(owner for owner in owners if owner.variant == variant)
@@ -1017,6 +1165,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             """The compiler looks up no associated type in the head of an impl, so the list names both types."""
             return [line for variant, _, _ in having for line in (
                 "",
+                f"        {gate(variant)}",
                 f"        impl From<{own_type(variant, kind)}> for $union {{",
                 f"            fn from(own: {own_type(variant, kind)}) -> Self {{",
                 f"                Self::{variant}(own)",
@@ -1027,6 +1176,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
         def lends(kind: str) -> list[str]:
             return [line for variant, _, _ in having for line in (
                 "",
+                f"        {gate(variant)}",
                 f"        impl ::culprit_protocol::own_rows::Lends<{own_type(variant, kind)}> for $union {{",
                 f"            fn lend(&self) -> Option<&{own_type(variant, kind)}> {{",
                 f"                if let Self::{variant}(own) = self {{ Some(own) }} else {{ None }}",
@@ -1035,12 +1185,14 @@ def render_knowledge_union(manifest: Manifest) -> str:
             )]
 
         def each(call: str) -> list[str]:
-            return [call.format(variant=variant, questions=f"<{facts} as {asked}::OwnQuestions>::QUESTIONS")
-                    for variant, _, facts in having]
+            return [line for variant, _, facts in having for line in (
+                f"                {gate(variant)}",
+                "                " + call.format(variant=variant, questions=f"<{facts} as {asked}::OwnQuestions>::QUESTIONS"),
+            )]
 
         def question(own: str, shared: str | None = None) -> str:
             shared = shared or own.replace("(own)", "(())")
-            arms = " ".join(f"Self::{variant}(own) => <{facts} as {asked}::OwnQuestions>::{own.replace('{variant}', variant)}," for variant, _, facts in having)
+            arms = " ".join(f"{gate(variant)} Self::{variant}(own) => <{facts} as {asked}::OwnQuestions>::{own.replace('{variant}', variant)}," for variant, _, facts in having)
             return f"                match self {{ $(Self::$shared => <$owner as {asked}::OwnQuestions>::{shared},)* {arms} }}"
 
         def earlier(proof: str, answer: str) -> str:
@@ -1052,7 +1204,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             """Ask the owner of the question or of the proof. `{own}` is what the union holds, `{proofs}` its variant among the proofs."""
             def said(own: str, proof: str, answer: str) -> str:
                 return call.replace("{own}", own).replace("{proofs}", f"$proofs::{proof}").replace("{earlier}", earlier(proof, answer))
-            arms = " ".join(f"{union}::{variant}(own) => <{owner} as {asks}::{trait}<$host>>::{said('own', variant, variant)}," for variant, _, owner in asking)
+            arms = " ".join(f"{gate(variant)} {union}::{variant}(own) => <{owner} as {asks}::{trait}<$host>>::{said('own', variant, variant)}," for variant, _, owner in asking)
             return f"                match self {{ $({union}::{shared} => <$owner as {asks}::{trait}<$host>>::{said(given, '$proof', '$answer')},)* {arms} }}"
 
         def followup(call: str, trait: str = "OwnFollowups") -> str:
@@ -1063,7 +1215,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
 
         def belongs(union: str, other: str, call: str) -> str:
             """What the owner says about its own answer and its own proof. Nobody answers for the proof of another owner."""
-            arms = " ".join(f"({union}::{variant}(own), {other}::{variant}(proof)) => Some(<{owner} as {asks}::OwnAnswers<$host>>::{call.replace('{variant}', variant)}),"
+            arms = " ".join(f"{gate(variant)} ({union}::{variant}(own), {other}::{variant}(proof)) => Some(<{owner} as {asks}::OwnAnswers<$host>>::{call.replace('{variant}', variant)}),"
                             for variant, _, owner in asking)
             shared, own = ("Self::$question", "()") if "answer(own, proof, read)" in call else ("Self::$answer(own)", "own")
             shared_call = call.replace("(own", f"({own}", 1).replace("{variant}", "$answer")
@@ -1085,16 +1237,16 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 f"        $(#[${name}_meta])*",
                 f"        ${name}_vis enum ${name}s {{",
                 f"            $(${name}({field}<$owner as {owns}),)*",
-                *(f"            {variant}(<{owner} as {owns})," for variant, _, owner in asking),
+                *(f"            {gate(variant)}\n            {variant}(<{owner} as {owns})," for variant, _, owner in asking),
                 "        }",
                 "",
                 f"        impl ${name}s {{",
                 "            fn owner(&self) -> Option<::culprit_model::EngineId> {",
-                f"                match self {{ $(Self::${name}(_) => None,)* " + " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
+                f"                match self {{ $(Self::${name}(_) => None,)* " + " ".join(f"{gate(variant)} Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
                 "            }",
                 "",
                 f"            fn own(&self) -> &dyn {says} {{",
-                f"                match self {{ $(Self::${name}(own) => own,)* " + " ".join(f"Self::{variant}(own) => own," for variant, _, _ in having) + " }",
+                f"                match self {{ $(Self::${name}(own) => own,)* " + " ".join(f"{gate(variant)} Self::{variant}(own) => own," for variant, _, _ in having) + " }",
                 "            }",
                 "        }",
                 "",
@@ -1104,7 +1256,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             return [
                 f"            fn {call}({name}: &${name}s) -> Self {{",
                 f"                match {name} {{ $(${name}s::${name}(_) => Self::$question,)* " + " ".join(
-                    f"${name}s::{variant}(own) => Self::{variant}(<{owner} as {asks}::{trait}<$host>>::{call}(own))," for variant, _, owner in asking) + " }",
+                    f"{gate(variant)} ${name}s::{variant}(own) => Self::{variant}(<{owner} as {asks}::{trait}<$host>>::{call}(own))," for variant, _, owner in asking) + " }",
                 "            }",
             ]
 
@@ -1116,7 +1268,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({own_type(variant, 'dataset')})," for variant, _, facts in having),
+            *(f"            {gate(variant)}\n            {variant}({own_type(variant, 'dataset')})," for variant, _, facts in having),
             "        }",
             "",
             "        impl $union {",
@@ -1145,6 +1297,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *lifted("dataset"),
             "",
             *(line for variant, _, _ in having for line in (
+                f"        {gate(variant)}",
                 f"        impl From<$union> for Option<{own_type(variant, 'dataset')}> {{",
                 "            fn from(any: $union) -> Self {",
                 '                #[allow(unreachable_patterns, reason = "One engine alone may have datasets")]',
@@ -1176,14 +1329,20 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        $(#[$meta])*",
             "        $vis enum $union {",
             "            $($shared,)*",
-            *(f"            {variant}({own_type(variant, 'question')})," for variant, _, facts in having),
+            *(f"            {gate(variant)}\n            {variant}({own_type(variant, 'question')})," for variant, _, facts in having),
             "        }",
             "",
             "        impl $union {",
-            "            $vis const COUNT: usize = [$(Self::$shared,)*].len()" + "".join(each(" + {questions}.len()")) + ";",
+            "            $vis const COUNT: usize = {",
+            "                let count = [$(Self::$shared,)*].len();",
+            *each("let count = count + {questions}.len();"),
+            "                count",
+            "            };",
             "",
             "            $vis fn all() -> impl Iterator<Item = Self> {",
-            "                [$(Self::$shared,)*].into_iter()" + "".join(each(".chain({questions}.iter().copied().map(Self::{variant}))")),
+            "                let questions = [$(Self::$shared,)*].into_iter();",
+            *each("let questions = questions.chain({questions}.iter().copied().map(Self::{variant}));"),
+            "                questions",
             "            }",
             "",
             *owner_of("$(Self::$shared => None,)* "),
@@ -1220,7 +1379,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            /// none either.",
             f"            fn explaining(cause: &{asks}::FollowupCause<'_>, engine: &::culprit_model::EngineId) -> Option<Self> {{",
             f"                $(if let Some(()) = <$owner as {asks}::OwnFollowups<$host>>::questions_about(cause).first() {{ return Some(Self::$question) }})*",
-            *(f"                if *engine == {module}::ID {{ return <{owner} as {asks}::OwnFollowups<$host>>::questions_about(cause).first().map(Self::{variant}) }}" for variant, module, owner in asking),
+            *(f"                {gate(variant)}\n                if *engine == {module}::ID {{ return <{owner} as {asks}::OwnFollowups<$host>>::questions_about(cause).first().map(Self::{variant}) }}" for variant, module, owner in asking),
             "                None",
             "            }",
             "",
@@ -1311,7 +1470,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            fn input_for(&self, proof: &$proofs, basis: &::culprit_protocol::DiagnosticEvidenceRef) -> Option<&::culprit_protocol::DiagnosticEvidenceRef> {",
             "                match (self, proof) {",
             f"                    $((Self::$answer(own), $proofs::$proof(proof)) => {asks}::earlier_input::<$host, $owner>(proof, basis, own),)*",
-            *(f"                    (Self::{variant}(own), $proofs::{variant}(proof)) => {asks}::earlier_input::<$host, {owner}>(proof, basis, own),"
+            *(f"                    {gate(variant)}\n                    (Self::{variant}(own), $proofs::{variant}(proof)) => {asks}::earlier_input::<$host, {owner}>(proof, basis, own),"
               for variant, _, owner in asking),
             "                    _ => None,",
             "                }",
@@ -1321,7 +1480,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             f"            pub(crate) fn explained(&self, reopened: &{explains}::Reopened<'_, $host, $proofs, $answers>) -> Option<::culprit_model::Result<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation>> {{",
             "                match (self, reopened.proof) {",
             f"                    $((Self::$answer(own), $proofs::$proof(proof)) => Some(<$owner as {explains}::ExplainsAnswers<$host>>::explain(own, {for_owner('$proof', '$answer')})),)*",
-            *(f"                    (Self::{variant}(own), $proofs::{variant}(proof)) => Some(<{owner} as {explains}::ExplainsAnswers<$host>>::explain(own, {for_owner(variant, variant)})),"
+            *(f"                    {gate(variant)}\n                    (Self::{variant}(own), $proofs::{variant}(proof)) => Some(<{owner} as {explains}::ExplainsAnswers<$host>>::explain(own, {for_owner(variant, variant)})),"
               for variant, _, owner in asking),
             "                    _ => None,",
             "                }",
@@ -1341,11 +1500,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
         shared = "::culprit_protocol::counter_history"
         alone = "        #[allow(unreachable_patterns, reason = \"One engine alone may compare its counters\")]"
 
+        selected = features(by_variant[variant] for variant, _, _ in having)
+
         def variants(name: str) -> list[str]:
-            return [f"            {variant}({owner}::{name})," for variant, _, owner in having]
+            return [f"            {gate(variant)}\n            {variant}({owner}::{name})," for variant, _, owner in having]
 
         def ask(what: str, arm: str, rest: str = "") -> str:
-            arms = " ".join(arm.format(variant=variant, owner=owner) for variant, _, owner in having)
+            arms = " ".join(f"{gate(variant)} " + arm.format(variant=variant, owner=owner) for variant, _, owner in having)
             return f"                match {what} {{ {arms}{rest} }}"
 
         def with_before(then: str, otherwise: str) -> str:
@@ -1371,7 +1532,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            }",
             "",
             "            $vis fn of_unknown_server(target: &::culprit_protocol::CollectionTarget, source: &str) -> Option<Self> {",
-            *(f"                if target.engine() == {module}::ID {{ return {owner}::series_of_unknown_server(target, source).map(Self::{variant}) }}"
+            *(f"                {gate(variant)}\n                if target.engine() == {module}::ID {{ return {owner}::series_of_unknown_server(target, source).map(Self::{variant}) }}"
               for variant, module, owner in having),
             "                None",
             "            }",
@@ -1403,12 +1564,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            type Change = $incidents;",
             "",
             "            fn changes_after(&self, before: &[&Self]) -> Vec<$incidents> {",
-            ask("self", "Self::{variant}(now) => " + with_before("{owner}::incidents(now, &before).into_iter().map($incidents::{variant}).collect()", "Vec::new()")),
+            ask("*self", "Self::{variant}(ref now) => " + with_before("{owner}::incidents(now, &before).into_iter().map($incidents::{variant}).collect()", "Vec::new()")),
             "            }",
             "        }",
             "",
             # Only a name that needs no trait to be looked up tells the compiler that these are different types.
             *(line for variant, module, _ in having for line in (
+                f"        {gate(variant)}",
                 f"        impl From<{module}::own_histories::Readings> for $readings {{",
                 f"            fn from(own: {module}::own_histories::Readings) -> Self {{",
                 f"                Self::{variant}(own)",
@@ -1416,6 +1578,12 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "        }",
                 "",
             )),
+            f"        #[cfg(not({selected}))]",
+            "        #[derive(Clone, Copy)]",
+            "        $vis enum NoCounterChanges {}",
+            f"        #[cfg(not({selected}))]",
+            "        $vis type $change<'a> = NoCounterChanges;",
+            f"        #[cfg({selected})]",
             "        #[derive(Clone, Copy)]",
             "        $vis enum $change<'a> {",
             *variants("Change<'a>"),
@@ -1476,7 +1644,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             def own(union: str) -> str:
                 return f"|asked: {union}| match asked {{ {union}::{owner.variant}(own) => Some(own), _ => None }}" if owner.knowledge.datasets else "|_| None::<::std::convert::Infallible>"
             rows.extend([
-                f"                ($crate::{owner.tag.replace('-', '_')}::ID, Box::new($place {{",
+                f"                {owner.gate}\n                ($crate::{owner.tag.replace('-', '_')}::ID, Box::new($place {{",
                 f"                    fact: {variant_of('$facts', owner.variant)},",
                 f"                    dataset: {own('$datasets')},",
                 f"                    question: {own('$questions')},",
@@ -1486,21 +1654,24 @@ def render_knowledge_union(manifest: Manifest) -> str:
 
     def kept(place: str) -> list[str]:
         """What only some engines know about a scan, a table, an index or a statement, boxed because it can be large."""
-        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.kept[place]}")
-                  for owner in owners if place in owner.knowledge.kept]
+        having = family_paths(
+            {owner.tag: owner.knowledge.kept[place] for owner in owners if place in owner.knowledge.kept},
+            {owner.tag: owner.knowledge.kept_of[place] for owner in owners if place in owner.knowledge.kept_of},
+        )
         if not having:
             return []
         contract = "::culprit_model::own_facts"
 
         def answer(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => {contract}::{call}," for variant, _ in having)
-            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+            subject, own = receiver(head)
+            arms = " ".join(f"{selected} Self::{variant}({own}) => {contract}::{call}," for variant, _, selected in having)
+            return [f"            fn {head} {{", f"                match {subject} {{ {arms} }}", "            }"]
 
         rows = [
             f"    ({place}, $(#[$meta:meta])* $vis:vis enum $union:ident) => {{",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}(Box<{path}>)," for variant, path in having),
+            *(f"            {selected}\n            {variant}(Box<{path}>)," for variant, path, selected in having),
             "        }",
             "",
             f"        impl {contract}::ShareOwn for $union {{",
@@ -1533,9 +1704,10 @@ def render_knowledge_union(manifest: Manifest) -> str:
                         "OwnQuery::compilation_memory(&**own)"),
                 "        }",
             ]
-        for variant, path in having:
+        for variant, path, selected in having:
             rows += [
                 "",
+                f"        {selected}",
                 f"        impl From<{path}> for $union {{",
                 f"            fn from(own: {path}) -> Self {{",
                 f"                Self::{variant}(Box::new(own))",
@@ -1543,6 +1715,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "        }",
                 "",
                 '        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]',
+                f"        {selected}",
                 f"        impl From<$union> for Option<{path}> {{",
                 "            fn from(kept: $union) -> Self {",
                 f"                match kept {{ $union::{variant}(own) => Some(*own), _ => None }}",
@@ -1550,6 +1723,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "        }",
                 "",
                 '        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]',
+                f"        {selected}",
                 f"        impl ::culprit_protocol::own_rows::Lends<{path}> for $union {{",
                 f"            fn lend(&self) -> Option<&{path}> {{",
                 f"                match self {{ Self::{variant}(own) => Some(own), _ => None }}",
@@ -1557,6 +1731,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "        }",
                 "",
                 '        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]',
+                f"        {selected}",
                 f"        impl ::culprit_protocol::own_rows::LendsMut<{path}> for $union {{",
                 f"            fn lend_mut(&mut self) -> Option<&mut {path}> {{",
                 f"                match self {{ Self::{variant}(own) => Some(own), _ => None }}",
@@ -1571,25 +1746,24 @@ def render_knowledge_union(manifest: Manifest) -> str:
     def proven(union: str, engines: list[tuple[str, bool]]) -> list[str]:
         """Whoever asks a question says what it is made from, and checks it. An engine without one has nothing to check."""
         def arms(call: str, nothing: str) -> str:
-            without = " | ".join(f"Self::{variant}(_)" for variant, asks in engines if not asks)
-            return " ".join([*(f"Self::{variant}(own) => {call}," for variant, asks in engines if asks),
-                             *([f"{without} => {nothing},"] if without else [])])
+            return " ".join(f"{gate(variant)} Self::{variant}(ref own) => {call}," if asks else
+                            f"{gate(variant)} Self::{variant}(_) => {nothing}," for variant, asks in engines)
 
         return [
             "",
             f"        impl {OWN}::BuildsOn for {union} {{",
             f"            fn built_from(&self) -> Option<{OWN}::BuiltFrom<'_>> {{",
-            f"                match self {{ {arms(f'{OWN}::BuildsOn::built_from(own)', 'None')} }}",
+            f"                match *self {{ {arms(f'{OWN}::BuildsOn::built_from(own)', 'None')} }}",
             "            }",
             "        }",
             "",
             f"        impl {OWN}::Provable<$Source, $Request, $Fact> for {union} {{",
             f"            fn is_shown_by_poll(&self, poll: &{POLL}) -> ::culprit_model::Result<bool> {{",
-            f"                match self {{ {arms(f'{OWN}::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll)', 'Ok(false)')} }}",
+            f"                match *self {{ {arms(f'{OWN}::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll)', 'Ok(false)')} }}",
             "            }",
             "",
             f"            fn is_shown_by_row(&self, row: &{OWN}::LaterRow<'_, $Source, $Fact>) -> bool {{",
-            f"                match self {{ {arms(f'{OWN}::is_shown_by_own_row::<_, $Request, _, _>(own, row)', 'false')} }}",
+            f"                match *self {{ {arms(f'{OWN}::is_shown_by_own_row::<_, $Request, _, _>(own, row)', 'false')} }}",
             "            }",
             "        }",
         ]
@@ -1601,7 +1775,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "",
             f"        impl {OWN}::FromLaterRow<$Source, $Request, $Fact> for {union} {{",
             f"            fn from_later_row(row: &{OWN}::LaterRow<'_, $Source, $Fact>, poll: &{POLL}) -> ::culprit_model::Result<{plan}<Self>> {{",
-            *(f"                if let Some(plan) = {OWN}::from_own_row::<_, _, _, _, {path}>(row, poll)? {{ return Ok(plan.bind(|own| Self::{variant}(*own))); }}"
+            *(f"                {gate(variant)}\n                if let Some(plan) = {OWN}::from_own_row::<_, _, _, _, {path}>(row, poll)? {{ return Ok(plan.bind(|own| Self::{variant}(*own))); }}"
               for variant, path in asking),
             f"                Ok({plan}::NotRequired)",
             "            }",
@@ -1617,8 +1791,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
         trouble = "::culprit_check_kit::incident_limit"
 
         def answer(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => {call}," for variant, _ in having)
-            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+            subject, own = receiver(head)
+            arms = " ".join(f"{gate(variant)} Self::{variant}({own}) => {call}," for variant, _ in having)
+            return [f"            fn {head} {{", f"                match {subject} {{ {arms} }}", "            }"]
 
         return [
             "",
@@ -1628,7 +1803,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, shown by $Fact:ident, read from $Source:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({path})," for variant, path in having),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in having),
             "        }",
             "",
             f"        impl {contract}::OwnSignal for $union {{",
@@ -1646,6 +1821,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        }",
             "",
             *(line for variant, path in having for line in (
+                f"        {gate(variant)}",
                 f"        impl ::culprit_protocol::own_rows::Lends<{path}> for $union {{",
                 f"            fn lend(&self) -> Option<&{path}> {{",
                 f"                if let Self::{variant}(own) = self {{ Some(own) }} else {{ None }}",
@@ -1677,23 +1853,25 @@ def render_knowledge_union(manifest: Manifest) -> str:
             having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{getattr(owner.knowledge.runs, part)}")
                       for owner in owners if owner.knowledge.runs and getattr(owner.knowledge.runs, part)]
             whole = part != "identity"
-            answers = " ".join(f"Self::{variant}(own) => {jobs}::{contract}::{call}(own)," for variant, _ in having)
+            subject, own = receiver(head)
+            answers = " ".join(f"{gate(variant)} Self::{variant}({own}) => {jobs}::{contract}::{call}(own)," for variant, _ in having)
             return [
                 f"    ({part}{' in $whole:ident' if whole else ''}: $(#[$meta:meta])* $vis:vis enum $union:ident) => {{",
                 "        $(#[$meta])*",
                 "        $vis enum $union {",
-                *(f"            {variant}({path})," for variant, path in having),
+                *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in having),
                 "        }",
                 *([
                     "",
                     f"        impl {jobs}::{contract} for $union {{",
                     f"            fn {head} {{",
-                    f"                match self {{ {answers} }}",
+                    f"                match {subject} {{ {answers} }}",
                     "            }",
                     "        }",
                 ] if contract else []),
                 *(line for variant, path in having for line in (
                     "",
+                    f"        {gate(variant)}",
                     f"        impl From<{path}> for {'$whole' if whole else '$union'} {{",
                     f"            fn from(own: {path}) -> Self {{",
                     f"                {f'Self::Engine($union::{variant}(own))' if whole else f'Self::{variant}(own)'}",
@@ -1716,12 +1894,16 @@ def render_knowledge_union(manifest: Manifest) -> str:
 
     def sessions() -> list[str]:
         """What only its own engine records about a session. Engines that record the same share one variant."""
-        having = [(owner.variant, session_path(owner)) for owner in owners if owner.knowledge.session]
+        having = family_paths(
+            {owner.tag: owner.knowledge.session for owner in owners if owner.knowledge.session},
+            {owner.tag: owner.knowledge.session_of for owner in owners if owner.knowledge.session_of},
+        )
         form = "::culprit_protocol::activity"
 
         def answer(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => {form}::NativeSessionDetails::{call}," for variant, _ in having)
-            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+            subject, own = receiver(head)
+            arms = " ".join(f"{selected} Self::{variant}({own}) => {form}::NativeSessionDetails::{call}," for variant, _, selected in having)
+            return [f"            fn {head} {{", f"                match {subject} {{ {arms} }}", "            }"]
 
         def lends(own: str, body: str) -> list[str]:
             return [
@@ -1741,7 +1923,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({path})," for variant, path in having),
+            *(f"            {selected}\n            {variant}({path})," for variant, path, selected in having),
             "        }",
             "",
             "        // A key alone never says which engine it belongs to. So the union leaves that answer out, and it stays a no.",
@@ -1765,7 +1947,12 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer(f"transaction_log(&self) -> ::std::option::Option<{form}::TransactionLog>", "transaction_log(own)"),
             *answer("hide_for_sharing(&mut self)", "hide_for_sharing(own)"),
             "        }",
-            *(line for variant, path in having for line in (
+            *(line for variant, path, selected in having for line in (
+                f"        {selected}",
+                f"        impl From<{path}> for $union {{",
+                f"            fn from(native: {path}) -> Self {{ Self::{variant}(native) }}",
+                "        }",
+                f"        {selected}",
                 *lends(path, f"match self {{ Self::{variant}(own) => Some(own), _ => None }}"),
             )),
             *lends("::core::convert::Infallible", "None"),
@@ -1782,8 +1969,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
         key = "::culprit_model::ActivityKey"
 
         def answer(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => {call.replace('{variant}', variant)}," for variant, _ in having)
-            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+            subject, own = receiver(head)
+            arms = " ".join(f"{gate(variant)} Self::{variant}({own}) => {call.replace('{variant}', variant)}," for variant, _ in having)
+            return [f"            fn {head} {{", f"                match {subject} {{ {arms} }}", "            }"]
 
         return [
             "",
@@ -1794,12 +1982,12 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$meta:meta])* $vis:vis enum $union:ident; $(#[$about:meta])* $seen:vis enum $resource:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({path})," for variant, path in having),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in having),
             "        }",
             "",
             "        $(#[$about])*",
             "        $seen enum $resource {",
-            *(f"            {variant}(<{path} as {form}::queue::QueueLock>::Resource)," for variant, path in having),
+            *(f"            {gate(variant)}\n            {variant}(<{path} as {form}::queue::QueueLock>::Resource)," for variant, path in having),
             "        }",
             "",
             f"        impl {activity}::ActivityLock for $union {{",
@@ -1833,18 +2021,21 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        }",
             *(line for variant, path in having for line in (
                 "",
+                f"        {gate(variant)}",
                 f"        impl From<{path}> for $union {{",
                 f"            fn from(own: {path}) -> Self {{",
                 f"                Self::{variant}(own)",
                 "            }",
                 "        }",
                 "",
+                f"        {gate(variant)}",
                 f"        impl ::culprit_protocol::own_rows::Lends<{path}> for $union {{",
                 f"            fn lend(&self) -> Option<&{path}> {{",
                 f"                match self {{ Self::{variant}(own) => Some(own), _ => None }}",
                 "            }",
                 "        }",
                 "",
+                f"        {gate(variant)}",
                 f"        impl {own_lock}::HostLock<{path}> for $union {{",
                 f"            fn resource(own: <{path} as {form}::queue::QueueLock>::Resource) -> $resource {{",
                 f"                $resource::{variant}(own)",
@@ -1868,11 +2059,12 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$meta:meta])* $vis:vis enum $union:ident { $($shared:tt)* }) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({path})," for variant, path in having),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in having),
             "            $($shared)*",
             "        }",
             *(line for variant, path in having for line in (
                 "",
+                f"        {gate(variant)}",
                 f"        impl From<{path}> for $union {{",
                 f"            fn from(own: {path}) -> Self {{",
                 f"                Self::{variant}(own)",
@@ -1891,8 +2083,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
         words = "::culprit_model::i18n"
 
         def answer(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => {call.replace('{variant}', variant)}," for variant, _ in having)
-            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+            subject, own = receiver(head)
+            arms = " ".join(f"{gate(variant)} Self::{variant}({own}) => {call.replace('{variant}', variant)}," for variant, _ in having)
+            return [f"            fn {head} {{", f"                match {subject} {{ {arms} }}", "            }"]
 
         return [
             "",
@@ -1902,7 +2095,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$meta:meta])* $vis:vis enum $union:ident found in $families:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({path})," for variant, path in having),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in having),
             "        }",
             "",
             f"        impl {shared} for $union {{",
@@ -1921,12 +2114,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("incident_limit(self) -> ::culprit_check_kit::incident_limit::IncidentLimit", f"{own}::incident_limit(own)"),
             *answer(f"typed_value(self, value: u64) -> {words}::MessageValue", f"{own}::typed_value(own, value)"),
             "            fn of_channel(measurement: &::culprit_check_kit::replication::ChannelMeasurement) -> Option<(Self, u64)> {",
-            *(f"                if let Some((own, value)) = <{path} as {own}>::of_channel(measurement) {{ return Some((Self::{variant}(own), value)) }}" for variant, path in having),
+            *(f"                {gate(variant)}\n                if let Some((own, value)) = <{path} as {own}>::of_channel(measurement) {{ return Some((Self::{variant}(own), value)) }}" for variant, path in having),
             "                None",
             "            }",
             "        }",
             *(line for variant, path in having for line in (
                 "",
+                f"        {gate(variant)}",
                 f"        impl From<{path}> for $union {{",
                 f"            fn from(own: {path}) -> Self {{",
                 f"                Self::{variant}(own)",
@@ -1945,8 +2139,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
         captured = "::culprit_protocol::captured_snapshot::CapturedPopulation"
 
         def answer(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => {form}::{call}," for variant, _, _ in having)
-            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+            subject, own = receiver(head)
+            arms = " ".join(f"{gate(variant)} Self::{variant}({own}) => {form}::{call}," for variant, _, _ in having)
+            return [f"            fn {head} {{", f"                match {subject} {{ {arms} }}", "            }"]
 
         def held(rows: str, check: list[str]) -> list[str]:
             """The host's captures hold such rows, and their owner says which of them fit."""
@@ -1979,7 +2174,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "     reported as $reports:ident of $kinds:ident, with $facts:ident kept in $scan:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}(Box<{module}::{path}>)," for variant, module, path in having),
+            *(f"            {gate(variant)}\n            {variant}(Box<{module}::{path}>)," for variant, module, path in having),
             "        }",
             "",
             f"        impl {form}::OwnInterval for $union {{",
@@ -1999,7 +2194,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "                let unreadable = || ::culprit_model::locate_error!(::culprit_protocol::CollectionStop::InvalidPage.error());",
             "                let engine = ::culprit_protocol::source_observation::CollectionSource::target_partition(source).0.engine();",
             *(line for variant, module, path in having for line in (
-                f"                if engine == {module}::ID {{",
+                f"                {gate(variant)}\n                if engine == {module}::ID {{",
                 f"                    let rows = rows.into_iter().map(|row| {own_rows(variant) % '&**own'});",
                 f"                    let rows: Vec<&{module}::{path}> = rows.collect::<Option<_>>().ok_or_else(unreadable)?;",
                 f"                    return <{module}::{path} as {form}::IntervalsOf<$source>>::check_all(source, rows, complete);",
@@ -2011,13 +2206,16 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "",
             *held("$union", [f"                {form}::checked_intervals(self, rows, complete)"]),
             *(line for variant, module, path in having for line in (
+                f"        {gate(variant)}",
                 *held(f"{module}::{path}", [f"                {form}::checked_intervals(self, rows, complete)"]),
+                f"        {gate(variant)}",
                 f"        impl From<{module}::{path}> for $union {{",
                 f"            fn from(own: {module}::{path}) -> Self {{",
                 f"                Self::{variant}(Box::new(own))",
                 "            }",
                 "        }",
                 "",
+                f"        {gate(variant)}",
                 f"        impl From<{module}::{path}> for $record {{",
                 f"            fn from(own: {module}::{path}) -> Self {{",
                 "                Self::from($union::from(own))",
@@ -2031,7 +2229,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             f"            $vis fn reports() -> Vec<{saved}::SavedHistoryReport<$facts, Self, $kinds, $reports>> {{",
             "                let mut reports = Vec::new();",
             *(line for variant, module, path in having for line in (
-                f"                reports.extend({saved}::bind_saved_histories(",
+                f"                {gate(variant)}\n                reports.extend({saved}::bind_saved_histories(",
                 f"                    {saved}::Place {{",
                 f"                        engine: {module}::ID,",
                 f"                        fact: {variant_of('$facts', variant)},",
@@ -2052,7 +2250,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            ) -> ::culprit_model::Result<()> {",
             "                let engine = ::culprit_protocol::source_observation::CollectionSource::target_partition(&read.description).0.engine();",
             *(line for variant, module, path in having for line in (
-                f"                if engine == {module}::ID {{",
+                f"                {gate(variant)}\n                if engine == {module}::ID {{",
                 f"                    let read = {form}::own_intervals(*read, |row: Self| {own_rows(variant) % '*own'})?;",
                 f"                    return {saved}::keep_history({variant_of('$facts', variant)}, scan, Box::new(read));",
                 "                }",
@@ -2068,6 +2266,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
         """An engine's own type into the union, and back out of it."""
         return [line for variant, path in paths for line in (
             "",
+            f"        {gate(variant)}",
             f"        impl From<{path}> for {name} {{",
             f"            fn from(own: {path}) -> Self {{",
             f"                Self::{variant}(own)",
@@ -2075,6 +2274,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        }",
             "",
             "        /// Its own, if it is this engine's.",
+            f"        {gate(variant)}",
             f"        impl<'a> From<&'a {name}> for Option<&'a {path}> {{",
             f"            fn from(any: &'a {name}) -> Self {{",
             '                #[allow(unreachable_patterns, reason = "One engine alone may have some")]',
@@ -2118,33 +2318,33 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $incidents:ident; $(#[$verdict_meta:meta])* $verdict_vis:vis enum $verdicts:ident) => {",
             "        $(#[$family_meta])*",
             "        $family_vis enum $families {",
-            *(f"            {variant}({path})," for variant, path in families),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in families),
             "        }",
             "",
             f"        impl {form}::IncidentFamily for $families {{",
             f"            fn measurement(self, {places}) -> Option<::culprit_model::MeasurementScope> {{",
-            "                match self { " + " ".join(f"Self::{variant}(own) => {form}::IncidentFamily::measurement(own, target, partition, source)," for variant, _ in families) + " }",
+            "                match self { " + " ".join(f"{gate(variant)} Self::{variant}(own) => {form}::IncidentFamily::measurement(own, target, partition, source)," for variant, _ in families) + " }",
             "            }",
             "        }",
             "",
             "        impl $families {",
             "            fn owner(&self) -> Option<::culprit_model::EngineId> {",
-            "                match self { " + " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
             "            }",
             "        }",
             "",
             "        $(#[$meta])*",
             "        $vis enum $incidents {",
-            *(f"            {variant}({path})," for variant, path in found),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in found),
             "        }",
             "",
             "        impl $incidents {",
             f"            fn known(&self) -> &dyn {kit}::KnownIncident {{",
-            "                match self { " + " ".join(f"Self::{variant}(own) => own," for variant, _ in found) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(ref own) => own," for variant, _ in found) + " }",
             "            }",
             "",
             "            fn family(&self) -> $families {",
-            "                match self { " + " ".join(f"Self::{variant}(own) => $families::{variant}({form}::OwnIncident::family(own))," for variant, _ in found) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(ref own) => $families::{variant}({form}::OwnIncident::family(own))," for variant, _ in found) + " }",
             "            }",
             "        }",
             *lifts("$families", families),
@@ -2152,14 +2352,14 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "",
             "        $(#[$verdict_meta])*",
             "        $verdict_vis enum $verdicts {",
-            *(f"            {variant}({path})," for variant, path in reasons),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in reasons),
             "        }",
             *lifts("$verdicts", reasons),
             *lifts_nothing("$verdicts"),
             "",
             "        impl $incidents {",
             f"            fn explained_by(&self, verdict: &$verdicts) -> Option<{form}::IncidentDetail> {{",
-            "                match self { " + " ".join(f"Self::{variant}(own) => Option::<&_>::from(verdict).and_then(|verdict| {form}::OwnIncident::explained_by(own, verdict))," for variant, _ in found) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(ref own) => Option::<&_>::from(verdict).and_then(|verdict| {form}::OwnIncident::explained_by(own, verdict))," for variant, _ in found) + " }",
             "            }",
             "        }",
             "    };",
@@ -2182,44 +2382,45 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $conditions:ident) => {",
             "        $(#[$family_meta])*",
             "        $family_vis enum $families {",
-            *(f"            {variant}({path})," for variant, path in families),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in families),
             "        }",
             "",
             "        impl $families {",
             f"            pub(super) fn qualify(self, {places}) -> Result<::culprit_model::MeasurementScope, ::culprit_protocol::DiagnosticInputIneligibility> {{",
-            "                match self { " + " ".join(f"Self::{variant}(own) => {kit}::ConditionFamily::qualify(own, target, partition, source)," for variant, _ in families) + " }",
+            "                match self { " + " ".join(f"{gate(variant)} Self::{variant}(own) => {kit}::ConditionFamily::qualify(own, target, partition, source)," for variant, _ in families) + " }",
             "            }",
             "",
             "            pub(crate) fn names_executions(self, target: &::culprit_protocol::CollectionTarget, source: &str) -> bool {",
-            "                match self { " + " ".join(f"Self::{variant}(own) => {kit}::ConditionFamily::names_executions(own, target, source)," for variant, _ in families) + " }",
+            "                match self { " + " ".join(f"{gate(variant)} Self::{variant}(own) => {kit}::ConditionFamily::names_executions(own, target, source)," for variant, _ in families) + " }",
             "            }",
             "",
             "            fn owner(&self) -> Option<::culprit_model::EngineId> {",
-            "                match self { " + " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, own in having if own.family) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(_) => Some({module}::ID)," for variant, module, own in having if own.family) + " }",
             "            }",
             "        }",
             "",
             "        $(#[$meta])*",
             "        $vis enum $conditions {",
-            *(f"            {variant}({path})," for variant, path in shown),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in shown),
             "        }",
             "",
             "        impl $conditions {",
             f"            pub(super) fn known(&self) -> &dyn {kit}::KnownCondition {{",
-            "                match self { " + " ".join(f"Self::{variant}(own) => own," for variant, _ in shown) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(ref own) => own," for variant, _ in shown) + " }",
             "            }",
             "",
             "            /// `None` for an entry of a server's log, which the host qualifies.",
             "            pub(super) fn family(&self) -> Option<$families> {",
-            "                match self { " + " ".join(f"Self::{variant}(own) => {kit}::OwnCondition::family(own).map($families::from)," for variant, _ in shown) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(ref own) => {kit}::OwnCondition::family(own).map($families::from)," for variant, _ in shown) + " }",
             "            }",
             "",
             "            pub(super) fn owner(&self) -> ::culprit_model::EngineId {",
-            "                match self { " + " ".join(f"Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
             "            }",
             "        }",
             *(line for variant, path in shown for line in (
                 "",
+                f"        {gate(variant)}",
                 f"        impl ::culprit_protocol::own_rows::Lends<{path}> for $conditions {{",
                 f"            fn lend(&self) -> Option<&{path}> {{",
                 f"                if let Self::{variant}(own) = self {{ Some(own) }} else {{ None }}",
@@ -2239,8 +2440,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
         form = "::culprit_check_kit::own_settings::OwnSettings"
 
         def answer(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => {form}::{call}," for variant, _, _ in having)
-            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+            subject, own = receiver(head)
+            arms = " ".join(f"{gate(variant)} Self::{variant}({own}) => {form}::{call}," for variant, _, _ in having)
+            return [f"            fn {head} {{", f"                match {subject} {{ {arms} }}", "            }"]
 
         return [
             "",
@@ -2250,12 +2452,12 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({module}::{path})," for variant, module, path in having),
+            *(f"            {gate(variant)}\n            {variant}({module}::{path})," for variant, module, path in having),
             "        }",
             "",
             "        impl $union {",
             "            $vis fn engine(self) -> ::culprit_model::EngineId {",
-            "                match self { " + " ".join(f"Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
+            "                match self { " + " ".join(f"{gate(variant)} Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
             "            }",
             "",
             "            fn owner(&self) -> Option<::culprit_model::EngineId> {",
@@ -2273,6 +2475,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        }",
             *(line for variant, module, path in having for line in (
                 "",
+                f"        {gate(variant)}",
                 f"        impl From<{module}::{path}> for $union {{",
                 f"            fn from(own: {module}::{path}) -> Self {{",
                 f"                Self::{variant}(own)",
@@ -2291,7 +2494,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
 
         def answer(variant: str, module: str, knowledge: Knowledge) -> str:
             over = f"<{', '.join('()' for _ in knowledge.over)}>" if knowledge.over else ""
-            return f"Self::{variant}(own) => <{module}::{knowledge.fact}{over} as {form}::OwnRecipes>::rules(own),"
+            return f"{gate(variant)} Self::{variant}(own) => <{module}::{knowledge.fact}{over} as {form}::OwnRecipes>::rules(own),"
 
         return [
             "",
@@ -2304,7 +2507,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        $vis enum $union {",
             "            $($shared,)*",
             *(line for variant, module, knowledge in having for line in (
-                "            #[serde(untagged)]", f"            {variant}({module}::{knowledge.recipe}),")),
+                "            #[serde(untagged)]", f"            {gate(variant)}\n            {variant}({module}::{knowledge.recipe}),")),
             "        }",
             "",
             "        impl $union {",
@@ -2313,17 +2516,19 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            }",
             "",
             "            fn owner(&self) -> Option<::culprit_model::EngineId> {",
-            "                match self { $(Self::$shared => None,)* " + " ".join(f"Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
+            "                match self { $(Self::$shared => None,)* " + " ".join(f"{gate(variant)} Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
             "            }",
             "        }",
             *(line for variant, module, knowledge in having for line in (
                 "",
+                f"        {gate(variant)}",
                 f"        impl From<{module}::{knowledge.recipe}> for $union {{",
                 f"            fn from(own: {module}::{knowledge.recipe}) -> Self {{",
                 f"                Self::{variant}(own)",
                 "            }",
                 "        }",
                 "",
+                f"        {gate(variant)}",
                 f"        impl ::culprit_protocol::own_rows::Lends<{module}::{knowledge.recipe}> for $union {{",
                 f"            fn lend(&self) -> Option<&{module}::{knowledge.recipe}> {{",
                 f"                if let Self::{variant}(own) = self {{ Some(own) }} else {{ None }}",
@@ -2344,14 +2549,15 @@ def render_knowledge_union(manifest: Manifest) -> str:
         about = f"focus: &{wire}::activity::SnapshotSelectionFocus<$Request>, partition: Option<&{wire}::SourcePartition>"
 
         def answer(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => {call.replace('{variant}', variant)}," for variant, _ in paths)
-            return [f"            pub(crate) fn {head} {{", f"                match self {{ {arms} }}", "            }", ""]
+            subject, own = receiver(head)
+            arms = " ".join(f"{gate(variant)} Self::{variant}({own}) => {call.replace('{variant}', variant)}," for variant, _ in paths)
+            return [f"            pub(crate) fn {head} {{", f"                match {subject} {{ {arms} }}", "            }", ""]
 
         def about_incident(head: str, call: str, nothing: str) -> list[str]:
             """Only the engine of the incident may answer."""
             return [
                 f"            pub(crate) fn {head} {{",
-                *(f"                if *engine == {module}::ID {{ return {call.replace('{variant}', knowledge_variant).replace('{path}', path)}; }}"
+                *(f"                {gate(knowledge_variant)}\n                if *engine == {module}::ID {{ return {call.replace('{variant}', knowledge_variant).replace('{path}', path)}; }}"
                   for (knowledge_variant, module, _), (_, path) in zip(having, paths)),
                 f"                {nothing}",
                 "            }",
@@ -2364,7 +2570,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 f"            pub(crate) fn {head} {{",
                 '                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]',
                 f"                match {value} {{",
-                *(f"                    {union}::{variant}(own) => {call.replace('{variant}', variant).replace('{path}', path)}," for variant, path in paths),
+                *(f"                    {gate(variant)}\n                    {union}::{variant}(own) => {call.replace('{variant}', variant).replace('{path}', path)}," for variant, path in paths),
                 "                    _ => None,",
                 "                }",
                 "            }",
@@ -2379,12 +2585,12 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, asked by $Incident:ident, selected from $Dataset:ident with $Recipe:ident as $Selection:ident, answered by $Fact:ident, read from $Source:ident, found as $Answer:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({path})," for variant, path in paths),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in paths),
             "        }",
             "",
             "        impl $union {",
             "            fn owner(&self) -> ::culprit_model::EngineId {",
-            "                match self { " + " ".join(f"Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
             "            }",
             "",
             *answer("recipe(&self) -> $Recipe", f"$Recipe::{{variant}}({question}::recipe(own))"),
@@ -2420,7 +2626,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             f"            pub(crate) fn has_rows_of(scope: &$Fact, read: &{form}::AnswerRead<'_, $Source, $Request>, saved: &$Answer) -> bool {{",
             '                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]',
             "                match (scope, saved) {",
-            *(f"                    ($Fact::{variant}(own), $Answer::{variant}(saved)) => <{path} as {form}::ReadsAnswer<$Source, _>>::has_rows_of(own, read, saved)," for variant, path in paths),
+            *(f"                    {gate(variant)}\n                    ($Fact::{variant}(own), $Answer::{variant}(saved)) => <{path} as {form}::ReadsAnswer<$Source, _>>::has_rows_of(own, read, saved)," for variant, path in paths),
             "                    _ => false,",
             "                }",
             "            }",
@@ -2428,14 +2634,14 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            /// Whether a saved answer can be about a row, as far as the row alone shows it. No proof of the answer.",
             f"            pub(crate) fn is_about(row: &{form}::LaterRow<'_, $Source, $Fact>, saved: &$Answer) -> bool {{",
             '                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]',
-            "                match saved {",
-            *(f"                    $Answer::{variant}(saved) => row.of().is_some_and(|own| <{path} as {form}::ReadsAnswer<$Source, _>>::is_about(&own, saved))," for variant, path in paths),
+            "                match *saved {",
+            *(f"                    {gate(variant)}\n                    $Answer::{variant}(ref saved) => row.of().is_some_and(|own| <{path} as {form}::ReadsAnswer<$Source, _>>::is_about(&own, saved))," for variant, path in paths),
             "                    _ => false,",
             "                }",
             "            }",
             "",
             f"            pub(crate) fn called_for_by(row: &{form}::LaterRow<'_, $Source, $Fact>) -> Option<$Recipe> {{",
-            *(f"                if let Some(own) = row.of() {{ return <{path} as {form}::ReadsAnswer<$Source, _>>::called_for_by(&own).map($Recipe::{variant}); }}" for variant, path in paths),
+            *(f"                {gate(variant)}\n                if let Some(own) = row.of() {{ return <{path} as {form}::ReadsAnswer<$Source, _>>::called_for_by(&own).map($Recipe::{variant}); }}" for variant, path in paths),
             "                None",
             "            }",
             "        }",
@@ -2454,18 +2660,19 @@ def render_knowledge_union(manifest: Manifest) -> str:
         native, own = "::culprit_protocol::diagnostic_revision::NativeAnswer", "::culprit_protocol::own_focus::OwnAnswer"
 
         def answer(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => {call}," for variant, _ in having)
-            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+            subject, own = receiver(head)
+            arms = " ".join(f"{gate(variant)} Self::{variant}({own}) => {call}," for variant, _ in having)
+            return [f"            fn {head} {{", f"                match {subject} {{ {arms} }}", "            }"]
 
         return [
             "",
             "/// Declare the closed union of what the questions of each engine found. An answer never counts for another engine's signal.",
             "#[macro_export]",
             "macro_rules! engine_diagnoses {",
-            "    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Signal:ident) => {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Signal:ident from $Source:ident and $Request:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({path})," for variant, path in having),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in having),
             "        }",
             "",
             f"        impl {native} for $union {{",
@@ -2480,7 +2687,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            fn answers(&self, signal: &$Signal) -> bool {",
             '                #[allow(unreachable_patterns, reason = "One engine alone may have some")]',
             "                match (self, signal) {",
-            *(f"                    (Self::{variant}(own), $Signal::{variant}(signal)) => {own}::answers(own, signal)," for variant, _ in having),
+            *(f"                    {gate(variant)}\n                    (Self::{variant}(own), $Signal::{variant}(signal)) => {own}::answers(own, signal)," for variant, _ in having),
             "                    _ => false,",
             "                }",
             "            }",
@@ -2490,21 +2697,18 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            fn following(self, earlier: &Self) -> Self {",
             '                #[allow(unreachable_patterns, reason = "One engine alone may have some")]',
             "                match (self, earlier) {",
-            *(f"                    (Self::{variant}(own), Self::{variant}(earlier)) => Self::{variant}({own}::following(own, earlier))," for variant, _ in having),
+            *(f"                    {gate(variant)}\n                    (Self::{variant}(own), Self::{variant}(earlier)) => Self::{variant}({own}::following(own, earlier))," for variant, _ in having),
             "                    (own, _) => own,",
             "                }",
             "            }",
             "        }",
             "",
-            "        impl<Source: ::culprit_protocol::own_rows::HostSource, Request>",
-            f"            {OWN}::ExplainsDiagnosis<Source, Request> for $union",
-            *(["        where", *(f"            {path}: {OWN}::ExplainsDiagnosis<Source, Request>," for _, path in having)] if having else []),
-            "        {",
-            *answer("needs_poll(&self) -> bool", f"{OWN}::ExplainsDiagnosis::<Source, Request>::needs_poll(own)"),
+            f"        impl {OWN}::ExplainsDiagnosis<$Source, $Request> for $union {{",
+            *answer("needs_poll(&self) -> bool", f"{OWN}::ExplainsDiagnosis::<$Source, $Request>::needs_poll(own)"),
             "",
             *answer(
-                f"explain(&self, read: &{OWN}::DiagnosisRead<'_, Source, Request>) -> ::culprit_model::Result<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation>",
-                f"{OWN}::ExplainsDiagnosis::<Source, Request>::explain(own, read)",
+                f"explain(&self, read: &{OWN}::DiagnosisRead<'_, $Source, $Request>) -> ::culprit_model::Result<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation>",
+                f"{OWN}::ExplainsDiagnosis::<$Source, $Request>::explain(own, read)",
             ),
             "        }",
             *lifts("$union", having),
@@ -2525,12 +2729,12 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({path})," for variant, path in paths),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in paths),
             "        }",
             "",
             "        impl $union {",
             "            $vis fn engine(&self) -> ::culprit_model::EngineId {",
-            "                match self { " + " ".join(f"Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
             "            }",
             "",
             "            fn owner(&self) -> ::std::option::Option<::culprit_model::EngineId> {",
@@ -2541,6 +2745,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *(line for variant, path in paths for line in (
                 "",
                 '        #[allow(unreachable_patterns, reason = "One engine alone may have such replica roles")]',
+                f"        {gate(variant)}",
                 f"        impl From<$union> for Option<{path}> {{",
                 "            fn from(any: $union) -> Self {",
                 f"                match any {{ $union::{variant}(own) => Some(own), _ => None }}",
@@ -2548,6 +2753,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "        }",
                 "",
                 '        #[allow(unreachable_patterns, reason = "One engine alone may have such replica roles")]',
+                f"        {gate(variant)}",
                 f"        impl ::culprit_protocol::own_rows::Lends<{path}> for $union {{",
                 f"            fn lend(&self) -> Option<&{path}> {{",
                 f"                match self {{ Self::{variant}(own) => Some(own), _ => None }}",
@@ -2566,8 +2772,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
         form = "::culprit_protocol::OwnRetainedPlan"
 
         def answer(head: str, call: str) -> list[str]:
-            arms = " ".join(f"Self::{variant}(own) => {form}::{call}," for variant, _ in paths)
-            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+            subject, own = receiver(head)
+            arms = " ".join(f"{gate(variant)} Self::{variant}({own}) => {form}::{call}," for variant, _ in paths)
+            return [f"            fn {head} {{", f"                match {subject} {{ {arms} }}", "            }"]
 
         return [
             "",
@@ -2577,12 +2784,12 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
-            *(f"            {variant}({path})," for variant, path in paths),
+            *(f"            {gate(variant)}\n            {variant}({path})," for variant, path in paths),
             "        }",
             "",
             "        impl $union {",
             "            $vis fn engine(&self) -> ::culprit_model::EngineId {",
-            "                match self { " + " ".join(f"Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
+            "                match *self { " + " ".join(f"{gate(variant)} Self::{variant}(_) => {module}::ID," for variant, module, _ in having) + " }",
             "            }",
             "",
             "            fn owner(&self) -> ::std::option::Option<::culprit_model::EngineId> {",
@@ -2600,6 +2807,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *(line for variant, path in paths for line in (
                 "",
                 '        #[allow(unreachable_patterns, reason = "One engine alone may have retained plans")]',
+                f"        {gate(variant)}",
                 f"        impl From<$union> for Option<{path}> {{",
                 "            fn from(any: $union) -> Self {",
                 f"                match any {{ $union::{variant}(own) => Some(own), _ => None }}",
@@ -2607,6 +2815,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "        }",
                 "",
                 '        #[allow(unreachable_patterns, reason = "One engine alone may have retained plans")]',
+                f"        {gate(variant)}",
                 f"        impl ::culprit_protocol::own_rows::Lends<{path}> for $union {{",
                 f"            fn lend(&self) -> Option<&{path}> {{",
                 f"                match self {{ Self::{variant}(own) => Some(own), _ => None }}",
@@ -2633,28 +2842,28 @@ def render_knowledge_union(manifest: Manifest) -> str:
     for group in LISTED:
         lines.append(f"    ({group}, [$($union:tt)+], $each:ident) => {{")
         lines.append("        [")
-        lines.extend(f"            $each($crate::{owner.tag.replace('-', '_')}::ID, $($union)+::{owner.variant}),"
+        lines.extend(f"            {owner.gate}\n            $each($crate::{owner.tag.replace('-', '_')}::ID, $($union)+::{owner.variant}),"
                      for owner in owners if group in owner.knowledge.answers)
         lines.extend(["        ]", "    };"])
     for group in ("incidents", "conditions"):
         lines.append(f"    ({group}, [$($union:tt)+], $each:ident) => {{")
         lines.append("        [")
-        lines.extend(f"            $each($crate::{owner.tag.replace('-', '_')}::ID, $($union)+::{owner.variant}),"
+        lines.extend(f"            {owner.gate}\n            $each($crate::{owner.tag.replace('-', '_')}::ID, $($union)+::{owner.variant}),"
                      for owner in owners if getattr(owner.knowledge, group))
         lines.extend(["        ]", "    };"])
     lines.append("    (counted, $each:ident) => {")
     lines.append("        [")
-    lines.extend(f"            $each::<$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.counted}>(),"
+    lines.extend(f"            {owner.gate}\n            $each::<$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.counted}>(),"
                  for owner in owners if owner.knowledge.counted)
     lines.extend(["        ]", "    };"])
     lines.append("    (session, $each:ident) => {")
     lines.append("        [")
-    lines.extend(f"            $each::<{session_path(owner)}>($crate::{owner.tag.replace('-', '_')}::ID),"
+    lines.extend(f"            {owner.gate}\n            $each::<{session_path(owner)}>($crate::{owner.tag.replace('-', '_')}::ID),"
                  for owner in owners if owner.knowledge.session or owner.knowledge.session_of)
     lines.extend(["        ]", "    };"])
     lines.append("    (catalog, $each:ident) => {")
     lines.append("        [")
-    lines.extend(f"            $each::<$crate::{owner.tag.replace('-', '_')}::own_catalog::Catalog>($crate::{owner.tag.replace('-', '_')}::ID),"
+    lines.extend(f"            {owner.gate}\n            $each::<$crate::{owner.tag.replace('-', '_')}::own_catalog::Catalog>($crate::{owner.tag.replace('-', '_')}::ID),"
                  for owner in owners)
     lines.extend(["        ]", "    };"])
     lines.append("}")
@@ -2717,13 +2926,137 @@ def render_hosts(manifest: Manifest) -> str:
     ]
     for owner in manifest.in_presentation_order():
         if owner.host:
-            lines += [f'    #[cfg(feature = "{owner.tag}")]', f"    culprit_{owner.tag.replace('-', '_')}_host::declaration,"]
+            lines += [f'    #[cfg(feature = "{owner.tag}")]', f"    culprit_provider_roster::{owner.tag.replace('-', '_')}::declaration,"]
     return "\n".join([*lines, "];", ""])
+
+
+def render_core_selection(manifest: Manifest) -> str:
+    """Expose the capabilities of this Core build independently of unified dependency features."""
+    owners = manifest.in_presentation_order()
+    capabilities = {
+        "engine_answers": {
+            EVERY: owners,
+            **{group: [owner for owner in owners if group in owner.knowledge.answers]
+               for group in manifest.answer_groups},
+        },
+        "engine_owns": {
+            field: [owner for owner in owners if getattr(owner.knowledge, field)]
+            for field in ("prepared", "counted", "reports", "datasets", "incidents", "conditions", "session_work",
+                          "remote_reads", "focus", "query_histories", "histories", "interval")
+        },
+        "engine_keeps": {
+            place: [owner for owner in owners if place in owner.knowledge.kept or place in owner.knowledge.kept_of]
+            for place in KEPT
+        },
+    }
+    capabilities["engine_owns"]["session"] = [
+        owner for owner in owners if owner.knowledge.session or owner.knowledge.session_of
+    ]
+    lines = [
+        "//! Generated by dev/engine-roster.py from engines.toml.",
+        "//! Reads only Cargo features. No generator, manifest parsing or owner crate is needed during a build.",
+        "",
+        *(f'const {owner.constant}: bool = cfg!(feature = "{owner.tag}");' for owner in owners),
+        "",
+        "fn main() {",
+        '    println!("cargo:rerun-if-changed=build.rs");',
+    ]
+    for kind, choices in capabilities.items():
+        lines.append("")
+        for name, selected in sorted(choices.items()):
+            active = " || ".join(owner.constant for owner in selected) or "false"
+            lines.append(f'    capability("{kind}", "{name}", {active});')
+    return "\n".join([*lines,
+        "}", "",
+        "fn capability(kind: &str, name: &str, selected: bool) {",
+        '    println!("cargo:rustc-check-cfg=cfg({kind}, values({name:?}))");',
+        "    if selected {",
+        '        println!("cargo:rustc-cfg={kind}={name:?}");',
+        "    }",
+        "}",
+        "",
+    ])
+
+
+PROVIDER_ROSTER = Path("crates/culprit-provider-roster")
+
+
+def render_provider_bindings(manifest: Manifest) -> str:
+    hosts = [owner for owner in manifest.in_presentation_order() if owner.host]
+    lines = [
+        "//! Generated by dev/engine-roster.py from engines.toml.",
+        "mod declaration;",
+        "pub use declaration::*;",
+        "",
+        "#[cfg(any(",
+        *(f'    feature = "{owner.tag}",' for owner in hosts),
+        "))]",
+        "pub(crate) mod adapter;",
+    ]
+    for owner in sorted(hosts, key=lambda owner: owner.tag):
+        lines.extend([owner.gate, f"pub mod {owner.tag.replace('-', '_')};"])
+    return "\n".join([*lines, ""])
+
+
+def binding_dependencies(owner: Owner):
+    """Only the projected engine, its records and its host can be named by a binding."""
+    root = Path(owner.path).relative_to("crates").parent
+    yield f"culprit-{owner.tag}-host", f'path = "../{root}/host"'
+    yield owner.knowledge.package, f'path = "../{root}/knowledge"'
+    yield owner.package, f'path = "../{root}/portable", default-features = false'
+
+
+def feature_lines(owners, forward, *, prefix="", group=False):
+    if group:
+        yield f'all-engines = {json.dumps([o.tag for o in owners])}'
+    for owner in owners:
+        yield f'{prefix}{owner.tag} = {json.dumps(forward(owner))}'
+
+
+def engine_sections(manifest: Manifest):
+    """Generate only the engine choices in otherwise hand-maintained service manifests."""
+    owners = manifest.in_presentation_order()
+    hosts = [owner for owner in owners if owner.host]
+    yield "core", "features", feature_lines(owners, lambda o: [
+        f"culprit-knowledge-roster/{o.tag}", f"culprit-portable-roster/{o.tag}",
+    ], group=True)
+    yield "provider-roster", "features", feature_lines(hosts, lambda o: [
+        f"culprit-core/{o.tag}", "dep:culprit-provider-contract", *(f"dep:{name}" for name, _ in binding_dependencies(o)),
+    ], group=True)
+    yield "provider-roster", "dependencies", (
+        f"{name} = {{ {options}, optional = true }}"
+        for owner in hosts for name, options in binding_dependencies(owner)
+    )
+    yield "workspace", "features", feature_lines(hosts, lambda o: [f"culprit-provider-roster/{o.tag}"], group=True)
+    yield "native-collector", "features", feature_lines(owners, lambda o: [f"culprit-core/{o.tag}"], prefix="engine-")
+    for package in ("cli", "mcp"):
+        yield package, "features", feature_lines(hosts, lambda o: [f"culprit-workspace/{o.tag}"], prefix="engine-")
+
+
+def update_section(text: str, section: str, lines, path: Path) -> str:
+    start = f"# BEGIN engine {section} (dev/engine-roster.py)\n"
+    end = f"# END engine {section}\n"
+    before, _, remaining = text.partition(start)
+    _, marker, after = remaining.partition(end)
+    if not marker or text.count(start) != 1 or text.count(end) != 1:
+        raise ValueError(f"{path}: expected one generated engine {section} section")
+    return before + start + "\n".join(lines) + "\n" + end + after
+
+
+def application_manifests(manifest: Manifest, root: Path) -> dict[Path, bytes]:
+    files = {}
+    for package, section, lines in engine_sections(manifest):
+        path = Path(f"crates/culprit-{package}/Cargo.toml")
+        text = files[path] if path in files else (root / path).read_text(encoding="utf-8")
+        files[path] = update_section(text, section, lines, path)
+    return {path: text.encode("utf-8") for path, text in files.items()}
 
 
 def generated_files(manifest: Manifest) -> dict[Path, bytes]:
     return {
+        PROVIDER_ROSTER / "src/bindings.rs": render_provider_bindings(manifest).encode("utf-8"),
         HOSTS: render_hosts(manifest).encode("utf-8"),
+        Path("crates/culprit-core/build.rs"): render_core_selection(manifest).encode("utf-8"),
         KNOWLEDGE_CRATE / "Cargo.toml": render_knowledge_cargo(manifest).encode("utf-8"),
         KNOWLEDGE_CRATE / "src/lib.rs": render_knowledge_union(manifest).encode("utf-8"),
         CRATE / "Cargo.toml": render_cargo(manifest).encode("utf-8"),
@@ -2742,7 +3075,8 @@ def main() -> int:
     drift = []
     try:
         with (args.root / MANIFEST).open("rb") as source:
-            outputs = generated_files(parse_manifest(tomllib.load(source)))
+            manifest = parse_manifest(tomllib.load(source))
+        outputs = generated_files(manifest) | application_manifests(manifest, args.root)
         for relative, expected in outputs.items():
             path = args.root / relative
             try:

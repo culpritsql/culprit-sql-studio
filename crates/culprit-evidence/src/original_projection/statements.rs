@@ -89,7 +89,9 @@ impl Candidate {
     }
 }
 
-struct CompanionSelection<'a> {
+/// Chooses an input position by native read clocks, independent of delivery or iteration order.
+/// The caller checks the candidate's dataset and custody before offering it.
+pub struct CompanionSelection<'a> {
     primary: &'a NativeReadContext,
     kind: Companion,
     cutoff: DateTime<Utc>,
@@ -98,6 +100,11 @@ struct CompanionSelection<'a> {
 }
 
 impl<'a> CompanionSelection<'a> {
+    /// Prefer the last definition read ending by the primary's close, then the earliest later one.
+    pub fn definitions(primary: &'a NativeReadContext) -> Result<Self> {
+        Self::new(primary, Companion::Definitions)
+    }
+
     fn new(primary: &'a NativeReadContext, kind: Companion) -> Result<Self> {
         let cutoff = match kind {
             Companion::Definitions | Companion::KeptPlans => parse_utc_instant(&primary.observed_until)?,
@@ -106,9 +113,13 @@ impl<'a> CompanionSelection<'a> {
         Ok(Self { primary, kind, cutoff, earlier: None, later: None })
     }
 
-    fn offer(&mut self, position: usize, candidate: &NativeReadContext) -> Result<()> {
+    pub fn offer(&mut self, position: usize, candidate: &NativeReadContext) -> Result<()> {
         // Whether the role has to be known is up to the engine. Some servers have none.
-        if !self.primary.same_local_database_owner(candidate)
+        if !self.primary.has_qualified_local_owner()
+            || !candidate.has_qualified_local_owner()
+            || self.primary.target.database().is_none()
+            || !self.primary.target.same_resource(&candidate.target)
+            || self.primary.partition != candidate.partition
             || self.primary.database_writable != candidate.database_writable
         {
             return Ok(());
@@ -123,7 +134,8 @@ impl<'a> CompanionSelection<'a> {
         Ok(())
     }
 
-    fn selected(self) -> Option<usize> {
+    /// A tie at the winning clock is ambiguous, even if a more distant read exists.
+    pub fn selected(self) -> Option<usize> {
         self.earlier.or(self.later).and_then(|best| best.position)
     }
 }
@@ -133,6 +145,59 @@ mod tests {
     use super::super::test_support::context;
     use super::*;
     use culprit_protocol::SourcePartition;
+
+    #[test]
+    fn definition_selection_requires_a_proven_same_resource_and_preserves_a_native_alias() {
+        use culprit_model::DatabaseLocation;
+        use culprit_protocol::CollectionTarget;
+
+        let mut primary = context(10, 11);
+        let mut other = context(10, 11);
+        let select = |first: &NativeReadContext, next: &NativeReadContext| {
+            let mut candidates = CompanionSelection::definitions(first).unwrap();
+            candidates.offer(4, next).unwrap();
+            candidates.selected()
+        };
+        let CollectionTarget::Database(database) = &mut other.target else { unreachable!() };
+        database.location = DatabaseLocation::Server { host: "other.example".into(), port: 5432, instance: None };
+        assert_eq!(select(&primary, &other), None);
+        for read in [&mut primary, &mut other] {
+            let CollectionTarget::Database(database) = &mut read.target else { unreachable!() };
+            database.incarnation = Some("native-database".into());
+        }
+        assert_eq!(select(&primary, &other), Some(4));
+        primary.partition = SourcePartition::Target;
+        other.partition = SourcePartition::Target;
+        assert_eq!(select(&primary, &other), None);
+    }
+
+    #[test]
+    fn both_local_clocks_must_be_valid_and_even_a_named_shared_resource_is_not_a_database() {
+        let local = context(10, 11);
+        let reversed = context(11, 10);
+        let mut shared = local.clone();
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &local.partition else { unreachable!() };
+        shared.target = culprit_protocol::CollectionTarget::Shared(member.clone());
+        assert!(shared.has_qualified_local_owner());
+        for (primary, candidate) in [(&reversed, &local), (&local, &reversed), (&shared, &shared)] {
+            let mut candidates = CompanionSelection::definitions(primary).unwrap();
+            candidates.offer(0, candidate).unwrap();
+            assert_eq!(candidates.selected(), None);
+        }
+    }
+
+    #[test]
+    fn ties_in_the_best_definition_window_never_fall_back_to_an_older_or_later_read() {
+        let primary = context(10, 11);
+        let reads = [context(6, 8), context(8, 9), context(7, 9), context(11, 12)];
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0]] {
+            let mut candidates = CompanionSelection::definitions(&primary).unwrap();
+            for position in order {
+                candidates.offer(position, &reads[position]).unwrap();
+            }
+            assert_eq!(candidates.selected(), None);
+        }
+    }
 
     #[test]
     fn companions_use_the_nearest_unambiguous_clock_and_the_same_read_owner() {

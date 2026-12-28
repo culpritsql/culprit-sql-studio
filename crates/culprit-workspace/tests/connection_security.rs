@@ -47,7 +47,7 @@ impl Drop for Probe {
 }
 
 #[async_trait]
-impl ProviderReads for Probe {
+impl culprit_workspace::ScanSource for Probe {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
@@ -67,8 +67,10 @@ impl ProviderReads for Probe {
     }
 }
 
+impl ProviderReads for Probe {}
+
 #[async_trait]
-impl Provider for Probe {
+impl culprit_workspace::QuerySession for Probe {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::new(ErrorCode::Unsupported, "probe only"))
     }
@@ -79,6 +81,8 @@ impl Provider for Probe {
         Err(Error::new(ErrorCode::Unsupported, "probe only"))
     }
 }
+
+impl Provider for Probe {}
 
 async fn probe_draft(workspace: &Workspace, draft: &NewConnection) -> Result<ServerInfo> {
     crate::observed::run(workspace, ProviderReadKind::Probe, async |operation| {

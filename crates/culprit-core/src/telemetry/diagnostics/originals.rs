@@ -288,6 +288,10 @@ impl DiagnosticOriginalCondition {
 
     /// What the incident is about, if that isn't everything that the condition says. Whatever lasts keeps its row, if this
     /// has nothing else in it.
+    #[cfg_attr(
+        not(engine_owns = "incidents"),
+        expect(unreachable_code, reason = "The native incident family has no variants.")
+    )]
     pub(super) fn group_digest(&self, row: &NativeRecordIdentity) -> Option<Result<String>> {
         if let Some(trigger) = self.replication_pressure() {
             return Some(culprit_protocol::capture_digest(&(

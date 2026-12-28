@@ -17,6 +17,7 @@ from functools import cache
 from pathlib import Path
 
 import boundary_rust as rust
+from boundary_engines import binding_owner
 
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET = "dev/budgets.toml"
@@ -249,8 +250,9 @@ def watched_lines(root):
 def neutral_names(root):
     """Lines in shared packages that use a name which only one engine needs, though the name doesn't say so."""
     lines = Counter()
+    owners = engines(root)
     for name, code in compiled(root).items():
-        if not name.startswith("crates/engines/"):
+        if not name.startswith("crates/engines/") and not binding_owner(name, owners):
             for line in rust.mask_tokens(code, literals=True).splitlines():
                 lines.update({word for word in re.findall(r"\w+", line) if word in NEUTRAL})
     return lines

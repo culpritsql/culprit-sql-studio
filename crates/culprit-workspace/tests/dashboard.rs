@@ -28,7 +28,7 @@ struct Reader {
 }
 
 #[async_trait]
-impl ProviderReads for Reader {
+impl culprit_workspace::ScanSource for Reader {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -41,6 +41,10 @@ impl ProviderReads for Reader {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("a live refresh must not scan"))
     }
+}
+
+#[async_trait]
+impl ProviderReads for Reader {
     async fn lock_waits(&self) -> Result<ListedLocks> {
         self.lists.fetch_add(1, Ordering::SeqCst);
         self.locks.clone()
@@ -48,7 +52,7 @@ impl ProviderReads for Reader {
 }
 
 #[async_trait]
-impl Provider for Reader {
+impl culprit_workspace::QuerySession for Reader {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("not needed"))
     }
@@ -60,6 +64,8 @@ impl Provider for Reader {
         Err(Error::invalid("not needed"))
     }
 }
+
+impl Provider for Reader {}
 
 fn recorded() -> LiveState {
     let mut all: std::collections::BTreeMap<String, LiveState> =

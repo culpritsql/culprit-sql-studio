@@ -237,7 +237,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
 struct Sessions(EngineId, Arc<std::sync::Mutex<Vec<(culprit_protocol::SessionActionTarget, SessionAction)>>>);
 
 #[async_trait::async_trait]
-impl crate::ProviderReads for Sessions {
+impl crate::ScanSource for Sessions {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.0)).unwrap()
     }
@@ -250,13 +250,17 @@ impl crate::ProviderReads for Sessions {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
+}
+
+#[async_trait::async_trait]
+impl crate::ProviderReads for Sessions {
     async fn query_progress(&self, session: &str, _: bool) -> Result<culprit_core::QueryProgress> {
         Ok(culprit_core::QueryProgress::unobserved(session, self.0.clone(), "2026-10-24T00:00:00Z".into()))
     }
 }
 
 #[async_trait::async_trait]
-impl Provider for Sessions {
+impl crate::QuerySession for Sessions {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
@@ -272,6 +276,10 @@ impl Provider for Sessions {
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
+}
+
+#[async_trait::async_trait]
+impl Provider for Sessions {
     fn session_actions(&self) -> Vec<SessionAction> {
         vec![SessionAction::Cancel]
     }

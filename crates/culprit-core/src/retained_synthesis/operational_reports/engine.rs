@@ -18,7 +18,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticCaptureRef, ObservedSample, ObservedSourceId, TelemetryStream,
-    captured_snapshot::CapturedPopulation as _,
+    captured_snapshot::{CapturedPopulation as _, history::definitions::QueryDefinitionEvidence},
     own_rows::SharedBody,
     require_capture_owner,
     saved_report::{Keep, LentRow, ReadBody, SavedCompanions, SavedHistory, SavedQueryHistory, SavedRead},
@@ -97,15 +97,17 @@ pub fn keep_original_settings(
 }
 
 /// Explain a saved query history and its statement definitions through the engine that declares the report.
-pub fn explain_query_history(
+pub fn explain_query_history<'a>(
     kind: EngineReportKind,
-    history: &SavedQueryHistory<'_, '_, CollectionDescription, RemoteReadStatistics>,
+    history: &SavedQueryHistory<'a, '_, CollectionDescription, RemoteReadStatistics>,
+    definitions: Option<QueryDefinitionEvidence<'a, CollectionDescription>>,
     access: EngineAccess,
 ) -> Result<EngineReport> {
     let report = kind.query_history().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     report.accepts(&history.source.target)?;
     access.require_owner(&report.engine)?;
-    report.explain_with(history, &SavedCompanions::none().with_access(access)).map_err(broken)
+    let companions = SavedCompanions { query_definitions: definitions, ..SavedCompanions::none().with_access(access) };
+    report.explain_with(history, &companions).map_err(broken)
 }
 
 #[derive(Default)]

@@ -24,12 +24,20 @@ impl ReadScope for EngineFact {
         self.asked()
     }
 }
+#[cfg_attr(
+    not(engine_answers = "investigations"),
+    expect(unused_variables, reason = "Only selected engines consume these arguments.")
+)]
 impl SampleScope for EngineFact {
     fn sample_proof(&self, header: &SampleHistoryHeader) -> Option<&dyn SampleProof> {
         ask!(investigations, self, |own| own.sample_proof(header), None)
     }
 }
 /// An engine without the group `activity_scopes` records nothing in such a read. So a capture that says so is refused.
+#[cfg_attr(
+    not(engine_answers = "activity_scopes"),
+    expect(unused_variables, reason = "Only selected engines consume these arguments.")
+)]
 impl ActivityScope<ActivityBlockingFocusResult> for EngineFact {
     type Row = ActivityObservation;
 
@@ -69,6 +77,10 @@ impl ActivityScope<ActivityBlockingFocusResult> for EngineFact {
 }
 
 // An engine without the group `scopes` has no capture that records anything about itself. So every answer for it refuses.
+#[cfg_attr(
+    not(engine_answers = "scopes"),
+    expect(unused_variables, reason = "Only selected engines consume these arguments.")
+)]
 impl SnapshotProof<SnapshotDataset> for EngineFact {
     fn scope_database_writable(&self) -> Option<bool> {
         ask!(scopes, self, |own| SnapshotProof::<SnapshotDataset>::scope_database_writable(own), None)
@@ -97,6 +109,10 @@ impl SnapshotProof<SnapshotDataset> for EngineFact {
     }
 }
 
+#[cfg_attr(
+    not(engine_answers = "scopes"),
+    expect(unused_variables, reason = "Only selected engines consume these arguments.")
+)]
 impl ScopeProof<SnapshotDataset, CollectionDescription, ActivityObservation> for EngineFact {
     fn scope_partition_is_consistent(
         &self,
@@ -139,6 +155,10 @@ impl ScopeProof<SnapshotDataset, CollectionDescription, ActivityObservation> for
 }
 
 /// An engine without the group `selections` has nothing to select, so a request for its target is refused.
+#[cfg_attr(
+    not(engine_answers = "selections"),
+    expect(unused_variables, reason = "Only selected engines consume these arguments.")
+)]
 impl SelectionTarget<NativeDataset, ActivityObservation> for EngineFact {
     type Recipe = FocusedRecipeKind;
 
@@ -170,28 +190,6 @@ impl SelectionTarget<NativeDataset, ActivityObservation> for EngineFact {
             self,
             |own| SelectionTarget::<NativeDataset, ActivityObservation>::selection_requires_authenticated_parent(own),
             false
-        )
-    }
-
-    fn selection_from_scope<Target, Focus, Execution>(
-        &self,
-        wrap: impl FnOnce(Self) -> Target,
-    ) -> Option<
-        culprit_protocol::collection_selection::CollectionSelection<
-            NativeDataset,
-            ActivityObservation,
-            Target,
-            Focus,
-            Execution,
-        >,
-    > {
-        ask!(
-            selections,
-            self,
-            |own| SelectionTarget::<NativeDataset, ActivityObservation>::selection_from_scope(own, |fact| {
-                wrap(Self::from(fact))
-            }),
-            None
         )
     }
 }

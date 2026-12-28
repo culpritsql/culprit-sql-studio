@@ -6,7 +6,7 @@ use culprit_check_kit::{
     index_definition::KeyLayout,
     own_catalog::{Kept, KeptIndex, KeptTable, OwnCatalog},
 };
-use culprit_model::{Engine, EngineId, Result, SourceOutcome, catalog::TableDdlSource, disclosure::SqlDisclosure};
+use culprit_model::{EngineId, Result, SourceOutcome, catalog::TableDdlSource, disclosure::SqlDisclosure};
 use culprit_protocol::own_rows::Lends;
 use std::{convert::Infallible, marker::PhantomData, sync::LazyLock};
 
@@ -35,6 +35,7 @@ type Entry = (EngineId, &'static dyn EngineCatalog);
 static ENGINES: LazyLock<Vec<Entry>> =
     LazyLock::new(|| culprit_knowledge_roster::each_engine!(catalog, catalog_of_engine).into());
 
+#[cfg(engine_answers = "every")]
 fn catalog_of_engine<Own: OwnCatalog>(id: EngineId) -> Entry
 where
     NativeTableFacts: Lends<Own::Table>,
@@ -84,37 +85,30 @@ where
     }
 }
 
-pub fn project_table_json(
-    snapshot: &SnapshotDraft,
-    owner: Engine,
-    table: &TableStat,
+/// A single request for engine-specific fields from an admitted snapshot.
+/// Row positions refer to the original scan, even if publication hides a row's identity.
+pub struct NativeCatalog<'a> {
+    snapshot: &'a SnapshotDraft,
+    owner: &'static dyn EngineCatalog,
     policy: SqlDisclosure,
-) -> Result<OwnTableCatalogJson> {
-    if snapshot.server.engine != owner.id() {
-        return Ok(OwnTableCatalogJson::default());
-    }
-    own_catalog(&owner.id()).project_table_json(&snapshot.sources, table, policy.for_owner(owner))
 }
 
-pub fn project_index_json(
-    snapshot: &SnapshotDraft,
-    owner: Engine,
-    index: &IndexStat,
-    policy: SqlDisclosure,
-) -> Result<OwnIndexCatalogJson> {
-    if snapshot.server.engine != owner.id() {
-        return Ok(OwnIndexCatalogJson::default());
+impl<'a> ResolvedSnapshot<'a> {
+    pub fn native_catalog(&self, policy: SqlDisclosure) -> NativeCatalog<'a> {
+        let engine = self.engine();
+        NativeCatalog { snapshot: self.wire(), owner: own_catalog(&engine.id()), policy: policy.for_owner(engine) }
     }
-    own_catalog(&owner.id()).project_index_json(&snapshot.sources, index, policy.for_owner(owner))
 }
 
-impl ResolvedSnapshot<'_> {
-    pub fn project_table_json(&self, table: &TableStat, policy: SqlDisclosure) -> Result<OwnTableCatalogJson> {
-        project_table_json(self.wire(), self.engine(), table, policy)
+impl NativeCatalog<'_> {
+    pub fn table(&self, position: usize) -> Result<OwnTableCatalogJson> {
+        let table = self.snapshot.tables.get(position).ok_or_else(super::inputs::invalid_source)?;
+        self.owner.project_table_json(&self.snapshot.sources, table, self.policy)
     }
 
-    pub fn project_index_json(&self, index: &IndexStat, policy: SqlDisclosure) -> Result<OwnIndexCatalogJson> {
-        project_index_json(self.wire(), self.engine(), index, policy)
+    pub fn index(&self, position: usize) -> Result<OwnIndexCatalogJson> {
+        let index = self.snapshot.indexes.get(position).ok_or_else(super::inputs::invalid_source)?;
+        self.owner.project_index_json(&self.snapshot.sources, index, self.policy)
     }
 }
 

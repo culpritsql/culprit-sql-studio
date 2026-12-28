@@ -169,7 +169,7 @@ fn prepared_reports_require_provenance_while_raw_snapshots_start_a_new_analysis(
 
 struct ReplicaReplay;
 #[async_trait]
-impl ProviderReads for ReplicaReplay {
+impl culprit_workspace::ScanSource for ReplicaReplay {
     fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -184,8 +184,10 @@ impl ProviderReads for ReplicaReplay {
     }
 }
 
+impl ProviderReads for ReplicaReplay {}
+
 #[async_trait]
-impl Provider for ReplicaReplay {
+impl culprit_workspace::QuerySession for ReplicaReplay {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("replay does not explain"))
     }
@@ -196,6 +198,8 @@ impl Provider for ReplicaReplay {
         Err(Error::invalid("replay does not execute"))
     }
 }
+
+impl Provider for ReplicaReplay {}
 
 fn replica() -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();

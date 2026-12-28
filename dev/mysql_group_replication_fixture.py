@@ -224,5 +224,5 @@ class MySqlGroupReplication:
             f"statements {self.sql_statements}/{self.MAX_SQL_STATEMENTS}; "
             f"owner checks {self.owner_checks}; native observations {self.online_observations}", flush=True,
         )
-        for crate, selection in selected_tests or [("culprit-mysql-host", POSITIVE_SELECTION)]:
+        for crate, selection in selected_tests or [("culprit-provider-roster", POSITIVE_SELECTION)]:
             self.database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
