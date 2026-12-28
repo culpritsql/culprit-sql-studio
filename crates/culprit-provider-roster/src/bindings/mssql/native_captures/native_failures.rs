@@ -30,6 +30,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
             let roster = culprit_portable_roster::builtin_roster();
             fixture.deadlock_in_memory().await?;
             let written = fixture.written_buffers().await?;
+            assert_eq!(written, 0, "the second graph must still be buffered before the scan");
             let scan = db_provider
                 .acquire(
                     "native-failures-file-name",
@@ -43,8 +44,8 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 .observations
                 .iter()
                 .filter(|event| matches!(event.kind, MssqlExtendedEventKind::DeadlockReport { graphs } if graphs >= 1));
+            assert_eq!(fixture.written_buffers().await?, written, "SQL Server wrote buffers during the scan");
             assert_eq!(deadlocks.count(), 1, "the deadlock in the file, without the one in memory");
-            assert_eq!(fixture.written_buffers().await?, written, "the scan made SQL Server write its buffers");
             assert_eq!(outcome.state, SourceState::Partial, "the session of a stock server filters its errors");
             let only_filtered = culprit_model::t!("provider.mssql.native_failures.partial");
             assert_eq!(outcome.reason_text(), Some(only_filtered.as_str()), "no file was left out");
