@@ -90,3 +90,32 @@ pub fn valid_object_key(key: &str) -> bool {
                 && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::plan::digest;
+
+    #[test]
+    fn a_file_upload_checks_its_limits_and_rewinds_the_pinned_handle_at_send_time() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let body = std::fs::read(&path).unwrap();
+        let bytes = body.len() as u64;
+        let sha = digest(&body);
+        let upload = |size, hash: &str| {
+            let mut handle = File::open(&path).unwrap();
+            handle.seek(std::io::SeekFrom::End(0)).unwrap();
+            FileUpload::new(handle, size, hash)
+        };
+        let refused = |problem: DeliveryProblem| problem.error().detail;
+        assert_eq!(upload(bytes, "bad-digest").err().unwrap().detail, refused(DeliveryProblem::Integrity));
+        assert_eq!(upload(MAX_RANGE_BYTES + 1, &sha).err().unwrap().detail, refused(DeliveryProblem::Capacity));
+        let short = upload(bytes + 1, &sha).unwrap();
+        assert_eq!(short.into_reader().err().unwrap().detail, refused(DeliveryProblem::Integrity));
+        let pinned = upload(bytes, &sha).unwrap();
+        assert_eq!(pinned.sha256(), sha);
+        let mut received = Vec::new();
+        pinned.into_reader().unwrap().read_to_end(&mut received).unwrap();
+        assert_eq!(received, body);
+    }
+}

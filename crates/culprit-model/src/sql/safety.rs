@@ -294,3 +294,21 @@ fn check_for_profile(text: &str, profile: &crate::Profile) -> StatementCheck {
     };
     StatementCheck { reads_only: reads, verb, warning, problem: None, problem_kind: None }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sequence_advancement_depends_on_the_owners_policy_and_both_keywords() {
+        let engine = crate::advice_sql::tests::test_engine();
+        let grammar = engine.grammar();
+        let policy = ReadSafetyProfile { deny_next_value_for: true, ..*engine.read_safety() };
+        let sequence = "SELECT NEXT VALUE FOR order_numbers";
+        assert!(!reads_only_with_policy(sequence, grammar, &policy));
+        for ordinary in ["SELECT value FROM orders", "SELECT next FROM orders", "SELECT 'next value'"] {
+            assert!(reads_only_with_policy(ordinary, grammar, &policy), "{ordinary}");
+        }
+        assert!(reads_only_with_policy(sequence, grammar, engine.read_safety()));
+    }
+}

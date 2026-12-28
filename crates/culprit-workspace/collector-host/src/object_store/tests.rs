@@ -467,12 +467,9 @@ async fn file_objects_keep_the_conditions_that_the_protocol_relies_on() {
 }
 
 #[test]
-fn file_upload_rejects_bad_metadata_and_checks_the_file_again_before_sending() {
+fn an_upload_is_refused_when_the_file_grows_after_validation() {
     let source = tempfile::NamedTempFile::new().unwrap();
-    let upload = |bytes, sha: &str| FileUpload::new(source.reopen().unwrap(), bytes, sha);
-    assert_eq!(problem(upload(0, "not-a-digest")), DeliveryProblem::Integrity);
-    assert_eq!(problem(upload(MAX_RANGE_BYTES + 1, &digest(b""))), DeliveryProblem::Capacity);
-    let pinned = upload(0, &digest(b"")).unwrap();
+    let pinned = FileUpload::new(source.reopen().unwrap(), 0, &digest(b"")).unwrap();
     std::fs::write(source.path(), b"changed").unwrap();
     assert_eq!(problem(pinned.into_reader()), DeliveryProblem::Integrity);
 }

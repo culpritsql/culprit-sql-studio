@@ -540,6 +540,7 @@ fn explain_row_decoding_and_session_catalog_enrichment_stay_conservative_under_s
         replies: VecDeque::from([
             Ok(vec![
                 vec![Some("main".into()), Some("Orders".into())],
+                vec![Some("main".into()), Some("Invoices".into())],
                 vec![Some("unreadable_aux".into()), Some("Other".into())],
             ]),
             Ok(vec![vec![Some("orders".into()), Some("ix_Orders_Id".into())]]),
