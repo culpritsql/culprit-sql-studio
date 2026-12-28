@@ -373,8 +373,9 @@ jobs:
         with:
           toolchain: 1.100.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Check isolation and cleanup of the Kusto fixtures
-        run: python3 -B -m unittest discover -s dev -p test_smoke_adx.py
+      - name: Check isolation and cleanup of the warehouse fixtures
+        working-directory: dev
+        run: python3 -B -m unittest test_smoke_adx test_smoke_clickhouse
       - name: Run the offline adapter conformance suites
         run: "cargo test --locked -p culprit-workspace --features adapter-conformance --test all adapter_conformance::"
       - name: Blob conditional writes and recovery in an owned Azurite fixture
@@ -386,7 +387,7 @@ jobs:
       - name: S3 conditional recovery and ClickHouse delivery across restart
         run: python3 -B dev/smoke-s3.py
       - name: Execute ClickHouse delivery, exact receipts and canonical views
-        run: python3 -B dev/smoke-clickhouse.py
+        run: python3 -B dev/smoke-clickhouse.py --parallel
 
   # The source and process fixtures use library test binaries and the CLI. Keep the shared
   # adapter-conformance binary and all four of its live stores together in the job above.

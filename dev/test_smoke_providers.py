@@ -279,13 +279,12 @@ class PostgresOutputConsumerAcceptance(unittest.TestCase):
         database.test = Mock()
         return database
 
-    def test_exact_native_library_selector_has_explicit_feature_and_receipt_directory(self):
+    def test_exact_native_library_selector_has_a_receipt_directory(self):
         database = self.database()
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory}), redirect_stdout(io.StringIO()):
             database.verify()
             database.test.assert_called_once_with(
                 "culprit-workspace", smoke.POSTGRES_OUTPUT_CONSUMER_TEST, library=True,
-                test_features=("postgres-native-tests",),
                 environment={"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory},
             )
 
@@ -312,11 +311,10 @@ class PostgresOutputConsumerAcceptance(unittest.TestCase):
         commands = Mock()
         commands.run.return_value = (0, "test result: ok. 0 passed; 0 failed; 1 filtered out\n")
         with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "did not execute any live tests"):
-            smoke.run_tests(commands, "culprit-workspace", smoke.POSTGRES_OUTPUT_CONSUMER_TEST, {},
-                            test_features=("postgres-native-tests",))
+            smoke.run_tests(commands, "culprit-workspace", smoke.POSTGRES_OUTPUT_CONSUMER_TEST, {}, engine="postgres")
         args = commands.run.call_args.args[0]
         self.assertIn("--lib", args)
-        self.assertIn("collector,postgres-native-tests", args)
+        self.assertIn("postgres-native-tests", args[args.index("--features") + 1].split(","))
 
 
 class PostgresReleases(unittest.TestCase):
@@ -348,8 +346,7 @@ class PostgresReleases(unittest.TestCase):
                 self.assertEqual(steps, [
                     ("start", name, image, (), {}),
                     ("sql", name, image, ("CREATE EXTENSION pg_stat_statements;",), {}),
-                    ("test", name, image, ("culprit-workspace", smoke.POSTGRES_RELEASE_TEST),
-                     {"test_features": smoke.POSTGRES_COLLECTOR_FEATURES}),
+                    ("test", name, image, ("culprit-workspace", smoke.POSTGRES_RELEASE_TEST), {}),
                     ("close", name, image, (), {}),
                 ])
                 self.assertIn("Verified 1 disposable", output.getvalue())
@@ -521,10 +518,7 @@ class ReadableSecondaryOwnership(unittest.TestCase):
         calls = primary.test.call_args_list
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0].args, ("culprit-workspace", "source_host::tests::monitoring::native_tests::readable_secondary::"))
-        self.assertEqual(calls[0].kwargs["test_features"],
-                         ("postgres-native-tests", "store-adx", "recovery-azure", "auth-azure"))
         self.assertEqual(calls[1].args, (smoke.PROVIDER_ROSTER, "telemetry::native_tests::standby_errors::"))
-        self.assertEqual(calls[1].kwargs["test_features"], ())
         self.assertTrue(all(call.kwargs["library"] for call in calls))
         for call in calls:
             environment = call.kwargs["environment"]
@@ -1705,6 +1699,22 @@ class YugabyteSelections(unittest.TestCase):
 
 
 class TestSelection(unittest.TestCase):
+    def test_postgres_reuses_one_collector_build_for_readers_incidents_and_logs(self):
+        workspace = smoke.native_test_build("culprit-workspace", "postgres", ())
+        self.assertEqual(workspace[:3], ["-p", "culprit-workspace", "--features"])
+        features = ["postgres-native-tests", "store-adx", "recovery-azure", "auth-azure"]
+        self.assertCountEqual(workspace[3].split(","), ["collector", *features, "culprit-native-collector/default"])
+        logs = smoke.native_test_build("culprit-native-collector", "postgres", ("analytical-delivery",))
+        self.assertEqual(logs[:5], ["-p", "culprit-native-collector", "-p", "culprit-workspace", "--features"])
+        shared = [f"culprit-workspace/{feature}" for feature in features]
+        self.assertCountEqual(logs[5].split(","), ["analytical-delivery", *shared])
+
+    def test_collector_build_is_specific_to_the_postgres_fixture(self):
+        self.assertEqual(smoke.native_test_build("culprit-postgres-provider", "postgres", ()),
+                         ["-p", "culprit-postgres-provider", "--features", "native-test-support"])
+        self.assertEqual(smoke.native_test_build("culprit-workspace", "mysql", ("mysql-native-tests",)),
+                         ["-p", "culprit-workspace", "--features", "collector,mysql-native-tests"])
+
     def test_a_shared_provider_filter_selects_only_the_fixture_engine(self):
         for engine in ("mssql", "postgres", "mysql", "yugabyte"):
             commands = Mock()

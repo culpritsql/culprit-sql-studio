@@ -159,13 +159,8 @@ class PostgresReadableRecovery(PostgresReplication):
             ("culprit-provider-roster", "telemetry::native_tests::standby_errors::"),
         ]
         for crate, selection in tests:
-            features = ()
-            if crate == "culprit-workspace":
-                features = ("postgres-native-tests",)
-                if selection.startswith("source_host::"):
-                    features += ("store-adx", "recovery-azure", "auth-azure")
             with tempfile.TemporaryDirectory(prefix="culprit-postgres-") as directory:
-                self.primary.test(crate, selection, library=True, test_features=features,
+                self.primary.test(crate, selection, library=True,
                                   environment=environment | {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory})
 
 

@@ -152,8 +152,8 @@ POSTGRES_OUTPUT_CONSUMER_TEST = ("checks_synthesis::explanations::context_tests:
                                  "owned_client_write_retains_a_relation_lock_and_exact_collateral_victim_through_canonical_gold_and_retirement")
 
 NATIVE_TEST_FEATURES = {
-    "culprit-workspace": "collector",
-    "culprit-postgres-provider": "native-test-support",
+    "culprit-workspace": ("collector",),
+    "culprit-postgres-provider": ("native-test-support",),
 }
 # The worker fixture holds over 150 simultaneous TDS clients and one monitor socket per connection.
 MSSQL_WORKER_FILE_LIMIT = 1024
@@ -381,24 +381,39 @@ def worker_fixture_file_limit():
 FAILED_TESTS = []
 
 
+def native_test_build(crate, engine, test_features):
+    packages = ["-p", crate]
+    features = list(NATIVE_TEST_FEATURES.get(crate, ()))
+    if crate == PROVIDER_ROSTER:
+        # Many engines share module names. A broad filter must only run on its own database.
+        if not engine:
+            raise ValueError("Provider tests need the fixture's engine")
+        packages.append("--no-default-features")
+        features.append(engine)
+    elif engine == "postgres" and crate == "culprit-workspace":
+        # Cargo enables the collector's defaults when it is a test target itself.
+        # Select the identical graph when the collector is a Workspace dependency.
+        features.extend((*POSTGRES_COLLECTOR_FEATURES, "culprit-native-collector/default"))
+    elif engine == "postgres" and crate == "culprit-native-collector":
+        # The structured-log test uses the same collector as the Workspace tests.
+        # Resolve their dependencies together so Cargo can reuse that build.
+        packages.extend(["-p", "culprit-workspace"])
+        features.extend(f"culprit-workspace/{feature}" for feature in POSTGRES_COLLECTOR_FEATURES)
+    requested = dict.fromkeys((*features, *test_features))
+    if requested:
+        packages.extend(["--features", ",".join(requested)])
+    return packages
+
+
 def run_tests(commands, crate, selection, environment, *, library=True, skip=None, test_features=(), engine=None):
     target = ["--lib"] if library else ["--test", "all"]
     print(f"  Testing {crate} {selection}", flush=True)
     skips = [skip] if isinstance(skip, str) else (skip or [])
     filters = [argument for selection in skips for argument in ("--skip", selection)]
-    if crate == PROVIDER_ROSTER:
-        # Many engines share module names. A broad filter must only run on its own database.
-        if not engine:
-            raise ValueError("Provider tests need the fixture's engine")
-        test_features = (engine, *test_features)
-    required_features = list(dict.fromkeys([*NATIVE_TEST_FEATURES.get(crate, "").split(","), *test_features]))
-    required_features = [feature for feature in required_features if feature]
-    features = ["--features", ",".join(required_features)] if required_features else []
-    if crate == PROVIDER_ROSTER:
-        features.insert(0, "--no-default-features")
+    build = native_test_build(crate, engine, test_features)
     worker_fixture = crate == "culprit-workspace" and selection in MSSQL_WORKER_STARVATION_TEST
     with worker_fixture_file_limit() if worker_fixture else nullcontext():
-        code, output = commands.run(["cargo", "test", "--locked", "-p", crate, *features, *target, selection,
+        code, output = commands.run(["cargo", "test", "--locked", *build, *target, selection,
                                     "--", "--ignored", "--test-threads=1", *filters],
                                    env=environment, timeout=TEST_BUDGET, check=False, echo=True)
     if code:
@@ -767,16 +782,14 @@ SELECT 1;"""
                 self.test("culprit-postgres-provider", "wire::tests::live_postgres_hypothetical_")
                 if fixture.name == "postgres":
                     self.test(PROVIDER_ROSTER, "telemetry::native_tests::jobs::absent::")
-                    selected = [(PROVIDER_ROSTER, selection, ()) for selection in POSTGRES_18_TESTS]
-                    selected += [("culprit-workspace", selection, ("postgres-native-tests",))
-                                 for selection in POSTGRES_18_INCIDENT_TESTS]
-                    selected += [("culprit-workspace", selection, POSTGRES_COLLECTOR_FEATURES)
-                                 for selection in POSTGRES_MONITORING_TESTS]
-                    for crate, selection, features in selected:
+                    selected = [(PROVIDER_ROSTER, selection) for selection in POSTGRES_18_TESTS]
+                    selected += [("culprit-workspace", selection)
+                                 for selection in (*POSTGRES_18_INCIDENT_TESTS, *POSTGRES_MONITORING_TESTS)]
+                    for crate, selection in selected:
                         with tempfile.TemporaryDirectory(prefix="culprit-postgres-") as directory:
                             environment = {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory,
                                            "CULPRIT_NATIVE_PG_SETTINGS_EXPECTED_AUTOVACUUM": "on"}
-                            self.test(crate, selection, environment=environment, test_features=features)
+                            self.test(crate, selection, environment=environment)
         elif fixture.engine == "mysql":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test(PROVIDER_ROSTER, MYSQL_OPERATIONAL_TESTS)
@@ -855,7 +868,6 @@ class PostgresOutputConsumerDatabase(Database):
         Path(directory).mkdir(parents=True, exist_ok=True)
         print(self.commands.sanitized(f"  Native output-consumer receipts: {directory}"), flush=True)
         self.test("culprit-workspace", POSTGRES_OUTPUT_CONSUMER_TEST, library=True,
-                  test_features=("postgres-native-tests",),
                   environment={"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory})
 
 
@@ -1312,7 +1324,7 @@ def main():
             with Database(Fixture(name, image, "postgres", 5432, "culprit_smoke", "postgres")) as database:
                 database.sql("CREATE EXTENSION pg_stat_statements;")
                 for crate, selection in args.test or [("culprit-workspace", POSTGRES_RELEASE_TEST)]:
-                    database.test(crate, selection, test_features=POSTGRES_COLLECTOR_FEATURES)
+                    database.test(crate, selection)
             count += 1
     if "postgres-structured-logs" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")
@@ -1322,7 +1334,7 @@ def main():
                 postgres_log_rotation.capture(database, Path(directory))
             for crate, selection in args.test or [("culprit-native-collector", postgres_log_rotation.TEST)]:
                 run_tests(database.commands, crate, selection, {"CULPRIT_POSTGRES_ROTATED_LOGS": directory},
-                          test_features=("analytical-delivery",))
+                          engine=fixture.engine, test_features=("analytical-delivery",))
         count += 1
     if "postgres-short-blocker" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")
