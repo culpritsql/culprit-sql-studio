@@ -13,7 +13,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use crate::{ExportDiffBody, ExportPlanBody, decode_plan_pair, exported_at, plan_scope};
 
 pub(crate) fn plan(plan: &Plan, roster: &Roster) -> Result<Plan> {
-    culprit_plans::redact_plan_in(plan, plan_scope(roster))
+    culprit_plans::present_redacted_in(plan, plan_scope(roster))
 }
 
 pub(crate) fn artifact_plans(

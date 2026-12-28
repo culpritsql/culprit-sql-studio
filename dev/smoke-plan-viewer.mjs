@@ -570,6 +570,36 @@ try {
       }
 
       // 1. PlanViewer smoke + interactive tab switching
+      const showPlan = (body) => parser.parsePlan(
+        '<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementSubTreeCost="0.00657038"><QueryPlan>' +
+        body + '</QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>', "mssql",
+      );
+      const seek = '<RelOp NodeId="2" PhysicalOp="Index Seek" EstimateRows="1" EstimatedTotalSubtreeCost="0.0032831"><IndexScan /></RelOp>';
+      const small = showPlan(
+        '<RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="1" EstimatedTotalSubtreeCost="0.00657038"><NestedLoops>' +
+        seek + '<RelOp NodeId="4" PhysicalOp="Key Lookup" EstimateRows="1" EstimatedTotalSubtreeCost="0.0032831"><IndexScan /></RelOp>' +
+        '</NestedLoops></RelOp>',
+      );
+      const showDiagram = async (plan, key) => {
+        await renderSync(React.createElement(viewer.PlanViewer, { plan, key }));
+        return [...mount.querySelectorAll(".plan-card")];
+      };
+      const visible = await showDiagram(small, "relative-costs");
+      ensure(visible.length === 3, "The tiny join hid a branch");
+      const badge = (card) => card.querySelector(".pc-share")?.textContent?.trim() ?? "";
+      ensure(visible.filter((card) => badge(card) === "50%").length === 2, "Leaf costs must be relative to the small plan");
+      const unprojected = await showDiagram({ ...small, view: undefined }, "missing-costs");
+      ensure(unprojected.length === 3 && !unprojected.some((card) => badge(card).includes("%")), "A missing view invented costs or hid branches");
+
+      const scalar = (id, child) => '<RelOp NodeId="' + id + '" PhysicalOp="Compute Scalar" EstimateRows="1" EstimatedTotalSubtreeCost="0.00657038"><ComputeScalar>' +
+        child + '</ComputeScalar></RelOp>';
+      const aggregate = '<RelOp NodeId="3" PhysicalOp="Stream Aggregate" EstimateRows="1" EstimatedTotalSubtreeCost="0.00657038"><StreamAggregate>' +
+        seek + '</StreamAggregate></RelOp>';
+      const wrapped = await showDiagram(showPlan(scalar(0, scalar(1, aggregate))), "folded-scalars");
+      const caption = mount.querySelector(".diagram-result");
+      ensure(caption?.textContent.includes("Compute Scalar ×2") && caption.title.includes("Compute Scalar, Compute Scalar"), "Consecutive scalar labels lost context");
+      ensure(caption.getBoundingClientRect().bottom + 2 < Math.min(...wrapped.map((card) => card.getBoundingClientRect().top)), "Result caption overlaps root card");
+
       const mssqlPlan = parser.parsePlan(mssqlXml, "mssql");
       await renderSync(
         React.createElement(viewer.PlanViewer, {

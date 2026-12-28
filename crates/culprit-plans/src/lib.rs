@@ -260,7 +260,7 @@ pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
             return Err(with_formats(unrecognized(probe.text, unsupported_format), scope).into());
         }
     };
-    finalize(&mut plan, scope, &mut observe)?;
+    finalize(&mut plan, scope, None, &mut observe)?;
     scope.admit_value(&plan)?;
     let bytes = match plan.encode_wire() {
         Err(full) if imported_native && plan.raw.is_some() => {
@@ -284,12 +284,11 @@ pub fn finish_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     mut plan: PlanWire<F>,
     scope: PlanScope<'_, F, E>,
 ) -> Result<PlanWire<F>> {
-    finalize(&mut plan, scope, &mut |_, _| {})?;
+    finalize(&mut plan, scope, None, &mut |_, _| {})?;
     Ok(plan)
 }
 
-/// Redact an admitted plan and regenerate the advice its portable and native facts still justify.
-pub fn redact_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+fn redacted_facts<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     wire: &PlanWire<F>,
     scope: PlanScope<'_, F, E>,
 ) -> Result<PlanWire<F>> {
@@ -297,7 +296,29 @@ pub fn redact_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     let owner = scope.registration(wire.engine_id())?;
     let mut redacted = PlanWire::from_parts(redact::portable(input), wire.native().cloned())?;
     redacted.redact_native(owner.policy)?;
+    Ok(redacted)
+}
+
+/// Rebuild the viewer projection only after removing private facts. A saved
+/// view can contain old measurements and explanations from the original scan.
+/// Carry forward its advice restrictions, never its presentation.
+pub fn present_redacted_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    wire: &PlanWire<F>,
+    scope: PlanScope<'_, F, E>,
+) -> Result<PlanWire<F>> {
+    let mut redacted = redacted_facts(wire, scope)?;
+    finalize(&mut redacted, scope, wire.insights.as_ref(), &mut |_, _| {})?;
+    Ok(redacted)
+}
+
+/// Redact an admitted plan and regenerate the advice its portable and native facts still justify.
+pub fn redact_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    wire: &PlanWire<F>,
+    scope: PlanScope<'_, F, E>,
+) -> Result<PlanWire<F>> {
+    let redacted = redacted_facts(wire, scope)?;
     if let Some(recorded) = &wire.insights {
+        let owner = scope.registration(wire.engine_id())?;
         let context = PlanViewContext { measurement: None, runs: None, insights: None };
         let insights = insights::with_owner(&redacted, owner, &context, Some(recorded))?;
         let (mut portable, native) = redacted.into_parts();
@@ -321,6 +342,7 @@ pub fn insights_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 fn finalize<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     plan: &mut PlanWire<F>,
     scope: PlanScope<'_, F, E>,
+    restrictions: Option<&culprit_model::plan::PlanInsights>,
     observe: &mut impl FnMut(PlanReadStep, &'static PlanPolicy),
 ) -> Result<()> {
     scope.admit_value(plan)?;
@@ -335,7 +357,7 @@ fn finalize<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
         plan,
         owner,
         &PlanViewContext { measurement: None, runs: None, insights: None },
-        plan.insights.as_ref(),
+        restrictions.or(plan.insights.as_ref()),
     )?;
     observe(PlanReadStep::Presentation, owner.policy);
     let context = PlanViewContext { measurement: None, runs: None, insights: Some(&insights) };

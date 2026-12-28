@@ -71,7 +71,7 @@ export function PlanView({
   const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
   const reason = (n: ViewerNode) => (focus === n.id ? findingNoShareReason(plan, n, query) : noShareReason(plan, n, query));
   const focused = nodes.find((n) => n.id === focus);
-  const note = shares.basis === "cost" && focused ? reason(focused) ?? shares.note : shares.note;
+  const note = shares.basis === "cost" && focused && shares.stated.get(focused.id) == null ? reason(focused) ?? shares.note : shares.note;
   const shareOf = (n: ViewerNode) => shares.stated.get(n.id) ?? null;
   const hottest = shares.hottest;
   const target = focus ?? hottest?.id ?? plan.root.id;
@@ -81,7 +81,7 @@ export function PlanView({
   const [expanded, setExpanded] = useExpandedPaths(tree, search.matchedIds, () => {
     const open = new Set<number>(hotPath);
     nodes.forEach((n) => {
-      if ((shares.subtree.get(n.id) ?? 0) >= 0.05) open.add(n.id);
+      if (shares.total <= 0 || (shares.subtree.get(n.id) ?? 0) >= 0.05) open.add(n.id);
     });
     return open;
   });

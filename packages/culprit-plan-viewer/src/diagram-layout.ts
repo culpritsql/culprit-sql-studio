@@ -9,6 +9,20 @@ const GAP_Y = 62;
 export const PAD = 26;
 const CHEAP_SHARE = 0.005;
 
+/** Preserve operator order while shortening consecutive, identical wrappers. */
+export function compactOperators(operators: readonly string[]): string {
+  const labels: string[] = [];
+  for (let start = 0; start < operators.length;) {
+    const op = operators[start]!;
+    let end = start + 1;
+    while (end < operators.length && operators[end] === op) end++;
+    const count = end - start;
+    labels.push(count === 1 ? op : op + " ×" + count);
+    start = end;
+  }
+  return labels.join(", ");
+}
+
 type DrawnNode = { node: ViewerNode; via: string[] };
 type Box = DrawnNode & { x: number; y: number };
 type Fold = { id: string; parent: number; count: number; share: number | null; x: number; y: number };
@@ -38,7 +52,7 @@ export function layout(root: ViewerNode, total: number, expanded: ReadonlySet<nu
     for (const child of n.children) {
       const item = drawn(child, total, keep);
       const { id, subtree_cost } = item.node;
-      const show = !weighed || expanded.has(id) || keep.has(id) || subtree_cost / total >= CHEAP_SHARE;
+      const show = !weighed || total <= 0 || expanded.has(id) || keep.has(id) || subtree_cost / total >= CHEAP_SHARE;
       (show ? visible : hidden).push(item);
     }
     const xs = visible.map((k) => {

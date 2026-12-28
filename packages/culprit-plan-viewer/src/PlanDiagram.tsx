@@ -1,7 +1,7 @@
 import { Flame, Map as MapIcon, Maximize2, Minus, Plus, Scan, Search, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { key } from "./messages.js";
-import { CARD_H, CARD_W, PAD, diagramEdges, drawn, layout, px, py } from "./diagram-layout.js";
+import { CARD_H, CARD_W, PAD, compactOperators, diagramEdges, drawn, layout, px, py } from "./diagram-layout.js";
 import { DiagramEdges, DiagramMinimap } from "./DiagramGraphics.js";
 import { heat, operatorTree } from "./operator-tree.js";
 import { PlanSearch, useExpandedPaths, usePlanSearch } from "./PlanSearch.js";
@@ -16,7 +16,6 @@ import {
   estRowsForRuns,
   insightsByNode,
   misestimate,
-  operatorView,
   rowsOut,
   serverName,
   uncostedSteps,
@@ -175,11 +174,11 @@ export function PlanDiagram(props: {
   const availableLenses = useMemo<DiagramLens[]>(() => {
     const out: DiagramLens[] = [];
     if (shares.basis === "time") out.push("time");
-    if (canPlanEstimates(plan.engine) && !plan.facts.estimated_cost_unavailable) out.push("cost");
+    if (canPlanEstimates(plan.engine) && total > 0) out.push("cost");
     if (nodes.some((n) => (rowsOut(plan, n) ?? 0) > 0)) out.push("rows");
     if (nodes.some((n) => (nodeReadsValue(n) ?? 0) > 0)) out.push("reads");
     return out;
-  }, [plan, nodes, shares.basis]);
+  }, [plan, nodes, shares.basis, total]);
 
   const fallbackLens: DiagramLens =
     props.defaultLens && availableLenses.includes(props.defaultLens)
@@ -225,13 +224,9 @@ export function PlanDiagram(props: {
   // Lens metric projection per card
   const lensValue = useCallback(
     (n: ViewerNode): { ratio: number | null; text: string | null } => {
-      if (lens === "time") {
-        const s = shares.stated.get(n.id) ?? null;
-        return { ratio: s, text: s != null ? percent(s) : null };
-      }
-      if (lens === "cost") {
-        const s = operatorView(plan, n)?.cost_share ?? (total > 0 ? n.self_cost / total : null);
-        return { ratio: s, text: s != null ? percent(s) : null };
+      if (lens === "time" || lens === "cost") {
+        const ratio = (lens === "time" ? shares.stated : shares.cost).get(n.id) ?? null;
+        return { ratio, text: ratio == null ? null : percent(ratio) };
       }
       if (lens === "rows") {
         const r = rowsOut(plan, n);
@@ -240,7 +235,7 @@ export function PlanDiagram(props: {
       const rd = nodeReadsValue(n);
       return { ratio: rd != null ? rd / maxReads : null, text: rd != null ? rows(rd) : null };
     },
-    [lens, shares.stated, plan, total, maxRows, maxReads, percent, rows],
+    [lens, shares.stated, shares.cost, plan, maxRows, maxReads, percent, rows],
   );
 
   const requested = selectedId == null ? undefined : nodes.find((n) => n.id === selectedId);
@@ -351,9 +346,13 @@ export function PlanDiagram(props: {
           <div className={`diagram ${trimmedSearch ? "has-search" : ""}`} style={{ width: width * zoom, height: height * zoom }}>
             <div style={{ width, height, transform: `scale(${zoom})`, transformOrigin: "0 0", position: "relative" }}>
               <DiagramEdges positions={positions} edges={edges} maxRows={maxRows} />
-              <div className="diagram-result" style={{ left: px(boxes.find((b) => !parentOf.has(b.node.id))?.x ?? 0), top: PAD - 4, width: CARD_W }}>
+              <div
+                className="diagram-result"
+                style={{ left: px(boxes.find((b) => !parentOf.has(b.node.id))?.x ?? 0), top: PAD - 4, width: CARD_W }}
+                title={rootVia.length ? t("ui.plan_diagram.via", { operators: rootVia.join(", ") }) : undefined}
+              >
                 {t("ui.plan_diagram.result")}
-                {rootVia.length ? ` · ${t("ui.plan_diagram.via", { operators: rootVia.join(", ") })}` : ""}
+                {rootVia.length > 0 && <span className="result-via"> · {t("ui.plan_diagram.via", { operators: compactOperators(rootVia) })}</span>}
               </div>
               {boxes.map((b) => {
                 const lv = lensValue(b.node);

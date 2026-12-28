@@ -1069,11 +1069,21 @@
 .culprit-pv .diagram-result {
   position: absolute;
   text-align: center;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--fs-micro);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-3);
+}
+
+.culprit-pv .diagram-result .result-via {
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .culprit-pv .plan-card {

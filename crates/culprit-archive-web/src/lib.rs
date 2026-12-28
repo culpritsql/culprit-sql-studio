@@ -901,7 +901,9 @@ mod tests {
         let parsed = post_plan(&app, "parse", json!({"text":FILTERED_SCAN})).await;
         let sql = scan_insight(&parsed)["fix_sql"].as_str().unwrap();
         assert!(sql.contains("public.orders") && sql.contains("status"), "{sql}");
-        assert!(parsed["raw"].is_null() && parsed["view"].is_null());
+        assert!(parsed["raw"].is_null());
+        assert_eq!(parsed["view"]["cost_basis"], 420.5);
+        assert!(parsed["view"]["query"].is_null());
 
         let scope = plan_scope(&app.api.roster);
         let wire = serde_json::to_vec(&parsed).unwrap();
@@ -948,6 +950,29 @@ mod tests {
         assert!(document.starts_with("## ") && document.contains("slower") && !document.contains("<script>"));
     }
 
+    #[tokio::test]
+    async fn archive_plan_rebuilds_relative_costs_for_a_small_join() {
+        let app = test_app(test_options());
+        let sql = r#"<ShowPlanXML><BatchSequence><Batch><Statements>
+            <StmtSimple StatementText="SELECT * FROM orders" StatementSubTreeCost="0.00657038"><QueryPlan>
+            <RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="1" EstimatedTotalSubtreeCost="0.00657038">
+                <NestedLoops>
+                    <RelOp NodeId="2" PhysicalOp="Index Seek" EstimateRows="1" EstimatedTotalSubtreeCost="0.0032831"><IndexScan /></RelOp>
+                    <RelOp NodeId="4" PhysicalOp="Key Lookup" EstimateRows="1" EstimatedTotalSubtreeCost="0.0032831"><IndexScan /></RelOp>
+                </NestedLoops>
+            </RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+        let parsed = post_plan(&app, "parse", serde_json::json!({"text":sql})).await;
+        let view = &parsed["view"];
+        assert_eq!(view["cost_basis"], 0.00657038);
+        let nodes = view["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 3);
+        let own = |index: usize| nodes[index]["layout_own_share"].as_f64().unwrap();
+        assert!((own(0) + own(1) + own(2) - 1.0).abs() < 1e-10);
+        assert!((own(1) - 0.49968).abs() < 0.00001);
+        assert_eq!(own(1), own(2));
+        assert!(view["timed_total_ms"].is_null());
+    }
+
     #[test]
     fn archive_artifact_plans_render_under_their_own_record_owner() {
         use culprit_core::WarehouseDefinitionArtifact;
@@ -956,7 +981,12 @@ mod tests {
 
         let app = test_app(test_options());
         let text = FILTERED_SCAN.replace("archive_private_value", "?");
-        let plan = fixture_parse_plan(&text).unwrap();
+        let mut plan = fixture_parse_plan(&text).unwrap();
+        crate::plan_fixture::edit(&mut plan, |facts| {
+            let stale = facts.view.as_mut().unwrap();
+            stale.cost_basis = 1.0;
+            stale.cost_note = Some("archive_private_value".into());
+        });
         let mut artifacts = [WarehouseDefinitionArtifact {
             location: "/record/plan".into(),
             kind: DefinitionContentKind::Plan,
@@ -980,7 +1010,10 @@ mod tests {
         let presented: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
         assert_eq!(saved[0]["payload"], presented[0]["payload"]);
         let plan = &presented[0]["plan"];
-        assert!(plan["raw"].is_null() && plan["view"].is_null());
+        assert!(plan["raw"].is_null());
+        assert_eq!(plan["view"]["cost_basis"], 420.5);
+        assert!(!plan["view"].to_string().contains("archive_private_value"));
+        assert_eq!(plan["view"]["nodes"][0]["cost_share"], 1.0);
         assert!(scan_insight(plan)["fix_sql"].as_str().unwrap().contains("public.orders"));
     }
 

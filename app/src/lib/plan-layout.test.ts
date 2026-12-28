@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { diagramEdges, drawn, layout } from "../../../packages/culprit-plan-viewer/src/diagram-layout";
+import { compactOperators, diagramEdges, drawn, layout } from "../../../packages/culprit-plan-viewer/src/diagram-layout";
+import { costBasis, planPresentation } from "../../../packages/culprit-plan-viewer/src/plan";
 import { operatorTree } from "../../../packages/culprit-plan-viewer/src/operator-tree";
 import type { Plan } from "../gen/Plan";
 import type { PlanNode } from "../gen/PlanNode";
@@ -13,6 +14,48 @@ function operator(id: number, subtreeCost: number, children: PlanNode[] = []): P
 }
 
 const none = new Set<number>();
+
+test("a missing cost projection cannot fold real branches or assign percentages", () => {
+  const branch = { ...operator(1, 0.003, [operator(2, 0.003)]), op: "Compute Scalar" };
+  const root = operator(0, 0.006, [branch, operator(3, 0.003)]);
+  const plan = partial<Plan>({ root });
+  const shares = planPresentation((key) => key).planShares(plan);
+  expect(shares.cost.size).toBe(0);
+  expect(shares.total).toBe(0);
+  const positions = layout(root, costBasis(plan), none, none, true, () => null);
+  expect(positions.boxes).toHaveLength(4);
+  expect(positions.folds).toHaveLength(0);
+});
+
+test("a small estimated join uses the owner's cost distribution without assigning a hot spot", () => {
+  const root = operator(0, 0.006, [operator(1, 0.003), operator(2, 0.003)]);
+  const plan = partial<Plan>({
+    root, facts: {}, kind: "estimated",
+    view: {
+      kind: "estimated", cost_basis: 0.006, weighed: true, real_work: false, hottest_cost: null,
+      nodes: [0, 1, 2].map((id) => ({
+        id, cost_share: null, subtree_cost_share: null, uncosted: false, guess: null,
+        layout_own_share: id === 0 ? 0 : 0.5, layout_subtree_share: id === 0 ? 1 : 0.5,
+      })),
+    },
+  });
+  const { planShares } = planPresentation((key) => key);
+  const shares = planShares(plan);
+  expect([...shares.cost.values()]).toEqual([0, 0.5, 0.5]);
+  expect(shares.stated.get(1)).toBe(0.5);
+  expect(shares.hottest).toBeNull();
+  const positions = layout(root, costBasis(plan), none, none, true, () => null);
+  expect(positions.folds).toHaveLength(0);
+  plan.view!.nodes[1]!.uncosted = true;
+  expect([...planShares(plan).cost.values()]).toEqual([null, null, null]);
+  plan.view!.nodes[1]!.uncosted = false;
+  plan.view!.nodes[2]!.guess = "rows";
+  expect([...planShares(plan).cost.values()]).toEqual([null, null, null]);
+});
+
+test("operator captions compact only adjacent wrappers in execution order", () => {
+  expect(compactOperators(["Compute Scalar", "Compute Scalar", "Result", "Compute Scalar"])).toBe("Compute Scalar ×2, Result, Compute Scalar");
+});
 
 test("search opens just the paths to known operators, sharing ancestors between hits", () => {
   const branch = operator(2, 0.1, [operator(3, 0), operator(4, 0)]);
