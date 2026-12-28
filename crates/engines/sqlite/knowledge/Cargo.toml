@@ -19,5 +19,6 @@ serde_json.workspace = true
 ts-rs.workspace = true
 
 [dev-dependencies]
+culprit-sqlite-portable = { path = "../portable", default-features = false, features = ["plan-codecs"] }
 culprit-check-kit = { workspace = true, features = ["test-support"] }
 culprit-protocol = { workspace = true, features = ["native-test-support"] }

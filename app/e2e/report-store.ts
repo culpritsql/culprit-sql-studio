@@ -9,6 +9,7 @@ import type { SectionProvenance } from "../src/gen/SectionProvenance";
 import type { SharedDetail } from "../src/gen/SharedDetail";
 import type { WaitsReport } from "../src/gen/WaitsReport";
 import { type Api, api } from "../src/lib/api";
+import type { SavedConnectionTarget } from "../src/lib/saved-target";
 import { shownConnection } from "../src/lib/store";
 import { nativeSection, ownSection, removeDetail, sharedSection } from "../src/test/health-report";
 
@@ -52,9 +53,9 @@ function serveScan(client: Api, dashboard: Dashboard, binding: string | null, wa
 }
 
 /** Reuse the demo's tile layout for native Health cases without borrowing another engine's data. */
-export async function installHealthDashboard(source: Report["snapshot"], snapshot: Report["snapshot"]) {
+export async function installHealthDashboard(source: SavedConnectionTarget, sourceId: string, snapshot: Report["snapshot"]) {
   const client = await api();
-  const [layout] = await client.dashboard(shownConnection(source.connection), source.id);
+  const [layout] = await client.dashboard(source, sourceId);
   const { connection, server, id, environment, taken_at } = snapshot;
   serveScan(client, {
     connection, engine: server.engine, product: server.product, database: server.database, environment,

@@ -147,7 +147,6 @@ fn step_of(state: u8) -> ConnectionStep {
 mod tests {
     use super::*;
     use crate::shutdown_unknown;
-    use culprit_model::format;
 
     fn stopped_at(step: ConnectionStep, stop: CollectionStop) -> (SourceShutdown, Error) {
         let connecting = Connecting::to("db.example.com:5432");
