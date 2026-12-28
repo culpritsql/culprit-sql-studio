@@ -606,11 +606,8 @@ impl Fixture {
     ) -> CommittedRange {
         self.objects.readonly.store(false, Ordering::SeqCst);
         let contract = native.manifest.contract.clone();
-        let archive = Arc::new(
-            object_store::ObjectRecoveryStore::open(NativeRecovery::fixture(), policy, self.objects.clone(), contract)
-                .await
-                .unwrap(),
-        );
+        let archive =
+            Arc::new(object_store::ObjectRecoveryStore::open(policy, self.objects.clone(), contract).await.unwrap());
         let material = archive_capture(self.objects.clone(), self.store.catalog.clone(), archive, native, writer).await;
         let range = material.range;
         let mut existing = self.store.rows.lock().unwrap();
