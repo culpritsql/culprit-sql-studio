@@ -223,6 +223,10 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                 match played.answer {
                     Err(error) if !names(&error, lacks) => wrong.push(format!("{on} fails with {error:?}")),
                     Err(error) if stops_remaining_reads(&error) => wrong.push(format!("{on} stops the other reads")),
+                    // The host shows the refused read with its right. What its other sources answered would be lost.
+                    Err(_) if !lacks.already_for_the_proof && read.sources.len() > 1 => {
+                        wrong.push(format!("{on} fails and loses its other sources"));
+                    }
                     Err(_) => {}
                     Ok((capture, _)) => {
                         let gaps = coverage(&capture).iter().filter(|source| !source.complete_scope);
