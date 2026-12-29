@@ -2,6 +2,7 @@ use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use crate::catalog::reads::indexes;
 use crate::catalog::sql::CatalogWindow;
+use crate::reads::WithoutRights;
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -11,7 +12,10 @@ pub struct Indexes;
 #[async_trait::async_trait]
 impl CatalogRecipe for Indexes {
     type Layout = (indexes::Layout, culprit_model::Engine);
-    const READ: CatalogRead = CatalogRead::Indexes;
+    type Row = CatalogRow;
+    const SOURCE: &'static str = CatalogRead::Indexes.source();
+    const WITHOUT_RIGHTS: WithoutRights = WithoutRights::ObjectsHidden;
+    const LIST: Option<CatalogRead> = Some(CatalogRead::Indexes);
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
         Ok((
             indexes::Layout {
@@ -27,6 +31,9 @@ impl CatalogRecipe for Indexes {
     fn decode(&self, row: &NativeRow, (layout, engine): &Self::Layout) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::Index(Box::new(indexes::decode_in(row, layout, engine.grammar())?.snapshot)))
     }
+    fn usage_withheld(row: &CatalogRow) -> bool {
+        row.usage_withheld()
+    }
 }
 
 #[test]
@@ -40,7 +47,7 @@ fn only_retained_indexes_with_withheld_usage_report_the_pool_right() {
     let read = CatalogRead::Indexes;
     let budget = CollectionBudget::upper_limits();
     let row = indexes::fixture::row();
-    let objects = known_objects(read, [&row]).unwrap();
+    let objects = known_objects(read, [&row]);
     let timing = StreamTime { statement: Duration::from_millis(1), capture: Duration::from_millis(10) };
     let missing = Box::new(SourceRefusal::missing_right(crate::rights::POOL_STATE));
     for (state, expected) in [(IndexState::Use, None), (IndexState::Size, Some(missing))] {
@@ -55,7 +62,7 @@ fn only_retained_indexes_with_withheld_usage_report_the_pool_right() {
                 indexes::Layout { state, expression_limit: MAX_CATALOG_EXPRESSION_BYTES },
                 crate::test_support::engine(),
             ),
-            statements: Statements::List(Box::new(ObjectList::new(read, &budget).unwrap())),
+            statements: Statements::List(Box::new(ObjectList::new(read, &budget))),
             unread_counts: Vec::new(),
             unread_use: None,
         });

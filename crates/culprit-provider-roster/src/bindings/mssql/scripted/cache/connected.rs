@@ -91,7 +91,7 @@ fn source(
         selection: CollectionSelection::plain_snapshot(cache_dataset(recipe)),
         budget: bounded_budget(&CollectionBudget::default()),
     };
-    bind(recipe, &request, script)
+    bind(&request, script)
 }
 
 async fn completes(recipe: CacheRead, edition: i64, writable: bool) {

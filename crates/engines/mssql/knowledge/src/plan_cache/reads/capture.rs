@@ -1,4 +1,5 @@
 //! Read one cache layout, carry its statement witnesses and qualify the same physical owner at EOF.
+use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::{
     local_source::Context,
     plan_capture::{
@@ -18,7 +19,6 @@ use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, Snapsh
 use std::{convert::Infallible, time::Duration};
 pub mod cached_definitions;
 pub mod cached_runtime;
-pub mod grants;
 pub mod retained_definitions;
 pub mod statement_plans;
 /// Cache plans carry a row-level database and role witness. Grant statistics are observed on an Azure primary,
@@ -67,7 +67,8 @@ impl CacheAuthority {
 #[async_trait::async_trait]
 pub trait CacheRecipe: Send + Sync {
     type Layout: Send + Sync;
-    const READ: CacheRead;
+    type Row: Send;
+    const SOURCE: &'static str;
     const AUTHORITY: CacheAuthority = CacheAuthority::StatementFrame;
     fn require_platform(&self, _: &Context) -> Result<()> {
         Ok(())
@@ -87,13 +88,25 @@ pub trait CacheRecipe: Send + Sync {
         let parameters = self.parameters(layout, row_limit)?;
         Ok(Some(StreamQuery { sql: self.query(layout), parameters, row_limit }))
     }
-    fn decode(&self, row: &NativeRow, layout: &Self::Layout, origin: PlanInputOrigin<'_>)
-    -> Result<CacheRow, RowError>;
+    fn decode(
+        &self,
+        row: &NativeRow,
+        layout: &Self::Layout,
+        origin: PlanInputOrigin<'_>,
+    ) -> Result<Self::Row, RowError>;
+    /// Whether a capture of all statements says whether their database is writable.
+    fn records_role() -> bool;
+    /// The name of a row that the cache can have twice. A question names each of its statements once.
+    fn counted_statement(row: &mut Self::Row) -> Option<&mut CachedStatementIdentity>;
+    /// Whether it can answer for these statements alone.
+    fn answers(_: &CacheSelection) -> bool {
+        false
+    }
     fn observe_batch(&self, _: &[NativeRow], _: &mut Self::Layout) -> Result<()> {
         Ok(())
     }
     /// Whether the capture has room for this row.
-    fn keep(&self, _: &CacheRow, _: &mut Self::Layout) -> Result<bool> {
+    fn keep(&self, _: &Self::Row, _: &mut Self::Layout) -> Result<bool> {
         Ok(true)
     }
     /// Whether another statement follows the one that just ended.
@@ -157,10 +170,10 @@ impl<D: CacheRecipe> CacheCapture<D> {
 #[async_trait::async_trait]
 impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
     type Header = CacheHeader;
-    type Row = CacheRow;
+    type Row = D::Row;
     async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CacheHeader> {
         self.observed = None;
-        if self.focus.as_ref().is_some_and(|focus| !focus.selected.answers(D::READ)) {
+        if self.focus.as_ref().is_some_and(|focus| !D::answers(&focus.selected)) {
             return Err(invalid_data());
         }
         let owner = Context::read(io, &self.host, self.port).await?;
@@ -180,7 +193,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         let layout = self.recipe.layout(io, &self.budget, self.focus.as_ref().map(|focus| &focus.selected)).await?;
         self.observed =
             Some(ObservedCache { owner, layout, unread_counts: Vec::new(), goes_on: false, twins: Twins::default() });
-        Ok(CacheHeader { read: D::READ, context })
+        Ok(CacheHeader { context })
     }
 
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>> {
@@ -195,7 +208,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             admitted => admitted.map(|()| Some(query)),
         }
     }
-    fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CacheRow>> {
+    fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<D::Row>> {
         let ObservedCache { owner, layout, unread_counts, twins, .. } =
             self.observed.as_mut().ok_or_else(invalid_data)?;
         let layout = layout.as_mut().ok_or_else(invalid_data)?;
@@ -207,7 +220,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         let mut kept = Vec::with_capacity(rows.len());
         for mut row in decode_rows(rows, unread_counts, |row| self.recipe.decode(row, layout, origin()))? {
             if self.recipe.keep(&row, layout)? {
-                if let Some(statement) = row.counted_statement() {
+                if let Some(statement) = D::counted_statement(&mut row) {
                     twins.number(statement)?;
                 }
                 kept.push(row);
@@ -239,7 +252,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         if !matches {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let source = D::READ.source().into();
+        let source = D::SOURCE.into();
         let scope = match &original.layout {
             None => SnapshotScope::NotApplicable { source },
             Some(layout) => SnapshotScope::Available {
@@ -261,7 +274,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             settings_context: None,
             unchanged: true,
             observed_until: context.observed_until.clone(),
-            execution: (self.focus.is_some() || D::READ.records_role()).then(|| Box::new(context)),
+            execution: (self.focus.is_some() || D::records_role()).then(|| Box::new(context)),
             scopes: vec![scope],
         })
     }
@@ -284,7 +297,6 @@ impl StreamRequest for CacheRequest {
             };
         }
         match read {
-            CacheRead::StatementGrants => hold!(grants::Grants),
             CacheRead::Runtime => hold!(cached_runtime::CachedRuntime),
             CacheRead::Definitions => hold!(cached_definitions::CachedDefinitions),
             CacheRead::StatementDefinitions => hold!(statement_plans::StatementPlans),

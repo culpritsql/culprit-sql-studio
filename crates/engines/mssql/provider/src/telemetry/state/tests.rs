@@ -1,4 +1,4 @@
-pub(in crate::telemetry) mod native_catalog;
+mod native_catalog;
 use super::*;
 use crate::operations::native;
 use crate::resources::test_support::refusal;
@@ -6,10 +6,11 @@ use crate::resources::test_support::{FakeRead, replace};
 use crate::telemetry::frozen::tests::{Scripted, scripted};
 use crate::value::{Rec, Val};
 use culprit_model::Counter;
-use culprit_mssql_knowledge::catalog::reads::missing_indexes::capture::MissingIndexesRequest;
+use culprit_mssql_knowledge::catalog::reads::missing_indexes::MissingIndexes;
 use culprit_mssql_knowledge::catalog::reads::settings::capture::SettingsRequest;
 use culprit_mssql_knowledge::operations::storage::OperationalRows;
 use culprit_mssql_knowledge::query_store::snapshot::{QueryPlanPoint, QueryPlanRows};
+use culprit_mssql_knowledge::reads::{Point, ReadRow};
 use culprit_mssql_knowledge::resources::counter_capture::{CounterRead, CounterRows};
 
 fn identity() -> Rec {
@@ -24,15 +25,11 @@ fn query_plan(io: FakeRead, point: QueryPlanPoint) -> Scripted<QueryPlanPoint> {
     let id = if point == QueryPlanPoint::Tuning { "mssql.tuning" } else { "mssql.plan-cache-summary" };
     scripted(id, io, point, &CollectionSubject::Database, &budget(), None).unwrap()
 }
-fn missing_indexes(io: FakeRead) -> Scripted<MissingIndexesRequest> {
+fn missing_indexes(io: FakeRead) -> Scripted<Point<MissingIndexes>> {
     let database = CollectionSubject::Database;
-    scripted("mssql.missing-indexes", io, MissingIndexesRequest, &database, &budget(), None).unwrap()
+    scripted("mssql.missing-indexes", io, Point::default(), &database, &budget(), None).unwrap()
 }
-pub(in crate::telemetry) fn missing_index_replies(
-    metadata: bool,
-    final_metadata: bool,
-    links: bool,
-) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
+fn missing_index_replies(metadata: bool, final_metadata: bool, links: bool) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     let mut replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
@@ -180,13 +177,13 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
                 frame.coverage.state,
                 if final_metadata && links { SourceState::Collected } else { SourceState::Partial }
             );
-            assert_eq!(frame.indexes.len(), 1);
-            assert_eq!(frame.indexes[0].query_hashes.is_some(), links);
-            assert!(frame.indexes[0].key().is_ok());
+            assert_eq!(frame.rows.len(), 1);
+            assert_eq!(frame.rows[0].query_hashes.is_some(), links);
+            assert!(frame.rows[0].key().is_ok());
         } else {
             assert_eq!(frame.coverage.state, SourceState::Unavailable);
             assert_eq!(frame.coverage.records, 0);
-            assert!(frame.indexes.is_empty());
+            assert!(frame.rows.is_empty());
         }
         assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

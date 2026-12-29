@@ -24,7 +24,7 @@ pub use streamed::compilation_script;
 pub use streamed::{CompilationCostFixture, compilation_cost_fixture};
 pub use streamed::{LogicalCapture, StreamedCapture};
 #[cfg(all(feature = "native-test-support", debug_assertions))]
-pub use streamed::{StreamReply, StreamScript, cache_script, catalog_script};
+pub use streamed::{StreamReply, StreamScript, cache_script, catalog_script, table_script};
 pub(crate) use streamed::{measure as measure_compilation, open as open_streamed};
 #[cfg(test)]
 #[path = "definitions/family_tests.rs"]

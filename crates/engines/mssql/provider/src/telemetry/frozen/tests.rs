@@ -10,7 +10,7 @@ use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::{
     agent_jobs::reads::inventory::AgentJobsRequest,
     backup_history::reads::BackupHistoryRequest,
-    catalog::reads::{missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest},
+    catalog::reads::settings::capture::SettingsRequest,
     local_point::LocalPoint,
     native_failures::reads::NativeFailuresRequest,
     operations::{change_capture::MssqlChangeCaptureFamily, reads::cleanup::CleanupRequest},
@@ -163,15 +163,6 @@ pub(in crate::telemetry) async fn local_point(read: &CaptureRead) -> Vec<Capture
         (LocalPoint::DatabasePerformanceCounters, database_counters::tests::replies)
     };
     captured(read, point, |_| (CollectionSubject::Database, vec![replies()]), sources).await
-}
-
-pub(in crate::telemetry) async fn missing_indexes(read: &CaptureRead) -> Vec<Captured> {
-    use crate::telemetry::state::tests::{missing_index_replies, native_catalog};
-    let script = |owner| match owner {
-        Owner::LocalDatabase => (CollectionSubject::Database, vec![native_catalog::replies()]),
-        _ => (CollectionSubject::Database, vec![missing_index_replies(true, true, true)]),
-    };
-    captured(read, MissingIndexesRequest, script, |frame| vec![frame.coverage.source.clone()]).await
 }
 
 pub(in crate::telemetry) async fn query_plan(read: &CaptureRead) -> Vec<Captured> {

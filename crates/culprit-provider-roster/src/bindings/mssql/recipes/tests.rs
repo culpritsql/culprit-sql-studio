@@ -25,7 +25,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
         .iter()
         .filter(|recipe| recipe.version != 1)
         .map(|recipe| {
-            let builtin = builtin_safety::BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str());
+            let builtin = builtin_safety::builtin_safety_ids().contains(recipe.id.as_str());
             assert_eq!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)), builtin, "{}", recipe.id);
             (recipe.id.as_str(), recipe.version)
         })
@@ -421,7 +421,7 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
                 budget: CollectionBudget::default(),
             };
             let registration = registrations().find(|entry| entry.accepts(&request)).unwrap();
-            let builtin = builtin_safety::BUILTIN_SAFETY_IDS.contains(&registration.read.id);
+            let builtin = builtin_safety::builtin_safety_ids().contains(registration.read.id);
             assert_eq!(matches!(registration.descriptor().admission, RecipeAdmission::BuiltinSafety(_)), builtin);
             let mut source = unused_provider("never-connect.fixture.invalid")
                 .telemetry_source(TelemetryRequest::Ordinary(&request))
@@ -882,15 +882,25 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
 
 #[test]
 fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keeps_his() {
-    use culprit_mssql::dataset::LocalResourceRead;
+    use culprit_mssql::{capture_recipes::CaptureLimit, dataset::LocalResourceRead, reads::DeclaredRead};
     const MIB: u32 = 1024 * 1024;
+    // A list comes in parts, and each statement counts with the question about the load before it.
+    let is_list = |read: &CaptureRead| matches!(read.limit, CaptureLimit::List(_));
     let catalogs = registrations()
         .filter(|registration| {
             matches!(registration.selector, RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset))
             if dataset.try_map_native(Option::<culprit_mssql::dataset::MssqlDataset>::from).and_then(LocalResourceRead::for_dataset) == Some(LocalResourceRead::Catalog))
         })
         .collect::<Vec<_>>();
-    assert_eq!(catalogs.len(), 11);
+    let lists = catalogs.iter().filter(|catalog| is_list(catalog.read)).count();
+    assert_eq!(lists, 9);
+    let of_a_catalog = |read: &&DeclaredRead| {
+        LocalResourceRead::for_dataset(culprit_protocol::DatasetFields::Native(read.dataset()))
+            == Some(LocalResourceRead::Catalog)
+    };
+    let single = catalogs.len() - lists;
+    assert_eq!(single, DeclaredRead::ALL.iter().filter(of_a_catalog).count());
+    assert!(single > 0);
     for catalog in catalogs {
         let declaration = catalog.descriptor();
         assert!(matches!(declaration.admission, RecipeAdmission::BuiltinSafety(_)), "{}", declaration.id);
@@ -898,9 +908,7 @@ fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keep
         assert_eq!(declaration.subjects, [RecipeSubject::Database]);
         assert_eq!(catalog.read.editions, [2, 3, 4, 5, 8]);
         let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = catalog.selector else { panic!() };
-        // A list comes in parts, and each statement counts with the question about the load before it.
-        let is_list = !matches!(declaration.id.as_str(), "mssql.index-operations" | "mssql.missing-indexes");
-        let (queries, bytes) = if is_list { (232, 128 * MIB) } else { (13, 32 * MIB) };
+        let (queries, bytes) = if is_list(catalog.read) { (232, 128 * MIB) } else { (13, 32 * MIB) };
         assert_eq!(declaration.budget.max_queries, queries, "{}", declaration.id);
         assert_eq!(declaration.budget.total_bytes, bytes, "{}", declaration.id);
         assert_eq!(declaration.budget.statement_timeout_ms, 1_000, "{}", declaration.id);
@@ -934,7 +942,7 @@ fn catalog_baseline_purpose_does_not_reclassify_any_existing_focused_or_source_r
     assert!(!focused.is_empty());
     for recipe in focused {
         assert_eq!(recipe.purpose, RecipePurpose::Investigation, "{}", recipe.id);
-        let builtin = builtin_safety::BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str());
+        let builtin = builtin_safety::builtin_safety_ids().contains(recipe.id.as_str());
         assert_eq!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)), builtin, "{}", recipe.id);
     }
 }

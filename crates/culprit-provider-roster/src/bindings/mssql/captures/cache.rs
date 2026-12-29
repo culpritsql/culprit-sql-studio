@@ -7,7 +7,6 @@ use culprit_core::{
     read_adapter::{PageBinding, SnapshotRecord},
 };
 use culprit_model::error::Result;
-use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::plan_capture::cache::{CacheFocus, CacheHeader, CacheRead, CacheRow};
 use culprit_protocol::SourcePartition;
 pub(crate) const fn cache_dataset(read: CacheRead) -> SnapshotDataset {
@@ -41,14 +40,11 @@ impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
         self.focus_key.is_some() && self.read.question().map(SourceReadQuestion::Mssql) == Some(question)
     }
     fn description(&self, header: &CacheHeader) -> Result<CollectionDescription> {
-        if self.read != header.read {
-            return Err(CollectionStop::SourceChanged.error());
-        }
         let read = &header.context;
         let snapshot = PagedSnapshotDescription {
-            dataset: cache_dataset(header.read),
+            dataset: cache_dataset(self.read),
             observed_from: read.observed_from.clone(),
-            sources: vec![header.read.source().into()],
+            sources: vec![self.read.source().into()],
         };
         let (partition, observation) = match (&self.focus_key, self.read.question()) {
             (Some(key), Some(question)) => {
@@ -58,18 +54,14 @@ impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
             }
             _ => (read.partition.clone(), SourceObservation::paged(snapshot)),
         };
-        Ok(CollectionDescription::of_read(read.target.clone(), partition, header.read.name(), observation))
+        Ok(CollectionDescription::of_read(read.target.clone(), partition, self.read.name(), observation))
     }
-    fn record(&self, row: CacheRow, header: &CacheHeader, source: &CollectionDescription) -> Result<SnapshotRecord> {
-        let name = header.read.source();
-        if !row.belongs_to(header.read) {
+    fn record(&self, row: CacheRow, _: &CacheHeader, source: &CollectionDescription) -> Result<SnapshotRecord> {
+        let name = self.read.source();
+        if !row.belongs_to(self.read) {
             return Err(culprit_mssql::row::invalid_data());
         }
         let (complete_scope, record) = match row {
-            CacheRow::StatementGrants(row) => (
-                row.is_complete_scope(),
-                sample(name, row.context.identity.row_name()?.into_text(), MssqlFact::MssqlStatementGrants(row)),
-            ),
             CacheRow::Runtime(row) => (
                 row.is_complete_scope(),
                 sample(name, row.context.identity.row_name()?.into_text(), MssqlFact::MssqlCachedRuntime(row)),

@@ -1,12 +1,12 @@
 //! Original SQL Server catalog rows and the scope observed by their held reader.
 use super::*;
 pub const INDEX_OPERATIONS_SOURCE: &str = "index operations";
+use crate::reads::PageOpening;
 use culprit_protocol::{CollectionTarget, DatasetFields, SourcePartition};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CatalogRead {
     Tables,
     Indexes,
-    IndexOperations,
     Statistics,
     Columns,
     CheckConstraints,
@@ -16,15 +16,10 @@ pub enum CatalogRead {
     Partitions,
 }
 impl CatalogRead {
-    /// Only operation counters need a native slot. The caller supplies its installed namespace.
-    pub const fn dataset<D>(self, index_operations: D) -> DatasetFields<D>
-    where
-        D: Copy,
-    {
+    pub const fn dataset<D>(self) -> DatasetFields<D> {
         match self {
             Self::Tables => DatasetFields::Tables,
             Self::Indexes => DatasetFields::Indexes,
-            Self::IndexOperations => DatasetFields::Native(index_operations),
             Self::Statistics => DatasetFields::Statistics,
             Self::Columns => DatasetFields::Columns,
             Self::CheckConstraints => DatasetFields::CheckConstraints,
@@ -35,11 +30,10 @@ impl CatalogRead {
         }
     }
 
-    pub fn source(self) -> &'static str {
+    pub const fn source(self) -> &'static str {
         match self {
             Self::Tables => crate::read_sources::catalog::TABLES.id,
             Self::Indexes => crate::read_sources::catalog::INDEXES.id,
-            Self::IndexOperations => INDEX_OPERATIONS_SOURCE,
             Self::Statistics => crate::read_sources::catalog::STATISTICS.id,
             Self::Columns => crate::read_sources::catalog::COLUMNS.id,
             Self::CheckConstraints => crate::read_sources::catalog::CHECK_CONSTRAINTS.id,
@@ -53,7 +47,6 @@ impl CatalogRead {
         match self {
             Self::Tables => "table-state",
             Self::Indexes => "index-state",
-            Self::IndexOperations => "index-operational-state",
             Self::Statistics => "statistics-state",
             Self::Columns => "column-state",
             Self::CheckConstraints => "check-constraint-state",
@@ -65,17 +58,24 @@ impl CatalogRead {
     }
 }
 pub struct CatalogHeader {
-    pub read: CatalogRead,
     pub target: CollectionTarget,
     pub partition: SourcePartition,
     pub observed_from: String,
+}
+impl PageOpening for CatalogHeader {
+    fn owner(&self) -> (&CollectionTarget, &SourcePartition) {
+        (&self.target, &self.partition)
+    }
+
+    fn observed_from(&self) -> &str {
+        &self.observed_from
+    }
 }
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 pub enum CatalogRow {
     Table(Box<tables::MssqlTableSnapshot>),
     Index(Box<indexes::MssqlIndexSnapshot>),
-    IndexOperations(Box<index_operations::MssqlIndexOperations>),
     Statistics(Box<statistics::MssqlStatisticsSnapshot>),
     Column(Box<columns::MssqlColumnDefinition>),
     CheckConstraint(Box<check_constraints::MssqlCheckConstraint>),
@@ -99,11 +99,7 @@ impl CatalogRow {
             Self::Statistics(v) => v.properties_available,
             Self::Trigger(v) => v.event_metadata_complete(),
             Self::Partition(v) => v.value_identity_complete(),
-            Self::IndexOperations(_)
-            | Self::Column(_)
-            | Self::CheckConstraint(_)
-            | Self::ForeignKey(_)
-            | Self::Object(_) => true,
+            Self::Column(_) | Self::CheckConstraint(_) | Self::ForeignKey(_) | Self::Object(_) => true,
         }
     }
 }

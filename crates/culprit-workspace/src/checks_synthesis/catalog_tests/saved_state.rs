@@ -6,13 +6,13 @@ use culprit_core::{Observation, ObservationBody, facts::EngineFact};
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::{ResetMarker, check_evidence::CheckStatus};
 use culprit_mssql::catalog::{
-    capture::CatalogRead,
     index_operations::{MssqlIndexCounter as Counted, MssqlIndexIdentity, MssqlIndexOperations},
     missing_indexes::MssqlMissingIndexSnapshot,
     tables::{MssqlTableSizeSource, MssqlTableSnapshot},
 };
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
+use culprit_mssql::reads::{DeclaredRead, ReadRow};
 
 const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
 
@@ -169,7 +169,7 @@ async fn saved_index_waits_are_judged_on_the_saved_index() {
     let judged = async |waits: &[(Counted, u64)]| {
         let row = counted(&table, waits);
         assert!(row.is_valid());
-        let source_id = CatalogRead::IndexOperations.source();
+        let source_id = DeclaredRead::IndexOperations.source();
         let key = row.identity.key().unwrap();
         let fact = MssqlFact::MssqlIndexOperations(Box::new(row));
         let counters = state(&anchor, MssqlDataset::IndexOperations, source_id, key, fact).await;

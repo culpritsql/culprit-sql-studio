@@ -1,5 +1,6 @@
 //! SQL Server checks each request read before it's shared and after.
 use super::{RequestRead, agent_jobs_disposition, redact_compilation};
+use crate::reads::facts_of_reads;
 use crate::{
     agent_jobs::AgentObservation,
     facts::MssqlFact,
@@ -102,7 +103,8 @@ where
             // Names, IDs, states, clocks and counts. A program lost its passwords when it was read.
             Self::Cleanup(_) => FactShareDisposition::Keep,
             // They left the report before (`snapshot_disposition`).
-            Self::SourceQuestion(_)
+            facts_of_reads!()
+            | Self::SourceQuestion(_)
             | Self::BlockingStatementsScope { .. }
             | Self::FocusedRequestMemoryScope { .. }
             | Self::ReadableSecondaryRecoveryScope
@@ -128,13 +130,10 @@ where
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlStatementGrants(_)
             | Self::MssqlCacheEntryMemory(_)
-            | Self::MssqlIndexOperations(_)
             | Self::MssqlTable(_)
             | Self::MssqlStatistics(_)
             | Self::MssqlIndex(_)
-            | Self::MssqlMissingIndex(_)
             | Self::MssqlQueryCompilation(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)

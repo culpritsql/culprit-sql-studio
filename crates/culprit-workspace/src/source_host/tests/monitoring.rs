@@ -20,6 +20,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
 use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql::reads::{DeclaredRead, Repeats};
 use culprit_native_collector::collector::analytical::test_support::QualificationFixture;
 use culprit_native_collector::collector::analytical::test_support::QualificationFixtureCase;
 use culprit_native_collector::collector::fleet::{FleetBackend, FleetJournal, FleetRunner};
@@ -881,32 +882,38 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let mut enrolled: Vec<&str> = plan.summary.automatic.iter().map(|entry| entry.recipe_id.as_str()).collect();
     enrolled.sort_unstable();
-    assert_eq!(
-        enrolled,
-        [
-            "mssql.activity",
-            "mssql.check-constraints",
-            "mssql.cleanup",
-            "mssql.columns",
-            "mssql.deadlock-history",
-            "mssql.foreign-keys",
-            "mssql.index-operations",
-            "mssql.indexes",
-            "mssql.missing-indexes",
-            "mssql.objects",
-            "mssql.operational",
-            "mssql.partitions",
-            "mssql.plan-cache-summary",
-            "mssql.query-history",
-            "mssql.replication",
-            "mssql.resource-history",
-            "mssql.settings",
-            "mssql.statistics",
-            "mssql.tables",
-            "mssql.triggers",
-            "mssql.wait-counters",
-        ]
-    );
+    let mut expected = vec![
+        "mssql.activity",
+        "mssql.check-constraints",
+        "mssql.cleanup",
+        "mssql.columns",
+        "mssql.deadlock-history",
+        "mssql.foreign-keys",
+        "mssql.indexes",
+        "mssql.objects",
+        "mssql.operational",
+        "mssql.partitions",
+        "mssql.plan-cache-summary",
+        "mssql.query-history",
+        "mssql.replication",
+        "mssql.resource-history",
+        "mssql.settings",
+        "mssql.statistics",
+        "mssql.tables",
+        "mssql.triggers",
+        "mssql.wait-counters",
+    ];
+    // A read of SQL Server's table says itself whether a new connection reads it, and how often.
+    for read in DeclaredRead::ALL {
+        let recipe = read.recipe();
+        if let Repeats::EverySeconds(seconds) = recipe.repeats {
+            expected.push(recipe.id);
+            let period = plan.summary.automatic.iter().find(|entry| entry.recipe_id == recipe.id);
+            assert_eq!(period.map(|entry| u64::from(entry.every_seconds)), Some(seconds.into()), "{}", recipe.id);
+        }
+    }
+    expected.sort_unstable();
+    assert_eq!(enrolled, expected);
     assert!(
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );

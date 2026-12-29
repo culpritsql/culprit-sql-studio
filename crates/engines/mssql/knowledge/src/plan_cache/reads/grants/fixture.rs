@@ -34,6 +34,12 @@ pub fn row() -> NativeRow {
     ])
 }
 
+/// The row of a statement with this text.
+pub fn with_text(text: &str) -> NativeRow {
+    let bytes = text.encode_utf16().count() as i64 * 2;
+    replace(&row(), &[("source_text_bytes", Val::Int(bytes)), ("text_prefix", Val::Text(text.into()))])
+}
+
 pub fn layout_row(visible: bool, available: &[&str]) -> NativeRow {
     let mut fields = vec![("metadata_visibility", Val::Int(i64::from(visible)))];
     fields.extend(COLUMNS.into_iter().map(|name| (name, Val::Int(i64::from(available.contains(&name))))));

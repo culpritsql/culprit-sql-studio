@@ -7,6 +7,7 @@ use crate::{
     test_support::{batch, config},
 };
 use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexOperations, summary};
+use culprit_mssql_knowledge::reads::ReadRow;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use std::{
     sync::Arc,

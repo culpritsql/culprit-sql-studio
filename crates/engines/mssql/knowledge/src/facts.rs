@@ -10,10 +10,11 @@ use crate::agent_jobs::{
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
 use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition, MssqlStatementPlan};
-use crate::plan_cache::grants::{StatementGrantSnapshot, StatementGrantStatistics};
+use crate::plan_cache::grants::StatementGrantSnapshot;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead};
 use crate::query_store::compilation::MssqlQueryCompilation;
+use crate::reads::{every_read, facts_of_reads};
 use crate::request_work::compiler::CompilerWaiterObservation;
 use crate::request_work::execution_profile::{ExecutionFocusRedaction, MssqlCurrentExecutionProfilePoint};
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
@@ -45,9 +46,7 @@ use crate::backup_history::{MssqlBackupHistoryObservation, MssqlBackupHistorySco
 use crate::catalog::check_constraints::MssqlCheckConstraint;
 use crate::catalog::columns::MssqlColumnDefinition;
 use crate::catalog::foreign_keys::MssqlForeignKey;
-use crate::catalog::index_operations::MssqlIndexOperations;
 use crate::catalog::indexes::{MssqlIndexSnapshot, MssqlIndexedViewCatalog};
-use crate::catalog::missing_indexes::MssqlMissingIndexSnapshot;
 use crate::catalog::objects::MssqlCatalogObject;
 use crate::catalog::partitions::MssqlPartitionBoundary;
 use crate::catalog::statistics::MssqlStatisticsSnapshot;
@@ -101,208 +100,213 @@ use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Closed catalog of SQL Server facts across live scans, captures, object definitions, replication, and scopes.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum MssqlFact<Request, Source, Row> {
-    SourceQuestion(MssqlQuestion),
-    BlockingStatementsScope {
-        result: Box<crate::activity::blocking::statements::BlockingStatements<Request>>,
-    },
-    FocusedRequestMemoryScope {
-        result: Box<ActivityRequestMemoryFocusResult<Request>>,
-    },
-    ReadableSecondaryRecoveryScope,
-    // Snapshot & read containers
-    IndexedViews(Box<MssqlIndexedViewCatalog>),
-    IndexedViewOriginal(RecordedRead<CapturedSnapshotRead<Source, Row>>),
-    IndexConfiguration(RecordedRead<CapturedSnapshotRead<Source, Row>>),
-    ManagedInstanceResources(Box<RecordedRead<CapturedSnapshotRead<Source, MssqlManagedInstanceResourceSample>>>),
-    PoolSettings(Box<RecordedRead<CapturedSnapshotRead<Source, SettingObservation>>>),
-    CachedRuntime(Box<CachedRuntimeRead<Source, Row>>),
-    /// A saved read of labels and values that a scan carries. `carried` in `own_reports::labels` says all else about it.
-    Section {
-        section: LabelledSection,
-        read: Box<CapturedSnapshotRead<Source, Row>>,
-    },
-    TableMemory(RecordedRead<CapturedSnapshotRead<Source, Row>>),
-    FullTextPopulation(RecordedRead<CapturedSnapshotRead<Source, Row>>),
-    ChangeCapture(Box<RecordedChangeCaptureHistories<CapturedSnapshotRead<Source, Row>>>),
-    NumaNodes(RecordedRead<CapturedSnapshotRead<Source, Row>>),
-    ProcessCpuOriginal(RecordedRead<CapturedSnapshotRead<Source, Row>>),
-    QueryCompilation(Box<CompilationSnapshot<Row>>),
-    AgentJobs {
-        snapshot: Box<MssqlAgentJobsSnapshot<Row>>,
-        read_complete: bool,
-    },
-    ExtendedEvents(Box<MssqlExtendedEventsSnapshot>),
-    MemoryFailures(Box<MemoryFailureSnapshot>),
-    Cleanup(Box<CleanupSnapshot<Row>>),
-    Storage(Box<StorageRead>),
-    DatabasePropertiesRead(Box<DatabasePropertiesRead>),
-    PageWaits(Box<PageWaitSnapshot<Request>>),
-    TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
-    CompilerAdmission(Box<CompilerAdmissionSnapshot<Row>>),
-    DatabasePerformanceCounters(Box<RecordedRead<CapturedSnapshotRead<Source, Row>>>),
-    /// Which requests hold memory for their queries or wait for it. Only a scan that was asked for it has it,
-    /// so a missing read never means that no request waited.
-    RequestMemory(Box<RequestMemorySnapshot<Request>>),
-    /// How much memory the cached statements reserved and used. Each read of the cache is kept by itself.
-    StatementGrants(Box<StatementGrantSnapshot<Source>>),
-    /// What the whole server has and uses, kept as read also when it can't be judged for this database.
-    InstanceResourcesRead(Box<InstanceResourceRead>),
-    /// The log rates that were configured when the scan ran. They say nothing about past use or throttling.
-    ConfiguredLogRatesRead(Box<ConfiguredLogRateRead>),
+macro_rules! declare_facts {
+    ($($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)*) => {
+        /// Closed catalog of SQL Server facts across live scans, captures, object definitions, replication, and scopes.
+        #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+        #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+        #[derive(culprit_model::EngineOwners)]
+        #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+        pub enum MssqlFact<Request, Source, Row> {
+            SourceQuestion(MssqlQuestion),
+            BlockingStatementsScope {
+                result: Box<crate::activity::blocking::statements::BlockingStatements<Request>>,
+            },
+            FocusedRequestMemoryScope {
+                result: Box<ActivityRequestMemoryFocusResult<Request>>,
+            },
+            ReadableSecondaryRecoveryScope,
+            // Snapshot & read containers
+            IndexedViews(Box<MssqlIndexedViewCatalog>),
+            IndexedViewOriginal(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+            IndexConfiguration(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+            ManagedInstanceResources(Box<RecordedRead<CapturedSnapshotRead<Source, MssqlManagedInstanceResourceSample>>>),
+            PoolSettings(Box<RecordedRead<CapturedSnapshotRead<Source, SettingObservation>>>),
+            CachedRuntime(Box<CachedRuntimeRead<Source, Row>>),
+            /// A saved read of labels and values that a scan carries. `carried` in `own_reports::labels` says all else about it.
+            Section {
+                section: LabelledSection,
+                read: Box<CapturedSnapshotRead<Source, Row>>,
+            },
+            TableMemory(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+            FullTextPopulation(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+            ChangeCapture(Box<RecordedChangeCaptureHistories<CapturedSnapshotRead<Source, Row>>>),
+            NumaNodes(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+            ProcessCpuOriginal(RecordedRead<CapturedSnapshotRead<Source, Row>>),
+            QueryCompilation(Box<CompilationSnapshot<Row>>),
+            AgentJobs {
+                snapshot: Box<MssqlAgentJobsSnapshot<Row>>,
+                read_complete: bool,
+            },
+            ExtendedEvents(Box<MssqlExtendedEventsSnapshot>),
+            MemoryFailures(Box<MemoryFailureSnapshot>),
+            Cleanup(Box<CleanupSnapshot<Row>>),
+            Storage(Box<StorageRead>),
+            DatabasePropertiesRead(Box<DatabasePropertiesRead>),
+            PageWaits(Box<PageWaitSnapshot<Request>>),
+            TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
+            CompilerAdmission(Box<CompilerAdmissionSnapshot<Row>>),
+            DatabasePerformanceCounters(Box<RecordedRead<CapturedSnapshotRead<Source, Row>>>),
+            /// Which requests hold memory for their queries or wait for it. Only a scan that was asked for it has it,
+            /// so a missing read never means that no request waited.
+            RequestMemory(Box<RequestMemorySnapshot<Request>>),
+            /// How much memory the cached statements reserved and used. Each read of the cache is kept by itself.
+            StatementGrants(Box<StatementGrantSnapshot<Source>>),
+            /// What the whole server has and uses, kept as read also when it can't be judged for this database.
+            InstanceResourcesRead(Box<InstanceResourceRead>),
+            /// The log rates that were configured when the scan ran. They say nothing about past use or throttling.
+            ConfiguredLogRatesRead(Box<ConfiguredLogRateRead>),
 
-    // Operational sample rows
-    MssqlDatabaseFile(Box<MssqlDatabaseFile>),
-    /// How much of a transaction log, of tempdb or of a filegroup is in use.
-    #[serde(rename = "operational-space")]
-    MssqlOperationalSpace(Box<MssqlOperationalSpace>),
-    /// What the server keeps about damaged pages of a database, with the clock and the key of its own read.
-    #[serde(rename = "suspect-pages")]
-    MssqlSuspectPages(Box<SuspectPageSample>),
-    DatabaseProperties(Box<DatabasePropertiesObservation>),
-    MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-    MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<Request>>),
-    MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<Request>>>),
-    MssqlOutOfMemory(Box<MssqlOutOfMemoryObservation>),
-    MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
-    MssqlAgentJob(Box<MssqlAgentJob>),
-    MssqlAgentStep(Box<MssqlAgentStep>),
-    MssqlAgentHistory(Box<MssqlAgentHistory>),
-    MssqlAgentContext(Box<MssqlAgentContext>),
-    MssqlCdc(Box<MssqlCdcObservation>),
-    MssqlChangeFeed(Box<MssqlChangeFeedObservation>),
-    MssqlBackupHistory(Box<MssqlBackupHistoryObservation>),
-    MssqlColumnstoreRowgroup(Box<MssqlColumnstoreRowgroup>),
-    MssqlTableMemory(Box<MssqlTableMemory>),
-    MssqlFullTextPopulation(Box<MssqlFullTextPopulation>),
-    MssqlCleanupHorizon(MssqlCleanupHorizon),
-    MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
-    MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
-    MssqlStatementGrants(Box<StatementGrantStatistics>),
-    MssqlCacheEntryMemory(Box<MssqlCacheEntryMemory>),
-    MssqlIndexOperations(Box<MssqlIndexOperations>),
-    MssqlTable(Box<MssqlTableSnapshot>),
-    MssqlStatistics(Box<MssqlStatisticsSnapshot>),
-    MssqlIndex(Box<MssqlIndexSnapshot>),
-    MssqlMissingIndex(Box<MssqlMissingIndexSnapshot>),
-    MssqlQueryCompilation(Box<MssqlQueryCompilation>),
-    HyperscaleLogComponent(Box<HyperscaleLogComponent>),
-    MssqlCachedRuntime(Box<CachedStatementRuntime>),
-    CompilerWaiter(Box<CompilerWaiterObservation<Request>>),
-    PageWait(Box<PageWaitObservation<Request>>),
-    PageWaitWriters(Box<PageWaitWriterObservation<Request>>),
-    PageTaskHolders(Box<PageTaskHolderObservation<Request>>),
-    TaskSpace(Box<TaskSpaceObservation<Request>>),
-    ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
-    ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
-    Queue(QueueSample),
-    FileIo(Box<FileIoCounters>),
-    ReadableSecondaryRecovery(Box<SecondaryRecoveryPoint<ActivityRequestFocus<Request>, MssqlRecoveryEndpoint>>),
-    CurrentRequestWork(Box<MssqlCurrentRequestWorkObservation>),
+            // Operational sample rows
+            MssqlDatabaseFile(Box<MssqlDatabaseFile>),
+            /// How much of a transaction log, of tempdb or of a filegroup is in use.
+            #[serde(rename = "operational-space")]
+            MssqlOperationalSpace(Box<MssqlOperationalSpace>),
+            /// What the server keeps about damaged pages of a database, with the clock and the key of its own read.
+            #[serde(rename = "suspect-pages")]
+            MssqlSuspectPages(Box<SuspectPageSample>),
+            DatabaseProperties(Box<DatabasePropertiesObservation>),
+            MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
+            MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<Request>>),
+            MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<Request>>>),
+            MssqlOutOfMemory(Box<MssqlOutOfMemoryObservation>),
+            MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
+            MssqlAgentJob(Box<MssqlAgentJob>),
+            MssqlAgentStep(Box<MssqlAgentStep>),
+            MssqlAgentHistory(Box<MssqlAgentHistory>),
+            MssqlAgentContext(Box<MssqlAgentContext>),
+            MssqlCdc(Box<MssqlCdcObservation>),
+            MssqlChangeFeed(Box<MssqlChangeFeedObservation>),
+            MssqlBackupHistory(Box<MssqlBackupHistoryObservation>),
+            MssqlColumnstoreRowgroup(Box<MssqlColumnstoreRowgroup>),
+            MssqlTableMemory(Box<MssqlTableMemory>),
+            MssqlFullTextPopulation(Box<MssqlFullTextPopulation>),
+            MssqlCleanupHorizon(MssqlCleanupHorizon),
+            MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
+            MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
+            MssqlCacheEntryMemory(Box<MssqlCacheEntryMemory>),
+            MssqlTable(Box<MssqlTableSnapshot>),
+            MssqlStatistics(Box<MssqlStatisticsSnapshot>),
+            MssqlIndex(Box<MssqlIndexSnapshot>),
+            MssqlQueryCompilation(Box<MssqlQueryCompilation>),
+            HyperscaleLogComponent(Box<HyperscaleLogComponent>),
+            MssqlCachedRuntime(Box<CachedStatementRuntime>),
+            CompilerWaiter(Box<CompilerWaiterObservation<Request>>),
+            PageWait(Box<PageWaitObservation<Request>>),
+            PageWaitWriters(Box<PageWaitWriterObservation<Request>>),
+            PageTaskHolders(Box<PageTaskHolderObservation<Request>>),
+            TaskSpace(Box<TaskSpaceObservation<Request>>),
+            ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
+            ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
+            Queue(QueueSample),
+            FileIo(Box<FileIoCounters>),
+            ReadableSecondaryRecovery(Box<SecondaryRecoveryPoint<ActivityRequestFocus<Request>, MssqlRecoveryEndpoint>>),
+            CurrentRequestWork(Box<MssqlCurrentRequestWorkObservation>),
 
-    // Object-definition, tuning, replication, and session-accounting facts
-    MssqlTuningAutomaticOption(AutomaticTuningOption),
-    MssqlTuningRecommendation(Box<NativeTuningRecommendation>),
-    MssqlTuningForcedPlan(Box<NativeForcedPlan>),
-    MssqlTuningQueryHint(Box<NativeQueryHint>),
-    MssqlForeignKey(Box<MssqlForeignKey>),
-    MssqlColumn(Box<MssqlColumnDefinition>),
-    MssqlCheckConstraint(Box<MssqlCheckConstraint>),
-    MssqlObject(Box<MssqlCatalogObject>),
-    MssqlDmlTrigger(Box<MssqlDmlTrigger>),
-    MssqlPartitionBoundary(Box<MssqlPartitionBoundary>),
-    MssqlCachedDefinition(Box<MssqlCachedDefinition>),
-    MssqlStatementPlan(Box<MssqlStatementPlan>),
-    MssqlRetainedPlan(Box<MssqlRetainedPlanDefinition>),
-    AvailabilityGroup(Box<AvailabilityReplicaSample>),
-    GeoLink(Box<GeoReplicationSample>),
-    HyperscaleReplica(Box<MssqlHyperscaleReplica>),
-    AzureReplicaState(Box<MssqlAzureReplicaState>),
-    MssqlSessionReadWork(Box<MssqlSessionReadWork<MssqlQualificationReadWork>>),
+            // Object-definition, tuning, replication, and session-accounting facts
+            MssqlTuningAutomaticOption(AutomaticTuningOption),
+            MssqlTuningRecommendation(Box<NativeTuningRecommendation>),
+            MssqlTuningForcedPlan(Box<NativeForcedPlan>),
+            MssqlTuningQueryHint(Box<NativeQueryHint>),
+            MssqlForeignKey(Box<MssqlForeignKey>),
+            MssqlColumn(Box<MssqlColumnDefinition>),
+            MssqlCheckConstraint(Box<MssqlCheckConstraint>),
+            MssqlObject(Box<MssqlCatalogObject>),
+            MssqlDmlTrigger(Box<MssqlDmlTrigger>),
+            MssqlPartitionBoundary(Box<MssqlPartitionBoundary>),
+            MssqlCachedDefinition(Box<MssqlCachedDefinition>),
+            MssqlStatementPlan(Box<MssqlStatementPlan>),
+            MssqlRetainedPlan(Box<MssqlRetainedPlanDefinition>),
+            AvailabilityGroup(Box<AvailabilityReplicaSample>),
+            GeoLink(Box<GeoReplicationSample>),
+            HyperscaleReplica(Box<MssqlHyperscaleReplica>),
+            AzureReplicaState(Box<MssqlAzureReplicaState>),
+            MssqlSessionReadWork(Box<MssqlSessionReadWork<MssqlQualificationReadWork>>),
 
-    // Source-observation header scopes
-    MssqlReadableResources(Box<MssqlReadableResourceHistory>),
-    MssqlManagedInstanceResourcesScope(Box<MssqlManagedInstanceResourceHistory>),
-    SuspectPagesScope {
-        native_database: Box<NativeIdentity>,
-        database_writable: bool,
-    },
-    BackupHistoryScope {
-        scope: Box<MssqlBackupHistoryScope>,
-        database_writable: bool,
-    },
-    MssqlAgentJobsScope {
-        metadata: Box<MssqlAgentJobsMetadata>,
-    },
-    CacheEntryMemoryScope {
-        focus: Box<CacheEntryMemoryFocus>,
-    },
-    MssqlPoolCurrentScope {
-        authority: Box<MssqlPoolCurrentAuthority>,
-    },
-    MssqlPoolSettingsScope {
-        membership: Box<MssqlPoolSettingsMembership>,
-    },
-    MssqlReplicationScope {
-        scope: Box<MssqlReplicationScope>,
-        database_writable: bool,
-    },
-    TableMemoryScope {
-        target: Box<MssqlObjectIdentity>,
-        metadata: Box<MssqlTableMemoryMetadata>,
-        database_writable: bool,
-    },
-    ColumnstoreRowgroupsScope {
-        target: Box<MssqlColumnstoreTarget>,
-        index_type: u8,
-        database_writable: bool,
-    },
-    FullTextPopulationsScope {
-        target: Box<MssqlFullTextPopulationTarget>,
-        metadata: Box<MssqlFullTextPopulationMetadata>,
-        database_writable: bool,
-    },
-    DatabasePerformanceCountersScope {
-        native_database: Box<NativeIdentity>,
-        database_writable: bool,
-    },
-    PageWaitTargetsScope {
-        database_writable: Option<bool>,
-        original_activity: Option<DiagnosticCaptureRef>,
-    },
-    FocusedPageWaitScope {
-        result: Box<ActivityWaitFocusResult<Request>>,
-    },
-    PageTaskHoldersScope {
-        focus: Box<PageTaskHolderFocus<Request>>,
-        database_writable: Option<bool>,
-    },
-    PageWaitWritersScope {
-        focus: Box<PageWaitWriterFocus<Request>>,
-        database_writable: Option<bool>,
-    },
-    FocusedCompilationAdmissionScope {
-        result: Box<ActivityCompilationAdmissionFocusResult<Request>>,
-    },
+            // Source-observation header scopes
+            MssqlReadableResources(Box<MssqlReadableResourceHistory>),
+            MssqlManagedInstanceResourcesScope(Box<MssqlManagedInstanceResourceHistory>),
+            SuspectPagesScope {
+                native_database: Box<NativeIdentity>,
+                database_writable: bool,
+            },
+            BackupHistoryScope {
+                scope: Box<MssqlBackupHistoryScope>,
+                database_writable: bool,
+            },
+            MssqlAgentJobsScope {
+                metadata: Box<MssqlAgentJobsMetadata>,
+            },
+            CacheEntryMemoryScope {
+                focus: Box<CacheEntryMemoryFocus>,
+            },
+            MssqlPoolCurrentScope {
+                authority: Box<MssqlPoolCurrentAuthority>,
+            },
+            MssqlPoolSettingsScope {
+                membership: Box<MssqlPoolSettingsMembership>,
+            },
+            MssqlReplicationScope {
+                scope: Box<MssqlReplicationScope>,
+                database_writable: bool,
+            },
+            TableMemoryScope {
+                target: Box<MssqlObjectIdentity>,
+                metadata: Box<MssqlTableMemoryMetadata>,
+                database_writable: bool,
+            },
+            ColumnstoreRowgroupsScope {
+                target: Box<MssqlColumnstoreTarget>,
+                index_type: u8,
+                database_writable: bool,
+            },
+            FullTextPopulationsScope {
+                target: Box<MssqlFullTextPopulationTarget>,
+                metadata: Box<MssqlFullTextPopulationMetadata>,
+                database_writable: bool,
+            },
+            DatabasePerformanceCountersScope {
+                native_database: Box<NativeIdentity>,
+                database_writable: bool,
+            },
+            PageWaitTargetsScope {
+                database_writable: Option<bool>,
+                original_activity: Option<DiagnosticCaptureRef>,
+            },
+            FocusedPageWaitScope {
+                result: Box<ActivityWaitFocusResult<Request>>,
+            },
+            PageTaskHoldersScope {
+                focus: Box<PageTaskHolderFocus<Request>>,
+                database_writable: Option<bool>,
+            },
+            PageWaitWritersScope {
+                focus: Box<PageWaitWriterFocus<Request>>,
+                database_writable: Option<bool>,
+            },
+            FocusedCompilationAdmissionScope {
+                result: Box<ActivityCompilationAdmissionFocusResult<Request>>,
+            },
 
-    // Snapshot selection targets
-    TableMemorySelection(Box<MssqlObjectIdentity>),
-    ColumnstoreRowgroupsSelection(Box<MssqlColumnstoreTarget>),
-    FullTextPopulationsSelection(Box<MssqlFullTextPopulationTarget>),
-    CacheEntryMemorySelection(Box<CacheEntryMemoryFocus>),
-    PageWaitTasksSelection {
-        activity: DiagnosticCaptureRef,
-        original_context: Box<NativeReadContext>,
-        original_requests: AskedRequests,
-    },
-    PageWaitWritersSelection(Box<PageWaitWriterFocus<Request>>),
-    PageTaskHoldersSelection(Box<PageTaskHolderFocus<Request>>),
+            // Snapshot selection targets
+            TableMemorySelection(Box<MssqlObjectIdentity>),
+            ColumnstoreRowgroupsSelection(Box<MssqlColumnstoreTarget>),
+            FullTextPopulationsSelection(Box<MssqlFullTextPopulationTarget>),
+            CacheEntryMemorySelection(Box<CacheEntryMemoryFocus>),
+            PageWaitTasksSelection {
+                activity: DiagnosticCaptureRef,
+                original_context: Box<NativeReadContext>,
+                original_requests: AskedRequests,
+            },
+            PageWaitWritersSelection(Box<PageWaitWriterFocus<Request>>),
+            PageTaskHoldersSelection(Box<PageTaskHolderFocus<Request>>),
+
+            // The rows of the table's reads.
+            $($fact(Box<$row>),)*
+        }
+    };
 }
+every_read! { declare_facts }
 
 impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row>
@@ -468,7 +472,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
 
     pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
         use culprit_protocol::DefinitionContentKind::{Expression, Hint, Plan, Script, Sql};
+        if let Some(row) = self.read_row() {
+            return row.record_texts(fields);
+        }
         match self {
+            facts_of_reads!() => {}
             Self::MssqlCacheEntryMemory(entry) => {
                 for (index, statement) in entry.statements.iter().enumerate() {
                     fields.add(Sql, format_args!("statements/{index}/statement"), &statement.statement);
@@ -492,7 +500,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
                 }
             }
             Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
-            Self::MssqlStatementGrants(grants) => fields.add(Sql, "statement", &grants.statement),
             Self::MssqlQueryCompilation(compilation) => fields.add(Sql, "statement", &compilation.statement),
             Self::MssqlColumn(column) => {
                 if let Some(default) = &column.default {
@@ -546,10 +553,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlIndexOperations(_)
             | Self::MssqlTable(_)
             | Self::MssqlStatistics(_)
-            | Self::MssqlMissingIndex(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
             | Self::ConfiguredLogRateLimits(_)
@@ -628,7 +633,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
 
     /// The sample carries its own key unless its source supplies a separate envelope key.
     pub fn sample_key(&self) -> culprit_model::Result<String> {
+        if let Some(row) = self.read_row() {
+            return row.row_key();
+        }
         match self {
+            facts_of_reads!() => Err(crate::row::invalid_data()),
             Self::ReadableSecondaryRecovery(point) => point.key(),
             Self::MssqlCdc(point) => point.key(),
             Self::MssqlChangeFeed(point) => point.key(),
@@ -644,13 +653,10 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlAgentStep(point) => point.key(),
             Self::MssqlAgentHistory(point) => point.key(),
             Self::MssqlAgentContext(point) => point.key(),
-            Self::MssqlStatementGrants(grants) => grants.context.identity.row_name().map(RowName::into_text),
             Self::MssqlCacheEntryMemory(entry) => entry.key(),
-            Self::MssqlIndexOperations(index) => index.identity.key(),
             Self::MssqlTable(table) => table.identity.key(),
             Self::MssqlStatistics(statistics) => statistics.key(),
             Self::MssqlIndex(index) => index.key(),
-            Self::MssqlMissingIndex(index) => index.key(),
             Self::MssqlQueryCompilation(compilation) => compilation.key(),
             Self::MssqlDatabaseFile(file) => file.key(),
             Self::MssqlSuspectPages(sample) => Ok(sample.key.clone()),
@@ -752,7 +758,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
 
     /// Complete reads are evidence of their own. A shared report keeps them with their receipts.
     pub fn snapshot_disposition(&self) -> FactShareDisposition {
+        if let Some(row) = self.read_row() {
+            return row.disposition();
+        }
         match self {
+            facts_of_reads!() => FactShareDisposition::OutsideSnapshot,
             Self::ManagedInstanceResources(_)
             | Self::PoolSettings(_)
             | Self::IndexedViewOriginal(_)
@@ -807,13 +817,10 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlStatementGrants(_)
             | Self::MssqlCacheEntryMemory(_)
-            | Self::MssqlIndexOperations(_)
             | Self::MssqlTable(_)
             | Self::MssqlStatistics(_)
             | Self::MssqlIndex(_)
-            | Self::MssqlMissingIndex(_)
             | Self::MssqlQueryCompilation(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
@@ -886,7 +893,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     }
 
     pub fn redact_sample(&mut self, grammar: &culprit_model::GrammarProfile) {
+        if let Some(row) = self.read_row_mut() {
+            return row.mask_texts(grammar);
+        }
         match self {
+            facts_of_reads!() => {}
             Self::ReadableSecondaryRecovery(point) => point.focus.redact_original(grammar),
             Self::CompilerWaiter(waiter) => {
                 let CompilerWaiterObservation { observed_at, request } = waiter.as_mut();
@@ -909,9 +920,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlExtendedEvent(obs) => obs.redact(),
             Self::MssqlCacheEntryMemory(entry) => entry.redact(grammar),
             Self::MssqlCurrentExecutionProfile(point) => point.redact(),
-            Self::MssqlStatementGrants(grants) => {
-                grants.statement.redact_for_grammar(grammar);
-            }
             Self::MssqlQueryCompilation(compilation) => {
                 compilation.statement.redact_for_grammar(grammar);
             }
@@ -1005,10 +1013,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlIndexOperations(_)
             | Self::MssqlTable(_)
             | Self::MssqlStatistics(_)
-            | Self::MssqlMissingIndex(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
             | Self::ConfiguredLogRateLimits(_)
@@ -1253,6 +1259,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
 {
     fn sample_scope(&self) -> culprit_model::MeasurementScope {
         use culprit_model::MeasurementScope;
+        if let Some(row) = self.read_row() {
+            return row.scope();
+        }
         match self {
             Self::MssqlOperationalSpace(space) => space.scope.into(),
             Self::MssqlInstanceResources(_)
@@ -1270,7 +1279,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
     }
 
     fn valid_sample_from(&self, source: &str) -> bool {
+        if let Some((read, row)) = self.declared_read().zip(self.read_row()) {
+            return source == read.source() && row.is_valid_row();
+        }
         match self {
+            facts_of_reads!() => false,
             Self::ReadableSecondaryRecovery(point) => {
                 source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE && point.is_valid()
             }
@@ -1312,13 +1325,10 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             }
             Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
             Self::MssqlPersistentVersionStore(store) => store.is_valid(),
-            Self::MssqlStatementGrants(grants) => grants.is_valid(),
             Self::MssqlCacheEntryMemory(entry) => entry.is_valid(),
-            Self::MssqlIndexOperations(index) => index.is_valid(),
             Self::MssqlTable(table) => table.is_valid(),
             Self::MssqlStatistics(statistics) => statistics.is_valid(),
             Self::MssqlIndex(index) => index.is_valid(),
-            Self::MssqlMissingIndex(index) => index.is_valid(),
             Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),
             Self::HyperscaleLogComponent(point) => {
                 source == crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE

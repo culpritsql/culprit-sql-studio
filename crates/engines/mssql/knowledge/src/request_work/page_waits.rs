@@ -4,6 +4,7 @@ pub mod budget;
 pub mod busy_page;
 use super::participant::RequestObservation;
 use crate::catalog::index_operations::MssqlIndexOperations;
+use crate::reads::ReadRow;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, Result, SharedResourceKind,
     dialect::GrammarProfile,

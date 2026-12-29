@@ -14,7 +14,7 @@ mod snapshots;
 
 type Source = Box<TelemetrySource>;
 
-fn bind(_read: CacheRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
+fn bind(request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let (driver, trace) = script.provider("fixture.invalid", 1433).unwrap();
     (MssqlBinding::bind(driver).telemetry_source(crate::TelemetryRequest::Ordinary(request)).unwrap(), trace)
 }

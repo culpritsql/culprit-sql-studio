@@ -6,7 +6,7 @@ use crate::resources::test_support::FakeRead;
 use crate::telemetry::frozen::tests as frozen;
 use crate::telemetry::history_tests::declared as history;
 use crate::telemetry::resources::declared as resources;
-use crate::telemetry::streamed::tests::declared as streamed;
+use crate::telemetry::streamed::tests::{declared as streamed, table_reads};
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::activity::reads::held::fixture::{details, waiter_row};
 use culprit_mssql_knowledge::{
@@ -128,6 +128,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
     use capture_recipes::Reader;
     let shared = matches!(read.subjects, [RecipeSubject::Shared(_)]);
     match read.reader() {
+        Reader::Declared(name) => name.visit(table_reads::Play(read)).await,
         Reader::AgentJobs => frozen::agent_jobs(read).await,
         Reader::BackupHistory => frozen::backup_history(read).await,
         Reader::ChangeCapture => frozen::change_capture(read).await,
@@ -169,7 +170,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
             held(read, async |server| vec![current_request_work::script(read, server).await]).await
         }
         Reader::LocalPoint => frozen::local_point(read).await,
-        Reader::MissingIndexes => frozen::missing_indexes(read).await,
         Reader::Operational => frozen::operational::operational(read).await,
         Reader::PageHolders => {
             held(read, async |server| vec![page_waits::script::page_holders(read, server).await]).await

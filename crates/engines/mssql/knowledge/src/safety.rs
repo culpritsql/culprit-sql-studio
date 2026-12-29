@@ -12,6 +12,7 @@ pub(crate) mod snapshot;
 pub(crate) mod streams;
 
 /// What a recipe's built-in profile sends: the proof of who owns the read, then the read itself.
+#[derive(Clone, Copy)]
 pub struct DeclaredSql {
     pub admission: Admission,
     pub statements: fn(Admission, &CollectionBudget) -> culprit_model::Result<Vec<String>>,

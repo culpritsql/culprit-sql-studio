@@ -29,8 +29,16 @@ pub(crate) fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
     Ok(policy.is_registered_in(super::recipes::registered_declarations()))
 }
 
+/// The reads that come with a built-in profile. A read of SQL Server's table says so itself, and the others are listed.
 #[cfg(test)]
-pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
+pub(crate) fn builtin_safety_ids() -> std::collections::BTreeSet<&'static str> {
+    let declared = culprit_mssql::reads::DeclaredRead::ALL.iter().map(|read| read.recipe());
+    let declared = declared.filter(|recipe| recipe.builtin_safety).map(|recipe| recipe.id);
+    LISTED.iter().copied().chain(declared).collect()
+}
+
+#[cfg(test)]
+const LISTED: &[&str] = &[
     "mssql.activity",
     "mssql.blocking",
     "mssql.blocking-statements",
@@ -51,11 +59,9 @@ pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
     "mssql.focused-shared-tempdb-page-wait",
     "mssql.foreign-keys",
     "mssql.hyperscale-log-components",
-    "mssql.index-operations",
     "mssql.indexes",
     "mssql.instance-wait-counters",
     "mssql.memory-failures",
-    "mssql.missing-indexes",
     "mssql.objects",
     "mssql.operational",
     "mssql.page-wait-tasks",

@@ -19,12 +19,12 @@ pub mod native {
         ActivityApproval, AgentJobsRequest, BackupHistoryRequest, BlockingRequest, CacheEntryMemoryFocus, CacheRead,
         CacheRequest, CatalogRead, Census, CleanupRequest, CounterRead, DeadlockSelection, FrozenDeclaration,
         FrozenRequest, GrantRequest, HeldRequest, HistorySelection, HolderRequest, LocalPoint, LogicalCapture,
-        LogicalRead, LogicalRequest, ManagedInstanceSelection, MissingIndexesRequest, MssqlChangeCaptureFamily,
-        MssqlColumnstoreTarget, MssqlFullTextPopulationTarget, MssqlProvider, NativeExecutionFocus,
-        NativeFailuresRequest, OperationalRequest, PoolSettingsRequest, ProcessorRead, QueryPlanPoint, ReaderWork,
-        RecoveryRequest, ReplicationRequest, ResourceHistorySelection, SettingsRequest, StreamRequest, StreamedCapture,
-        TableMemoryRequest, TaskSpaceRequest, WriterRequest, capture_budgets, capture_recipes, component_version,
-        request_work, safety, sources,
+        LogicalRead, LogicalRequest, ManagedInstanceSelection, MssqlChangeCaptureFamily, MssqlColumnstoreTarget,
+        MssqlFullTextPopulationTarget, MssqlProvider, NativeExecutionFocus, NativeFailuresRequest, OperationalRequest,
+        PoolSettingsRequest, ProcessorRead, QueryPlanPoint, ReaderWork, RecoveryRequest, ReplicationRequest,
+        ResourceHistorySelection, SettingsRequest, StreamRequest, StreamedCapture, TableMemoryRequest,
+        TaskSpaceRequest, WriterRequest, capture_budgets, capture_recipes, component_version, request_work, safety,
+        sources,
     };
 }
 

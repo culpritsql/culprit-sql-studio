@@ -2,6 +2,7 @@ use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use crate::catalog::reads::triggers;
 use crate::catalog::sql::CatalogWindow;
+use crate::reads::WithoutRights;
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -10,7 +11,10 @@ pub struct Triggers;
 #[async_trait::async_trait]
 impl CatalogRecipe for Triggers {
     type Layout = ();
-    const READ: CatalogRead = CatalogRead::Triggers;
+    type Row = CatalogRow;
+    const SOURCE: &'static str = CatalogRead::Triggers.source();
+    const WITHOUT_RIGHTS: WithoutRights = WithoutRights::ObjectsHidden;
+    const LIST: Option<CatalogRead> = Some(CatalogRead::Triggers);
     async fn layout<R: SqlServerSession>(&self, _: &mut R, _: &CollectionBudget) -> Result<()> {
         Ok(())
     }

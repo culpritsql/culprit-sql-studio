@@ -167,7 +167,7 @@ pub(in super::super) fn plan_cache_replies() -> Replies {
     ]
 }
 
-pub(in super::super) fn azure_missing_index_replies(metadata: bool, final_metadata: bool, links: bool) -> Replies {
+fn azure_missing_index_replies(metadata: bool, final_metadata: bool, links: bool) -> Replies {
     let mut replies =
         vec![Ok(vec![edition(5)]), Ok(vec![azure_identity()]), Ok(vec![clock(metadata, "2020-01-01T06:02:00Z")])];
     if metadata {
@@ -178,7 +178,7 @@ pub(in super::super) fn azure_missing_index_replies(metadata: bool, final_metada
     replies
 }
 
-pub(in super::super) fn boxed_missing_index_replies() -> Replies {
+fn boxed_missing_index_replies() -> Replies {
     let authority = |at: &str| {
         replace(
             &local_authority(3, at, true),
@@ -422,6 +422,8 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
         let replies = azure_missing_index_replies(metadata, final_metadata, links);
         let (mut mi_src, _) = source(replies, &mi_req, Some(1));
         let description = mi_src.describe().await.unwrap();
+        // Azure SQL Database doesn't say here whether the database is writable.
+        assert!(matches!(description.observation, SourceObservation::Snapshot { header: None, .. }));
         let coverage = &description.observation.snapshot().unwrap().sources[0];
         let rows = drain_stream(mi_src.as_mut(), TelemetryStream::OperationalSamples).await;
         if metadata {
@@ -437,7 +439,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
                 panic!()
             };
             assert_eq!(index.query_hashes.is_some(), links);
-            assert_eq!(obs.key, index.key().unwrap());
+            assert_eq!(obs.key, culprit_mssql::reads::ReadRow::key(index.as_ref()).unwrap());
             assert!(obs.is_valid());
         } else {
             assert_eq!(coverage.state, SourceState::Unavailable);

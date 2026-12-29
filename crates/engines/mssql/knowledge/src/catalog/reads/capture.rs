@@ -7,6 +7,7 @@ use crate::{
     },
     database_identity::{GovernanceProjection, acquisition::DatabaseAcquisition, profile},
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
+    reads::WithoutRights,
     resources::reads::admission::admit_resources,
     row::{NativeRow, RowError, decode_rows, invalid_data},
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime, clock},
@@ -26,7 +27,6 @@ pub mod columns;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod foreign_keys;
-pub mod index_operations;
 pub mod indexes;
 pub(crate) mod object_list;
 pub mod objects;
@@ -37,11 +37,19 @@ pub mod triggers;
 #[async_trait::async_trait]
 pub trait CatalogRecipe: Send + Sync {
     type Layout: Send + Sync;
-    const READ: CatalogRead;
+    type Row: serde::Serialize + Send;
+    const SOURCE: &'static str;
+    const WITHOUT_RIGHTS: WithoutRights;
+    /// The order in which it asks for the objects. None if the server doesn't sort the rows, so one statement has to do.
+    const LIST: Option<CatalogRead>;
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout>;
     /// What it asks for about these objects.
     fn query(&self, layout: &Self::Layout, window: CatalogWindow) -> String;
-    fn decode(&self, row: &NativeRow, layout: &Self::Layout) -> Result<CatalogRow, RowError>;
+    fn decode(&self, row: &NativeRow, layout: &Self::Layout) -> Result<Self::Row, RowError>;
+    /// Whether the login may not see how often the object of this row was used.
+    fn usage_withheld(_: &Self::Row) -> bool {
+        false
+    }
 }
 
 enum Authority {
@@ -104,7 +112,7 @@ impl<D: CatalogRecipe> CatalogCapture<D> {
         Self { recipe, budget, host, port, observed: None }
     }
     fn needs_visibility(&self) -> bool {
-        D::READ != CatalogRead::IndexOperations
+        D::WITHOUT_RIGHTS == WithoutRights::ObjectsHidden
     }
     fn original(&self) -> Result<&ObservedCatalog<D::Layout>> {
         self.observed.as_ref().ok_or_else(invalid_data)
@@ -113,7 +121,7 @@ impl<D: CatalogRecipe> CatalogCapture<D> {
 #[async_trait::async_trait]
 impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
     type Header = CatalogHeader;
-    type Row = CatalogRow;
+    type Row = D::Row;
     async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CatalogHeader> {
         self.observed = None;
         if let Some(guard) = io.read_binding() {
@@ -138,18 +146,13 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         }
         authority.admit(io).await?;
         let layout = self.recipe.layout(io, &self.budget).await?;
-        let statements = match ObjectList::new(D::READ, &self.budget) {
+        let statements = match D::LIST.map(|catalog| ObjectList::new(catalog, &self.budget)) {
             Some(list) => Statements::List(Box::new(list)),
             None => Statements::One(CaptureRoom::new(kept_rows(&self.budget), &self.budget)),
         };
         self.observed =
             Some(ObservedCatalog { authority, layout, statements, unread_counts: Vec::new(), unread_use: None });
-        Ok(CatalogHeader {
-            read: D::READ,
-            target: context.target,
-            partition: context.partition,
-            observed_from: context.observed_from,
-        })
+        Ok(CatalogHeader { target: context.target, partition: context.partition, observed_from: context.observed_from })
     }
 
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>> {
@@ -167,7 +170,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             }
         }))
     }
-    fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CatalogRow>> {
+    fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<D::Row>> {
         let original = self.observed.as_mut().ok_or_else(invalid_data)?;
         if let Authority::Local(owner) = &original.authority {
             for row in rows {
@@ -195,7 +198,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 Statements::One(room) => room.keep(bytes)?,
             };
             if is_kept {
-                if unread_use.is_none() && decoded.iter().any(CatalogRow::usage_withheld) {
+                if unread_use.is_none() && decoded.iter().any(D::usage_withheld) {
                     let refusal = SourceRefusal::missing_right(authority.index_usage_right());
                     *unread_use = Some(Box::new(refusal));
                 }
@@ -251,7 +254,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             execution,
             settings_context: None,
             scopes: vec![SnapshotScope::Available {
-                source: D::READ.source().into(),
+                source: D::SOURCE.into(),
                 complete: complete && !is_cut_short,
                 failure: (!visible).then(|| SourceFailure::missing(crate::rights::DEFINITION)),
                 unread_counts: unread_counts.clone(),
@@ -278,7 +281,6 @@ impl StreamRequest for CatalogRead {
         match self {
             CatalogRead::Tables => hold!(tables::Tables),
             CatalogRead::Indexes => hold!(indexes::Indexes),
-            CatalogRead::IndexOperations => hold!(index_operations::IndexOperations),
             CatalogRead::Statistics => hold!(statistics::Statistics),
             CatalogRead::Columns => hold!(columns::Columns),
             CatalogRead::CheckConstraints => hold!(check_constraints::CheckConstraints),

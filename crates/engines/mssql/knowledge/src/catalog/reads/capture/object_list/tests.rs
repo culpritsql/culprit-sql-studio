@@ -27,13 +27,12 @@ fn a_row(read: CatalogRead) -> NativeRow {
         CatalogRead::Objects => crate::catalog::objects::fixture::row(),
         CatalogRead::Triggers => crate::catalog::reads::triggers::fixture::row(),
         CatalogRead::Partitions => crate::catalog::reads::partitions::fixture::row(),
-        CatalogRead::IndexOperations => crate::catalog::reads::index_operations::fixture::row(),
     }
 }
 
 /// One row for each of these tables.
 fn rows(read: CatalogRead, tables: impl Iterator<Item = i64>) -> Vec<NativeRow> {
-    let number = Owner::of(read).unwrap().number;
+    let number = Owner::of(read).number;
     tables.map(|table| replace(&a_row(read), &[(number, Val::Int(table))])).collect()
 }
 
@@ -48,7 +47,7 @@ fn list(read: CatalogRead, change: impl Fn(&mut CollectionBudget)) -> ObjectList
         ..CollectionBudget::default()
     };
     change(&mut budget);
-    ObjectList::new(read, &budget).unwrap()
+    ObjectList::new(read, &budget)
 }
 
 /// What the list asks for next: the first word tells the kind of statement.
@@ -75,13 +74,12 @@ fn every_list_finds_the_object_of_its_rows_and_a_few_objects_need_two_statements
         let mut list = list(read, |_| {});
         let rows = rows(read, -3..4);
         assert_eq!(asked(&list), ("SELECT".to_owned(), vec![1_000, LOWEST]), "{read:?}");
-        assert_eq!(answer(&mut list, &known_objects(read, &rows).unwrap()), 0, "nobody saves them");
+        assert_eq!(answer(&mut list, &known_objects(read, &rows)), 0, "nobody saves them");
         assert_eq!(list.complete(QUICK), Some(QUICK.statement));
         assert_eq!(asked(&list), ("Between".to_owned(), vec![10_001, LOWEST, HIGHEST]), "{read:?}");
         assert_eq!(answer(&mut list, &rows), 7);
         assert_eq!((list.complete(QUICK), list.part()), (None, None), "{read:?}");
     }
-    assert!(ObjectList::new(CatalogRead::IndexOperations, &CollectionBudget::default()).is_none());
 }
 
 /// Every scripted server answers with these rows, whatever the statement asks for. A column that no statement names would
@@ -90,7 +88,7 @@ fn every_list_finds_the_object_of_its_rows_and_a_few_objects_need_two_statements
 fn a_scripted_row_has_only_columns_that_its_statement_names() {
     for read in LISTS {
         let row = a_row(read);
-        let object = known_objects(read, [&row]).unwrap().remove(0);
+        let object = known_objects(read, [&row]).remove(0);
         let statements = crate::safety::streams::catalog(read, &CollectionBudget::upper_limits());
         for (row, sql) in [object, row].iter().zip(&statements) {
             let named: BTreeSet<_> = sql.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
@@ -143,7 +141,7 @@ fn a_part_limits_each_view_that_has_rows_about_all_tables() {
 fn many_tables_come_in_parts_and_what_changed_meanwhile_is_read_again_or_named() {
     let read = CatalogRead::Tables;
     let mut list = list(read, |_| {});
-    let numbered = |tables: std::ops::RangeInclusive<i64>| known_objects(read, &rows(read, tables)).unwrap();
+    let numbered = |tables: std::ops::RangeInclusive<i64>| known_objects(read, &rows(read, tables));
     answer(&mut list, &numbered(1..=120));
     list.complete(QUICK).unwrap();
     let mut parts = Vec::new();
@@ -176,7 +174,7 @@ fn a_cut_list_says_how_far_it_came_in_tables_or_that_most_of_its_rows_are_none()
     {
         let mut list = list(read, |budget| budget.max_snapshot_rows = 3);
         let rows = rows(read, 1..6);
-        answer(&mut list, &known_objects(read, &rows).unwrap());
+        answer(&mut list, &known_objects(read, &rows));
         list.complete(QUICK).unwrap();
         assert_eq!(asked(&list).1[0], 4, "one row more than there is a place for");
         assert_eq!(answer(&mut list, &rows[..4]), 3);
@@ -190,7 +188,7 @@ fn a_list_ends_in_order_before_the_file_has_no_room_for_a_row_or_a_page() {
     let read = CatalogRead::Tables;
     let begun = || {
         let mut list = list(read, |budget| budget.total_bytes = 3 * 2_000);
-        answer(&mut list, &known_objects(read, &rows(read, 1..6)).unwrap());
+        answer(&mut list, &known_objects(read, &rows(read, 1..6)));
         list.complete(QUICK).unwrap();
         list
     };
@@ -218,7 +216,7 @@ fn only_indexes_need_a_statement_for_usage_visibility_before_listing_rows() {
         (CatalogRead::Indexes, without_probe + 1, true),
     ] {
         let mut list = list(read, |budget| budget.max_queries = queries);
-        let tables = known_objects(read, &rows(read, 1..=120)).unwrap();
+        let tables = known_objects(read, &rows(read, 1..=120));
         answer(&mut list, &tables);
         assert_eq!(list.complete(QUICK).is_some(), first_part_fits, "{read:?} with {queries} queries");
         if !first_part_fits {

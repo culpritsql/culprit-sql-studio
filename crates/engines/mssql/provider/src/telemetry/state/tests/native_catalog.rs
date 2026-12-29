@@ -51,15 +51,11 @@ fn script(edition: i64, visible: bool, links: bool, empty: bool, after: Rec) -> 
     replies.extend(native_owner(edition, after));
     replies
 }
-pub(in crate::telemetry) fn replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
-    script(3, true, true, false, authority(3, Some(true), FINAL))
-}
 fn catalog_budget() -> CollectionBudget {
     crate::capture_budgets::bounded("mssql.missing-indexes", &CollectionBudget::default())
 }
-fn capture(native: FakeRead, budget: &CollectionBudget) -> Scripted<MissingIndexesRequest> {
-    scripted("mssql.missing-indexes", native, MissingIndexesRequest, &CollectionSubject::Database, budget, None)
-        .unwrap()
+fn capture(native: FakeRead, budget: &CollectionBudget) -> Scripted<Point<MissingIndexes>> {
+    scripted("mssql.missing-indexes", native, Point::default(), &CollectionSubject::Database, budget, None).unwrap()
 }
 
 #[tokio::test]
@@ -79,8 +75,8 @@ async fn native_missing_index_hints_use_the_existing_decoder_and_known_read_writ
             database_writable: Some(true),
         };
         assert!(context.has_qualified_local_owner());
-        assert_eq!(frame.indexes.len(), 1);
-        let hint = &frame.indexes[0];
+        assert_eq!(frame.rows.len(), 1);
+        let hint = &frame.rows[0];
         assert_eq!(hint.table.database_id, 5);
         assert_eq!(hint.equality, ["tenant]id", "owner, name"]);
         assert_eq!(hint.query_hashes, Some(vec![]));
@@ -104,7 +100,7 @@ async fn native_catalog_hints_keep_empty_partial_and_invisible_metadata_distinct
         let frame = source.observe().await.unwrap();
         assert_eq!(frame.coverage.state, expected);
         assert_eq!(frame.coverage.complete_scope, expected == SourceState::Empty);
-        assert_eq!(frame.indexes.is_empty(), empty);
+        assert_eq!(frame.rows.is_empty(), empty);
         assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }

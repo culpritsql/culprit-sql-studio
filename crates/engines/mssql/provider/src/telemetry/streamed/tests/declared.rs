@@ -66,31 +66,20 @@ pub(super) fn in_this_database(row: &Rec) -> Rec {
 pub(in crate::telemetry) async fn catalog(read: &CaptureRead, kind: CatalogRead) -> Vec<Captured> {
     use crate::telemetry::streamed::catalog_script as rows;
     let Admission::State(owners) = read.sql.admission else { panic!("a catalog read proves its owner by its state") };
-    // Whether the server has the option for sequential keys, and what it refuses.
-    let servers: &[(bool, Option<&'static str>)] = match kind {
-        CatalogRead::IndexOperations => &[(true, None), (false, None)],
-        // Without a right on the whole server, a login doesn't see how often an index was used.
-        CatalogRead::Indexes => &[(true, None), (true, Some("sys.dm_db_index_usage_stats"))],
-        _ => &[(true, None)],
-    };
+    // Without a right on the whole server, a login doesn't see how often an index was used.
+    let refusals: &[Option<&'static str>] =
+        if kind == CatalogRead::Indexes { &[None, Some("sys.dm_db_index_usage_stats")] } else { &[None] };
     let mut captured = Vec::new();
     for owner in owners {
         let server = match owner {
             Owner::LocalDatabase => Server::Boxed(16),
             _ => Server::AzureDatabase(Availability::NotApplicable),
         };
-        for &(sequential, refuses) in servers {
+        for &refuses in refusals {
             let mut answers = admitted();
-            answers.extend::<[Answer; 6]>([
+            answers.extend::<[Answer; 5]>([
                 (&["AS is_shown"], vec![]),
                 (&["sys.dm_user_db_resource_governance"], vec![identity()]),
-                (
-                    &["AS sequential_option"],
-                    vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(
-                        sequential,
-                        &[],
-                    )],
-                ),
                 (&["SYSUTCDATETIME()", "AS metadata_visibility"], vec![clock(AT)]),
                 (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),
                 (&[], vec![in_this_database(&rows::row(kind))]),
@@ -102,12 +91,9 @@ pub(in crate::telemetry) async fn catalog(read: &CaptureRead, kind: CatalogRead)
     captured
 }
 
-/// Too many for one statement. Another one is there when the parts have come. None for a catalog that asks for none.
+/// Too many for one statement. Another one is there when the parts have come.
 fn objects(kind: CatalogRead) -> VecDeque<Vec<Rec>> {
-    let Some(one) = known_objects(kind, [&in_this_database(&crate::telemetry::streamed::catalog_script::row(kind))])
-    else {
-        return VecDeque::new();
-    };
+    let one = known_objects(kind, [&in_this_database(&crate::telemetry::streamed::catalog_script::row(kind))]);
     let first = crate::read::integer(&one[0], "object_id").unwrap();
     [51, 52]
         .map(|many| (first..first + many).map(|id| replace(&one[0], &[("object_id", Val::Int(id))])).collect())
@@ -116,17 +102,15 @@ fn objects(kind: CatalogRead) -> VecDeque<Vec<Rec>> {
 
 pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> Vec<Captured> {
     use crate::telemetry::streamed::cache_script as rows;
-    let writable = (kind != CacheRead::StatementGrants).then_some(true);
-    let row = in_this_database(&rows::frame(kind, writable));
+    let row = in_this_database(&rows::frame(kind, Some(true)));
     // The answer to a question about single statements names a statement only by its place.
     let named = match kind {
-        CacheRead::StatementDefinitions => in_this_database(&rows::frame(CacheRead::Definitions, writable)),
+        CacheRead::StatementDefinitions => in_this_database(&rows::frame(CacheRead::Definitions, Some(true))),
         _ => row.clone(),
     };
     let statement = rows::statement_context(named.clone());
     let layouts = match kind {
         CacheRead::Runtime => vec![vec![], rows::spill_columns()],
-        CacheRead::StatementGrants => vec![vec![rows::grant_columns(true)]],
         CacheRead::Definitions | CacheRead::StatementDefinitions | CacheRead::RetainedPlans => vec![vec![]],
     };
     let mut captured = Vec::new();

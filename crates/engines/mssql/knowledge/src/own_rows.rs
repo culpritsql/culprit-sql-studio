@@ -124,7 +124,8 @@ where
     }
 
     fn only_from(&self) -> Option<DatasetFields<MssqlDataset>> {
-        self.catalog_dataset()
+        let declared = self.declared_read().map(|read| DatasetFields::Native(read.dataset()));
+        declared.or_else(|| self.catalog_dataset())
     }
 
     fn companion_primary(source: &Source, scope: Option<&Self>) -> Option<WarehousePrimary> {

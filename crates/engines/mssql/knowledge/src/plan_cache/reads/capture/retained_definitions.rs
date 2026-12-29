@@ -1,6 +1,7 @@
 use super::CacheRecipe;
 use crate::plan_cache::reads::retained_definitions;
 use crate::plan_cache::runtime::CachedStatementContext;
+use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
 use crate::row::{NativeRow, RowError, invalid_data};
@@ -47,7 +48,8 @@ pub struct Layout {
 #[async_trait::async_trait]
 impl CacheRecipe for RetainedPlans {
     type Layout = Layout;
-    const READ: CacheRead = CacheRead::RetainedPlans;
+    type Row = CacheRow;
+    const SOURCE: &'static str = CacheRead::RetainedPlans.source();
     async fn layout<R: SqlServerSession>(
         &self,
         reader: &mut R,
@@ -103,6 +105,15 @@ impl CacheRecipe for RetainedPlans {
             read.definition.current_type_schema = None;
         }
         Ok(CacheRow::Retained(Box::new(read)))
+    }
+    fn records_role() -> bool {
+        CacheRead::RetainedPlans.records_role()
+    }
+    fn counted_statement(row: &mut CacheRow) -> Option<&mut CachedStatementIdentity> {
+        row.counted_statement()
+    }
+    fn answers(selection: &CacheSelection) -> bool {
+        selection.answers(CacheRead::RetainedPlans)
     }
     fn observe_batch(&self, rows: &[NativeRow], layout: &mut Self::Layout) -> Result<()> {
         layout.bindings.observe(rows)

@@ -1,7 +1,7 @@
 //! What the streamed reads send, in every layout that a server can report.
 use crate::catalog::{
     capture::CatalogRead,
-    reads::{capture::object_list::objects_sql, index_operations, indexes, partitions, statistics, tables, triggers},
+    reads::{capture::object_list::objects_sql, indexes, partitions, statistics, tables, triggers},
     sql::{self, CatalogWindow, IndexState, ObjectSelection},
 };
 use crate::plan_cache::reads::{
@@ -22,13 +22,6 @@ pub(crate) fn catalog(read: CatalogRead, budget: &CollectionBudget) -> Vec<Strin
         CatalogRead::Indexes => [IndexState::Use, IndexState::Size]
             .map(|state| indexes::window_sql(&indexes::Layout { state, expression_limit: limit }, window))
             .to_vec(),
-        CatalogRead::IndexOperations => {
-            let mut statements = vec![index_operations::Layout::inventory_sql()];
-            for layout in index_operations::Layout::declared_layouts() {
-                statements.push(index_operations::select_sql(&layout));
-            }
-            statements
-        }
         CatalogRead::Columns => vec![sql::column_window(limit, window)],
         CatalogRead::CheckConstraints => vec![sql::check_constraints(limit, window)],
         CatalogRead::ForeignKeys => vec![sql::foreign_key_window(window)],
@@ -37,10 +30,8 @@ pub(crate) fn catalog(read: CatalogRead, budget: &CollectionBudget) -> Vec<Strin
         CatalogRead::Triggers => vec![triggers::select_sql(triggers::Selection::AllDml(window))],
         CatalogRead::Partitions => vec![partitions::select_sql(partitions::Selection::AllIndexes(window), limit)],
     };
-    let mut statements: Vec<String> = match objects_sql(read) {
-        Some(objects) => std::iter::once(objects).chain(CatalogWindow::PARTS.into_iter().flat_map(about)).collect(),
-        None => about(CatalogWindow::All),
-    };
+    let parts = CatalogWindow::PARTS.into_iter().flat_map(about);
+    let mut statements: Vec<String> = std::iter::once(objects_sql(read)).chain(parts).collect();
     if read == CatalogRead::Indexes {
         statements.push(sql::INDEX_USE.to_owned());
     }

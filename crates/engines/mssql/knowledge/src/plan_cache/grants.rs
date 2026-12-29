@@ -5,13 +5,15 @@ use super::runtime::{
     read::{valid_cache_capture, valid_cache_target},
 };
 use crate::read_sources::activity::STATEMENT_GRANTS;
+use crate::reads::{MaskedText, ReadRow, Shared, Texts};
 use culprit_model::{
-    CaptureIdentity, Counter, OriginalDigest, Result, StateSourceCoverage,
+    CaptureIdentity, Counter, MeasurementScope, OriginalDigest, Result, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
     plan::{DefinitionPayload, digest},
     time::{valid_local_time, valid_reset},
 };
 use culprit_mssql_portable::reports::statements::RowName;
+use culprit_protocol::DefinitionContentKind;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -160,8 +162,23 @@ impl StatementGrantStatistics {
     pub fn is_complete_scope(&self) -> bool {
         self.context.identity.has_plan_handle()
     }
+}
 
-    pub fn is_valid(&self) -> bool {
+impl ReadRow for StatementGrantStatistics {
+    const TEXTS: Texts<Self> = Texts::Masked(&[MaskedText {
+        kind: DefinitionContentKind::Sql,
+        at: "statement",
+        text: |grants| Some(&grants.statement),
+        mask: |grants, grammar| grants.statement.redact_for_grammar(grammar),
+    }]);
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.context.identity.row_name().map(RowName::into_text)
+    }
+
+    fn is_valid(&self) -> bool {
         let mut columns = std::collections::BTreeSet::new();
         let counters = [
             self.total_grant_kibibytes,

@@ -5,6 +5,7 @@ use crate::plan_cache::reads::{
     cached_definitions::{Limits, listed},
     statement_plans,
 };
+use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::plan_cache::runtime::CachedStatementLocator;
 use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
@@ -43,7 +44,8 @@ pub struct Layout {
 #[async_trait::async_trait]
 impl CacheRecipe for StatementPlans {
     type Layout = Layout;
-    const READ: CacheRead = CacheRead::StatementDefinitions;
+    type Row = CacheRow;
+    const SOURCE: &'static str = CacheRead::StatementDefinitions.source();
     fn require_platform(&self, context: &crate::local_source::Context) -> Result<()> {
         super::require_type_schema(context)
     }
@@ -75,6 +77,15 @@ impl CacheRecipe for StatementPlans {
     fn decode(&self, row: &NativeRow, layout: &Self::Layout, _: PlanInputOrigin<'_>) -> Result<CacheRow, RowError> {
         let found = statement_plans::decode(row, &layout.asked, &layout.limits, layout.engine)?;
         Ok(CacheRow::StatementPlan(Box::new(found)))
+    }
+    fn records_role() -> bool {
+        CacheRead::StatementDefinitions.records_role()
+    }
+    fn counted_statement(row: &mut CacheRow) -> Option<&mut CachedStatementIdentity> {
+        row.counted_statement()
+    }
+    fn answers(selection: &CacheSelection) -> bool {
+        selection.answers(CacheRead::StatementDefinitions)
     }
     fn keep(&self, row: &CacheRow, layout: &mut Self::Layout) -> Result<bool> {
         let CacheRow::StatementPlan(found) = row else { return Err(invalid_data()) };

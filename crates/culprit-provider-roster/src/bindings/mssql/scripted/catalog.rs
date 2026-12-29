@@ -4,24 +4,24 @@ use culprit_model::Counter;
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexUsage};
 
 use super::*;
-use crate::mssql::captures::{CatalogBinding, catalog_dataset, prepare_catalog_capture};
-use capture_budgets::catalog as bounded_budget;
-use culprit_core::telemetry::BuiltinCaptureFiles;
+use crate::mssql::captures::{PagedBinding, prepare_catalog_capture};
 use culprit_model::{
     CaptureIdentity,
     catalog::CatalogExpression,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
 };
-use culprit_mssql_host::native::{CatalogRead, StreamedCapture, sources};
+use culprit_mssql::{catalog::reads::index_operations::IndexOperations, reads::Paged};
+use culprit_mssql_host::native::{CatalogRead, sources};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::{ReadBatch, SnapshotSource};
+use native::Catalog;
 use scripted::{StreamReply, StreamScript, catalog as native};
 mod native_owner;
 mod parts;
 mod records;
 pub(crate) mod scheduled;
 
-type Source = SnapshotSource<BuiltinCaptureFiles, StreamedCapture<CatalogRead>, CatalogBinding>;
+type Source = Box<TelemetrySource>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;
 
 fn batch(row: NativeRow, complete: bool) -> Batch {
@@ -38,21 +38,43 @@ fn identity() -> NativeRow {
 }
 
 /// `script` has the rows of the catalog.
-fn bind(read: CatalogRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
+fn bind(read: Catalog, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let mut request = request.clone();
     request.budget = bounded_budget(read, &request.budget);
-    let (capture, trace) = script.with_known_objects(read).catalog(read, &request.budget).unwrap();
-    let binding = prepare_catalog_capture(&request, read).unwrap();
-    (SnapshotSource::new(capture, binding, &request).unwrap(), trace)
+    let (script, budget) = (script.with_known_objects(read), request.budget.clone());
+    match read {
+        Catalog::Listed(read) => {
+            let (capture, trace) = script.catalog(read, budget).unwrap();
+            let binding = prepare_catalog_capture(&request, read).unwrap();
+            (Box::new(SnapshotSource::new(capture, binding, &request).unwrap()), trace)
+        }
+        Catalog::IndexOperations => {
+            let (capture, trace) = script.catalog(Paged::<IndexOperations>::default(), budget).unwrap();
+            let binding = PagedBinding::<IndexOperations>::admit(&request).unwrap();
+            (Box::new(SnapshotSource::new(capture, binding, &request).unwrap()), trace)
+        }
+    }
+}
+
+fn bounded_budget(read: impl Into<Catalog>, caller: &CollectionBudget) -> CollectionBudget {
+    capture_budgets::bounded(read.into().recipe().id, caller)
+}
+
+fn catalog_dataset(read: impl Into<Catalog>) -> SnapshotDataset {
+    let id = read.into().recipe().id;
+    let recipe = crate::mssql::declaration().recipes.into_iter().find(|recipe| recipe.id == id).unwrap();
+    let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = recipe.selector else { panic!("{id}") };
+    dataset
 }
 
 fn azure_catalog_source(
-    read: CatalogRead,
+    read: impl Into<Catalog>,
     row: NativeRow,
     visible: bool,
     final_visible: bool,
     budget: CollectionBudget,
 ) -> (Source, Arc<ReadTrace>) {
+    let read = read.into();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(catalog_dataset(read)),
@@ -62,12 +84,13 @@ fn azure_catalog_source(
 }
 
 fn azure_catalog_capture(
-    read: CatalogRead,
+    read: impl Into<Catalog>,
     request: &CollectionRequest,
     rows: Vec<NativeRow>,
     visible: bool,
     final_visible: bool,
 ) -> (Source, Arc<ReadTrace>) {
+    let read = read.into();
     let batches = vec![Ok(ReadBatch { rows, complete: true })];
     bind(
         read,
@@ -76,7 +99,7 @@ fn azure_catalog_capture(
     )
 }
 
-fn azure_replies(read: CatalogRead, visible: bool, final_visible: bool) -> Replies {
+fn azure_replies(read: Catalog, visible: bool, final_visible: bool) -> Replies {
     let metadata_at =
         |at, visible| replace(&native::clock(at), &[("metadata_visibility", Val::Int(i64::from(visible)))]);
     let mut replies = vec![
@@ -85,22 +108,17 @@ fn azure_replies(read: CatalogRead, visible: bool, final_visible: bool) -> Repli
         Ok(vec![metadata_at("2020-01-01T06:02:00Z", visible)]),
         Ok(vec![native::pressure()]),
     ];
-    replies.extend(native::catalog_layout(read).map(Ok));
+    replies.extend(read.layout().map(Ok));
     // The load, before each data query.
-    replies.extend((0..native::statements(read)).map(|_| Ok(vec![native::pressure()])));
+    replies.extend((0..read.statements()).map(|_| Ok(vec![native::pressure()])));
     replies.extend([Ok(vec![identity()]), Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)])]);
     replies
 }
 
 #[tokio::test]
 async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
-    let (mut source, trace) = azure_catalog_source(
-        CatalogRead::IndexOperations,
-        native::row(CatalogRead::IndexOperations),
-        true,
-        true,
-        Default::default(),
-    );
+    let (mut source, trace) =
+        azure_catalog_source(Catalog::IndexOperations, Catalog::IndexOperations.row(), true, true, Default::default());
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -116,7 +134,7 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
     else {
         panic!("index")
     };
-    assert!(index.is_valid());
+    assert!(culprit_mssql::reads::ReadRow::is_valid(index.as_ref()));
     assert_eq!(observation.key, index.identity.key().unwrap());
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     assert_eq!(completed.observation.snapshot().unwrap().records, 1);

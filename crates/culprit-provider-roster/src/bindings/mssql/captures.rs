@@ -29,7 +29,6 @@ mod live;
 mod local_point;
 mod logical;
 mod managed_instance;
-mod missing_index;
 mod operational;
 mod page;
 mod pool_settings;
@@ -48,6 +47,7 @@ mod selected_snapshot;
 mod settings;
 mod storage;
 mod table_memory;
+mod table_read;
 mod task;
 mod tuning;
 mod worker;
@@ -58,8 +58,6 @@ pub(crate) use cache::CacheBinding;
 pub(crate) use cache::cache_dataset;
 pub(crate) use capture_binding::CaptureBinding;
 pub(crate) use catalog::prepare_catalog_capture;
-#[cfg(all(test, debug_assertions))]
-pub(crate) use catalog::{CatalogBinding, catalog_dataset};
 pub(crate) use census::activity_read_approval;
 #[cfg(test)]
 pub(crate) use census::bind_census;
@@ -77,6 +75,7 @@ pub(crate) use replication::bind_replica;
 pub(crate) use replication::bind_replication_frame;
 pub(crate) use resource_history::{bind_resource_discovery, bind_resource_measurement};
 pub(crate) use retained_history_source::{DeadlockHistoryBinding, ResourceHistoryBinding, deadlock_record_size};
+pub(crate) use table_read::PagedBinding;
 pub(crate) use task::bind_task_space_snapshot;
 
 /// Bind an independently settled request point. Reader connection identity carries no cross-poll cache authority.

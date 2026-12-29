@@ -5,6 +5,7 @@ use crate::{
     authority::invalid,
     dataset::MssqlDataset,
     facts::{MssqlFact, snapshot::SnapshotSample},
+    reads::{DeclaredRead, datasets_of_reads},
     request_work::compiler::focus::CompilerEvidence,
     resources::{performance::DatabaseCounterRead, sample::ResourceSample},
     suspect_pages::PageHistorySample,
@@ -36,14 +37,14 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         target: &culprit_protocol::CollectionTarget,
         sample: &culprit_protocol::ObservedSample<'_>,
     ) -> bool {
-        use crate::{
-            catalog::capture::CatalogRead, memory_failures::MemoryFailureSnapshot, read_sources,
-            source_read::logical::LogicalRead,
-        };
+        use crate::{memory_failures::MemoryFailureSnapshot, read_sources, source_read::logical::LogicalRead};
         if !sample.is_plain() {
             return false;
         }
         let source = sample.source.as_str();
+        if let Some(read) = DeclaredRead::of(dataset) {
+            return self.declared_read() == Some(read) && source == read.source() && target.database().is_some();
+        }
         match (dataset, self) {
             (MssqlDataset::MemoryFailures, Self::MssqlOutOfMemory(_)) => {
                 source == read_sources::resources::MEMORY_FAILURES.id
@@ -56,15 +57,10 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 source == LogicalRead::HyperscaleLogComponents.source()
                     && target.database().is_some_and(|database| point.fits_database(database))
             }
-            (MssqlDataset::IndexOperations, Self::MssqlIndexOperations(_)) => {
-                source == CatalogRead::IndexOperations.source() && target.database().is_some()
-            }
-            (MssqlDataset::MissingIndexes, Self::MssqlMissingIndex(_)) => {
-                source == read_sources::catalog::MISSING_INDEXES.id && target.database().is_some()
-            }
             // The row belongs to another dataset, or to one whose scope or question says which rows it holds.
             (
-                MssqlDataset::Cdc
+                datasets_of_reads!()
+                | MssqlDataset::Cdc
                 | MssqlDataset::ChangeFeed
                 | MssqlDataset::BackupHistory
                 | MssqlDataset::ColumnstoreRowgroups
@@ -79,15 +75,12 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 | MssqlDataset::PlanCacheSummary
                 | MssqlDataset::CacheEntryMemory
                 | MssqlDataset::Tuning
-                | MssqlDataset::StatementGrants
                 | MssqlDataset::CurrentRequestMemory
                 | MssqlDataset::PageWaitTargets
                 | MssqlDataset::PageWaitWriters
                 | MssqlDataset::PageTaskHolders
                 | MssqlDataset::TaskSpace
                 | MssqlDataset::MemoryFailures
-                | MssqlDataset::IndexOperations
-                | MssqlDataset::MissingIndexes
                 | MssqlDataset::QueryCompilation
                 | MssqlDataset::CompilerAdmission
                 | MssqlDataset::WorkerStarvation

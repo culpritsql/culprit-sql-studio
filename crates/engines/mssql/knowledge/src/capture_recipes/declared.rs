@@ -11,8 +11,8 @@ use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
 use crate::backup_history;
-use crate::catalog::capture::{CatalogRead, INDEX_OPERATIONS_SOURCE};
-use crate::catalog::reads::{columnstore_rowgroups, full_text_populations, missing_indexes, table_memory};
+use crate::catalog::capture::CatalogRead;
+use crate::catalog::reads::{columnstore_rowgroups, full_text_populations, table_memory};
 use crate::dataset::MssqlDataset;
 use crate::deadlock_history::reads::{database, system_health};
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
@@ -30,6 +30,7 @@ use crate::query_store::reads::tuning;
 use crate::read_sources;
 use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGETS, WORKER_QUEUE};
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
+use crate::reads::{Cost, DeclaredRead, Listed, RECIPES};
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
 use crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
 use crate::request_work::page_waits::budget;
@@ -59,6 +60,7 @@ use culprit_protocol::scan_sources::{contains_id, same_id};
 
 /// Every column is required. A recipe that has no value for one says so in its row. The reader is private, so only this
 /// file can write a row, and nothing opens a capture without one.
+#[derive(Clone, Copy)]
 pub struct CaptureRead {
     pub id: &'static str,
     pub version: u32,
@@ -123,6 +125,8 @@ impl Selects {
 /// The native request that answers a recipe. Workspace opens each one, and recipes can share it.
 #[derive(Clone, Copy)]
 pub enum Reader {
+    /// A read of the table in [`crate::reads`].
+    Declared(DeclaredRead),
     Logical(LogicalRead),
     Catalog(CatalogRead),
     Cache(CacheRead),
@@ -143,7 +147,6 @@ pub enum Reader {
     FullTextPopulations,
     LocalPoint,
     ManagedInstanceHistory,
-    MissingIndexes,
     NativeFailures,
     Operational,
     PageHolders,
@@ -164,6 +167,30 @@ pub enum Reader {
 }
 
 impl CaptureRead {
+    /// A read of the table says all of this in its own file.
+    pub(crate) const fn declared<R: Listed>() -> Self {
+        let recipe = R::RECIPE;
+        Self {
+            id: recipe.id,
+            version: recipe.version,
+            purpose: recipe.purpose,
+            selects: Selects::Dataset(Native(R::DATASET)),
+            subjects: recipe.subjects,
+            editions: recipe.editions,
+            sources: const { &[R::RECIPE.source] },
+            rights: recipe.rights,
+            limit: recipe.limit,
+            uses: match recipe.cost {
+                Cost::Measured(uses) => uses,
+                Cost::Unmeasured(_) => Uses::UNMEASURED,
+            },
+            builtin_safety: recipe.builtin_safety,
+            measured_profile: recipe.measured_profile,
+            sql: recipe.sql,
+            reader: Reader::Declared(R::NAME),
+        }
+    }
+
     pub const fn reader(&self) -> Reader {
         self.reader
     }
@@ -198,7 +225,18 @@ pub const DECLARED_READS: DeclaredReads = DeclaredReads {
     questions: crate::questions::QUESTIONS,
 };
 
-pub const DECLARED: &[CaptureRead] = &[
+/// Every recipe: those of the table and those that are still written here.
+pub const DECLARED: &[CaptureRead] = &{
+    let mut all = [WRITTEN[0]; WRITTEN.len() + RECIPES.len()];
+    let mut index = 0;
+    while index < all.len() {
+        all[index] = if index < WRITTEN.len() { WRITTEN[index] } else { RECIPES[index - WRITTEN.len()] };
+        index += 1;
+    }
+    all
+};
+
+const WRITTEN: &[CaptureRead] = &[
     CaptureRead {
         id: "mssql.query-history",
         version: 11,
@@ -799,25 +837,6 @@ pub const DECLARED: &[CaptureRead] = &[
         reader: Reader::QueryPlan,
     },
     CaptureRead {
-        id: "mssql.missing-indexes",
-        version: 3,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Dataset(Native(MssqlDataset::MissingIndexes)),
-        subjects: &[RecipeSubject::Database],
-        editions: crate::catalog::EDITIONS,
-        sources: &[read_sources::catalog::MISSING_INDEXES.id],
-        rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Source(limits::catalog),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
-            statements: |_, _| Ok(missing_indexes::templates()),
-        },
-        reader: Reader::MissingIndexes,
-    },
-    CaptureRead {
         id: "mssql.tuning",
         version: 5,
         purpose: RecipePurpose::Investigation,
@@ -1322,25 +1341,6 @@ pub const DECLARED: &[CaptureRead] = &[
         reader: Reader::ReadableSecondaryRecovery,
     },
     CaptureRead {
-        id: "mssql.index-operations",
-        version: 3,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Dataset(Native(MssqlDataset::IndexOperations)),
-        subjects: &[RecipeSubject::Database],
-        editions: platform::CATALOG_EDITIONS,
-        sources: &[INDEX_OPERATIONS_SOURCE],
-        rights: rights::STATE_AND_DEFINITION,
-        limit: CaptureLimit::Source(limits::catalog),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
-            statements: |_, budget| Ok(streams::catalog(CatalogRead::IndexOperations, budget)),
-        },
-        reader: Reader::Catalog(CatalogRead::IndexOperations),
-    },
-    CaptureRead {
         id: "mssql.tables",
         version: 11,
         purpose: RecipePurpose::Baseline,
@@ -1510,25 +1510,6 @@ pub const DECLARED: &[CaptureRead] = &[
             statements: |_, budget| Ok(streams::catalog(CatalogRead::Partitions, budget)),
         },
         reader: Reader::Catalog(CatalogRead::Partitions),
-    },
-    CaptureRead {
-        id: "mssql.statement-grants",
-        version: 3,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::StatementGrants)),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[read_sources::activity::STATEMENT_GRANTS.id],
-        rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Inclusive(Clone::clone),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::Azure(Detail::Authority),
-            statements: |_, _| Ok(streams::statement_grants()),
-        },
-        reader: Reader::Cache(CacheRead::StatementGrants),
     },
     CaptureRead {
         id: "mssql.cached-runtime",

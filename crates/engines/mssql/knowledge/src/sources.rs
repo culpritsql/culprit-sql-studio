@@ -358,19 +358,24 @@ pub(crate) const ARCHIVE: ArchiveSources = ArchiveSources {
     ],
 };
 
+/// What no read of the table has and the archive has no place for.
+const OTHERS: &[&str] = &[
+    crate::activity::blocking::SOURCE,
+    crate::activity::blocking::statements::SOURCE,
+    crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+    crate::replication::MSSQL_REPLICATION_STATE_SOURCE,
+    crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE,
+    crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE,
+    crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
+    crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE,
+];
+
 pub const SCAN_SOURCES: ScanSources = ScanSources {
     described: ALL,
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
-    others: &[
-        crate::activity::blocking::SOURCE,
-        crate::activity::blocking::statements::SOURCE,
-        crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
-        crate::replication::MSSQL_REPLICATION_STATE_SOURCE,
-        crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE,
-        crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE,
-        crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-        crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE,
-    ],
+    others: &crate::reads::outside_archive::<{ OTHERS.len() + crate::reads::count_outside_archive(ARCHIVE) }>(
+        OTHERS, ARCHIVE,
+    ),
     retained_plans: Some(RETAINED_PLANS),
     query_history: Some(crate::query_store::QUERY_STORE),
     optional: OptionalSources {

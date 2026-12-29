@@ -12,6 +12,7 @@ use culprit_model::{
 };
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext};
+use culprit_mssql::reads::ReadRow;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

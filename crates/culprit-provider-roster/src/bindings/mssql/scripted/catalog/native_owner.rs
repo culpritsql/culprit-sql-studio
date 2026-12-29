@@ -31,35 +31,36 @@ fn native_owner(edition: i64, row: NativeRow) -> Replies {
     ]
 }
 
-pub(super) fn replies(read: CatalogRead, edition: i64, before: NativeRow, after: NativeRow) -> Replies {
+pub(super) fn replies(read: impl Into<Catalog>, edition: i64, before: NativeRow, after: NativeRow) -> Replies {
+    let read = read.into();
     let mut replies = vec![Ok(vec![NativeRow::of(&[("edition", Val::Int(edition))])])];
     replies.extend(native_owner(edition, before));
-    if read != CatalogRead::IndexOperations {
+    if read.proves_visibility() {
         replies.push(Ok(vec![native::clock(FROM)]));
     }
     replies.push(Ok(vec![instance_pressure()]));
-    replies.extend(native::catalog_layout(read).map(Ok));
-    replies.extend((0..native::statements(read)).map(|_| Ok(vec![instance_pressure()])));
+    replies.extend(read.layout().map(Ok));
+    replies.extend((0..read.statements()).map(|_| Ok(vec![instance_pressure()])));
     replies.extend(native_owner(edition, after));
-    if read != CatalogRead::IndexOperations {
+    if read.proves_visibility() {
         replies.push(Ok(vec![native::clock(UNTIL)]));
     }
     replies
 }
 
-fn source(read: CatalogRead, script: StreamScript, budget: CollectionBudget) -> (Source, Arc<ReadTrace>) {
+fn source(read: impl Into<Catalog> + Copy, script: StreamScript, budget: CollectionBudget) -> (Source, Arc<ReadTrace>) {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(catalog_dataset(read)),
         budget,
     };
-    bind(read, &request, script)
+    bind(read.into(), &request, script)
 }
 
-async fn completes(read: CatalogRead, edition: i64, writable: bool) {
+async fn completes(read: Catalog, edition: i64, writable: bool) {
     let script = StreamScript {
         replies: replies(read, edition, authority(edition, writable, FROM), authority(edition, writable, UNTIL)),
-        batches: vec![batch(native::row(read), true)],
+        batches: vec![batch(read.row(), true)],
         generation: Some(1),
         ..Default::default()
     };
@@ -88,9 +89,9 @@ async fn completes(read: CatalogRead, edition: i64, writable: bool) {
         completed.observation,
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None, .. }
     ));
-    let statements = native::statements(read);
+    let statements = read.statements();
     assert_eq!(trace.stream_count(), statements);
-    let index_access_probe = u32::from(read == CatalogRead::Indexes);
+    let index_access_probe = u32::from(read == Catalog::Listed(CatalogRead::Indexes));
     assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + index_access_probe + 2 * statements);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
@@ -101,16 +102,16 @@ async fn every_catalog_uses_the_same_stream_and_decoders_under_exact_boxed_or_ma
     for edition in [2, 3, 4, 8] {
         for writable in [true, false] {
             for read in [
-                CatalogRead::Tables,
-                CatalogRead::Indexes,
-                CatalogRead::IndexOperations,
-                CatalogRead::Partitions,
-                CatalogRead::Columns,
-                CatalogRead::Statistics,
-                CatalogRead::ForeignKeys,
-                CatalogRead::CheckConstraints,
-                CatalogRead::Objects,
-                CatalogRead::Triggers,
+                Catalog::Listed(CatalogRead::Tables),
+                Catalog::Listed(CatalogRead::Indexes),
+                Catalog::IndexOperations,
+                Catalog::Listed(CatalogRead::Partitions),
+                Catalog::Listed(CatalogRead::Columns),
+                Catalog::Listed(CatalogRead::Statistics),
+                Catalog::Listed(CatalogRead::ForeignKeys),
+                Catalog::Listed(CatalogRead::CheckConstraints),
+                Catalog::Listed(CatalogRead::Objects),
+                Catalog::Listed(CatalogRead::Triggers),
             ] {
                 completes(read, edition, writable).await;
             }

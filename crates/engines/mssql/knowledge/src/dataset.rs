@@ -9,6 +9,7 @@ use culprit_protocol::{
     source_observation::CollectionSource,
 };
 
+use crate::reads::every_read;
 use crate::{facts::MssqlFact, resources::processor_capture::ProcessorRead};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use serde::{Deserialize, Serialize};
@@ -17,46 +18,51 @@ use ts_rs::TS;
 mod focus;
 mod row;
 pub use focus::FocusedSelection;
-use row::{PlainSubject, Unscoped, row};
+use row::row;
+pub use row::{DatasetFacts, PlainSubject, SAMPLES, Unscoped};
 
-/// Native acquisition identities, available before a provider has read its first row.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum MssqlDataset {
-    Cdc,
-    ChangeFeed,
-    BackupHistory,
-    ColumnstoreRowgroups,
-    TableMemory,
-    FullTextPopulations,
-    NumaNodes,
-    ProcessCpu,
-    DatabasePerformanceCounters,
-    SuspectPages,
-    HyperscaleLogComponents,
-    WaitCounters,
-    PlanCacheSummary,
-    CacheEntryMemory,
-    Tuning,
-    StatementGrants,
-    BlockingStatements,
-    CurrentRequestMemory,
-    PageWaitTargets,
-    PageWaitWriters,
-    PageTaskHolders,
-    TaskSpace,
-    MemoryFailures,
-    IndexOperations,
-    MissingIndexes,
-    QueryCompilation,
-    CompilerAdmission,
-    WorkerStarvation,
-    CurrentExecutionProfile,
-    CachedRuntime,
-    CachedDefinitions,
+macro_rules! declare_datasets {
+    ($($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)*) => {
+        /// Native acquisition identities, available before a provider has read its first row.
+        #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+        #[serde(rename_all = "kebab-case")]
+        #[derive(culprit_model::EngineOwners)]
+        #[engine_owners(api = culprit_model, fixed = crate::ID)]
+        pub enum MssqlDataset {
+            Cdc,
+            ChangeFeed,
+            BackupHistory,
+            ColumnstoreRowgroups,
+            TableMemory,
+            FullTextPopulations,
+            NumaNodes,
+            ProcessCpu,
+            DatabasePerformanceCounters,
+            SuspectPages,
+            HyperscaleLogComponents,
+            WaitCounters,
+            PlanCacheSummary,
+            CacheEntryMemory,
+            Tuning,
+            BlockingStatements,
+            CurrentRequestMemory,
+            PageWaitTargets,
+            PageWaitWriters,
+            PageTaskHolders,
+            TaskSpace,
+            MemoryFailures,
+            QueryCompilation,
+            CompilerAdmission,
+            WorkerStarvation,
+            CurrentExecutionProfile,
+            CachedRuntime,
+            CachedDefinitions,
+            // The reads of the table.
+            $($dataset,)*
+        }
+    };
 }
+every_read! { declare_datasets }
 /// Additional evidence a read needs when it has no native scope attached.
 pub enum UnscopedRead {
     Refused,
@@ -407,10 +413,11 @@ mod tests {
 
     #[test]
     fn of_the_reads_of_the_plan_cache_only_the_counters_say_the_role_of_their_database() {
+        use crate::plan_cache::reads::{capture::CacheRecipe, grants::StatementGrants};
         use crate::plan_capture::cache::CacheRead;
         assert!(CacheRead::Runtime.records_role());
-        let others = [CacheRead::StatementGrants, CacheRead::Definitions, CacheRead::RetainedPlans];
-        assert!(others.iter().all(|read| !read.records_role()));
+        assert!([CacheRead::Definitions, CacheRead::RetainedPlans].iter().all(|read| !read.records_role()));
+        assert!(!StatementGrants::records_role());
     }
 
     #[test]

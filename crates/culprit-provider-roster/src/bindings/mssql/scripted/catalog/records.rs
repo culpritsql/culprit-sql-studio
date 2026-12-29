@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::{SourcePartition, SourceShutdown};
 
-async fn stream_one(read: CatalogRead, row: NativeRow) -> TelemetryRecord {
+async fn stream_one(read: impl Into<Catalog> + Copy, row: NativeRow) -> TelemetryRecord {
     let (mut source, _) = azure_catalog_source(read, row, true, true, Default::default());
     source.describe().await.unwrap();
     let CollectionRead::Page { mut records, next_cursor } =

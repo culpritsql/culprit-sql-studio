@@ -2,6 +2,7 @@ use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use crate::catalog::reads::partitions;
 use crate::catalog::sql::CatalogWindow;
+use crate::reads::WithoutRights;
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -11,7 +12,10 @@ pub struct Partitions;
 #[async_trait::async_trait]
 impl CatalogRecipe for Partitions {
     type Layout = (usize, culprit_model::Engine);
-    const READ: CatalogRead = CatalogRead::Partitions;
+    type Row = CatalogRow;
+    const SOURCE: &'static str = CatalogRead::Partitions.source();
+    const WITHOUT_RIGHTS: WithoutRights = WithoutRights::ObjectsHidden;
+    const LIST: Option<CatalogRead> = Some(CatalogRead::Partitions);
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
         Ok((MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize), reader.engine()))
     }

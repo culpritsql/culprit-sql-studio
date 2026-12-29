@@ -6,6 +6,7 @@ use super::*;
 use crate::mssql::{activity_routes::replication, scripted::catalog::scheduled as catalog};
 use culprit_core::telemetry::TelemetryCollection;
 use culprit_model::{Result, SharedResourceKind, error_detail::CollectionStop};
+use culprit_mssql::reads::DeclaredRead;
 use culprit_mssql_provider::{
     MssqlProvider,
     capture_recipes::{DECLARED, Reader},
@@ -42,9 +43,6 @@ fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
         "mssql.pool-wait-counters" => vec![counters::pool_wait_replies()],
         "mssql.instance-wait-counters" => [3, 8].map(counters::instance_wait_replies).into(),
         "mssql.plan-cache-summary" => vec![points::plan_cache_replies()],
-        "mssql.missing-indexes" => {
-            vec![points::azure_missing_index_replies(true, true, true), points::boxed_missing_index_replies()]
-        }
         "mssql.cleanup" => {
             vec![cleanup::azure_replies(true), cleanup::azure_replies(false), cleanup::cleanup_adr_replies(true)]
         }
@@ -74,10 +72,13 @@ fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
         }
         id => {
             let read = DECLARED.iter().find(|read| read.id == id).unwrap();
-            let Reader::Catalog(read) = read.reader() else { return Vec::new() };
-            return catalog::EDITIONS
-                .map(|edition| catalog::script(read, edition, vec![]).provider("fixture.invalid", 1433).unwrap().0)
-                .into();
+            return match read.reader() {
+                Reader::Declared(read) => scripted::table::providers(read),
+                Reader::Catalog(read) => catalog::EDITIONS
+                    .map(|edition| catalog::script(read, edition, vec![]).provider("fixture.invalid", 1433).unwrap().0)
+                    .into(),
+                _ => Vec::new(),
+            };
         }
     };
     let provider = |replies| scripted::provider("fixture.invalid", 1433, Some(1), replies).unwrap().0;
@@ -155,6 +156,8 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
             }
         }
     }
-    assert_eq!(covered, 29);
+    let declared = DeclaredRead::ALL.iter().map(|read| read.recipe());
+    let declared = declared.filter(|recipe| recipe.builtin_safety && recipe.purpose == RecipePurpose::Baseline);
+    assert_eq!(covered, 27 + declared.map(|recipe| recipe.subjects.len()).sum::<usize>());
     assert!(wrong.is_empty(), "{} of them don't:\n{}", wrong.len(), wrong.join("\n"));
 }

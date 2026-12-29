@@ -1,6 +1,6 @@
 use super::*;
 use culprit_model::workload::StatementOrigin;
-use culprit_mssql::row::invalid_data;
+use culprit_mssql::{dataset::MssqlDataset, row::invalid_data};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 use native::{grant_authority, grant_columns, grant_platform, grant_statistics};
 
@@ -9,7 +9,7 @@ fn batch(row: NativeRow, complete: bool) -> Batch {
     Ok(ReadBatch { rows: vec![row], complete })
 }
 fn grant_row() -> NativeRow {
-    native::frame(CacheRead::StatementGrants, None)
+    native::grant_row()
 }
 fn identity() -> NativeRow {
     grant_authority("2020-01-01T06:02:01Z")
@@ -17,7 +17,9 @@ fn identity() -> NativeRow {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(cache_dataset(CacheRead::StatementGrants)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::StatementGrants,
+        ))),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 100_000, ..Default::default() },
     }
 }
@@ -58,7 +60,7 @@ fn fixture_with_authority(
         unconfirmed_shutdown: shutdown == SourceShutdown::Unconfirmed,
         ..Default::default()
     };
-    bind(CacheRead::StatementGrants, &request(), script)
+    bind(&request(), script)
 }
 
 #[tokio::test]
@@ -207,7 +209,7 @@ async fn local_grant_ownership_does_not_expand_the_existing_platform_or_primary_
         replies: vec![Ok(vec![instance_metadata()]), Ok(vec![instance_epoch(100)]), Ok(vec![database_context(3)])],
         ..Default::default()
     };
-    let (mut source, trace) = bind(CacheRead::StatementGrants, &request(), script);
+    let (mut source, trace) = bind(&request(), script);
     let error = source.describe().await.unwrap_err();
     assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
     assert_eq!(trace.calls().len(), 3);

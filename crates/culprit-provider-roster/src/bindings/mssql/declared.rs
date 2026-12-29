@@ -2,7 +2,7 @@
 use super::{MssqlBinding, activity_approval, recipes};
 use crate::SourceProfileAdmission;
 use crate::mssql::captures::{
-    CacheBinding, CaptureBinding, DeadlockHistoryBinding, LogicalBinding, QueryStoreHistoryBinding,
+    CacheBinding, CaptureBinding, DeadlockHistoryBinding, LogicalBinding, PagedBinding, QueryStoreHistoryBinding,
     ResourceHistoryBinding, deadlock_record_size, prepare_catalog_capture, prepare_managed_instance_capture,
 };
 use culprit_core::read_adapter::PageBinding;
@@ -10,14 +10,15 @@ use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
 use culprit_core::telemetry::{NativeDataset, SnapshotDataset, TelemetryCollection};
 use culprit_model::Result;
+use culprit_mssql::reads::{Paged, PagedRead, Point, PointRead, ReadVisitor};
 use culprit_mssql_host::native::LogicalRead;
 use culprit_mssql_host::native::{
     ActivityApproval, AgentJobsRequest, BackupHistoryRequest, BlockingRequest, CacheEntryMemoryFocus, CacheRequest,
     Census, CleanupRequest, CounterRead, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest,
-    LocalPoint, LogicalRequest, MissingIndexesRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget,
-    MssqlFullTextPopulationTarget, NativeExecutionFocus, NativeFailuresRequest, OperationalRequest,
-    PoolSettingsRequest, ProcessorRead, QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest,
-    StreamRequest, TableMemoryRequest, TaskSpaceRequest, WriterRequest,
+    LocalPoint, LogicalRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget, MssqlFullTextPopulationTarget,
+    NativeExecutionFocus, NativeFailuresRequest, OperationalRequest, PoolSettingsRequest, ProcessorRead,
+    QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest, StreamRequest, TableMemoryRequest,
+    TaskSpaceRequest, WriterRequest,
     capture_recipes::{CaptureRead, Reader},
     request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation, workers::WorkerReadScope},
 };
@@ -34,6 +35,7 @@ impl MssqlBinding {
     ) -> Result<Box<TelemetrySource>> {
         let approval = approval(read, request, admission)?;
         match read.reader() {
+            Reader::Declared(name) => name.visit(Open { binding: self, read, request, approval }),
             Reader::AgentJobs => self.frozen_source::<AgentJobsRequest>(read, request, approval),
             Reader::BackupHistory => self.frozen_source::<BackupHistoryRequest>(read, request, approval),
             Reader::BlockingStatements => self.held_source::<culprit_mssql::activity::reads::held::telemetry::blocking_statements::StatementRequest>(read, request, approval),
@@ -68,7 +70,6 @@ impl MssqlBinding {
             Reader::CurrentRequestWork => self.held_source::<NativeRequestOrigin>(read, request, approval),
             Reader::FullTextPopulations => self.frozen_source::<MssqlFullTextPopulationTarget>(read, request, approval),
             Reader::LocalPoint => self.frozen_source::<LocalPoint>(read, request, approval),
-            Reader::MissingIndexes => self.frozen_source::<MissingIndexesRequest>(read, request, approval),
             Reader::NativeFailures => self.frozen_source::<NativeFailuresRequest>(read, request, approval),
             Reader::Operational => self.frozen_source::<OperationalRequest>(read, request, approval),
             Reader::PageHolders => self.held_source::<HolderRequest>(read, request, approval),
@@ -189,6 +190,27 @@ impl MssqlBinding {
         let (question, binding) = D::prepare(request)?;
         let reader = self.0.open_frozen(read, question, &request.subject, &request.budget, approval)?;
         Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
+    }
+}
+
+/// Opens a read of the table by how its rows arrive.
+struct Open<'a> {
+    binding: &'a MssqlBinding,
+    read: &'a CaptureRead,
+    request: &'a CollectionRequest,
+    approval: Option<ActivityApproval>,
+}
+
+impl ReadVisitor for Open<'_> {
+    type Output = Result<Box<TelemetrySource>>;
+
+    fn point<R: PointRead>(self) -> Self::Output {
+        self.binding.frozen_source::<Point<R>>(self.read, self.request, self.approval)
+    }
+
+    fn paged<R: PagedRead>(self) -> Self::Output {
+        let binding = PagedBinding::<R>::admit(self.request)?;
+        self.binding.streamed_source(self.read, Paged::<R>::default(), binding, self.request, self.approval)
     }
 }
 

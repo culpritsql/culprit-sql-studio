@@ -15,6 +15,9 @@ pub fn grant_authority(at: &str) -> NativeRow {
 pub fn grant_platform() -> NativeRow {
     culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()
 }
+pub fn grant_row() -> NativeRow {
+    culprit_mssql_knowledge::plan_cache::reads::grants::fixture::row()
+}
 pub fn grant_columns(available: bool) -> NativeRow {
     crate::grants::fixture::columns(available)
 }
@@ -36,7 +39,6 @@ pub fn spill_columns() -> Vec<NativeRow> {
 pub fn frame(read: CacheRead, writable: Option<bool>) -> NativeRow {
     let base = match read {
         CacheRead::Runtime => culprit_mssql_knowledge::plan_cache::reads::cached_runtime::fixture::row(),
-        CacheRead::StatementGrants => culprit_mssql_knowledge::plan_cache::reads::grants::fixture::row(),
         CacheRead::StatementDefinitions => culprit_mssql_knowledge::plan_cache::reads::statement_plans::fixture::row(0),
         CacheRead::Definitions | CacheRead::RetainedPlans => {
             culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row()

@@ -22,3 +22,8 @@ pub fn row() -> NativeRow {
         ("last_used", Val::Text("2026-11-10T07:00:00Z".into())),
     ])
 }
+
+/// A statement of the workload that asked for the index.
+pub fn link() -> NativeRow {
+    NativeRow::of(&[("group_handle", Val::Int(7)), ("query_hash", Val::Text("0x0123456789ABCDEF".into()))])
+}

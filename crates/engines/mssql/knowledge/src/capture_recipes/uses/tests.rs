@@ -1,5 +1,6 @@
 use super::*;
-use crate::capture_recipes::{CaptureLimit, CaptureRead, DECLARED};
+use crate::capture_recipes::{CaptureLimit, CaptureRead, DECLARED, Reader};
+use crate::reads;
 use Most::{AtMost, StatedNone, Unmeasured};
 use culprit_protocol::{CollectionBudget, declared_read_fingerprint};
 use std::collections::BTreeMap;
@@ -21,7 +22,7 @@ struct Measured {
 }
 
 /// Either numbers or the reason why there are none.
-#[derive(serde::Deserialize)]
+#[derive(Clone, Default, serde::Deserialize)]
 struct Read {
     /// The fingerprint of the statements that were measured.
     statements: Option<String>,
@@ -83,6 +84,20 @@ fn judged(says: Most, measured: Option<u32>) -> Option<String> {
     }
 }
 
+/// A read of the table says itself why nobody measured it, and then no numbers are recorded for it.
+fn recorded(read: &CaptureRead, measured: &Measured) -> Option<Read> {
+    let recorded = measured.reads.get(read.id).cloned();
+    match read.reader() {
+        Reader::Declared(name) => match name.recipe().cost {
+            reads::Cost::Measured(_) => recorded,
+            reads::Cost::Unmeasured(reason) => {
+                Some(Read { not_measured: Some(reason.into()), ..recorded.unwrap_or_default() })
+            }
+        },
+        _ => recorded,
+    }
+}
+
 /// What is wrong with a whole row.
 fn wrong(id: &str, uses: Uses, statements: &str, read: Option<&Read>) -> Vec<String> {
     let Some(read) = read else { return vec![format!("{id} isn't in measured_cost.json")] };
@@ -107,10 +122,9 @@ fn wrong(id: &str, uses: Uses, statements: &str, read: Option<&Read>) -> Vec<Str
 #[test]
 fn every_row_says_what_was_measured_and_nothing_else() {
     let measured: Measured = serde_json::from_str(MEASURED).unwrap();
-    let rows = DECLARED.iter().flat_map(|read| {
-        let recorded = measured.reads.get(read.id);
-        wrong(read.id, read.uses, &fingerprint(read), recorded)
-    });
+    let rows = DECLARED
+        .iter()
+        .flat_map(|read| wrong(read.id, read.uses, &fingerprint(read), recorded(read, &measured).as_ref()));
     assert_eq!(rows.collect::<Vec<_>>(), [""; 0], "measure with dev/measure_investigations.py, or say Unmeasured");
     let unknown = measured.reads.keys().filter(|id| !DECLARED.iter().any(|read| read.id == *id));
     assert_eq!(unknown.collect::<Vec<_>>(), [""; 0], "numbers of reads that aren't declared");

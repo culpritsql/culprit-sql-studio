@@ -31,7 +31,7 @@ async fn a_catalog_over_the_row_limit_is_a_finished_capture_that_says_how_many_t
     let root = tempfile::tempdir().unwrap();
     let manifest = collect_once(
         &SourceGate::default(),
-        &SingleSource::new(request.clone(), Box::new(source)),
+        &SingleSource::new(request.clone(), source),
         request,
         &root.path().join("capture"),
         &CancellationToken::new(),

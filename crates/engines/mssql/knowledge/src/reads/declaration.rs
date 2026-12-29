@@ -1,0 +1,217 @@
+//! What a read has to say about itself. Nothing here has a default, so a read that forgets one doesn't compile.
+use super::DeclaredRead;
+use crate::capture_recipes::{CaptureLimit, Uses};
+use crate::dataset::{DatasetFacts, MssqlDataset};
+use crate::facts::MssqlFact;
+use crate::safety::DeclaredSql;
+use culprit_model::{GrammarProfile, MeasurementScope, Result, error::DeclaredRight, plan::DefinitionPayload};
+use culprit_protocol::{
+    DefinitionContentKind, DefinitionFields, RecipePurpose, recipes::RecipeSubject, redact::FactShareDisposition,
+};
+use serde::{Serialize, de::DeserializeOwned};
+
+/// One read of SQL Server that fills one dataset with one kind of row.
+pub trait DatasetRead: Send + Sync + 'static {
+    type Row: ReadRow;
+    const RECIPE: Recipe;
+    /// What the rest of Culprit has to know about its captures.
+    const FACTS: DatasetFacts;
+    /// What a server answered. More than one if the server's version or rights change the statements. The tests run the
+    /// read against each of them, so a read without one doesn't compile there.
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers>;
+}
+
+/// The place of a read in the table. Only its row there can write this.
+pub trait Listed: DatasetRead {
+    const NAME: DeclaredRead;
+    const DATASET: MssqlDataset;
+    fn into_fact<Request, Source, Row>(row: Self::Row) -> MssqlFact<Request, Source, Row>;
+}
+
+/// What a read asks, what it may spend and who may ask it.
+pub struct Recipe {
+    pub id: &'static str,
+    /// Goes up when the statements or the meaning of a row change.
+    pub version: u32,
+    pub purpose: RecipePurpose,
+    pub subjects: &'static [RecipeSubject],
+    /// An empty list means every edition.
+    pub editions: &'static [i64],
+    /// Its coverage has this name, and a row counts only under it. Saved reports hold it.
+    pub source: &'static str,
+    /// What a saved capture calls the read.
+    pub capture: &'static str,
+    /// What the login needs. A refusal names it.
+    pub rights: &'static [DeclaredRight],
+    pub without_rights: WithoutRights,
+    pub limit: CaptureLimit,
+    pub cost: Cost,
+    pub repeats: Repeats,
+    pub process: Process,
+    /// Whether it comes with a built-in profile that admits its statements. Without one its cost is unqualified.
+    pub builtin_safety: bool,
+    /// Whether a cost that was measured on a server can admit it, which only a baseline has.
+    pub measured_profile: bool,
+    /// Every statement that it can send.
+    pub sql: DeclaredSql,
+}
+
+/// What a read uses of its server at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cost {
+    /// `measured_cost.json` holds the numbers for these statements, and none of them is higher.
+    Measured(Uses),
+    /// It counts as using everything, so every limit stops it. With the reason why nobody measured it.
+    Unmeasured(&'static str),
+}
+
+/// What a login gets that lacks a right of the read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WithoutRights {
+    /// The server refuses the statement, and the source is a gap that names the right.
+    Refused,
+    /// The server leaves out the objects whose definition the login can't see, and says nothing. So the read asks for that
+    /// right before and after its statements, and without it the source is a gap that names it.
+    ObjectsHidden,
+}
+
+/// How long a capture stands for the present state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeats {
+    /// A new connection reads it by itself, and again after this time.
+    EverySeconds(u32),
+    /// Only for the question that asked for it.
+    WhenAsked,
+}
+
+/// Whether a saved row counts without the process of the server that it came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Process {
+    /// The rows are in the memory of one process, and each start and each replica has others.
+    Required,
+    /// The capture names the process if the server says it, which Azure SQL Database doesn't.
+    IfKnown,
+}
+
+/// One row of a capture.
+pub trait ReadRow: Serialize + DeserializeOwned + Clone + Send + Sync + 'static {
+    const TEXTS: Texts<Self>;
+    const SHARED: Shared;
+    /// What one row is about, the server or the database.
+    const SCOPE: MeasurementScope;
+    /// Tells the row from the others of its capture, and finds the same one in the next capture.
+    fn key(&self) -> Result<String>;
+    fn is_valid(&self) -> bool;
+}
+
+/// The customer's own texts in a row. Everybody sees names, IDs, states, clocks and counts.
+pub enum Texts<Row: 'static> {
+    None,
+    Masked(&'static [MaskedText<Row>]),
+}
+
+/// The archive keeps the text by itself, and the row keeps its place. Both are declared with how it's masked.
+pub struct MaskedText<Row> {
+    pub kind: DefinitionContentKind,
+    /// Where it is in the saved row.
+    pub at: &'static str,
+    /// `None` if this row has none.
+    pub text: fn(&Row) -> Option<&DefinitionPayload>,
+    pub mask: fn(&mut Row, &GrammarProfile),
+}
+
+/// Who sees the rows outside the archive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shared {
+    /// Nobody. A report that is given away has what a check or a section made of them.
+    Never,
+}
+
+/// What a point read is about: one database that proved itself, on a server that has room for the read.
+pub struct Asked<'a> {
+    pub(super) budget: &'a culprit_protocol::CollectionBudget,
+    pub(super) limit: usize,
+    pub(super) database_id: Option<u32>,
+}
+
+impl Asked<'_> {
+    pub fn budget(&self) -> &culprit_protocol::CollectionBudget {
+        self.budget
+    }
+
+    /// How many rows it may have. One more makes the read fail, because a list that was cut short proves no absence.
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Azure SQL Database shows a login only its own database, so there is nothing to compare.
+    pub fn database_id(&self) -> Option<u32> {
+        self.database_id
+    }
+}
+
+/// A declared row without its type, for the places that hold one of any read.
+pub(crate) trait AnyRow {
+    fn row_key(&self) -> Result<String>;
+    fn is_valid_row(&self) -> bool;
+    fn scope(&self) -> MeasurementScope;
+    fn disposition(&self) -> FactShareDisposition;
+    fn record_texts<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>);
+    fn mask_texts(&mut self, grammar: &GrammarProfile);
+}
+
+impl<Row: ReadRow> AnyRow for Row {
+    fn row_key(&self) -> Result<String> {
+        ReadRow::key(self)
+    }
+
+    fn is_valid_row(&self) -> bool {
+        ReadRow::is_valid(self)
+    }
+
+    fn scope(&self) -> MeasurementScope {
+        Row::SCOPE
+    }
+
+    fn disposition(&self) -> FactShareDisposition {
+        match Row::SHARED {
+            Shared::Never => FactShareDisposition::OutsideSnapshot,
+        }
+    }
+
+    fn record_texts<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        for MaskedText { kind, at, text, .. } in Row::TEXTS.masked() {
+            if let Some(text) = text(self) {
+                fields.add(*kind, at, text);
+            }
+        }
+    }
+
+    fn mask_texts(&mut self, grammar: &GrammarProfile) {
+        for text in Row::TEXTS.masked() {
+            (text.mask)(self, grammar);
+        }
+    }
+}
+
+impl<Row> Texts<Row> {
+    fn masked(self) -> &'static [MaskedText<Row>] {
+        match self {
+            Self::None => &[],
+            Self::Masked(texts) => texts,
+        }
+    }
+}
+
+/// Every text of a customer in a recording has this value in it. The tests look for it where it must no longer be.
+#[cfg(any(test, feature = "native-test-support"))]
+pub const CUSTOMER_VALUE: &str = "value of a customer";
+
+/// The number of the database in a recording. The tests put the number of the server that they play in its place.
+#[cfg(any(test, feature = "native-test-support"))]
+pub const RECORDED_DATABASE: i64 = 5;
+
+/// The answers of one server: the first one whose parts are all in a statement is what that statement gets.
+#[cfg(any(test, feature = "native-test-support"))]
+pub type Answers = Vec<(&'static [&'static str], Vec<crate::row::NativeRow>)>;

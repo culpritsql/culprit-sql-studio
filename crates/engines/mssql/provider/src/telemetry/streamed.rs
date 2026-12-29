@@ -90,6 +90,8 @@ impl<R> StreamReader<R, LogicalDeclaration> {
 pub mod cache_script;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub mod catalog_script;
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub mod table_script;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use fixture_stream::script::{Reply as StreamReply, StreamScript};
 #[cfg(any(test, feature = "native-test-support"))]

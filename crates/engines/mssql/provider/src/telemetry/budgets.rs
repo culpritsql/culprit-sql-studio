@@ -46,16 +46,6 @@ pub fn bounded(id: &str, caller: &CollectionBudget) -> CollectionBudget {
     of(read, caller)
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
-pub fn catalog(
-    read: culprit_mssql_knowledge::catalog::capture::CatalogRead,
-    caller: &CollectionBudget,
-) -> CollectionBudget {
-    use culprit_mssql_knowledge::capture_recipes::{DECLARED, Reader};
-    let row = DECLARED.iter().find(|row| matches!(row.reader(), Reader::Catalog(kind) if kind == read)).unwrap();
-    of(row, caller)
-}
-
 /// Reserve the same session SET charge as the reader before allocating a source query.
 pub fn after_setup(
     budget: culprit_protocol::CollectionBudget,

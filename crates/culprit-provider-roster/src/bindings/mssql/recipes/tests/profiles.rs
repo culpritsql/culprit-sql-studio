@@ -202,5 +202,5 @@ async fn every_builtin_recipe_requires_its_registered_policy_and_its_reader_hold
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert_eq!(covered, builtin_safety::BUILTIN_SAFETY_IDS.iter().copied().collect());
+    assert_eq!(covered, builtin_safety::builtin_safety_ids());
 }

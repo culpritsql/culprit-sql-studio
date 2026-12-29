@@ -12,7 +12,6 @@ impl<Request, Source, Row> From<CatalogRow> for MssqlFact<Request, Source, Row> 
         match row {
             CatalogRow::Table(table) => Self::MssqlTable(table),
             CatalogRow::Index(index) => Self::MssqlIndex(index),
-            CatalogRow::IndexOperations(operations) => Self::MssqlIndexOperations(operations),
             CatalogRow::Statistics(statistics) => Self::MssqlStatistics(statistics),
             CatalogRow::Column(column) => Self::MssqlColumn(column),
             CatalogRow::CheckConstraint(check) => Self::MssqlCheckConstraint(check),
@@ -29,7 +28,6 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         Some(match self {
             Self::MssqlTable(_) => CatalogRead::Tables,
             Self::MssqlIndex(_) => CatalogRead::Indexes,
-            Self::MssqlIndexOperations(_) => CatalogRead::IndexOperations,
             Self::MssqlStatistics(_) => CatalogRead::Statistics,
             Self::MssqlColumn(_) => CatalogRead::Columns,
             Self::MssqlForeignKey(_) => CatalogRead::ForeignKeys,
@@ -42,7 +40,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     }
 
     pub fn catalog_dataset(&self) -> Option<DatasetFields<MssqlDataset>> {
-        Some(self.catalog_read()?.dataset(MssqlDataset::IndexOperations))
+        Some(self.catalog_read()?.dataset())
     }
 
     /// Retained structural assessments do not consume native operation counters.

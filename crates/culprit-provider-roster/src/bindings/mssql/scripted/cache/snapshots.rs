@@ -40,7 +40,7 @@ fn cache_source(
         selection: CollectionSelection::plain_snapshot(cache_dataset(read)),
         budget,
     };
-    bind(read, &request, script)
+    bind(&request, script)
 }
 
 fn cached_definitions(row: NativeRow) -> (Source, Arc<ReadTrace>) {

@@ -73,8 +73,7 @@ END;"#
         max_snapshot_rows: 10_000,
         statement_timeout_ms: 30_000,
         total_timeout_ms: 120_000,
-        max_queries: crate::capture_budgets::catalog(CatalogRead::Tables, &CollectionBudget::upper_limits())
-            .max_queries,
+        max_queries: crate::capture_budgets::bounded("mssql.tables", &CollectionBudget::upper_limits()).max_queries,
         page_bytes: 8 * 1024 * 1024,
         ..CollectionBudget::default()
     };

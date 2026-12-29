@@ -1,17 +1,20 @@
 //! Pure driver tests for the catalog stream: SQL construction, physical decoding, database scope, errors, cancel and close.
 use super::*;
 use crate::resources::test_support::refusal;
-use crate::telemetry::streamed::catalog_script::{catalog_layout, statements};
+use crate::telemetry::streamed::catalog_script::Catalog;
 use culprit_model::{
     ErrorCode,
     coverage::{ListedTables, SourcePart},
 };
 use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
-use culprit_mssql_knowledge::catalog::reads::capture::CatalogCapture as CatalogDeclaration;
 use culprit_mssql_knowledge::catalog::reads::capture::{
-    CatalogRecipe, columns::Columns, fixture::known_objects, index_operations::IndexOperations, tables::Tables,
+    CatalogRecipe, columns::Columns, fixture::known_objects, tables::Tables,
+};
+use culprit_mssql_knowledge::catalog::reads::{
+    capture::CatalogCapture as CatalogDeclaration, index_operations::IndexOperations,
 };
 use culprit_mssql_knowledge::catalog::sql::CatalogWindow;
+use culprit_mssql_knowledge::reads::{ReadRow, WithoutRights};
 use culprit_mssql_knowledge::row::RowError;
 use culprit_mssql_knowledge::session::{SqlServerSession, StreamQuery};
 use culprit_protocol::SnapshotRecheck;
@@ -50,33 +53,35 @@ fn local_owner(edition: i64, row: Rec) -> Vec<ReadResult<Vec<Rec>>> {
 }
 
 fn local_replies<D: CatalogRecipe>(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
+    let catalog = D::LIST.map_or(Catalog::IndexOperations, Catalog::Listed);
     let mut replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(edition))])])];
     replies.extend(local_owner(edition, local_authority(edition, FROM)));
-    if D::READ != CatalogRead::IndexOperations {
+    if catalog.proves_visibility() {
         replies.push(Ok(vec![clock(FROM)]));
     }
     replies.push(Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
-    replies.extend(catalog_layout(D::READ).map(Ok));
+    replies.extend(catalog.layout().map(Ok));
     replies.extend(
-        (0..statements(D::READ))
+        (0..catalog.statements())
             .map(|_| Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()])),
     );
     replies.extend(local_owner(edition, local_authority(edition, UNTIL)));
-    if D::READ != CatalogRead::IndexOperations {
+    if catalog.proves_visibility() {
         replies.push(Ok(vec![clock(UNTIL)]));
     }
     replies
 }
 
-fn azure_replies(read: CatalogRead) -> Vec<ReadResult<Vec<Rec>>> {
+fn azure_replies(catalog: impl Into<Catalog>) -> Vec<ReadResult<Vec<Rec>>> {
+    let catalog = catalog.into();
     let mut replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
         Ok(vec![clock(FROM)]),
         Ok(vec![pressure()]),
     ];
-    replies.extend(catalog_layout(read).map(Ok));
-    replies.extend((0..statements(read)).map(|_| Ok(vec![pressure()])));
+    replies.extend(catalog.layout().map(Ok));
+    replies.extend((0..catalog.statements()).map(|_| Ok(vec![pressure()])));
     replies.extend([Ok(vec![identity()]), Ok(vec![clock(UNTIL)])]);
     replies
 }
@@ -102,7 +107,7 @@ fn reader<D: CatalogRecipe>(
 
 /// The answers of a list that has these rows. It first asks which objects there are.
 fn listed(read: CatalogRead, rows: Vec<ReadResult<ReadBatch>>) -> Vec<ReadResult<ReadBatch>> {
-    let objects = known_objects(read, rows.iter().flatten().flat_map(|batch| &batch.rows)).unwrap();
+    let objects = known_objects(read, rows.iter().flatten().flat_map(|batch| &batch.rows));
     std::iter::once(Ok(ReadBatch { rows: objects, complete: true })).chain(rows).collect()
 }
 
@@ -178,8 +183,7 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
     );
     let batches = listed(CatalogRead::Columns, vec![batch(row, true)]);
     let mut columns = reader(Columns, FakeRead::new(azure_replies(CatalogRead::Columns)), batches, false, budget);
-    let header = columns.describe().await.unwrap();
-    assert_eq!(header.read, CatalogRead::Columns);
+    columns.describe().await.unwrap();
     columns.begin().await.unwrap();
     let attempts = columns.query_count();
     assert!(columns.recheck().await.is_err());
@@ -204,7 +208,7 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
 
     let mut ops = reader(
         IndexOperations,
-        FakeRead::new(azure_replies(CatalogRead::IndexOperations)),
+        FakeRead::new(azure_replies(Catalog::IndexOperations)),
         vec![batch(culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(), true)],
         false,
         CollectionBudget::default(),
@@ -213,7 +217,7 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
     ops.begin().await.unwrap();
     let page = ops.next_batch().await.unwrap();
     assert!(page.complete);
-    let [CatalogRow::IndexOperations(fact)] = page.rows.as_slice() else { panic!("decoded index operations") };
+    let [fact] = page.rows.as_slice() else { panic!("decoded index operations") };
     assert!(fact.is_valid());
     assert!(ops.recheck().await.unwrap().unchanged);
     assert_eq!(ops.close().await, SourceShutdown::Quiescent);
@@ -231,7 +235,7 @@ async fn each_part_of_a_catalog_is_sent_only_after_fresh_admission() {
             let row = culprit_mssql_knowledge::catalog::reads::columns::fixture::row();
             tables.map(|table| replace(&row, &[("object_id", Val::Int(table))])).collect()
         };
-        let objects = known_objects(CatalogRead::Columns, &columns(1..=52)).unwrap();
+        let objects = known_objects(CatalogRead::Columns, &columns(1..=52));
         let batches = vec![
             Ok(ReadBatch { rows: objects.clone(), complete: true }),
             Ok(ReadBatch { rows: columns(1..=23), complete: false }),
@@ -371,7 +375,10 @@ struct CountedTables;
 #[async_trait::async_trait]
 impl CatalogRecipe for CountedTables {
     type Layout = <Tables as CatalogRecipe>::Layout;
-    const READ: CatalogRead = CatalogRead::Tables;
+    type Row = CatalogRow;
+    const SOURCE: &'static str = Tables::SOURCE;
+    const WITHOUT_RIGHTS: WithoutRights = Tables::WITHOUT_RIGHTS;
+    const LIST: Option<CatalogRead> = Tables::LIST;
     async fn layout<R: SqlServerSession>(&self, io: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
         Tables.layout(io, budget).await
     }

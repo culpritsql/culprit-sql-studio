@@ -47,7 +47,7 @@ pub(crate) async fn plan_question() -> (CollectionRequest, StreamScript) {
 }
 async fn fixture(total: u32, failure: Failure) -> (Source, CollectionRequest, CachedStatementContext, Arc<ReadTrace>) {
     let (request, selected, script) = asked(total, failure).await;
-    let (source, trace) = bind(CacheRead::RetainedPlans, &request, script);
+    let (source, trace) = bind(&request, script);
     (source, request, selected, trace)
 }
 async fn asked(total: u32, failure: Failure) -> (CollectionRequest, CachedStatementContext, StreamScript) {
@@ -191,7 +191,7 @@ pub(crate) async fn statements_question() -> (CollectionRequest, StreamScript) {
 #[tokio::test]
 async fn the_statements_that_an_incident_names_come_back_through_the_installed_source() {
     let (request, script) = statements_question().await;
-    let (mut source, _) = bind(CacheRead::StatementDefinitions, &request, script);
+    let (mut source, _) = bind(&request, script);
     let initial = source.describe().await.unwrap();
     initial.matches_request(&request).unwrap();
     assert_eq!(consume(&mut source).await.unwrap().len(), 1);

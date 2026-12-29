@@ -30,7 +30,6 @@ use ts_rs::TS;
 /// The snapshot keeps its tagged dataset for hashing. Only the engine projection
 /// may select a cache dataset, including shared retained definitions.
 pub struct StatementSnapshot<'a, D> {
-    pub selection: CacheRead,
     pub snapshot: &'a StateSnapshotDescription<D>,
     pub target: &'a CollectionTarget,
     pub partition: &'a SourcePartition,
@@ -77,7 +76,6 @@ where
     fn statement_snapshot(&self) -> Option<StatementSnapshot<'_, Self::Dataset>> {
         let (target, partition) = self.target_partition();
         Some(StatementSnapshot {
-            selection: self.cache_read()?,
             snapshot: self.operational_header()?,
             target,
             partition,
@@ -92,29 +90,12 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     pub(crate) fn cache_measurement(&self) -> Option<CacheRead> {
         match self {
             Self::MssqlCachedRuntime(_) => Some(CacheRead::Runtime),
-            Self::MssqlStatementGrants(_) => Some(CacheRead::StatementGrants),
             _ => None,
         }
     }
 }
 
 impl CacheRead {
-    /// Runtime observations can name a different physical source from the logical reader.
-    /// Statement grants are an instance-local read with a fixed, single native source.
-    pub(in crate::plan_cache) fn accepts_point_source(self, source: &impl CollectionSource, original: &str) -> bool {
-        let (target, partition) = source.target_partition();
-        valid_cache_target(target)
-            && match self {
-                Self::Runtime => true,
-                Self::StatementGrants => {
-                    source.source_name() == self.name()
-                        && original == self.source()
-                        && matches!(partition, SourcePartition::InstanceLocal { .. })
-                }
-                Self::Definitions | Self::StatementDefinitions | Self::RetainedPlans => false,
-            }
-    }
-
     /// Check in both directions. A cache dataset cannot carry unrelated measurements,
     /// and a cache point cannot move to another stream with the same physical label.
     pub(crate) fn require_row<Request, Source, Row>(
@@ -124,7 +105,7 @@ impl CacheRead {
     ) -> Result<()> {
         let fits = match own.and_then(MssqlFact::cache_measurement) {
             Some(measured) => measured.accepts_sample(source, sample),
-            None => source.cache_read().is_none(),
+            None => source.cache_read().is_none() && crate::reads::may_hold(source, own, sample),
         };
         if fits {
             Ok(())
@@ -137,7 +118,8 @@ impl CacheRead {
         source.cache_read() == Some(self)
             && source.is_plain()
             && sample.is_plain_at(culprit_model::MeasurementScope::Database)
-            && self.accepts_point_source(source, sample.source.as_str())
+            // The rows can name another physical source than the read.
+            && valid_cache_target(source.target_partition().0)
     }
 }
 
@@ -337,13 +319,13 @@ impl StatementInput {
         match read {
             CacheRead::Runtime => Some(Self::Runtime),
             CacheRead::Definitions | CacheRead::RetainedPlans => Some(Self::Definitions),
-            CacheRead::StatementGrants | CacheRead::StatementDefinitions => None,
+            CacheRead::StatementDefinitions => None,
         }
     }
 
     pub fn snapshot<S: StatementSource>(self, source: &S) -> Option<StatementSnapshot<'_, S::Dataset>> {
         let read = source.statement_snapshot()?;
-        (read.plain && Self::classify(read.selection)? == self).then_some(read)
+        (read.plain && Self::classify(source.cache_read()?)? == self).then_some(read)
     }
 }
 
@@ -352,7 +334,7 @@ pub fn cached_statement_read_key<S: StatementSource>(read_id: &str, description:
     let read = description.statement_snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     let snapshot = read.snapshot;
     if !valid_digest(read_id)
-        || StatementInput::classify(read.selection).is_none()
+        || description.cache_read().and_then(StatementInput::classify).is_none()
         || !read.is_valid()
         || !description.partition_is_consistent()
     {

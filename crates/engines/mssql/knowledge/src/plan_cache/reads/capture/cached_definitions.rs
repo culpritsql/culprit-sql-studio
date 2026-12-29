@@ -7,6 +7,7 @@ use crate::plan_cache::reads::cached_definitions::{
     self,
     listed::{self, Ranking, STATEMENTS_PER_LIST},
 };
+use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::plan_cache::runtime::CachedStatementLocator;
 use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
@@ -45,7 +46,8 @@ impl Layout {
 #[async_trait::async_trait]
 impl CacheRecipe for CachedDefinitions {
     type Layout = Layout;
-    const READ: CacheRead = CacheRead::Definitions;
+    type Row = CacheRow;
+    const SOURCE: &'static str = CacheRead::Definitions.source();
     fn require_platform(&self, context: &crate::local_source::Context) -> Result<()> {
         super::require_type_schema(context)
     }
@@ -94,6 +96,12 @@ impl CacheRecipe for CachedDefinitions {
     ) -> Result<CacheRow, RowError> {
         let read = cached_definitions::original(row, &layout.limits, Some(origin), layout.engine)?;
         Ok(CacheRow::Definition(Box::new(read)))
+    }
+    fn records_role() -> bool {
+        CacheRead::Definitions.records_role()
+    }
+    fn counted_statement(row: &mut CacheRow) -> Option<&mut CachedStatementIdentity> {
+        row.counted_statement()
     }
     fn observe_batch(&self, _: &[NativeRow], layout: &mut Self::Layout) -> Result<()> {
         layout.pages.begin_batch();

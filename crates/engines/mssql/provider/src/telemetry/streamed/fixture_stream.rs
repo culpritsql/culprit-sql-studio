@@ -64,6 +64,14 @@ impl NativeStreamRead for StreamingRead {
         self.batches.pop_front().expect("unexpected native batch")
     }
 }
+pub(super) fn identity() -> Rec {
+    Rec::of(&[
+        ("database_name", Val::Text("sample".into())),
+        ("incarnation", Val::Text("logical-guid".into())),
+        ("physical_incarnation", Val::Text("physical-guid".into())),
+        ("updateability", Val::Text("READ_WRITE".into())),
+    ])
+}
 pub(super) fn clock(at: &str) -> Rec {
     Rec::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(1))])
 }

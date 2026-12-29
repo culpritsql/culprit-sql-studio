@@ -27,9 +27,9 @@ use culprit_protocol::{
 #[test]
 fn every_scope_says_which_rows_it_holds() {
     let facts = include_str!("../../facts.rs");
-    let variants = facts.split_once("pub enum MssqlFact").unwrap().1.split_once("\n}\n").unwrap().0;
+    let variants = facts.split_once("pub enum MssqlFact").unwrap().1.split_once("\n        }\n").unwrap().0;
     let name = |line: &str| {
-        let line = line.strip_prefix("    ")?;
+        let line = line.strip_prefix("            ")?;
         let end = line.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(line.len());
         line.starts_with(|c: char| c.is_ascii_uppercase()).then(|| line[..end].to_owned())
     };

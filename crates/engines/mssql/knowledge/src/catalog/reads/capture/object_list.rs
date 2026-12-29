@@ -45,9 +45,8 @@ impl Owner {
         Self { types, number: "parent_id" }
     }
 
-    /// None for the operation counters, which the server doesn't sort.
-    const fn of(read: CatalogRead) -> Option<Self> {
-        Some(match read {
+    const fn of(read: CatalogRead) -> Self {
+        match read {
             CatalogRead::Tables | CatalogRead::Columns | CatalogRead::Statistics | CatalogRead::Partitions => {
                 Self::object("'U'")
             }
@@ -55,20 +54,19 @@ impl Owner {
             CatalogRead::Objects => Self::object(OBJECT_TYPES),
             CatalogRead::ForeignKeys | CatalogRead::CheckConstraints => Self::parent("'U'"),
             CatalogRead::Triggers => Self::parent("'U','V'"),
-            CatalogRead::IndexOperations => return None,
-        })
+        }
     }
 }
 
 /// The statement that asks which objects there are.
-pub(crate) fn objects_sql(read: CatalogRead) -> Option<String> {
-    Owner::of(read).map(|owner| object_numbers(owner.types))
+pub(crate) fn objects_sql(read: CatalogRead) -> String {
+    object_numbers(Owner::of(read).types)
 }
 
 /// The number of the object that a row of this catalog belongs to.
 #[cfg(any(test, feature = "native-test-support"))]
-pub(super) fn object_of(read: CatalogRead, row: &NativeRow) -> Option<Object> {
-    Some(code(row, Owner::of(read)?.number).unwrap())
+pub(super) fn object_of(read: CatalogRead, row: &NativeRow) -> Object {
+    code(row, Owner::of(read).number).unwrap()
 }
 
 pub(super) struct ObjectList {
@@ -84,8 +82,7 @@ pub(super) struct ObjectList {
 }
 
 impl ObjectList {
-    /// None if the catalog has no order.
-    pub(super) fn new(read: CatalogRead, budget: &CollectionBudget) -> Option<Self> {
+    pub(super) fn new(read: CatalogRead, budget: &CollectionBudget) -> Self {
         let rows = kept_rows(budget);
         let setup = AUTHORITY_AND_RECHECK + u32::from(read == CatalogRead::Indexes);
         let limits = ListLimits {
@@ -95,14 +92,14 @@ impl ObjectList {
             rows,
             slow_statement: SlowStatement::LosesTheList,
         };
-        Some(Self {
-            owner: Owner::of(read)?,
+        Self {
+            owner: Owner::of(read),
             parts: ListInParts::new(limits),
             objects: Vec::new(),
             at: None,
             room: CaptureRoom::new(rows, budget),
             limit: rows + 1,
-        })
+        }
     }
 
     pub(super) fn statement(&self, about: impl FnOnce(CatalogWindow) -> String) -> Result<StreamQuery> {

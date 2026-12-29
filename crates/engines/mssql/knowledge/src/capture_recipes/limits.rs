@@ -141,7 +141,7 @@ fn query_history(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-pub(super) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
+pub(crate) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
     const CATALOG_READER_QUERIES: u32 = 12;
     CollectionBudget {
         max_queries: requested.max_queries.min(CATALOG_READER_QUERIES),

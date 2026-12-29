@@ -1,8 +1,5 @@
 //! Bind the qualified SQL Server catalog read to the installed snapshot format.
 
-use culprit_core::telemetry::NativeDataset;
-use culprit_mssql::dataset::MssqlDataset;
-
 use super::MssqlFact;
 use culprit_core::{
     Observation, ObservationBody,
@@ -14,16 +11,16 @@ use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::catalog::capture::{CatalogHeader, CatalogRead, CatalogRow};
 pub(crate) const fn catalog_dataset(read: CatalogRead) -> SnapshotDataset {
-    read.dataset(NativeDataset::Mssql(MssqlDataset::IndexOperations))
+    read.dataset()
 }
 
-pub(crate) struct CatalogBinding;
+pub(crate) struct CatalogBinding(CatalogRead);
 pub(crate) fn prepare_catalog_capture(request: &CollectionRequest, read: CatalogRead) -> Result<CatalogBinding> {
     request.validate()?;
     request.subject.require_database()?;
     match &request.selection {
         CollectionSelection::Snapshot { dataset, input: None } if *dataset == catalog_dataset(read) => {
-            Ok(CatalogBinding)
+            Ok(CatalogBinding(read))
         }
         _ => Err(CollectionStop::InvalidPage.error()),
     }
@@ -33,23 +30,23 @@ impl PageBinding<BuiltinCaptureFiles, CatalogHeader, CatalogRow> for CatalogBind
         Ok(CollectionDescription::of_read(
             header.target.clone(),
             header.partition.clone(),
-            header.read.name(),
+            self.0.name(),
             SourceObservation::paged(PagedSnapshotDescription {
-                dataset: catalog_dataset(header.read),
+                dataset: catalog_dataset(self.0),
                 observed_from: header.observed_from.clone(),
-                sources: vec![header.read.source().into()],
+                sources: vec![self.0.source().into()],
             }),
         ))
     }
-    fn record(&self, row: CatalogRow, header: &CatalogHeader, _: &CollectionDescription) -> Result<SnapshotRecord> {
+    fn record(&self, row: CatalogRow, _: &CatalogHeader, _: &CollectionDescription) -> Result<SnapshotRecord> {
         let complete_scope = row.complete_scope();
         let fact = MssqlFact::from(row);
-        if fact.catalog_read() != Some(header.read) {
+        if fact.catalog_read() != Some(self.0) {
             return Err(CollectionStop::InvalidPage.error());
         }
-        let source = header.read.source();
+        let source = self.0.source();
         let record =
-            match catalog_dataset(header.read).stream() {
+            match catalog_dataset(self.0).stream() {
                 culprit_protocol::TelemetryStream::OperationalSamples => TelemetryRecord::Operational(
                     Observation::sample(source, fact.sample_key()?, ObservationBody::Engine(EngineFact::Mssql(fact))),
                 ),

@@ -2,7 +2,7 @@
 //! Unidentified members can supply partial rows but never continuity across captures.
 use super::{RetainedGrantRead, StatementGrantSnapshot, StatementGrantStatistics, valid_entries};
 use crate::plan_cache::runtime::read::{StatementSnapshot, StatementSource, valid_cache_capture};
-use crate::plan_capture::cache::CacheRead;
+use crate::reads::DeclaredRead;
 use culprit_model::{CaptureIdentity, Result, StateSourceCoverage};
 use culprit_protocol::{CollectionStop, RetainedRecord};
 use serde::Serialize;
@@ -73,8 +73,8 @@ impl<Source: StatementSource> StatementGrantSnapshot<Source> {
         let [coverage] = header.snapshot.sources.as_slice() else { return Err(invalid()) };
         if !valid_cache_capture(&self.capture)
             || !header.plain
-            || header.selection != CacheRead::StatementGrants
-            || !header.selection.accepts_point_source(&self.description, &coverage.source)
+            || !DeclaredRead::StatementGrants.took(&self.description)
+            || coverage.source != DeclaredRead::StatementGrants.source()
             || !header.is_valid()
             || !self.description.partition_is_consistent()
         {
