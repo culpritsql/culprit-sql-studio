@@ -57,7 +57,7 @@ fn typed_native_error_families_and_user_cancellation_have_distinct_outcomes() {
         let mut point =
             ClickHouseObservation::Failure(ClickHouseFailure { exception_name: error.into(), ..original.clone() });
         assert_eq!(point.incident(), expected, "{error}");
-        assert!(!expected.is_some_and(ClickHouseIncident::is_the_work_of_the_query), "{error}: it only met this");
+        assert!(!expected.is_some_and(|incident| incident.declared().words.by_the_query), "{error}: it only met this");
         point.redact_for_sharing(&mut Default::default()).unwrap();
         assert_eq!(point.incident(), expected, "{error}");
         let ClickHouseObservation::Failure(row) = point else { unreachable!() };
@@ -110,7 +110,7 @@ fn a_replica_that_takes_no_writes_opens_an_incident_after_five_minutes() {
             read_seconds: 10_000,
             readonly_start_seconds: lasts.map(|lasts| 10_000 - lasts),
         });
-        point.incident().unwrap().incident_limit().is_reached_by(&point.incident_extent())
+        point.incident().unwrap().declared().limit.is_reached_by(&point.incident_extent())
     };
     for is_session_expired in [0, 1] {
         assert!(!opens(Some(299), is_session_expired, (4, 900)));
@@ -217,7 +217,7 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
         let point = ClickHouseObservation::ExecutionPressure(row.clone());
         assert_eq!(point.incident(), Some(incident));
         assert_eq!(
-            incident.is_the_work_of_the_query(),
+            incident.declared().words.by_the_query,
             value == 64 << 20,
             "{event:?}: what it wrote, or how it waited"
         );
@@ -432,7 +432,7 @@ fn decoded_clickhouse_tables_keep_one_component_and_refuse_invalid_names_before_
 /// Whether so many rows of the same trouble in one read are worth an incident.
 fn worth_an_incident(row: &ClickHouseObservation, times: usize) -> bool {
     let all = std::iter::repeat_n(row.incident_extent(), times).reduce(Extent::and).unwrap();
-    row.incident().expect("it is a trouble").incident_limit().is_reached_by(&all)
+    row.incident().expect("it is a trouble").declared().limit.is_reached_by(&all)
 }
 
 #[test]

@@ -63,7 +63,7 @@ mod workload;
 pub use workload::{CapturedWorkload, ClickHousePopulation};
 mod sharing;
 pub(crate) use incident::table_argument;
-pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident};
+pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident, ClickHouseKind, InClickHouse};
 
 /// Additional pressure counters are governed by the same policy that interprets them.
 pub fn clickhouse_profile_events() -> impl Iterator<Item = &'static str> {

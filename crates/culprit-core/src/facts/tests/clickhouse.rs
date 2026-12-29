@@ -298,7 +298,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             )),
         ));
         assert!(
-            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(ClickHouseOriginalCondition {incident,subject:Some(_)})))) if incident.is_shared_node())
+            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(ClickHouseOriginalCondition {incident,subject:Some(_)})))) if incident.declared().words.of_the_node)
         );
     }
     assert_eq!(source.diagnostic_scope().unwrap().measurement_scope, culprit_model::MeasurementScope::Node);

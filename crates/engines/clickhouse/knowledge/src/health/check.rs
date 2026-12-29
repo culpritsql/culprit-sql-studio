@@ -9,7 +9,7 @@ use culprit_check_kit::{
     ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
 };
 use culprit_model::{
-    EngineId, Fix, Result, SectionProvenance, Severity,
+    EngineId, Fix, Result, SectionProvenance,
     finding::{
         Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryPart, QueryRef,
         Subject, SubjectKind,
@@ -86,14 +86,8 @@ enum IncidentContext {
 }
 
 pub(crate) fn verdict(case: &Case) -> Verdict {
-    let severity = match case.incident {
-        ClickHouseIncident::ReplicaReadOnly
-        | ClickHouseIncident::ReplicaSessionExpired
-        | ClickHouseIncident::DistributedSendBlocked => Severity::High,
-        _ => Severity::Medium,
-    };
     Verdict {
-        severity,
+        severity: case.incident.declared().words.severity,
         confidence: Confidence::High,
         actionability: Actionability::OptionalImprovement,
         category: Category::Maintenance,
@@ -198,7 +192,7 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
         },
         facts: FindingFacts {
             catalog_refs: case.relations(),
-            query_part: case.query.is_some().then(|| match case.incident.is_the_work_of_the_query() {
+            query_part: case.query.is_some().then(|| match case.incident.declared().words.by_the_query {
                 true => QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition },
                 false => QueryPart::HadTheTrouble,
             }),
@@ -236,10 +230,10 @@ pub(crate) fn words(case: &Case) -> Words {
         );
     }
     Words {
-        title: case.incident.title().render(),
+        title: (case.incident.declared().words.title)().render(),
         summary: summary.render(),
         caveats,
-        fix: Some(Fix { summary: case.incident.followup().render(), sql: None, cost: None }),
+        fix: Some(Fix { summary: (case.incident.declared().words.next_step)().render(), sql: None, cost: None }),
         verify: vec![verify.render()],
         ..Default::default()
     }

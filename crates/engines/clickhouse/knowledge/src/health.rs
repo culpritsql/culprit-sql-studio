@@ -34,7 +34,7 @@ fn group_incidents<'a>(points: impl Iterator<Item = &'a ClickHouseObservation> +
         if inserts.is_represented(point) {
             continue;
         }
-        let Some(incident) = point.incident().filter(|kind| !kind.is_shared_node()) else { continue };
+        let Some(incident) = point.incident().filter(|kind| !kind.declared().words.of_the_node) else { continue };
         let Some(key) = point.incident_subject() else { continue };
         let group =
             cases.entry(key.clone()).or_insert(Case { point, incident, key, observations: 0, failed_elapsed_ms: 0 });

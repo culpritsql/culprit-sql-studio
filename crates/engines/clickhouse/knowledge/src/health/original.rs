@@ -40,15 +40,16 @@ impl ClickHouseOriginalCondition {
     }
 
     pub fn declared(&self) -> RecordedTrouble {
+        let kind = self.incident.declared();
         RecordedTrouble {
-            limit: self.incident.incident_limit(),
-            responsible: self.incident.responsible(),
+            limit: kind.limit,
+            responsible: kind.responsible,
             trigger: Trigger::Own(self.incident.own_trigger()),
         }
     }
 
     pub fn investigation_label(&self) -> Message {
-        self.incident.followup()
+        (self.incident.declared().words.next_step)()
     }
 
     pub fn allows_recorded_execution(&self) -> bool {
@@ -56,7 +57,8 @@ impl ClickHouseOriginalCondition {
     }
 
     pub fn fits_measurement(&self, measured: MeasurementScope) -> bool {
-        measured == if self.incident.is_shared_node() { MeasurementScope::Node } else { MeasurementScope::Database }
+        let of_the_node = self.incident.declared().words.of_the_node;
+        measured == if of_the_node { MeasurementScope::Node } else { MeasurementScope::Database }
     }
 
     pub fn execution_lookup(
@@ -131,12 +133,12 @@ pub fn recorded_meaning<'a>(
     point: &ClickHouseObservation,
     others: impl IntoIterator<Item = (usize, &'a ClickHouseObservation)>,
 ) -> Option<RecordedMeaning> {
-    let incident = point.incident()?;
+    let words = &point.incident()?.declared().words;
     let beside = others.into_iter().filter_map(|(place, other)| Some((place, context_label(point, other)?)));
     Some(RecordedMeaning {
-        title: incident.title(),
+        title: (words.title)(),
         mechanism: Some(shared_message(point.summary_message())),
-        action: incident.followup(),
+        action: (words.next_step)(),
         verify: shared_message(verification(point)),
         beside: beside.take(MAX_CONTEXT_REFERENCES).collect(),
     })

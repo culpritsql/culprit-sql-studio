@@ -1,5 +1,12 @@
 //! A shared-node warning requires five adjacent, closed native minutes from the current server lifetime.
 use super::*;
+use crate::who;
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit};
+use culprit_model::{Severity, message};
+use culprit_protocol::{
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
 
 const MINUTES: usize = 5;
 const HIGH_CPU: f64 = 0.90;
@@ -48,6 +55,57 @@ impl ClickHousePressureMetric {
             Self::ReplicatedMergeQueue => "replicated-merge-queue",
         }
     }
+}
+
+pub(super) const SUSTAINED: IncidentLimit = IncidentLimit::Decided("the node is under pressure for minutes in a row");
+
+pub const SUSTAINED_CPU: ClickHouseKind = ClickHouseKind {
+    asks: Asks::OwnReport,
+    limit: SUSTAINED,
+    responsible: who::NODE_LOAD,
+    over: IncidentRecovery::Listed(AfterRestart::Over),
+    shown_by: |row| shows(row, ClickHousePressureMetric::QuotaCpu),
+    words: InClickHouse {
+        title: || message!("provider.clickhouse.pressure.cpu.title"),
+        next_step: || message!("provider.clickhouse.pressure.cpu.followup"),
+        severity: Severity::Medium,
+        of_the_node: true,
+        by_the_query: false,
+    },
+};
+
+pub const LOW_MEMORY_HEADROOM: ClickHouseKind = ClickHouseKind {
+    asks: Asks::OwnReport,
+    limit: SUSTAINED,
+    responsible: who::NODE_LOAD,
+    over: IncidentRecovery::Listed(AfterRestart::Over),
+    shown_by: |row| shows(row, ClickHousePressureMetric::MemoryHeadroom),
+    words: InClickHouse {
+        title: || message!("provider.clickhouse.pressure.memory.title"),
+        next_step: || message!("provider.clickhouse.pressure.memory.followup"),
+        severity: Severity::Medium,
+        of_the_node: true,
+        by_the_query: false,
+    },
+};
+
+pub const GROWING_MERGE_QUEUE: ClickHouseKind = ClickHouseKind {
+    asks: Asks::OwnReport,
+    limit: SUSTAINED,
+    responsible: who::PARTS,
+    over: IncidentRecovery::Listed(AfterRestart::GoesOn),
+    shown_by: |row| shows(row, ClickHousePressureMetric::ReplicatedMergeQueue),
+    words: InClickHouse {
+        title: || message!("provider.clickhouse.pressure.merges.title"),
+        next_step: || message!("provider.clickhouse.pressure.merges.followup"),
+        severity: Severity::Medium,
+        of_the_node: true,
+        by_the_query: false,
+    },
+};
+
+fn shows(row: &ClickHouseObservation, metric: ClickHousePressureMetric) -> Option<Extent> {
+    matches!(row, ClickHouseObservation::NodePressure(row) if row.metric == metric).then(|| Extent::times(1))
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]

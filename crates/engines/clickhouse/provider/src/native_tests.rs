@@ -211,7 +211,7 @@ async fn failures_open_an_incident_however_many_there_are() {
         }
         let opens = |rows: &&Vec<&ClickHouseObservation>| {
             let extent = rows.iter().map(|row| row.incident_extent()).reduce(|all, one| all.and(one)).unwrap();
-            rows[0].incident().unwrap().incident_limit().is_reached_by(&extent)
+            rows[0].incident().unwrap().declared().limit.is_reached_by(&extent)
         };
         let counted = read.rows.iter().map(|row| match row {
             ClickHouseObservation::Failure(row) => row.counted.map(|counted| (counted.failures, counted.runs)).unwrap(),
