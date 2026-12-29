@@ -428,6 +428,8 @@ fn client_output_episode_uses_the_producer_source_owner() {
         assert!(episode.is_valid());
         assert_eq!(observe_lookups(|| roster.admit_value(&episode)), (Ok(()), 1, 1, 0));
         assert_eq!(roster.admit_value(&episode.signal), Err(ValueAdmissionError::InvalidValue));
+        let copy = episode.with_questions(Vec::<crate::telemetry::publication::PublishedQuestion>::new());
+        assert_eq!(roster.admit_value(&copy), Ok(()), "nobody could read what the archive shows of it");
 
         let excluding =
             culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();

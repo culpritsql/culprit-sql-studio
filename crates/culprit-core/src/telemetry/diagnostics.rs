@@ -363,7 +363,7 @@ impl DiagnosticSignal {
 /// Bind the journal record to this host's registered signals, reports and follow-ups.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(transparent)]
-#[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_structure)]
+#[engine_owners(validate = Self::validate_admission_structure)]
 pub struct DiagnosticEpisode(
     pub(crate) EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport, SourceReadStages>,
 );
@@ -410,10 +410,6 @@ impl DiagnosticEpisode {
     /// What opened the case.
     pub fn trigger(&self) -> Trigger {
         self.signal.declared().trigger
-    }
-
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        Some(self.scope.target.engine())
     }
 
     fn validate_admission_structure(

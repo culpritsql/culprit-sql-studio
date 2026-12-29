@@ -53,7 +53,7 @@ pub enum TransitionViolation {
 /// sees this same record, including a revision read independently from its checkpoint.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, owner = Self::admission_owner)]
 pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     pub id: String,
     pub scope: DiagnosticScope<Source>,
@@ -467,6 +467,11 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
 }
 
 impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    /// Its signal belongs to the server that it is about. The public copy has to say that too, or nobody can read it.
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
+        Some(self.scope.target.engine())
+    }
+
     /// Whether none of its parts contradicts another one. The public copy has all of these too, so it's asked the same.
     pub(super) fn holds_together(&self) -> bool {
         self.has_valid_ids()
