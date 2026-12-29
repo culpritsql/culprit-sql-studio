@@ -31,7 +31,6 @@ ROOT = Path(__file__).resolve().parents[1]
 UNNOTICED = "UNNOTICED"
 OWN_TESTS = "\n#[cfg(test)]\n"
 BUILT = "target/guards"
-PINNED_COUNT = re.compile(r" *assert_eq!\(\w+\.len\(\), \d+\);")
 PYTHON = (sys.executable, "-B")
 
 FAST = {
@@ -96,10 +95,7 @@ def workplace(root, scratch=None):
 
 
 def with_line(text, step):
-    """Add the step's lines after its anchor, looking only inside the block that `within` opens.
-
-    A step without a line to insert stands for a count to replace: it has to follow the anchor, and stays as
-    it is."""
+    """Add the step's lines after its anchor, looking only inside the block that `within` opens."""
     lines = text.split("\n")
 
     def moved(wanted, problem):
@@ -129,16 +125,12 @@ def with_line(text, step):
         closed = (f"{indent}]", f"{indent}}}")
         end = next((index for index in range(start, end) if lines[index].startswith(closed)), end)
     anchor = only(step["after"], start, end)
-    at = anchor + 1
-    if "insert" in step:
-        shift = (len(lines[anchor]) - len(lines[anchor].lstrip())) - (len(step["after"]) - len(step["after"].lstrip()))
-        inserted = "\n".join(
-            "" if not line.strip() else (" " * shift + line if shift >= 0 else line[min(-shift, len(line) - len(line.lstrip())):])
-            for line in step["insert"].split("\n")
-        ) if shift else step["insert"]
-        lines.insert(at, inserted)
-    elif not PINNED_COUNT.fullmatch("".join(lines[at:at + 1])):
-        raise moved(step["after"], ", followed by a count")
+    shift = (len(lines[anchor]) - len(lines[anchor].lstrip())) - (len(step["after"]) - len(step["after"].lstrip()))
+    inserted = "\n".join(
+        "" if not line.strip() else (" " * shift + line if shift >= 0 else line[min(-shift, len(line) - len(line.lstrip())):])
+        for line in step["insert"].split("\n")
+    ) if shift else step["insert"]
+    lines.insert(anchor + 1, inserted)
     return "\n".join(lines)
 
 
