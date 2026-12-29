@@ -162,12 +162,13 @@ async fn capture(
     cancellation: &CancellationToken,
 ) -> Result<Box<Captured>> {
     active(cancellation)?;
-    let captured = Box::new(
-        Box::pin(
-            captures.capture("owned-metadata-context", request(selection)?, cancellation, move |_| Factory(provider)),
-        )
-        .await?,
-    );
+    let captured =
+        Box::new(
+            Box::pin(captures.capture("owned-metadata-context", request(selection)?, cancellation, move |_| {
+                Factory(provider.clone())
+            }))
+            .await?,
+        );
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
     let (sent, allowed) = (captured.manifest.source_queries, captured.manifest.request.budget.max_queries);
     assert!((1..=allowed).contains(&sent), "{sent} queries of {allowed}");

@@ -159,7 +159,7 @@ async fn capture(
     let factory = FixtureSource::new(endpoint);
     let request = capture_request(CollectionSubject::Database, selection)?;
     let captured = Box::new(
-        Box::pin(captures.capture("owned-serial-tvp-fixture", request, cancellation, move |_| factory)).await?,
+        Box::pin(captures.capture("owned-serial-tvp-fixture", request, cancellation, move |_| factory.clone())).await?,
     );
     let metrics = captured.manifest.read_metrics.as_ref().ok_or_else(|| unexpected())?;
     if metrics.templates.iter().any(|template| template.failures != 0) {

@@ -67,9 +67,11 @@ impl OwnedServer {
     ) -> Box<Captured> {
         let provider: Arc<dyn Provider> = Arc::from(crate::mysql::real_server::provider(&self.specification).unwrap());
         let captured = Box::new(
-            Box::pin(captures.capture(label, request, &CancellationToken::new(), |_| OperationalSource(provider)))
-                .await
-                .unwrap(),
+            Box::pin(
+                captures.capture(label, request, &CancellationToken::new(), |_| OperationalSource(provider.clone())),
+            )
+            .await
+            .unwrap(),
         );
         assert_eq!(captured.manifest.status, CollectionStatus::Complete);
         captured

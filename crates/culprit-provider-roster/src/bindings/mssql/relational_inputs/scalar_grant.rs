@@ -165,6 +165,7 @@ impl ScalarGrantArchive for Archive {
         if slot.is_some() {
             return Err(invalid());
         }
+        let source = OwnedSqlSource(Arc::new(MssqlBinding::bind(provider)));
         let capture = self
             .owner
             .capture_saved(
@@ -172,7 +173,7 @@ impl ScalarGrantArchive for Archive {
                 fixture_capture_route(SAVED_ID),
                 owned_snapshot_request(dataset),
                 cancellation,
-                |_| OwnedSqlSource(MssqlBinding::bind(provider)),
+                |_| source.clone(),
             )
             .await?;
         let native = capture

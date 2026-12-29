@@ -71,13 +71,14 @@ impl PspAcceptanceHost for Host {
 
     async fn archive(&mut self, provider: MssqlProvider, variants: [PspVariant; 2], cancellation: &CancellationToken) {
         let mut owner = OwnedCaptures::new().unwrap();
+        let source = OwnedSqlSource(Arc::new(MssqlBinding::bind(provider)));
         let capture = owner
             .capture_saved(
                 CONNECTION,
                 fixture_capture_route(SAVED_ID),
                 owned_snapshot_request(SnapshotDataset::RetainedPlans),
                 cancellation,
-                |_| OwnedSqlSource(MssqlBinding::bind(provider)),
+                |_| source.clone(),
             )
             .await
             .unwrap();
