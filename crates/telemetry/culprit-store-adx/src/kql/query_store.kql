@@ -22,17 +22,12 @@ Reads
 | project ResourceId,SourceId,IntervalId,IntervalFrom=FirstStart,IntervalUntil=LastEnd,PublishedRevisions,DatabaseIdentified,RangeId=iff(DatabaseIdentified and Comparable,NewestRead,"")
 }
 
-.create-or-alter function $NQueryStoreReads($PARAMETERS) {
-let Newest=$NQueryStoreSelection($ARGS) | where isnotempty(RangeId) | project RangeId;
-$NQueryStorePublished($ARGS) | join kind=leftsemi Newest on RangeId
-}
-
 $RUNTIME_ROWS
 
 $WAIT_ROWS
 
-.create-or-alter function $NQueryStoreExpectedRows($PARAMETERS) {
-let Reads=materialize($NQueryStoreReads($ARGS));
+.create-or-alter function $NQueryStoreExpectedRows(Ranges:(RangeId:string),asof:datetime) {
+let Reads=materialize($NChosenReads(Ranges,asof));
 let Rows=Reads
     | mv-expand Batch=Batches
     | where tobool(Batch.delivery_required)
@@ -45,6 +40,7 @@ Reads
 
 .create-or-alter function $NQueryStoreIntervals($PARAMETERS) {
 let Selection=materialize($NQueryStoreSelection($ARGS));
+let Chosen=toscalar(Selection | where isnotempty(RangeId) | summarize make_set(RangeId));
 let Matched=toscalar($NResourceSelection(resource,asof) | project ResourceId);
 let Unpublished=CulpritQueryRuntimeV1
     | where ContractId == $CONTRACT and ResourceId == Matched and CollectedUntil >= window_from and CollectedUntil <= asof
@@ -52,10 +48,10 @@ let Unpublished=CulpritQueryRuntimeV1
     | summarize IntervalFrom=min(IntervalFrom),IntervalUntil=max(IntervalUntil) by ResourceId,SourceId,IntervalId
     | join kind=leftanti Selection on SourceId,IntervalId
     | project ResourceId,SourceId,IntervalId,IntervalFrom,IntervalUntil,PublishedRevisions=long(0),DatabaseIdentified=true,RangeId="";
-let Runtime=$NQueryStoreRuntimeRows($ARGS) | summarize SeenRuntimeRows=count() by RangeId;
-let Waits=$NQueryStoreWaitRows($ARGS) | summarize SeenWaitRows=count() by RangeId;
+let Runtime=$NQueryStoreRuntimeRows($NListed(Chosen),window_from,asof) | summarize SeenRuntimeRows=count() by RangeId;
+let Waits=$NQueryStoreWaitRows($NListed(Chosen),window_from,asof) | summarize SeenWaitRows=count() by RangeId;
 union Selection,Unpublished
-| join kind=leftouter ($NQueryStoreExpectedRows($ARGS)) on RangeId
+| join kind=leftouter ($NQueryStoreExpectedRows($NListed(Chosen),asof)) on RangeId
 | join kind=leftouter Runtime on RangeId
 | join kind=leftouter Waits on RangeId
 | extend OneRead=isnotempty(RangeId)
@@ -69,17 +65,15 @@ union Selection,Unpublished
 }
 
 .create-or-alter function $NQueryStoreRuntime($PARAMETERS) {
-let Included=$NQueryStoreIntervals($ARGS) | where RuntimeIncluded | project RangeId;
-$NQueryStoreRuntimeRows($ARGS)
-| join kind=leftsemi Included on RangeId
+let Included=toscalar($NQueryStoreIntervals($ARGS) | where RuntimeIncluded | summarize make_set(RangeId));
+$NQueryStoreRuntimeRows($NListed(Included),window_from,asof)
 | project ResourceId,SourceId,IntervalId,IntervalFrom,IntervalUntil,NativeRowId,NativeDimensions,NativeCohort,NativeReferences,QueryDefinitionId,PlanDefinitionId,
     Executions,Metrics,PageServerReads,IsForced,FirstExecutionAt,LastExecutionAt,ReferencesComplete,CollectedFrom,CollectedUntil,RangeId
 }
 
 .create-or-alter function $NQueryStoreWaits($PARAMETERS) {
-let Included=$NQueryStoreIntervals($ARGS) | where WaitsIncluded | project RangeId;
-$NQueryStoreWaitRows($ARGS)
-| join kind=leftsemi Included on RangeId
+let Included=toscalar($NQueryStoreIntervals($ARGS) | where WaitsIncluded | summarize make_set(RangeId));
+$NQueryStoreWaitRows($NListed(Included),window_from,asof)
 | project ResourceId,SourceId,IntervalId,IntervalFrom,IntervalUntil,NativeRowId,NativeDimensions,NativeCohort,NativeReferences,QueryDefinitionId,PlanDefinitionId,
     WaitCategory,WaitCategoryDescription,TimeUnit,TotalWait,AverageWait,MinimumWait,MaximumWait,LastWait,WaitStandardDeviation,ExecutionOutcomeDescription,
     ReferencesComplete,CollectedFrom,CollectedUntil,RangeId

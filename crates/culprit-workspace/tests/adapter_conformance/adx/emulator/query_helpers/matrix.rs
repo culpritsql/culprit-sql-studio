@@ -37,27 +37,26 @@ pub(super) async fn published(emulator: &Emulator, commands: &[String], window: 
     }
 }
 async fn collect(emulator: &Emulator, cases: Vec<Case>) -> Vec<(&'static str, Result<u64>)> {
-    let mut outcomes = Vec::new();
-    for case in cases {
-        eprintln!("Owned emulator matrix begin: {}", case.label);
-        let started = std::time::Instant::now();
-        let installed =
-            case.definitions.iter().try_for_each(|command| emulator.management_result(true, command).map(|_| ()));
+    let installed = cases.iter().map(|case| {
+        case.definitions.iter().try_for_each(|command| emulator.management_result(true, command).map(|_| ()))
+    });
+    let installed = installed.collect::<Vec<_>>();
+    let outcomes = cases.iter().zip(installed).map(async |(case, installed)| {
         let setup_ok = installed.is_ok();
-        let outcome = match installed {
+        let (outcome, elapsed) = match installed {
             Ok(()) => query_count(emulator, &case.call).await,
-            Err(error) => Err(error),
+            Err(error) => (Err(error), Duration::ZERO),
         };
         eprintln!(
             "Owned emulator matrix outcome: {}",
             json!({
                 "case":case.label,"fixture_state":"published","setup_ok":setup_ok,"count":outcome.as_ref().ok(),
-                "error":outcome.as_ref().err().map(|error|error.code),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
+                "error":outcome.as_ref().err().map(|error|error.code),"client_elapsed_ms":elapsed.as_secs_f64()*1000.0,
             })
         );
-        outcomes.push((case.label, outcome));
-    }
-    outcomes
+        (case.label, outcome)
+    });
+    join_all(outcomes).await
 }
 fn ladder(window: &Window<'_>) -> Vec<Case> {
     [
@@ -78,20 +77,21 @@ fn ladder(window: &Window<'_>) -> Vec<Case> {
     .map(|(label, call)| Case { label, call, definitions: vec![] })
     .collect()
 }
-async fn query_count(emulator: &Emulator, call: &str) -> Result<u64> {
-    let table = emulator
-        .query(QueryRequest {
+async fn query_count(emulator: &Emulator, call: &str) -> (Result<u64>, Duration) {
+    let (table, elapsed) = emulator
+        .ask(QueryRequest {
             text: format!("{call} | summarize N=count()"),
             parameters: BTreeMap::new(),
             columns: vec![Column { column_name: "N".into(), column_type: "long".into() }],
             row_limit: 10_000,
             byte_limit: culprit_store_adx::response::MAX_RESPONSE_BYTES,
         })
-        .await?;
-    if table.rows.len() != 1 {
-        return Err(DeliveryProblem::Integrity.error());
-    }
-    table.rows[0].first().and_then(Value::as_u64).ok_or_else(|| DeliveryProblem::Integrity.error())
+        .await;
+    let only = |table: QueryTable| match table.rows.as_slice() {
+        [row] => row.first().and_then(Value::as_u64),
+        _ => None,
+    };
+    (table.and_then(|table| only(table).ok_or_else(|| DeliveryProblem::Integrity.error())), elapsed)
 }
 fn alias(name: &str, target: &str, operator: &str) -> String {
     format!(

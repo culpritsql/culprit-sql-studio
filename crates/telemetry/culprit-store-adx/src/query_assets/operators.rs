@@ -103,9 +103,9 @@ union
 (Collection | project ResourceId,LogicalSourceId,Kind="collection",Value=iff(State == "stale",1.0,0.0)),
 (Collection | where ResourceKind == "database" and State != "no-longer-read" and isnotnull(UsualSeconds) | join kind=leftanti Diagnosed on ResourceId | project ResourceId,LogicalSourceId="",Kind="diagnosis-unavailable",Value=1.0),
 ({n}HeldBackIncidents({from},now()) | project ResourceId,LogicalSourceId="",EpisodeId,Incident,Kind="{held_back}",Value=1.0),
-(print ResourceId="",LogicalSourceId="",Kind="namespace-unavailable",Value=1.0 | where toscalar(States | count) == 0),
-(print ResourceId="",LogicalSourceId="",Kind="acquisition-unavailable",Value=1.0 | where toscalar(Collection | count) == 0 and toscalar(States | count) > 0),
-(print ResourceId="",LogicalSourceId="",Kind="arrival-time-unavailable",Value=1.0 | where toscalar({n}UndatedArrivals(now()) | count) > 0)
+(States | count | where Count == 0 | project ResourceId="",LogicalSourceId="",Kind="namespace-unavailable",Value=1.0),
+(States | summarize All=count(),Collected=countif(SourceName !in ({local})) | where All > 0 and Collected == 0 | project ResourceId="",LogicalSourceId="",Kind="acquisition-unavailable",Value=1.0),
+({n}UndatedArrivals(now()) | count | where Count > 0 | project ResourceId="",LogicalSourceId="",Kind="arrival-time-unavailable",Value=1.0)
 | summarize Value=max(Value) by ResourceId,LogicalSourceId,EpisodeId,Incident,Kind
 | join kind=leftouter ({n}Names(now())) on ResourceId
 | project ConnectionAlias,ResourceId,LogicalSourceId,EpisodeId,Incident,Kind,Value"#,

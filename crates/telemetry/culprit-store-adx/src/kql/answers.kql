@@ -8,7 +8,7 @@ CulpritPublishedV1($CONTRACT,$STORE,Matched,max_of($FROM,window_from-$OPEN_FOR),
 .create-or-alter function $NAnswerCases($PARAMETERS) {
 $RANKED_CASES
 Ranked
-| extend Cases=toscalar(Ranked | count)
+$WITH_TOTAL
 | where Rank <= $MOST
 | project Rank,Cases,Kind,CaseId,IsOpen,ConfiguredRules,Score,SeenFrom,SeenUntil,Readings,RangeId,BatchId,RowOrdinal
 }
@@ -19,10 +19,12 @@ $FINDING_ROWS
 
 .create-or-alter function $NAnswersAt($PARAMETERS) {
 let Listed=materialize($NAnswerCases($ARGS));
-let Incidents=$NAnswerIncidentRows((Listed | where Kind == "incident" | distinct RangeId),$ARGS)
+// The reads of both kinds. The join at the end takes only the rows that are listed.
+let Chosen=toscalar(Listed | summarize make_set(RangeId));
+let Incidents=$NAnswerIncidentRows($NListed(Chosen),$ARGS)
     | extend Kind="incident",Summary=VictimSummary,Action=DeveloperAction,Fix=dynamic(null),Verification=pack_array(Verification)
     | project Kind,Summary,Action,Fix,Verification,$SHARED;
-let Findings=$NAnswerFindingRows((Listed | where Kind == "finding" | distinct RangeId),$ARGS)
+let Findings=$NAnswerFindingRows($NListed(Chosen),$ARGS)
     | extend Kind="finding",Action=tostring(DeveloperAction.summary),Fix=DeveloperAction
     | project Kind,Summary,Action,Fix,Verification,$SHARED;
 Listed

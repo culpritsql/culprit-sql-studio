@@ -8,6 +8,7 @@ use crate::adapter_conformance::arrivals::{
     assert_new_deadlocks, assert_told, databases, deadlocks_arriving, held_back,
 };
 use culprit_evidence::analytical::query_helpers::operators::{HELD_BACK_INCIDENT, NAMED_INCIDENT, OTHER_INCIDENTS};
+use futures_util::future::join_all;
 
 const TABLES: [&str; 3] = ["CulpritPublishedRangesV1", "CulpritIncidentsV1", "CulpritFindingsV1"];
 
@@ -112,8 +113,8 @@ pub(super) async fn number(server: &Server, query: &str) -> i64 {
     server.values(format!("SELECT {query} AS N"), BTreeMap::new(), &[("N", "Int64")]).await[0][0].as_i64().unwrap()
 }
 
-/// What each alert says about each database after each step.
-async fn assert_all_told(server: &Server, steps: &[i64; STEPS + 1]) {
+/// Which incidents and deadlocks of the whole fleet are new in each step.
+async fn assert_fleet_told(server: &Server, steps: &[i64; STEPS + 1]) {
     for (step, times) in steps.windows(2).enumerate() {
         let history = format!(
             "SELECT ConnectionAlias,toUInt64(Revision) AS Number,toUInt64(ConfiguredRules) AS Current FROM PilotNewIncidentWindow(from=fromUnixTimestamp64Nano({}),until=fromUnixTimestamp64Nano({}),asof=fromUnixTimestamp64Nano({}))",
@@ -130,19 +131,28 @@ async fn assert_all_told(server: &Server, steps: &[i64; STEPS + 1]) {
         let new = server.values(query, BTreeMap::new(), &[("EventPosition", "String")]).await;
         assert_new_deadlocks(step, new.iter().map(|row| row[0].as_str().unwrap().to_owned()).collect());
     }
-    for database in databases() {
-        for (step, times) in steps.windows(2).enumerate() {
-            for (alert, view) in [(Alert::Incidents, "NewIncidents"), (Alert::Findings, "NewHighFindings")] {
-                let [from, until] = [times[0], times[1]].map(|at| format!("fromUnixTimestamp64Nano({at})"));
-                let query = format!(
-                    "SELECT CaseId,toUInt64(Cases) AS Cases FROM Pilot{view}(resource='{database}',from={from},until={until},asof={until}) ORDER BY Rank"
-                );
-                let told = server.values(query, BTreeMap::new(), &[("CaseId", "String"), ("Cases", "UInt64")]).await;
-                let told = told.iter().map(|row| (row[0].as_str().unwrap().to_owned(), row[1].as_u64().unwrap()));
-                assert_told(database, step, alert, &told.collect::<Vec<_>>());
-            }
-        }
-    }
+}
+
+/// What each alert says about each database after each step.
+async fn assert_databases_told(server: &Server, steps: &[i64; STEPS + 1]) {
+    let asked = databases().into_iter().flat_map(|database| {
+        let steps = steps.windows(2).enumerate();
+        steps.flat_map(move |step| [(database, step, Alert::Incidents), (database, step, Alert::Findings)])
+    });
+    let answered = asked.map(async |(database, (step, times), alert)| {
+        let view = match alert {
+            Alert::Incidents => "NewIncidents",
+            Alert::Findings => "NewHighFindings",
+        };
+        let [from, until] = [times[0], times[1]].map(|at| format!("fromUnixTimestamp64Nano({at})"));
+        let query = format!(
+            "SELECT CaseId,toUInt64(Cases) AS Cases FROM Pilot{view}(resource='{database}',from={from},until={until},asof={until}) ORDER BY Rank"
+        );
+        let told = server.values(query, BTreeMap::new(), &[("CaseId", "String"), ("Cases", "UInt64")]).await;
+        let told = told.iter().map(|row| (row[0].as_str().unwrap().to_owned(), row[1].as_u64().unwrap()));
+        assert_told(database, step, alert, &told.collect::<Vec<_>>());
+    });
+    join_all(answered).await;
 }
 
 /// The query of one of the alarms, and the limits that it sets for itself.
@@ -205,10 +215,15 @@ async fn an_alert_tells_once_what_arrived_whenever_it_happened() {
     let over = server.values(over, BTreeMap::new(), &columns).await;
     assert_eq!(over, [[json!(false), json!(first_seen * 60), json!(last_seen * 60)]], "it says that it's over");
 
-    assert_all_told(&server, &steps).await;
-    // The first arrival stays the first when the server merges the parts.
+    assert_fleet_told(&server, &steps).await;
+    assert_databases_told(&server, &steps).await;
+    // The first arrival stays the first when the server merges the parts: every row keeps every value, also its arrival.
+    let stored =
+        || TABLES.map(|table| server.send(&format!("SELECT count(),sum(cityHash64(*)) FROM {table}"), &[], 30));
+    let before = stored();
     for table in TABLES {
         server.execute(&format!("OPTIMIZE TABLE {table} FINAL"));
     }
-    assert_all_told(&server, &steps).await;
+    assert_eq!(stored(), before);
+    assert_fleet_told(&server, &steps).await;
 }

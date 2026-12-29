@@ -1,6 +1,6 @@
 //! One read for everything that Culprit has to say about a window: incidents and findings alike, the worst first. The first
 //! step looks only at small columns, and the second reads the whole rows of the cases that are returned.
-use super::{ranked_cases::Analyses, split, string};
+use super::{WITH_TOTAL, ranked_cases::Analyses, split, string};
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
     query_helpers::{QueryHelperBinding, render_friendly_query},
@@ -37,6 +37,7 @@ pub(super) fn commands(catalog: &SchemaCatalog, binding: &QueryHelperBinding) ->
             ("$INCIDENT_ROWS", rows(TelemetryStream::DerivedIncidents, "AnswerIncidentRows")?),
             ("$FINDING_ROWS", rows(TelemetryStream::DerivedFindings, "AnswerFindingRows")?),
             ("$RANKED_CASES", analyses.ranked_cases()?),
+            ("$WITH_TOTAL", WITH_TOTAL.into()),
             ("$SHARED", SHARED.into()),
             ("$N", n.clone()),
             ("$CONTRACT", contract.clone()),

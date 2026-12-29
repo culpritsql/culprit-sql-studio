@@ -402,6 +402,72 @@ fn publication_and_eligibility_are_single_pass_without_self_joins_and_alerts_mat
     );
 }
 
+/// Kusto documents that `materialize` keeps rows for the rest of a query, but not that a `toscalar` can use them as well. To
+/// work them all out again only to count them is easy to write, so each `toscalar` has to be meant.
+#[test]
+fn a_view_works_nothing_out_again_only_to_count_it() {
+    let assets = configured(binding()).unwrap();
+    // A list that several filters need is worked out for all of them.
+    let single = |command: &str| {
+        let all = command.lines().filter(|line| line.contains("toscalar(")).count();
+        all - command.matches(" | summarize make_set(").count()
+    };
+    let used = assets.commands.iter().filter(|command| command.contains("toscalar(")).map(|command| {
+        let name = defined_by(command).strip_prefix("Pilot").unwrap();
+        (name, single(command))
+    });
+    let used = used.filter(|(_, single)| *single > 0);
+    // The first two need the oldest time to look back to, and the others the one database that has a label.
+    let meant = [
+        ("HeadBasis", 1),
+        ("IncidentCounts", 1),
+        ("NewFindings", 1),
+        ("QueryStorePublished", 1),
+        ("QueryStoreIntervals", 1),
+        ("AnswerReads", 1),
+    ];
+    assert_eq!(used.collect::<Vec<_>>(), meant);
+    for (name, alert) in [("incidents", "NewIncidents("), ("findings", "NewHighFindings(")] {
+        let alert = assets.commands.iter().find(|command| command.contains(&format!("function Pilot{alert}"))).unwrap();
+        assert!(alert.trim_end().ends_with("| order by Rank asc\n}"), "the worst of the new {name} come first");
+    }
+}
+
+/// Kusto works out a query inside of `in (...)` again wherever the filter stands. The functions that take a table of reads
+/// filter by it in several places, and call each other, so a query that is given to one runs many times. Give them a list.
+#[test]
+fn whoever_asks_for_some_reads_has_worked_out_which_ones() {
+    let assets = configured(binding()).unwrap();
+    let takes_reads = |command: &&String| {
+        let parameters = command.split_once(" function ").unwrap().1.split_once('{').unwrap().0;
+        parameters.contains(":(RangeId:string)") && !command.contains("=toscalar(Ranges |")
+    };
+    let takers = assets.commands.iter().filter(takes_reads).map(|command| defined_by(command)).collect::<Vec<_>>();
+    assert!(takers.len() >= 10, "{takers:?}");
+    let mut given = Vec::new();
+    for command in &assets.commands {
+        let body = command.split_once('{').unwrap().1;
+        for taker in &takers {
+            let start = format!("{taker}(");
+            let first = body.split(start.as_str()).skip(1).map(|call| call.split([',', ')']).next().unwrap());
+            let queries = first.filter(|argument| !argument.starts_with("PilotListed("));
+            given.extend(queries.map(|argument| (defined_by(command), argument)));
+        }
+    }
+    given.sort_unstable();
+    given.dedup();
+    let passes_on = |(_, argument): &(&str, &str)| matches!(*argument, "Ranges" | "Chosen");
+    given.retain(|call| !passes_on(call) || call.0 == "PilotEpisodeRows");
+    // Each of these reads one table once, and the number of its reads can grow with the whole history.
+    let meant = [
+        ("PilotEpisodeRows", "Ranges"),
+        ("PilotIncompleteIncidents", "Later"),
+        ("PilotNewPublications", "Arrived"),
+        ("PilotPossiblyOpen", "SaidIn"),
+    ];
+    assert_eq!(given, meant);
+}
+
 fn defined_by(command: &str) -> &str {
     command.split_once(" function ").unwrap().1.split_once('(').unwrap().0
 }
@@ -530,10 +596,11 @@ fn an_alert_uses_its_own_archives_arrivals_before_choosing_an_interpretation() {
         assert!(arrivals.contains(&format!("{key} == ")), "{key}");
     }
     let incidents = function("NewIncidentWindow");
-    assert!(incidents.contains("PilotFirstArrivals(Eligible) | where FirstArrivedAt <= asof"));
+    assert!(incidents.contains("PilotFirstArrivals(PilotListed(Ranges)) | where FirstArrivedAt <= asof"));
     let findings = function("NewFindings");
     assert!(findings.contains("ArrivedAt < window_until and JudgedReadUntil >= window_from-24*1h"));
     assert!(findings.contains("let JudgedReads=materialize(AlertReads"));
-    assert!(findings.contains("PilotChosenFindings(Arrived,asof)"));
+    assert!(findings.contains("let ArrivedReads=toscalar(Arrived | "));
+    assert!(findings.contains("PilotChosenFindings(PilotListed(ArrivedReads),asof)"));
     assert_eq!(findings.matches("PilotAnalysisReads(asof)").count(), 1);
 }

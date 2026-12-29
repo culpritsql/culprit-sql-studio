@@ -1,5 +1,5 @@
 let Turns=materialize(JudgedReads
-    | where JudgedRead in ((JudgedReads | summarize Ranges=count() by JudgedRead | where Ranges > 1 | project JudgedRead))
+    | join kind=leftsemi (JudgedReads | summarize Ranges=count() by JudgedRead | where Ranges > 1) on JudgedRead
     | order by JudgedRead asc,$SHOWN_FIRST
     | extend NewRead=JudgedRead != prev(JudgedRead),
         NewAnalysis=ConfiguredRules != prev(ConfiguredRules) or RecordedAt != prev(RecordedAt) or AnalysisId != prev(AnalysisId)

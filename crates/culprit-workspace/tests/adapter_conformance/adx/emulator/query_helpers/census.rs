@@ -12,16 +12,14 @@ pub(crate) struct RawBatch {
     pub row_count: usize,
 }
 pub(super) async fn assert_raw_cohorts(emulator: &Emulator, analyzer: &ComponentVersion, rules: &str) {
-    let mut cases = 0;
-    let mut rows = 0;
-    for batch in raw_batches(analyzer, rules) {
-        cases += batch.cases.len();
-        rows += batch.row_count;
-        let actual = emulator.query(batch.request).await.expect("bounded raw census request").rows;
-        assert_eq!(
-            actual, batch.expected,
-            "compact KQL must match the independent oracle in every complete cohort batch"
-        );
+    let batches = raw_batches(analyzer, rules);
+    let cases = batches.iter().map(|batch| batch.cases.len()).sum::<usize>();
+    let rows = batches.iter().map(|batch| batch.row_count).sum::<usize>();
+    let answered = join_all(batches.into_iter().map(async |RawBatch { request, expected, .. }| {
+        (emulator.query(request).await.expect("bounded raw census request").rows, expected)
+    }));
+    for (actual, expected) in answered.await {
+        assert_eq!(actual, expected, "compact KQL must match the independent oracle in every complete cohort batch");
     }
     eprintln!("Owned emulator compact census matched {cases} raw cohorts ({rows} rows)");
     assert_nonnull_signatures(emulator).await;
@@ -156,29 +154,19 @@ pub(super) async fn assert_published_counts(emulator: &Emulator, asof: &str) {
     let query = format!(
         "{shown} | summarize Originals=count(),Selected=countif(Selected),Missing=countif(Selected and not(HasFirstOriginal))"
     );
-    let counts = emulator
-        .values(
-            query,
-            BTreeMap::new(),
-            ["Originals", "Selected", "Missing"]
-                .into_iter()
-                .map(|name| Column { column_name: name.into(), column_type: "long".into() })
-                .collect(),
-        )
-        .await;
-    let originals = count(
-        emulator,
-        &format!(
-            "{rows}Rows | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion"
-        ),
-    )
-    .await;
-    let heads = count(emulator, &format!("FriendlySmokeHeads({EVERY_EPISODE},datetime({asof}))")).await;
-    let missing = count(emulator,&format!("FriendlySmokeHeads({EVERY_EPISODE},datetime({asof})) | join kind=leftanti (FriendlySmokeConsistentOriginals({EVERY_EPISODE},datetime({asof})) | where Revision == todecimal(1) | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion")).await;
-    assert_eq!(
-        counts,
-        vec![vec![json!(originals), json!(heads), json!(missing)]],
-        "compact census must match genuine published heads and first-original keys"
+    let counts = emulator.values(
+        query,
+        BTreeMap::new(),
+        ["Originals", "Selected", "Missing"]
+            .into_iter()
+            .map(|name| Column { column_name: name.into(), column_type: "long".into() })
+            .collect(),
+    );
+    let originals =
+        format!("{rows}Rows | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion");
+    let heads = format!("FriendlySmokeHeads({EVERY_EPISODE},datetime({asof}))");
+    let missing = format!(
+        "FriendlySmokeHeads({EVERY_EPISODE},datetime({asof})) | join kind=leftanti (FriendlySmokeConsistentOriginals({EVERY_EPISODE},datetime({asof})) | where Revision == todecimal(1) | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion"
     );
     let first_columns: Vec<Column> = [
         ("ResourceId", "string"),
@@ -192,24 +180,33 @@ pub(super) async fn assert_published_counts(emulator: &Emulator, asof: &str) {
     .into_iter()
     .map(|(name, kind)| Column { column_name: name.into(), column_type: kind.into() })
     .collect();
-    let consistent_first = emulator
-        .values(
-            format!(
-                "FriendlySmokeConsistentOriginals({EVERY_EPISODE},datetime({asof})) | where Revision == todecimal(1) | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,OriginalRecordedAt | sort by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc"
-            ),
-            BTreeMap::new(),
-            first_columns.clone(),
-        )
-        .await;
-    let legacy_first = emulator
-        .values(
+    let consistent_first = emulator.values(
+        format!(
+            "FriendlySmokeConsistentOriginals({EVERY_EPISODE},datetime({asof})) | where Revision == todecimal(1) | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,OriginalRecordedAt | sort by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc"
+        ),
+        BTreeMap::new(),
+        first_columns.clone(),
+    );
+    let legacy_first = emulator.values(
             format!(
                 "{rows}Rows | join kind=leftsemi (FriendlySmokeConsistentOriginalKeys(Rows)) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision | where Revision == todecimal(1) | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,OriginalRecordedAt | sort by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc"
             ),
             BTreeMap::new(),
             first_columns,
-        )
-        .await;
+        );
+    let (counts, originals, heads, missing, consistent_first, legacy_first) = tokio::join!(
+        counts,
+        count(emulator, &originals),
+        count(emulator, &heads),
+        count(emulator, &missing),
+        consistent_first,
+        legacy_first
+    );
+    assert_eq!(
+        counts,
+        vec![vec![json!(originals), json!(heads), json!(missing)]],
+        "compact census must match genuine published heads and first-original keys"
+    );
     assert_eq!(
         consistent_first, legacy_first,
         "single-pass ConsistentOriginals must preserve exact first-observation clocks"

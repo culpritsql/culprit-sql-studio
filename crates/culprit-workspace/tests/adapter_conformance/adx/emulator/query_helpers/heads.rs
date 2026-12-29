@@ -2,14 +2,12 @@
 use super::*;
 
 pub(super) async fn assert_selection(emulator: &Emulator, commands: &[String]) {
-    assert_eq!(
-        columns(emulator, "FriendlySmokeHeads").await,
-        columns(emulator, "FriendlySmokeHeadBasis").await,
-        "head selection preserves every original output column and type"
-    );
+    let (heads, basis) =
+        tokio::join!(columns(emulator, "FriendlySmokeHeads"), columns(emulator, "FriendlySmokeHeadBasis"));
+    assert_eq!(heads, basis, "head selection preserves every original output column and type");
     let different_detail =
         format!("iff(DetailSha256 == \"{}\",\"{}\",\"{}\")", "f".repeat(64), "e".repeat(64), "f".repeat(64));
-    for (name, input, expected) in [
+    let cases = [
         (
             "FriendlySmokeHeadDuplicate",
             " | mv-expand CulpritHeadCase=dynamic([0,1]) | project-away CulpritHeadCase".to_owned(),
@@ -30,12 +28,16 @@ pub(super) async fn assert_selection(emulator: &Emulator, commands: &[String]) {
             0,
         ),
         ("FriendlySmokeHeadUnknownClock", " | extend RecordedAt=datetime(null)".to_owned(), 0),
-    ] {
-        let head = head(commands, name, &format!("(FriendlySmokeHeadBasis(Episodes,asof){input})"));
-        emulator.management(true, &head);
-        assert_eq!(count(emulator, &format!("{name}({EVERY_EPISODE},now())")).await, expected, "{name}");
-    }
-    newer_revision_by_other_rules(emulator, commands).await;
+    ];
+    let mut expected = cases
+        .map(|(name, input, rows)| {
+            let head = head(commands, name, &format!("(FriendlySmokeHeadBasis(Episodes,asof){input})"));
+            emulator.management(true, &head);
+            (format!("{name}({EVERY_EPISODE},now())"), rows, "the heads of this input")
+        })
+        .to_vec();
+    expected.extend(newer_revision_by_other_rules(emulator, commands));
+    assert_counts(emulator, &expected).await;
 }
 async fn columns(emulator: &Emulator, name: &str) -> Vec<Vec<Value>> {
     emulator
@@ -56,7 +58,7 @@ fn head(commands: &[String], name: &str, input: &str) -> String {
     assert_eq!(head.matches("FriendlySmokeHeadBasis(Episodes,asof)").count(), 1);
     head.replacen("FriendlySmokeHeadBasis(Episodes,asof)", input, 1)
 }
-async fn newer_revision_by_other_rules(emulator: &Emulator, commands: &[String]) {
+fn newer_revision_by_other_rules(emulator: &Emulator, commands: &[String]) -> [(String, u64, &'static str); 2] {
     let mut basis = matrix::copied(commands, "FriendlySmokeHeadBasis", "FriendlySmokeHeadRawRevisionBasis");
     let original = "let Rows=OriginalRows;";
     assert_eq!(basis.matches(original).count(), 1);
@@ -67,10 +69,11 @@ async fn newer_revision_by_other_rules(emulator: &Emulator, commands: &[String])
     emulator.management(true, &basis);
     let head = head(commands, "FriendlySmokeHeadOtherRules", "FriendlySmokeHeadRawRevisionBasis(Episodes,asof)");
     emulator.management(true, &head);
-    for (revision, expected) in [(1, 0), (2, 1)] {
-        let call =
-            format!("FriendlySmokeHeadOtherRules({EVERY_EPISODE},now()) | where Revision == todecimal({revision})");
-        let why = "the newest state of an incident is shown, whichever rules analyzed it";
-        assert_eq!(count(emulator, &call).await, expected, "revision {revision}: {why}");
-    }
+    [(1, 0), (2, 1)].map(|(revision, expected)| {
+        (
+            format!("FriendlySmokeHeadOtherRules({EVERY_EPISODE},now()) | where Revision == todecimal({revision})"),
+            expected,
+            "the newest state of an incident is shown, whichever rules analyzed it",
+        )
+    })
 }

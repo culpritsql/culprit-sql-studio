@@ -50,6 +50,9 @@ pub struct QueryRequest {
 impl QueryRequest {
     /// Encode a request after checking the adapter's query and response budgets.
     pub fn encode(&self, database: &str, request_id: &str) -> Result<Vec<u8>> {
+        self.encode_with_limit(database, request_id, "00:00:30")
+    }
+    fn encode_with_limit(&self, database: &str, request_id: &str, server_timeout: &str) -> Result<Vec<u8>> {
         if self.text.is_empty()
             || self.text.len() > MAX_QUERY_BYTES
             || self.parameters.len() > MAX_PARAMETERS
@@ -66,7 +69,7 @@ impl QueryRequest {
         let properties = json!({ "Options": {
             "queryconsistency": "strongconsistency", "query_results_cache_max_age": "00:00:00",
             "results_progressive_enabled": false, "results_v2_fragment_primary_tables": false,
-            "results_error_reporting_placement": "end_of_dataset", "servertimeout": "00:00:30",
+            "results_error_reporting_placement": "end_of_dataset", "servertimeout": server_timeout,
             "truncationmaxrecords": 10_001, "truncationmaxsize": self.byte_limit,
             "maxmemoryconsumptionperiterator": MAX_QUERY_MEMORY_BYTES,
             "max_memory_consumption_per_query_per_node": MAX_QUERY_MEMORY_BYTES,
@@ -141,9 +144,10 @@ impl QueryTransport for AdxClient {
 
 #[cfg(feature = "conformance-tests")]
 #[doc(hidden)]
+/// An emulator on a small, busy machine shows whether an answer is right, and not how long a cluster takes for it.
 pub fn emulator_query(port: u16, request: QueryRequest) -> Result<QueryTable> {
     let id = http::request_id()?;
-    let body = request.encode("CulpritFixture", &id)?;
+    let body = request.encode_with_limit("CulpritFixture", &id, "00:02:00")?;
     http::query(
         &format!("http://127.0.0.1:{port}"),
         false,

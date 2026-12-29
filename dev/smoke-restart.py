@@ -4,10 +4,12 @@
 Owned loopback fixtures only: S3-compatible storage is the archive, and one ClickHouse is both the monitored server and
 the warehouse. No cloud account.
 
-    python3 -B dev/smoke-restart.py [--culprit PATH]
+    python3 -B dev/smoke-restart.py [--culprit PATH | --download]
 """
 import argparse
 from contextlib import contextmanager
+import hashlib
+import hmac
 import importlib.util
 import json
 import os
@@ -165,10 +167,24 @@ def published(warehouse):
     return {row["ObservationId"]: int(row["ranges"]) for row in counts}
 
 
+def create_bucket(port):
+    """Signed here, because the curl of Ubuntu 22.04 signs for S3 in a way that no server accepts."""
+    now, empty = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), hashlib.sha256(b"").hexdigest()
+    headers = {"host": f"127.0.0.1:{port}", "x-amz-content-sha256": empty, "x-amz-date": now}
+    names, scope = ";".join(headers), f"{now[:8]}/us-east-1/s3/aws4_request"
+    lines = "".join(f"{name}:{value}\n" for name, value in headers.items())
+    asked = hashlib.sha256(f"PUT\n/{BUCKET}\n\n{lines}\n{names}\n{empty}".encode()).hexdigest()
+    key = f"AWS4{KEYS['AWS_SECRET_ACCESS_KEY']}".encode()
+    for part in (*scope.split("/"), f"AWS4-HMAC-SHA256\n{now}\n{scope}\n{asked}"):
+        key = hmac.digest(key, part.encode(), "sha256")
+    credential = f"Credential={KEYS['AWS_ACCESS_KEY_ID']}/{scope}, SignedHeaders={names}, Signature={key.hex()}"
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/{BUCKET}", method="PUT", headers={
+        **headers, "Authorization": f"AWS4-HMAC-SHA256 {credential}"})
+    OPENER.open(request, timeout=30).close()
+
+
 def verify(program, s3_port, warehouse, folder):
-    command(["curl", "--silent", "--show-error", "--fail", "--aws-sigv4", "aws:amz:us-east-1:s3", "--user",
-             f"{KEYS['AWS_ACCESS_KEY_ID']}:{KEYS['AWS_SECRET_ACCESS_KEY']}", "--request", "PUT",
-             f"http://127.0.0.1:{s3_port}/{BUCKET}"])
+    create_bucket(s3_port)
     for database in DATABASES:
         warehouse.run(f"CREATE DATABASE {database}")
     collector = Collector(program, folder, s3_port, warehouse)
@@ -186,8 +202,8 @@ def verify(program, s3_port, warehouse, folder):
             ready = {capture for capture, state in left.items() if state == "ready"}
             if len(ready) < 2:
                 raise RuntimeError(f"Hardly anything waited in the full queue: {left}")
-            # Only the archive can confirm that no other collector owns these databases. A request to it takes 120 seconds
-            # to give up, and until then /ready says that the collector is starting.
+            # Only the archive can confirm that no other collector owns these databases. A request to it gives up after 30
+            # seconds of silence, and until then /ready says that the collector is starting.
             collector.start()
             collector.says(503, "archive-awaited", 240)
         collector.says(200, "", 300)
@@ -216,11 +232,17 @@ def verify(program, s3_port, warehouse, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--culprit", type=Path, help="an existing program, instead of building one")
-    program = parser.parse_args().culprit
+    parser.add_argument("--download", action="store_true", help="Only download the images, for a run that comes later")
+    args = parser.parse_args()
+    s3, clickhouse = fixture_module("smoke-s3"), fixture_module("smoke-clickhouse")
+    if args.download:
+        for image in (s3.IMAGE, clickhouse.IMAGE):
+            command(["docker", "pull", "--quiet", image], timeout=600)
+        parser.exit()
+    program = args.culprit
     if program is None:
         command(["cargo", "build", "--locked", "-p", "culprit-cli"], timeout=1800)
         program = ROOT / "target" / "debug" / "culprit"
-    s3, clickhouse = fixture_module("smoke-s3"), fixture_module("smoke-clickhouse")
     with (s3.fixture() as archive, clickhouse.fixture() as target,
           tempfile.TemporaryDirectory(prefix="culprit-restart-") as folder):
         verify(str(program.resolve()), int(archive["CULPRIT_TEST_S3_PORT"]), Warehouse(target["CULPRIT_TEST_CLICKHOUSE_PORT"]),

@@ -28,6 +28,7 @@ class KustoFixture(TestCase):
     def docker(self, args, **kwargs):
         self.assertEqual(args[0], "docker")
         if args[1] == "run":
+            self.assertEqual(args[args.index("--cpus") + 1], str(smoke.CPUS))
             self.assertEqual(self.containers, [])
             self.created += 1
             output = f"owned-{self.created}"
@@ -46,6 +47,8 @@ class KustoFixture(TestCase):
         self.assertEqual(len(smoke.TESTS), len(set(smoke.TESTS)))
         self.assertEqual([(call.args[0], call.args[1]) for call in self.execute.call_args_list],
                          [("compiled", test) for test in smoke.TESTS])
+        # A test never asks more at once than its emulator has processors for.
+        self.assertEqual({call.args[2]["CULPRIT_TEST_KUSTO_CPUS"] for call in self.execute.call_args_list}, {str(smoke.CPUS)})
         self.assertEqual(self.containers, [])
 
     def test_parallel_scenarios_share_the_build_but_never_a_live_emulator(self):
