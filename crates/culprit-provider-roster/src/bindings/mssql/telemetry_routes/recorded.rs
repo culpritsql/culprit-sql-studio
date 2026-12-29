@@ -247,6 +247,9 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// They leave out what the login may not see.
+const OF_OBJECTS: [&str; 3] = ["sys.objects", "sys.tables", "sys.indexes"];
+
 /// The server doesn't refuse this one. So a read that depends on it and doesn't say so would just answer less.
 #[tokio::test]
 async fn a_read_that_needs_to_see_definitions_declares_the_right() {
@@ -257,6 +260,14 @@ async fn a_read_that_needs_to_see_definitions_declares_the_right() {
     };
     let mut wrong = Vec::new();
     for (read, servers) in recorded() {
+        let budget = request(read, servers[0].subject.clone()).budget;
+        let reads_objects = read.sql.templates(&budget).unwrap().iter().any(|sql| {
+            sql.split(|letter: char| !letter.is_ascii_alphanumeric() && !"._".contains(letter))
+                .any(|word| OF_OBJECTS.contains(&word))
+        });
+        if reads_objects && !servers.iter().any(|server| server.rights(read).contains(&without)) {
+            wrong.push(format!("{} reads objects and doesn't declare {}", read.id, without.right));
+        }
         for server in servers.iter().filter(|server| !server.rights(read).contains(&without)) {
             if answer(read, server, None).await != answer(read, server, Some(without)).await {
                 wrong.push(format!("{} on {:?} needs {}", read.id, server.product, without.right));
