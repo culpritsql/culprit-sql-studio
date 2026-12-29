@@ -23,10 +23,10 @@ pub(super) struct Stillness {
 /// `None` if the time of its wait decides: because its limit says so, or because the poll doesn't know what it has done.
 pub(super) fn stillness<S, L>(
     row: &ActivityPoint<S, L>,
-    limit: Option<IncidentLimit>,
+    limit: IncidentLimit,
     polls: TwoPolls<'_>,
 ) -> Option<Stillness> {
-    let Some(IncidentLimit::Wait(WaitLimit { stands_still: Some(limit), .. })) = limit else { return None };
+    let IncidentLimit::Wait(WaitLimit { stands_still: Some(limit), .. }) = limit else { return None };
     let work = row.request_counters.clone().filter(StandsStill::can_judge)?;
     let wait_type = row.request_wait()?.native_type.clone()?;
     let now = StillRequest { request: row.key.clone(), wait_type, since: polls.at.clone(), work };

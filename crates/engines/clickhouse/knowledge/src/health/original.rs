@@ -2,7 +2,7 @@
 use crate::evidence::{
     ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, OperationalSource,
 };
-use culprit_check_kit::{incident_limit::RecordedTrouble, own_conditions::RecordedMeaning};
+use culprit_check_kit::{incident_limit::DeclaredTrouble, own_conditions::RecordedMeaning};
 use culprit_model::{
     DatabaseIdentity, DatabaseLocation, MeasurementScope, SharedResourceKind,
     i18n::{Message, MessageValue, ReportText},
@@ -39,12 +39,13 @@ impl ClickHouseOriginalCondition {
         self.subject.as_ref().map(|_| "diagnostic-clickhouse-subject-v1")
     }
 
-    pub fn declared(&self) -> RecordedTrouble {
+    pub fn declared(&self) -> DeclaredTrouble {
         let kind = self.incident.declared();
-        RecordedTrouble {
+        DeclaredTrouble {
             limit: kind.limit,
             responsible: kind.responsible,
             trigger: Trigger::Own(self.incident.own_trigger()),
+            over: kind.over.policy(),
         }
     }
 

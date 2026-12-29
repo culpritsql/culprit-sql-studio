@@ -3,6 +3,7 @@
 //! Every busy database has short waits all the time. What stays below its limit isn't lost: its rows keep it, and other
 //! evidence can refer to it. It only opens no incident and asks no further question. An incident that is already open
 //! goes on below the limit.
+use crate::shared_incident::SharedIncident;
 use culprit_model::{
     Counter, Digest,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, REPLICA_BEHIND_BYTES},
@@ -11,7 +12,8 @@ use culprit_protocol::{
     activity::{ActivityCounters, ActivityProgress},
     blocking::{Contended, SampledWait},
     derived_diagnosis::responsibility::Responsibility,
-    recipes::{Asks, Trigger},
+    diagnostic_revision::{IncidentRecovery, OldMoment},
+    recipes::{SharedTrigger, Trigger},
 };
 use std::{borrow::Cow, time::Duration};
 
@@ -185,6 +187,20 @@ pub struct LoggedFailure {
     pub only_at: Option<String>,
 }
 
+/// The log says when it was, and not whether there will be another one. The report lists all of them.
+const LOGGED: IncidentRecovery = IncidentRecovery::Moment(OldMoment::ShownElsewhere(()));
+
+impl LoggedFailure {
+    /// The log says which statement failed, and why.
+    pub const INCIDENT: SharedIncident = SharedIncident {
+        trigger: SharedTrigger::LoggedFailure,
+        limit: IncidentLimit::Once("only failures that count once become this condition"),
+        responsible: crate::who::FAILED_STATEMENT,
+        over: LOGGED,
+        name: "failure",
+    };
+}
+
 /// What the same failures have in common.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepeatedFailure {
@@ -192,6 +208,16 @@ pub struct RepeatedFailure {
     pub error: String,
     /// The digest of the statement without its values. `None` if the log doesn't name one.
     pub statement: Option<Digest>,
+}
+
+impl RepeatedFailure {
+    pub const INCIDENT: SharedIncident = SharedIncident {
+        trigger: SharedTrigger::LoggedFailure,
+        limit: IncidentLimit::SAME_EVENT,
+        responsible: crate::who::FAILED_STATEMENT,
+        over: LOGGED,
+        name: "failure",
+    };
 }
 
 /// Runs of a statement that didn't end normally. It takes both, because one failure in a hundred runs is a lot for a
@@ -224,34 +250,22 @@ pub trait LimitedIncident {
     }
 }
 
-/// What an engine declares about something that its server recorded. It says all of it at once, so none can be forgotten.
+/// What the kind of a trouble says about it, whichever case it is. All of it at once, so none can be forgotten.
 #[derive(Clone, Copy, Debug)]
-pub struct RecordedTrouble {
+pub struct DeclaredTrouble {
     /// From when on it opens an incident.
     pub limit: IncidentLimit,
     /// Who or what can be responsible for it, and what shows that.
     pub responsible: Responsibility,
     /// What opened a case with it, which decides what the collector asks the server.
     pub trigger: Trigger,
+    /// Whether it was a single moment, or how a later read shows that it's over.
+    pub over: IncidentRecovery,
 }
 
-impl RecordedTrouble {
-    /// An entry of a server's log that is a trouble even once. The log says which statement failed, and why.
-    pub const LOGGED_FAILURE: Self = Self {
-        limit: IncidentLimit::Once("only failures that count once become this condition"),
-        responsible: crate::who::FAILED_STATEMENT,
-        trigger: Trigger::Own(("LoggedFailure", Asks::OwnReport)),
-    };
-}
-
-/// What the owner of a trouble says about it.
+/// What a poll sees of a request in trouble.
 pub trait Trouble {
-    /// Who or what can be responsible for it, and what shows that.
-    fn responsible(&self) -> Responsibility;
-    /// What opened a case with it, which decides what the collector asks the server.
-    fn trigger(&self) -> Trigger;
-    /// From when on it opens an incident. `None` where nothing here has to decide that.
-    fn incident_limit(&self) -> Option<IncidentLimit>;
+    fn declared(&self) -> DeclaredTrouble;
     /// What this request has in common with others in the same trouble, in the words of its owner. It is only compared.
     /// `None` if it shares nothing.
     fn shared_trouble(&self) -> Option<Cow<'_, str>>;

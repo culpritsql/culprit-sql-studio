@@ -1812,7 +1812,6 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer(f"name(&self) -> {contract}::SignalName", f"{contract}::OwnSignal::name(own)"),
             *answer(f"general_question(&self) -> {contract}::GeneralQuestion", f"{contract}::OwnSignal::general_question(own)"),
             *answer(f"seen_by_read(&self) -> ::std::option::Option<{OWN}::SeenByRead<'_>>", f"{contract}::OwnSignal::seen_by_read(own)"),
-            *answer("after_restart(&self) -> ::culprit_protocol::diagnostic_revision::AfterRestart", f"{contract}::OwnSignal::after_restart(own)"),
             *answer("fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool", f"{contract}::OwnSignal::fits_scope(own, scope)"),
             *answer("unanswered<Details: ::culprit_protocol::activity::NativeSessionDetails, Lock: ::culprit_protocol::activity::ActivityLock, Origin>"
                     f"(&self, case: {contract}::Unexplained<'_>, seen: ::std::option::Option<{contract}::SeenInPoll<'_, Details, Lock, Origin>>) "
@@ -1830,9 +1829,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "",
             )),
             f"        impl {trouble}::Trouble for $union {{",
-            *answer("responsible(&self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility", f"{trouble}::Trouble::responsible(own)"),
-            *answer("trigger(&self) -> ::culprit_protocol::recipes::Trigger", f"{trouble}::Trouble::trigger(own)"),
-            *answer(f"incident_limit(&self) -> ::std::option::Option<{trouble}::IncidentLimit>", f"{trouble}::Trouble::incident_limit(own)"),
+            *answer("declared(&self) -> ::culprit_check_kit::incident_limit::DeclaredTrouble", f"{trouble}::Trouble::declared(own)"),
             *answer("shared_trouble(&self) -> ::std::option::Option<::std::borrow::Cow<'_, str>>", f"{trouble}::Trouble::shared_trouble(own)"),
             *answer("contended(&self) -> ::std::option::Option<::culprit_protocol::blocking::Contended>",
                     f"{trouble}::Trouble::contended(own)"),

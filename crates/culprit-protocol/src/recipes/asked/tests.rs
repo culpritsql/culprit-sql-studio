@@ -1,17 +1,9 @@
-use super::{Asks, Questions, RegisteredRead, SharedTrigger, Trigger};
+use super::{Asks, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
 use crate::RecipePurpose::{self, Baseline, Investigation};
 
-enum MadeUp {
-    Rust,
-    Flood { rooms: u32 },
-    Night,
-}
-
-crate::asks!(MadeUp {
-    Rust => Asks::Reads(&["ship.hull"]),
-    Flood => Asks::Reads(&["ship.pumps", "ship.hull"]),
-    Night => Asks::Nothing { reason: "nobody can see" },
-});
+const RUST: OwnTrigger = ("Rust", Asks::Reads(&["ship.hull"]));
+const FLOOD: OwnTrigger = ("Flood", Asks::Reads(&["ship.pumps", "ship.hull"]));
+const NIGHT: OwnTrigger = ("Night", Asks::Nothing { reason: "nobody can see" });
 
 const GOOD: Questions = Questions {
     shared: |trigger| match trigger {
@@ -19,7 +11,7 @@ const GOOD: Questions = Questions {
         SharedTrigger::ClientWait => Asks::OtherCase(SharedTrigger::LockWait),
         _ => Asks::OwnReport,
     },
-    own: &[MadeUp::ASKS],
+    own: &[&[RUST, FLOOD, NIGHT]],
     unasked: &[("only the harbour asks", &["ship.papers"])],
 };
 
@@ -36,14 +28,12 @@ fn ship() -> Vec<RegisteredRead<'static>> {
 
 #[test]
 fn a_trigger_says_what_it_asks() {
-    assert!(MadeUp::Rust.asks().includes("ship.hull") && !MadeUp::Rust.asks().includes("ship.pumps"));
-    assert_eq!(MadeUp::Flood { rooms: 2 }.asks().reads(), ["ship.pumps", "ship.hull"]);
-    assert!(MadeUp::Night.asks().reads().is_empty());
-    assert_eq!(GOOD.of(Trigger::Own(MadeUp::Rust.own_trigger())).reads(), ["ship.hull"]);
+    assert_eq!(GOOD.of(Trigger::Own(FLOOD)).reads(), ["ship.pumps", "ship.hull"]);
+    assert!(GOOD.of(Trigger::Own(NIGHT)).reads().is_empty());
+    let hull = GOOD.of(Trigger::Own(RUST));
+    assert!(hull.includes("ship.hull") && !hull.includes("ship.pumps"));
     assert_eq!(GOOD.of(Trigger::Shared(SharedTrigger::LockWait)).reads(), ["ship.doors"]);
     assert_eq!(GOOD.of(Trigger::Shared(SharedTrigger::Deadlock)), Asks::OwnReport);
-    let MadeUp::Flood { rooms: 2 } = (MadeUp::Flood { rooms: 2 }) else { panic!() };
-    assert_eq!(MadeUp::ASKS.iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["Rust", "Flood", "Night"]);
 }
 
 #[test]

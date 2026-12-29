@@ -10,14 +10,14 @@ use crate::{
     reads::{QualifiedOperationalPoint, ReadScope},
 };
 use culprit_check_kit::{
-    incident_limit::{LoggedFailure, RecordedTrouble},
+    incident_limit::{DeclaredTrouble, LoggedFailure},
     own_conditions::{ConditionFamily, ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::{IncidentRead, Recorded},
 };
 use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     CollectionDescriptionFields, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
-    diagnostic_revision::{IncidentRecovery, Moment},
+    diagnostic_revision::Moment,
     own_rows::{OwnRows, RowSource, RowView, StoredRow},
 };
 use serde::{Deserialize, Serialize};
@@ -63,7 +63,7 @@ impl KnownCondition for ClickhouseCondition {
         condition.is_valid()
     }
 
-    fn declared(&self) -> RecordedTrouble {
+    fn declared(&self) -> DeclaredTrouble {
         let Self::Recorded(condition) = self;
         condition.declared()
     }
@@ -80,12 +80,6 @@ impl KnownCondition for ClickhouseCondition {
 
     fn happens_to(&self) -> Option<Vec<&str>> {
         None
-    }
-
-    /// Each read shows a table, a replica or a queue as it is now, and of the logs the last minutes.
-    fn recovery_policy(&self) -> IncidentRecovery {
-        let Self::Recorded(condition) = self;
-        condition.incident.declared().over.policy()
     }
 
     fn fits_measurement(&self, measured: MeasurementScope) -> bool {

@@ -34,7 +34,7 @@ impl<'w> TwoPolls<'w> {
         Self { before: before.filter(|last| last.scope_id == scope_id && last.at < *at), at }
     }
 
-    pub(super) fn judge<S, L>(self, row: &ActivityPoint<S, L>, limit: Option<IncidentLimit>) -> Judged {
+    pub(super) fn judge<S, L>(self, row: &ActivityPoint<S, L>, limit: IncidentLimit) -> Judged {
         if let Some(still) = stillness(row, limit, self) {
             return Judged { seen_twice: still.is_long, waited: None, still: Some(still.request) };
         }
@@ -44,7 +44,7 @@ impl<'w> TwoPolls<'w> {
 
     /// Whoever comes first shows the case: somebody whom both polls saw, and then the one who has waited longest. Of those
     /// who have only just been seen to stand still, the oldest request is the likeliest to have stopped.
-    pub(super) fn order<'r, S, L>(self, row: &'r ActivityPoint<S, L>, limit: Option<IncidentLimit>) -> Order<'r> {
+    pub(super) fn order<'r, S, L>(self, row: &'r ActivityPoint<S, L>, limit: IncidentLimit) -> Order<'r> {
         let Judged { seen_twice, waited, still } = self.judge(row, limit);
         let since = still.and_then(|still| self.ms_since(&still.since)).map(Counter::new);
         (Reverse(seen_twice), Reverse(waited.or(since)), Reverse(row.elapsed_ms), &row.key)

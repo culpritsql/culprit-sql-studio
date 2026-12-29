@@ -5,7 +5,7 @@ use super::{
     DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, Result, Serialize, SourcePartition,
     TS, TelemetryRecord, invalid,
 };
-use culprit_check_kit::incident_limit::{IncidentLimit, LimitedIncident, RecordedTrouble};
+use culprit_check_kit::incident_limit::{DeclaredTrouble, IncidentLimit, RepeatedFailure};
 use culprit_check_kit::own_conditions::ConditionTitle;
 use culprit_checks::{
     deadlocks,
@@ -19,12 +19,10 @@ use culprit_model::{
     time::ObservationBounds,
     workload::heavy::HeavyStatement,
 };
-use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{
-    IncidentRecovery, Moment, NativeIncident, OldMoment, OriginalAcquisition, RecoveryInventory, RevisionEpisode,
-    WorkRow, episode_id,
+    IncidentRecovery, Moment, NativeIncident, OriginalAcquisition, RecoveryInventory, RevisionEpisode, WorkRow,
+    episode_id,
 };
-use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
@@ -165,20 +163,13 @@ impl DiagnosticOriginalCondition {
     }
 
     /// The owner says it: the engine for what only its server records, and culprit-checks for what every engine can have.
-    #[deny(clippy::wildcard_enum_match_arm)]
-    fn declared(&self) -> RecordedTrouble {
+    pub(super) fn declared(&self) -> DeclaredTrouble {
         match self {
-            Self::Provider { incident } => {
-                let native = incident.native();
-                let limit = incident.incident_limit();
-                RecordedTrouble { limit, responsible: native.responsible(), trigger: native.trigger() }
-            }
+            Self::Provider { incident } => incident.declared(),
             Self::Engine(condition) => condition.known().declared(),
             Self::DeadlockEvent => deadlocks::incident::INCIDENT.trouble(),
             Self::HeavyStatement { opened } => HourIncident::of(opened).declared().trouble(),
-            Self::RepeatedFailure { .. } => {
-                RecordedTrouble { limit: IncidentLimit::SAME_EVENT, ..RecordedTrouble::LOGGED_FAILURE }
-            }
+            Self::RepeatedFailure { .. } => RepeatedFailure::INCIDENT.trouble(),
         }
     }
 
@@ -186,28 +177,20 @@ impl DiagnosticOriginalCondition {
         self.declared().limit
     }
 
-    pub(super) fn responsible(&self) -> Responsibility {
-        self.declared().responsible
-    }
-
-    pub(super) fn trigger(&self) -> Trigger {
-        self.declared().trigger
-    }
-
     pub fn investigation_label(&self) -> Message {
-        let of = |kind| message!("view.incident_history.condition", kind = MessageValue::keyword(kind));
         match self {
             Self::Provider { incident } => incident.native().title(),
             Self::Engine(condition) => match condition.known().title() {
                 ConditionTitle::Own(title) => title,
-                ConditionTitle::Failure => of("failure"),
-                ConditionTitle::Other => of("other"),
+                ConditionTitle::Other => {
+                    message!("view.incident_history.condition", kind = MessageValue::keyword("other"))
+                }
             },
             Self::HeavyStatement { opened } => {
                 incident::title(opened).unwrap_or_else(|| HourIncident::of(opened).declared().title())
             }
             Self::DeadlockEvent => deadlocks::incident::INCIDENT.title(),
-            Self::RepeatedFailure { .. } => of("failure"),
+            Self::RepeatedFailure { .. } => RepeatedFailure::INCIDENT.title(),
         }
     }
 
@@ -299,7 +282,7 @@ impl DiagnosticOriginalCondition {
             return Some(culprit_protocol::capture_digest(&same));
         }
         if let Some(subject) = self.happens_to() {
-            let trouble = (self.trigger().name(), subject);
+            let trouble = (self.declared().trigger.name(), subject);
             let policy = self.recovery_policy();
             return Some(if let (IncidentRecovery::FailedRun { .. }, Self::Provider { incident }) = (policy, self) {
                 incident.source().work_digest(&trouble.1)
@@ -330,7 +313,9 @@ impl DiagnosticOriginalCondition {
     /// what lasts can have other numbers by then.
     pub(in crate::telemetry) fn is_same_trouble(&self, other: &Self) -> bool {
         match (self.happens_to(), other.happens_to()) {
-            (Some(one), Some(another)) => one == another && self.trigger().name() == other.trigger().name(),
+            (Some(one), Some(another)) => {
+                one == another && self.declared().trigger.name() == other.declared().trigger.name()
+            }
             _ => self == other,
         }
     }
@@ -355,14 +340,7 @@ impl DiagnosticOriginalCondition {
 
     /// Whether it was a single moment, or how a later read shows that it's over.
     pub(super) fn recovery_policy(&self) -> IncidentRecovery {
-        match self {
-            Self::Engine(condition) => condition.known().recovery_policy(),
-            Self::Provider { incident } => incident.native().recovery_policy(),
-            Self::HeavyStatement { opened } => HourIncident::of(opened).declared().over,
-            Self::DeadlockEvent => deadlocks::incident::INCIDENT.over,
-            // The log says when each of them was, and not whether there will be another one. The report lists all of them.
-            Self::RepeatedFailure { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere(())),
-        }
+        self.declared().over
     }
     /// This classification is shared by the observer and authenticated journal validation.
     /// It cannot grant source admission or restore an unavailable body.

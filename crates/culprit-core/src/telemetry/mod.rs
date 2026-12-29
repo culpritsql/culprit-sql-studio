@@ -80,7 +80,7 @@ pub(crate) use mssql::{
     MssqlDiagnosticFocus, MssqlDiagnosticSignal, MssqlPageTaskHolder, MssqlPrerequisite,
     MssqlReadableSecondaryRecoveryPoint, MssqlWorkerStarvationPoint, PageTaskHolderFocus, PageWaitObservation,
     PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RequestMemorySnapshot,
-    StatementGrantSnapshot, StorageRead, TaskSpaceObservation, TaskSpaceSnapshot,
+    StatementGrantSnapshot, StorageRead, TaskSpaceObservation, TaskSpaceSnapshot, WaitingRequest,
 };
 #[cfg(test)]
 mod native_failures;

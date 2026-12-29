@@ -3,11 +3,8 @@
 //! A kind is one [`HourIncident`] in a file of its own, and a line in [`KINDS`]. The ledger finds the hour, Core keeps the
 //! incident and each surface shows it without knowing the kinds.
 use super::{last_like_it, time};
-use crate::{
-    incidents::SharedIncident,
-    ledger::{HeavyHour, is_normal_by_now},
-};
-use culprit_check_kit::incident_limit::IncidentLimit;
+use crate::ledger::{HeavyHour, is_normal_by_now};
+use culprit_check_kit::{incident_limit::IncidentLimit, shared_incident::SharedIncident};
 use culprit_model::{
     Unit, UtcInstant,
     derived_diagnosis::DerivedClaimKind,

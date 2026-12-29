@@ -11,12 +11,12 @@ use crate::{
     resources::schedulers::WorkerQueue,
 };
 use culprit_check_kit::{
-    incident_limit::{Extent, FailureWeight, RecordedTrouble},
+    incident_limit::{DeclaredTrouble, Extent, FailureWeight},
     own_conditions::{ConditionTitle, KnownCondition, OwnCondition, RecordedMeaning},
     sections::failures::RecordedFailure,
 };
 use culprit_model::MeasurementScope;
-use culprit_protocol::{diagnostic_revision::IncidentRecovery, own_failures::OwnFailures, recipes::Trigger};
+use culprit_protocol::own_failures::OwnFailures;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -49,9 +49,9 @@ impl MssqlOriginalCondition {
 }
 
 impl KnownCondition for MssqlOriginalCondition {
-    fn declared(&self) -> RecordedTrouble {
-        let (trigger, case) = self.known();
-        RecordedTrouble { limit: case.limit(), responsible: case.responsible(), trigger: Trigger::Own(trigger) }
+    fn declared(&self) -> DeclaredTrouble {
+        let (name, case) = self.known();
+        case.declared(name)
     }
 
     fn title(&self) -> ConditionTitle {
@@ -68,10 +68,6 @@ impl KnownCondition for MssqlOriginalCondition {
 
     fn happens_to(&self) -> Option<Vec<&str>> {
         self.known().1.happens_to()
-    }
-
-    fn recovery_policy(&self) -> IncidentRecovery {
-        self.known().1.over()
     }
 
     /// Its family already says what is measured.

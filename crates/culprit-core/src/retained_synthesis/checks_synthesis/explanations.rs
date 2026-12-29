@@ -440,7 +440,7 @@ impl<'a> IncidentExplanations<'a> {
         }
         say_if_the_end_is_unseen(episode, &mut answer.case);
         let Answer { case, refused } = answer;
-        let explained = case.judge(episode.signal.responsible());
+        let explained = case.judge(episode.signal.declared().responsible);
         Ok(Answered { explained, earlier, history, interval, refused })
     }
 
@@ -660,12 +660,12 @@ fn from_report<'a>(
         ReportInput::CurrentRequest => current_work(original, position, engine.owner(), engine.roster()),
         ReportInput::Native(report) => selected.explain_native(report, engine),
         ReportInput::Original(observation) => {
-            observation.explain(original, position, engine, Some((episode.signal.responsible(), others)))
+            observation.explain(original, position, engine, Some((episode.signal.declared().responsible, others)))
         }
         ReportInput::Statement(opened) => {
             let history = episode.scope.population.history().ok_or_else(|| locate_error!(invalid()))?;
             let recorded = queries::Recorded { original, definitions, history };
-            queries::of_hour(&recorded, opened, engine, episode.signal.responsible(), hour)
+            queries::of_hour(&recorded, opened, engine, episode.signal.declared().responsible, hour)
         }
         ReportInput::Provider(incident) => {
             let native = incident.native();

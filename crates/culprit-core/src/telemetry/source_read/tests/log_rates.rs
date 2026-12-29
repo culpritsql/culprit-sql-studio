@@ -8,7 +8,7 @@ use super::{
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{DiagnosticActivityRow, observe_diagnostic_activity};
-use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal, WaitingRequest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::ActivityWaitClass;
@@ -35,11 +35,11 @@ pub(super) fn original_log_wait() -> Original {
     let TelemetryRecord::Activity(actor) = &value.row.record else { panic!() };
     value.episode = DiagnosticEpisode::start(
         value.source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance(WaitingRequest {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),
             code: None,
-        })),
+        }))),
         culprit_model::UtcInstant::parse(&value.source.observation.activity().unwrap().at).unwrap(),
         reference,
     )

@@ -2,30 +2,20 @@ mod clients;
 
 use super::*;
 use crate::blocking::{
-    made_up_engine::{Point, request, session_owner, waits_on},
+    made_up_engine::{Point, made_up_wait, request, session_owner, waits_on},
     watched,
 };
-use culprit_check_kit::incident_limit::WaitLimit;
+use culprit_check_kit::incident_limit::{DeclaredTrouble, WaitLimit};
 use culprit_model::UtcInstant;
-use culprit_protocol::{
-    activity::ActivityCounters,
-    blocking::RecordedCrowd,
-    recipes::{Asks, Trigger},
-};
+use culprit_protocol::{activity::ActivityCounters, blocking::RecordedCrowd};
 
 /// The name of what several requests wait for, or nothing, and from when on their wait counts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pool(Option<&'static str>, WaitLimit);
 
 impl Trouble for Pool {
-    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
-        culprit_check_kit::who::WORKERS
-    }
-    fn trigger(&self) -> Trigger {
-        Trigger::Own(("MadeUp", Asks::OwnReport))
-    }
-    fn incident_limit(&self) -> Option<IncidentLimit> {
-        Some(IncidentLimit::Wait(self.1))
+    fn declared(&self) -> DeclaredTrouble {
+        made_up_wait(self.1)
     }
     fn shared_trouble(&self) -> Option<Cow<'_, str>> {
         self.0.map(Cow::Borrowed)

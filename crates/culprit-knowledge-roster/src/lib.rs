@@ -2922,9 +2922,6 @@ macro_rules! engine_signals {
             fn seen_by_read(&self) -> ::std::option::Option<::culprit_protocol::own_focus::SeenByRead<'_>> {
                 match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::seen_by_read(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::seen_by_read(own), }
             }
-            fn after_restart(&self) -> ::culprit_protocol::diagnostic_revision::AfterRestart {
-                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::after_restart(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::after_restart(own), }
-            }
             fn fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool {
                 match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), }
             }
@@ -2951,14 +2948,8 @@ macro_rules! engine_signals {
         }
 
         impl ::culprit_check_kit::incident_limit::Trouble for $union {
-            fn responsible(&self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility {
-                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::incident_limit::Trouble::responsible(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::incident_limit::Trouble::responsible(own), }
-            }
-            fn trigger(&self) -> ::culprit_protocol::recipes::Trigger {
-                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::incident_limit::Trouble::trigger(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::incident_limit::Trouble::trigger(own), }
-            }
-            fn incident_limit(&self) -> ::std::option::Option<::culprit_check_kit::incident_limit::IncidentLimit> {
-                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::incident_limit::Trouble::incident_limit(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::incident_limit::Trouble::incident_limit(own), }
+            fn declared(&self) -> ::culprit_check_kit::incident_limit::DeclaredTrouble {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::incident_limit::Trouble::declared(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::incident_limit::Trouble::declared(own), }
             }
             fn shared_trouble(&self) -> ::std::option::Option<::std::borrow::Cow<'_, str>> {
                 match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::incident_limit::Trouble::shared_trouble(own), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::incident_limit::Trouble::shared_trouble(own), }

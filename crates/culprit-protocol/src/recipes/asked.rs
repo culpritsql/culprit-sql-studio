@@ -34,6 +34,8 @@ shared_triggers! {
     ClientWait,
     /// The server ended a deadlock.
     Deadlock,
+    /// The server's log has a failure that counts once, or the same one again and again.
+    LoggedFailure,
     /// A statement needed far more of an hour than it usually does.
     HeavyStatement,
     /// Far more runs of a statement failed in an hour than usually.
@@ -161,26 +163,6 @@ impl Questions {
         }
         mistakes
     }
-}
-
-/// Declares for each variant of a trigger what it asks. A new variant doesn't compile without its row.
-#[macro_export]
-macro_rules! asks {
-    ($trigger:ty { $($variant:ident => $asks:expr),+ $(,)? }) => {
-        impl $trigger {
-            pub const ASKS: &'static [$crate::recipes::OwnTrigger] = &[$((stringify!($variant), $asks)),+];
-
-            /// What the collector asks about a case that this opened.
-            pub fn asks(&self) -> $crate::recipes::Asks {
-                let (_, asks) = self.own_trigger();
-                asks
-            }
-
-            pub fn own_trigger(&self) -> $crate::recipes::OwnTrigger {
-                match self { $(Self::$variant { .. } => (stringify!($variant), $asks)),+ }
-            }
-        }
-    };
 }
 
 #[cfg(test)]

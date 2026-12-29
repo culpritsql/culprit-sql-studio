@@ -9,6 +9,7 @@ use culprit_check_kit::{
     replication::OwnGauge,
 };
 use culprit_checks::{
+    blocking::incidents,
     views::incident_history::{Guidance, NativeLinks, ReportedEpisode, shortened_list},
     work_share::incident,
 };
@@ -17,7 +18,7 @@ use culprit_model::{
     message,
 };
 use culprit_protocol::{
-    ActivityCondition, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_revision::{EpisodeHistory, NativeIncident, Recurrence, RevisionEpisode},
 };
@@ -168,20 +169,18 @@ impl DiagnosticEpisode {
 
 // Names the controller's existing typed question, without reinterpreting a native wait or attributing a cause.
 fn question_label(signal: &DiagnosticSignal) -> Message {
-    let kind = match signal {
-        DiagnosticSignal::OriginalObservation { condition, .. } => return condition.investigation_label(),
-        DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => "long-running",
-        DiagnosticSignal::Activity { condition: ActivityCondition::Blocked, .. } => "blocked",
-        DiagnosticSignal::Activity { condition: ActivityCondition::IdleBlocker, .. } => "idle-blocker",
-        DiagnosticSignal::LockWait { .. } => "lock",
-        // The poll says nothing about memory, and only one of the engines measures it afterwards.
-        DiagnosticSignal::ClientResultOutput { .. } => "client-output",
+    match signal {
+        DiagnosticSignal::OriginalObservation { condition, .. } => condition.investigation_label(),
+        DiagnosticSignal::Activity { condition, .. } => incidents::of(*condition).title(),
+        DiagnosticSignal::LockWait { .. } => incidents::LOCK_WAIT.title(),
+        DiagnosticSignal::ClientResultOutput { .. } => incidents::CLIENT_WAIT.title(),
         DiagnosticSignal::Engine(signal) => match signal.name() {
-            SignalName::Own(name) => return name,
-            SignalName::Kind(kind) => kind,
+            SignalName::Own(name) => name,
+            SignalName::Kind(kind) => {
+                message!("view.incident_history.condition", kind = MessageValue::keyword(kind))
+            }
         },
-    };
-    message!("view.incident_history.condition", kind = MessageValue::keyword(kind))
+    }
 }
 #[cfg(test)]
 pub(crate) mod tests;

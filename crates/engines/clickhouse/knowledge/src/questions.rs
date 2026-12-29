@@ -15,6 +15,9 @@ pub const QUESTIONS: Questions = Questions {
         SharedTrigger::ClientWait => {
             Asks::Nothing { reason: "ClickHouse doesn't show that a query waits for its client." }
         }
+        SharedTrigger::LoggedFailure => Asks::Nothing {
+            reason: "ClickHouse says in its query log which query failed, and Culprit reads no other log.",
+        },
         SharedTrigger::HeavyStatement => Asks::OwnReport,
         SharedTrigger::FailingStatement => {
             Asks::Nothing { reason: "ClickHouse's query log opens these cases itself, and says why each run failed." }

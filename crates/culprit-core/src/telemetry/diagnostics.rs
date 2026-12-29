@@ -9,19 +9,17 @@ use super::{
 };
 use crate::facts::EngineFact;
 use culprit_check_kit::{
-    incident_limit::{IncidentLimit, Trouble, WaitLimit},
+    incident_limit::{DeclaredTrouble, Trouble},
     own_signals::OwnSignal,
-    who,
 };
-use culprit_checks::blocking::stopped_waiting;
+use culprit_checks::blocking::{incidents, stopped_waiting};
 use culprit_model::{
     ActivityKey, UtcInstant,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
 };
 
-use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::recipes::{SharedTrigger, Trigger};
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, NativeRecordIdentity, SourcePartition,
     activity::SessionKind,
@@ -212,35 +210,13 @@ culprit_knowledge_roster::engine_signals! {
 }
 
 impl Trouble for DiagnosticSignal {
-    fn responsible(&self) -> Responsibility {
+    fn declared(&self) -> DeclaredTrouble {
         match self {
-            Self::OriginalObservation { condition, .. } => condition.responsible(),
-            Self::Activity { condition: ActivityCondition::LongRunning, .. } => who::LONG_REQUEST,
-            Self::Activity { condition: ActivityCondition::Blocked | ActivityCondition::IdleBlocker, .. }
-            | Self::LockWait { .. } => who::LOCK_HOLDER,
-            Self::ClientResultOutput { .. } => who::CLIENT,
-            Self::Engine(signal) => signal.responsible(),
-        }
-    }
-
-    fn trigger(&self) -> Trigger {
-        Trigger::Shared(match self {
-            Self::OriginalObservation { condition, .. } => return condition.trigger(),
-            Self::Engine(signal) => return signal.trigger(),
-            Self::Activity { condition: ActivityCondition::LongRunning, .. } => SharedTrigger::LongRequest,
-            Self::Activity { condition: ActivityCondition::Blocked | ActivityCondition::IdleBlocker, .. }
-            | Self::LockWait { .. } => SharedTrigger::LockWait,
-            Self::ClientResultOutput { .. } => SharedTrigger::ClientWait,
-        })
-    }
-
-    fn incident_limit(&self) -> Option<IncidentLimit> {
-        match self {
-            Self::LockWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
-            Self::ClientResultOutput { .. } => Some(IncidentLimit::Wait(WaitLimit::CLIENT)),
-            // The policy already says how long a request has to run or to wait for these. The others don't come from a poll.
-            Self::Activity { .. } | Self::OriginalObservation { .. } => None,
-            _ => self.of_its_engine()?.incident_limit(),
+            Self::OriginalObservation { condition, .. } => condition.declared(),
+            Self::Engine(signal) => signal.declared(),
+            Self::Activity { condition, .. } => incidents::of(*condition).trouble(),
+            Self::LockWait { .. } => incidents::LOCK_WAIT.trouble(),
+            Self::ClientResultOutput { .. } => incidents::CLIENT_WAIT.trouble(),
         }
     }
 
@@ -433,7 +409,7 @@ impl DiagnosticEpisode {
 
     /// What opened the case.
     pub fn trigger(&self) -> Trigger {
-        self.signal.trigger()
+        self.signal.declared().trigger
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {

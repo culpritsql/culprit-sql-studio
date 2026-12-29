@@ -10,6 +10,7 @@ pub const QUESTIONS: Questions = Questions {
         }
         // A poll that sees a long wait for a lock asks the cluster itself who holds it.
         SharedTrigger::LockWait | SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,
+        SharedTrigger::LoggedFailure => Asks::Nothing { reason: "Culprit doesn't read the log of a YugabyteDB node." },
         SharedTrigger::FailingStatement => {
             Asks::Nothing { reason: "YugabyteDB doesn't count the failed runs of a statement." }
         }

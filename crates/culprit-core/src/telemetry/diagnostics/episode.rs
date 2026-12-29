@@ -5,7 +5,7 @@ use super::{
     DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, Result,
 };
 use crate::telemetry::{ActivityObservation, EngineDiagnosis, EngineSignal, ReplicationGauge};
-use culprit_check_kit::{incident_limit::Trouble, own_signals::OwnSignal};
+use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::quiet_before_the_end;
 use culprit_model::{UtcInstant, i18n::Message, workload::family::StatementId};
 use culprit_protocol::DiagnosticCaptureRef;
@@ -84,12 +84,9 @@ impl RevisionSignal for DiagnosticSignal {
         match self {
             // The hours that are read later show whether the statement still needs that much.
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::HeavyStatement { .. }, .. } => None,
-            Self::OriginalObservation { condition, .. } => condition.recovery_policy().after_restart(),
             // Nobody works in a transaction like this, for example a prepared one, and it keeps its locks over a restart.
             Self::LockWait { head: Some(head), .. } if head.owner.has_no_session() => Some(AfterRestart::GoesOn),
-            // No session survives the process, and neither do its request, its transaction and its locks.
-            Self::Activity { .. } | Self::LockWait { .. } | Self::ClientResultOutput { .. } => Some(AfterRestart::Over),
-            Self::Engine(signal) => Some(signal.after_restart()),
+            _ => self.declared().over.after_restart(),
         }
     }
 
@@ -102,7 +99,7 @@ impl RevisionSignal for DiagnosticSignal {
     }
 
     fn opened_by(&self) -> &'static str {
-        self.trigger().name()
+        self.declared().trigger.name()
     }
 
     /// The next request that waits for the same can open the new incident, or the next hour of the same statement.

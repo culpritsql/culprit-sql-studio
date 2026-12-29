@@ -10,7 +10,7 @@ use crate::{
     case::{Case, JudgedCase},
 };
 use culprit_check_kit::{
-    incident_limit::{IncidentLimit, Trouble},
+    incident_limit::{DeclaredTrouble, IncidentLimit, Trouble, WaitLimit},
     own_signals::{GeneralQuestion, OwnSignal, OwnWords, SeenInPoll, SignalName, Unexplained},
     who::WORKERS,
 };
@@ -26,7 +26,7 @@ use culprit_protocol::{
     activity::{ActivityLock, ActivityWaitClass, NativeSessionDetails},
     blocking::{Contended, LiveShortage},
     derived_diagnosis::responsibility::{Responsibility, Suspect},
-    diagnostic_revision::AfterRestart,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
     diagnostic_scope::DiagnosticScope,
     own_focus::SeenByRead,
     recipes::{Asks, Trigger},
@@ -49,14 +49,13 @@ fn seen_in(row: &Point) -> Vec<RunsShort> {
 }
 
 impl Trouble for RunsShort {
-    fn responsible(&self) -> Responsibility {
-        if self.1 == ActivityWaitClass::ExecutionGrant { MEMORY } else { WORKERS }
-    }
-    fn trigger(&self) -> Trigger {
-        Trigger::Own(("RunsShort", Asks::Reads(&["made-up.holders", "made-up.others"])))
-    }
-    fn incident_limit(&self) -> Option<IncidentLimit> {
-        None
+    fn declared(&self) -> DeclaredTrouble {
+        DeclaredTrouble {
+            limit: IncidentLimit::Wait(WaitLimit::WAIT),
+            responsible: if self.1 == ActivityWaitClass::ExecutionGrant { MEMORY } else { WORKERS },
+            trigger: Trigger::Own(("RunsShort", Asks::Reads(&["made-up.holders", "made-up.others"]))),
+            over: IncidentRecovery::CompleteScope(AfterRestart::Over),
+        }
     }
     fn shared_trouble(&self) -> Option<Cow<'_, str>> {
         None
@@ -81,9 +80,6 @@ impl OwnSignal for RunsShort {
     }
     fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
         None
-    }
-    fn after_restart(&self) -> AfterRestart {
-        AfterRestart::Over
     }
     fn fits_scope<Source>(&self, _: &DiagnosticScope<Source>) -> bool {
         true

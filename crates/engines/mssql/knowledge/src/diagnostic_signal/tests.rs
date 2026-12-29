@@ -1,9 +1,9 @@
 //! Which waits of a request start an investigation, and what the request has to carry for it.
-use super::MssqlDiagnosticSignal as Signal;
+use super::{MssqlDiagnosticSignal as Signal, WaitingRequest};
 use crate::{activity::MssqlActivityPoint, facts::MssqlFact, test_support::page_waits};
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{GeneralQuestion, OwnSignal, SeesSignals, SignalName},
+    own_signals::{DeclaredSignal as _, GeneralQuestion, OwnSignal, SeesSignals, SignalName},
     test_support::saved_signals,
 };
 use culprit_model::{
@@ -107,7 +107,7 @@ fn a_short_wait_for_memory_compiling_a_worker_or_the_log_is_no_incident_by_itsel
             Signal::request(&request).unwrap()
         };
         let (one, other) = (signal("42"), signal("43"));
-        assert_eq!(one.incident_limit(), Some(IncidentLimit::Wait(WaitLimit::WAIT)), "{class:?}");
+        assert_eq!(one.declared().limit, IncidentLimit::Wait(WaitLimit::WAIT), "{class:?}");
         assert_eq!(one.shared_trouble(), other.shared_trouble(), "{class:?}");
         troubles.insert(one.shared_trouble().expect("they wait for the same thing").into_owned());
     }
@@ -172,7 +172,7 @@ fn a_signal_names_its_request_and_its_statement() {
         change(&mut request);
         for signal in &mut signals {
             let (Signal::PageWait { key, statement_identity, .. }
-            | Signal::RequestMemory { key, statement_identity, .. }) = signal
+            | Signal::RequestMemory(WaitingRequest { key, statement_identity, .. })) = signal
             else {
                 unreachable!()
             };
@@ -245,7 +245,7 @@ fn a_signal_declares_the_reads_of_its_first_questions() {
             let reads =
                 DECLARED.iter().filter(|read| matches!(read.selects, Selects::Focused(kind) if kind == question));
             for read in reads {
-                assert!(signal.asks().includes(read.id), "{}", read.id);
+                assert!(signal.kind().1.asks.includes(read.id), "{}", read.id);
                 asked.push(read.id);
             }
         }
@@ -348,10 +348,8 @@ fn a_request_shares_the_same_trouble_before_and_after_it_reaches_a_statement() {
 fn a_signal_has_a_statement_or_its_code() {
     use crate::request_work::{mssql_request_code_identity, mssql_request_statement_identity};
     let code = mssql_request_code_identity("AB12", 7);
-    let signal = |statement_identity, code| Signal::RequestMemory {
-        key: page_waits::request("42").key,
-        statement_identity,
-        code,
+    let signal = |statement_identity, code| {
+        Signal::RequestMemory(WaitingRequest { key: page_waits::request("42").key, statement_identity, code })
     };
     let statement = || mssql_request_statement_identity("AB12", 0, -1, 7);
     assert!(signal(None, code.clone()).is_valid() && signal(statement(), None).is_valid());

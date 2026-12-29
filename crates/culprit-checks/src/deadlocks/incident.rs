@@ -1,6 +1,5 @@
 //! A classified graph identifies the waiting victim and possible peers, never an exclusive culprit.
-use crate::incidents::SharedIncident;
-use culprit_check_kit::{incident_limit::IncidentLimit, who};
+use culprit_check_kit::{incident_limit::IncidentLimit, shared_incident::SharedIncident, who};
 use culprit_model::{
     AdvicePresentation, Engine, Result, derived_diagnosis::DerivedClaimKind, error_detail::DeliveryProblem,
     i18n::Message, locate_error, message, plan::deadlock::Deadlock,

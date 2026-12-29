@@ -125,8 +125,8 @@ pub fn worth_opening<Wait: Trouble>(seen: &[Candidate<'_, Wait>], crowds: &BTree
     order.sort_by_key(|(_, one)| Reverse(one.waiting.longest));
     let mut worth = Worth::default();
     for (at, one) in order {
-        let limit = match one.wait.incident_limit() {
-            Some(IncidentLimit::Wait(limit)) if !one.is_open => limit,
+        let limit = match one.wait.declared().limit {
+            IncidentLimit::Wait(limit) if !one.is_open => limit,
             _ => {
                 worth.cases.insert(at);
                 continue;
@@ -184,7 +184,7 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     let crowds = polls.before.map(|last| last.short.crowds.iter()).into_iter().flatten().filter(in_a_row);
     let crowds =
         crowds.filter(|crowd| is_shortly_before(crowd, &at, QUIET_MS)).map(|crowd| crowd.trouble.as_str()).collect();
-    let judge = |wait: &Wait, row: &ActivityPoint<S, L>| polls.judge(row, wait.incident_limit());
+    let judge = |wait: &Wait, row: &ActivityPoint<S, L>| polls.judge(row, wait.declared().limit);
     let candidates = seen.iter().map(|one| Candidate {
         wait: &one.wait,
         waiting: Waiting::all(&one.waiting, one.counted, |row| judge(&one.wait, row)),

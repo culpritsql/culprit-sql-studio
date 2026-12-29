@@ -18,7 +18,7 @@ pub fn saved_signals<Signal>(kinds: &[OwnTrigger], lines: &str) -> Vec<Signal>
 where
     Signal: OwnSignal + Serialize + DeserializeOwned,
 {
-    saved(kinds, lines, |one: &Signal| (one.is_valid(), one.trigger()))
+    saved(kinds, lines, |one: &Signal| (one.is_valid(), one.declared().trigger))
 }
 
 fn saved<One>(kinds: &[OwnTrigger], lines: &str, says: fn(&One) -> (bool, Trigger)) -> Vec<One>

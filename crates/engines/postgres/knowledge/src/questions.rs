@@ -1,13 +1,6 @@
 //! What PostgreSQL is asked about a case, and which of its reads no case asks for.
 use crate::{diagnostic_incident::PostgresDiagnosticIncident, diagnostic_signal::PostgresDiagnosticSignal};
-use culprit_protocol::{
-    asks,
-    recipes::{Asks, Questions, SharedTrigger},
-};
-
-asks!(PostgresDiagnosticSignal {
-    TransactionMetadataWait => Asks::Reads(&["postgres.transaction-metadata"]),
-});
+use culprit_protocol::recipes::{Asks, Questions, SharedTrigger};
 
 /// What a host registers for PostgreSQL.
 pub const QUESTIONS: Questions = Questions {
@@ -19,7 +12,7 @@ pub const QUESTIONS: Questions = Questions {
         SharedTrigger::ClientWait => {
             Asks::Nothing { reason: "PostgreSQL shows no memory or rows of a request that waits for its client." }
         }
-        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,
+        SharedTrigger::Deadlock | SharedTrigger::LoggedFailure | SharedTrigger::HeavyStatement => Asks::OwnReport,
         SharedTrigger::FailingStatement => {
             Asks::Nothing { reason: "PostgreSQL doesn't count the failed runs of a statement." }
         }

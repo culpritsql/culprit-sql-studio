@@ -3,27 +3,7 @@ use crate::{
     diagnostic_incident::MssqlDiagnosticIncident,
     diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
 };
-use culprit_protocol::{
-    asks,
-    recipes::{Asks, Questions, SharedTrigger},
-};
-
-asks!(MssqlDiagnosticSignal {
-    PageWait => Asks::Reads(&[
-        "mssql.focused-page-wait",
-        "mssql.focused-shared-tempdb-page-wait",
-        "mssql.focused-page-wait-writers",
-    ]),
-    PageTaskWait => Asks::Reads(&["mssql.focused-page-task-holders"]),
-    RequestMemory => Asks::Reads(&["mssql.focused-request-memory", "mssql.statement-definitions"]),
-    LogRateGovernance => Asks::Reads(&["mssql.blocking", "mssql.hyperscale-log-components"]),
-    CompilationAdmission => Asks::Reads(&[
-        "mssql.focused-compiler-admission",
-        "mssql.focused-shared-compiler-admission",
-        "mssql.query-compilation",
-    ]),
-    WorkerStarvation => Asks::Reads(&["mssql.worker-starvation", "mssql.blocking"]),
-});
+use culprit_protocol::recipes::{Asks, Questions, SharedTrigger};
 
 const NOT_MEASURED: &str =
     "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.";
@@ -44,7 +24,7 @@ pub const QUESTIONS: Questions = Questions {
         SharedTrigger::ClientWait => Asks::Reads(&["mssql.current-request-memory"]),
         // Runs can fail because the query was compiled for other values, or never got its plan.
         SharedTrigger::FailingStatement => Asks::Reads(&["mssql.query-compilation"]),
-        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,
+        SharedTrigger::Deadlock | SharedTrigger::LoggedFailure | SharedTrigger::HeavyStatement => Asks::OwnReport,
     },
     own: &[MssqlDiagnosticSignal::ASKS, MssqlOriginalCondition::ASKS, MssqlDiagnosticIncident::ASKS],
     unasked: &[

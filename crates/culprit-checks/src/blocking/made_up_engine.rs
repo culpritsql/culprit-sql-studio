@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, collections::BTreeMap, convert::Infallible};
 
-use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitLimit};
+use culprit_check_kit::incident_limit::{DeclaredTrouble, IncidentLimit, Trouble, WaitLimit};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, Counter, EngineId, MeasurementScope,
     NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
@@ -25,7 +25,7 @@ use culprit_protocol::{
     },
     batch_id,
     blocking::{BlockingClassifier, Contended, HeadKind},
-    derived_diagnosis::responsibility::Responsibility,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::{Asks, Trigger},
 };
 
@@ -103,15 +103,19 @@ impl BlockingClassifier for MadeUpEngine {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WaitsFor(pub Option<Contended>, pub WaitLimit);
 
+/// Any wait that counts from this limit on.
+pub(crate) fn made_up_wait(limit: WaitLimit) -> DeclaredTrouble {
+    DeclaredTrouble {
+        limit: IncidentLimit::Wait(limit),
+        responsible: culprit_check_kit::who::WORKERS,
+        trigger: Trigger::Own(("MadeUp", Asks::OwnReport)),
+        over: IncidentRecovery::CompleteScope(AfterRestart::Over),
+    }
+}
+
 impl Trouble for WaitsFor {
-    fn responsible(&self) -> Responsibility {
-        culprit_check_kit::who::WORKERS
-    }
-    fn trigger(&self) -> Trigger {
-        Trigger::Own(("MadeUp", Asks::OwnReport))
-    }
-    fn incident_limit(&self) -> Option<IncidentLimit> {
-        Some(IncidentLimit::Wait(self.1))
+    fn declared(&self) -> DeclaredTrouble {
+        made_up_wait(self.1)
     }
     fn shared_trouble(&self) -> Option<Cow<'_, str>> {
         None

@@ -4,7 +4,7 @@
 //! engine says which of its captures can hold such a trouble, and which one a row shows.
 
 use crate::{
-    incident_limit::{LoggedFailure, RecordedTrouble},
+    incident_limit::{DeclaredTrouble, LoggedFailure},
     own_incidents::IncidentRead,
 };
 use culprit_model::{
@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
-    diagnostic_revision::{IncidentRecovery, Moment},
+    diagnostic_revision::Moment,
     own_rows::{OwnRows, RowView},
 };
 use std::{collections::BTreeSet, convert::Infallible};
@@ -21,9 +21,7 @@ use std::{collections::BTreeSet, convert::Infallible};
 /// What a case about a condition is called.
 pub enum ConditionTitle {
     Own(Message),
-    /// The words that every engine shares for a failure in a server's log.
-    Failure,
-    /// The words that every engine shares for anything else.
+    /// The words that every engine shares for what has none of its own.
     Other,
 }
 
@@ -41,15 +39,13 @@ pub struct RecordedMeaning {
 /// A trouble that a server recorded, with everything that only its engine knows about it.
 pub trait KnownCondition {
     fn is_valid(&self) -> bool;
-    fn declared(&self) -> RecordedTrouble;
+    fn declared(&self) -> DeclaredTrouble;
     fn title(&self) -> ConditionTitle;
     /// The rows of one read that show the same trouble together. `None` if each row is a trouble of its own.
     fn group_namespace(&self) -> Option<&'static str>;
     /// To what it happens, so that the next read of it shows the same trouble, whatever else has changed in it. `None` if
     /// nothing of it can change.
     fn happens_to(&self) -> Option<Vec<&str>>;
-    /// Whether it was a single moment, or how a later read shows that it's over and what a restart of the server does to it.
-    fn recovery_policy(&self) -> IncidentRecovery;
     /// Whether a capture that measures this can show it.
     fn fits_measurement(&self, measured: MeasurementScope) -> bool;
     /// Whether it happened to one execution that the server keeps a record of. The host then asks for that record.

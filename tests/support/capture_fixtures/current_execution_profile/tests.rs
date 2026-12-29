@@ -8,7 +8,7 @@ use crate::capture_fixtures::mssql_test_ext::{CurrentExecutionPrerequisite, Mssq
 use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::{SourceReadAnswer, SourceReadPrerequisite, SourceReadStageState};
 use culprit_model::{coverage::StateSourceCoverage, plan::digest};
-use culprit_mssql::request_work::execution_profile::MssqlExecutionProfiles;
+use culprit_mssql::{diagnostic_signal::WaitingRequest, request_work::execution_profile::MssqlExecutionProfiles};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 #[test]
@@ -84,12 +84,13 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
         let mut fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
         match defect {
             "adverse" => {
-                fixture.episode.signal =
-                    DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation {
+                fixture.episode.signal = DiagnosticSignal::Engine(EngineSignal::Mssql(
+                    MssqlDiagnosticSignal::WorkerStarvation(WaitingRequest {
                         key: fixture.episode.signal.activity_key().unwrap().clone(),
                         statement_identity: None,
                         code: None,
-                    }));
+                    }),
+                ));
             }
             "report" => fixture.episode.report = None,
             _ => {

@@ -2,14 +2,14 @@
 
 use crate::facts::MysqlFact;
 use culprit_check_kit::{
-    incident_limit::{LoggedFailure, RecordedTrouble},
+    incident_limit::{DeclaredTrouble, LoggedFailure},
     own_conditions::{ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::IncidentRead,
 };
 use culprit_model::{MeasurementScope, Result, UtcInstant, ids::valid_evidence_key};
 use culprit_protocol::{
     CollectionTarget,
-    diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
+    diagnostic_revision::Moment,
     own_rows::{OwnRows, RowView},
 };
 use serde::{Deserialize, Serialize};
@@ -34,12 +34,12 @@ impl KnownCondition for MysqlOriginalCondition {
         valid_evidence_key(error)
     }
 
-    fn declared(&self) -> RecordedTrouble {
-        RecordedTrouble::LOGGED_FAILURE
+    fn declared(&self) -> DeclaredTrouble {
+        LoggedFailure::INCIDENT.trouble()
     }
 
     fn title(&self) -> ConditionTitle {
-        ConditionTitle::Failure
+        ConditionTitle::Own(LoggedFailure::INCIDENT.title())
     }
 
     fn group_namespace(&self) -> Option<&'static str> {
@@ -49,11 +49,6 @@ impl KnownCondition for MysqlOriginalCondition {
     fn happens_to(&self) -> Option<Vec<&str>> {
         let Self::Error { error } = self;
         Some(vec![error])
-    }
-
-    /// One entry of the log is the whole trouble, and nothing else says whether it goes on. The report lists the entries.
-    fn recovery_policy(&self) -> IncidentRecovery {
-        IncidentRecovery::Moment(OldMoment::ShownElsewhere(()))
     }
 
     fn fits_measurement(&self, _: MeasurementScope) -> bool {

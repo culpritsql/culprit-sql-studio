@@ -1,0 +1,131 @@
+//! What a request of SQL Server waits for when the server or its database is short of it. The server doesn't say in a request
+//! which pool or which gate that is, so everybody who waits for the same is in the same trouble.
+use super::{MssqlDiagnosticSignal as Signal, valid_work};
+use culprit_check_kit::{
+    incident_limit::{Extent, IncidentLimit, WaitLimit},
+    own_signals::{GeneralQuestion, SeenWait, SignalKind, SignalName, SignalWords, Unanswered},
+};
+use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, key, message};
+use culprit_protocol::{
+    ActivityWaitClass,
+    activity::{ActivityPoint, CodeIdentity},
+    blocking::Contended,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
+use serde::{Deserialize, Serialize};
+use std::{borrow::Cow, convert::Infallible};
+use ts_rs::TS;
+
+/// A request waits, and none survives the process.
+pub(super) const NO_REQUEST_SURVIVES: IncidentRecovery<Infallible> =
+    IncidentRecovery::CompleteScope(AfterRestart::Over);
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct WaitingRequest {
+    pub key: ActivityKey,
+    pub statement_identity: Option<NativeIdentity>,
+    /// The text of a request that had no current statement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<CodeIdentity>,
+}
+
+impl WaitingRequest {
+    pub fn of<S, L>(point: &ActivityPoint<S, L>) -> Self {
+        Self {
+            key: point.key.clone(),
+            statement_identity: point.statement_identity.clone(),
+            code: point.code_without_a_statement().cloned(),
+        }
+    }
+
+    pub(super) fn is_valid(&self) -> bool {
+        valid_work(self.statement_identity.as_ref(), self.code.as_ref())
+    }
+}
+
+pub const REQUEST_MEMORY: SignalKind<Signal> = SignalKind {
+    asks: Asks::Reads(&["mssql.focused-request-memory", "mssql.statement-definitions"]),
+    limit: IncidentLimit::Wait(WaitLimit::WAIT),
+    responsible: crate::who::MEMORY,
+    over: NO_REQUEST_SURVIVES,
+    shown_by: |wait| matches!(wait, SeenWait::Of(ActivityWaitClass::ExecutionGrant, _)).then(Extent::default),
+    words: SignalWords {
+        name: || SignalName::Kind("memory"),
+        first_question: GeneralQuestion::AboutTheRequestAndOthers,
+        in_common: |_| Some(Cow::Borrowed("query memory")),
+        waits_for: |_| Some(Contended::Shortage(ActivityWaitClass::ExecutionGrant)),
+        unanswered: Unanswered::AroundTheWait {
+            waited: |_| key!("incident.unanswered.mssql.memory"),
+            action: |_| message!("incident.unanswered.mssql.action.memory"),
+        },
+    },
+};
+
+pub const COMPILATION_ADMISSION: SignalKind<Signal> = SignalKind {
+    asks: Asks::Reads(&[
+        "mssql.focused-compiler-admission",
+        "mssql.focused-shared-compiler-admission",
+        "mssql.query-compilation",
+    ]),
+    limit: IncidentLimit::Wait(WaitLimit::WAIT),
+    responsible: crate::who::COMPILING,
+    over: NO_REQUEST_SURVIVES,
+    shown_by: |wait| matches!(wait, SeenWait::Of(ActivityWaitClass::CompilationAdmission, _)).then(Extent::default),
+    words: SignalWords {
+        name: || SignalName::Kind("compilation"),
+        first_question: GeneralQuestion::AboutTheRequestAndOthers,
+        in_common: |_| Some(Cow::Borrowed("compiling")),
+        waits_for: |_| Some(Contended::Shortage(ActivityWaitClass::CompilationAdmission)),
+        unanswered: Unanswered::AroundTheWait {
+            waited: |_| key!("incident.unanswered.mssql.compilation"),
+            action: |_| message!("incident.unanswered.mssql.action.compilation"),
+        },
+    },
+};
+
+// No poll shows a text, and the other question of these two reads none of whoever has gone on.
+pub const WORKER_STARVATION: SignalKind<Signal> = SignalKind {
+    asks: Asks::Reads(&["mssql.worker-starvation", "mssql.blocking"]),
+    limit: IncidentLimit::Wait(WaitLimit::WAIT),
+    responsible: culprit_check_kit::who::WORKERS,
+    over: NO_REQUEST_SURVIVES,
+    shown_by: |wait| {
+        matches!(wait, SeenWait::Of(ActivityWaitClass::WorkerQueue, ActivityScopeBasis::RequestDatabase))
+            .then(Extent::default)
+    },
+    words: SignalWords {
+        name: || SignalName::Own(message!("view.worker_starvation.question")),
+        first_question: GeneralQuestion::AboutThoseInvolved,
+        in_common: |_| Some(Cow::Borrowed("workers")),
+        waits_for: |_| Some(Contended::Shortage(ActivityWaitClass::WorkerQueue)),
+        unanswered: Unanswered::AroundTheWait {
+            waited: |_| key!("incident.unanswered.mssql.worker"),
+            action: |_| message!("incident.unanswered.mssql.action.worker"),
+        },
+    },
+};
+
+/// An affected request, and no proof that this query caused the limit of the service.
+pub const LOG_RATE_GOVERNANCE: SignalKind<Signal> = SignalKind {
+    asks: Asks::Reads(&["mssql.blocking", "mssql.hyperscale-log-components"]),
+    limit: IncidentLimit::Wait(WaitLimit::WAIT),
+    responsible: crate::who::LOG_RATE,
+    over: NO_REQUEST_SURVIVES,
+    shown_by: |wait| {
+        matches!(wait, SeenWait::Of(ActivityWaitClass::LogRateGovernance, ActivityScopeBasis::RequestDatabase))
+            .then(Extent::default)
+    },
+    words: SignalWords {
+        name: || SignalName::Kind("log"),
+        first_question: GeneralQuestion::AboutThoseInvolved,
+        in_common: |_| Some(Cow::Borrowed("log rate")),
+        waits_for: |_| Some(Contended::Shortage(ActivityWaitClass::LogRateGovernance)),
+        unanswered: Unanswered::AroundTheWait {
+            waited: |_| key!("incident.unanswered.mssql.log_rate"),
+            action: |_| message!("incident.unanswered.mssql.action.log_rate"),
+        },
+    },
+};

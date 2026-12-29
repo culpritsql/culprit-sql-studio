@@ -6,6 +6,7 @@ use culprit_core::telemetry::{
 };
 use culprit_evidence::delivery::evidence::RowReceipt;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, valid_digest};
+use culprit_mssql::diagnostic_signal::WaitingRequest;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityWaitClass, DiagnosticEvidenceRef, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
@@ -242,11 +243,11 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
         let TelemetryRecord::Activity(actor) = &original.record else { panic!() };
         let mut episode = DiagnosticEpisode::start(
             source.diagnostic_scope().unwrap(),
-            DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
+            DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance(WaitingRequest {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
                 code: None,
-            })),
+            }))),
             culprit_model::UtcInstant::parse(&source.observation.activity().unwrap().at).unwrap(),
             focus.basis.as_ref().clone(),
         )

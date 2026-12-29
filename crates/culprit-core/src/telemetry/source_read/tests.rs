@@ -16,7 +16,7 @@ use crate::telemetry::{
     RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
     StateSnapshotDescription, TelemetryCollection,
 };
-use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal, WaitingRequest};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
@@ -122,17 +122,16 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     )
     .unwrap();
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"original-sealed-manifest"), &row, 0).unwrap();
-    let mut episode = DiagnosticEpisode::start(
-        source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission {
-            key: actor.key,
-            statement_identity: actor.statement_identity,
-            code: None,
-        })),
-        culprit_model::UtcInstant::parse(&context.observed_until).unwrap(),
-        basis.clone(),
-    )
-    .unwrap();
+    let mut episode =
+        DiagnosticEpisode::start(
+            source.diagnostic_scope().unwrap(),
+            DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission(
+                WaitingRequest { key: actor.key, statement_identity: actor.statement_identity, code: None },
+            ))),
+            culprit_model::UtcInstant::parse(&context.observed_until).unwrap(),
+            basis.clone(),
+        )
+        .unwrap();
     // Independently retain the genuine focused waiter and native gateway answer. Neither becomes the
     // query-global history body or substitutes for the original Activity receipt.
     let TelemetryRecord::Activity(original_actor) = &row.record else { panic!() };

@@ -8,14 +8,11 @@
 use crate::{dataset::IncidentFamily, facts::MssqlFact};
 use culprit_check_kit::{
     declared_incident::{CaseWords, DeclaredIncident},
-    incident_limit::{Extent, IncidentLimit},
+    incident_limit::{DeclaredTrouble, Extent},
     own_conditions::{ConditionTitle, RecordedMeaning},
 };
 use culprit_model::i18n::Message;
-use culprit_protocol::{
-    derived_diagnosis::responsibility::Responsibility,
-    diagnostic_revision::{IncidentRecovery, Moment},
-};
+use culprit_protocol::{diagnostic_revision::Moment, recipes::Trigger};
 
 /// Who has the words for a case.
 pub enum RecordedWords<Case> {
@@ -92,9 +89,8 @@ pub(crate) fn logged_at<Request, Source, Row>(fact: &MssqlFact<Request, Source, 
 
 /// What the list of kinds says about each of its cases, whatever its type is.
 pub trait KnownRecord {
-    fn limit(&self) -> IncidentLimit;
-    fn responsible(&self) -> Responsibility;
-    fn over(&self) -> IncidentRecovery;
+    /// What its kind says, under the name of its line.
+    fn declared(&self, name: &'static str) -> DeclaredTrouble;
     fn family(&self) -> Option<IncidentFamily>;
     fn is_valid(&self) -> bool;
     fn happens_to(&self) -> Option<Vec<&str>>;
@@ -105,16 +101,13 @@ pub trait KnownRecord {
 }
 
 impl<Case: RecordedCase> KnownRecord for Case {
-    fn limit(&self) -> IncidentLimit {
-        Self::KIND.limit
-    }
-
-    fn responsible(&self) -> Responsibility {
-        Self::KIND.responsible
-    }
-
-    fn over(&self) -> IncidentRecovery {
-        Self::KIND.over.policy()
+    fn declared(&self, name: &'static str) -> DeclaredTrouble {
+        DeclaredTrouble {
+            limit: Self::KIND.limit,
+            responsible: Self::KIND.responsible,
+            trigger: Trigger::Own((name, Self::KIND.asks)),
+            over: Self::KIND.over.policy(),
+        }
     }
 
     fn family(&self) -> Option<IncidentFamily> {
@@ -186,14 +179,14 @@ macro_rules! recorded_troubles {
                 $((stringify!($row), <$($row_case)? $($row_empty)? as $crate::recorded_troubles::RecordedCase>::KIND.asks)),+
             ];
 
-            fn known(&self) -> (::culprit_protocol::recipes::OwnTrigger, &dyn $crate::recorded_troubles::KnownRecord) {
+            fn known(&self) -> (&'static str, &dyn $crate::recorded_troubles::KnownRecord) {
                 match self {
                     $(Self::$variant $((recorded_troubles!(@bind case $case)))? => (
-                        (stringify!($variant), <$($case)? $($empty)? as $crate::recorded_troubles::RecordedCase>::KIND.asks),
+                        stringify!($variant),
                         $(recorded_troubles!(@bind case $case))? $(&$empty)?
                     ),)+
                     $(Self::$row $((recorded_troubles!(@bind case $row_case)))? => (
-                        (stringify!($row), <$($row_case)? $($row_empty)? as $crate::recorded_troubles::RecordedCase>::KIND.asks),
+                        stringify!($row),
                         $(recorded_troubles!(@bind case $row_case))? $(&$row_empty)?
                     )),+
                 }

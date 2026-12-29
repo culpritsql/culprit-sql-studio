@@ -110,7 +110,7 @@ pub fn shared_waits<'a, Wait: Trouble, S, L>(
     waits: impl IntoIterator<Item = (Wait, &'a ActivityPoint<S, L>)>,
     polls: TwoPolls<'_>,
 ) -> Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
-    let order = |(wait, row): (Wait, &'a ActivityPoint<S, L>)| (polls.order(row, wait.incident_limit()), wait, row);
+    let order = |(wait, row): (Wait, &'a ActivityPoint<S, L>)| (polls.order(row, wait.declared().limit), wait, row);
     let mut waits: Vec<_> = waits.into_iter().map(order).collect();
     waits.sort_by_key(|(order, ..)| *order);
     let mut shared: Vec<(Option<Contended>, SharedWait<'a, Wait, _>)> = Vec::new();
