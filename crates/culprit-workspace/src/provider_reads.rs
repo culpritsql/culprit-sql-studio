@@ -194,12 +194,32 @@ impl crate::Workspace {
     where
         F: Future<Output = culprit_model::error::Result<ProviderCall<ServerInfo>>>,
     {
+        let editing_settings = matches!(&request, ProbeRequest::Settings { .. });
+        let (observation, task) = self.begin_probe(request, preference_scope)?;
+        let result = schedule(task).await;
+        self.finish_probe(observation, result, editing_settings)
+    }
+
+    /// This and [`Self::finish_probe`] know nothing of the scheduler. Within a function that is generic over it, the compiler
+    /// would prove for each scheduler again that everything a probe touches may cross threads.
+    fn begin_probe<'a>(
+        &'a self,
+        request: ProbeRequest<'a>,
+        preference_scope: Option<&'a str>,
+    ) -> culprit_model::error::Result<(ProviderReadObservation, ProbeTask<'a>)> {
         let observation = self.begin_provider_read(ProviderReadKind::Probe)?;
         let operation = observation.operation()?;
-        let editing_settings = matches!(&request, ProbeRequest::Settings { .. });
         let task =
             Box::pin(async move { self.connections().probe_for_target(request, preference_scope, operation).await });
-        let result = schedule(task).await;
+        Ok((observation, task))
+    }
+
+    fn finish_probe(
+        &self,
+        observation: ProviderReadObservation,
+        result: culprit_model::error::Result<ProviderCall<ServerInfo>>,
+        editing_settings: bool,
+    ) -> culprit_model::error::Result<ObservedProbeAttempt> {
         // A disappearing connection invalidates the settings editor itself.
         let missing = result
             .as_ref()

@@ -853,3 +853,18 @@ pub use culprit_admission::recovery_config;
 mod warehouse_connections;
 
 pub mod plan_io;
+
+/// Writes the types that the app reads from this package. Only the package in `contracts/` calls it.
+#[ts_rs::writer]
+#[doc(hidden)]
+pub fn export_types(config: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
+    agent::export_types(config)?;
+    catalog::export_types(config)?;
+    connection_preview::export_types(config)?;
+    import::export_types(config)?;
+    marks::export_types(config)?;
+    reports::export_types(config)?;
+    saved::export_types(config)?;
+    scan::export_types(config)?;
+    types::export_types(config)
+}

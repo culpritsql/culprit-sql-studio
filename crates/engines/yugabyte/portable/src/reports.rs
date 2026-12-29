@@ -186,6 +186,7 @@ impl TerminationReason {
 }
 
 #[cfg(test)]
+#[ts_rs::writer]
 #[test]
 fn export_bindings_reports() {
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else { return };

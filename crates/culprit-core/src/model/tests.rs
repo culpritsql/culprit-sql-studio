@@ -144,6 +144,7 @@ fn export_source_catalog() {
 }
 
 // The protocol exports the generic signatures. The desktop uses the concrete native evidence composition.
+#[ts_rs::writer]
 #[test]
 fn export_composed_reply_types() {
     use ts_rs::{Config, TS};

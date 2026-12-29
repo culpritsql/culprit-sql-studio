@@ -468,7 +468,7 @@ fn check_collected_snapshot_shape(snapshot: &mut Value) -> Result<(), SavedInput
             }
         }
     }
-    decode_snapshot(&*snapshot)?;
+    decode_snapshot(snapshot.clone())?;
     if let Some(queries) = snapshot.pointer_mut("/workload/queries").and_then(Value::as_array_mut) {
         for (index, path, plan) in plans {
             *queries[index].pointer_mut(path).expect("the plan slot was only cleared") = plan;
@@ -509,15 +509,18 @@ pub(super) fn read_snapshot(
     }
     preflight_plans(&snapshot, roster)?;
     if let Some(roster) = roster {
-        return culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot(&snapshot));
+        return culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot(snapshot));
     }
-    decode_snapshot(&snapshot)
+    decode_snapshot(snapshot)
 }
 
-fn decode_snapshot(snapshot: &Value) -> Result<Box<culprit_core::SnapshotDraft>, SavedInputError> {
+/// Takes the value itself: Core already contains the decoder for an owned document, and one for a borrowed document would
+/// make the compiler repeat the whole native snapshot here.
+fn decode_snapshot(snapshot: Value) -> Result<Box<culprit_core::SnapshotDraft>, SavedInputError> {
     // The remote derive reads the DTO. Pair validation stays separate from Serde so an invalid
     // identity or native association has the same typed refusal on every roster.
-    let engine_tag = snapshot.pointer("/server/engine").and_then(Value::as_str);
+    let engine_tag = snapshot.pointer("/server/engine").and_then(Value::as_str).map(str::to_owned);
+    let engine_tag = engine_tag.as_deref();
     let fragments = engine_tag.and_then(culprit_portable_roster::advice_fragments_for_read);
     let draft = culprit_model::with_optional_engine_advice_fragments(engine_tag, fragments, || {
         culprit_core::SnapshotDraft::deserialize(snapshot)
@@ -656,12 +659,12 @@ fn replay_input_of(
         }
         preflight_plans(&evidence["input"], roster)?;
         preflight_plans(&evidence["collected"], roster)?;
-        let retained = match culprit_core::ReportEvidence::deserialize(&evidence) {
+        let retained = match culprit_core::ReportEvidence::deserialize(evidence.clone()) {
             Ok(retained) => retained,
             Err(error) => {
-                decode_snapshot(&evidence["input"])?;
+                decode_snapshot(evidence["input"].take())?;
                 if evidence["collected"].is_object() {
-                    decode_snapshot(&evidence["collected"])?;
+                    decode_snapshot(evidence["collected"].take())?;
                 }
                 return Err(culprit_plans::json_parse_message(&error, None).into());
             }

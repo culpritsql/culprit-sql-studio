@@ -1,0 +1,18 @@
+[package]
+name = "culprit-typescript"
+description = "ts-rs where the interface's contracts are written, and nothing in every other build"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+# dev/generated_bindings.py turns this on.
+contracts = ["dep:real-ts-rs", "culprit-typescript-macros/contracts"]
+
+[dependencies]
+culprit-typescript-macros = { path = "macros" }
+real-ts-rs = { package = "ts-rs", version = "12.0.1", features = ["serde-json-impl"], optional = true }

@@ -197,7 +197,7 @@ pub struct ConnectionSettings {
     pub security: Option<ConnectionSecurity>,
 }
 
-#[cfg(test)]
+#[ts_rs::writer]
 mod auth_bindings {
     use serde::Serialize;
     use ts_rs::TS;
@@ -240,23 +240,19 @@ mod auth_bindings {
     }
 }
 
-#[cfg(test)]
-#[test]
-fn export_types() {
-    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
-        let config = ts_rs::Config::new().with_out_dir(dir);
-        <ConnectionInfo as ts_rs::TS>::export(&config).unwrap();
-        <ConnectionSaveWarning as ts_rs::TS>::export(&config).unwrap();
-        <EventsRequest as ts_rs::TS>::export(&config).unwrap();
-        <EventLog as ts_rs::TS>::export(&config).unwrap();
-        <NewConnection as ts_rs::TS>::export(&config).unwrap();
-        <ParsedConnection as ts_rs::TS>::export(&config).unwrap();
-        <ConnectionSettings as ts_rs::TS>::export(&config).unwrap();
-        <auth_bindings::DeviceCodePrompt as ts_rs::TS>::export(&config).unwrap();
-        <auth_bindings::SignInEvent as ts_rs::TS>::export(&config).unwrap();
-        <crate::NativeLogFormat as ts_rs::TS>::export(&config).unwrap();
-        <crate::NativeLogArtifact as ts_rs::TS>::export(&config).unwrap();
-        <crate::NativeLogAnalysis as ts_rs::TS>::export(&config).unwrap();
-        <crate::ImportedNativeEvents as ts_rs::TS>::export(&config).unwrap();
-    }
+#[ts_rs::writer]
+pub(crate) fn export_types(config: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
+    <ConnectionInfo as ts_rs::TS>::export(config)?;
+    <ConnectionSaveWarning as ts_rs::TS>::export(config)?;
+    <EventsRequest as ts_rs::TS>::export(config)?;
+    <EventLog as ts_rs::TS>::export(config)?;
+    <NewConnection as ts_rs::TS>::export(config)?;
+    <ParsedConnection as ts_rs::TS>::export(config)?;
+    <ConnectionSettings as ts_rs::TS>::export(config)?;
+    <auth_bindings::DeviceCodePrompt as ts_rs::TS>::export(config)?;
+    <auth_bindings::SignInEvent as ts_rs::TS>::export(config)?;
+    <crate::NativeLogFormat as ts_rs::TS>::export(config)?;
+    <crate::NativeLogArtifact as ts_rs::TS>::export(config)?;
+    <crate::NativeLogAnalysis as ts_rs::TS>::export(config)?;
+    <crate::ImportedNativeEvents as ts_rs::TS>::export(config)
 }

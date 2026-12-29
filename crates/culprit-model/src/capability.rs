@@ -269,6 +269,7 @@ impl MissingCapability {
 }
 
 #[cfg(test)]
+#[ts_rs::writer]
 mod tests {
     use super::*;
 

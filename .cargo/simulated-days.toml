@@ -1,0 +1,32 @@
+# For `cargo test --config .cargo/simulated-days.toml`: tests that play whole days of a collector end several times sooner.
+# Compiling takes longer (the tests of culprit-model alone four times), so nobody gets this without asking for it.
+#
+# These are our packages that write and hash most of the JSON, the small ones below them, and the collector's own schedules
+# and queue. Level 1 and not 2: a package shares its copies of generic functions with those above it only up to level 1. At
+# level 2 each of them made its own slow copy. One code unit and not sixteen: with several, the compiler first optimizes each
+# and then the same functions once more across them.
+# Check Kit is not among them, because its compilation would cost more than the tests gain.
+[profile.dev.package.culprit-admission]
+opt-level = 1
+codegen-units = 1
+[profile.dev.package.culprit-collector]
+opt-level = 1
+codegen-units = 1
+[profile.dev.package.culprit-collector-host]
+opt-level = 1
+codegen-units = 1
+[profile.dev.package.culprit-evidence]
+opt-level = 1
+codegen-units = 1
+[profile.dev.package.culprit-model]
+opt-level = 1
+codegen-units = 1
+[profile.dev.package.culprit-mssql-portable]
+opt-level = 1
+codegen-units = 1
+[profile.dev.package.culprit-protocol]
+opt-level = 1
+codegen-units = 1
+[profile.dev.package.culprit-sqlite-portable]
+opt-level = 1
+codegen-units = 1

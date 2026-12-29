@@ -1,9 +1,10 @@
 //! Export this engine's public declarations without recursively taking ownership of their dependencies.
 
-use ts_rs::{Config, TS};
-
+#[ts_rs::writer]
 #[test]
 fn export_engine_declarations() {
+    use ts_rs::{Config, TS};
+
     let Some(directory) = std::env::var_os("CULPRIT_CLICKHOUSE_KNOWLEDGE_EXPORT_DIR") else { return };
     let mut sources = serde_json::Map::new();
     for (kind, source) in crate::evidence::OBSERVATION_SOURCES {
