@@ -120,6 +120,10 @@ pub const SERVER_STATE_OF_OBJECTS: &[DeclaredRight] = &of_objects::<{ SERVER_STA
 /// of the catalog starts, it identifies the server and checks how busy it is, and the state views answer both.
 pub const STATE_AND_DEFINITION: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure] " + VIEW DEFINITION");
 
+/// What the whole server keeps about objects, in a capture of its own. It looks first whether the login may see them.
+pub const SERVER_STATE_AND_DEFINITION: &[DeclaredRight] =
+    rights!([boxed_2022 older_or_managed azure pooled] " + VIEW DEFINITION");
+
 /// What a page in memory belongs to. Microsoft's page for `sys.dm_db_page_info` names a right on the database everywhere,
 /// but SQL Server 2019 and 2022 refuse that one, even for a page of the login's own database.
 pub const PAGE_OWNER: &[DeclaredRight] = &[

@@ -178,7 +178,7 @@ impl DeclaredRecipe for MissingIndexes {
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
-        rights: rights::SERVER_STATE,
+        rights: rights::SERVER_STATE_AND_DEFINITION,
         without_rights: WithoutRights::ObjectsHidden,
         limit: CaptureLimit::Source(limits::catalog),
         cost: Cost::Unmeasured("not measured yet"),
