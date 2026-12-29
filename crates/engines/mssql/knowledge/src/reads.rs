@@ -19,8 +19,8 @@ pub(crate) mod selected;
 #[cfg(any(test, feature = "native-test-support"))]
 pub use declaration::{Answers, CUSTOMER_VALUE, RECORDED_DATABASE, Tried};
 pub use declaration::{
-    Asked, Cost, DatasetRead, DeclaredRecipe, Listed, MaskedText, Process, ReadId, ReadRow, Recipe, Repeats, Saved,
-    Shared, Texts, WithoutRights,
+    Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, MaskedText, PartWithRights, Process, ReadId,
+    ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
 };
 pub use own::{Captures, CapturesOf, FillsDataset, OwnRead};
 pub use paged::{PageOpening, Paged, PagedRead, PagesOfOneOwner};

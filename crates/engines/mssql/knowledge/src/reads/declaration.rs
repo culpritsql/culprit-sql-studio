@@ -4,6 +4,7 @@ use crate::capture_recipes::{CaptureLimit, Uses};
 use crate::dataset::{DatabaseAnalysis, MssqlDataset};
 use crate::facts::MssqlFact;
 use crate::rights;
+use crate::row::NativeRow;
 use crate::safety::DeclaredSql;
 use crate::subject::Identity;
 use culprit_model::{GrammarProfile, MeasurementScope, Result, error::DeclaredRight, plan::DefinitionPayload};
@@ -67,6 +68,8 @@ pub struct Recipe<Read> {
     /// What the login needs. A refusal names it.
     pub rights: &'static [DeclaredRight],
     pub without_rights: WithoutRights,
+    /// What only a part of the answer needs. Without it that part is missing, and everything else in the answer stays.
+    pub parts: &'static [PartWithRights],
     pub limit: CaptureLimit,
     pub cost: Cost,
     pub repeats: Repeats,
@@ -85,17 +88,27 @@ impl<Read> Recipe<Read> {
             "a baseline says how often it repeats, and every other read only answers a question"
         );
         assert!(
-            matches!(self.without_rights, WithoutRights::ObjectsHidden) == names_definition(self.rights),
+            matches!(self.without_rights, WithoutRights::ObjectsHidden) == name(self.rights, rights::EVERY_OBJECT),
             "a read of objects declares the right to see them, and only such a read says that they can be hidden"
         );
+        let mut at = 0;
+        while at < self.parts.len() {
+            let PartWithRights { rights, lacks, .. } = &self.parts[at];
+            assert!(!rights.is_empty() && !lacks.is_empty(), "a part says which right shows it, and what it is");
+            assert!(
+                !(name(rights, rights::EVERY_OBJECT) && name(self.rights, rights::EVERY_OBJECT)),
+                "without a right that the whole read needs, more than a part is missing"
+            );
+            at += 1;
+        }
     }
 }
 
-/// Whether [`rights::EVERY_OBJECT`] is one of the rights, or a part of one.
-const fn names_definition(rights: &[DeclaredRight]) -> bool {
+/// Whether `wanted` is one of the rights, or a part of one.
+const fn name(rights: &[DeclaredRight], wanted: &str) -> bool {
     let mut at = 0;
     while at < rights.len() {
-        let (right, part) = (rights[at].right.as_bytes(), rights::EVERY_OBJECT.as_bytes());
+        let (right, part) = (rights[at].right.as_bytes(), wanted.as_bytes());
         let mut start = 0;
         while start + part.len() <= right.len() {
             let mut same = 0;
@@ -138,6 +151,37 @@ pub enum WithoutRights {
     /// The server leaves out the objects whose definition the login can't see, and says nothing. So the read asks for that
     /// right before and after its statements, and without it the source is a gap that names it.
     ObjectsHidden,
+}
+
+/// A part of an answer that needs more rights than the rest. The server doesn't refuse the read without them, so nobody
+/// would notice. The answer itself has to name the right.
+#[derive(Clone, Copy, Debug)]
+pub struct PartWithRights {
+    /// They aren't among the rights of the read, because a refusal would name them for nothing.
+    pub rights: &'static [DeclaredRight],
+    /// What the server leaves out and doesn't say. Empty if the statement asks for the right, and the server says no.
+    pub hides: &'static [Hidden],
+    /// What the answer then lacks.
+    pub lacks: &'static [Lacking],
+}
+
+/// What a server doesn't show to a login without a right.
+#[derive(Clone, Copy, Debug)]
+pub enum Hidden {
+    /// The column with this name is empty.
+    Column(&'static str),
+    /// These rows aren't there. It's asked about the rows of every statement that belongs to the read alone.
+    Rows(fn(&NativeRow) -> bool),
+}
+
+/// What an answer lacks if one of its parts is missing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lacking {
+    /// The field of a saved row with this name, wherever the row has one. The row or the coverage of its source names the
+    /// right.
+    Field(&'static str),
+    /// Rows of this source. Its coverage is a gap that names the right.
+    RowsOf(&'static str),
 }
 
 /// How long a capture stands for the present state.
@@ -304,14 +348,15 @@ pub struct Tried {
     pub id: &'static str,
     pub cost: Cost,
     pub repeats: Repeats,
+    pub parts: &'static [PartWithRights],
     pub recordings: fn() -> Vec<Answers>,
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
 impl Tried {
     pub(super) const fn read<R: DeclaredRecipe>() -> Self {
-        let Recipe { id, cost, repeats, .. } = R::RECIPE;
-        Self { id: id.name(), cost, repeats, recordings: R::recordings }
+        let Recipe { id, cost, repeats, parts, .. } = R::RECIPE;
+        Self { id: id.name(), cost, repeats, parts, recordings: R::recordings }
     }
 
     /// `None` if the read isn't in the table yet.
@@ -330,4 +375,4 @@ pub const RECORDED_DATABASE: i64 = 7;
 
 /// The answers of one server: the first one whose parts are all in a statement is what that statement gets.
 #[cfg(any(test, feature = "native-test-support"))]
-pub type Answers = Vec<(&'static [&'static str], Vec<crate::row::NativeRow>)>;
+pub type Answers = Vec<(&'static [&'static str], Vec<NativeRow>)>;

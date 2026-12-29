@@ -219,6 +219,7 @@ impl DeclaredRecipe for StatementGrants {
         editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
         rights: rights::AZURE_SERVER_STATE,
         without_rights: WithoutRights::Refused,
+        parts: &[],
         limit: CaptureLimit::Inclusive(Clone::clone),
         cost: Cost::Unmeasured("only Azure SQL Database answers it"),
         repeats: Repeats::WhenAsked,

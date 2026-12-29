@@ -75,6 +75,7 @@ impl DeclaredRecipe for SecurityPredicates {
         editions: EDITIONS,
         rights: rights::STATE_AND_DEFINITION,
         without_rights: WithoutRights::ObjectsHidden,
+        parts: &[],
         limit: CaptureLimit::Source(limits::catalog),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),

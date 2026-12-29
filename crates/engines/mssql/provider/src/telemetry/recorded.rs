@@ -4,7 +4,7 @@ use crate::{
     read::{ReadError, scripted},
     value::{Rec, Val},
 };
-use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, error::DeclaredRight};
 use culprit_mssql_knowledge::{
     backup_history::fixture::{azure_authority, local},
     capture_recipes::CaptureRead,
@@ -14,7 +14,7 @@ use culprit_mssql_knowledge::{
     },
     plan_cache::reads::cache_entry_memory::fixture::AT,
     query_store::reads::{catalog_sql::EDITION, history::state_fixture::pressure},
-    reads::{RECORDED_DATABASE, Tried},
+    reads::{Hidden, PartWithRights, RECORDED_DATABASE, Tried},
     resources::{
         pool::fixture as pool,
         reads::history::{fixture::instance_pressure_row, pool::fixture::process_start},
@@ -25,7 +25,10 @@ use culprit_mssql_knowledge::{
     session::{CLOCK, scripted::refusal},
 };
 use culprit_protocol::CollectionSubject;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
 /// A server of each product that a read can admit. Its other editions answer like the first one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -58,28 +61,46 @@ impl Product {
             Self::ElasticPool => &[rights::ELASTIC_POOL, rights::AZURE],
         }
     }
+
+    /// The declared one of this product.
+    fn right(self, rights: &'static [DeclaredRight]) -> Option<&'static str> {
+        let named = |name| rights.iter().find(|right| right.on.contains(name));
+        let right = self.names().iter().find_map(named).or_else(|| rights.iter().find(|right| right.on.is_empty()));
+        right.map(|right| right.right)
+    }
 }
 
 /// The parts of a statement, and the rows that it gets.
 type Answer = (&'static [&'static str], Vec<Rec>);
 
 /// A right that the login of a server doesn't have.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Lacks {
-    pub right: &'static str,
-    /// Whether the server refuses the proof of the owner and the look at the load too. Many of them can be read with
-    /// less than the read itself needs.
-    pub already_for_the_proof: bool,
+    pub right: String,
+    pub needed: Needed,
+}
+
+/// What a login can't have without a right.
+#[derive(Clone, Copy, Debug)]
+pub enum Needed {
+    /// Even the proof of the owner and the look at the load. Many of them can be read with less than the read itself needs.
+    ByTheProof,
+    ByTheRead,
+    /// Only a part of the answer. The server refuses nothing.
+    ByAPart(&'static PartWithRights),
 }
 
 impl Lacks {
     pub const DEFINITION: &'static str = rights::EVERY_OBJECT;
 
     /// What the server says instead. `None` if the login needs no such right for this statement.
-    fn answer(self, sql: &str, proof: bool, rows: &[Rec]) -> Option<Result<Vec<Rec>, ReadError>> {
+    fn answer(&self, sql: &str, proof: bool, rows: &[Rec]) -> Option<Result<Vec<Rec>, ReadError>> {
+        if let Needed::ByAPart(part) = self.needed {
+            return self.without(if proof { &[] } else { part.hides }, sql, rows).map(Ok);
+        }
         let is_state = self.right.contains("STATE") || self.right.starts_with("##MS_");
         if self.right != Self::DEFINITION {
-            if proof && !self.already_for_the_proof {
+            if proof && matches!(self.needed, Needed::ByTheRead) {
                 return None;
             }
             // The right to read a table ends with its name. A name in quotes is only a question about it.
@@ -95,6 +116,25 @@ impl Lacks {
             .map(|(_, column)| (column, Val::Int(0)))
             .collect();
         (!columns.is_empty()).then(|| Ok(rows.iter().map(|row| replace(row, &columns)).collect()))
+    }
+
+    /// The same rows without the part. `None` if this statement has nothing of it.
+    fn without(&self, hides: &[Hidden], sql: &str, rows: &[Rec]) -> Option<Vec<Rec>> {
+        let said = asked_rights(sql).filter(|(right, _)| *right == self.right).map(|(_, column)| (column, Val::Int(0)));
+        let mut columns: Vec<_> = said.collect();
+        let mut kept: Vec<_> = rows.iter().collect();
+        for hidden in hides {
+            match hidden {
+                Hidden::Column(name) => columns.push((name, Val::Null)),
+                Hidden::Rows(hides) => kept.retain(|row| !hides(row)),
+            }
+        }
+        let is_shown = |row: &Rec| {
+            row.columns()
+                .any(|(name, value)| columns.iter().any(|(hidden, without)| *hidden == name && without != value))
+        };
+        let is_withheld = kept.len() < rows.len() || kept.iter().any(|row| is_shown(row));
+        is_withheld.then(|| kept.into_iter().map(|row| replace(row, &columns)).collect())
     }
 }
 
@@ -122,6 +162,7 @@ pub struct Recorded {
     pub subject: CollectionSubject,
     proofs: Vec<Answer>,
     answers: Vec<Answer>,
+    parts: &'static [PartWithRights],
 }
 
 impl Recorded {
@@ -134,7 +175,7 @@ impl Recorded {
             recordings.iter().map(move |recording| {
                 let answer = |(parts, rows): &Answer| (*parts, rows.iter().map(|row| on(product, row)).collect());
                 let answers = recording.iter().map(answer).collect();
-                Self { product, subject: subject.clone(), proofs: proofs(product), answers }
+                Self { product, subject: subject.clone(), proofs: proofs(product), answers, parts: tried.parts }
             })
         });
         servers.collect()
@@ -142,28 +183,42 @@ impl Recorded {
 
     /// Each part of what the read declares for this product, which a login can lack alone.
     pub fn rights(&self, read: &CaptureRead) -> Vec<Lacks> {
-        let named = |name| read.rights.iter().find(|right| right.on.contains(name));
-        let right = self
-            .product
-            .names()
-            .iter()
-            .find_map(named)
-            .or_else(|| read.rights.iter().find(|right| right.on.is_empty()));
+        let right = self.product.right(read.rights);
         assert!(right.is_some() || read.rights.is_empty(), "{} declares no right for {:?}", read.id, self.product);
-        let parts = right.into_iter().flat_map(|right| right.right.split(" + "));
-        parts
-            .flat_map(|right| {
-                let hides = right == Lacks::DEFINITION;
-                let proof = [true, false].into_iter().filter(move |proof| !proof || !hides);
-                proof.map(move |already_for_the_proof| Lacks { right, already_for_the_proof })
-            })
-            .collect()
+        let mut lacks = Vec::new();
+        for right in right.into_iter().flat_map(|right| right.split(" + ")) {
+            // The catalog refuses nothing, so the proof doesn't notice it.
+            if right != Lacks::DEFINITION {
+                lacks.push(Lacks { right: right.into(), needed: Needed::ByTheProof });
+            }
+            lacks.push(Lacks { right: right.into(), needed: Needed::ByTheRead });
+        }
+        for part in self.parts {
+            let rights = self.product.right(part.rights).into_iter().flat_map(|right| right.split(" + "));
+            lacks.extend(rights.map(|right| Lacks { right: right.into(), needed: Needed::ByAPart(part) }));
+        }
+        lacks
+    }
+
+    /// Each right that a statement asks for, although the read declares it neither for all of its answer nor for a part. The
+    /// rights to see a state have several names for the same thing, and the server refuses a read without them.
+    pub fn undeclared(&self, read: &CaptureRead, sent: &[String]) -> Vec<Lacks> {
+        const ASKED: &PartWithRights = &PartWithRights { rights: &[], hides: &[], lacks: &[] };
+        const STATE: [&str; 4] = [
+            "VIEW SERVER STATE",
+            "VIEW SERVER PERFORMANCE STATE",
+            "VIEW DATABASE STATE",
+            "VIEW DATABASE PERFORMANCE STATE",
+        ];
+        let mut asked: BTreeSet<_> = sent.iter().flat_map(|sql| asked_rights(sql)).map(|(right, _)| right).collect();
+        asked.retain(|right| !STATE.contains(right) && !self.rights(read).iter().any(|lacks| lacks.right == *right));
+        asked.into_iter().map(|right| Lacks { right: right.into(), needed: Needed::ByAPart(ASKED) }).collect()
     }
 
     /// A provider that is connected to this server.
-    pub fn provider(&self, lacks: Option<Lacks>) -> (MssqlProvider, Arc<Mutex<Asked>>) {
+    pub fn provider(&self, lacks: Option<&Lacks>) -> (MssqlProvider, Arc<Mutex<Asked>>) {
         let asked = Arc::new(Mutex::new(Asked::default()));
-        let (server, trace) = (self.clone(), asked.clone());
+        let (server, trace, lacks) = (self.clone(), asked.clone(), lacks.cloned());
         let answered = move |sql: &str, _: &[_], _: usize| {
             let mut trace = trace.lock().unwrap();
             trace.sent.push(sql.to_owned());
@@ -174,7 +229,7 @@ impl Recorded {
             let proof = if named.is_none() { server.proofs.iter().find(fits) } else { None };
             let answer = named.or(proof).or_else(|| other.first().copied());
             let (_, rows) = answer.unwrap_or_else(|| panic!("the recording has no answer for:\n{sql}"));
-            let withheld = lacks.and_then(|lacks| lacks.answer(sql, proof.is_some(), rows));
+            let withheld = lacks.as_ref().and_then(|lacks| lacks.answer(sql, proof.is_some(), rows));
             trace.withheld |= withheld.is_some();
             (withheld.unwrap_or_else(|| Ok(rows.clone())), None)
         };

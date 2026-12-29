@@ -1,5 +1,7 @@
 //! Plays each read of SQL Server's table against the servers that its declaration recorded, opened as the host opens it, and
 //! checks what every read has to keep. So a new read needs no test here.
+mod parts;
+
 use super::{scheduled::capture, *};
 use crate::mssql::MssqlFact;
 use culprit_core::facts::EngineFact;
@@ -10,10 +12,11 @@ use culprit_mssql::{
 };
 use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
-    native_test_support::scripted::recorded::{Asked, Lacks, Recorded},
+    native_test_support::scripted::recorded::{Asked, Lacks, Needed, Recorded},
 };
 use culprit_protocol::{DefinitionFields, SamplePayload};
 use futures_util::FutureExt;
+use parts::Seen;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -61,7 +64,7 @@ impl ReadVisitor for Question<'_> {
     }
 }
 
-async fn play(read: &CaptureRead, server: &Recorded, lacks: Option<Lacks>) -> Played {
+async fn play(read: &CaptureRead, server: &Recorded, lacks: Option<&Lacks>) -> Played {
     let request = request(read, server.subject.clone());
     let (provider, asked) = server.provider(lacks);
     let source = MssqlBinding::bind(provider).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
@@ -212,26 +215,35 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
         let mut needed = BTreeSet::new();
         for server in servers {
             for lacks in server.rights(read) {
-                let on = format!("{} on {:?} without {lacks:?}", read.id, server.product);
-                let played = play(read, &server, Some(lacks)).await;
+                let on = format!("{} on {:?} without {}", read.id, server.product, lacks.right);
+                let played = play(read, &server, Some(&lacks)).await;
                 if !played.asked.withheld {
                     idle.insert((server.product, lacks.right));
                     continue;
                 }
-                needed.insert((server.product, lacks.right));
+                needed.insert((server.product, lacks.right.clone()));
                 withheld += 1;
+                if let Needed::ByAPart(part) = lacks.needed {
+                    let whole = Seen::in_answer(&play(read, &server, None).await.answer.unwrap());
+                    let missing = match &played.answer {
+                        Ok(answer) => parts::check(&whole, &Seen::in_answer(answer), part.lacks, &lacks.right),
+                        Err(error) => vec![format!("fails with {error:?}, although only a part is missing")],
+                    };
+                    wrong.extend(missing.into_iter().map(|wrong| format!("{on} {wrong}")));
+                    continue;
+                }
                 match played.answer {
-                    Err(error) if !names(&error, lacks) => wrong.push(format!("{on} fails with {error:?}")),
+                    Err(error) if !names(&error, &lacks) => wrong.push(format!("{on} fails with {error:?}")),
                     Err(error) if stops_remaining_reads(&error) => wrong.push(format!("{on} stops the other reads")),
                     // The host shows the refused read with its right. What its other sources answered would be lost.
-                    Err(_) if !lacks.already_for_the_proof && read.sources.len() > 1 => {
+                    Err(_) if matches!(lacks.needed, Needed::ByTheRead) && read.sources.len() > 1 => {
                         wrong.push(format!("{on} fails and loses its other sources"));
                     }
                     Err(_) => {}
                     Ok((capture, _)) => {
                         let gaps = coverage(&capture).iter().filter(|source| !source.complete_scope);
                         let gaps: Vec<_> = gaps.map(|source| source.missing_right.as_ref()).collect();
-                        let named = |right: &Option<&MissingRight>| matches!(right, Some(MissingRight::Named { rights }) if has(rights, lacks));
+                        let named = |right: &Option<&MissingRight>| matches!(right, Some(MissingRight::Named { rights }) if has(rights, &lacks));
                         if gaps.is_empty() || !gaps.iter().all(named) {
                             wrong.push(format!("{on} reports {:?}", coverage(&capture)));
                         }
@@ -250,14 +262,9 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
 /// They leave out what the login may not see.
 const OF_OBJECTS: [&str; 3] = ["sys.objects", "sys.tables", "sys.indexes"];
 
-/// The server doesn't refuse this one. So a read that depends on it and doesn't say so would just answer less.
+/// The server doesn't refuse these. So a read that depends on one and doesn't say so would just answer less.
 #[tokio::test]
-async fn a_read_that_needs_to_see_definitions_declares_the_right() {
-    let without = Lacks { right: Lacks::DEFINITION, already_for_the_proof: false };
-    let answer = async |read, server: &Recorded, lacks| {
-        let answer = play(read, server, lacks).await.answer;
-        answer.map(|(capture, records)| (coverage(&capture).to_vec(), records.len())).ok()
-    };
+async fn a_read_declares_the_rights_that_the_server_does_not_refuse() {
     let mut wrong = Vec::new();
     for (read, servers) in recorded() {
         let budget = request(read, servers[0].subject.clone()).budget;
@@ -265,23 +272,30 @@ async fn a_read_that_needs_to_see_definitions_declares_the_right() {
             sql.split(|letter: char| !letter.is_ascii_alphanumeric() && !"._".contains(letter))
                 .any(|word| OF_OBJECTS.contains(&word))
         });
-        if reads_objects && !servers.iter().any(|server| server.rights(read).contains(&without)) {
-            wrong.push(format!("{} reads objects and doesn't declare {}", read.id, without.right));
+        let of_objects = |server: &Recorded| server.rights(read).iter().any(|lacks| lacks.right == Lacks::DEFINITION);
+        if reads_objects && !servers.iter().any(of_objects) {
+            wrong.push(format!("{} reads objects and doesn't declare {}", read.id, Lacks::DEFINITION));
         }
-        for server in servers.iter().filter(|server| !server.rights(read).contains(&without)) {
-            if answer(read, server, None).await != answer(read, server, Some(without)).await {
-                wrong.push(format!("{} on {:?} needs {}", read.id, server.product, without.right));
+        for server in servers {
+            let whole = play(read, &server, None).await;
+            let seen = |played: Played| played.answer.as_ref().map(Seen::in_answer).ok();
+            let undeclared = server.undeclared(read, &whole.asked.sent);
+            let whole = seen(whole);
+            for lacks in undeclared {
+                if seen(play(read, &server, Some(&lacks)).await) != whole {
+                    wrong.push(format!("{} on {:?} needs {}", read.id, server.product, lacks.right));
+                }
             }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-fn names(error: &Error, lacks: Lacks) -> bool {
+fn names(error: &Error, lacks: &Lacks) -> bool {
     let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
     matches!(refusal, Some(SourceRefusal::MissingRight { rights }) if has(rights, lacks))
 }
 
-fn has(rights: &[String], lacks: Lacks) -> bool {
-    rights.iter().any(|right| right.contains(lacks.right))
+fn has(rights: &[String], lacks: &Lacks) -> bool {
+    rights.iter().any(|right| right.contains(&lacks.right))
 }

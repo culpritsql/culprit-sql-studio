@@ -1215,7 +1215,9 @@ A read has one of three forms. `point` gets all rows at once, `paged` gets them 
 object that the request names. Reads that fit none of them are `own`: they declare the same and keep their own capture.
 [The Provider Roster](../crates/culprit-provider-roster/src/bindings/mssql/telemetry_routes/recorded.rs) plays every
 recording on each product that the read admits. It fails if a row holds a text that isn't declared, if a declared place
-stays empty, or if a login without one of the rights doesn't get a gap that names it.
+stays empty, or if a login without one of the rights doesn't get a gap that names it. If only a part of the answer needs
+a right, such as the name of a procedure, the read declares that part under `parts`. Then the play also fails if anything
+else is missing without the right, or if the answer doesn't name it.
 
 The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case it
 lists the reads that it asks for, or says that the first report is the whole story, that another case asks, or why nobody

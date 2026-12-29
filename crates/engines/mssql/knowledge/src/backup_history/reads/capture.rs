@@ -84,6 +84,7 @@ impl DeclaredRecipe for BackupHistory {
         editions: CATALOG_EDITIONS,
         rights: rights::BACKUP_HISTORY,
         without_rights: WithoutRights::Refused,
+        parts: &[],
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,

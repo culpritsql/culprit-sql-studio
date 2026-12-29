@@ -180,6 +180,7 @@ impl DeclaredRecipe for MissingIndexes {
         editions: crate::catalog::EDITIONS,
         rights: rights::SERVER_STATE_AND_DEFINITION,
         without_rights: WithoutRights::ObjectsHidden,
+        parts: &[],
         limit: CaptureLimit::Source(limits::catalog),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),

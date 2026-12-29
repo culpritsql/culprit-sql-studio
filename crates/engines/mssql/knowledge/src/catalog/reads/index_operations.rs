@@ -66,6 +66,7 @@ impl DeclaredRecipe for IndexOperations {
         rights: rights::STATE_AND_DEFINITION,
         // A row whose index the login can't see comes without its name.
         without_rights: WithoutRights::ObjectsHidden,
+        parts: &[],
         limit: CaptureLimit::Source(limits::index_operations),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),

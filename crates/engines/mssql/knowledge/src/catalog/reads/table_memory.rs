@@ -57,6 +57,7 @@ impl DeclaredRecipe for TableMemory {
         editions: &[],
         rights: rights::STATE_AND_DEFINITION,
         without_rights: WithoutRights::ObjectsHidden,
+        parts: &[],
         limit: CaptureLimit::Source(limits),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,

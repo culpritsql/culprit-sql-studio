@@ -51,6 +51,7 @@ impl DeclaredRecipe for MemoryFailures {
         editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE],
         rights: rights::MEMORY_FAILURES,
         without_rights: WithoutRights::Refused,
+        parts: &[],
         limit: CaptureLimit::Source(limits::memory_failure),
         cost: Cost::Unmeasured("only Azure SQL Database answers it"),
         repeats: Repeats::EverySeconds(300),
