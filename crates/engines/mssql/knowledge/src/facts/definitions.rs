@@ -63,8 +63,9 @@ pub(super) fn current_work<'a>(
     }
 }
 
-impl<Focus> MssqlCurrentExecutionProfilePoint<Focus> {
+impl<Focus: StatementPayload> MssqlCurrentExecutionProfilePoint<Focus> {
     pub(super) fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        fields.add_request("focus/original", &*self.focus);
         current_work(fields, &self.statement, self.work.as_deref());
         let MssqlExecutionProfiles::Observed { operators: MssqlExecutionOperators::Observed { nodes, .. }, .. } =
             &self.profiles
