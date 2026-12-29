@@ -1,6 +1,6 @@
 //! Validate recorded product wording before trusting a rendered copy. A matching sentence
 //! alone cannot authenticate unused arguments or the kind of a select or plural argument.
-use super::{LanguageContext, Message, MessageValue, argument_kinds, english, languages, select_only_branches};
+use super::{LanguageContext, Message, MessageValue, english_template, languages};
 use crate::redact::{is_allowed_sequence_separator, is_valid_digits, is_valid_timestamp};
 
 const MAX_MESSAGE_DEPTH: usize = 16;
@@ -45,15 +45,12 @@ impl Message {
                 && messages.iter().all(|message| message.valid_catalog_tree(depth + 1, remaining, foreign));
         }
         let Some((key, arguments)) = self.as_catalog() else { return false };
-        let english = english();
-        let Some(template) = english.said(key) else { return false };
-        let (Ok(kinds), Ok(branches)) = (argument_kinds(template), select_only_branches(template)) else {
-            return false;
-        };
+        let Some(template) = english_template(key) else { return false };
+        let (kinds, branches) = (&template.kinds, &template.branches);
         if !arguments.keys().eq(kinds.keys()) {
             return false;
         }
-        arguments.iter().all(|(name, value)| match (kinds[name], value) {
+        arguments.iter().all(|(name, value)| match (kinds[name.as_str()], value) {
             ("select", value) => match (branches.get(name), value) {
                 (Some(declared), MessageValue::Keyword(keyword)) => declared.contains(keyword.as_str()),
                 (Some(_), _) => false,

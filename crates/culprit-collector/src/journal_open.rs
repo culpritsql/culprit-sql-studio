@@ -5,7 +5,14 @@ use crate::{
 };
 use culprit_model::{Error, Result, i18n::Message, locate_error, message};
 use rusqlite::Connection;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 pub const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";
 pub const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";
@@ -47,18 +54,34 @@ pub fn other_version(path: &Path, found: i64, needed: i64) -> Message {
     message!("collector.state.other_version", file = file, found = found, needed = needed, page = MOVE_PAGE)
 }
 
+/// How often the owner of a journal has written to it. Nobody else writes, so whoever found nothing to do needn't ask
+/// the file again before this has changed.
+#[derive(Clone, Debug, Default)]
+pub struct Writes(Arc<AtomicU64>);
+impl Writes {
+    /// Take it before the look that it is about, so that a write during the look counts as news.
+    pub fn so_far(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 pub fn open_writer(path: &Path, storage: fn() -> Error) -> Result<Connection> {
+    open_counted(path, storage).map(|(connection, _)| connection)
+}
+
+pub fn open_counted(path: &Path, storage: fn() -> Error) -> Result<(Connection, Writes)> {
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let connection = Connection::open_with_flags(path, flags);
-    #[cfg(any(test, feature = "test-support"))]
-    let connection = connection.and_then(|mut connection| {
-        let hook = || {
-            culprit_admission::disk::written();
-            false
-        };
-        connection.commit_hook(Some(hook)).map(|()| connection)
-    });
-    connection.map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+    let writes = Writes::default();
+    let count = writes.clone();
+    let hook = move || {
+        count.0.fetch_add(1, Ordering::Release);
+        #[cfg(any(test, feature = "test-support"))]
+        culprit_admission::disk::written();
+        false
+    };
+    Connection::open_with_flags(path, flags)
+        .and_then(|mut connection| connection.commit_hook(Some(hook)).map(|()| (connection, writes)))
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 pub fn check_connection(
@@ -117,7 +140,38 @@ pub fn configure_wal(
     {
         return Err(locate_error!(storage()));
     }
+    // The settings above were accepted, so a test that doesn't wait for the disk doesn't wait for a commit either.
+    #[cfg(feature = "test-support")]
+    if durable_fs::skips_the_disk() {
+        conn.pragma_update(None, "synchronous", "OFF")
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    }
     Ok(())
+}
+
+/// Far longer than a page of a status or of the gaps takes, even on a busy machine.
+const WAIT_FOR_INSPECTION: Duration = Duration::from_secs(5);
+const LOOK_AGAIN_AFTER: Duration = Duration::from_millis(5);
+
+/// The lock of the one that writes a journal. A command that looks at an idle journal holds an `inspection_lock` for a
+/// moment. A collector that starts right then waits for it instead of ending. Another owner is refused at once.
+pub fn own_journal(lock: &Path) -> Result<durable_fs::FileLock, durable_fs::OwnershipError> {
+    let asked = Instant::now();
+    loop {
+        match durable_fs::own_file(lock) {
+            Err(durable_fs::OwnershipError::Contended)
+                if asked.elapsed() < WAIT_FOR_INSPECTION && has_no_owner(lock) =>
+            {
+                std::thread::sleep(LOOK_AGAIN_AFTER);
+            }
+            answer => return answer,
+        }
+    }
+}
+
+/// Only an owner's lock excludes another shared one.
+fn has_no_owner(lock: &Path) -> bool {
+    durable_fs::regular_file(lock).is_ok_and(|file| matches!(durable_fs::FileLock::try_shared(file), Ok(Some(_))))
 }
 
 /// Hold a shared owner lock for an idle inspection. When an owner is active, use SQLite's normal WAL reader.
@@ -199,6 +253,28 @@ pub mod tests {
     #[test]
     fn abandoned_journal_child() {
         abandon_if_requested();
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn an_owner_waits_for_a_command_that_only_looks_and_is_refused_at_once_by_another_owner() {
+        let directory = tempfile::tempdir().unwrap();
+        let (journal, lock) = (directory.path().join(CAPTURE_JOURNAL_FILENAME), directory.path().join("owner.lock"));
+        durable_fs::create_file(&lock).unwrap();
+        let looking = inspection_lock(&journal).expect("nobody owns the journal yet");
+        assert!(matches!(durable_fs::own_file(&lock), Err(durable_fs::OwnershipError::Contended)));
+        let owner = std::thread::scope(|scope| {
+            let starting = scope.spawn(|| own_journal(&lock));
+            std::thread::sleep(LOOK_AGAIN_AFTER * 4);
+            assert!(!starting.is_finished(), "it waits as long as somebody looks");
+            drop(looking);
+            starting.join().unwrap().ok().expect("the owner")
+        });
+        assert!(inspection_lock(&journal).is_none());
+        let asked = Instant::now();
+        assert!(matches!(own_journal(&lock), Err(durable_fs::OwnershipError::Contended)));
+        assert!(asked.elapsed() < WAIT_FOR_INSPECTION);
+        drop(owner);
     }
 
     #[cfg(test)]

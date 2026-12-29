@@ -15,7 +15,8 @@ use culprit_protocol::RangeDomain;
 use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use sha2::{Digest, Sha256};
 
-pub(super) const MAX_BACKOFF_MS: u32 = 5 * 60 * 1_000;
+/// The longest pause after a failure, unless the service itself asks for a longer one.
+pub const MAX_BACKOFF_MS: u32 = 5 * 60 * 1_000;
 
 pub(super) fn after_elapsed(now: i64, started: tokio::time::Instant) -> i64 {
     now.saturating_add(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX))

@@ -207,7 +207,12 @@ impl OutboxDelivery {
         project: impl FnOnce(Option<InspectedCaptureManifest>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let read = CompletedCaptureRead::source_overhead(lookup.into(), budget, operation)?;
-        self.with_capture_worker(read, worker_guard, move |files, read| project(files.inspected_manifest(read)?)).await
+        self.with_capture_worker(
+            read,
+            worker_guard,
+            Box::new(move |files, read| project(files.inspected_manifest(read)?)),
+        )
+        .await
     }
 }
 impl Files {

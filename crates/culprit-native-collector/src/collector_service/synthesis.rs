@@ -12,11 +12,25 @@ use culprit_model::{
     error_detail::{CollectionStop, OutboxProblem},
 };
 use std::time::Duration;
+use tokio::time::Instant;
 
 // These are cumulative local file/CPU allowances. They never authorize or widen a database read.
 pub const ANALYSIS_BUDGET: CompletedCaptureBudget =
     CompletedCaptureBudget { max_rows: 100_000, max_bytes: 64 * 1024 * 1024, timeout: Duration::from_secs(30) };
 const IDLE_INTERVAL: Duration = Duration::from_secs(1);
+/// Whoever found nothing to analyze looks again after this time, whether somebody has written or not.
+const LOOK_AGAIN: Duration = Duration::from_secs(5);
+
+/// What a turn leaves.
+#[derive(Clone, Copy, PartialEq)]
+enum Left {
+    /// More waits, so that the next turn follows at once.
+    More,
+    /// Nothing, until somebody writes to the queue.
+    Nothing,
+    /// Something that can't go on yet, or nobody knows.
+    Waiting,
+}
 
 pub fn configured<H: SourceHost>(runtime: &CollectorRuntime<H>, host: &H) -> Result<AutomaticSynthesis> {
     runtime.automatic_synthesis(host, ANALYSIS_BUDGET)
@@ -44,37 +58,44 @@ pub(super) async fn run(
 ) -> Result<(), Ended> {
     let records = delivery.records().clone();
     while !cancellation.is_cancelled() {
+        let (written, started) = (delivery.written(), Instant::now());
         let rests = records.waits(Stage::Synthesis, Stage::Synthesis.word());
         let done = if rests {
             report_backlog(&delivery, cancellation, health, reporter).await.map(|()| None)
         } else {
             turn(&delivery, automatic, cancellation, health, reporter).await.map(Some)
         };
+        let mut left = Left::Waiting;
         // Only a turn shows that the analyses work again.
         if !matches!(done, Ok(None)) {
-            let more_waits = records.turn(Stage::Synthesis, true, done).await?.flatten();
-            if more_waits.unwrap_or_default() {
-                tokio::task::yield_now().await;
-                continue;
-            }
+            left = records.turn(Stage::Synthesis, true, done).await?.flatten().unwrap_or(Left::Waiting);
+        }
+        if left == Left::More {
+            tokio::task::yield_now().await;
+            continue;
         }
         pause(cancellation).await;
+        while left == Left::Nothing && delivery.written() == written && started.elapsed() < LOOK_AGAIN {
+            if cancellation.is_cancelled() {
+                break;
+            }
+            pause(cancellation).await;
+        }
     }
     Ok(())
 }
 
-/// Whether more waits, so that the next turn follows at once.
 async fn turn(
     delivery: &OutboxDelivery,
     automatic: &AutomaticSynthesis,
     cancellation: &CancellationToken,
     health: &CollectorHealth,
     reporter: &dyn ServiceReporter,
-) -> Result<bool> {
+) -> Result<Left> {
     let guard = OperationGuard::until_dropped();
     let work = delivery.synthesize_pending(automatic, guard.handle(), ());
     let turn = match settle(cancellation, guard, work).await {
-        Err(error) if cancelled(&error, cancellation) => return Ok(false),
+        Err(error) if cancelled(&error, cancellation) => return Ok(Left::Waiting),
         Err(error) => deferral(error)?,
         Ok(turn) => turn,
     };
@@ -84,7 +105,12 @@ async fn turn(
     health.synthesis(&turn)?;
     reporter.synthesis(&turn)?;
     report_backlog(delivery, cancellation, health, reporter).await?;
-    Ok(matches!(turn, SynthesisTurn::Committed { queue_retired: true, .. } | SynthesisTurn::NothingNew { .. }))
+    Ok(match turn {
+        SynthesisTurn::Committed { queue_retired: true, .. } | SynthesisTurn::NothingNew { .. } => Left::More,
+        // Those that rest come again without a write.
+        SynthesisTurn::Idle if delivery.records().resting(Stage::Synthesis).is_empty() => Left::Nothing,
+        _ => Left::Waiting,
+    })
 }
 
 /// What waits, also while the analyses themselves rest. Otherwise it would look as if nobody worked on them any more.

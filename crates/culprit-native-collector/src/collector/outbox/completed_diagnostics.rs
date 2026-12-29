@@ -48,8 +48,12 @@ impl OutboxDelivery {
         project: impl FnOnce(CompletedDiagnostics) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let read = CompletedCaptureRead::diagnostics_lookup(lookup.into(), budget, operation)?;
-        self.with_completed_capture(read, worker_guard, move |completed| project(CompletedDiagnostics { completed }))
-            .await
+        self.with_completed_capture(
+            read,
+            worker_guard,
+            Box::new(move |completed| project(CompletedDiagnostics { completed })),
+        )
+        .await
     }
 }
 

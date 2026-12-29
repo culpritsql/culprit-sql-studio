@@ -53,6 +53,13 @@ enum Settled {
     Yes,
     Retries,
 }
+/// What an archive turn finds.
+enum Next<D: RangeDomain> {
+    Group(Vec<PendingRange<D>>),
+    /// The first row was damaged, and that is settled now.
+    Settled,
+    Nothing,
+}
 type Prepared<D> = std::result::Result<Result<Option<PreparedCommit<D>>>, Elapsed>;
 
 impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
@@ -72,8 +79,15 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         let (archived, evicted) =
             tokio::join!(self.archive_group(&mut known, now, cancellation, report), self.evict_group(now, report));
         self.known = known;
-        let progress = archived?;
-        Ok(if evicted? { ArchiveProgress::Advanced } else { progress })
+        Ok(match (archived?, evicted?) {
+            (ArchiveProgress::Advanced, _) | (_, ArchiveProgress::Advanced) => ArchiveProgress::Advanced,
+            (ArchiveProgress::Idle, ArchiveProgress::Idle) => ArchiveProgress::Idle,
+            _ => ArchiveProgress::Waiting,
+        })
+    }
+    /// Changes with every write that can give the next turn something to do.
+    pub fn written(&self) -> (u64, u64) {
+        (self.journal.written(), self.outbox.written())
     }
 
     async fn archive_group(
@@ -85,8 +99,10 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
     ) -> Result<ArchiveProgress> {
         let started = Instant::now();
         let mut room = self.room.for_group();
-        let Some(mut group) = self.next_group(known, &mut room, now, report).await? else {
-            return Ok(ArchiveProgress::Advanced);
+        let mut group = match self.next_group(known, &mut room, now, report).await? {
+            Next::Group(group) => group,
+            Next::Settled => return Ok(ArchiveProgress::Advanced),
+            Next::Nothing => return Ok(ArchiveProgress::Idle),
         };
         let prepared = join_all(group.iter_mut().map(|range| self.prepare(range, cancellation))).await;
         let mut progress = ArchiveProgress::Waiting;
@@ -104,41 +120,46 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         Ok(progress)
     }
     /// The captures that have waited longest. One that can't go on yet ends the group, and what is wrong with it is
-    /// settled once it is the first. None when that was a damaged row.
+    /// settled once it is the first.
     async fn next_group(
         &self,
         known: &mut Known,
         room: &mut GroupRoom,
         now: i64,
         report: &Report<'_>,
-    ) -> Result<Option<Vec<PendingRange<D>>>> {
+    ) -> Result<Next<D>> {
         let mut group: Vec<PendingRange<D>> = Vec::new();
         let (rows, _) = self.journal.pending(0, GROUP).await?;
         for id in &rows {
             match self.load(id).await {
                 // Those behind it would pass it. The archive gets the captures in their order.
-                Ok(Ok(range)) if self.rests(&range.manifest.capture.observation_id, now) => return Ok(Some(group)),
+                Ok(Ok(range)) if self.rests(&range.manifest.capture.observation_id, now) => {
+                    return Ok(Next::Group(group));
+                }
                 Ok(Ok(range)) if joins(&range, room, now) => group.push(range),
-                Ok(Ok(_)) => return Ok(Some(group)),
-                Ok(Err(_)) | Err(_) if !group.is_empty() => return Ok(Some(group)),
+                Ok(Ok(_)) => return Ok(Next::Group(group)),
+                Ok(Err(_)) | Err(_) if !group.is_empty() => return Ok(Next::Group(group)),
                 Ok(Err(error)) => {
                     // The next rows are registered again as well, or they would go ahead of it.
                     for behind in rows.iter().filter(|row| *row != id) {
                         self.journal.forget(behind).await?;
                     }
                     self.give_up_row(known, id, error, report).await?;
-                    return Ok(None);
+                    return Ok(Next::Settled);
                 }
                 Err(error) => return Err(error),
             }
         }
         if group.len() == GROUP as usize {
-            return Ok(Some(group));
+            return Ok(Next::Group(group));
         }
         let waiting = match self.outbox.next_archive(GROUP).await {
             Err(_) if !group.is_empty() => vec![],
             waiting => waiting?,
         };
+        if group.is_empty() && waiting.is_empty() {
+            return Ok(Next::Nothing);
+        }
         for observation in waiting {
             if group.len() == GROUP as usize {
                 break;
@@ -156,7 +177,7 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                 Err(error) => {
                     self.rests_or_is_given_up(Stage::Archive, &observation, &error, now).await?;
                     report.emit(None, Err(error));
-                    return Ok(None);
+                    return Ok(Next::Settled);
                 }
                 Ok(prepared) => prepared,
             };
@@ -175,12 +196,12 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                 Ok(Err(_)) | Err(_) if !group.is_empty() => break,
                 Ok(Err(error)) => {
                     self.give_up_row(known, id, error, report).await?;
-                    return Ok(None);
+                    return Ok(Next::Settled);
                 }
                 Err(error) => return Err(error),
             }
         }
-        Ok(Some(group))
+        Ok(Next::Group(group))
     }
     fn rests(&self, observation: &str, now: i64) -> bool {
         self.journal.waits(Stage::Archive, observation, now)
@@ -339,8 +360,11 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         Ok(committed)
     }
 
-    async fn evict_group(&self, now: i64, report: &Report<'_>) -> Result<bool> {
+    async fn evict_group(&self, now: i64, report: &Report<'_>) -> Result<ArchiveProgress> {
         let mut captures = self.outbox.next_eviction(GROUP).await?;
+        if captures.is_empty() {
+            return Ok(ArchiveProgress::Idle);
+        }
         captures.retain(|capture| !self.journal.waits(Stage::Eviction, &capture.observation_id, now));
         let mut room = self.room.for_group();
         let group = captures.iter().take_while(|capture| room.take(capture.bytes.min(MAX_MANIFEST_BYTES as u64), 0));
@@ -378,7 +402,8 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
             self.rests_or_is_given_up(Stage::Eviction, observation, &error, now).await?;
             report.emit(Some(&unread(&capture.range_id, DeliveryPhase::Committed)), Err(error));
         }
-        failed.map_or(Ok(evicted), Err)
+        let progress = if evicted { ArchiveProgress::Advanced } else { ArchiveProgress::Waiting };
+        failed.map_or(Ok(progress), Err)
     }
     async fn archived_copy(&self, capture: &ArchivedCapture) -> Result<CommittedRange<D>> {
         let range = reopen(self.store, &capture.range_id).await?;

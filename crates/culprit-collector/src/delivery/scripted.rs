@@ -40,7 +40,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -242,6 +242,9 @@ pub struct ScriptedOutbox {
     pub strange: BTreeSet<String>,
     /// The next acknowledgement is lost, as if the process ended before it.
     pub loses_next_mark: Arc<AtomicBool>,
+    writes: Arc<AtomicU64>,
+    /// How often the worker has looked for captures.
+    pub looks: Arc<AtomicUsize>,
 }
 impl ScriptedOutbox {
     pub fn new(store: &ScriptedStore) -> Self {
@@ -253,10 +256,13 @@ impl ScriptedOutbox {
             quarantined: Arc::default(),
             set_aside: Arc::default(),
             loses_next_mark: Arc::default(),
+            writes: Arc::default(),
+            looks: Arc::default(),
         }
     }
     pub fn finish(&self, captures: impl IntoIterator<Item = Manifest>) {
         self.waiting.lock().unwrap().extend(captures);
+        self.writes.fetch_add(1, Ordering::SeqCst);
     }
     pub fn is_empty(&self) -> bool {
         self.waiting.lock().unwrap().is_empty()
@@ -281,7 +287,11 @@ impl ArchiveOutbox<Contract, PreparedRange<FixtureDomain>, CommittedRange<Fixtur
     fn recovery_store_id(&self) -> Option<&str> {
         Some(&self.store_id)
     }
+    fn written(&self) -> u64 {
+        self.writes.load(Ordering::SeqCst)
+    }
     async fn next_archive(&self, limit: u32) -> Result<Vec<String>> {
+        self.looks.fetch_add(1, Ordering::SeqCst);
         let waiting = self.waiting.lock().unwrap();
         Ok(waiting.iter().take(limit as usize).map(|manifest| manifest.capture.observation_id.clone()).collect())
     }

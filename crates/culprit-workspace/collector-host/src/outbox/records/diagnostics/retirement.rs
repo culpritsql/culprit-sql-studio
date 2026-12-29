@@ -55,6 +55,9 @@ pub fn archived(tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
 
 /// The current checkpoint and every queued/native/focus owner remain authoritative, including Deferred work.
 pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> Result<()> {
+    if !may_compact(tx)? {
+        return Ok(());
+    }
     let (mut protected, latest) = protected_captures::<E>(tx)?;
     let steps = {
         let mut query = tx
@@ -105,6 +108,16 @@ pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> R
         capture_journal::retention::advance_diagnostic_generation(tx)?;
     }
     Ok(())
+}
+
+/// Whether a row is left that neither the queue nor the last diagnosis of a database holds. The saved states can hold more,
+/// but they are megabytes that would have to be read, checked and decoded after each archived capture.
+fn may_compact(conn: &JournalRead<'_>) -> Result<bool> {
+    let steps = "SELECT observation_id FROM diagnostic_steps WHERE archived=1 AND result_json IS NOT NULL
+         AND observation_id NOT IN (SELECT observation_id FROM diagnostic_heads)";
+    let inputs = "SELECT observation_id FROM diagnostic_inputs AS i WHERE acknowledged=1
+         AND NOT EXISTS(SELECT 1 FROM diagnostic_steps AS s WHERE s.input_id=i.observation_id)";
+    capture_journal::retention::any_free(conn, steps, inputs)
 }
 
 /// Beside what the current state needs, the last diagnosis of each database. It keeps its step, but a copy of it from the

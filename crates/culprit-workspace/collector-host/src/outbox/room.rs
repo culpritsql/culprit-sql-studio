@@ -114,6 +114,25 @@ pub struct Kept {
     pub returning: Option<Space>,
 }
 
+/// What the journal says about the queue. Counting it reads every row of every record store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Contents {
+    used: Space,
+    records: u32,
+    undiagnosed: u32,
+    analyses: bool,
+}
+impl Contents {
+    pub fn count(conn: &JournalRead<'_>, controller: u32) -> Result<Self> {
+        Ok(Self {
+            used: repository::used(conn)?,
+            records: connection_control::pending_count(conn)?,
+            undiagnosed: diagnostics::waiting_connections(conn, controller)?,
+            analyses: queue::registration(conn)?.is_some(),
+        })
+    }
+}
+
 /// One reading of the queue: what it holds, and what it still owes.
 #[derive(Clone, Debug)]
 pub struct QueueRoom {
@@ -129,15 +148,20 @@ pub struct QueueRoom {
 }
 impl QueueRoom {
     pub fn read(conn: &JournalRead<'_>, limits: &OutboxLimits, controller: u32, kept: Kept) -> Result<Self> {
-        Ok(Self {
+        Ok(Self::of(Contents::count(conn, controller)?, limits, kept))
+    }
+
+    pub fn of(contents: Contents, limits: &OutboxLimits, kept: Kept) -> Self {
+        let Contents { used, records, undiagnosed, analyses } = contents;
+        Self {
             limits: limits.clone(),
-            used: repository::used(conn)?,
-            records: connection_control::pending_count(conn)?,
-            undiagnosed: diagnostics::waiting_connections(conn, controller)?,
-            analyses: queue::registration(conn)?.is_some(),
+            used,
+            records,
+            undiagnosed,
+            analyses,
             poll: kept.poll.map(|poll| poll.and(RECORD)).unwrap_or_default(),
             returning: kept.returning.unwrap_or_default(),
-        })
+        }
     }
 
     /// The error names the limit that ran out.

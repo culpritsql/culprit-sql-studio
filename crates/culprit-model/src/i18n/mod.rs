@@ -29,6 +29,7 @@ pub use key::{
 };
 pub use language_code::is_language_code;
 pub use localized_text::LocalizedText;
+use message::Template;
 #[cfg(test)]
 pub(crate) use message::parse;
 pub use message::{Arg, LabelPosition, argument_kinds, format_message, format_number, select_only_branches};
@@ -73,7 +74,22 @@ pub struct Lang {
     pub group: String,
     pub direction: String,
     #[cfg(not(culprit_browser_catalog))]
-    messages: HashMap<String, String>,
+    messages: HashMap<String, Said>,
+}
+
+/// A message, and its template once somebody has needed it. A record checks and renders its messages again and again.
+#[cfg(not(culprit_browser_catalog))]
+#[derive(Debug)]
+struct Said {
+    message: String,
+    template: OnceLock<Arc<Template>>,
+}
+
+#[cfg(not(culprit_browser_catalog))]
+impl From<&str> for Said {
+    fn from(message: &str) -> Self {
+        Self { message: message.to_string(), template: OnceLock::new() }
+    }
 }
 
 impl Lang {
@@ -85,7 +101,18 @@ impl Lang {
 
     #[cfg(not(culprit_browser_catalog))]
     fn said<'a>(&'a self, key: CatalogKey<'_>) -> Option<&'a str> {
-        self.messages.get(key).map(String::as_str)
+        self.messages.get(key).map(|said| said.message.as_str())
+    }
+
+    #[cfg(not(culprit_browser_catalog))]
+    fn template(&self, key: CatalogKey<'_>) -> Option<Arc<Template>> {
+        let said = self.messages.get(key)?;
+        Some(said.template.get_or_init(|| Arc::new(Template::new(&said.message))).clone())
+    }
+
+    #[cfg(culprit_browser_catalog)]
+    fn template(&self, key: CatalogKey<'_>) -> Option<Arc<Template>> {
+        self.said(key).map(|message| Arc::new(Template::new(message)))
     }
 
     #[cfg(culprit_browser_catalog)]
@@ -130,14 +157,11 @@ impl Lang {
 }
 
 #[cfg(not(culprit_browser_catalog))]
-fn messages(
-    code: &str,
-    catalog: &serde_json::Map<String, serde_json::Value>,
-) -> Result<HashMap<String, String>, String> {
+fn messages(code: &str, catalog: &serde_json::Map<String, serde_json::Value>) -> Result<HashMap<String, Said>, String> {
     let mut messages = HashMap::new();
     for (key, message) in catalog.iter().filter(|(key, _)| key.as_str() != "_meta") {
         let message = message.as_str().ok_or_else(|| format!("{code}.json: {key} is not text"))?;
-        messages.insert(key.clone(), message.to_string());
+        messages.insert(key.clone(), message.into());
     }
     Ok(messages)
 }
@@ -167,9 +191,12 @@ pub fn has_registered_catalog_key(key: CatalogKey<'_>) -> bool {
 pub fn catalog_select_branches(
     key: CatalogKey<'_>,
 ) -> Option<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>> {
-    let english = english();
-    let template = english.said(key)?;
-    message::select_only_branches(template).ok()
+    english_template(key).map(|template| template.branches.clone())
+}
+
+/// What the English message of `key` asks for. None if there is none, or if it is malformed.
+fn english_template(key: CatalogKey<'_>) -> Option<Arc<Template>> {
+    english().template(key).filter(|template| template.is_well_formed())
 }
 
 /// The language with `code`, if Culprit has its catalog.
@@ -248,12 +275,14 @@ impl LanguageContext {
     /// Render a key in this request, then English, then its raw spelling.
     pub fn t(&self, key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
         let lang = &self.language;
-        if let Some(message) = lang.said(key) {
-            return format_message(message, args, lang);
+        if let Some((message, template)) = lang.said(key).zip(lang.template(key)) {
+            return template.format(message, args, lang);
         }
         let fallback = english();
-        let Some(message) = fallback.said(key) else { return catalog_key_text(key).to_owned() };
-        let rendered = format_message(message, args, &fallback);
+        let Some((message, template)) = fallback.said(key).zip(fallback.template(key)) else {
+            return catalog_key_text(key).to_owned();
+        };
+        let rendered = template.format(message, args, &fallback);
         if lang.direction == "rtl" { format!("\u{2066}{rendered}\u{2069}") } else { rendered }
     }
 
@@ -289,9 +318,7 @@ pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
 /// The argument names the English template of `key` uses, or `None` when English has no such key
 /// or its template does not parse. Other languages are required to use the same names.
 pub(crate) fn english_argument_names(key: CatalogKey<'_>) -> Option<std::collections::BTreeSet<String>> {
-    let english = english();
-    let template = english.said(key)?;
-    argument_kinds(template).ok().map(|kinds| kinds.into_keys().collect())
+    english_template(key).map(|template| template.kinds.keys().cloned().collect())
 }
 
 /// True iff `value` equals the exact catalog text of `key` in any bundled language.

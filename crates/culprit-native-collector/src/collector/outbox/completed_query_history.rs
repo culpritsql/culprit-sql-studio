@@ -82,8 +82,12 @@ impl OutboxDelivery {
         project: impl FnOnce(CompletedQueryHistory) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let read = CompletedCaptureRead::query_history(lookup.into(), selection, budget, operation)?;
-        self.with_completed_capture(read, worker_guard, move |completed| project(CompletedQueryHistory { completed }))
-            .await
+        self.with_completed_capture(
+            read,
+            worker_guard,
+            Box::new(move |completed| project(CompletedQueryHistory { completed })),
+        )
+        .await
     }
 }
 

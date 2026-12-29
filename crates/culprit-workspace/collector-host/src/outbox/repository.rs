@@ -1,11 +1,12 @@
 //! SQLite owns revision allocation, artifact receipts and exact-range heads in one transaction.
 use super::records::{answers, connection_control, diagnostics, file_feeds, heads, outputs, queue};
 use super::{
-    CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, problem, room::Space, storage,
-    valid_id, validate_limits,
+    CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, problem,
+    room::{Contents, Space},
+    storage, valid_id, validate_limits,
 };
 use crate::failure::{io_failure, io_failure_at};
-use crate::{durable_fs, quarantine};
+use crate::{durable_fs, journal_open::Writes, quarantine};
 use culprit_collector::capture_binding::CaptureBinding;
 use culprit_model::Result;
 use culprit_model::error::NamedRule;
@@ -23,6 +24,7 @@ use culprit_protocol::{
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::marker::PhantomData;
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
@@ -153,9 +155,18 @@ impl<'a> std::ops::Deref for CaptureTx<'a> {
 pub struct CaptureJournal<D: CaptureDomain> {
     _domain: PhantomData<fn() -> D>,
     conn: Connection,
+    writes: Writes,
     id: String,
     limits: OutboxLimits,
+    counted: Cell<Option<(Written, u32, Contents)>>,
     _inspection_lock: Option<durable_fs::FileLock>,
+}
+
+/// Two equal ones say that nobody has written to the journal in between.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Written {
+    here: u64,
+    by_others: i64,
 }
 pub struct ReservationSpace {
     request_json: String,
@@ -253,7 +264,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let mut conn = open_writer(path)?;
+        let (mut conn, writes) = open_writer(path)?;
         configure_connection(&conn, &limits)?;
         configure_owner(&conn, &limits)?;
         let tx = conn.transaction().map_err(failed_here!())?;
@@ -268,10 +279,36 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         tx.commit().map_err(failed_here!())?;
         let directory = path.parent().ok_or_else(|| locate_error!(problem(OutboxProblem::Storage)))?;
         durable_fs::sync_directory(directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))?;
-        Ok(Self { _domain: PhantomData, conn, id: id.into(), limits, _inspection_lock: None })
+        Ok(Self {
+            _domain: PhantomData,
+            conn,
+            writes,
+            id: id.into(),
+            limits,
+            counted: Cell::default(),
+            _inspection_lock: None,
+        })
+    }
+    pub fn writes(&self) -> &Writes {
+        &self.writes
     }
     pub fn with_conn<T>(&self, read: impl FnOnce(&JournalRead<'_>) -> Result<T>) -> Result<T> {
         read(&JournalRead(&self.conn))
+    }
+
+    /// An idle queue is asked several times a second, so it counts again only after somebody has written.
+    pub fn contents(&self, controller: u32) -> Result<Contents> {
+        let mut version = self.conn.prepare_cached("PRAGMA data_version").map_err(failed_here!())?;
+        let by_others = version.query_row([], |row| row.get(0)).map_err(failed_here!())?;
+        let written = Written { here: self.conn.total_changes(), by_others };
+        if let Some((then, counted_for, contents)) = self.counted.get()
+            && (then, counted_for) == (written, controller)
+        {
+            return Ok(contents);
+        }
+        let contents = self.with_conn(|conn| Contents::count(conn, controller))?;
+        self.counted.set(Some((written, controller, contents)));
+        Ok(contents)
     }
 
     pub fn with_snapshot<T>(&mut self, read: impl FnOnce(&JournalRead<'_>) -> Result<T>) -> Result<T> {
@@ -281,20 +318,26 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         Ok(value)
     }
 
-    /// For a mutation that adds no charge, or refuses its own.
+    /// For a mutation that adds no charge, or refuses its own. One that changes nothing is no write.
     pub fn with_tx<T>(&mut self, write: impl FnOnce(&CaptureTx<'_>) -> Result<T>) -> Result<T> {
         let tx = self.conn.transaction().map_err(failed_here!())?;
+        let before = tx.total_changes();
         let value = write(&CaptureTx::new(&tx))?;
-        tx.commit().map_err(failed_here!())?;
+        if tx.total_changes() != before {
+            tx.commit().map_err(failed_here!())?;
+        }
         Ok(value)
     }
 
     /// Reject new rows and pins together if their combined charge does not fit.
     pub fn with_accounted_tx<T>(&mut self, write: impl FnOnce(&CaptureTx<'_>) -> Result<T>) -> Result<T> {
         let tx = self.conn.transaction().map_err(failed_here!())?;
+        let before = tx.total_changes();
         let value = write(&CaptureTx::new(&tx))?;
         Self::check_commit_capacity(&tx, &self.limits)?;
-        tx.commit().map_err(failed_here!())?;
+        if tx.total_changes() != before {
+            tx.commit().map_err(failed_here!())?;
+        }
         Ok(value)
     }
 
@@ -349,11 +392,11 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             let refused = refused.with_message(crate::journal_open::other_version(path, version, JOURNAL_VERSION));
             return Err(locate_error!(refused, "outbox.journal.format_supported"));
         }
-        let conn = if owner {
+        let (conn, writes) = if owner {
             drop(preflight);
             open_writer(path)?
         } else {
-            preflight
+            (preflight, Writes::default())
         };
         let identities: u32 =
             conn.query_row("SELECT count(*) FROM metadata", [], |row| row.get(0)).map_err(failed_here!())?;
@@ -374,7 +417,15 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         if owner {
             configure_owner(&conn, &limits)?;
         }
-        Ok(Self { _domain: PhantomData, conn, id: id.into(), limits, _inspection_lock: inspection_lock })
+        Ok(Self {
+            _domain: PhantomData,
+            conn,
+            writes,
+            id: id.into(),
+            limits,
+            counted: Cell::default(),
+            _inspection_lock: inspection_lock,
+        })
     }
     /// An earlier read of the same connection may still run. The fleet holds the other databases of its pool.
     fn prepare_reservation(
@@ -883,8 +934,8 @@ fn journal_config(limits: &OutboxLimits) -> Result<crate::journal_open::WalJourn
     Ok(crate::journal_open::WalJournalConfig::bounded(pages, 2 * 1024 * 1024))
 }
 
-fn open_writer(path: &Path) -> Result<Connection> {
-    crate::journal_open::open_writer(path, storage)
+fn open_writer(path: &Path) -> Result<(Connection, Writes)> {
+    crate::journal_open::open_counted(path, storage)
 }
 fn configure_connection(conn: &Connection, limits: &OutboxLimits) -> Result<()> {
     let config = journal_config(limits)?;
@@ -1060,23 +1111,36 @@ pub fn leaving(conn: &JournalRead<'_>) -> Result<Space> {
 }
 
 /// What an entry of another record store has to know about the capture that it holds.
+#[derive(Clone)]
 pub struct HeldCapture {
     pub connection: String,
     pub collected_until_ms: i64,
     /// Whether the capture leaves once this entry lets it go.
     pub alone: bool,
 }
-pub fn held_capture(conn: &JournalRead<'_>, id: &str) -> Result<HeldCapture> {
+/// All in one query, because a full queue asks for hundreds of them whenever it keeps a new capture.
+pub fn held_captures(conn: &JournalRead<'_>, ids: &[String]) -> Result<BTreeMap<String, HeldCapture>> {
     let query = format!(
-        "SELECT connection,coalesce(collected_until_ms,0),{ARCHIVED} AND {PINS}=1 FROM captures AS c
-         WHERE observation_id=?3"
+        "SELECT observation_id,connection,coalesce(collected_until_ms,0),{ARCHIVED} AND {PINS}=1 FROM captures AS c
+         WHERE observation_id IN (SELECT value FROM json_each(?3))"
     );
     let mut query = conn.db().prepare_cached(&query).map_err(failed_here!())?;
-    let parameters = params![encode(&OutboxCaptureState::Ready)?, encode(&SourceWorkState::Quiescent)?, id];
+    let parameters = params![encode(&OutboxCaptureState::Ready)?, encode(&SourceWorkState::Quiescent)?, encode(&ids)?];
     query
-        .query_row(parameters, |row| {
-            Ok(HeldCapture { connection: row.get(0)?, collected_until_ms: row.get(1)?, alone: row.get(2)? })
+        .query_map(parameters, |row| {
+            Ok((
+                row.get(0)?,
+                HeldCapture { connection: row.get(1)?, collected_until_ms: row.get(2)?, alone: row.get(3)? },
+            ))
         })
+        .map_err(failed_here!())?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(failed_here!())
+}
+
+pub fn connection_of(conn: &JournalRead<'_>, id: &str) -> Result<String> {
+    conn.db()
+        .query_row("SELECT connection FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
         .map_err(failed_here!())
 }
 

@@ -136,12 +136,12 @@ impl Message {
         let mut arguments: BTreeMap<_, _> =
             arguments.iter().map(|(name, value)| (name.to_string(), value.clone())).collect();
         // What a select reads is one of the words its message declares, never a value of its own.
-        let branches = super::catalog_select_branches(borrow_catalog_key(&key));
-        for (name, declared) in branches.unwrap_or_default() {
-            if let Some(value) = arguments.get_mut(&name)
+        let template = super::english_template(borrow_catalog_key(&key));
+        for (name, declared) in template.iter().flat_map(|template| &template.branches) {
+            if let Some(value) = arguments.get_mut(name)
                 && let MessageValue::Text(word) | MessageValue::Keyword(MessageKeyword(word)) = value
             {
-                *value = MessageValue::Keyword(MessageKeyword::declared(word, &declared));
+                *value = MessageValue::Keyword(MessageKeyword::declared(word, declared));
             }
         }
         Self::Catalog { key, arguments }
@@ -252,15 +252,15 @@ impl Message {
         match self {
             Self::Text { text } => text.clone(),
             Self::Catalog { key, arguments } => {
-                let branches = super::catalog_select_branches(borrow_catalog_key(key));
+                let template = super::english_template(borrow_catalog_key(key));
                 let arguments: Vec<_> = arguments
                     .iter()
                     .map(|(name, value)| {
                         let rendered = match value {
                             MessageValue::Keyword(kw) => {
-                                let allowed = branches
+                                let allowed = template
                                     .as_ref()
-                                    .and_then(|map| map.get(name))
+                                    .and_then(|template| template.branches.get(name))
                                     .is_some_and(|set| set.contains(kw.as_str()));
                                 Arg::Text(if allowed { kw.as_str().to_owned() } else { "other".to_owned() })
                             }

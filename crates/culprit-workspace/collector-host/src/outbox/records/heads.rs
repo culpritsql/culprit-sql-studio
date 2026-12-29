@@ -224,6 +224,8 @@ fn used(conn: &JournalRead<'_>) -> Result<Space> {
 
 /// Every entry, the newest first, and when the newest of their captures ended.
 fn load(conn: &JournalRead<'_>) -> Result<(Vec<Held>, i64)> {
+    let entries = keys(conn, "SELECT DISTINCT observation_id FROM synthesis_context_heads", [])?;
+    let captures = capture_journal::held_captures(conn, &entries)?;
     let mut query = conn
         .db()
         .prepare(
@@ -234,7 +236,7 @@ fn load(conn: &JournalRead<'_>) -> Result<(Vec<Held>, i64)> {
     let mut rows = query.query([]).map_err(failed_here!())?;
     let mut held = Vec::new();
     while let Some(row) = rows.next().map_err(failed_here!())? {
-        let capture = capture_journal::held_capture(conn, &row.get::<_, String>(0).map_err(failed_here!())?)?;
+        let capture = captures.get(&row.get::<_, String>(0).map_err(failed_here!())?).cloned();
         held.push(Held {
             key: row.get(1).map_err(failed_here!())?,
             scope: row.get(2).map_err(failed_here!())?,
@@ -244,7 +246,7 @@ fn load(conn: &JournalRead<'_>) -> Result<(Vec<Held>, i64)> {
                 sequence: row.get(5).map_err(failed_here!())?,
             },
             bytes: capture_journal::bytes_from_sql(row.get(6).map_err(failed_here!())?)?,
-            capture,
+            capture: capture.ok_or_else(|| locate_error!(integrity()))?,
             goes_first: row.get(7).map_err(failed_here!())?,
             is_newest: false,
             is_abandoned: false,

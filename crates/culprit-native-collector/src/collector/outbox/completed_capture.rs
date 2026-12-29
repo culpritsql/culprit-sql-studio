@@ -504,14 +504,24 @@ impl CompletedCapture {
     }
 }
 
+// Boxed, because the type of a closure repeats that of the one it calls. Through all layers of a read it grew until the
+// compiler spent more time on checking such types than on the rest of the program.
+pub(super) type FromCapture<T> = Box<dyn FnOnce(CompletedCapture) -> Result<T> + Send>;
+pub(super) type InWorker<T> = Box<dyn FnOnce(&mut Files, &mut CompletedCaptureRead) -> Result<T> + Send>;
+
 impl OutboxDelivery {
     pub(super) async fn with_completed_capture<T: Send + 'static>(
         &self,
         read: CompletedCaptureRead,
         worker_guard: impl Send + 'static,
-        project: impl FnOnce(CompletedCapture) -> Result<T> + Send + 'static,
+        project: FromCapture<T>,
     ) -> Result<T> {
-        self.with_capture_worker(read, worker_guard, move |files, read| project(files.completed_capture(read)?)).await
+        self.with_capture_worker(
+            read,
+            worker_guard,
+            Box::new(move |files, read| project(files.completed_capture(read)?)),
+        )
+        .await
     }
 
     /// One worker owns every requested original and its shared read allowance through projection and settlement.
@@ -519,7 +529,7 @@ impl OutboxDelivery {
         &self,
         read: CompletedCaptureRead,
         worker_guard: impl Send + 'static,
-        project: impl FnOnce(&mut Files, &mut CompletedCaptureRead) -> Result<T> + Send + 'static,
+        project: InWorker<T>,
     ) -> Result<T> {
         self.with_capture_operation(read, worker_guard, move |files, read| project(files, read).map(CaptureWork::Read))
             .await

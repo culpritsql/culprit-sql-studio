@@ -179,7 +179,7 @@ impl<D: ScheduleDomain> Files<D> {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(io) => return Err(io_failure_at(locate_error!(state_failed()), &io, &owner_path)),
         }
-        let owner = durable_fs::own_file(&owner_path)
+        let owner = crate::journal_open::own_journal(&owner_path)
             .map_err(|cause| ownership_failure(locate_error!(state_failed()), &cause, &owner_path))?;
         let path = directory.join(crate::journal_open::SCHEDULE_JOURNAL_FILENAME);
         let created = match durable_fs::create_file(&path) {

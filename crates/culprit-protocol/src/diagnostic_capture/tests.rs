@@ -18,6 +18,7 @@ fn parent() -> DiagnosticCaptureRef {
 }
 
 /// The warehouse's views only show incidents in a state of this list.
+#[ts_rs::writer]
 #[test]
 fn every_state_of_an_incident_is_in_the_list_that_the_views_know() {
     let every = <DiagnosticLifecycle as TS>::inline(&ts_rs::Config::default());

@@ -15,6 +15,9 @@ pub struct ArchivedCapture {
 #[async_trait]
 pub trait ArchiveOutbox<Contract, Prepared, Committed>: Send + Sync {
     fn recovery_store_id(&self) -> Option<&str>;
+    /// Changes with every write to the Outbox. Until then `next_archive` and `next_eviction` that found nothing would find
+    /// nothing again, apart from what isn't written, such as the end of a source's read.
+    fn written(&self) -> u64;
     /// The captures that have waited longest, oldest first. The archive gets them in this order.
     async fn next_archive(&self, limit: u32) -> Result<Vec<String>>;
     async fn prepare_archive(&self, observation: &str, contract: Contract) -> Result<Prepared>;

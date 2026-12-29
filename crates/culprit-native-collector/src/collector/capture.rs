@@ -18,6 +18,7 @@ pub use culprit_collector::capture::{collect, collect_diagnosed, collect_once};
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn test_capture_admission() -> std::sync::Arc<dyn CaptureAdmission<BuiltinCaptureFiles>> {
+    culprit_admission::durable_fs::skip_the_disk();
     std::sync::Arc::new(culprit_portable_roster::builtin_roster())
 }
 

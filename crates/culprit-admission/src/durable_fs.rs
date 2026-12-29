@@ -17,10 +17,16 @@ pub fn skip_the_disk() {
     SKIPS_THE_DISK.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether this test program asked not to wait for the disk.
+#[cfg(feature = "test-support")]
+pub fn skips_the_disk() -> bool {
+    SKIPS_THE_DISK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Returns when the disk has the file, so that it survives a power cut.
 pub fn sync(file: &File) -> io::Result<()> {
     #[cfg(feature = "test-support")]
-    if SKIPS_THE_DISK.load(std::sync::atomic::Ordering::Relaxed) {
+    if skips_the_disk() {
         return Ok(());
     }
     file.sync_all()
