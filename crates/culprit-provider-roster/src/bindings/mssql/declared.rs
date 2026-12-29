@@ -15,10 +15,9 @@ use culprit_mssql_host::native::LogicalRead;
 use culprit_mssql_host::native::{
     ActivityApproval, AgentJobsRequest, BackupHistory, BlockingRequest, CacheEntryMemoryFocus, CacheRequest, Census,
     CleanupRequest, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest, LocalPoint,
-    LogicalRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget, MssqlFullTextPopulationTarget,
-    NativeExecutionFocus, NativeFailuresRequest, OperationalRequest, PoolSettingsRequest, ProcessorRead,
-    QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest, StreamRequest, TaskSpaceRequest,
-    WaitCounterRequest, WriterRequest,
+    LogicalRequest, MssqlChangeCaptureFamily, MssqlFullTextPopulationTarget, NativeExecutionFocus,
+    NativeFailuresRequest, OperationalRequest, PoolSettingsRequest, ProcessorRead, QueryPlanPoint, RecoveryRequest,
+    ReplicationRequest, SettingsRequest, StreamRequest, TaskSpaceRequest, WaitCounterRequest, WriterRequest,
     capture_recipes::{CaptureRead, Reader},
     request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation, workers::WorkerReadScope},
 };
@@ -52,7 +51,6 @@ impl MssqlBinding {
             }
             Reader::ChangeCapture => self.frozen_source::<MssqlChangeCaptureFamily>(read, request, approval),
             Reader::Cleanup => self.frozen_source::<CleanupRequest>(read, request, approval),
-            Reader::ColumnstoreRowgroups => self.frozen_source::<MssqlColumnstoreTarget>(read, request, approval),
             Reader::Deadlocks => self.deadlock_source(read, request, approval),
             Reader::ManagedInstanceHistory => self.managed_instance_source(read, request),
             Reader::QueryHistory => {

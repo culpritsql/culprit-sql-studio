@@ -101,8 +101,11 @@ fn can_hold<Row: TS + 'static>() -> BTreeSet<String> {
     let config = Config::default();
     let mut saved = Saved { config: &config, types: BTreeMap::new(), texts: BTreeSet::new() };
     saved.visit::<Row>();
-    let mut found = BTreeSet::new();
-    saved.places(&Row::name(&config), &[], &mut found);
+    let (name, mut found) = (Row::name(&config), BTreeSet::new());
+    // A number or a string holds nothing else.
+    if saved.types.contains_key(&name) || saved.texts.contains(&name) {
+        saved.places(&name, &[], &mut found);
+    }
     found
 }
 

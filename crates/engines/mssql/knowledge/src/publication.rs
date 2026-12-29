@@ -96,12 +96,6 @@ pub(crate) enum PublishedSnapshot<'a, D> {
     MssqlPoolSettingsContext {
         snapshot: &'a StateSnapshotDescription<D>,
     },
-    ColumnstoreRowgroupsContext {
-        snapshot: &'a StateSnapshotDescription<D>,
-        target_key: String,
-        index_type: u8,
-        database_writable: bool,
-    },
     FullTextPopulationsContext {
         snapshot: &'a StateSnapshotDescription<D>,
         metadata: &'a MssqlFullTextPopulationMetadata,

@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::{EngineReport, retained_synthesis::operational_reports::explain_rows};
 use culprit_model::{coverage::SourceState, plan::digest};
-use culprit_mssql::own_reports::MssqlReport;
+use culprit_mssql::{catalog::reads::columnstore_rowgroups::ColumnstoreRowgroups, own_reports::MssqlReport};
 use culprit_mssql_portable::reports::backup::{MssqlBackupHistoryScope, MssqlBackupRecord};
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 use culprit_protocol::TelemetryStream;
@@ -97,7 +97,7 @@ fn assert_rowgroups(
     let entries = report["entries"].as_array().unwrap();
     assert_eq!(
         fixture.manifest.request.selection,
-        culprit_mssql::selections::columnstore_rowgroups_selection(target.clone())
+        culprit_mssql::selections::about::<ColumnstoreRowgroups, _, _, _, _, _>(target.clone())
     );
     assert_eq!(
         report["selected_target"],

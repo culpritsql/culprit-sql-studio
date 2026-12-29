@@ -10,6 +10,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     limits::OperationGuard,
 };
+use culprit_mssql::catalog::reads::columnstore_rowgroups::ColumnstoreRowgroups;
 use culprit_protocol::TelemetryStream;
 async fn snapshot(
     reader: &OutboxCaptureReader,
@@ -57,7 +58,7 @@ async fn selected_rowgroups_keep_the_original_target_selection_and_every_native_
         let fixture = LocalCaptureFixture::snapshot(source.clone(), rows.clone()).await;
         assert_eq!(
             fixture.manifest.request.selection,
-            crate::capture_fixtures::columnstore_rowgroups_selection(target.clone())
+            crate::capture_fixtures::about::<ColumnstoreRowgroups>((*target).clone())
         );
         let analysis = snapshot(
             &reader(&fixture),

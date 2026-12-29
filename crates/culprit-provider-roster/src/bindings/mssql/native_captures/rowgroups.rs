@@ -5,13 +5,16 @@ use crate::mssql::telemetry::*;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::coverage::SourceState;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
-use culprit_mssql::columnstore_rowgroups::{self, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
+use culprit_mssql::{
+    catalog::reads::columnstore_rowgroups::ColumnstoreRowgroups,
+    columnstore_rowgroups::{self, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget},
+};
 use culprit_mssql_provider::native_test_support::with_rowgroup_fixture;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject};
 use tokio_util::sync::CancellationToken;
 
 fn selection(target: &MssqlColumnstoreTarget) -> CollectionSelection {
-    crate::mssql::selections::columnstore_rowgroups_selection(Box::new(target.clone()))
+    crate::mssql::selections::about::<ColumnstoreRowgroups>(target.clone())
 }
 fn points(capture: &Captured) -> Vec<&MssqlColumnstoreRowgroup> {
     capture

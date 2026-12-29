@@ -108,10 +108,6 @@ pub(crate) fn ordered(start: &UtcInstant, end: &UtcInstant) -> bool {
     ObservationBounds::new(start.as_str(), end.as_str()).is_some()
 }
 
-pub(crate) fn within(point: &UtcInstant, start: &UtcInstant, end: &UtcInstant) -> bool {
-    ObservationBounds::new(start.as_str(), end.as_str()).is_some_and(|bounds| bounds.contains(point.as_str()))
-}
-
 pub(crate) fn changed<T>() -> Result<T> {
     Err(CollectionStop::SourceChanged.error())
 }

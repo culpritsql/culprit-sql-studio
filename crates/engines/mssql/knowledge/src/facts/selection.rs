@@ -2,7 +2,6 @@
 //! The host supplies only the concrete dataset and record unions.
 use super::MssqlFact;
 use crate::{
-    columnstore_rowgroups::ColumnstoreSelection,
     dataset::MssqlDataset,
     focused_recipe::{self, MssqlFocusedRecipeKind},
     operations::full_text_populations::FullTextSelection,
@@ -24,7 +23,6 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         dataset: DatasetFields<D>,
     ) -> Option<MssqlFocusedRecipeKind> {
         let kind = match self {
-            Self::ColumnstoreRowgroupsSelection(_) => MssqlFocusedRecipeKind::ColumnstoreRowgroups,
             Self::FullTextPopulationsSelection(_) => MssqlFocusedRecipeKind::FullTextPopulations,
             Self::CacheEntryMemorySelection(_) => MssqlFocusedRecipeKind::CacheEntryMemory,
             Self::PageWaitTasksSelection { .. } => MssqlFocusedRecipeKind::PageWaitTasks,
@@ -60,7 +58,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             Self::BlockingStatementsScope { result } => result.focus.key().map(Some),
             Self::FocusedRequestMemoryScope { result } => result.focus.key().map(Some),
             Self::CacheEntryMemoryScope { focus } => focus.key().map(Some),
-            Self::ColumnstoreRowgroupsScope { target, .. } => target.key().map(Some),
             Self::FullTextPopulationsScope { target, .. } => target.key().map(Some),
             Self::FocusedPageWaitScope { result } => result.focus.key().map(Some),
             Self::PageWaitWritersScope { focus, .. } => focus.key().map(Some),
@@ -109,7 +106,6 @@ where
             return false;
         }
         match self {
-            Self::ColumnstoreRowgroupsSelection(target) => target.is_valid(),
             Self::FullTextPopulationsSelection(target) => target.is_valid(),
             Self::CacheEntryMemorySelection(focus) => focus.is_valid(),
             Self::PageWaitTasksSelection { activity, original_context, original_requests } => {

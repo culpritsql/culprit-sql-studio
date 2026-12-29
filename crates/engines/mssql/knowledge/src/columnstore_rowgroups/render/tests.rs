@@ -1,5 +1,6 @@
 //! Which rowgroups belong to the index that was asked for.
 use super::*;
+use crate::reads::Scope;
 use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::SourcePartition;
@@ -46,9 +47,9 @@ fn rowgroup() -> MssqlColumnstoreRowgroup {
 /// Report these rows as the answer to the question that `asked` belongs to.
 fn report(asked: MssqlColumnstoreRowgroup, rows: &[(&str, &MssqlColumnstoreRowgroup)]) -> Result<usize> {
     let coverage = StateSourceCoverage::collected(SOURCE.into(), rows.len() as u32);
-    ColumnstoreRowgroupRead::from_original(asked.context, &asked.target, asked.index_type, &coverage)?
-        .explain(rows.iter().copied().map(Ok), true)
-        .map(|report| report.entries.len())
+    let scope = Scope { target: &asked.target, seen: &asked.index_type, database_writable: true };
+    let original = Original::new(asked.context, scope, &coverage)?;
+    explain(Reported::new(original, rows.iter().copied().map(Ok), true)?).map(|report| report.entries.len())
 }
 
 #[test]

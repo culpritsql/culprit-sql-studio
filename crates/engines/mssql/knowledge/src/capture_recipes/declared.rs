@@ -7,7 +7,7 @@ use super::uses::Most::{AtMost, StatedNone};
 use super::{CaptureLimit, Uses};
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
-use crate::catalog::reads::{columnstore_rowgroups, full_text_populations};
+use crate::catalog::reads::full_text_populations;
 use crate::dataset::MssqlDataset;
 use crate::deadlock_history::reads::{database, system_health};
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
@@ -126,7 +126,6 @@ pub enum Reader {
     Census,
     ChangeCapture,
     Cleanup,
-    ColumnstoreRowgroups,
     CompilerAdmission,
     Counters,
     CurrentExecutionProfile,
@@ -684,25 +683,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::shared_operational()),
         },
         reader: Reader::Operational,
-    },
-    CaptureRead {
-        id: "mssql.columnstore-rowgroups",
-        version: 3,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::ColumnstoreRowgroups),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[sources::COLUMNSTORE_ROWGROUPS.name],
-        rights: rights::STATE_AND_DEFINITION,
-        limit: CaptureLimit::Source(columnstore_rowgroups::capture::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(snapshot::admitted(columnstore_rowgroups::templates())),
-        },
-        reader: Reader::ColumnstoreRowgroups,
     },
     CaptureRead {
         id: "mssql.full-text-populations",

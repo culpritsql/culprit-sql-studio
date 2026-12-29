@@ -58,7 +58,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 datasets_of_reads!()
                 | MssqlDataset::Cdc
                 | MssqlDataset::ChangeFeed
-                | MssqlDataset::ColumnstoreRowgroups
                 | MssqlDataset::FullTextPopulations
                 | MssqlDataset::NumaNodes
                 | MssqlDataset::ProcessCpu
@@ -172,10 +171,7 @@ where
             Self::MssqlAgentJobsScope { metadata } => row
                 .agent_sample()
                 .is_some_and(|sample| bounds().is_some_and(|window| sample.row.fits(metadata, sample.source, &window))),
-            Self::BackupHistoryScope { .. }
-            | scopes_of_reads!()
-            | Self::ColumnstoreRowgroupsScope { .. }
-            | Self::FullTextPopulationsScope { .. } => row
+            Self::BackupHistoryScope { .. } | scopes_of_reads!() | Self::FullTextPopulationsScope { .. } => row
                 .native_fact()
                 .is_some_and(|point| self.selected_read(snapshot, source).is_ok_and(|read| read.contains(point))),
             Self::DatabasePerformanceCountersScope { .. } => row.counter_set().is_some_and(|sample| {

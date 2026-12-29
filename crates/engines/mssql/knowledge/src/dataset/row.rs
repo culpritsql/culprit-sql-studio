@@ -75,7 +75,7 @@ pub(super) fn row(dataset: MssqlDataset) -> DatasetFacts {
 fn written_here(dataset: MssqlDataset) -> DatasetFacts {
     match dataset {
         datasets_of_reads!() => unreachable!("the read has them"),
-        MssqlDataset::ColumnstoreRowgroups | MssqlDataset::FullTextPopulations => DatasetFacts {
+        MssqlDataset::FullTextPopulations => DatasetFacts {
             streams: SAMPLES,
             plain_subject: PlainSubject::Nobody,
             complete_without_scope: true,

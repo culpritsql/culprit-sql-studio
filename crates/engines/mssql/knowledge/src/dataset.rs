@@ -38,7 +38,6 @@ macro_rules! declare_datasets {
         pub enum MssqlDataset {
             Cdc,
             ChangeFeed,
-            ColumnstoreRowgroups,
             FullTextPopulations,
             NumaNodes,
             ProcessCpu,

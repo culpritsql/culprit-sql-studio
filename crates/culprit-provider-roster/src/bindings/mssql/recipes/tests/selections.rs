@@ -1,7 +1,7 @@
 //! Exercise the installed routes with the same original evidence used by the report and recovery fixtures.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql::catalog::reads::table_memory::TableMemory;
+use culprit_mssql::catalog::reads::{columnstore_rowgroups::ColumnstoreRowgroups, table_memory::TableMemory};
 use culprit_mssql::{
     request_work::{
         mssql_request_statement_identity,
@@ -339,7 +339,7 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                 let MssqlFact::ColumnstoreRowgroupsScope { target, .. } = sql_scope(&source) else {
                     panic!("selected columnstore rowgroups")
                 };
-                binding::columnstore_rowgroups_selection(target.clone())
+                binding::about::<ColumnstoreRowgroups>((**target).clone())
             }
             Focused::CacheEntryMemory => {
                 let (source, _) = saved::cache_entry_memory();

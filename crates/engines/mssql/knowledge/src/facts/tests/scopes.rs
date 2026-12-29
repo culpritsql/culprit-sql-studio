@@ -3,10 +3,10 @@ use super::{Fact, Header, header, page_waits, rows};
 use crate::{
     activity::MssqlActivityPoint,
     authority::fixture,
-    columnstore_rowgroups::ColumnstoreSelection,
     dataset::MssqlDataset,
     operations::full_text_populations::FullTextSelection,
     plan_cache::memory::CacheEntryMemoryFocus,
+    reads::Target,
     request_work::memory::focused::ActivityRequestMemoryFocusResult,
     test_support::{activity::ActivitySource, origin::Origin},
 };

@@ -127,7 +127,6 @@ pub use culprit_mssql_knowledge::{
     backup_history::reads::BackupHistory,
     capture_recipes,
     catalog::reads::settings::capture::SettingsRequest,
-    columnstore_rowgroups::MssqlColumnstoreTarget,
     local_point::LocalPoint,
     native_failures::reads::NativeFailuresRequest,
     operations::{

@@ -9,7 +9,7 @@ use culprit_model::{
     wait_resources::WaitResourceKind,
 };
 use culprit_mssql::{
-    catalog::reads::table_memory::TableMemory,
+    catalog::reads::{columnstore_rowgroups::ColumnstoreRowgroups, table_memory::TableMemory},
     dataset::MssqlDataset,
     focused_recipe::MssqlFocusedRecipeKind as Focused,
     plan_cache::{memory::CacheEntryMemoryFocus, runtime::CachedStatementLocator},
@@ -201,9 +201,9 @@ pub(crate) async fn question(
                 selected.ok_or_else(|| missing("no waiting task names the holder of its page"))?
             }
             Focused::TableMemory => binding::about::<TableMemory>(serde_json::from_value(target("table")?).unwrap()),
-            Focused::ColumnstoreRowgroups => binding::columnstore_rowgroups_selection(Box::new(
-                serde_json::from_value(target("rowgroups")?).unwrap(),
-            )),
+            Focused::ColumnstoreRowgroups => {
+                binding::about::<ColumnstoreRowgroups>(serde_json::from_value(target("rowgroups")?).unwrap())
+            }
             Focused::FullTextPopulations => binding::full_text_populations_selection(Box::new(
                 serde_json::from_value(target("full_text")?).unwrap(),
             )),

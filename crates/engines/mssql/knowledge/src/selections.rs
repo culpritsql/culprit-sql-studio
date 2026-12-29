@@ -1,7 +1,6 @@
 //! SQL Server telemetry capture scope and selection-target constructors.
 
 use crate::{
-    columnstore_rowgroups::MssqlColumnstoreTarget,
     dataset::MssqlDataset,
     facts::MssqlFact,
     operations::full_text_populations::MssqlFullTextPopulationTarget,
@@ -25,7 +24,6 @@ use culprit_protocol::{
 pub trait MssqlSelectionEnvelope<Request> {
     /// Asks a selected read about its object.
     fn about<R: SelectedRead>(target: R::Target) -> Self;
-    fn columnstore_rowgroups_selection(target: Box<MssqlColumnstoreTarget>) -> Self;
     fn full_text_populations_selection(target: Box<MssqlFullTextPopulationTarget>) -> Self;
     fn cache_entry_memory_selection(focus: Box<CacheEntryMemoryFocus>) -> Self;
     fn page_wait_tasks_selection(
@@ -41,10 +39,6 @@ pub trait MssqlSelectionEnvelope<Request> {
 impl<Request, Source, Row> MssqlSelectionEnvelope<Request> for MssqlFact<Request, Source, Row> {
     fn about<R: SelectedRead>(target: R::Target) -> Self {
         R::into_selection(Box::new(target))
-    }
-
-    fn columnstore_rowgroups_selection(target: Box<MssqlColumnstoreTarget>) -> Self {
-        Self::ColumnstoreRowgroupsSelection(target)
     }
 
     fn full_text_populations_selection(target: Box<MssqlFullTextPopulationTarget>) -> Self {
@@ -87,21 +81,6 @@ where
     Target: From<Target::Own>,
 {
     CollectionSelection::target_snapshot(R::DATASET.map_native(Into::into), Target::Own::about::<R>(target))
-}
-
-pub fn columnstore_rowgroups_selection<D, Request, Target, Focus, Execution>(
-    target: impl Into<Box<MssqlColumnstoreTarget>>,
-) -> CollectionSelection<D, Request, Target, Focus, Execution>
-where
-    D: From<MssqlDataset>,
-    Target: Holds<MssqlFact<(), (), ()>>,
-    Target::Own: MssqlSelectionEnvelope<Request>,
-    Target: From<Target::Own>,
-{
-    CollectionSelection::target_snapshot(
-        DatasetFields::Native(MssqlDataset::ColumnstoreRowgroups.into()),
-        Target::Own::columnstore_rowgroups_selection(target.into()),
-    )
 }
 
 pub fn full_text_populations_selection<D, Request, Target, Focus, Execution>(

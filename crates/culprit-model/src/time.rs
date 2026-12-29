@@ -784,6 +784,15 @@ mod tests {
     }
 
     #[test]
+    fn a_time_belongs_to_a_read_from_its_start_to_its_end() {
+        let at = |second: u8| format!("2026-11-17T06:00:0{second}Z");
+        let read = ObservationBounds::new(&at(1), &at(3)).unwrap();
+        assert!(read.contains(&at(1)) && read.contains(&at(3)));
+        assert!(!read.contains(&at(0)) && !read.contains(&at(4)));
+        assert!(ObservationBounds::new(&at(3), &at(1)).is_none(), "a read that ends before it starts");
+    }
+
+    #[test]
     fn interval_duration_preserves_exact_limits_offsets_and_point_observations() {
         let point = ObservationBounds::new("2026-11-17T08:00:00+02:00", "2026-11-17T06:00:00Z").unwrap();
         assert!(point.duration_at_most(std::time::Duration::ZERO));

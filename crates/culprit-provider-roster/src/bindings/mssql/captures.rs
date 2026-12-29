@@ -16,7 +16,6 @@ mod capture_binding;
 mod census;
 mod change_capture;
 mod cleanup;
-mod columnstore;
 mod compiler;
 mod counter;
 mod current_work;

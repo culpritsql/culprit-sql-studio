@@ -7,11 +7,7 @@ use culprit_mssql_knowledge::plan_cache::reads::cache_entry_memory::fixture::AT;
 use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::query_store::reads::history::state_fixture::pressure;
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
-use culprit_mssql_knowledge::{
-    activity::reads::page_server_reads::Availability,
-    columnstore_rowgroups::{ROWGROUPS, TARGET},
-    session::CLOCK,
-};
+use culprit_mssql_knowledge::{activity::reads::page_server_reads::Availability, session::CLOCK};
 
 pub(super) const AZURE: Server = Server::AzureDatabase(Availability::NotApplicable);
 
@@ -40,16 +36,6 @@ pub(super) async fn answered<D: FrozenRequest>(
     let frame = capture.observe(&mut session).await.unwrap();
     assert!(capture.verify(&mut session).await.unwrap());
     Captured { server: format!("{server:?}"), statements: session.sent, sources: sources(&frame) }
-}
-
-pub(in crate::telemetry) async fn columnstore(read: &CaptureRead) -> Vec<Captured> {
-    use culprit_mssql_knowledge::columnstore_rowgroups::fixture::{row, selection, target_row};
-    let mut captures = Vec::new();
-    for server in [Server::Boxed(16), AZURE] {
-        let answers: Vec<Answer> = vec![(&[ROWGROUPS], at_the_proof(&row())), (&[TARGET], at_the_proof(&target_row()))];
-        captures.push(answered(read, selection(), server, answers, |_| given_by_core(read)).await);
-    }
-    captures
 }
 
 pub(in crate::telemetry) async fn full_text(read: &CaptureRead) -> Vec<Captured> {

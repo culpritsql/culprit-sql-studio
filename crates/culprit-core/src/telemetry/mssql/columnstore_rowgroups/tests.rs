@@ -5,10 +5,11 @@ use crate::telemetry::{
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_mssql::columnstore_rowgroups;
 use culprit_mssql::columnstore_rowgroups::MssqlColumnstoreRowgroup;
 use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
-use culprit_mssql::columnstore_rowgroups::{self, ColumnstoreSelection};
 use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql::reads::Target;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
@@ -200,7 +201,7 @@ fn explicit_target_is_required_and_does_not_enable_an_unselected_collection() {
     assert!(broad.validate().is_err());
     let mut invalid = target();
     invalid.partition_number = Some(0);
-    assert!(!invalid.is_valid());
+    assert!(!invalid.can_be_asked());
 }
 
 #[test]

@@ -120,7 +120,6 @@ where
             | Self::MssqlAgentContext(_)
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
-            | Self::MssqlColumnstoreRowgroup(_)
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
@@ -153,7 +152,6 @@ where
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
             | scopes_of_reads!()
-            | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
             | Self::PageWaitTargetsScope { .. }
@@ -162,7 +160,6 @@ where
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
             | selections_of_reads!()
-            | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)
             | Self::PageWaitTasksSelection { .. }

@@ -1,12 +1,12 @@
 use super::*;
 use culprit_model::error_detail::CollectionStop;
-use culprit_mssql::columnstore_rowgroups;
+use culprit_mssql::{catalog::reads::columnstore_rowgroups::ColumnstoreRowgroups, columnstore_rowgroups};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 use scripted::columnstore as rows;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: crate::mssql::selections::columnstore_rowgroups_selection(Box::new(rows::selection())),
+        selection: crate::mssql::selections::about::<ColumnstoreRowgroups>(rows::selection()),
         budget: CollectionBudget::default(),
     }
 }
@@ -107,10 +107,10 @@ async fn rowgroup_duplicates_late_clock_or_invalid_lookahead_cannot_publish_a_po
 }
 #[tokio::test]
 async fn changed_schema_object_process_role_or_database_withdraws_original_completion() {
-    for change in ["schema", "object", "member", "role", "database"] {
+    for change in ["schema", "object", "kind", "past", "future", "member", "role", "database", "visibility"] {
         let mut data = replies();
         let index = match change {
-            "schema" | "object" => 7,
+            "schema" | "object" | "kind" | "past" | "future" => 7,
             "member" => 8,
             _ => 10,
         };
@@ -118,8 +118,13 @@ async fn changed_schema_object_process_role_or_database_withdraws_original_compl
         let (name, value) = match change {
             "schema" => ("schema_name", Val::Text("archive".into())),
             "object" => ("modified_without_offset", Val::Text("2020-01-02T00:00:00.000".into())),
+            "kind" => ("index_type", Val::Int(6)),
+            // Before the end of the rows, and after the last proof of the server.
+            "past" => ("observed_at", Val::Text("2020-01-01T06:00:00.3Z".into())),
+            "future" => ("observed_at", Val::Text("2020-01-01T06:00:09Z".into())),
             "member" => ("process_id", Val::Int(43)),
             "role" => ("updateability", Val::Text("READ_ONLY".into())),
+            "visibility" => ("database_wide", Val::Int(0)),
             _ => ("database_guid", Val::Text("recreated".into())),
         };
         data[index] = Ok(vec![replace(&row, &[(name, value)])]);

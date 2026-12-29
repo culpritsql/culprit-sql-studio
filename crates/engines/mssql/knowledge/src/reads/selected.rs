@@ -309,6 +309,12 @@ impl<'a, R: SelectedRead> Original<'a, R> {
     }
 }
 
+/// Whether the capture is one of this read. A caller that asks first can refuse another one in its own place.
+pub(crate) fn is_of<R: SelectedRead, Source: OwnSource>(source: &Source) -> bool {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    scope.is_some_and(|fact| R::scope_of(fact).is_some())
+}
+
 /// The one source that a capture asked about its object.
 pub fn original<R: SelectedRead, Source: OwnSource>(source: &Source) -> Result<Original<'_, R>> {
     let scope: Option<&FactIn<Source::Row>> = source.lend();

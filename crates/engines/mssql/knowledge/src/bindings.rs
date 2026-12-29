@@ -6,7 +6,6 @@
 #[test]
 fn export_engine_declarations() {
     use crate::backup_history::MssqlBackupHistoryObservation;
-    use crate::columnstore_rowgroups::MssqlColumnstoreRowgroup;
     use crate::memory_failures::{
         MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
     };
@@ -302,7 +301,6 @@ fn export_engine_declarations() {
     crate::operations::change_feed::MssqlChangeFeedData::export(&config).unwrap();
     crate::operations::change_feed::MssqlChangeFeedObservation::export(&config).unwrap();
     MssqlBackupHistoryObservation::export(&config).unwrap();
-    MssqlColumnstoreRowgroup::export(&config).unwrap();
     ConfiguredLogRateLimits::export(&config).unwrap();
     ConfiguredLogRateRead::export(&config).unwrap();
     HyperscaleLogComponent::export(&config).unwrap();

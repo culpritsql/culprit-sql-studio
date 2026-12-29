@@ -34,7 +34,7 @@ pub use selected::{
 
 pub(crate) use declaration::AnyRow;
 pub(crate) use saved::may_hold;
-pub(crate) use selected::{AnyScope, lent};
+pub(crate) use selected::{AnyScope, is_of, lent};
 
 use crate::capture_recipes::{CaptureRead, Selects};
 use crate::dataset::{DatabaseAnalysis, DatasetFacts, LocalResourceRead, MssqlDataset};
@@ -92,6 +92,10 @@ macro_rules! every_read {
                     => MssqlTableMemory(crate::operations::table_memory::MssqlTableMemory),
                     TableMemorySelection(culprit_mssql_portable::plan::MssqlObjectIdentity),
                     TableMemoryScope { metadata: Box<crate::operations::table_memory::MssqlTableMemoryMetadata> };
+                ColumnstoreRowgroups = crate::catalog::reads::columnstore_rowgroups::ColumnstoreRowgroups
+                    => MssqlColumnstoreRowgroup(crate::columnstore_rowgroups::MssqlColumnstoreRowgroup),
+                    ColumnstoreRowgroupsSelection(culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget),
+                    ColumnstoreRowgroupsScope { index_type: u8 };
             }
             own {
                 BackupHistory = crate::backup_history::reads::BackupHistory

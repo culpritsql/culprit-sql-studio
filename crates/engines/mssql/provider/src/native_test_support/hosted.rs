@@ -22,9 +22,9 @@ pub mod scripted {
     pub use crate::activity::page_targets::script_support as page_targets;
     pub use crate::telemetry::compilation_script as compilation;
     pub use crate::telemetry::{StreamReply, StreamScript, cache_script as cache, catalog_script as catalog, recorded};
+    pub use culprit_mssql_knowledge::catalog::reads::columnstore_rowgroups::fixture as columnstore;
     pub use culprit_mssql_knowledge::catalog::reads::full_text_populations::fixture as full_text;
     pub use culprit_mssql_knowledge::catalog::reads::table_memory::fixture as table_memory;
-    pub use culprit_mssql_knowledge::columnstore_rowgroups::fixture as columnstore;
     pub use culprit_mssql_knowledge::query_store::reads::fixture::{
         closing_hour::ClosingHour,
         history as query_history,

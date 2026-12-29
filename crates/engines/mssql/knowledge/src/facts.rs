@@ -36,7 +36,6 @@ use culprit_protocol::{
 
 use crate::backup_history::MssqlBackupHistoryScope;
 use crate::catalog::indexes::MssqlIndexedViewCatalog;
-use crate::columnstore_rowgroups::{MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
 use crate::memory_failures::{MemoryFailureSnapshot, MssqlOutOfMemoryObservation};
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::operations::cdc::MssqlCdcObservation;
@@ -162,7 +161,6 @@ macro_rules! declare_facts {
             MssqlAgentContext(Box<MssqlAgentContext>),
             MssqlCdc(Box<MssqlCdcObservation>),
             MssqlChangeFeed(Box<MssqlChangeFeedObservation>),
-            MssqlColumnstoreRowgroup(Box<MssqlColumnstoreRowgroup>),
             MssqlFullTextPopulation(Box<MssqlFullTextPopulation>),
             MssqlCleanupHorizon(MssqlCleanupHorizon),
             MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
@@ -215,11 +213,6 @@ macro_rules! declare_facts {
                 scope: Box<MssqlReplicationScope>,
                 database_writable: bool,
             },
-            ColumnstoreRowgroupsScope {
-                target: Box<MssqlColumnstoreTarget>,
-                index_type: u8,
-                database_writable: bool,
-            },
             FullTextPopulationsScope {
                 target: Box<MssqlFullTextPopulationTarget>,
                 metadata: Box<MssqlFullTextPopulationMetadata>,
@@ -249,7 +242,6 @@ macro_rules! declare_facts {
             },
 
             // Snapshot selection targets
-            ColumnstoreRowgroupsSelection(Box<MssqlColumnstoreTarget>),
             FullTextPopulationsSelection(Box<MssqlFullTextPopulationTarget>),
             CacheEntryMemorySelection(Box<CacheEntryMemoryFocus>),
             PageWaitTasksSelection {
@@ -301,7 +293,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlPoolCurrentScope { authority } => authority.snapshot_dataset(),
             Self::MssqlPoolSettingsScope { .. } => DatasetFields::Settings,
             Self::MssqlReplicationScope { .. } => DatasetFields::Replication,
-            Self::ColumnstoreRowgroupsScope { .. } => native(MssqlDataset::ColumnstoreRowgroups),
             Self::FullTextPopulationsScope { .. } => native(MssqlDataset::FullTextPopulations),
             Self::MssqlAgentJobsScope { .. } => DatasetFields::Jobs,
             Self::DatabasePerformanceCountersScope { .. } => native(MssqlDataset::DatabasePerformanceCounters),
@@ -320,7 +311,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         &self,
         snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
     ) -> bool {
-        use crate::columnstore_rowgroups::ColumnstoreSelection;
         use crate::operations::full_text_populations::{
             FullTextSelection, MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
         };
@@ -348,11 +338,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlPoolCurrentScope { authority } => authority.matches_snapshot(snapshot),
             Self::MssqlPoolSettingsScope { membership } => membership.matches_snapshot(snapshot),
             Self::MssqlReplicationScope { scope, .. } => scope.validates_coverage(&snapshot.sources),
-            Self::ColumnstoreRowgroupsScope { target, index_type, .. } => {
-                matches!(snapshot.sources.as_slice(), [coverage] if crate::columnstore_rowgroups::valid_coverage(coverage, snapshot.records))
-                    && target.is_valid()
-                    && crate::columnstore_rowgroups::is_columnstore_index_type(*index_type)
-            }
             Self::FullTextPopulationsScope { target, metadata, .. } => {
                 metadata.is_valid()
                     && culprit_model::ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
@@ -393,7 +378,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::SuspectPagesScope { database_writable, .. }
             | Self::DatabasePerformanceCountersScope { database_writable, .. }
             | Self::BackupHistoryScope { database_writable, .. }
-            | Self::ColumnstoreRowgroupsScope { database_writable, .. }
             | Self::FullTextPopulationsScope { database_writable, .. } => Some(*database_writable),
             Self::PageWaitTargetsScope { database_writable, .. }
             | Self::PageWaitWritersScope { database_writable, .. }
@@ -478,7 +462,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlAgentContext(_)
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
-            | Self::MssqlColumnstoreRowgroup(_)
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
@@ -538,7 +521,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
             | scopes_of_reads!()
-            | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
             | Self::PageWaitTargetsScope { .. }
@@ -547,7 +529,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
             | selections_of_reads!()
-            | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)
             | Self::PageWaitTasksSelection { .. }
@@ -565,7 +546,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             facts_of_reads!() => Err(crate::row::invalid_data()),
             Self::MssqlCdc(point) => point.key(),
             Self::MssqlChangeFeed(point) => point.key(),
-            Self::MssqlColumnstoreRowgroup(point) => point.key(),
             Self::MssqlFullTextPopulation(point) => point.key(),
             Self::MssqlExtendedEvent(obs) => obs.key(),
             Self::MssqlAgentJob(point) => point.key(),
@@ -640,7 +620,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
             | scopes_of_reads!()
-            | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
             | Self::PageWaitTargetsScope { .. }
@@ -649,7 +628,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
             | selections_of_reads!()
-            | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)
             | Self::PageWaitTasksSelection { .. }
@@ -709,7 +687,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlAgentContext(_)
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
-            | Self::MssqlColumnstoreRowgroup(_)
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
@@ -742,7 +719,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
             | scopes_of_reads!()
-            | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
             | Self::PageWaitTargetsScope { .. }
@@ -751,7 +727,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
             | selections_of_reads!()
-            | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)
             | Self::PageWaitTasksSelection { .. }
@@ -828,7 +803,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
             | scopes_of_reads!()
-            | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
             | Self::PageWaitTargetsScope { .. }
@@ -837,7 +811,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
             | selections_of_reads!()
-            | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)
             | Self::PageWaitTasksSelection { .. }
@@ -855,7 +828,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlAgentContext(_)
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
-            | Self::MssqlColumnstoreRowgroup(_)
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
@@ -934,7 +906,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     where
         RequestPoint<NativeSession, Lock>: Serialize,
     {
-        use crate::columnstore_rowgroups::ColumnstoreSelection;
         use crate::operations::full_text_populations::FullTextSelection;
         use crate::publication::{LocalPointKind, PublishedSnapshot};
         if let Some(scope) = self.read_scope() {
@@ -1003,14 +974,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlAgentJobsScope { metadata } => PublishedSnapshot::MssqlAgentJobs { snapshot, metadata },
             Self::MssqlPoolCurrentScope { .. } => PublishedSnapshot::MssqlPoolCurrentContext { snapshot },
             Self::MssqlPoolSettingsScope { .. } => PublishedSnapshot::MssqlPoolSettingsContext { snapshot },
-            Self::ColumnstoreRowgroupsScope { target, index_type, database_writable } => {
-                PublishedSnapshot::ColumnstoreRowgroupsContext {
-                    snapshot,
-                    target_key: target.key()?,
-                    index_type: *index_type,
-                    database_writable: *database_writable,
-                }
-            }
             Self::FullTextPopulationsScope { target, metadata, database_writable } => {
                 PublishedSnapshot::FullTextPopulationsContext {
                     snapshot,
@@ -1142,7 +1105,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlAgentContext(point) => source == crate::agent_jobs::CONTEXT && point.is_valid(),
             Self::MssqlCdc(point) => source == point.source() && point.is_valid(),
             Self::MssqlChangeFeed(point) => source == point.source() && point.is_valid(),
-            Self::MssqlColumnstoreRowgroup(point) => source == crate::columnstore_rowgroups::SOURCE && point.is_valid(),
             Self::MssqlFullTextPopulation(point) => {
                 source == crate::operations::full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE
                     && point.is_valid()
@@ -1215,7 +1177,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
             | scopes_of_reads!()
-            | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
             | Self::PageWaitTargetsScope { .. }
@@ -1224,7 +1185,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
             | selections_of_reads!()
-            | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)
             | Self::PageWaitTasksSelection { .. }
