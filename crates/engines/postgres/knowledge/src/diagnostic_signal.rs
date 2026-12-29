@@ -173,6 +173,7 @@ impl Trouble for PostgresDiagnosticSignal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::test_support::saved_signals;
     use culprit_model::NativeActivityIdentity;
     use culprit_protocol::DiagnosticLifecycle;
     use std::convert::Infallible;
@@ -227,5 +228,14 @@ mod tests {
         assert!(!valid("", Some("statement"), None), "a session without a name");
         assert!(!valid("7", None, None), "only a request waits for it");
         assert!(!valid("7", Some("statement"), Some("")), "a statement without a name");
+    }
+
+    /// Reports and open cases have them like this.
+    #[test]
+    fn every_signal_keeps_its_saved_form() {
+        saved_signals::<PostgresDiagnosticSignal>(
+            PostgresDiagnosticSignal::ASKS,
+            include_str!("diagnostic_signal/saved.jsonl"),
+        );
     }
 }

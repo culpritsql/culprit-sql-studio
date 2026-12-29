@@ -4,6 +4,7 @@ use crate::{activity::MssqlActivityPoint, facts::MssqlFact, test_support::page_w
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
     own_signals::{GeneralQuestion, OwnSignal, SeesSignals, SignalName},
+    test_support::saved_signals,
 };
 use culprit_model::{
     ActivityScopeBasis::{self, InstanceMember, OtherDatabase, RequestDatabase},
@@ -357,4 +358,10 @@ fn a_signal_has_a_statement_or_its_code() {
     assert!(!signal(statement(), code).is_valid());
     let nameless = culprit_protocol::activity::CodeIdentity::new(NativeIdentity::new(""));
     assert!(!signal(None, Some(nameless)).is_valid());
+}
+
+/// Reports and open cases have them like this.
+#[test]
+fn every_signal_keeps_its_saved_form() {
+    saved_signals::<Signal>(Signal::ASKS, include_str!("saved.jsonl"));
 }

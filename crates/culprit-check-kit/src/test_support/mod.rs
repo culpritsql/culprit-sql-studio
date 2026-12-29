@@ -15,7 +15,7 @@ mod reports;
 pub use anybody::ANYBODY;
 pub use counted::counted_for;
 pub use fixture::{FixtureScan, ScanFixture};
-pub use incidents::saved_incidents;
+pub use incidents::{saved_incidents, saved_signals};
 pub use measurements::{Places, is_blanked, is_measured, places, signals_asked};
 pub use plans::{plan_of, step};
 pub use reports::{
