@@ -15,7 +15,7 @@ permissions:
 # A push should have its answer within 15 minutes. Compiling takes most of the time, so `programs` compiles the largest test
 # programs once, and the jobs below it only start them. GitHub runs 20 jobs of this repository at once, those of
 # guards.yml included. full-suite.yml runs what doesn't fit before a release: the rest of the tests on Windows and
-# macOS, the longest simulations, and every package on its own, of which guards.yml checks what a push can have broken.
+# macOS, the longest simulation, and every package on its own, of which guards.yml checks what a push can have broken.
 # release.yml builds the desktop bundles.
 #
 # On main a run finishes, and only the newest waiting push runs next; guards.yml checks every push. A pull request only
@@ -124,11 +124,11 @@ jobs:
         include:
           # Hours of a collector's work with a clock that the test moves.
           - part: simulated hours
-            tests: "-p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup:: --skip source_host::tests::startup::acceptance::"
+            tests: "-p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup:: --skip source_host::tests::startup::acceptance:: --skip source_host::tests::startup::first_minutes:: --skip source_host::tests::startup::a_day::a_pool"
           - part: workspace and providers
             tests: "-p culprit-workspace -p culprit-provider-roster -p culprit-mssql-provider -p culprit-mysql-provider -p culprit-postgres-provider -p culprit-yugabyte-provider -p culprit-clickhouse-provider --lib --test all --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests,culprit-postgres-provider/native-test-support -- --skip source_host::tests::startup::"
-            # A fifth of the simulated hours, so that both parts take the same time.
-            hours: "-p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup::acceptance::"
+            # A quarter of the simulated hours, so that both parts take the same time.
+            hours: "-p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup::acceptance:: source_host::tests::startup::first_minutes:: source_host::tests::startup::a_day::a_pool"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -138,7 +138,7 @@ jobs:
         env:
           TMPDIR: /dev/shm # The collector writes thousands of small files that a disk would have to confirm.
         run: python3 -B dev/shared_tests.py run ${{ matrix.tests }}
-      - name: Test the simulated hours of the first answers
+      - name: Test the simulated hours of the first answers, a start and a full pool
         if: ${{ !cancelled() && matrix.hours }}
         env:
           TMPDIR: /dev/shm

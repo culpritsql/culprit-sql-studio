@@ -73,16 +73,16 @@ jobs:
         run: bun install --frozen-lockfile && bun run check && bun run build && bun scripts/check-bundled-locales.ts
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      # ci.yml runs all tests of the desktop app on both.
+      # ci.yml runs all tests of the desktop app on both. Without this configuration a simulated day takes several times as long.
       - name: Test
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast --workspace --exclude culprit-app
+        run: cargo test --locked --config .cargo/simulated-days.toml --no-fail-fast --workspace --exclude culprit-app
       - name: Workspace without bundled providers
         if: ${{ !cancelled() }}
         run: cargo clippy --locked -p culprit-workspace --no-default-features -- -D warnings
       - name: Test plugins without bundled providers
         if: ${{ !cancelled() }}
-        run: "cargo test --locked -p culprit-workspace --no-default-features --test all plugin::"
+        run: "cargo test --locked --config .cargo/simulated-days.toml -p culprit-workspace --no-default-features --test all plugin::"
 
   # guards.yml leaves out what it has proven. This does not, because what it goes by could miss something. If a package
   # fails here that was proven, the message says so.
@@ -110,13 +110,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 -B dev/packages_alone.py --lists "$RUNNER_TEMP/lists" --all
 
-  # What takes too long for each push: a whole day of a collector's work, and hours without an archive or a warehouse.
+  # What takes too long for each push: more than 8,000 captures until the default queue is full, and until it is empty again.
   simulations:
-    name: Long simulations
+    name: Longest simulation
     needs: open
     if: needs.open.outputs.rest == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,8 +124,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1
-      - name: Run the simulations that a push leaves out
-        run: "cargo test --locked --no-fail-fast -p culprit-workspace --features culprit-workspace/adapter-conformance --lib --test all -- --ignored source_host::tests::startup:: history_reconciliation::more_than_4096"
+      - name: Run the simulation that a push leaves out
+        env:
+          TMPDIR: /dev/shm # The collector writes thousands of small files that a disk would have to confirm.
+        run: "cargo test --locked --config .cargo/simulated-days.toml -p culprit-workspace --features culprit-workspace/adapter-conformance --lib -- --ignored source_host::tests::startup::archive_outage::"
 
   # The only live tests with the build for Linux on arm64.
   arm64:

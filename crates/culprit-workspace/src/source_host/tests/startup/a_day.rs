@@ -249,7 +249,6 @@ async fn live(hours: Hours) -> Lived {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "takes about an hour"]
 async fn a_whole_day_with_refused_reads_and_without_a_warehouse_for_two_hours_publishes_everything() {
     let day = live(Hours {
         length: 24,
@@ -266,7 +265,6 @@ async fn a_whole_day_with_refused_reads_and_without_a_warehouse_for_two_hours_pu
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "takes more than ten minutes"]
 async fn a_slow_and_then_a_missing_archive_needs_no_operator() {
     live(Hours {
         length: 7,
@@ -281,7 +279,6 @@ async fn a_slow_and_then_a_missing_archive_needs_no_operator() {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "takes more than ten minutes"]
 async fn a_pool_that_is_full_for_hours_needs_no_operator_and_comes_back() {
     let lived = live(Hours {
         length: 6,
