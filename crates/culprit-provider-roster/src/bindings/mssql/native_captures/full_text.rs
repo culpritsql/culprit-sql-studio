@@ -3,7 +3,9 @@
 use super::{Captured, OwnedCaptures};
 use crate::mssql::telemetry::*;
 use culprit_model::error::Result;
-use culprit_mssql::{operations::full_text_populations, row::invalid_data};
+use culprit_mssql::{
+    catalog::reads::full_text_populations::FullTextPopulations, operations::full_text_populations, row::invalid_data,
+};
 use culprit_mssql_provider::native_test_support::{FullTextFixture as Fixture, run_full_text_catalog};
 use culprit_protocol::CollectionStatus;
 use futures_util::FutureExt;
@@ -99,10 +101,7 @@ async fn capture(fixture: &mut Fixture<'_>) -> Result<Box<(OwnedCaptures, Captur
     let mut captures = OwnedCaptures::new(fixture.population_provider())?;
     fixture.begin_population_capture();
     let original = captures
-        .capture(
-            crate::mssql::selections::full_text_populations_selection(Box::new(target.clone())),
-            &CancellationToken::new(),
-        )
+        .capture(crate::mssql::selections::about::<FullTextPopulations>(target.clone()), &CancellationToken::new())
         .boxed_local()
         .await?;
     fixture.population_capture_settled();

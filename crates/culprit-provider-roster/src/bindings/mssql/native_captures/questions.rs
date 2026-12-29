@@ -9,7 +9,10 @@ use culprit_model::{
     wait_resources::WaitResourceKind,
 };
 use culprit_mssql::{
-    catalog::reads::{columnstore_rowgroups::ColumnstoreRowgroups, table_memory::TableMemory},
+    catalog::reads::{
+        columnstore_rowgroups::ColumnstoreRowgroups, full_text_populations::FullTextPopulations,
+        table_memory::TableMemory,
+    },
     dataset::MssqlDataset,
     focused_recipe::MssqlFocusedRecipeKind as Focused,
     plan_cache::{memory::CacheEntryMemoryFocus, runtime::CachedStatementLocator},
@@ -204,9 +207,9 @@ pub(crate) async fn question(
             Focused::ColumnstoreRowgroups => {
                 binding::about::<ColumnstoreRowgroups>(serde_json::from_value(target("rowgroups")?).unwrap())
             }
-            Focused::FullTextPopulations => binding::full_text_populations_selection(Box::new(
-                serde_json::from_value(target("full_text")?).unwrap(),
-            )),
+            Focused::FullTextPopulations => {
+                binding::about::<FullTextPopulations>(serde_json::from_value(target("full_text")?).unwrap())
+            }
             Focused::CacheEntryMemory => unreachable!("it starts from a capture of the grants"),
         },
         _ => return Err(missing("no incident of this server asks this")),

@@ -131,7 +131,6 @@ pub use culprit_mssql_knowledge::{
     native_failures::reads::NativeFailuresRequest,
     operations::{
         change_capture::MssqlChangeCaptureFamily,
-        full_text_populations::MssqlFullTextPopulationTarget,
         reads::{cleanup::CleanupRequest, current::OperationalRequest},
     },
     plan_cache::{memory::CacheEntryMemoryFocus, reads::capture::CacheRequest},

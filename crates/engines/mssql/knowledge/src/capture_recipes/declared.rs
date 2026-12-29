@@ -7,7 +7,6 @@ use super::uses::Most::{AtMost, StatedNone};
 use super::{CaptureLimit, Uses};
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
-use crate::catalog::reads::full_text_populations;
 use crate::dataset::MssqlDataset;
 use crate::deadlock_history::reads::{database, system_health};
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
@@ -131,7 +130,6 @@ pub enum Reader {
     CurrentExecutionProfile,
     CurrentRequestWork,
     Deadlocks,
-    FullTextPopulations,
     LocalPoint,
     ManagedInstanceHistory,
     NativeFailures,
@@ -683,25 +681,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::shared_operational()),
         },
         reader: Reader::Operational,
-    },
-    CaptureRead {
-        id: "mssql.full-text-populations",
-        version: 2,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::FullTextPopulations),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[sources::FULL_TEXT_POPULATIONS.name],
-        rights: rights::STATE_AND_DEFINITION,
-        limit: CaptureLimit::Source(full_text_populations::capture::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(snapshot::admitted(full_text_populations::templates())),
-        },
-        reader: Reader::FullTextPopulations,
     },
     CaptureRead {
         id: "mssql.agent-jobs",

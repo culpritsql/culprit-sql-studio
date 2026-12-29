@@ -11,8 +11,7 @@ use culprit_mssql_portable::reports::focus::{
     CompilationAdmissionMembership, FocusSourceState, RequestMemoryMembership,
 };
 use culprit_mssql_portable::reports::{
-    backup::MssqlBackupHistoryScope, full_text::MssqlFullTextPopulationMetadata,
-    managed_instance::MssqlManagedInstanceResourceLayout,
+    backup::MssqlBackupHistoryScope, managed_instance::MssqlManagedInstanceResourceLayout,
 };
 use culprit_protocol::SampleHistoryDescription;
 use culprit_protocol::StateSnapshotDescription;
@@ -95,12 +94,6 @@ pub(crate) enum PublishedSnapshot<'a, D> {
     },
     MssqlPoolSettingsContext {
         snapshot: &'a StateSnapshotDescription<D>,
-    },
-    FullTextPopulationsContext {
-        snapshot: &'a StateSnapshotDescription<D>,
-        metadata: &'a MssqlFullTextPopulationMetadata,
-        target_key: String,
-        database_writable: bool,
     },
     CacheEntryMemoryContext {
         snapshot: &'a StateSnapshotDescription<D>,

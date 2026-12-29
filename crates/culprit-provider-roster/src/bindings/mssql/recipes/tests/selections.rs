@@ -1,7 +1,9 @@
 //! Exercise the installed routes with the same original evidence used by the report and recovery fixtures.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql::catalog::reads::{columnstore_rowgroups::ColumnstoreRowgroups, table_memory::TableMemory};
+use culprit_mssql::catalog::reads::{
+    columnstore_rowgroups::ColumnstoreRowgroups, full_text_populations::FullTextPopulations, table_memory::TableMemory,
+};
 use culprit_mssql::{
     request_work::{
         mssql_request_statement_identity,
@@ -332,7 +334,7 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                 let MssqlFact::FullTextPopulationsScope { target, .. } = sql_scope(&source) else {
                     panic!("selected full-text population")
                 };
-                binding::full_text_populations_selection(target.clone())
+                binding::about::<FullTextPopulations>((**target).clone())
             }
             Focused::ColumnstoreRowgroups => {
                 let (source, _) = recorded::columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States);

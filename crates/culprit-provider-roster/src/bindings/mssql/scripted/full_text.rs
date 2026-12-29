@@ -1,13 +1,13 @@
 use super::*;
 use culprit_model::ErrorCode;
 use culprit_model::error_detail::CollectionStop;
-use culprit_mssql::operations::full_text_populations;
+use culprit_mssql::{catalog::reads::full_text_populations::FullTextPopulations, operations::full_text_populations};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 use scripted::full_text as rows;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: crate::mssql::selections::full_text_populations_selection(Box::new(rows::selection())),
+        selection: crate::mssql::selections::about::<FullTextPopulations>(rows::selection()),
         budget: CollectionBudget::default(),
     }
 }
@@ -116,7 +116,7 @@ async fn unknown_native_role_or_connection_never_dispatches_a_runtime_population
 }
 #[tokio::test]
 async fn changed_target_process_role_or_regressing_final_clock_cannot_publish_a_verified_original() {
-    for case in ["target", "process", "role", "clock"] {
+    for case in ["target", "process", "role", "visibility", "clock"] {
         let mut data = replies();
         match case {
             "target" => {
@@ -131,6 +131,9 @@ async fn changed_target_process_role_or_regressing_final_clock_cannot_publish_a_
                     &authority("2020-01-01T06:00:01Z"),
                     &[("updateability", Val::Text("READ_ONLY".into()))],
                 )])
+            }
+            "visibility" => {
+                data[9] = Ok(vec![replace(&authority("2020-01-01T06:00:01Z"), &[("database_wide", Val::Int(0))])])
             }
             "clock" => {
                 data[6] = Ok(vec![replace(&rows::row(), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))])])

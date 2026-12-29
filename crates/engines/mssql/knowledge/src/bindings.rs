@@ -288,7 +288,6 @@ fn export_engine_declarations() {
     crate::operations::transactions::MssqlCleanupHorizon::export(&config).unwrap();
     crate::operations::persistent_versions::MssqlVersionCleanupSweep::export(&config).unwrap();
     crate::operations::persistent_versions::MssqlPersistentVersionStore::export(&config).unwrap();
-    crate::operations::full_text_populations::MssqlFullTextPopulation::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcPermission::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcStatus::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcScanSession::export(&config).unwrap();

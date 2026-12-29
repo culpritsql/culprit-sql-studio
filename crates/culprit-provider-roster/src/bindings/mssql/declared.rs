@@ -15,9 +15,9 @@ use culprit_mssql_host::native::LogicalRead;
 use culprit_mssql_host::native::{
     ActivityApproval, AgentJobsRequest, BackupHistory, BlockingRequest, CacheEntryMemoryFocus, CacheRequest, Census,
     CleanupRequest, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest, LocalPoint,
-    LogicalRequest, MssqlChangeCaptureFamily, MssqlFullTextPopulationTarget, NativeExecutionFocus,
-    NativeFailuresRequest, OperationalRequest, PoolSettingsRequest, ProcessorRead, QueryPlanPoint, RecoveryRequest,
-    ReplicationRequest, SettingsRequest, StreamRequest, TaskSpaceRequest, WaitCounterRequest, WriterRequest,
+    LogicalRequest, MssqlChangeCaptureFamily, NativeExecutionFocus, NativeFailuresRequest, OperationalRequest,
+    PoolSettingsRequest, ProcessorRead, QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest,
+    StreamRequest, TaskSpaceRequest, WaitCounterRequest, WriterRequest,
     capture_recipes::{CaptureRead, Reader},
     request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation, workers::WorkerReadScope},
 };
@@ -62,7 +62,6 @@ impl MssqlBinding {
             Reader::Counters => self.frozen_source::<WaitCounterRequest>(read, request, approval),
             Reader::CurrentExecutionProfile => self.held_source::<NativeExecutionFocus>(read, request, approval),
             Reader::CurrentRequestWork => self.held_source::<NativeRequestOrigin>(read, request, approval),
-            Reader::FullTextPopulations => self.frozen_source::<MssqlFullTextPopulationTarget>(read, request, approval),
             Reader::LocalPoint => self.frozen_source::<LocalPoint>(read, request, approval),
             Reader::NativeFailures => self.frozen_source::<NativeFailuresRequest>(read, request, approval),
             Reader::Operational => self.frozen_source::<OperationalRequest>(read, request, approval),

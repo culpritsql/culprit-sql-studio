@@ -37,14 +37,3 @@ pub(super) async fn answered<D: FrozenRequest>(
     assert!(capture.verify(&mut session).await.unwrap());
     Captured { server: format!("{server:?}"), statements: session.sent, sources: sources(&frame) }
 }
-
-pub(in crate::telemetry) async fn full_text(read: &CaptureRead) -> Vec<Captured> {
-    use culprit_mssql_knowledge::catalog::reads::full_text_populations::fixture::{row, selection};
-    let mut captures = Vec::new();
-    // SQL Server 2022 has a narrower permission for the state.
-    for server in [Server::Boxed(15), Server::Boxed(16), AZURE] {
-        let answers: Vec<Answer> = vec![(&["sys.fulltext_indexes"], at_the_proof(&row()))];
-        captures.push(answered(read, selection(), server, answers, |_| given_by_core(read)).await);
-    }
-    captures
-}

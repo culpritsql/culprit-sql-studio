@@ -4,7 +4,6 @@ use crate::{
     activity::MssqlActivityPoint,
     authority::fixture,
     dataset::MssqlDataset,
-    operations::full_text_populations::FullTextSelection,
     plan_cache::memory::CacheEntryMemoryFocus,
     reads::Target,
     request_work::memory::focused::ActivityRequestMemoryFocusResult,

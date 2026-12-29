@@ -1,48 +1,41 @@
 //! Selected current populations, not a full-text history, freshness verdict or continuous index incarnation.
-use crate::facts::{
-    MssqlFact,
-    selected::{SelectedRead, lent_read, selected_read},
-    snapshot::{FactIn, OwnSource},
+use crate::{
+    authority::native_id,
+    catalog::reads::full_text_populations::FullTextPopulations,
+    facts::snapshot::{FactIn, OwnSource},
+    reads::{Original, ReadRow, Shared, Target, Texts, is_of, lent, original},
 };
-use culprit_model::{Result, StateSourceCoverage, locate_error, plan::digest, time::ObservationBounds};
+use culprit_model::{MeasurementScope, Result, locate_error, plan::digest, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, NativeReadContext, own_rows::HostRow, saved_report::OwnRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod report;
-pub use report::{
-    FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationRead, FullTextPopulationReport, unavailable,
-};
+pub use report::{FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationReport, unavailable};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.full_text_populations.title"));
 
 pub const MSSQL_FULL_TEXT_POPULATIONS_SOURCE: &str = crate::read_sources::resources::FULL_TEXT_POPULATIONS.id;
-pub struct FullTextPopulationFrame {
-    pub origin: FullTextPopulationOrigin,
-    pub coverage: StateSourceCoverage,
-    pub rows: Vec<MssqlFullTextPopulation>,
-}
-
 pub const MAX_FULL_TEXT_POPULATIONS: u32 = 64;
 
 pub use culprit_mssql_portable::reports::full_text::{MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget};
 
-pub trait FullTextSelection: Sized {
-    fn is_valid(&self) -> bool;
-    fn key(&self) -> Result<String>;
-}
-
-impl FullTextSelection for MssqlFullTextPopulationTarget {
-    fn is_valid(&self) -> bool {
-        self.table.is_valid()
-            && [self.table.database_id, self.table.object_id, self.catalog_id, self.unique_index_id]
-                .into_iter()
-                .all(|id| (1..=i32::MAX as u32).contains(&id))
+/// The full-text index of a table.
+impl Target for MssqlFullTextPopulationTarget {
+    fn can_be_asked(&self) -> bool {
+        self.table.can_be_asked()
+            && native_id(self.catalog_id)
+            && native_id(self.unique_index_id)
             && culprit_model::time::valid_local_time(&self.table_modified_without_offset)
     }
+
+    fn database_id(&self) -> u32 {
+        self.table.database_id
+    }
+
     fn key(&self) -> Result<String> {
-        if !self.is_valid() {
+        if !self.can_be_asked() {
             return Err(locate_error!(invalid()));
         }
         serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| locate_error!(invalid()))
@@ -97,7 +90,7 @@ impl MssqlFullTextPopulation {
 
     pub fn is_valid(&self) -> bool {
         super::qualified_local_database(&self.context)
-            && self.target.is_valid()
+            && self.target.can_be_asked()
             && (1..=MAX_FULL_TEXT_POPULATIONS).contains(&self.position)
             && [self.range_count, self.completed_range_count, self.outstanding_batch_count]
                 .into_iter()
@@ -123,28 +116,19 @@ impl MssqlFullTextPopulation {
             .map(|bytes| digest(&bytes))
             .map_err(|_| locate_error!(invalid()))
     }
-    pub fn qualifies_capture(
-        context: &NativeReadContext,
-        target: &MssqlFullTextPopulationTarget,
-        metadata: &MssqlFullTextPopulationMetadata,
-    ) -> bool {
-        target.is_valid()
-            && metadata.is_valid()
-            && super::qualified_local_database(context)
-            && ObservationBounds::new(&context.observed_from, &context.observed_until)
-                .is_some_and(|bounds| bounds.contains(&metadata.observed_at))
+}
+
+impl ReadRow for MssqlFullTextPopulation {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.key()
     }
 
-    pub fn fits_original(
-        &self,
-        context: &NativeReadContext,
-        target: &MssqlFullTextPopulationTarget,
-        metadata: &MssqlFullTextPopulationMetadata,
-    ) -> bool {
+    fn is_valid(&self) -> bool {
         self.is_valid()
-            && &self.target == target
-            && self.observed_at == metadata.observed_at
-            && &self.context == context
     }
 }
 
@@ -154,29 +138,18 @@ fn invalid() -> culprit_model::Error {
 
 /// Where and when a capture read the populations.
 pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
-    original(source).map(FullTextPopulationRead::into_context)
-}
-
-fn original(source: &impl OwnSource) -> Result<FullTextPopulationRead<'_>> {
-    let SelectedRead::FullTextPopulations(read) = selected_read(source)? else {
+    if !is_of::<FullTextPopulations, _>(source) {
         return Err(locate_error!(invalid()));
-    };
-    Ok(read)
+    }
+    original::<FullTextPopulations, _>(source).map(Original::into_context)
 }
 
 pub fn point_fits_source(point: &MssqlFullTextPopulation, source: &impl OwnSource) -> bool {
-    original(source).is_ok_and(|read| read.contains(point))
+    original::<FullTextPopulations, _>(source).is_ok_and(|read| read.contains(point))
 }
 
 pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<FullTextPopulationReport> {
-    lent_read(read, |original| {
-        let SelectedRead::FullTextPopulations(original) = original else { return Err(locate_error!(invalid())) };
-        let points = read.rows.iter().map(|row| match row.own()? {
-            MssqlFact::MssqlFullTextPopulation(point) => Ok((row.sample.key, point.as_ref())),
-            _ => Err(locate_error!(invalid())),
-        });
-        original.explain(points, read.is_complete())
-    })
+    lent::<FullTextPopulations, Row, _>(read, report::explain)
 }
 
 #[cfg(test)]

@@ -24,18 +24,11 @@ mod focused {
     use culprit_mssql::reads::SelectedRead;
     use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE;
     use culprit_mssql::{plan_cache::memory::CacheEntryMemoryFocus, request_work::page_waits::capture::AskedRequests};
-    use culprit_mssql_portable::reports::full_text::MssqlFullTextPopulationTarget;
     use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
 
     /// Asks a selected read about its object.
     pub fn about<R: SelectedRead>(target: R::Target) -> CollectionSelection {
         culprit_mssql::selections::about::<R, _, _, _, _, _>(target)
-    }
-
-    pub fn full_text_populations_selection(
-        target: impl Into<Box<MssqlFullTextPopulationTarget>>,
-    ) -> CollectionSelection {
-        culprit_mssql::selections::full_text_populations_selection(target)
     }
 
     pub fn cache_entry_memory_selection(focus: impl Into<Box<CacheEntryMemoryFocus>>) -> CollectionSelection {

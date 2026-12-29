@@ -139,15 +139,5 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
             },
             missing_right: None,
         },
-        MssqlFocusedRecipeKind::FullTextPopulations => FocusedRules {
-            dataset: MssqlDataset::FullTextPopulations,
-            recipe: RecipeRules {
-                role: QuestionRole::Primary,
-                cost_receipt: false,
-                shared_execution: false,
-                whole_poll: None,
-            },
-            missing_right: None,
-        },
     }
 }

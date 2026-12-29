@@ -147,9 +147,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         match (self, selected) {
             (Self::PageTaskHoldersScope { focus, .. }, Self::PageTaskHoldersSelection(selected)) => focus == selected,
             (Self::PageWaitWritersScope { focus, .. }, Self::PageWaitWritersSelection(selected)) => focus == selected,
-            (Self::FullTextPopulationsScope { target, .. }, Self::FullTextPopulationsSelection(selected)) => {
-                target == selected
-            }
             (Self::CacheEntryMemoryScope { focus }, Self::CacheEntryMemorySelection(selected)) => focus == selected,
             (
                 Self::PageWaitTargetsScope { original_activity, database_writable },

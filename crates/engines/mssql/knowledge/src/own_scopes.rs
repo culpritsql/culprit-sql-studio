@@ -78,9 +78,7 @@ where
                     .is_ok()
             }
             Self::DatabasePerformanceCountersScope { .. } => self.database_counter_read(snapshot, source).is_ok(),
-            Self::BackupHistoryScope { .. } | scopes_of_reads!() | Self::FullTextPopulationsScope { .. } => {
-                self.selected_read(snapshot, source).is_ok()
-            }
+            Self::BackupHistoryScope { .. } | scopes_of_reads!() => self.selected_read(snapshot, source).is_ok(),
             Self::MssqlAgentJobsScope { metadata } => {
                 SchedulerOriginal::of(source, snapshot).and_then(|read| metadata.original(read)).is_some()
             }

@@ -21,7 +21,6 @@ mod counter;
 mod current_work;
 mod execution;
 mod extended_events;
-mod full_text;
 mod grant;
 mod live;
 mod local_point;

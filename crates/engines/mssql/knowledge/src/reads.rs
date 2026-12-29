@@ -96,6 +96,12 @@ macro_rules! every_read {
                     => MssqlColumnstoreRowgroup(crate::columnstore_rowgroups::MssqlColumnstoreRowgroup),
                     ColumnstoreRowgroupsSelection(culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget),
                     ColumnstoreRowgroupsScope { index_type: u8 };
+                FullTextPopulations = crate::catalog::reads::full_text_populations::FullTextPopulations
+                    => MssqlFullTextPopulation(crate::operations::full_text_populations::MssqlFullTextPopulation),
+                    FullTextPopulationsSelection(culprit_mssql_portable::reports::full_text::MssqlFullTextPopulationTarget),
+                    FullTextPopulationsScope {
+                        metadata: Box<culprit_mssql_portable::reports::full_text::MssqlFullTextPopulationMetadata>
+                    };
             }
             own {
                 BackupHistory = crate::backup_history::reads::BackupHistory

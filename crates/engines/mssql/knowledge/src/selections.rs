@@ -3,7 +3,6 @@
 use crate::{
     dataset::MssqlDataset,
     facts::MssqlFact,
-    operations::full_text_populations::MssqlFullTextPopulationTarget,
     plan_cache::memory::CacheEntryMemoryFocus,
     reads::SelectedRead,
     request_work::{
@@ -24,7 +23,6 @@ use culprit_protocol::{
 pub trait MssqlSelectionEnvelope<Request> {
     /// Asks a selected read about its object.
     fn about<R: SelectedRead>(target: R::Target) -> Self;
-    fn full_text_populations_selection(target: Box<MssqlFullTextPopulationTarget>) -> Self;
     fn cache_entry_memory_selection(focus: Box<CacheEntryMemoryFocus>) -> Self;
     fn page_wait_tasks_selection(
         activity: DiagnosticCaptureRef,
@@ -39,10 +37,6 @@ pub trait MssqlSelectionEnvelope<Request> {
 impl<Request, Source, Row> MssqlSelectionEnvelope<Request> for MssqlFact<Request, Source, Row> {
     fn about<R: SelectedRead>(target: R::Target) -> Self {
         R::into_selection(Box::new(target))
-    }
-
-    fn full_text_populations_selection(target: Box<MssqlFullTextPopulationTarget>) -> Self {
-        Self::FullTextPopulationsSelection(target)
     }
 
     fn cache_entry_memory_selection(focus: Box<CacheEntryMemoryFocus>) -> Self {
@@ -81,21 +75,6 @@ where
     Target: From<Target::Own>,
 {
     CollectionSelection::target_snapshot(R::DATASET.map_native(Into::into), Target::Own::about::<R>(target))
-}
-
-pub fn full_text_populations_selection<D, Request, Target, Focus, Execution>(
-    target: impl Into<Box<MssqlFullTextPopulationTarget>>,
-) -> CollectionSelection<D, Request, Target, Focus, Execution>
-where
-    D: From<MssqlDataset>,
-    Target: Holds<MssqlFact<(), (), ()>>,
-    Target::Own: MssqlSelectionEnvelope<Request>,
-    Target: From<Target::Own>,
-{
-    CollectionSelection::target_snapshot(
-        DatasetFields::Native(MssqlDataset::FullTextPopulations.into()),
-        Target::Own::full_text_populations_selection(target.into()),
-    )
 }
 
 pub fn cache_entry_memory_selection<D, Request, Target, Focus, Execution>(

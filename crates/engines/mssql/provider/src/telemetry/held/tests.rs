@@ -110,7 +110,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::ChangeCapture => frozen::change_capture(read).await,
         Reader::NativeFailures => frozen::native_failures(read).await,
         Reader::Replication => frozen::replication(read).await,
-        Reader::FullTextPopulations => frozen::objects::full_text(read).await,
         Reader::Cleanup => frozen::cleanup(read).await,
         Reader::Deadlocks => history::deadlocks(read, shared).await,
         Reader::ManagedInstanceHistory => resources::managed_instance(read).await,

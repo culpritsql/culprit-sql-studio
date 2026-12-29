@@ -7,7 +7,6 @@ use crate::{
     backup_history::BackupHistoryRead,
     dataset::MssqlDataset,
     facts::snapshot::{FactIn, OwnSource},
-    operations::full_text_populations::FullTextPopulationRead,
     reads::selected::AnyOriginal,
 };
 use culprit_model::{Result, SourceContinuity, StateSourceCoverage};
@@ -20,8 +19,7 @@ use culprit_protocol::{
 };
 
 pub enum SelectedRead<'a> {
-    BackupHistory(BackupHistoryRead<'a>),
-    FullTextPopulations(FullTextPopulationRead<'a>),
+    BackupHistory(Box<BackupHistoryRead<'a>>),
     /// Of a selected read in the table.
     About(AnyOriginal<'a>),
 }
@@ -50,11 +48,8 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         }
         match self {
             Self::BackupHistoryScope { scope, .. } => {
-                BackupHistoryRead::from_original(context, scope, coverage).map(SelectedRead::BackupHistory)
-            }
-            Self::FullTextPopulationsScope { target, metadata, .. } => {
-                FullTextPopulationRead::from_original(context, target, metadata, coverage)
-                    .map(SelectedRead::FullTextPopulations)
+                let read = BackupHistoryRead::from_original(context, scope, coverage)?;
+                Ok(SelectedRead::BackupHistory(Box::new(read)))
             }
             _ => invalid(),
         }
@@ -92,7 +87,6 @@ impl SelectedRead<'_> {
     ) -> bool {
         match (self, point) {
             (Self::BackupHistory(read), MssqlFact::MssqlBackupHistory(point)) => read.contains(point),
-            (Self::FullTextPopulations(read), MssqlFact::MssqlFullTextPopulation(point)) => read.contains(point),
             (Self::About(read), point) => point.read_row().is_some_and(|row| read.holds(row.as_any())),
             _ => false,
         }

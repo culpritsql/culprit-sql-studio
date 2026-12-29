@@ -4,7 +4,6 @@ use super::MssqlFact;
 use crate::{
     dataset::MssqlDataset,
     focused_recipe::{self, MssqlFocusedRecipeKind},
-    operations::full_text_populations::FullTextSelection,
     request_work::page_waits::capture::can_be_asked,
 };
 use culprit_protocol::{
@@ -23,7 +22,6 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         dataset: DatasetFields<D>,
     ) -> Option<MssqlFocusedRecipeKind> {
         let kind = match self {
-            Self::FullTextPopulationsSelection(_) => MssqlFocusedRecipeKind::FullTextPopulations,
             Self::CacheEntryMemorySelection(_) => MssqlFocusedRecipeKind::CacheEntryMemory,
             Self::PageWaitTasksSelection { .. } => MssqlFocusedRecipeKind::PageWaitTasks,
             Self::PageWaitWritersSelection(_) => MssqlFocusedRecipeKind::PageWaitWriters,
@@ -58,7 +56,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             Self::BlockingStatementsScope { result } => result.focus.key().map(Some),
             Self::FocusedRequestMemoryScope { result } => result.focus.key().map(Some),
             Self::CacheEntryMemoryScope { focus } => focus.key().map(Some),
-            Self::FullTextPopulationsScope { target, .. } => target.key().map(Some),
             Self::FocusedPageWaitScope { result } => result.focus.key().map(Some),
             Self::PageWaitWritersScope { focus, .. } => focus.key().map(Some),
             Self::PageTaskHoldersScope { focus, .. } => focus.key().map(Some),
@@ -106,7 +103,6 @@ where
             return false;
         }
         match self {
-            Self::FullTextPopulationsSelection(target) => target.is_valid(),
             Self::CacheEntryMemorySelection(focus) => focus.is_valid(),
             Self::PageWaitTasksSelection { activity, original_context, original_requests } => {
                 activity.is_valid()
