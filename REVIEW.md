@@ -19,7 +19,7 @@ Engine identity is appropriate when selecting a driver, parser or native detail 
 
 ## Guards to run before pushing
 
-The [Guards workflow](.github/workflows/guards.yml) refuses a change that these commands refuse. The first six take seconds, the last four compile. `python3 -B dev/repository_checks.py` runs the first seven and every Python test side by side, and finds new `test_*.py` files itself; add a part of a name to run only that.
+The [Guards workflow](.github/workflows/guards.yml) refuses a change that these commands refuse. The first seven take seconds, the last four compile. `python3 -B dev/repository_checks.py` runs the first eight and every Python test side by side, and finds new `test_*.py` files itself; add a part of a name to run only that.
 
 | Command | What it asks |
 | --- | --- |
@@ -29,6 +29,7 @@ The [Guards workflow](.github/workflows/guards.yml) refuses a change that these 
 | `python3 dev/catalog.py stale --check` and `ownership --check` | Is every sentence translated from its current English, and does its owner hold it? |
 | `python3 -B dev/dependency_page.py --check` | Does the dependency page match the manifests? |
 | `python3 -B dev/shared_check_trial.py FOLDER` and `dev/captured_read_trial.py FOLDER` | Does forgetting a step of a new check or SQL Server read still fail? They work in a copy inside `FOLDER`. `--of new_incident_trial/one_engine` or `/all_engines` tries a new incident, and `--build` also each step that only a compiler or a test notices. |
+| `python3 -B dev/declared_reads.py` | Does each read in SQL Server's table have tests of its own, and must it still say everything about itself? |
 | `python3 -B dev/check-boundaries.py` | Do dependencies and shared code keep to their direction? |
 | `python3 -B dev/rule_mutation.py --since origin/main` | Does the owner's test notice each rule you changed? A rule without a test needs one, or a line with the reason in `dev/rule_mutation.toml`. |
 | `python3 -B dev/new_engine_trial.py FOLDER` | Can an engine still be added with the listed steps? The copy goes into `FOLDER`, the build into `target/guards`. |

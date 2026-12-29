@@ -1204,6 +1204,14 @@ sources. Each [`Source`](../crates/culprit-model/src/coverage.rs) has a stable n
 capabilities it delivers. `Coverage::read` records a source failure as a note and explains which capabilities are
 unavailable. A failed detail read limits the claims a check can make.
 
+A new read of SQL Server is its own file with a `mod` line, and one row in
+[the table of reads](../crates/engines/mssql/knowledge/src/reads.rs). The file has the row type, the statements, their
+decoder and one recording of what a server answered. It also says what the read costs, how often it repeats, which rights
+it needs and what happens without them, what it masks and who may see it. None of this has a default, so a read that
+leaves one out doesn't compile. The dataset, the fact, the app's types, the recipe and the host's binding follow from the
+table. So does a test that plays the recording on each product that the read admits.
+[The trial](../dev/captured_read_trial/read.rs) has a complete example.
+
 The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case it
 lists the reads that it asks for, or says that the first report is the whole story, that another case asks, or why nobody
 asks. Some kinds exist on every engine, such as a lock wait. The others belong to one engine and say this in
