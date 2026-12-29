@@ -48,6 +48,7 @@ pub(super) fn selected_observation(
             super::operational::native_sample(&description.source, point).map(TelemetryRecord::Operational)
         })
         .collect::<Result<_>>()?;
+    drop(selected);
     Ok(FrozenObservation { description, records })
 }
 

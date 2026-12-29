@@ -138,7 +138,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::CacheEntryMemory => frozen::cache_entry::script(read).await,
         Reader::ColumnstoreRowgroups => frozen::objects::columnstore(read).await,
         Reader::FullTextPopulations => frozen::objects::full_text(read).await,
-        Reader::TableMemory => frozen::objects::table_memory(read).await,
         Reader::Blocking => held(read, async |server| vec![blocking::script(read, server).await]).await,
         Reader::BlockingStatements => held(read, async |server| vec![blocking::statements(read, server).await]).await,
         Reader::Census => held_since_2012(read, async |server| census::scripts(read, server, shared).await).await,

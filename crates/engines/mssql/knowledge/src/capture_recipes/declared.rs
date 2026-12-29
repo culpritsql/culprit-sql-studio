@@ -11,7 +11,7 @@ use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
 use crate::catalog::capture::CatalogRead;
-use crate::catalog::reads::{columnstore_rowgroups, full_text_populations, table_memory};
+use crate::catalog::reads::{columnstore_rowgroups, full_text_populations};
 use crate::dataset::MssqlDataset;
 use crate::deadlock_history::reads::{database, system_health};
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
@@ -29,7 +29,7 @@ use crate::query_store::reads::tuning;
 use crate::read_sources;
 use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGETS, WORKER_QUEUE};
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
-use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES};
+use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
 use crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
 use crate::request_work::page_waits::budget;
@@ -160,7 +160,6 @@ pub enum Reader {
     RequestMemory,
     ResourceHistory,
     Settings,
-    TableMemory,
     TaskSpace,
     WorkerStarvation,
 }
@@ -170,6 +169,11 @@ impl CaptureRead {
     pub(crate) const fn declared<R: Listed>() -> Self {
         let (selects, reader) = (Selects::Dataset(Native(R::DATASET)), Reader::Declared(R::NAME));
         Self::of::<R>(selects, const { &[R::SAVED.source] }, reader)
+    }
+
+    /// A request for a selected read names its object.
+    pub(crate) const fn selected<R: SelectedRead>() -> Self {
+        Self::of::<R>(Selects::Focused(R::KIND), const { &[R::SAVED.source] }, Reader::Declared(R::NAME))
     }
 
     pub(crate) const fn own<R: OwnRead>() -> Self {
@@ -975,25 +979,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::cache_entry_memory()),
         },
         reader: Reader::CacheEntryMemory,
-    },
-    CaptureRead {
-        id: "mssql.table-memory",
-        version: 2,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::TableMemory),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[sources::TABLE_MEMORY.name],
-        rights: rights::STATE_AND_DEFINITION,
-        limit: CaptureLimit::Source(table_memory::capture::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(snapshot::admitted(table_memory::templates())),
-        },
-        reader: Reader::TableMemory,
     },
     CaptureRead {
         id: "mssql.columnstore-rowgroups",

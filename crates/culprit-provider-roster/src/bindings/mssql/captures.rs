@@ -46,7 +46,6 @@ mod retained_history_source;
 mod selected_snapshot;
 mod settings;
 mod storage;
-mod table_memory;
 mod table_read;
 mod task;
 mod tuning;

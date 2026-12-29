@@ -14,7 +14,7 @@ use crate::plan_cache::grants::StatementGrantSnapshot;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead};
 use crate::query_store::compilation::MssqlQueryCompilation;
-use crate::reads::{every_read, facts_of_reads};
+use crate::reads::{every_read, facts_of_reads, scopes_of_reads, selections_of_reads};
 use crate::request_work::compiler::CompilerWaiterObservation;
 use crate::request_work::execution_profile::{ExecutionFocusRedaction, MssqlCurrentExecutionProfilePoint};
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
@@ -62,7 +62,6 @@ use crate::operations::full_text_populations::{
 };
 use crate::operations::persistent_versions::MssqlPersistentVersionStore;
 use crate::operations::queues::QueueSample;
-use crate::operations::table_memory::{MssqlTableMemory, MssqlTableMemoryMetadata};
 use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
 use crate::own_reports::labels::carried;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
@@ -74,7 +73,7 @@ use crate::source_read::MssqlQuestion;
 use crate::workload_advice::AutomaticTuningOption;
 use culprit_model::NativeIdentity;
 use culprit_mssql_portable::capture::LabelledSection;
-use culprit_mssql_portable::plan::{MssqlExtendedEventObservation, MssqlObjectIdentity};
+use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext};
 
@@ -103,6 +102,7 @@ use ts_rs::TS;
 macro_rules! declare_facts {
     (
         forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+        selected { $($about:ident = $about_read:ty => $about_fact:ident($about_row:ty), $selection:ident($target:ty), $scope:ident { $seen:ident: $seen_ty:ty };)* }
         own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
         shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
     ) => {
@@ -181,7 +181,6 @@ macro_rules! declare_facts {
             MssqlCdc(Box<MssqlCdcObservation>),
             MssqlChangeFeed(Box<MssqlChangeFeedObservation>),
             MssqlColumnstoreRowgroup(Box<MssqlColumnstoreRowgroup>),
-            MssqlTableMemory(Box<MssqlTableMemory>),
             MssqlFullTextPopulation(Box<MssqlFullTextPopulation>),
             MssqlCleanupHorizon(MssqlCleanupHorizon),
             MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
@@ -252,11 +251,6 @@ macro_rules! declare_facts {
                 scope: Box<MssqlReplicationScope>,
                 database_writable: bool,
             },
-            TableMemoryScope {
-                target: Box<MssqlObjectIdentity>,
-                metadata: Box<MssqlTableMemoryMetadata>,
-                database_writable: bool,
-            },
             ColumnstoreRowgroupsScope {
                 target: Box<MssqlColumnstoreTarget>,
                 index_type: u8,
@@ -291,7 +285,6 @@ macro_rules! declare_facts {
             },
 
             // Snapshot selection targets
-            TableMemorySelection(Box<MssqlObjectIdentity>),
             ColumnstoreRowgroupsSelection(Box<MssqlColumnstoreTarget>),
             FullTextPopulationsSelection(Box<MssqlFullTextPopulationTarget>),
             CacheEntryMemorySelection(Box<CacheEntryMemoryFocus>),
@@ -305,6 +298,15 @@ macro_rules! declare_facts {
 
             // The rows of the table's reads.
             $($fact(Box<$row>),)*
+            $(
+                $about_fact(Box<$about_row>),
+                $selection(Box<$target>),
+                $scope {
+                    target: Box<$target>,
+                    $seen: $seen_ty,
+                    database_writable: bool,
+                },
+            )*
             $($($own_fact(Box<$own_row>),)*)*
             $($($shared_fact(Box<$shared_row>),)*)*
         }
@@ -322,13 +324,15 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         use crate::dataset::MssqlDataset;
         use culprit_protocol::DatasetFields;
         let native = |dataset| DatasetFields::Native(D::from(dataset));
+        if let Some(scope) = self.read_scope() {
+            return Some(native(scope.dataset()));
+        }
         Some(match self {
             Self::BlockingStatementsScope { .. } => native(MssqlDataset::BlockingStatements),
             Self::FocusedRequestMemoryScope { .. } => native(MssqlDataset::CurrentRequestMemory),
             Self::CacheEntryMemoryScope { .. } => native(MssqlDataset::CacheEntryMemory),
             Self::BackupHistoryScope { .. } => native(MssqlDataset::BackupHistory),
             Self::SuspectPagesScope { .. } => native(MssqlDataset::SuspectPages),
-            Self::TableMemoryScope { .. } => native(MssqlDataset::TableMemory),
             Self::MssqlPoolCurrentScope { authority } => authority.snapshot_dataset(),
             Self::MssqlPoolSettingsScope { .. } => DatasetFields::Settings,
             Self::MssqlReplicationScope { .. } => DatasetFields::Replication,
@@ -352,14 +356,18 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
     ) -> bool {
         use crate::columnstore_rowgroups::ColumnstoreSelection;
-        use crate::operations::{
-            full_text_populations::{FullTextSelection, MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE},
-            table_memory::{MSSQL_TABLE_MEMORY_SOURCE, TableMemoryCoverage},
+        use crate::operations::full_text_populations::{
+            FullTextSelection, MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
         };
         use crate::resources::performance::{DatabaseCounterRead, validate_database_performance_identity};
 
         if self.snapshot_dataset().as_ref() != Some(&snapshot.dataset) || !snapshot.is_valid() {
             return false;
+        }
+        if let Some(scope) = self.read_scope() {
+            let (from, until) = (&snapshot.observed_from, &snapshot.observed_until);
+            return matches!(snapshot.sources.as_slice(), [coverage]
+                if coverage.records == snapshot.records && scope.fits_capture(coverage, from, until));
         }
         match self {
             Self::BlockingStatementsScope { result } => result.matches_snapshot(snapshot),
@@ -375,12 +383,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlPoolCurrentScope { authority } => authority.matches_snapshot(snapshot),
             Self::MssqlPoolSettingsScope { membership } => membership.matches_snapshot(snapshot),
             Self::MssqlReplicationScope { scope, .. } => scope.validates_coverage(&snapshot.sources),
-            Self::TableMemoryScope { target, metadata, .. } => {
-                snapshot.records <= 1
-                    && matches!(snapshot.sources.as_slice(), [source] if source.source == MSSQL_TABLE_MEMORY_SOURCE && source.records == snapshot.records)
-                    && target.is_valid()
-                    && metadata.is_valid()
-            }
             Self::ColumnstoreRowgroupsScope { target, index_type, .. } => {
                 matches!(snapshot.sources.as_slice(), [coverage] if crate::columnstore_rowgroups::valid_coverage(coverage, snapshot.records))
                     && target.is_valid()
@@ -416,6 +418,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     }
 
     pub fn scope_database_writable(&self) -> Option<bool> {
+        if let Some(scope) = self.read_scope() {
+            return Some(scope.database_writable());
+        }
         match self {
             Self::MssqlPoolCurrentScope { authority } => Some(authority.before.database_writable),
             Self::MssqlPoolSettingsScope { membership } => Some(membership.database_writable),
@@ -424,8 +429,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::DatabasePerformanceCountersScope { database_writable, .. }
             | Self::BackupHistoryScope { database_writable, .. }
             | Self::ColumnstoreRowgroupsScope { database_writable, .. }
-            | Self::FullTextPopulationsScope { database_writable, .. }
-            | Self::TableMemoryScope { database_writable, .. } => Some(*database_writable),
+            | Self::FullTextPopulationsScope { database_writable, .. } => Some(*database_writable),
             Self::PageWaitTargetsScope { database_writable, .. }
             | Self::PageWaitWritersScope { database_writable, .. }
             | Self::PageTaskHoldersScope { database_writable, .. } => *database_writable,
@@ -550,7 +554,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
             | Self::MssqlColumnstoreRowgroup(_)
-            | Self::MssqlTableMemory(_)
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
@@ -614,7 +617,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlPoolCurrentScope { .. }
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
-            | Self::TableMemoryScope { .. }
+            | scopes_of_reads!()
             | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
@@ -623,7 +626,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageTaskHoldersScope { .. }
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
-            | Self::TableMemorySelection(_)
+            | selections_of_reads!()
             | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)
@@ -644,7 +647,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlCdc(point) => point.key(),
             Self::MssqlChangeFeed(point) => point.key(),
             Self::MssqlColumnstoreRowgroup(point) => point.key(),
-            Self::MssqlTableMemory(point) => point.key(),
             Self::MssqlFullTextPopulation(point) => point.key(),
             Self::MssqlWorkerStarvation(point) => point.key(),
             Self::MssqlCurrentExecutionProfile(point) => point.key(),
@@ -737,7 +739,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlPoolCurrentScope { .. }
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
-            | Self::TableMemoryScope { .. }
+            | scopes_of_reads!()
             | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
@@ -746,7 +748,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageTaskHoldersScope { .. }
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
-            | Self::TableMemorySelection(_)
+            | selections_of_reads!()
             | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)
@@ -810,7 +812,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
             | Self::MssqlColumnstoreRowgroup(_)
-            | Self::MssqlTableMemory(_)
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
@@ -860,7 +861,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlPoolCurrentScope { .. }
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
-            | Self::TableMemoryScope { .. }
+            | scopes_of_reads!()
             | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
@@ -869,7 +870,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageTaskHoldersScope { .. }
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
-            | Self::TableMemorySelection(_)
+            | selections_of_reads!()
             | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)
@@ -975,7 +976,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlPoolCurrentScope { .. }
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
-            | Self::TableMemoryScope { .. }
+            | scopes_of_reads!()
             | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
@@ -984,7 +985,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageTaskHoldersScope { .. }
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
-            | Self::TableMemorySelection(_)
+            | selections_of_reads!()
             | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)
@@ -1004,7 +1005,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
             | Self::MssqlColumnstoreRowgroup(_)
-            | Self::MssqlTableMemory(_)
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
@@ -1088,6 +1088,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         use crate::columnstore_rowgroups::ColumnstoreSelection;
         use crate::operations::full_text_populations::FullTextSelection;
         use crate::publication::{LocalPointKind, PublishedSnapshot};
+        if let Some(scope) = self.read_scope() {
+            return PublishedSnapshot::about(snapshot, &*scope).map(Some);
+        }
         Ok(Some(match self {
             Self::BlockingStatementsScope { result } => {
                 PublishedSnapshot::BlockingStatementsContext { snapshot, focus_key: result.focus.key()? }
@@ -1151,12 +1154,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlAgentJobsScope { metadata } => PublishedSnapshot::MssqlAgentJobs { snapshot, metadata },
             Self::MssqlPoolCurrentScope { .. } => PublishedSnapshot::MssqlPoolCurrentContext { snapshot },
             Self::MssqlPoolSettingsScope { .. } => PublishedSnapshot::MssqlPoolSettingsContext { snapshot },
-            Self::TableMemoryScope { target, metadata, database_writable } => PublishedSnapshot::TableMemoryContext {
-                snapshot,
-                target_key: target.key()?,
-                metadata,
-                database_writable: *database_writable,
-            },
             Self::ColumnstoreRowgroupsScope { target, index_type, database_writable } => {
                 PublishedSnapshot::ColumnstoreRowgroupsContext {
                     snapshot,
@@ -1309,9 +1306,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlCdc(point) => source == point.source() && point.is_valid(),
             Self::MssqlChangeFeed(point) => source == point.source() && point.is_valid(),
             Self::MssqlColumnstoreRowgroup(point) => source == crate::columnstore_rowgroups::SOURCE && point.is_valid(),
-            Self::MssqlTableMemory(point) => {
-                source == crate::operations::table_memory::MSSQL_TABLE_MEMORY_SOURCE && point.is_valid()
-            }
             Self::MssqlFullTextPopulation(point) => {
                 source == crate::operations::full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE
                     && point.is_valid()
@@ -1402,7 +1396,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::MssqlPoolCurrentScope { .. }
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
-            | Self::TableMemoryScope { .. }
+            | scopes_of_reads!()
             | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
@@ -1411,7 +1405,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::PageTaskHoldersScope { .. }
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
-            | Self::TableMemorySelection(_)
+            | selections_of_reads!()
             | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)

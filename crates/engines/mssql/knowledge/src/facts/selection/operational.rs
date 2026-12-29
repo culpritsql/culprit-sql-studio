@@ -5,7 +5,7 @@ use crate::{
     authority::invalid,
     dataset::MssqlDataset,
     facts::{MssqlFact, snapshot::SnapshotSample},
-    reads::{DeclaredRead, datasets_of_reads},
+    reads::{DeclaredRead, datasets_of_reads, scopes_of_reads},
     request_work::compiler::focus::CompilerEvidence,
     resources::{performance::DatabaseCounterRead, sample::ResourceSample},
     suspect_pages::PageHistorySample,
@@ -59,7 +59,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 | MssqlDataset::Cdc
                 | MssqlDataset::ChangeFeed
                 | MssqlDataset::ColumnstoreRowgroups
-                | MssqlDataset::TableMemory
                 | MssqlDataset::FullTextPopulations
                 | MssqlDataset::NumaNodes
                 | MssqlDataset::ProcessCpu
@@ -187,7 +186,7 @@ where
                 .agent_sample()
                 .is_some_and(|sample| bounds().is_some_and(|window| sample.row.fits(metadata, sample.source, &window))),
             Self::BackupHistoryScope { .. }
-            | Self::TableMemoryScope { .. }
+            | scopes_of_reads!()
             | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. } => row
                 .native_fact()

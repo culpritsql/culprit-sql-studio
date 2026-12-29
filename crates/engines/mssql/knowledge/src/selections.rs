@@ -6,6 +6,7 @@ use crate::{
     facts::MssqlFact,
     operations::full_text_populations::MssqlFullTextPopulationTarget,
     plan_cache::memory::CacheEntryMemoryFocus,
+    reads::SelectedRead,
     request_work::{
         memory::focused::ActivityRequestMemoryFocusResult,
         page_waits::{
@@ -15,7 +16,6 @@ use crate::{
     },
     resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
 };
-use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{
     DatasetFields, DiagnosticCaptureRef, NativeReadContext, StateSnapshotDescription,
     collection_selection::CollectionSelection, own_rows::Holds, source_observation::SourceObservation,
@@ -23,7 +23,8 @@ use culprit_protocol::{
 
 /// Construct SQL Server selection and scope facts inside any host fact union that holds [`MssqlFact`].
 pub trait MssqlSelectionEnvelope<Request> {
-    fn table_memory_selection(target: Box<MssqlObjectIdentity>) -> Self;
+    /// Asks a selected read about its object.
+    fn about<R: SelectedRead>(target: R::Target) -> Self;
     fn columnstore_rowgroups_selection(target: Box<MssqlColumnstoreTarget>) -> Self;
     fn full_text_populations_selection(target: Box<MssqlFullTextPopulationTarget>) -> Self;
     fn cache_entry_memory_selection(focus: Box<CacheEntryMemoryFocus>) -> Self;
@@ -38,8 +39,8 @@ pub trait MssqlSelectionEnvelope<Request> {
 }
 
 impl<Request, Source, Row> MssqlSelectionEnvelope<Request> for MssqlFact<Request, Source, Row> {
-    fn table_memory_selection(target: Box<MssqlObjectIdentity>) -> Self {
-        Self::TableMemorySelection(target)
+    fn about<R: SelectedRead>(target: R::Target) -> Self {
+        R::into_selection(Box::new(target))
     }
 
     fn columnstore_rowgroups_selection(target: Box<MssqlColumnstoreTarget>) -> Self {
@@ -75,8 +76,9 @@ impl<Request, Source, Row> MssqlSelectionEnvelope<Request> for MssqlFact<Request
     }
 }
 
-pub fn table_memory_selection<D, Request, Target, Focus, Execution>(
-    target: impl Into<Box<MssqlObjectIdentity>>,
+/// The request for a selected read about this object.
+pub fn about<R: SelectedRead, D, Request, Target, Focus, Execution>(
+    target: R::Target,
 ) -> CollectionSelection<D, Request, Target, Focus, Execution>
 where
     D: From<MssqlDataset>,
@@ -84,10 +86,7 @@ where
     Target::Own: MssqlSelectionEnvelope<Request>,
     Target: From<Target::Own>,
 {
-    CollectionSelection::target_snapshot(
-        DatasetFields::Native(MssqlDataset::TableMemory.into()),
-        Target::Own::table_memory_selection(target.into()),
-    )
+    CollectionSelection::target_snapshot(DatasetFields::Native(R::DATASET.into()), Target::Own::about::<R>(target))
 }
 
 pub fn columnstore_rowgroups_selection<D, Request, Target, Focus, Execution>(

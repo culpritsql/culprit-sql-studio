@@ -24,14 +24,13 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         dataset: DatasetFields<D>,
     ) -> Option<MssqlFocusedRecipeKind> {
         let kind = match self {
-            Self::TableMemorySelection(_) => MssqlFocusedRecipeKind::TableMemory,
             Self::ColumnstoreRowgroupsSelection(_) => MssqlFocusedRecipeKind::ColumnstoreRowgroups,
             Self::FullTextPopulationsSelection(_) => MssqlFocusedRecipeKind::FullTextPopulations,
             Self::CacheEntryMemorySelection(_) => MssqlFocusedRecipeKind::CacheEntryMemory,
             Self::PageWaitTasksSelection { .. } => MssqlFocusedRecipeKind::PageWaitTasks,
             Self::PageWaitWritersSelection(_) => MssqlFocusedRecipeKind::PageWaitWriters,
             Self::PageTaskHoldersSelection(_) => MssqlFocusedRecipeKind::PageTaskHolders,
-            _ => return None,
+            _ => self.read_selection()?.0,
         };
         (dataset == DatasetFields::Native(focused_recipe::rules(kind).dataset.into())).then_some(kind)
     }
@@ -54,11 +53,13 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
     where
         RequestPoint<N, L>: Serialize,
     {
+        if let Some(scope) = self.read_scope() {
+            return scope.target_key().map(Some);
+        }
         match self {
             Self::BlockingStatementsScope { result } => result.focus.key().map(Some),
             Self::FocusedRequestMemoryScope { result } => result.focus.key().map(Some),
             Self::CacheEntryMemoryScope { focus } => focus.key().map(Some),
-            Self::TableMemoryScope { target, .. } => target.key().map(Some),
             Self::ColumnstoreRowgroupsScope { target, .. } => target.key().map(Some),
             Self::FullTextPopulationsScope { target, .. } => target.key().map(Some),
             Self::FocusedPageWaitScope { result } => result.focus.key().map(Some),
@@ -108,7 +109,6 @@ where
             return false;
         }
         match self {
-            Self::TableMemorySelection(target) => crate::operations::table_memory::is_valid_target(target),
             Self::ColumnstoreRowgroupsSelection(target) => target.is_valid(),
             Self::FullTextPopulationsSelection(target) => target.is_valid(),
             Self::CacheEntryMemorySelection(focus) => focus.is_valid(),
@@ -122,7 +122,7 @@ where
             }
             Self::PageWaitWritersSelection(focus) => focus.is_valid(),
             Self::PageTaskHoldersSelection(focus) => focus.is_valid(),
-            _ => false,
+            _ => self.read_selection().is_some_and(|(_, can_be_asked)| can_be_asked),
         }
     }
 

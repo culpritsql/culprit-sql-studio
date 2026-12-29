@@ -1,6 +1,6 @@
 //! Which saved rows a capture of a declared read may hold.
 use super::{DeclaredRead, Process};
-use crate::{facts::MssqlFact, plan_capture::cache::CacheSource};
+use crate::{capture_recipes::Selects, facts::MssqlFact, plan_capture::cache::CacheSource};
 use culprit_protocol::{CollectionTarget, DatasetFields, ObservedSample, SourcePartition, recipes::RecipeSubject};
 
 impl DeclaredRead {
@@ -19,13 +19,18 @@ impl DeclaredRead {
             })
     }
 
+    /// Whether its captures have a scope, which proves on its own whose rows they hold.
+    fn asks_about_an_object(self) -> bool {
+        matches!(self.recipe().selects, Selects::Focused(_))
+    }
+
     /// Whether the capture is what the read saves: all rows of one owner that the read asks. It's called after the read, or
     /// after its only source.
     pub(crate) fn took(self, source: &impl CacheSource) -> bool {
         let (target, partition) = source.target_partition();
         Self::of_capture(source) == Some(self)
             && [self.capture(), self.source()].contains(&source.source_name())
-            && source.is_plain()
+            && (self.asks_about_an_object() || source.is_plain())
             && target.is_valid()
             && self.asks_about(target)
             && match self.saved().process {

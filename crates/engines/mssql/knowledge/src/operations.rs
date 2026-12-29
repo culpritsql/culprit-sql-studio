@@ -16,7 +16,7 @@ pub mod table_memory;
 pub mod task_incidents;
 pub mod transactions;
 
-fn qualified_local_database(context: &NativeReadContext) -> bool {
+pub(crate) fn qualified_local_database(context: &NativeReadContext) -> bool {
     context.has_qualified_local_owner()
         && context.database_writable.is_some()
         && matches!(&context.target, CollectionTarget::Database(database) if database.engine == crate::ID)

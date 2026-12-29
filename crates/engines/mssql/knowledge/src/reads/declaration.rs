@@ -12,7 +12,7 @@ use culprit_protocol::{
     saved_scan::ScanUse,
 };
 use serde::{Serialize, de::DeserializeOwned};
-use std::marker::PhantomData;
+use std::{any::Any, marker::PhantomData};
 
 /// One read of SQL Server, whatever its form.
 pub trait DeclaredRecipe: Sized + Send + Sync + 'static {
@@ -241,6 +241,7 @@ pub(crate) trait AnyRow {
     fn disposition(&self) -> FactShareDisposition;
     fn record_texts<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>);
     fn mask_texts(&mut self, grammar: &GrammarProfile);
+    fn as_any(&self) -> &dyn Any;
     #[cfg(any(test, feature = "native-test-support"))]
     fn places(&self) -> Vec<&'static str>;
 }
@@ -276,6 +277,10 @@ impl<Row: ReadRow> AnyRow for Row {
         for text in Row::TEXTS.masked() {
             (text.mask)(self, grammar);
         }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
@@ -319,9 +324,9 @@ impl Tried {
 #[cfg(any(test, feature = "native-test-support"))]
 pub const CUSTOMER_VALUE: &str = "value of a customer";
 
-/// The number of the database in a recording. The tests put the number of the server that they play in its place.
+/// The number that the database has in a recording, and in the object that a selected read asks about.
 #[cfg(any(test, feature = "native-test-support"))]
-pub const RECORDED_DATABASE: i64 = 5;
+pub const RECORDED_DATABASE: i64 = 7;
 
 /// The answers of one server: the first one whose parts are all in a statement is what that statement gets.
 #[cfg(any(test, feature = "native-test-support"))]

@@ -64,7 +64,7 @@ async fn native_wide_zero_and_each_null_are_independent_gauges_with_no_empty_row
         let row = column.map(|column| replace(&row(), &[(column, Val::Null)])).unwrap_or_else(row);
         let mut reader = FakeRead::new(vec![Ok(vec![row])]);
         let result = read(&mut reader, &selection(), &original, permission(16)).await.unwrap();
-        let point = result.point.unwrap();
+        let point = result.1.unwrap();
         assert!(point.is_valid());
         if column.is_none() {
             assert_eq!(point.allocated_table_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
@@ -88,7 +88,7 @@ async fn missing_native_memory_row_is_unknown_and_inconsistent_or_negative_popul
         ],
     );
     let mut reader = FakeRead::new(vec![Ok(vec![absent.clone()])]);
-    assert!(read(&mut reader, &selection(), &original, permission(16)).await.unwrap().point.is_none());
+    assert!(read(&mut reader, &selection(), &original, permission(16)).await.unwrap().1.is_none());
     for data in [
         vec![replace(&absent, &[("memory_used_by_table_kb", Val::Int(1))])],
         vec![replace(&row(), &[("row_present", Val::Null)])],

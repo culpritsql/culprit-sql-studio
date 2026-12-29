@@ -1,5 +1,6 @@
 //! Compare two original table-memory observations across the nonce-owned table's recreation.
 
+use culprit_mssql::catalog::reads::table_memory::TableMemory;
 use culprit_mssql::operations::table_memory::{self, MssqlTableMemory, TableMemoryCoverage};
 
 use super::{Captured, OwnedCaptures};
@@ -33,9 +34,8 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
         if replacement == target {
             return Err(invalid_data());
         }
-        let refused = captures
-            .capture(crate::mssql::selections::table_memory_selection(Box::new(target.clone())), &cancellation)
-            .await;
+        let refused =
+            captures.capture(crate::mssql::selections::about::<TableMemory>(target.clone()), &cancellation).await;
         if !matches!(refused, Err(ref error) if matches!(
             CollectionStop::from_error(error), CollectionStop::SourceChanged | CollectionStop::SourceUnavailable
         )) {
@@ -114,7 +114,7 @@ async fn capture(
     cancellation: &CancellationToken,
     target: &MssqlObjectIdentity,
 ) -> Result<Captured> {
-    captures.capture(crate::mssql::selections::table_memory_selection(Box::new(target.clone())), cancellation).await
+    captures.capture(crate::mssql::selections::about::<TableMemory>(target.clone()), cancellation).await
 }
 fn point(capture: &Captured) -> &MssqlTableMemory {
     let source = capture.source().unwrap();

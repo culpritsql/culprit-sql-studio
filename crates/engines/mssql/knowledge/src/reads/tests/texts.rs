@@ -119,10 +119,15 @@ fn a_row_declares_every_place_that_can_hold_a_text_of_the_customer() {
     macro_rules! rows {
         (
             forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+            selected { $($about:ident = $about_read:ty => $about_fact:ident($about_row:ty), $selection:ident($target:ty), $scope:ident { $seen:ident: $seen_ty:ty };)* }
             own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
             shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
         ) => {
             $(says_what_it_masks::<$row>();)*
+            $(says_what_it_masks::<$about_row>();)*
+            // Nothing masks a text there.
+            $(assert_eq!(can_hold::<$target>(), BTreeSet::new());)*
+            $(assert_eq!(can_hold::<$seen_ty>(), BTreeSet::new());)*
             $($(says_what_it_masks::<$own_row>();)*)*
             $($(says_what_it_masks::<$shared_row>();)*)*
         };

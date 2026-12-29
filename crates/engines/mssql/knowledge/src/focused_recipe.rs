@@ -1,5 +1,5 @@
 //! SQL Server focused acquisition kinds and their execution requirements.
-use crate::{dataset::MssqlDataset, facts::MssqlFact};
+use crate::{dataset::MssqlDataset, facts::MssqlFact, reads::kinds_of_reads};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -129,8 +129,8 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
             },
             missing_right: Some(|| message!("view.cache_entry_memory.missing_right")),
         },
-        MssqlFocusedRecipeKind::TableMemory => FocusedRules {
-            dataset: MssqlDataset::TableMemory,
+        kinds_of_reads!() => FocusedRules {
+            dataset: crate::reads::dataset_about(kind),
             recipe: RecipeRules {
                 role: QuestionRole::Primary,
                 cost_receipt: false,

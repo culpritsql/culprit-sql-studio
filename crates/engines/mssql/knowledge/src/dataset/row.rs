@@ -85,16 +85,14 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
                 read_by: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
             }
         }
-        MssqlDataset::ColumnstoreRowgroups | MssqlDataset::TableMemory | MssqlDataset::FullTextPopulations => {
-            DatasetFacts {
-                streams: SAMPLES,
-                plain_subject: PlainSubject::Nobody,
-                complete_without_scope: true,
-                unscoped: Unscoped::NeedsInput,
-                answered_by: None,
-                read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
-            }
-        }
+        MssqlDataset::ColumnstoreRowgroups | MssqlDataset::FullTextPopulations => DatasetFacts {
+            streams: SAMPLES,
+            plain_subject: PlainSubject::Nobody,
+            complete_without_scope: true,
+            unscoped: Unscoped::NeedsInput,
+            answered_by: None,
+            read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
+        },
         MssqlDataset::BlockingStatements
         | MssqlDataset::CacheEntryMemory
         | MssqlDataset::PageWaitWriters

@@ -24,10 +24,7 @@ use culprit_mssql::{
     snapshot_facts::MssqlSnapshotFacts,
     suspect_pages::SuspectPagesRead,
 };
-use culprit_mssql_portable::{
-    plan::MssqlObjectIdentity,
-    reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget},
-};
+use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget};
 use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
 
 pub type MssqlFact =
@@ -381,8 +378,9 @@ impl ObservationBodyMssqlTestExt for ObservationBody {
     }
 }
 
-pub fn table_memory_selection(target: impl Into<Box<MssqlObjectIdentity>>) -> CollectionSelection {
-    culprit_mssql::selections::table_memory_selection(target)
+/// Asks a selected read about its object.
+pub fn about<R: culprit_mssql::reads::SelectedRead>(target: R::Target) -> CollectionSelection {
+    culprit_mssql::selections::about::<R, _, _, _, _, _>(target)
 }
 
 pub fn columnstore_rowgroups_selection(target: impl Into<Box<MssqlColumnstoreTarget>>) -> CollectionSelection {

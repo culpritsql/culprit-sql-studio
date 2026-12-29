@@ -10,6 +10,7 @@ use culprit_model::{
     identity::{SharedResourceIdentity, SharedResourceKind},
     wait_resources::WaitResourceKind,
 };
+use culprit_mssql::catalog::reads::table_memory::TableMemory;
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     focused_recipe::MssqlFocusedRecipeKind as Focused,
@@ -348,9 +349,7 @@ async fn question(
                 }
                 selected.ok_or_else(|| missing("no waiting task names the holder of its page"))?
             }
-            Focused::TableMemory => {
-                binding::table_memory_selection(Box::new(serde_json::from_value(target("table")?).unwrap()))
-            }
+            Focused::TableMemory => binding::about::<TableMemory>(serde_json::from_value(target("table")?).unwrap()),
             Focused::ColumnstoreRowgroups => binding::columnstore_rowgroups_selection(Box::new(
                 serde_json::from_value(target("rowgroups")?).unwrap(),
             )),

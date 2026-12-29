@@ -3,6 +3,7 @@
 use crate::{
     dataset::MssqlDataset,
     facts::MssqlFact,
+    reads::scopes_of_reads,
     resources::history::scope::ScopedHistory,
     suspect_pages::{READ, selected_description},
 };
@@ -78,7 +79,7 @@ where
             }
             Self::DatabasePerformanceCountersScope { .. } => self.database_counter_read(snapshot, source).is_ok(),
             Self::BackupHistoryScope { .. }
-            | Self::TableMemoryScope { .. }
+            | scopes_of_reads!()
             | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. } => self.selected_read(snapshot, source).is_ok(),
             Self::MssqlAgentJobsScope { metadata } => {

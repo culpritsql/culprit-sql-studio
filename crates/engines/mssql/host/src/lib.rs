@@ -22,9 +22,9 @@ pub mod native {
         LogicalRequest, ManagedInstanceSelection, MssqlChangeCaptureFamily, MssqlColumnstoreTarget,
         MssqlFullTextPopulationTarget, MssqlProvider, NativeExecutionFocus, NativeFailuresRequest, OperationalRequest,
         PoolSettingsRequest, ProcessorRead, QueryPlanPoint, ReaderWork, RecoveryRequest, ReplicationRequest,
-        ResourceHistorySelection, SettingsRequest, StreamRequest, StreamedCapture, TableMemoryRequest,
-        TaskSpaceRequest, WaitCounterRequest, WriterRequest, capture_budgets, capture_recipes, component_version,
-        request_work, safety, sources,
+        ResourceHistorySelection, SettingsRequest, StreamRequest, StreamedCapture, TaskSpaceRequest,
+        WaitCounterRequest, WriterRequest, capture_budgets, capture_recipes, component_version, request_work, safety,
+        sources,
     };
 }
 

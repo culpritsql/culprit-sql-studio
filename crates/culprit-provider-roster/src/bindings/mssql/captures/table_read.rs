@@ -2,6 +2,7 @@
 use super::{
     EngineFact, MssqlFact,
     capture_binding::{CaptureBinding, require_snapshot},
+    selected_snapshot::{bounded_observation, selected_observation, selected_target},
 };
 use culprit_core::{
     Observation, ObservationBody,
@@ -9,8 +10,10 @@ use culprit_core::{
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_mssql::reads::{Listed, PageOpening, PagedRead, Point, PointRead, ReadRow, RowsFrame};
-use culprit_protocol::TelemetryStream;
+use culprit_mssql::reads::{
+    Answer, Listed, PageOpening, PagedRead, Point, PointRead, ReadRow, RowsFrame, Selected, SelectedFrame, SelectedRead,
+};
+use culprit_protocol::{CollectionStop, TelemetryStream};
 use std::marker::PhantomData;
 
 fn admit<R: Listed>(request: &CollectionRequest) -> Result<()> {
@@ -85,5 +88,29 @@ impl<R: PagedRead> PageBinding<BuiltinCaptureFiles, R::Header, R::Row> for Paged
     fn record(&self, row: R::Row, _: &R::Header, _: &CollectionDescription) -> Result<SnapshotRecord> {
         let complete_scope = R::is_whole(&row);
         Ok(SnapshotRecord { source: R::SAVED.source.into(), record: record::<R>(row)?, complete_scope })
+    }
+}
+
+fn target<R: SelectedRead>(request: &CollectionRequest) -> Result<&R::Target> {
+    R::target_of(selected_target(request, R::DATASET)?).ok_or_else(culprit_mssql::row::invalid_data)
+}
+
+impl<R: SelectedRead> CaptureBinding for Selected<R> {
+    type Frame = SelectedFrame<R>;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        target::<R>(request).cloned().map(Self)
+    }
+
+    fn bind(frame: SelectedFrame<R>, request: &CollectionRequest) -> Result<FrozenObservation> {
+        let SelectedFrame { context, target: asked, answer: Answer { seen, coverage, rows } } = frame;
+        if target::<R>(request)? != &asked {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let writable = context.database_writable.ok_or_else(culprit_mssql::row::invalid_data)?;
+        let scope = R::into_scope(Box::new(asked), seen, writable);
+        let rows = rows.into_iter().map(|row| MssqlFact::from(R::into_fact(row)));
+        bounded_observation(selected_observation(context, coverage, scope, rows)?, &request.budget)
     }
 }

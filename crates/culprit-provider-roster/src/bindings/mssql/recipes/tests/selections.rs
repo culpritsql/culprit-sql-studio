@@ -1,6 +1,7 @@
 //! Exercise the installed routes with the same original evidence used by the report and recovery fixtures.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::catalog::reads::table_memory::TableMemory;
 use culprit_mssql::{
     request_work::{
         mssql_request_statement_identity,
@@ -324,7 +325,7 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
             Focused::TableMemory => {
                 let (source, _) = recorded::table_memory_evidence(TableMemoryCase::Exact);
                 let MssqlFact::TableMemoryScope { target, .. } = sql_scope(&source) else { panic!("selected table") };
-                binding::table_memory_selection(target.clone())
+                binding::about::<TableMemory>((**target).clone())
             }
             Focused::FullTextPopulations => {
                 let (source, _) = recorded::full_text_population_evidence(FullTextPopulationCase::Processing);

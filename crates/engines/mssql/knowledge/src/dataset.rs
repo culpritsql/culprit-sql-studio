@@ -25,6 +25,7 @@ pub use row::{PlainSubject, SAMPLES, Unscoped};
 macro_rules! declare_datasets {
     (
         forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+        selected { $($about:ident = $about_read:ty => $about_fact:ident($about_row:ty), $selection:ident($target:ty), $scope:ident { $seen:ident: $seen_ty:ty };)* }
         own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
         shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
     ) => {
@@ -37,7 +38,6 @@ macro_rules! declare_datasets {
             Cdc,
             ChangeFeed,
             ColumnstoreRowgroups,
-            TableMemory,
             FullTextPopulations,
             NumaNodes,
             ProcessCpu,
@@ -62,6 +62,7 @@ macro_rules! declare_datasets {
             CachedDefinitions,
             // The reads of the table.
             $($dataset,)*
+            $($about,)*
             $($own,)*
         }
     };

@@ -1,12 +1,12 @@
 //! One selected native table's current XTP allocations. These are not row counts or pressure evidence.
-use crate::facts::{
-    MssqlFact,
-    selected::{SelectedRead, lent_read, selected_read},
-    snapshot::{FactIn, OwnSource},
+use crate::{
+    catalog::reads::table_memory::TableMemory,
+    facts::snapshot::{FactIn, OwnSource},
+    reads::{ReadRow, Shared, Target, Texts, lent, original},
 };
 use culprit_model::Counter;
 use culprit_model::{
-    ErrorCode, Result, SourceFailure, SourceState, StateSourceCoverage, locate_error, time::ObservationBounds,
+    ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, locate_error, time::ObservationBounds,
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionStop, NativeReadContext, own_rows::HostRow, saved_report::OwnRead};
@@ -14,24 +14,14 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod report;
-pub use report::{TableMemoryOrigin, TableMemoryRead, TableMemoryReport, unavailable};
+pub use report::{TableMemoryOrigin, TableMemoryReport, unavailable};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.table_memory.title"));
 
 pub const MSSQL_TABLE_MEMORY_SOURCE: &str = crate::read_sources::resources::TABLE_MEMORY.id;
 
-/// SQL Server `database_id` and `object_id` catalog keys are signed 32-bit `INT` values.
-pub fn is_valid_target(target: &MssqlObjectIdentity) -> bool {
-    target.is_valid() && target.database_id <= i32::MAX as u32 && target.object_id <= i32::MAX as u32
-}
-
 pub use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
-pub struct TableMemoryFrame {
-    pub origin: TableMemoryOrigin,
-    pub point: Option<MssqlTableMemory>,
-}
-
 pub trait TableMemoryCoverage: Sized {
     fn coverage(&self, records: u32) -> StateSourceCoverage;
     fn is_valid(&self) -> bool;
@@ -98,7 +88,7 @@ impl MssqlTableMemory {
     }
 
     pub fn is_valid(&self) -> bool {
-        is_valid_target(&self.table)
+        self.table.can_be_asked()
             && self.observed_at.len() <= 64
             && ObservationBounds::new(&self.observed_at, &self.observed_at).is_some()
             && [
@@ -116,40 +106,19 @@ impl MssqlTableMemory {
         }
         self.table.key()
     }
-    pub fn qualifies_capture(
-        context: &NativeReadContext,
-        target: &MssqlObjectIdentity,
-        metadata: &MssqlTableMemoryMetadata,
-        coverage: &StateSourceCoverage,
-        records: u32,
-    ) -> bool {
-        target.is_valid()
-            && metadata.is_valid()
-            && target.database_id <= i32::MAX as u32
-            && target.object_id <= i32::MAX as u32
-            && super::qualified_local_database(context)
-            && records <= 1
-            && coverage.source == MSSQL_TABLE_MEMORY_SOURCE
-            && coverage.records == records
-            && ObservationBounds::new(&context.observed_from, &context.observed_until)
-                .is_some_and(|bounds| bounds.contains(&metadata.observed_at))
-            && (coverage.state != SourceState::NotApplicable || metadata.memory_optimized == Some(false))
-            && (records == 0 && !matches!(coverage.state, SourceState::Collected | SourceState::Empty)
-                || metadata.available())
+}
+
+impl ReadRow for MssqlTableMemory {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.key()
     }
 
-    pub fn fits_original(
-        &self,
-        context: &NativeReadContext,
-        target: &MssqlObjectIdentity,
-        metadata: &MssqlTableMemoryMetadata,
-    ) -> bool {
+    fn is_valid(&self) -> bool {
         self.is_valid()
-            && &self.table == target
-            && metadata.available()
-            && ObservationBounds::new(&context.observed_from, &context.observed_until)
-                .is_some_and(|bounds| bounds.contains(&self.observed_at))
-            && self.observed_at == metadata.observed_at
     }
 }
 
@@ -159,32 +128,18 @@ fn invalid() -> culprit_model::Error {
 
 /// Where and when a capture read the memory of its table.
 pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
-    original(source).map(TableMemoryRead::into_context)
-}
-
-fn original(source: &impl OwnSource) -> Result<TableMemoryRead<'_>> {
-    let SelectedRead::TableMemory(read) = selected_read(source)? else {
-        return Err(culprit_model::locate_error!(invalid()));
-    };
-    Ok(read)
+    original::<TableMemory, _>(source).map(|read| read.into_parts().0)
 }
 
 pub fn point_fits_source(point: &MssqlTableMemory, source: &impl OwnSource) -> bool {
-    original(source).is_ok_and(|read| read.contains(point))
+    original::<TableMemory, _>(source).is_ok_and(|read| read.contains(point))
 }
 
 pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<TableMemoryReport> {
-    lent_read(read, |original| {
-        let SelectedRead::TableMemory(original) = original else { return Err(locate_error!(invalid())) };
-        let point = match read.rows.as_slice() {
-            [] => None,
-            [row] => {
-                let MssqlFact::MssqlTableMemory(point) = row.own()? else { return Err(locate_error!(invalid())) };
-                Some(point.as_ref())
-            }
-            _ => return Err(locate_error!(invalid())),
-        };
-        original.explain(point, read.is_complete())
+    lent::<TableMemory, Row, _>(read, |original, points| match points.as_slice() {
+        [] => report::explain(original, None, read.is_complete()),
+        [point] => report::explain(original, Some(point), read.is_complete()),
+        _ => Err(locate_error!(invalid())),
     })
 }
 
@@ -199,10 +154,10 @@ mod tests {
             object_id: i32::MAX as u32,
             created_without_offset: "2026-01-01T00:00:00".into(),
         };
-        assert!(is_valid_target(&valid));
+        assert!(valid.can_be_asked());
         let overflow_db = MssqlObjectIdentity { database_id: i32::MAX as u32 + 1, ..valid.clone() };
-        assert!(!is_valid_target(&overflow_db));
+        assert!(!overflow_db.can_be_asked());
         let overflow_obj = MssqlObjectIdentity { object_id: i32::MAX as u32 + 1, ..valid };
-        assert!(!is_valid_target(&overflow_obj));
+        assert!(!overflow_obj.can_be_asked());
     }
 }

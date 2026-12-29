@@ -1,6 +1,6 @@
 //! SQL Server checks each request read before it's shared and after.
 use super::{RequestRead, agent_jobs_disposition, redact_compilation};
-use crate::reads::facts_of_reads;
+use crate::reads::{facts_of_reads, scopes_of_reads, selections_of_reads};
 use crate::{
     agent_jobs::AgentObservation,
     facts::MssqlFact,
@@ -123,7 +123,6 @@ where
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
             | Self::MssqlColumnstoreRowgroup(_)
-            | Self::MssqlTableMemory(_)
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
@@ -173,7 +172,7 @@ where
             | Self::MssqlPoolCurrentScope { .. }
             | Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
-            | Self::TableMemoryScope { .. }
+            | scopes_of_reads!()
             | Self::ColumnstoreRowgroupsScope { .. }
             | Self::FullTextPopulationsScope { .. }
             | Self::DatabasePerformanceCountersScope { .. }
@@ -182,7 +181,7 @@ where
             | Self::PageTaskHoldersScope { .. }
             | Self::PageWaitWritersScope { .. }
             | Self::FocusedCompilationAdmissionScope { .. }
-            | Self::TableMemorySelection(_)
+            | selections_of_reads!()
             | Self::ColumnstoreRowgroupsSelection(_)
             | Self::FullTextPopulationsSelection(_)
             | Self::CacheEntryMemorySelection(_)

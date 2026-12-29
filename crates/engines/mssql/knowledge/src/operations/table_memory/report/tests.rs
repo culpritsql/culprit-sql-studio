@@ -1,7 +1,9 @@
 //! What is said about a memory-optimized table, and what isn't said when its memory couldn't be read.
 use super::*;
+use culprit_model::StateSourceCoverage;
 use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-use culprit_protocol::{CollectionStop, SourcePartition};
+use culprit_mssql_portable::{plan::MssqlObjectIdentity, reports::table_memory::MssqlTableMemoryMetadata};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 
 fn target() -> MssqlObjectIdentity {
     MssqlObjectIdentity { database_id: 7, object_id: 100, created_without_offset: "2019-01-01T00:00:00.0000000".into() }
@@ -58,8 +60,13 @@ fn asked() -> Asked {
 
 fn report(asked: &Asked, point: Option<&MssqlTableMemory>, read_complete: bool) -> Result<TableMemoryReport> {
     let Asked { context, metadata, coverage } = asked;
-    TableMemoryRead::from_original(context.clone(), &target(), metadata, coverage, coverage.records)?
-        .explain(point, read_complete)
+    let (target, seen) = (target(), Box::new(metadata.clone()));
+    let read =
+        Original::new(context.clone(), Scope { target: &target, seen: &seen, database_writable: true }, coverage)?;
+    if point.is_some_and(|point| !read.contains(point)) {
+        return Err(locate_error!(invalid()));
+    }
+    explain(read, point, read_complete)
 }
 
 #[test]

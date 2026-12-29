@@ -147,7 +147,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         match (self, selected) {
             (Self::PageTaskHoldersScope { focus, .. }, Self::PageTaskHoldersSelection(selected)) => focus == selected,
             (Self::PageWaitWritersScope { focus, .. }, Self::PageWaitWritersSelection(selected)) => focus == selected,
-            (Self::TableMemoryScope { target, .. }, Self::TableMemorySelection(selected)) => target == selected,
             (Self::ColumnstoreRowgroupsScope { target, .. }, Self::ColumnstoreRowgroupsSelection(selected)) => {
                 target == selected
             }
@@ -165,7 +164,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                         .read_context(target, partition, *database_writable)
                         .matches_earlier_scope(original_context)
             }
-            _ => false,
+            _ => self.answers_selection(selected),
         }
     }
 

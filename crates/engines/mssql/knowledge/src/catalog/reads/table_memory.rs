@@ -1,25 +1,160 @@
 //! One selected DMV metadata row, never a hash-bucket, allocator or application-row walk.
-pub mod capture;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
-use crate::operations::table_memory::{MssqlTableMemory, MssqlTableMemoryMetadata, TableMemoryCoverage};
-use crate::rights::database_right;
-use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_count, text};
-use crate::session::{ReadError, SqlServerSession};
-use crate::sql_parameter::SqlParameter;
-use culprit_model::time::canonical_time;
-use culprit_model::{ObservationBounds, Result};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::{
+    activity::reads::ActivityContext,
+    capture_recipes::CaptureLimit,
+    dataset::DatabaseAnalysis,
+    local_source::Detail,
+    operations::table_memory::{
+        MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, TableMemoryCoverage,
+    },
+    reads::{
+        Answer, AskedAbout, Captured, Cost, DatasetRead, DeclaredRecipe, Process, ReadId, Recipe, Repeats, Saved,
+        SelectedRead, WithoutRights,
+    },
+    rights::{self, database_right},
+    row::{NativeRow, integer, invalid_data, optional_boolean, optional_count, text},
+    safety::{Admission, DeclaredSql, snapshot},
+    session::{ReadError, SqlServerSession},
+    sql_parameter::SqlParameter,
+};
+use culprit_model::{ObservationBounds, Result, SourceState, derived_diagnosis::EvidenceUse, time::canonical_time};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, NativeReadContext, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse,
+};
+
+// The proof 3, the table 1, the load 1, its memory 1, the clock 1, and at the end the table 1 and the proof 3.
+const QUERIES: u32 = 11;
+const BYTES: u32 = 64 * 1024;
+
+fn limits(requested: &CollectionBudget) -> CollectionBudget {
+    CollectionBudget {
+        max_queries: requested.max_queries.min(QUERIES),
+        max_snapshot_rows: requested.max_snapshot_rows.min(1),
+        page_rows: requested.page_rows.min(1),
+        page_bytes: requested.page_bytes.min(BYTES),
+        total_bytes: requested.total_bytes.min(BYTES),
+        max_pages: requested.max_pages.min(1),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
+        total_timeout_ms: requested.total_timeout_ms.min(5_000),
+        ..requested.clone()
+    }
+}
+
+/// What a memory-optimized table and its indexes use.
+pub struct TableMemory;
+
+impl DeclaredRecipe for TableMemory {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.table-memory"),
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::STATE_AND_DEFINITION,
+        without_rights: WithoutRights::ObjectsHidden,
+        limit: CaptureLimit::Source(limits),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(snapshot::admitted(templates())),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![vec![(&["is_memory_optimized"], vec![fixture::target_row()])]]
+    }
+}
+
+impl DatasetRead for TableMemory {
+    type Row = MssqlTableMemory;
+    const SAVED: Saved =
+        Saved { source: MSSQL_TABLE_MEMORY_SOURCE, capture: MSSQL_TABLE_MEMORY_SOURCE, process: Process::Required };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Report);
+}
+
+#[async_trait::async_trait]
+impl SelectedRead for TableMemory {
+    type State = TargetPoint;
+    type Found = Option<MssqlTableMemory>;
+
+    fn supports(server: &ActivityContext) -> Result<bool> {
+        Ok(server.version()?.supports_table_memory())
+    }
+
+    async fn look<S: SqlServerSession>(
+        io: &mut S,
+        asked: &AskedAbout<'_, MssqlObjectIdentity>,
+    ) -> Result<(TargetPoint, Option<MssqlTableMemory>)> {
+        let server = &asked.owner.activity;
+        let permission = permission(server.major);
+        let selected = target(io, asked.target, permission).await?;
+        if selected.writable != server.writable.ok_or_else(invalid_data)?
+            || ObservationBounds::new(&server.at, &selected.metadata.observed_at).is_none()
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        if !selected.metadata.available() {
+            return Ok((selected, None));
+        }
+        asked.admit_load(io).await?;
+        read(io, asked.target, &selected, permission).await
+    }
+
+    async fn look_again<S: SqlServerSession>(
+        io: &mut S,
+        asked: &AskedAbout<'_, MssqlObjectIdentity>,
+        state: &TargetPoint,
+    ) -> Result<Option<String>> {
+        let again = target(io, asked.target, permission(asked.owner.activity.major)).await?;
+        Ok(state.same_object_state(&again).then_some(again.metadata.observed_at))
+    }
+
+    fn answer(
+        memory: Option<MssqlTableMemory>,
+        state: &TargetPoint,
+        _: &MssqlObjectIdentity,
+        _: &NativeReadContext,
+    ) -> Result<Answer<Self>> {
+        let seen = Box::new(state.metadata.clone());
+        let coverage = seen.coverage(u32::from(memory.is_some()));
+        Ok(Answer { seen, coverage, rows: memory.into_iter().collect() })
+    }
+
+    fn fits_capture(Captured { seen, coverage, bounds, .. }: &Captured<'_, Self>) -> bool {
+        seen.is_valid()
+            && bounds.contains(&seen.observed_at)
+            && coverage.records <= 1
+            && (coverage.state != SourceState::NotApplicable || seen.memory_optimized == Some(false))
+            && (seen.available()
+                || coverage.records == 0 && !matches!(coverage.state, SourceState::Collected | SourceState::Empty))
+    }
+
+    fn fits_row(memory: &MssqlTableMemory, Captured { target, seen, .. }: &Captured<'_, Self>) -> bool {
+        memory.is_valid() && memory.table == **target && seen.available() && memory.observed_at == seen.observed_at
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recorded_target() -> MssqlObjectIdentity {
+        fixture::selection()
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TargetPoint {
-    pub metadata: MssqlTableMemoryMetadata,
+    metadata: MssqlTableMemoryMetadata,
     modified: String,
     writable: bool,
 }
 impl TargetPoint {
-    pub fn same_object_state(&self, other: &Self) -> bool {
+    fn same_object_state(&self, other: &Self) -> bool {
         self.modified == other.modified
             && self.writable == other.writable
             && self.metadata.schema == other.metadata.schema
@@ -29,9 +164,6 @@ impl TargetPoint {
             && self.metadata.dmv_permission == other.metadata.dmv_permission
             && self.metadata.metadata_visible == other.metadata.metadata_visible
             && self.metadata.layout_available == other.metadata.layout_available
-    }
-    pub fn writable(&self) -> bool {
-        self.writable
     }
 }
 
@@ -73,7 +205,7 @@ pub(crate) fn templates() -> Vec<String> {
         .collect()
 }
 
-pub async fn target(
+async fn target(
     reader: &mut impl SqlServerSession,
     target: &MssqlObjectIdentity,
     permission: &'static str,
@@ -120,19 +252,12 @@ pub fn decode_target(row: &NativeRow, target: &MssqlObjectIdentity) -> Result<Ta
     })
 }
 
-pub struct Read {
-    pub selected: TargetPoint,
-    pub point: Option<MssqlTableMemory>,
-}
-pub async fn read(
+async fn read(
     reader: &mut impl SqlServerSession,
     target: &MssqlObjectIdentity,
     original: &TargetPoint,
     permission: &'static str,
-) -> Result<Read> {
-    if !original.metadata.available() {
-        return Err(invalid_data());
-    }
+) -> Result<(TargetPoint, Option<MssqlTableMemory>)> {
     let rows = reader
         .query(&query(permission, true), vec![SqlParameter::Integer(i64::from(target.object_id))], 2)
         .await
@@ -173,7 +298,7 @@ pub async fn read(
         }
         None
     };
-    Ok(Read { selected, point })
+    Ok((selected, point))
 }
 
 #[cfg(test)]

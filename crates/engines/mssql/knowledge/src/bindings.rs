@@ -289,7 +289,6 @@ fn export_engine_declarations() {
     crate::operations::transactions::MssqlCleanupHorizon::export(&config).unwrap();
     crate::operations::persistent_versions::MssqlVersionCleanupSweep::export(&config).unwrap();
     crate::operations::persistent_versions::MssqlPersistentVersionStore::export(&config).unwrap();
-    crate::operations::table_memory::MssqlTableMemory::export(&config).unwrap();
     crate::operations::full_text_populations::MssqlFullTextPopulation::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcPermission::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcStatus::export(&config).unwrap();
@@ -382,10 +381,12 @@ fn export_rows_of_reads(config: &ts_rs::Config, directory: &std::path::Path) {
     macro_rules! visit_rows {
         (
             forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+            selected { $($about:ident = $about_read:ty => $about_fact:ident($about_row:ty), $selection:ident($target:ty), $scope:ident { $seen:ident: $seen_ty:ty };)* }
             own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
             shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
         ) => {
             $(export.visit::<$row>();)*
+            $(export.visit::<$about_row>();)*
             $($(export.visit::<$own_row>();)*)*
             $($(export.visit::<$shared_row>();)*)*
         };

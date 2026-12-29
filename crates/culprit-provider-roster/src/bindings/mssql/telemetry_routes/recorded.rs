@@ -4,9 +4,12 @@ use super::{scheduled::capture, *};
 use crate::mssql::MssqlFact;
 use culprit_core::facts::EngineFact;
 use culprit_model::{Error, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
-use culprit_mssql::{reads::CUSTOMER_VALUE, session::stops_remaining_reads};
+use culprit_mssql::{
+    reads::{CUSTOMER_VALUE, PagedRead, PointRead, ReadVisitor, SelectedRead},
+    session::stops_remaining_reads,
+};
 use culprit_mssql_provider::{
-    capture_recipes::{CaptureRead, DECLARED},
+    capture_recipes::{CaptureRead, DECLARED, Reader},
     native_test_support::scripted::recorded::{Asked, Lacks, Recorded},
 };
 use culprit_protocol::{DefinitionFields, SamplePayload};
@@ -26,7 +29,36 @@ struct Played {
 /// What a collector without a budget of its own asks this read.
 fn request(read: &CaptureRead, subject: CollectionSubject) -> CollectionRequest {
     let recipes = crate::mssql::declaration().recipes;
-    scheduled::request(recipes.iter().find(|recipe| recipe.id == read.id).unwrap(), subject)
+    let recipe = recipes.iter().find(|recipe| recipe.id == read.id).unwrap();
+    match read.reader() {
+        Reader::Declared(name) => name.visit(Question { recipe, subject }),
+        _ => scheduled::request(recipe, subject),
+    }
+}
+
+struct Question<'a> {
+    recipe: &'a RecipeDescriptor,
+    subject: CollectionSubject,
+}
+
+impl ReadVisitor for Question<'_> {
+    type Output = CollectionRequest;
+
+    fn point<R: PointRead>(self) -> CollectionRequest {
+        scheduled::request(self.recipe, self.subject)
+    }
+
+    fn paged<R: PagedRead>(self) -> CollectionRequest {
+        scheduled::request(self.recipe, self.subject)
+    }
+
+    fn selected<R: SelectedRead>(self) -> CollectionRequest {
+        CollectionRequest {
+            subject: self.subject,
+            selection: crate::mssql::selections::about::<R>(R::recorded_target()),
+            budget: CollectionBudget::default().intersection(&self.recipe.budget),
+        }
+    }
 }
 
 async fn play(read: &CaptureRead, server: &Recorded, lacks: Option<Lacks>) -> Played {

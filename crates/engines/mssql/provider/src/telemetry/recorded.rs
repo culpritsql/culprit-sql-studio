@@ -77,18 +77,35 @@ impl Lacks {
 
     /// What the server says instead. `None` if the login needs no such right for this statement.
     fn answer(self, sql: &str, proof: bool, rows: &[Rec]) -> Option<Result<Vec<Rec>, ReadError>> {
-        if self.right == Self::DEFINITION {
-            // The catalog refuses nothing. It leaves out what the login may not see.
-            let visibility = |row: &Rec| replace(row, &[("metadata_visibility", Val::Int(0))]);
-            return (sql == CLOCK).then(|| Ok(rows.iter().map(visibility).collect()));
-        }
         let is_state = self.right.contains("STATE") || self.right.starts_with("##MS_");
-        // The right to read a table ends with its name.
-        let (kept_from, number) =
-            if is_state { ("sys.dm_", 300) } else { (self.right.rsplit(' ').next().unwrap(), 229) };
-        let refuses = sql.contains(kept_from) && (self.already_for_the_proof || !proof);
-        refuses.then(|| Err(refusal(ErrorCode::PermissionDenied, number)))
+        if self.right != Self::DEFINITION {
+            if proof && !self.already_for_the_proof {
+                return None;
+            }
+            // The right to read a table ends with its name. A name in quotes is only a question about it.
+            let (kept_from, number) =
+                if is_state { ("sys.dm_", 300) } else { (self.right.rsplit(' ').next().unwrap(), 229) };
+            if sql.split('\'').step_by(2).any(|code| code.contains(kept_from)) {
+                return Some(Err(refusal(ErrorCode::PermissionDenied, number)));
+            }
+        }
+        // The catalog refuses nothing. It leaves out what the login may not see, unless the statement asks for the right.
+        let columns: Vec<_> = asked_rights(sql)
+            .filter(|(right, _)| *right == self.right || is_state && right.ends_with("STATE"))
+            .map(|(_, column)| (column, Val::Int(0)))
+            .collect();
+        (!columns.is_empty()).then(|| Ok(rows.iter().map(|row| replace(row, &columns)).collect()))
     }
+}
+
+/// Each right that a statement asks for with `HAS_PERMS_BY_NAME`, and the column that says whether the login has it.
+fn asked_rights(sql: &str) -> impl Iterator<Item = (&str, &str)> {
+    sql.split("HAS_PERMS_BY_NAME(").skip(1).filter_map(|after| {
+        let right = after.split('\'').skip(1).step_by(2).find(|right| right.starts_with("VIEW "))?;
+        // The first name after a cast's own `AS bit`.
+        let column = after.split(" AS ").skip(1).find(|name| !name.starts_with("bit)"))?;
+        Some((right, column.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_').next()?))
+    })
 }
 
 /// What a server was asked, and whether it kept something from the login.
@@ -250,11 +267,12 @@ fn on(product: Product, row: &Rec) -> Rec {
 
 fn value_on(product: Product, column: &str, recorded: &Val) -> Val {
     match column {
-        "database_id" if *recorded == Val::Int(RECORDED_DATABASE) => Val::Int(7),
         "edition" | "engine_edition" => Val::Int(product.edition()),
         "major" if matches!(recorded, Val::Int(_)) => Val::Int(product.major()),
         "major" => Val::Text(product.major().to_string()),
         "observed_at" => Val::Text(AT.into()),
+        // The rows of the catalog come from a database with another number.
+        "database_id" if *recorded == Val::Int(5) => Val::Int(RECORDED_DATABASE),
         _ => recorded.clone(),
     }
 }

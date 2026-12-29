@@ -10,15 +10,15 @@ use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
 use culprit_core::telemetry::{NativeDataset, SnapshotDataset, TelemetryCollection};
 use culprit_model::Result;
-use culprit_mssql::reads::{Paged, PagedRead, Point, PointRead, ReadVisitor};
+use culprit_mssql::reads::{Paged, PagedRead, Point, PointRead, ReadVisitor, Selected, SelectedRead};
 use culprit_mssql_host::native::LogicalRead;
 use culprit_mssql_host::native::{
     ActivityApproval, AgentJobsRequest, BackupHistory, BlockingRequest, CacheEntryMemoryFocus, CacheRequest, Census,
     CleanupRequest, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest, LocalPoint,
     LogicalRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget, MssqlFullTextPopulationTarget,
     NativeExecutionFocus, NativeFailuresRequest, OperationalRequest, PoolSettingsRequest, ProcessorRead,
-    QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest, StreamRequest, TableMemoryRequest,
-    TaskSpaceRequest, WaitCounterRequest, WriterRequest,
+    QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest, StreamRequest, TaskSpaceRequest,
+    WaitCounterRequest, WriterRequest,
     capture_recipes::{CaptureRead, Reader},
     request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation, workers::WorkerReadScope},
 };
@@ -82,7 +82,6 @@ impl MssqlBinding {
             Reader::Replication => self.frozen_source::<ReplicationRequest>(read, request, approval),
             Reader::RequestMemory => self.held_source::<GrantRequest>(read, request, approval),
             Reader::Settings => self.frozen_source::<SettingsRequest>(read, request, approval),
-            Reader::TableMemory => self.frozen_source::<TableMemoryRequest>(read, request, approval),
             Reader::TaskSpace => self.held_source::<TaskSpaceRequest>(read, request, approval),
             Reader::WorkerStarvation => self.held_source::<WorkerReadScope>(read, request, approval),
         }
@@ -211,6 +210,10 @@ impl ReadVisitor for Open<'_> {
     fn paged<R: PagedRead>(self) -> Self::Output {
         let binding = PagedBinding::<R>::admit(self.request)?;
         self.binding.streamed_source(self.read, Paged::<R>::default(), binding, self.request, self.approval)
+    }
+
+    fn selected<R: SelectedRead>(self) -> Self::Output {
+        self.binding.frozen_source::<Selected<R>>(self.read, self.request, self.approval)
     }
 }
 

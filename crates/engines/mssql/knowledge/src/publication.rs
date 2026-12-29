@@ -2,16 +2,17 @@
 use crate::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, focus::ActivityWaitFocusResult};
 use crate::{
     agent_jobs::MssqlAgentJobsMetadata,
+    reads::AnyScope,
     resources::readable_history::{MssqlReadableResourceLimitation, MssqlResourceReplicaRole},
 };
 use culprit_model::coverage::StateSourceCoverage;
-use culprit_model::{NativeIdentity, wait_resources::ObservedWaitResource};
+use culprit_model::{NativeIdentity, Result, wait_resources::ObservedWaitResource};
 use culprit_mssql_portable::reports::focus::{
     CompilationAdmissionMembership, FocusSourceState, RequestMemoryMembership,
 };
 use culprit_mssql_portable::reports::{
     backup::MssqlBackupHistoryScope, full_text::MssqlFullTextPopulationMetadata,
-    managed_instance::MssqlManagedInstanceResourceLayout, table_memory::MssqlTableMemoryMetadata,
+    managed_instance::MssqlManagedInstanceResourceLayout,
 };
 use culprit_protocol::SampleHistoryDescription;
 use culprit_protocol::StateSnapshotDescription;
@@ -20,6 +21,7 @@ use culprit_protocol::{
     activity::{ActivityLock, RequestPoint, RequestSession},
 };
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -94,12 +96,6 @@ pub(crate) enum PublishedSnapshot<'a, D> {
     MssqlPoolSettingsContext {
         snapshot: &'a StateSnapshotDescription<D>,
     },
-    TableMemoryContext {
-        snapshot: &'a StateSnapshotDescription<D>,
-        target_key: String,
-        metadata: &'a MssqlTableMemoryMetadata,
-        database_writable: bool,
-    },
     ColumnstoreRowgroupsContext {
         snapshot: &'a StateSnapshotDescription<D>,
         target_key: String,
@@ -148,6 +144,37 @@ pub(crate) enum PublishedSnapshot<'a, D> {
     },
     #[serde(untagged)]
     LocalPoint(LocalPoint<'a, D>),
+    /// The capture of a selected read, under the name of its dataset.
+    #[serde(untagged)]
+    About {
+        kind: String,
+        data: PublishedScope<'a, D>,
+    },
+}
+
+#[derive(Serialize)]
+pub(crate) struct PublishedScope<'a, D> {
+    snapshot: &'a StateSnapshotDescription<D>,
+    target_key: String,
+    #[serde(flatten)]
+    seen: BTreeMap<&'static str, serde_json::Value>,
+    database_writable: bool,
+}
+
+impl<'a, D> PublishedSnapshot<'a, D> {
+    pub(crate) fn about(snapshot: &'a StateSnapshotDescription<D>, scope: &dyn AnyScope<'a>) -> Result<Self> {
+        let dataset = serde_json::to_value(scope.dataset()).map_err(|_| crate::row::invalid_data())?;
+        let dataset = dataset.as_str().ok_or_else(crate::row::invalid_data)?;
+        Ok(Self::About {
+            kind: format!("{dataset}-context"),
+            data: PublishedScope {
+                snapshot,
+                target_key: scope.target_key()?,
+                seen: BTreeMap::from([scope.seen()?]),
+                database_writable: scope.database_writable(),
+            },
+        })
+    }
 }
 
 #[derive(Serialize)]

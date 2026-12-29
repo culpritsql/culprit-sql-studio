@@ -58,7 +58,6 @@
   "mssql.statistics": {"not_measured": "not measured yet"},
   "mssql.suspect-pages": {"not_measured": "not measured yet"},
   "mssql.system-health-deadlocks": {"not_measured": "not measured yet"},
-  "mssql.table-memory": {"not_measured": "not measured yet"},
   "mssql.tables": {"not_measured": "not measured yet"},
   "mssql.task-space": {"not_measured": "not measured yet"},
   "mssql.triggers": {"not_measured": "not measured yet"},

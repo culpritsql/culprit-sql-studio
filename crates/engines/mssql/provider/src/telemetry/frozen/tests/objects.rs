@@ -9,7 +9,6 @@ use culprit_mssql_knowledge::query_store::reads::history::state_fixture::pressur
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
-    catalog::reads::table_memory::capture::TableMemoryRequest,
     columnstore_rowgroups::{ROWGROUPS, TARGET},
     session::CLOCK,
 };
@@ -60,17 +59,6 @@ pub(in crate::telemetry) async fn full_text(read: &CaptureRead) -> Vec<Captured>
     for server in [Server::Boxed(15), Server::Boxed(16), AZURE] {
         let answers: Vec<Answer> = vec![(&["sys.fulltext_indexes"], at_the_proof(&row()))];
         captures.push(answered(read, selection(), server, answers, |_| given_by_core(read)).await);
-    }
-    captures
-}
-
-pub(in crate::telemetry) async fn table_memory(read: &CaptureRead) -> Vec<Captured> {
-    use culprit_mssql_knowledge::catalog::reads::table_memory::fixture::{selection, target_row};
-    let mut captures = Vec::new();
-    // A managed instance reports an older version, and with it comes the older permission for the state.
-    for server in [Server::ManagedInstance(12), Server::Boxed(16), AZURE] {
-        let answers: Vec<Answer> = vec![(&["is_memory_optimized"], at_the_proof(&target_row()))];
-        captures.push(answered(read, TableMemoryRequest(selection()), server, answers, |_| given_by_core(read)).await);
     }
     captures
 }

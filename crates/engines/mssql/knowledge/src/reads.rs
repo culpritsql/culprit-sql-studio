@@ -5,14 +5,16 @@
 //! the read its dataset and its fact. All other lists come from these rows: the datasets, the facts, the recipes, the
 //! sources outside the archive, the types that the app gets, and the capture that the host opens.
 //!
-//! The form says how the rows arrive: all of them at one `point`, or `paged`. A read that fits no form is among the `own`
-//! ones. It declares the same, but somebody has to write its capture and everything that its form would have given it
+//! The form says how the rows arrive: all of them at one `point`, or `paged`. A `selected` read answers about one object that
+//! a request names, and the request's name is a variant of [`MssqlFocusedRecipeKind`]. A read that fits no form is among the
+//! `own` ones. It declares the same, but somebody has to write its capture and everything that its form would have given it
 //! ([`OwnRead`]).
 mod declaration;
 mod own;
 mod paged;
 mod point;
 mod saved;
+pub(crate) mod selected;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub use declaration::{Answers, CUSTOMER_VALUE, RECORDED_DATABASE, Tried};
@@ -23,18 +25,24 @@ pub use declaration::{
 pub use own::{Captures, CapturesOf, FillsDataset, OwnRead};
 pub use paged::{PageOpening, Paged, PagedRead, PagesOfOneOwner};
 pub use point::{Found, Point, PointRead, Proof, RowsFrame, one_statement};
+pub use selected::{
+    Answer, AskedAbout, Captured, ListedAbout, Original, Scope, Selected, SelectedFrame, SelectedRead, Target, original,
+};
 
 pub(crate) use saved::may_hold;
+pub(crate) use selected::{AnyScope, lent};
 
 use crate::capture_recipes::CaptureRead;
 use crate::dataset::{DatasetFacts, MssqlDataset};
 use crate::facts::MssqlFact;
+use crate::focused_recipe::MssqlFocusedRecipeKind;
 use culprit_protocol::scan_sources::ArchiveSources;
 
 /// Hands the table to the macro with this name.
 ///
 /// A row is `Dataset = form read => Fact(row)`. Saved captures hold the names of the dataset and of the fact, so a published
-/// one keeps both. An `own` read can have more than one fact, or none here if other engines have it too. A read that fills a
+/// one keeps both. A `selected` read also has the fact that holds its request, and the scope that says what the server knew
+/// about the object. An `own` read can have more than one fact, or none here if other engines have it too. A read that fills a
 /// `shared` dataset, of another read or of every engine, has the same and no name for it.
 macro_rules! every_read {
     ($take:ident) => {
@@ -48,6 +56,12 @@ macro_rules! every_read {
                     => MssqlStatementGrants(crate::plan_cache::grants::StatementGrantStatistics);
                 MemoryFailures = point crate::memory_failures::reads::MemoryFailures
                     => MssqlOutOfMemory(crate::memory_failures::MssqlOutOfMemoryObservation);
+            }
+            selected {
+                TableMemory = crate::catalog::reads::table_memory::TableMemory
+                    => MssqlTableMemory(crate::operations::table_memory::MssqlTableMemory),
+                    TableMemorySelection(culprit_mssql_portable::plan::MssqlObjectIdentity),
+                    TableMemoryScope { metadata: Box<crate::operations::table_memory::MssqlTableMemoryMetadata> };
             }
             own {
                 BackupHistory = crate::backup_history::reads::BackupHistory
@@ -64,11 +78,13 @@ pub trait ReadVisitor {
     type Output;
     fn point<R: PointRead>(self) -> Self::Output;
     fn paged<R: PagedRead>(self) -> Self::Output;
+    fn selected<R: SelectedRead>(self) -> Self::Output;
 }
 
 macro_rules! declare_reads {
     (
         forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+        selected { $($about:ident = $about_read:ty => $about_fact:ident($about_row:ty), $selection:ident($target:ty), $scope:ident { $seen:ident: $seen_ty:ty };)* }
         own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
         shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
     ) => {
@@ -76,15 +92,17 @@ macro_rules! declare_reads {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum DeclaredRead {
             $($dataset,)*
+            $($about,)*
         }
 
         impl DeclaredRead {
             /// In the order of the table.
-            pub const ALL: &[Self] = &[$(Self::$dataset),*];
+            pub const ALL: &[Self] = &[$(Self::$dataset,)* $(Self::$about,)*];
 
             pub fn visit<V: ReadVisitor>(self, visitor: V) -> V::Output {
                 match self {
                     $(Self::$dataset => visitor.$form::<$read>(),)*
+                    $(Self::$about => visitor.selected::<$about_read>(),)*
                 }
             }
         }
@@ -99,9 +117,45 @@ macro_rules! declare_reads {
             }
         )*
 
+        $(
+            impl Listed for $about_read {
+                const NAME: DeclaredRead = DeclaredRead::$about;
+                const DATASET: MssqlDataset = MssqlDataset::$about;
+                fn into_fact<Request, Source, Row>(row: Self::Row) -> MssqlFact<Request, Source, Row> {
+                    MssqlFact::$about_fact(Box::new(row))
+                }
+            }
+
+            impl ListedAbout for $about_read {
+                type Target = $target;
+                type Seen = $seen_ty;
+                const KIND: MssqlFocusedRecipeKind = MssqlFocusedRecipeKind::$about;
+                const SEEN: &'static str = stringify!($seen);
+                fn into_selection<Request, Source, Row>(target: Box<$target>) -> MssqlFact<Request, Source, Row> {
+                    MssqlFact::$selection(target)
+                }
+                fn target_of<Request, Source, Row>(selection: &MssqlFact<Request, Source, Row>) -> Option<&$target> {
+                    if let MssqlFact::$selection(target) = selection { Some(target) } else { None }
+                }
+                fn into_scope<Request, Source, Row>(
+                    target: Box<$target>,
+                    $seen: $seen_ty,
+                    database_writable: bool,
+                ) -> MssqlFact<Request, Source, Row> {
+                    MssqlFact::$scope { target, $seen, database_writable }
+                }
+                fn scope_of<Request, Source, Row>(fact: &MssqlFact<Request, Source, Row>) -> Option<Scope<'_, Self>> {
+                    let MssqlFact::$scope { target, $seen, database_writable } = fact else { return None };
+                    Some(Scope { target, seen: $seen, database_writable: *database_writable })
+                }
+            }
+        )*
+
         const _: () = {
             $(<$read as DeclaredRecipe>::RECIPE.is_sound();)*
             $(assert!($form::is_sound::<$read>(), "its form can't read what the recipe asks for");)*
+            $(<$about_read as DeclaredRecipe>::RECIPE.is_sound();)*
+            $(assert!(selected::is_sound::<$about_read>(), "its form can't read what the recipe asks for");)*
             $(<$own_read as DeclaredRecipe>::RECIPE.is_sound();)*
             $(<$shared_read as DeclaredRecipe>::RECIPE.is_sound();)*
         };
@@ -109,6 +163,7 @@ macro_rules! declare_reads {
         /// The recipes of the table, in its order.
         pub(crate) const RECIPES: &[CaptureRead] = &[
             $(CaptureRead::declared::<$read>(),)*
+            $(CaptureRead::selected::<$about_read>(),)*
             $(CaptureRead::own::<$own_read>(),)*
             $(CaptureRead::own::<$shared_read>(),)*
         ];
@@ -117,6 +172,7 @@ macro_rules! declare_reads {
         #[cfg(any(test, feature = "native-test-support"))]
         pub const TRIED: &[Tried] = &[
             $(Tried::read::<$read>(),)*
+            $(Tried::read::<$about_read>(),)*
             $(Tried::read::<$own_read>(),)*
             $(Tried::read::<$shared_read>(),)*
         ];
@@ -126,6 +182,7 @@ macro_rules! declare_reads {
             pub(crate) fn read_row(&self) -> Option<&dyn declaration::AnyRow> {
                 match self {
                     $(Self::$fact(row) => Some(&**row),)*
+                    $(Self::$about_fact(row) => Some(&**row),)*
                     $($(Self::$own_fact(row) => Some(&**row),)*)*
                     $($(Self::$shared_fact(row) => Some(&**row),)*)*
                     _ => None,
@@ -135,6 +192,7 @@ macro_rules! declare_reads {
             pub(crate) fn read_row_mut(&mut self) -> Option<&mut dyn declaration::AnyRow> {
                 match self {
                     $(Self::$fact(row) => Some(&mut **row),)*
+                    $(Self::$about_fact(row) => Some(&mut **row),)*
                     $($(Self::$own_fact(row) => Some(&mut **row),)*)*
                     $($(Self::$shared_fact(row) => Some(&mut **row),)*)*
                     _ => None,
@@ -151,6 +209,7 @@ macro_rules! declare_reads {
             pub(crate) fn read_sources(&self) -> Option<&'static [&'static str]> {
                 match self {
                     $(Self::$fact(_) => Some(DeclaredRead::$dataset.recipe().sources),)*
+                    $(Self::$about_fact(_) => Some(DeclaredRead::$about.recipe().sources),)*
                     $($(Self::$own_fact(_) => Some(<$own_read as OwnRead>::SOURCES),)*)*
                     $($(Self::$shared_fact(_) => Some(<$shared_read as OwnRead>::SOURCES),)*)*
                     _ => None,
@@ -161,8 +220,41 @@ macro_rules! declare_reads {
             pub fn declared_read(&self) -> Option<DeclaredRead> {
                 match self {
                     $(Self::$fact(_) => Some(DeclaredRead::$dataset),)*
+                    $(Self::$about_fact(_) => Some(DeclaredRead::$about),)*
                     _ => None,
                 }
+            }
+
+            /// What the capture of a selected read recorded about its object.
+            pub(crate) fn read_scope<'a>(&'a self) -> Option<Box<dyn AnyScope<'a> + 'a>> {
+                $(if let Some(scope) = <$about_read as ListedAbout>::scope_of(self) {
+                    return Some(Box::new(scope));
+                })*
+                None
+            }
+
+            /// What a request for a selected read asks, and whether a server can have such an object.
+            pub(crate) fn read_selection(&self) -> Option<(MssqlFocusedRecipeKind, bool)> {
+                match self {
+                    $(Self::$selection(target) => Some((MssqlFocusedRecipeKind::$about, target.can_be_asked())),)*
+                    _ => None,
+                }
+            }
+
+            /// Whether the capture is about the object that the request names.
+            pub(crate) fn answers_selection(&self, selection: &Self) -> bool {
+                match (self, selection) {
+                    $((Self::$scope { target, .. }, Self::$selection(asked)) => target == asked,)*
+                    _ => false,
+                }
+            }
+        }
+
+        /// The dataset of a selected read, by what its request is called.
+        pub(crate) const fn dataset_about(kind: MssqlFocusedRecipeKind) -> MssqlDataset {
+            match kind {
+                $(MssqlFocusedRecipeKind::$about => MssqlDataset::$about,)*
+                _ => panic!("no selected read has this name"),
             }
         }
 
@@ -170,18 +262,21 @@ macro_rules! declare_reads {
             pub const fn dataset(self) -> MssqlDataset {
                 match self {
                     $(Self::$dataset => MssqlDataset::$dataset,)*
+                    $(Self::$about => MssqlDataset::$about,)*
                 }
             }
 
             fn facts(self) -> DatasetFacts {
                 match self {
                     $(Self::$dataset => $form::facts::<$read>(),)*
+                    $(Self::$about => selected::facts::<$about_read>(),)*
                 }
             }
 
             const fn saved(self) -> Saved {
                 match self {
                     $(Self::$dataset => <$read as DatasetRead>::SAVED,)*
+                    $(Self::$about => <$about_read as DatasetRead>::SAVED,)*
                 }
             }
 
@@ -189,6 +284,7 @@ macro_rules! declare_reads {
             pub(crate) const fn of(dataset: MssqlDataset) -> Option<Self> {
                 match dataset {
                     $(MssqlDataset::$dataset => Some(Self::$dataset),)*
+                    $(MssqlDataset::$about => Some(Self::$about),)*
                     _ => None,
                 }
             }
@@ -198,6 +294,7 @@ macro_rules! declare_reads {
         pub(crate) fn facts_of(dataset: MssqlDataset) -> Option<DatasetFacts> {
             match dataset {
                 $(MssqlDataset::$dataset => Some(DeclaredRead::$dataset.facts()),)*
+                $(MssqlDataset::$about => Some(DeclaredRead::$about.facts()),)*
                 $(MssqlDataset::$own => Some(<$own_read as FillsDataset>::CAPTURES.facts()),)*
                 _ => None,
             }
@@ -214,15 +311,29 @@ macro_rules! declare_reads {
 
         /// The datasets of the table, for a `match` that also has others.
         macro_rules! datasets_of_reads {
-            () => { $(MssqlDataset::$dataset)|* $(| MssqlDataset::$own)* };
+            () => { $(MssqlDataset::$dataset)|* $(| MssqlDataset::$about)* $(| MssqlDataset::$own)* };
         }
         pub(crate) use datasets_of_reads;
 
         /// The facts of the table, for a `match` that also has others.
         macro_rules! facts_of_reads {
-            () => { $(Self::$fact(_))|* $($(| Self::$own_fact(_))*)* $($(| Self::$shared_fact(_))*)* };
+            () => { $(Self::$fact(_))|* $(| Self::$about_fact(_))* $($(| Self::$own_fact(_))*)* $($(| Self::$shared_fact(_))*)* };
         }
         pub(crate) use facts_of_reads;
+
+        /// The same for the requests and the scopes of the selected reads, and for what their requests are called.
+        macro_rules! selections_of_reads {
+            () => { $(Self::$selection(_))|* };
+        }
+        pub(crate) use selections_of_reads;
+        macro_rules! scopes_of_reads {
+            () => { $(Self::$scope { .. })|* };
+        }
+        pub(crate) use scopes_of_reads;
+        macro_rules! kinds_of_reads {
+            () => { $(MssqlFocusedRecipeKind::$about)|* };
+        }
+        pub(crate) use kinds_of_reads;
     };
 }
 every_read! { declare_reads }
