@@ -1,5 +1,9 @@
 //! What is said about a memory-optimized table, and what isn't said when its memory couldn't be read.
 use super::*;
+use crate::{
+    operations::table_memory::MssqlTableMemory,
+    reads::{Original, Scope},
+};
 use culprit_model::StateSourceCoverage;
 use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::{plan::MssqlObjectIdentity, reports::table_memory::MssqlTableMemoryMetadata};
@@ -59,14 +63,21 @@ fn asked() -> Asked {
 }
 
 fn report(asked: &Asked, point: Option<&MssqlTableMemory>, read_complete: bool) -> Result<TableMemoryReport> {
+    let key = point.map(MssqlTableMemory::key).transpose()?;
+    saved_under(key.as_deref(), asked, point, read_complete)
+}
+
+fn saved_under(
+    key: Option<&str>,
+    asked: &Asked,
+    point: Option<&MssqlTableMemory>,
+    read_complete: bool,
+) -> Result<TableMemoryReport> {
     let Asked { context, metadata, coverage } = asked;
     let (target, seen) = (target(), Box::new(metadata.clone()));
     let read =
         Original::new(context.clone(), Scope { target: &target, seen: &seen, database_writable: true }, coverage)?;
-    if point.is_some_and(|point| !read.contains(point)) {
-        return Err(locate_error!(invalid()));
-    }
-    explain(read, point, read_complete)
+    explain(Reported::new(read, key.zip(point).into_iter().map(Ok), read_complete)?)
 }
 
 #[test]
@@ -94,6 +105,7 @@ fn memory_is_shown_only_for_a_table_whose_memory_this_read_could_see() {
         change(&mut asked);
         assert!(report(&asked, Some(&point()), true).is_err(), "{name}");
     }
+    assert!(saved_under(Some("another key"), &asked(), Some(&point()), true).is_err());
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Reads about one object that a request names. The server and the object prove themselves before the rows and again after
 //! them, so every row is about that object in one process.
-use super::{Listed, Repeats};
+use super::{Listed, ReadRow, Repeats};
 use crate::{
     activity::reads::ActivityContext,
     dataset::{DatasetFacts, MssqlDataset, PlainSubject, SAMPLES, Unscoped},
@@ -15,13 +15,13 @@ use crate::{
     row::invalid_data,
     session::{FrozenDeclaration, FrozenRequest, Opening, ReadError, SqlServerSession, clock},
 };
-use culprit_model::{Error, ErrorCode, ObservationBounds, Result, StateSourceCoverage, locate_error};
+use culprit_model::{Error, ErrorCode, ObservationBounds, Result, SourceState, StateSourceCoverage, locate_error};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{
     CollectionStop, DatasetFields, NativeReadContext, own_rows::HostRow, recipes::RecipeSubject, saved_report::OwnRead,
 };
 use serde::Serialize;
-use std::any::Any;
+use std::{any::Any, collections::BTreeSet};
 
 #[async_trait::async_trait]
 pub trait SelectedRead: ListedAbout {
@@ -46,12 +46,13 @@ pub trait SelectedRead: ListedAbout {
     fn answer(
         found: Self::Found,
         state: &Self::State,
-        target: &Self::Target,
+        asked: &AskedAbout<'_, Self::Target>,
         context: &NativeReadContext,
     ) -> Result<Answer<Self>>;
     /// Whether the server can have said this about the object. A saved capture is checked before its rows count.
     fn fits_capture(capture: &Captured<'_, Self>) -> bool;
-    fn fits_row(row: &Self::Row, capture: &Captured<'_, Self>) -> bool;
+    /// The capture of the row has this context, for a row that repeats it.
+    fn fits_row(row: &Self::Row, capture: &Captured<'_, Self>, context: &NativeReadContext) -> bool;
     /// The object that the recordings are about.
     #[cfg(any(test, feature = "native-test-support"))]
     fn recorded_target() -> Self::Target;
@@ -210,11 +211,11 @@ impl<R: SelectedRead> FrozenDeclaration for SelectedCapture<R> {
             observed_until: until.clone(),
             database_writable: owner.activity.writable,
         };
-        let answer = R::answer(found, &state, &self.target, &context)?;
+        let answer = R::answer(found, &state, &self.asked(&owner), &context)?;
         // The archive refuses what doesn't fit, and then nobody knows any more what the server said.
         let Answer { seen, coverage, rows } = &answer;
         let captured = Captured::<R>::new(&self.target, seen, coverage, &context.observed_from, &until)
-            .filter(|captured| rows.iter().all(|row| captured.contains(row)));
+            .filter(|captured| rows.iter().all(|row| captured.contains(row, &context)));
         if captured.is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -231,6 +232,7 @@ impl<R: SelectedRead> FrozenDeclaration for SelectedCapture<R> {
         let after = before.recheck(io, &self.host, self.port).await?;
         self.require_owner(&after)?;
         Ok(before.same_source(&after)
+            && before.database_wide == after.database_wide
             && before.completed(&after).is_ok()
             && ObservationBounds::new(&again, &after.activity.at).is_some())
     }
@@ -267,8 +269,8 @@ impl<'a, R: SelectedRead> Captured<'a, R> {
         .then_some(captured)
     }
 
-    pub fn contains(&self, row: &R::Row) -> bool {
-        self.coverage.admits_row() && R::fits_row(row, self)
+    fn contains(&self, row: &R::Row, context: &NativeReadContext) -> bool {
+        self.coverage.admits_row() && R::fits_row(row, self, context)
     }
 }
 
@@ -276,7 +278,7 @@ impl<'a, R: SelectedRead> Captured<'a, R> {
 pub struct Original<'a, R: SelectedRead> {
     context: NativeReadContext,
     scope: Scope<'a, R>,
-    pub coverage: &'a StateSourceCoverage,
+    coverage: &'a StateSourceCoverage,
 }
 
 impl<'a, R: SelectedRead> Original<'a, R> {
@@ -298,11 +300,12 @@ impl<'a, R: SelectedRead> Original<'a, R> {
     }
 
     pub fn contains(&self, row: &R::Row) -> bool {
-        self.captured().is_some_and(|captured| captured.contains(row))
+        self.captured().is_some_and(|captured| captured.contains(row, &self.context))
     }
 
-    pub fn into_parts(self) -> (NativeReadContext, Scope<'a, R>) {
-        (self.context, self.scope)
+    /// Where and when the server was asked.
+    pub fn into_context(self) -> NativeReadContext {
+        self.context
     }
 }
 
@@ -319,25 +322,64 @@ pub fn original<R: SelectedRead, Source: OwnSource>(source: &Source) -> Result<O
     Original::new(context, scope, coverage)
 }
 
-/// The same for a capture that the host lends, with its rows. What `explain` makes of them outlives it.
+/// A capture for a report, with those of its rows that are still here.
+pub struct Reported<'a, R: SelectedRead> {
+    pub context: NativeReadContext,
+    pub scope: Scope<'a, R>,
+    pub coverage: &'a StateSourceCoverage,
+    /// Each with the key that it was saved under.
+    pub rows: Vec<(&'a str, &'a R::Row)>,
+    /// Whether no row of the capture is missing.
+    pub complete: bool,
+}
+
+impl<'a, R: SelectedRead> Reported<'a, R> {
+    pub(crate) fn new(
+        original: Original<'a, R>,
+        saved: impl IntoIterator<Item = Result<(&'a str, &'a R::Row)>>,
+        complete: bool,
+    ) -> Result<Self> {
+        let (mut rows, mut keys) = (Vec::new(), BTreeSet::new());
+        for row in saved {
+            let (key, row) = row?;
+            if !original.contains(row) || ReadRow::key(row)? != key || !keys.insert(key) {
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
+            }
+            rows.push((key, row));
+        }
+        let Original { context, scope, coverage } = original;
+        let expected = coverage.records as usize;
+        if rows.len() > expected || complete && rows.len() != expected {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(Self { context, scope, coverage, rows, complete })
+    }
+
+    /// What the rows that are left still prove.
+    pub fn state(&self) -> SourceState {
+        match self.complete {
+            true => self.coverage.state,
+            false if self.rows.is_empty() => SourceState::Unavailable,
+            false => SourceState::Partial,
+        }
+    }
+}
+
+/// The same for a capture that the host lends. What `explain` makes of it outlives it.
 pub(crate) fn lent<R: SelectedRead, Row: HostRow, Made>(
     read: &OwnRead<'_, FactIn<Row>>,
-    explain: impl FnOnce(Original<'_, R>, Vec<&R::Row>) -> Result<Made>,
+    explain: impl FnOnce(Reported<'_, R>) -> Result<Made>,
 ) -> Result<Made> {
     let invalid = || locate_error!(CollectionStop::InvalidPage.error());
     let fact = read.scope.ok_or_else(invalid)?;
     let header = read.header();
     let coverage = source_coverage(fact, &header, read.source, read.continuity)?;
     let original = Original::new(read.context.clone(), R::scope_of(fact).ok_or_else(invalid)?, coverage)?;
-    let mut rows = Vec::with_capacity(read.rows.len());
-    for row in &read.rows {
-        let row = row.own()?.read_row().and_then(|row| row.as_any().downcast_ref::<R::Row>()).ok_or_else(invalid)?;
-        if !original.contains(row) {
-            return Err(invalid());
-        }
-        rows.push(row);
-    }
-    explain(original, rows)
+    let rows = read.rows.iter().map(|saved| {
+        let row = saved.own()?.read_row().and_then(|row| row.as_any().downcast_ref::<R::Row>());
+        Ok((saved.sample.key, row.ok_or_else(invalid)?))
+    });
+    explain(Reported::new(original, rows, read.is_complete())?)
 }
 
 /// A scope without its read, for the places that hold one of any read.

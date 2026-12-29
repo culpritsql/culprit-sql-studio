@@ -28,7 +28,8 @@ pub use own::{Captures, CapturesOf, FillsDataset, OwnRead};
 pub use paged::{PageOpening, Paged, PagedRead, PagesOfOneOwner};
 pub use point::{Found, Point, PointRead, Proof, RowsFrame, one_statement};
 pub use selected::{
-    Answer, AskedAbout, Captured, ListedAbout, Original, Scope, Selected, SelectedFrame, SelectedRead, Target, original,
+    Answer, AskedAbout, Captured, ListedAbout, Original, Reported, Scope, Selected, SelectedFrame, SelectedRead,
+    Target, original,
 };
 
 pub(crate) use declaration::AnyRow;

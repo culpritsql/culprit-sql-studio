@@ -138,7 +138,7 @@ async fn native_before_a_frame_b_after_a_role_foreign_database_and_object_reuse_
 }
 #[tokio::test]
 async fn final_native_member_process_database_object_or_role_change_withdraws_original_completion() {
-    for change in ["object", "member", "process", "database", "role", "permission"] {
+    for change in ["object", "member", "process", "database", "role", "permission", "visibility"] {
         let mut data = replies();
         let index = match change {
             "object" | "permission" => 7,
@@ -153,6 +153,7 @@ async fn final_native_member_process_database_object_or_role_change_withdraws_or
             "member" => ("process_id", Val::Int(43)),
             "process" => ("started_at_ticks", Val::Int(101)),
             "database" => ("database_guid", Val::Text("recreated".into())),
+            "visibility" => ("database_wide", Val::Int(0)),
             _ => ("updateability", Val::Text("READ_ONLY".into())),
         };
         data[index] = Ok(vec![replace(&row, &[(name, value)])]);

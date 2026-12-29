@@ -121,7 +121,7 @@ impl SelectedRead for TableMemory {
     fn answer(
         memory: Option<MssqlTableMemory>,
         state: &TargetPoint,
-        _: &MssqlObjectIdentity,
+        _: &AskedAbout<'_, MssqlObjectIdentity>,
         _: &NativeReadContext,
     ) -> Result<Answer<Self>> {
         let seen = Box::new(state.metadata.clone());
@@ -138,7 +138,11 @@ impl SelectedRead for TableMemory {
                 || coverage.records == 0 && !matches!(coverage.state, SourceState::Collected | SourceState::Empty))
     }
 
-    fn fits_row(memory: &MssqlTableMemory, Captured { target, seen, .. }: &Captured<'_, Self>) -> bool {
+    fn fits_row(
+        memory: &MssqlTableMemory,
+        Captured { target, seen, .. }: &Captured<'_, Self>,
+        _: &NativeReadContext,
+    ) -> bool {
         memory.is_valid() && memory.table == **target && seen.available() && memory.observed_at == seen.observed_at
     }
 

@@ -1,9 +1,6 @@
 //! The owner qualifies a selected table's original clock, scope and exact XTP gauges.
-use super::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
-use crate::{
-    catalog::reads::table_memory::TableMemory,
-    reads::{Original, Scope},
-};
+use super::MSSQL_TABLE_MEMORY_SOURCE;
+use crate::{catalog::reads::table_memory::TableMemory, reads::Reported};
 use culprit_model::Counter;
 use culprit_model::{
     Error, ErrorCode, LocalizedText, Metric, Result, SourceId, SourceOutcome, SourceState, catalog_key, format,
@@ -17,24 +14,15 @@ pub type TableMemoryReport =
 pub type TableMemoryOrigin =
     culprit_mssql_portable::reports::table_memory::TableMemoryOrigin<culprit_protocol::NativeReadContext>;
 
-pub(super) fn explain(
-    read: Original<'_, TableMemory>,
-    point: Option<&MssqlTableMemory>,
-    read_complete: bool,
-) -> Result<TableMemoryReport> {
-    let coverage = read.coverage;
-    let (context, Scope { target, seen: metadata, .. }) = read.into_parts();
-    let observed = u32::from(point.is_some());
-    if observed > coverage.records || read_complete && observed != coverage.records {
-        return Err(locate_error!(invalid()));
-    }
-    let missing = !read_complete || observed != coverage.records;
-    let state = if missing {
-        if observed == 0 { SourceState::Unavailable } else { SourceState::Partial }
-    } else {
-        coverage.state
+pub(super) fn explain(read: Reported<'_, TableMemory>) -> Result<TableMemoryReport> {
+    let state = read.state();
+    let Reported { context, scope, coverage, rows, complete } = read;
+    let point = match rows.as_slice() {
+        [] => None,
+        [(_, point)] => Some(*point),
+        _ => return Err(locate_error!(invalid())),
     };
-    let reason = if missing {
+    let reason = if !complete {
         Some(message!("view.table_memory.partial"))
     } else {
         coverage.failure_message(|code| match code {
@@ -69,15 +57,15 @@ pub(super) fn explain(
         t!("view.table_memory.limit.population"),
         t!("view.table_memory.limit.quantities"),
     ];
-    if state == SourceState::Partial || missing {
+    if state == SourceState::Partial || !complete {
         limitations.push(t!("view.table_memory.partial"));
     }
     Ok(TableMemoryReport {
-        original: Some(TableMemoryOrigin { context, target: target.clone(), metadata: (**metadata).clone() }),
+        original: Some(TableMemoryOrigin { context, target: scope.target.clone(), metadata: (**scope.seen).clone() }),
         source: SourceOutcome { source: coverage.source_id()?, state, reason: reason.map(LocalizedText::new) },
-        read_complete,
+        read_complete: complete,
         native_rows: Some(coverage.records),
-        observed_rows: observed,
+        observed_rows: rows.len() as u32,
         title: super::REPORT_TITLE.display(),
         summary,
         metrics,

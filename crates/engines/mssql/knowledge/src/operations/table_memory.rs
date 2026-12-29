@@ -2,12 +2,10 @@
 use crate::{
     catalog::reads::table_memory::TableMemory,
     facts::snapshot::{FactIn, OwnSource},
-    reads::{ReadRow, Shared, Target, Texts, lent, original},
+    reads::{Original, ReadRow, Shared, Target, Texts, lent, original},
 };
 use culprit_model::Counter;
-use culprit_model::{
-    ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, locate_error, time::ObservationBounds,
-};
+use culprit_model::{ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, time::ObservationBounds};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionStop, NativeReadContext, own_rows::HostRow, saved_report::OwnRead};
 use serde::{Deserialize, Serialize};
@@ -128,7 +126,7 @@ fn invalid() -> culprit_model::Error {
 
 /// Where and when a capture read the memory of its table.
 pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
-    original::<TableMemory, _>(source).map(|read| read.into_parts().0)
+    original::<TableMemory, _>(source).map(Original::into_context)
 }
 
 pub fn point_fits_source(point: &MssqlTableMemory, source: &impl OwnSource) -> bool {
@@ -136,11 +134,7 @@ pub fn point_fits_source(point: &MssqlTableMemory, source: &impl OwnSource) -> b
 }
 
 pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<TableMemoryReport> {
-    lent::<TableMemory, Row, _>(read, |original, points| match points.as_slice() {
-        [] => report::explain(original, None, read.is_complete()),
-        [point] => report::explain(original, Some(point), read.is_complete()),
-        _ => Err(locate_error!(invalid())),
-    })
+    lent::<TableMemory, Row, _>(read, report::explain)
 }
 
 #[cfg(test)]
