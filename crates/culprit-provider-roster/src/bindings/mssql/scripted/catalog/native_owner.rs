@@ -35,16 +35,12 @@ pub(super) fn replies(read: impl Into<Catalog>, edition: i64, before: NativeRow,
     let read = read.into();
     let mut replies = vec![Ok(vec![NativeRow::of(&[("edition", Val::Int(edition))])])];
     replies.extend(native_owner(edition, before));
-    if read.proves_visibility() {
-        replies.push(Ok(vec![native::clock(FROM)]));
-    }
+    replies.push(Ok(vec![native::clock(FROM)]));
     replies.push(Ok(vec![instance_pressure()]));
     replies.extend(read.layout().map(Ok));
     replies.extend((0..read.statements()).map(|_| Ok(vec![instance_pressure()])));
     replies.extend(native_owner(edition, after));
-    if read.proves_visibility() {
-        replies.push(Ok(vec![native::clock(UNTIL)]));
-    }
+    replies.push(Ok(vec![native::clock(UNTIL)]));
     replies
 }
 
@@ -91,8 +87,8 @@ async fn completes(read: Catalog, edition: i64, writable: bool) {
     ));
     let statements = read.statements();
     assert_eq!(trace.stream_count(), statements);
-    let index_access_probe = u32::from(read == Catalog::Listed(CatalogRead::Indexes));
-    assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + index_access_probe + 2 * statements);
+    let layout = u32::from(read.layout().is_some());
+    assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + layout + 2 * statements);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 }

@@ -56,9 +56,7 @@ fn local_replies<D: CatalogRecipe>(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     let catalog = D::LIST.map_or(Catalog::IndexOperations, Catalog::Listed);
     let mut replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(edition))])])];
     replies.extend(local_owner(edition, local_authority(edition, FROM)));
-    if catalog.proves_visibility() {
-        replies.push(Ok(vec![clock(FROM)]));
-    }
+    replies.push(Ok(vec![clock(FROM)]));
     replies.push(Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
     replies.extend(catalog.layout().map(Ok));
     replies.extend(
@@ -66,9 +64,7 @@ fn local_replies<D: CatalogRecipe>(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
             .map(|_| Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()])),
     );
     replies.extend(local_owner(edition, local_authority(edition, UNTIL)));
-    if catalog.proves_visibility() {
-        replies.push(Ok(vec![clock(UNTIL)]));
-    }
+    replies.push(Ok(vec![clock(UNTIL)]));
     replies
 }
 

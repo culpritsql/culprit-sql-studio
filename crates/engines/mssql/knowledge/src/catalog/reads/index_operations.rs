@@ -59,14 +59,14 @@ pub struct IndexOperations;
 impl DeclaredRecipe for IndexOperations {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.index-operations"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: platform::CATALOG_EDITIONS,
         rights: rights::STATE_AND_DEFINITION,
         // A row whose index the login can't see comes without its name.
-        without_rights: WithoutRights::Refused,
-        limit: CaptureLimit::Source(limits::catalog),
+        without_rights: WithoutRights::ObjectsHidden,
+        limit: CaptureLimit::Source(limits::index_operations),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),
         builtin_safety: true,

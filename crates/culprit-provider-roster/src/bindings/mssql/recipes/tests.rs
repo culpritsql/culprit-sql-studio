@@ -81,7 +81,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.replication", 4),
             ("mssql.settings", 8),
             ("mssql.statement-grants", 3),
-            ("mssql.index-operations", 3),
+            ("mssql.index-operations", 4),
             ("mssql.tables", 11),
             ("mssql.foreign-keys", 4),
             ("mssql.columns", 3),
@@ -908,7 +908,12 @@ fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keep
         assert_eq!(declaration.subjects, [RecipeSubject::Database]);
         assert_eq!(catalog.read.editions, [2, 3, 4, 5, 8]);
         let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = catalog.selector else { panic!() };
-        let (queries, bytes) = if is_list(catalog.read) { (232, 128 * MIB) } else { (13, 32 * MIB) };
+        // Index operations also ask twice whether the login sees every index.
+        let (queries, bytes) = match declaration.id.as_str() {
+            _ if is_list(catalog.read) => (232, 128 * MIB),
+            "mssql.index-operations" => (15, 32 * MIB),
+            _ => (13, 32 * MIB),
+        };
         assert_eq!(declaration.budget.max_queries, queries, "{}", declaration.id);
         assert_eq!(declaration.budget.total_bytes, bytes, "{}", declaration.id);
         assert_eq!(declaration.budget.statement_timeout_ms, 1_000, "{}", declaration.id);

@@ -143,6 +143,11 @@ fn query_history(requested: &CollectionBudget) -> CollectionBudget {
 
 const CATALOG_READER_QUERIES: u32 = 12;
 
+/// Before and after its other statements it asks whether the login may see every index.
+pub(crate) fn index_operations(requested: &CollectionBudget) -> CollectionBudget {
+    CollectionBudget { max_queries: requested.max_queries.min(CATALOG_READER_QUERIES + 2), ..catalog(requested) }
+}
+
 pub(crate) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(CATALOG_READER_QUERIES),

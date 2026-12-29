@@ -63,11 +63,6 @@ impl Catalog {
             Self::IndexOperations => 1,
         }
     }
-
-    /// Whether it asks for the right to see definitions, without which the server leaves objects out.
-    pub fn proves_visibility(self) -> bool {
-        matches!(self, Self::Listed(_))
-    }
 }
 pub fn row(read: CatalogRead) -> NativeRow {
     match read {
