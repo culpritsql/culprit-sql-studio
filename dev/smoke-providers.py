@@ -25,6 +25,7 @@ from mysql_group_replication_fixture import NEGATIVE_SELECTION as NO_GROUP_REPLI
 from mariadb_galera_fixture import MariaDbGalera
 from postgres_activity_cost import measure_activity_cost
 from postgres_subscription_fixture import seed_subscription_failure
+import mssql_clock
 import postgres_log_rotation
 from restart_on_request import restarts_on_request
 from side_by_side import Group, side_by_side, uninterrupted
@@ -511,8 +512,14 @@ class Database:
         for name in environment:
             args += ["-e", name]
         self.commands.run([*args, fixture.image, *command, *self.options], env=environment)
-        self.commands.run(["docker", "start", self.name])
+        self.begin(lambda: self.commands.run(["docker", "start", self.name]))
         self.wait_until_ready()
+
+    def begin(self, how):
+        if self.fixture.engine == "mssql":
+            mssql_clock.start_until_right(how, self.restart_container, self.clock_speed)
+        else:
+            how()
 
     def find_port(self):
         _, port = self.commands.run(["docker", "port", self.name, str(self.fixture.port)])
@@ -522,16 +529,24 @@ class Database:
         return self.port
 
     def wait_until_ready(self):
+        self.wait_for(self.readiness_query())
+        print(f"  {self.fixture.name} ready at 127.0.0.1:{self.port}", flush=True)
+
+    def clock_speed(self):
+        # As soon as the server answers, so that a wrong one doesn't settle first.
+        self.wait_for("SELECT 1;")
+        return mssql_clock.speed(self.sql(mssql_clock.SPEED, database=self.admin_database())[1])
+
+    def wait_for(self, query):
         self.find_port()
         deadline = time.monotonic() + STARTUP_BUDGET
         while time.monotonic() < deadline:
             self.require_running()
             try:
-                status, _ = self.sql(self.readiness_query(), database=self.admin_database(), check=False, timeout=5)
+                status, _ = self.sql(query, database=self.admin_database(), check=False, timeout=5)
             except TimeoutError:
                 status = 1
             if status == 0:
-                print(f"  {self.fixture.name} ready at 127.0.0.1:{self.port}", flush=True)
                 return
             time.sleep(READY_POLL)
         self.commands.run(["docker", "logs", "--tail", "60", self.name], check=False, echo=True)
@@ -562,11 +577,13 @@ SELECT 1;"""
         return "SELECT 1;"
 
     def restart(self):
-        self.restart_container()
+        self.begin(self.restart_container)
         self.wait_until_ready()
 
     def begin_restart(self):
         """The server may still be starting when this returns the port. A collector finds it like that too."""
+        if self.fixture.engine == "mssql":
+            raise RuntimeError("no test restarts a SQL Server this way, because nobody would measure its new clock")
         self.restart_container()
         return self.find_port()
 

@@ -1,5 +1,7 @@
 """SQL Server readiness and container ownership, without a database or Docker."""
 
+from contextlib import redirect_stdout
+import io
 import os
 import unittest
 from unittest.mock import patch
@@ -19,7 +21,7 @@ class MeasurementServer(unittest.TestCase):
         return [call.args[0][-1] for call in self.docker.call_args_list if call.args[0][:2] == ["docker", "rm"]]
 
     def test_setup_waits_for_database_recovery_and_agent_startup(self):
-        self.sql.side_effect = [None, None, ""]
+        self.sql.side_effect = ["", "clock speed 1.000\n", None, None, ""]
         with costs.Server(None, costs.IMAGE) as server:
             self.assertEqual(self.removed(), [])
             readiness = self.sql.call_args.args[0]
@@ -28,6 +30,12 @@ class MeasurementServer(unittest.TestCase):
             self.assertIn("value_in_use", readiness)
             self.assertEqual(self.pause.call_count, 2)
         self.assertEqual(self.removed(), [server.name])
+
+    def test_a_server_whose_clock_runs_too_fast_starts_again_before_anything_is_measured(self):
+        self.sql.side_effect = ["", "clock speed 2.284\n", "", "clock speed 2.281\n", None, "", "clock speed 1.001\n", ""]
+        with redirect_stdout(io.StringIO()), costs.Server(None, costs.IMAGE) as server:
+            restarts = [call.args[0] for call in self.docker.call_args_list if call.args[0][1] == "restart"]
+            self.assertEqual(restarts, [["docker", "restart", server.name]])
 
     def test_timeout_removes_only_the_container_started_by_the_measurement(self):
         self.sql.return_value = None
