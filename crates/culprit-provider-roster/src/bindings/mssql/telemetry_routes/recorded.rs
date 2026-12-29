@@ -3,8 +3,8 @@
 use super::{scheduled::capture, *};
 use crate::mssql::MssqlFact;
 use culprit_core::facts::EngineFact;
-use culprit_model::StateSourceCoverage;
-use culprit_mssql::reads::CUSTOMER_VALUE;
+use culprit_model::{Error, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
+use culprit_mssql::{reads::CUSTOMER_VALUE, session::stops_remaining_reads};
 use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED},
     native_test_support::scripted::recorded::{Asked, Lacks, Recorded},
@@ -168,4 +168,54 @@ fn texts_in(row: &Value) -> BTreeMap<String, &Value> {
     let mut found = BTreeMap::new();
     walk(row, String::new(), &mut found);
     found
+}
+
+/// A login that lacks a right leaves a gap that names it. An empty list would look like a healthy server, and an error that
+/// ends the session would take the other reads with it.
+#[tokio::test]
+async fn a_missing_right_leaves_a_gap_that_names_it() {
+    let (mut withheld, mut wrong) = (0, Vec::new());
+    for (read, servers) in recorded() {
+        let mut idle = BTreeSet::new();
+        let mut needed = BTreeSet::new();
+        for server in servers {
+            for lacks in server.rights(read) {
+                let on = format!("{} on {:?} without {lacks:?}", read.id, server.product);
+                let played = play(read, &server, Some(lacks)).await;
+                if !played.asked.withheld {
+                    idle.insert((server.product, lacks.right));
+                    continue;
+                }
+                needed.insert((server.product, lacks.right));
+                withheld += 1;
+                match played.answer {
+                    Err(error) if !names(&error, lacks) => wrong.push(format!("{on} fails with {error:?}")),
+                    Err(error) if stops_remaining_reads(&error) => wrong.push(format!("{on} stops the other reads")),
+                    Err(_) => {}
+                    Ok((capture, _)) => {
+                        let gaps = coverage(&capture).iter().filter(|source| !source.complete_scope);
+                        let gaps: Vec<_> = gaps.map(|source| source.missing_right.as_ref()).collect();
+                        let named = |right: &Option<&MissingRight>| matches!(right, Some(MissingRight::Named { rights }) if has(rights, lacks));
+                        if gaps.is_empty() || !gaps.iter().all(named) {
+                            wrong.push(format!("{on} reports {:?}", coverage(&capture)));
+                        }
+                    }
+                }
+            }
+        }
+        for (product, right) in idle.difference(&needed) {
+            wrong.push(format!("{} on {product:?} declares {right}, and no statement needs it", read.id));
+        }
+    }
+    assert!(withheld > 0, "no read of the table needs a right");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn names(error: &Error, lacks: Lacks) -> bool {
+    let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
+    matches!(refusal, Some(SourceRefusal::MissingRight { rights }) if has(rights, lacks))
+}
+
+fn has(rights: &[String], lacks: Lacks) -> bool {
+    rights.iter().any(|right| right.contains(lacks.right))
 }

@@ -1,5 +1,5 @@
 //! Reads whose rows come in pages, so the capture can have more of them than fit into memory.
-use super::Listed;
+use super::{Listed, WithoutRights};
 use crate::dataset::{DatasetFacts, LocalResourceRead};
 use crate::session::{Opening, StreamDeclaration, StreamHolder, StreamRequest};
 use culprit_protocol::{CollectionTarget, SourcePartition, recipes::RecipeSubject};
@@ -18,11 +18,14 @@ pub trait PagedRead: Listed {
 pub trait PagesOfOneOwner {
     /// Which process may answer for the database, so that the capture names both.
     fn answered_by() -> Option<LocalResourceRead>;
+    /// Whether it looks for objects that the login may not see, as [`WithoutRights::ObjectsHidden`] promises.
+    const LOOKS_FOR_HIDDEN_OBJECTS: bool;
 }
 
 /// Every body proves a database.
 pub(super) const fn is_sound<R: PagedRead>() -> bool {
     matches!(R::RECIPE.subjects, [RecipeSubject::Database])
+        && (R::Stream::LOOKS_FOR_HIDDEN_OBJECTS || matches!(R::RECIPE.without_rights, WithoutRights::Refused))
 }
 
 pub(super) fn facts<R: PagedRead>() -> DatasetFacts {

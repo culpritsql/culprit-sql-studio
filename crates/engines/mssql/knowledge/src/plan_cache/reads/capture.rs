@@ -173,6 +173,7 @@ impl<D: CacheRecipe> PagesOfOneOwner for CacheCapture<D> {
     fn answered_by() -> Option<LocalResourceRead> {
         D::records_role().then_some(LocalResourceRead::Measurement)
     }
+    const LOOKS_FOR_HIDDEN_OBJECTS: bool = false;
 }
 
 #[async_trait::async_trait]

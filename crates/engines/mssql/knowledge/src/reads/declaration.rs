@@ -3,6 +3,7 @@ use super::DeclaredRead;
 use crate::capture_recipes::{CaptureLimit, Uses};
 use crate::dataset::{DatabaseAnalysis, MssqlDataset};
 use crate::facts::MssqlFact;
+use crate::rights;
 use crate::safety::DeclaredSql;
 use crate::subject::Identity;
 use culprit_model::{GrammarProfile, MeasurementScope, Result, error::DeclaredRight, plan::DefinitionPayload};
@@ -83,7 +84,32 @@ impl<Read> Recipe<Read> {
             matches!(self.purpose, RecipePurpose::Baseline) == matches!(self.repeats, Repeats::EverySeconds(_)),
             "a baseline says how often it repeats, and every other read only answers a question"
         );
+        assert!(
+            matches!(self.without_rights, WithoutRights::ObjectsHidden) == names_definition(self.rights),
+            "a read of objects declares the right to see them, and only such a read says that they can be hidden"
+        );
     }
+}
+
+/// Whether [`rights::EVERY_OBJECT`] is one of the rights, or a part of one.
+const fn names_definition(rights: &[DeclaredRight]) -> bool {
+    let mut at = 0;
+    while at < rights.len() {
+        let (right, part) = (rights[at].right.as_bytes(), rights::EVERY_OBJECT.as_bytes());
+        let mut start = 0;
+        while start + part.len() <= right.len() {
+            let mut same = 0;
+            while same < part.len() && right[start + same] == part[same] {
+                same += 1;
+            }
+            if same == part.len() {
+                return true;
+            }
+            start += 1;
+        }
+        at += 1;
+    }
+    false
 }
 
 /// What a saved capture says about the read that took it.

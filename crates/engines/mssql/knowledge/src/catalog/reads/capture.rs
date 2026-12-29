@@ -123,6 +123,7 @@ impl<D: CatalogRecipe> PagesOfOneOwner for CatalogCapture<D> {
     fn answered_by() -> Option<LocalResourceRead> {
         Some(LocalResourceRead::Catalog)
     }
+    const LOOKS_FOR_HIDDEN_OBJECTS: bool = true;
 }
 
 #[async_trait::async_trait]
