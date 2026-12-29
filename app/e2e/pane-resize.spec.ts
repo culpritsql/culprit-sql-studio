@@ -10,7 +10,9 @@ async function openPane(page: Page, name: "Schema" | "Editor") {
 }
 
 async function startDrag(page: Page, handle: Locator, dx: number, dy: number) {
-  const { x, y } = await handle.evaluate((node) => {
+  const { x, y } = await handle.evaluate(async (node) => {
+    // The last drag may still be moving the handle.
+    await Promise.allSettled(document.getAnimations().filter((one) => one instanceof CSSTransition).map((one) => one.finished));
     node.addEventListener("pointerdown", (event) => {
       node.dataset.pointer = String((event as PointerEvent).pointerId);
     }, { once: true });

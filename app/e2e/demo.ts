@@ -25,7 +25,17 @@ export async function waitForReport(page: Page) {
     const { active, connections, report } = getState();
     if (report.status === "ready" && !report.scanning) return "ready";
     return `${report.status}${report.status === "ready" ? ", scanning" : ""}, ${active ?? "nothing"} open of ${connections.length}`;
-  }, "/src/lib/store.ts")).toBe("ready");
+  }, "/src/lib/store.ts"), { intervals: [50] }).toBe("ready");
+}
+
+const readsEvery = {
+  live: { path: "/src/lib/use-live-sessions.ts", name: "LIVE_REFRESH_MS" },
+  progress: { path: "/src/lib/use-session-progress.ts", name: "PROGRESS_REFRESH_MS" },
+};
+
+/** Move the page's clock on to its next read of the server. The test has to install the clock before it opens the page. */
+export async function nextRead(page: Page, of: keyof typeof readsEvery) {
+  await page.clock.runFor(await page.evaluate(async ({ path, name }) => (await import(path))[name] as number, readsEvery[of]));
 }
 
 interface SourceReport {

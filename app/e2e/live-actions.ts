@@ -13,8 +13,9 @@ export type ActionProbe = {
 };
 export type ActionWindow = typeof window & { liveActionProbe: ActionProbe };
 
-/** Script only the existing API boundary; these synthetic native targets never contact a database. */
+/** Script only the existing API boundary, on the page's clock; these synthetic native targets never contact a database. */
 export async function showLiveActions(page: Page, live: LiveState): Promise<void> {
+  await page.clock.install();
   await openConnection(page, "pg-demo");
   await waitForReport(page);
   await page.evaluate(async ({ live, apiPath, storePath }) => {

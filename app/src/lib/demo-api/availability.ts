@@ -9,6 +9,9 @@ export function unsupported(): Promise<never> {
   return Promise.reject({ code: "unsupported", message: t("ui.demo_api.unsupported"), hint: null });
 }
 
+// 1 takes about as long as a server would. The interaction tests ask for 0, so that they don't wait for a pretence.
+const pace = Number(import.meta.env.VITE_DEMO_PACE ?? 1);
+
 export function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+  return new Promise((resolve) => setTimeout(resolve, milliseconds * pace));
 }
