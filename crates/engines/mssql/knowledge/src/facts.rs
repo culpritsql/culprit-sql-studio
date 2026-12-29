@@ -16,7 +16,7 @@ use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::reads::{every_read, facts_of_reads, scopes_of_reads, selections_of_reads};
 use crate::request_work::compiler::CompilerWaiterObservation;
-use crate::request_work::execution_profile::{ExecutionFocusRedaction, MssqlCurrentExecutionProfilePoint};
+use crate::request_work::execution_profile::ExecutionFocusRedaction;
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::page_waits::focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
 use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
@@ -69,7 +69,7 @@ use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext};
 
 mod catalog;
-mod definitions;
+pub(crate) mod definitions;
 pub mod pages;
 pub mod scan;
 pub mod selected;
@@ -163,7 +163,6 @@ macro_rules! declare_facts {
             MssqlSuspectPages(Box<SuspectPageSample>),
             DatabaseProperties(Box<DatabasePropertiesObservation>),
             MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-            MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<Request>>>),
             MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
             MssqlAgentJob(Box<MssqlAgentJob>),
             MssqlAgentStep(Box<MssqlAgentStep>),
@@ -479,7 +478,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::CompilerWaiter(waiter) => definitions::request(fields, Some(&waiter.request)),
             Self::PageTaskHolders(holders) => holders.record_definitions(fields),
             Self::PageWaitWriters(writers) => writers.record_definitions(fields),
-            Self::MssqlCurrentExecutionProfile(profile) => profile.record_definitions(fields),
             Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
             Self::MssqlQueryCompilation(compilation) => fields.add(Sql, "statement", &compilation.statement),
             Self::MssqlCachedDefinition(definition) => {
@@ -600,7 +598,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlChangeFeed(point) => point.key(),
             Self::MssqlColumnstoreRowgroup(point) => point.key(),
             Self::MssqlFullTextPopulation(point) => point.key(),
-            Self::MssqlCurrentExecutionProfile(point) => point.key(),
             Self::MssqlExtendedEvent(obs) => obs.key(),
             Self::MssqlAgentJob(point) => point.key(),
             Self::MssqlAgentStep(point) => point.key(),
@@ -744,7 +741,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
-            | Self::MssqlCurrentExecutionProfile(_)
             | Self::MssqlExtendedEvent(_)
             | Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
@@ -843,7 +839,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::CurrentRequestWork(obs) => obs.redact(),
             Self::MssqlExtendedEvent(obs) => obs.redact(),
             Self::MssqlCacheEntryMemory(entry) => entry.redact(grammar),
-            Self::MssqlCurrentExecutionProfile(point) => point.redact(),
             Self::MssqlQueryCompilation(compilation) => {
                 compilation.statement.redact_for_grammar(grammar);
             }
@@ -1205,9 +1200,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             }
             Self::MssqlInstanceResources(point) => {
                 source == crate::resources::instance::INSTANCE_RESOURCES_SOURCE && point.is_valid()
-            }
-            Self::MssqlCurrentExecutionProfile(point) => {
-                source == crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE && point.is_valid()
             }
             Self::MssqlExtendedEvent(obs) => obs.is_valid(),
             Self::MssqlAgentJob(point) => source == crate::agent_jobs::JOBS && point.is_valid(),

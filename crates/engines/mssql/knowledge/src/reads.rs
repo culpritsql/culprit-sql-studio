@@ -95,6 +95,10 @@ macro_rules! every_read {
                     => MssqlBackupHistory(crate::backup_history::MssqlBackupHistoryObservation);
                 WorkerStarvation = crate::activity::reads::held::worker_starvation::WorkerStarvation
                     => MssqlWorkerStarvation(crate::request_work::workers::MssqlWorkerStarvationPoint<Request>);
+                CurrentExecutionProfile = crate::activity::reads::held::current_execution_profile::CurrentExecutionProfile
+                    => MssqlCurrentExecutionProfile(crate::request_work::execution_profile::MssqlCurrentExecutionProfilePoint<
+                        culprit_protocol::activity::ActivityRequestFocus<Request>
+                    >);
             }
             shared {}
         }

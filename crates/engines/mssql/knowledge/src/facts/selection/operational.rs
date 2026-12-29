@@ -77,7 +77,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 | MssqlDataset::QueryCompilation
                 | MssqlDataset::CompilerAdmission
                 | MssqlDataset::BlockingStatements
-                | MssqlDataset::CurrentExecutionProfile
                 | MssqlDataset::CachedRuntime
                 | MssqlDataset::CachedDefinitions,
                 _,

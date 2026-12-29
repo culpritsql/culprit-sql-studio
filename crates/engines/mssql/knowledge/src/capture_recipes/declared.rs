@@ -30,7 +30,6 @@ use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGET
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
 use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
-use crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
 use crate::request_work::page_waits::budget;
 use crate::resources::counter_capture;
 use crate::resources::hyperscale_log_components;
@@ -1221,25 +1220,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(activity::current_work()),
         },
         reader: Reader::CurrentRequestWork,
-    },
-    CaptureRead {
-        id: "mssql.current-execution-profile",
-        version: 5,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Question(MssqlQuestion::CurrentExecutionProfile),
-        subjects: &[RecipeSubject::Database],
-        editions: platform::CATALOG_EDITIONS,
-        sources: &[CURRENT_EXECUTION_PROFILE_SOURCE],
-        rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Source(statements::execution_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Activity),
-            statements: |_, budget| Ok(activity::execution_profile(budget)),
-        },
-        reader: Reader::CurrentExecutionProfile,
     },
     CaptureRead {
         id: "mssql.readable-secondary-recovery",

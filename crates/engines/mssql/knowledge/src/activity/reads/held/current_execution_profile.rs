@@ -1,5 +1,7 @@
 //! One bounded request profile on the existing held Activity reader. Errors stop; no profiling is enabled.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-profiles-transact-sql
+mod declared;
+
 use super::participants::{Check, RequestState};
 use super::{ActivityReader, IdentityDetail, current_request_work as request_work};
 use crate::plan_capture::layout::{Availability, Layout};
@@ -19,6 +21,8 @@ use culprit_protocol::request_work::RequestOrigin;
 
 use crate::request_work::execution_profile::projection;
 use crate::request_work::execution_profile::projection::OriginalCacheInputs;
+
+pub use declared::CurrentExecutionProfile;
 
 struct Detail {
     work: Box<MssqlCurrentRequestWork>,
@@ -241,7 +245,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         })
     }
 }
-pub(crate) fn profile_limit(budget: &culprit_protocol::CollectionBudget) -> usize {
+fn profile_limit(budget: &culprit_protocol::CollectionBudget) -> usize {
     (budget.max_snapshot_rows as usize / 2).min(MAX_EXECUTION_PROFILE_ROWS)
 }
 

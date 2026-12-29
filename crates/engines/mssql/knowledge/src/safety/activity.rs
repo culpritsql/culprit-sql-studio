@@ -4,10 +4,8 @@ use super::Admission;
 use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, query_memory, roster, sql};
 use crate::catalog::reads::index_operations;
 use crate::replication::reads::native::guarded_sql;
-use crate::request_work::progress::reads::sql as progress;
 use crate::statement_texts;
-use culprit_protocol::CollectionBudget;
-use held::{blocking, memory, page_targets as pages, participants, worker_starvation::sql as workers};
+use held::{blocking, memory, page_targets as pages, participants};
 use pages::sql::TaskRows;
 
 pub(crate) fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<String> {
@@ -82,19 +80,6 @@ pub(crate) fn current_work() -> Vec<String> {
         held::current_request_work::point_sql(),
         participants::payloads::query(participants::payloads::Kind::CurrentRequest),
     ]
-}
-
-pub(crate) fn execution_profile(budget: &CollectionBudget) -> Vec<String> {
-    let mut statements = projections(workers::of_request);
-    let limit = held::current_execution_profile::profile_limit(budget);
-    statements.extend([
-        held::current_request_work::point_sql(),
-        crate::plan_capture::layout::Detail::ThreadProfiles.query(),
-        participants::payloads::query(participants::payloads::Kind::CurrentExecutionInputs),
-        progress::profiles_for(progress::ProfileProjection::Threads { limit }),
-        crate::plan_cache::reads::relational_inputs::sql::VERIFY.to_owned(),
-    ]);
-    statements
 }
 
 /// The replica that is behind, looked at twice with what its redo waits for.

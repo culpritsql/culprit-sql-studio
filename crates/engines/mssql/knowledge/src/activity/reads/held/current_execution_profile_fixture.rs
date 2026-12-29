@@ -1,5 +1,8 @@
-use super::current_request_work_fixture as work;
+use super::{current_request_work_fixture as work, fixture::metadata as metadata_of_session};
+use crate::activity::reads::roster::fixture::poll;
 use crate::instance::fixture::{epoch, metadata};
+use crate::plan_cache::reads::cache_entry_memory::fixture::AT;
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::request_work::execution_profile::NativeExecutionFocus;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
@@ -12,6 +15,9 @@ use culprit_protocol::{
 pub const SELECTED_SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-profile-literal'";
 
 pub const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-profile-literal'" QueryHash="0x0123456789ABCDEF" QueryPlanHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="true" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="999" ActualExecutions="1" ActualCPUms="987" /></RunTimeInformation><TableScan><Object Database="[shop]" Schema="[dbo]" Table="[items]"/><Predicate><ScalarOperator ScalarString="[secret]='private-profile-literal'"/></Predicate></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+
+/// A seek for the same value.
+const SEEK: &str = r#"<SeekPredicates><SeekPredicateNew><SeekKeys><Prefix ScanType="EQ"><RangeColumns><ColumnReference Column="secret"/></RangeColumns><RangeExpressions><ScalarOperator ScalarString="'private-profile-literal'"/></RangeExpressions></Prefix></SeekKeys></SeekPredicateNew></SeekPredicates>"#;
 
 pub fn cache(at: &str, generation: i64) -> NativeRow {
     let row = replace(
@@ -145,6 +151,46 @@ pub fn profile(thread: i64, rows: i64) -> NativeRow {
         ("index_id", Val::Int(0)),
     ])
 }
+/// The poll that finds the running statement, the answer about its work, and this one.
+pub fn recordings() -> Vec<Answers> {
+    let running = replace(
+        &metadata_of_session(42),
+        &[
+            ("session_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
+            ("request_generation", Val::Text("2020-01-01T05:59:00.0030000".into())),
+            ("sql_handle", Val::Text("AABB".into())),
+            ("wait_type", Val::Text("CXCONSUMER".into())),
+            ("blocking_session_id", Val::Int(0)),
+        ],
+    );
+    let ran = |text: &str| text.replace("private-profile-literal", CUSTOMER_VALUE);
+    let (sql, xml) = (ran(SELECTED_SQL), ran(&XML.replace("</Predicate>", &format!("</Predicate>{SEEK}"))));
+    let bytes = |text: &str| Val::Int((text.encode_utf16().count() * 2) as i64);
+    let plan = replace(
+        &cache(AT, 4),
+        &[
+            ("plan_bytes", bytes(&xml)),
+            ("plan", Val::Text(xml)),
+            ("statement_bytes", bytes(&sql)),
+            ("source_text_bytes", bytes(&sql)),
+            ("text_prefix", Val::Text(sql.clone())),
+            ("statement", Val::Text(sql)),
+        ],
+    );
+    let context = crate::plan_cache::reads::cached_statements::context(&plan).unwrap();
+    let module = crate::plan_cache::reads::relational_inputs::fixture::binding_row(&context);
+    let mut answers = poll(vec![running]);
+    answers.extend([
+        (&["AS metadata_visibility"] as &[_], vec![layout(true, true)]),
+        (&["FROM sys.dm_exec_query_profiles p"], vec![profile(1, 1), profile(2, 9), guard()]),
+        (&["worker.worker_address=task.worker_address"], vec![task(AT, 1), task(AT, 2)]),
+        (&["sys.dm_exec_query_stats"], vec![plan]),
+        (&["@plans xml"], vec![module]),
+        (&["work_elapsed_ms"], vec![work::point(AT)]),
+    ]);
+    vec![answers]
+}
+
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![
         Ok(vec![metadata()]),

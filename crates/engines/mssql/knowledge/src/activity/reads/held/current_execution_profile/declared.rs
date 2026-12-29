@@ -1,0 +1,141 @@
+//! What the question about the running statement's operators declares.
+use super::profile_limit;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::{
+    activity::reads::held::{
+        current_request_work::point_sql, participants::payloads, telemetry::statements::execution_budget,
+        worker_starvation::sql as workers,
+    },
+    capture_recipes::{CaptureLimit, Reader, Selects},
+    dataset::{DatabaseAnalysis, PlainSubject, SAMPLES, Unscoped},
+    facts::definitions::current_work,
+    local_source::Detail,
+    plan_cache::reads::relational_inputs::sql::VERIFY,
+    plan_capture::layout,
+    platform::CATALOG_EDITIONS,
+    reads::{
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OwnRead, ReadId, ReadRow, Recipe,
+        Repeats, Shared, Texts, WithoutRights,
+    },
+    request_work::{
+        execution_profile::{
+            CURRENT_EXECUTION_PROFILE_SOURCE, MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators,
+            MssqlExecutionProfiles,
+        },
+        progress::reads::sql::{ProfileProjection, profiles_for},
+    },
+    rights,
+    safety::{Admission, DeclaredSql, activity::projections},
+    source_read::MssqlQuestion,
+};
+use culprit_model::{MeasurementScope, Result, derived_diagnosis::EvidenceUse};
+use culprit_protocol::{
+    CollectionBudget,
+    DefinitionContentKind::Expression,
+    DefinitionFields, RecipePurpose, StatementPayload,
+    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
+};
+
+/// What the operators of a running statement have done so far.
+pub struct CurrentExecutionProfile;
+
+impl DeclaredRecipe for CurrentExecutionProfile {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.current-execution-profile"),
+        version: 5,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: CATALOG_EDITIONS,
+        rights: rights::SERVER_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(execution_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Activity),
+            statements: |_, budget| Ok(statements(budget)),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        crate::activity::reads::held::current_execution_profile_fixture::recordings()
+    }
+}
+
+fn statements(budget: &CollectionBudget) -> Vec<String> {
+    let mut statements = projections(workers::of_request);
+    statements.extend([
+        point_sql(),
+        layout::Detail::ThreadProfiles.query(),
+        payloads::query(payloads::Kind::CurrentExecutionInputs),
+        profiles_for(ProfileProjection::Threads { limit: profile_limit(budget) }),
+        VERIFY.to_owned(),
+    ]);
+    statements
+}
+
+impl OwnRead for CurrentExecutionProfile {
+    const SELECTS: Selects = Selects::Question(MssqlQuestion::CurrentExecutionProfile);
+    const SOURCES: &'static [&'static str] = &[CURRENT_EXECUTION_PROFILE_SOURCE];
+    const READER: Reader = Reader::CurrentExecutionProfile;
+}
+
+impl FillsDataset for CurrentExecutionProfile {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::NeedsInput,
+        answered_by: None,
+        read_by: ScanUse::<DatabaseAnalysis>::EvidenceOnly(EvidenceUse::Incidents),
+    };
+}
+
+impl<Session: RequestSession, Lock: ActivityLock> ReadRow
+    for MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<RequestPoint<Session, Lock>>>
+{
+    const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
+        at: &[
+            "statement",
+            "work/current_plan/plan",
+            "profiles/operators/nodes/*/predicate",
+            "profiles/operators/nodes/*/seek_predicate",
+        ],
+        asked: &["focus/original/**"],
+        record: record_texts,
+        mask: |point, _| point.redact(),
+    });
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}
+
+fn record_texts<'a, Focus: StatementPayload>(
+    point: &'a MssqlCurrentExecutionProfilePoint<Focus>,
+    fields: &mut DefinitionFields<'a, '_>,
+) {
+    fields.add_request("focus/original", &*point.focus);
+    current_work(fields, &point.statement, point.work.as_deref());
+    let MssqlExecutionProfiles::Observed { operators: MssqlExecutionOperators::Observed { nodes, .. }, .. } =
+        &point.profiles
+    else {
+        return;
+    };
+    for (index, node) in nodes.iter().enumerate() {
+        let at = |side| format!("profiles/operators/nodes/{index}/{side}");
+        fields.add(Expression, at("predicate"), &node.predicate);
+        fields.add(Expression, at("seek_predicate"), &node.seek_predicate);
+    }
+}

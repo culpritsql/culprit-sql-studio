@@ -10,7 +10,7 @@ use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fi
     cache, guard, native_focus_for_role, native_focus_for_statement,
 };
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::{
-    focus_on, layout, native_focus, profile, replies, task,
+    layout, native_focus, profile, replies, task,
 };
 use culprit_mssql_knowledge::request_work::execution_profile::{CurrentExecutionProfileEvidence, ExecutionTaskContext};
 use culprit_protocol::{CollectionBudget, SourceShutdown};

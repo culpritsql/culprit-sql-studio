@@ -57,7 +57,6 @@ macro_rules! declare_datasets {
             TaskSpace,
             QueryCompilation,
             CompilerAdmission,
-            CurrentExecutionProfile,
             CachedRuntime,
             CachedDefinitions,
             // The reads of the table.

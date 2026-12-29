@@ -75,7 +75,7 @@ pub(super) fn row(dataset: MssqlDataset) -> DatasetFacts {
 fn written_here(dataset: MssqlDataset) -> DatasetFacts {
     match dataset {
         datasets_of_reads!() => unreachable!("the read has them"),
-        MssqlDataset::CompilerAdmission | MssqlDataset::CurrentExecutionProfile => DatasetFacts {
+        MssqlDataset::CompilerAdmission => DatasetFacts {
             streams: SAMPLES,
             plain_subject: PlainSubject::Any,
             complete_without_scope: true,

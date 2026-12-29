@@ -1,8 +1,7 @@
 use super::{Reader as HeldReader, *};
 use crate::activity::current_execution_profile::tests as native;
 use crate::read::ReadError;
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::Val;
+use crate::resources::test_support::FakeRead;
 use culprit_mssql_knowledge::request_work::execution_profile::NativeExecutionFocus;
 use culprit_protocol::CollectionStop;
 use std::sync::atomic::Ordering;
@@ -93,43 +92,4 @@ async fn retry_failure_retires_the_completed_point_before_another_native_read() 
     assert!(!reader.verify().await.unwrap());
     assert_eq!(reader.query_count(), 15);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-}
-
-pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
-    const AT: &str = "2020-01-01T06:00:00Z";
-    let focus =
-        native::focus_on(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::origin_on(
-            &owner(server).await,
-            None,
-        ));
-    let now = |row| {
-        let times = [("observed_at", Val::Text(AT.into())), ("profiles_observed_from", Val::Text(AT.into()))];
-        server.reports(&replace(&row, &times))
-    };
-    let plan = culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::cache(AT, 4);
-    let module = culprit_mssql_knowledge::plan_cache::reads::relational_inputs::fixture::binding_row(
-        &crate::cached_statements::context(&plan).unwrap(),
-    );
-    let session = server.answering(vec![
-        (&["AS metadata_visibility"], vec![now(native::layout(true, true))]),
-        (
-            &["FROM sys.dm_exec_query_profiles p"],
-            vec![
-                now(native::profile(1, 1)),
-                now(native::profile(2, 9)),
-                now(culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::guard()),
-            ],
-        ),
-        (&["worker.worker_address=task.worker_address"], vec![now(native::task(AT, 1)), now(native::task(AT, 2))]),
-        (&["sys.dm_exec_query_stats"], vec![plan]),
-        (&["@plans xml"], vec![module]),
-        (
-            &["work_elapsed_ms"],
-            vec![now(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(AT))],
-        ),
-    ]);
-    let sources = |read: &culprit_mssql_knowledge::request_work::execution_profile::ExecutionProfileRead| {
-        vec![read.coverage().source]
-    };
-    capture(read, focus, session, sources).await
 }

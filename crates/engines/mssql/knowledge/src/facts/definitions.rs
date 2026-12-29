@@ -1,14 +1,9 @@
 //! Nested native payload paths in authenticated SQL Server facts.
-use super::{
-    MssqlCurrentExecutionProfilePoint, PageTaskHolderObservation, PageWaitObservation, PageWaitWriterObservation,
-};
-use crate::request_work::{
-    execution_profile::{MssqlExecutionOperators, MssqlExecutionProfiles},
-    original::MssqlCurrentRequestWork,
-};
+use super::{PageTaskHolderObservation, PageWaitObservation, PageWaitWriterObservation};
+use crate::request_work::original::MssqlCurrentRequestWork;
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::{
-    DefinitionContentKind::{Expression, Plan, Sql},
+    DefinitionContentKind::{Plan, Sql},
     DefinitionFields, StatementPayload,
 };
 
@@ -50,7 +45,7 @@ impl<Request: StatementPayload> PageWaitWriterObservation<Request> {
     }
 }
 
-pub(super) fn current_work<'a>(
+pub(crate) fn current_work<'a>(
     fields: &mut DefinitionFields<'a, '_>,
     statement: &'a DefinitionPayload,
     work: Option<&'a MssqlCurrentRequestWork>,
@@ -60,25 +55,5 @@ pub(super) fn current_work<'a>(
         && let Some(shown) = work.current_plan.shown()
     {
         fields.add(Plan, "work/current_plan/plan", shown.plan);
-    }
-}
-
-impl<Focus: StatementPayload> MssqlCurrentExecutionProfilePoint<Focus> {
-    pub(super) fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
-        fields.add_request("focus/original", &*self.focus);
-        current_work(fields, &self.statement, self.work.as_deref());
-        let MssqlExecutionProfiles::Observed { operators: MssqlExecutionOperators::Observed { nodes, .. }, .. } =
-            &self.profiles
-        else {
-            return;
-        };
-        for (index, node) in nodes.iter().enumerate() {
-            fields.add(Expression, format_args!("profiles/operators/nodes/{index}/predicate"), &node.predicate);
-            fields.add(
-                Expression,
-                format_args!("profiles/operators/nodes/{index}/seek_predicate"),
-                &node.seek_predicate,
-            );
-        }
     }
 }

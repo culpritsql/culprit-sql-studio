@@ -131,7 +131,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
     match read.reader() {
         Reader::Declared(_) => unreachable!("the Provider Roster plays what it recorded"),
         Reader::AgentJobs => frozen::agent_jobs(read).await,
-        Reader::BackupHistory | Reader::WorkerStarvation => {
+        Reader::BackupHistory | Reader::CurrentExecutionProfile | Reader::WorkerStarvation => {
             unreachable!("the Provider Roster plays what it recorded")
         }
         Reader::ChangeCapture => frozen::change_capture(read).await,
@@ -164,9 +164,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
             .await
         }
         Reader::Counters => frozen::counters(read).await,
-        Reader::CurrentExecutionProfile => {
-            held(read, async |server| vec![current_execution_profile::script(read, server).await]).await
-        }
         Reader::CurrentRequestWork => {
             held(read, async |server| vec![current_request_work::script(read, server).await]).await
         }
