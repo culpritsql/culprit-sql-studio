@@ -247,6 +247,25 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The server doesn't refuse this one. So a read that depends on it and doesn't say so would just answer less.
+#[tokio::test]
+async fn a_read_that_needs_to_see_definitions_declares_the_right() {
+    let without = Lacks { right: Lacks::DEFINITION, already_for_the_proof: false };
+    let answer = async |read, server: &Recorded, lacks| {
+        let answer = play(read, server, lacks).await.answer;
+        answer.map(|(capture, records)| (coverage(&capture).to_vec(), records.len())).ok()
+    };
+    let mut wrong = Vec::new();
+    for (read, servers) in recorded() {
+        for server in servers.iter().filter(|server| !server.rights(read).contains(&without)) {
+            if answer(read, server, None).await != answer(read, server, Some(without)).await {
+                wrong.push(format!("{} on {:?} needs {}", read.id, server.product, without.right));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 fn names(error: &Error, lacks: Lacks) -> bool {
     let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
     matches!(refusal, Some(SourceRefusal::MissingRight { rights }) if has(rights, lacks))
