@@ -89,7 +89,7 @@ impl HourIncident {
         Self::all().find(|kind| kind.looks_at.contains(&measure)).unwrap_or(&time::INCIDENT)
     }
 
-    pub(crate) fn all() -> impl Iterator<Item = &'static Self> {
+    pub fn all() -> impl Iterator<Item = &'static Self> {
         KINDS.iter().copied()
     }
 

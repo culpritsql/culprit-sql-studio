@@ -5,6 +5,7 @@
 use super::{DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, Original, SourceReadQuestion, original};
 use crate::telemetry::{DiagnosticOriginalCondition, EngineSignal, ProviderIncident};
 use culprit_check_kit::{incident_limit::RepeatedFailure, test_support::saved_cases};
+use culprit_checks::work_share::incident::HourIncident;
 use culprit_model::{ActivityKey, EngineId, workload::heavy::HeavyMeasure};
 use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
 use culprit_protocol::{
@@ -17,7 +18,7 @@ use std::collections::BTreeSet;
 /// What such an incident looks like, whichever engine it is.
 fn shared(trigger: SharedTrigger, key: &ActivityKey) -> DiagnosticSignal {
     let recorded = |condition| recorded(condition, key);
-    let hour = |measure| {
+    let hour = |measure: HeavyMeasure| {
         let query = culprit_model::NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() };
         let mut opened = crate::test_support::failing_hour(query).0.heavy.remove(0);
         opened.work[0].measure = measure;
@@ -40,8 +41,8 @@ fn shared(trigger: SharedTrigger, key: &ActivityKey) -> DiagnosticSignal {
             let RepeatedFailure { error, statement } = RepeatedFailure { error: "701".into(), statement: None };
             recorded(DiagnosticOriginalCondition::RepeatedFailure { error, statement })
         }
-        SharedTrigger::HeavyStatement => hour(HeavyMeasure::Elapsed),
-        SharedTrigger::FailingStatement => hour(HeavyMeasure::FailedRuns),
+        // An hour of a statement shows every other kind.
+        _ => hour(HourIncident::all().find(|kind| kind.trigger == trigger).unwrap().looks_at[0]),
     }
 }
 
