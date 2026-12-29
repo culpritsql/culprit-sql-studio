@@ -126,6 +126,7 @@ pub trait NativeDatasetRules: Copy {
     fn streams(self) -> &'static [TelemetryStream];
     fn permits_plain_capture(self) -> bool;
     fn retained_point_family(self) -> Option<RetainedPointFamily>;
+    fn repeats_every(self) -> Option<u32>;
 }
 
 impl<D: Serialize> DatasetFields<D> {

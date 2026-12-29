@@ -60,6 +60,10 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
         }
     }
 
+    fn repeats_every(_: MysqlCaptureDataset) -> Option<u32> {
+        None
+    }
+
     fn admits_incident_original(dataset: MysqlCaptureDataset) -> bool {
         matches!(dataset, MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)
     }

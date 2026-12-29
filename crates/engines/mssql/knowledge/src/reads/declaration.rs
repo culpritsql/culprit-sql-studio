@@ -149,6 +149,15 @@ pub enum Repeats {
     WhenAsked,
 }
 
+impl Repeats {
+    pub(crate) const fn seconds(self) -> Option<u32> {
+        match self {
+            Self::EverySeconds(seconds) => Some(seconds),
+            Self::WhenAsked => None,
+        }
+    }
+}
+
 /// Whether a saved row counts without the process of the server that it came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Process {

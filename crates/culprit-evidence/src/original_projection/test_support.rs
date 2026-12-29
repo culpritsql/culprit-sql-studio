@@ -19,6 +19,9 @@ impl NativeDatasetRules for NoNativeDataset {
     fn streams(self) -> &'static [TelemetryStream] {
         match self {}
     }
+    fn repeats_every(self) -> Option<u32> {
+        match self {}
+    }
     fn permits_plain_capture(self) -> bool {
         match self {}
     }

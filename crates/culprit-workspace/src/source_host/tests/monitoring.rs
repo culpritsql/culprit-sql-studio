@@ -4,7 +4,8 @@ use crate::{
     TelemetryProvider, TelemetryRequest,
 };
 use culprit_collector_host::fleet::enrollment::{
-    self, CAPACITY_UNITS, CATALOG_PERIOD_SECONDS, STANDARD_PERIOD_SECONDS, STATISTICS_PERIOD_SECONDS, SchedulingScope,
+    self, CAPACITY_UNITS, CATALOG_PERIOD_SECONDS, QUERY_STEP_SECONDS, STANDARD_PERIOD_SECONDS,
+    STATISTICS_PERIOD_SECONDS, SchedulingScope,
 };
 use culprit_collector_host::fleet::scheduler::{RESOURCE_GAP, minimum_collection_slot};
 use culprit_core::LiveState;
@@ -19,8 +20,9 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
+use culprit_mssql::capture_recipes::DECLARED;
 use culprit_mssql::dataset::MssqlDataset;
-use culprit_mssql::reads::{DeclaredRead, Repeats};
+use culprit_mssql::reads::{Repeats, Tried};
 use culprit_native_collector::collector::analytical::test_support::QualificationFixture;
 use culprit_native_collector::collector::analytical::test_support::QualificationFixtureCase;
 use culprit_native_collector::collector::fleet::{FleetBackend, FleetJournal, FleetRunner};
@@ -903,13 +905,32 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         "mssql.triggers",
         "mssql.wait-counters",
     ];
+    let period =
+        |id: &str| plan.summary.automatic.iter().find(|entry| entry.recipe_id == id).map(|entry| entry.every_seconds);
+    // What each read had before it said so itself.
+    for id in &expected {
+        let before = match *id {
+            "mssql.activity" | "mssql.deadlock-history" => MIN_ACTIVITY_POLL_SECONDS,
+            "mssql.query-history" => QUERY_STEP_SECONDS,
+            "mssql.statistics" => STATISTICS_PERIOD_SECONDS,
+            "mssql.check-constraints"
+            | "mssql.columns"
+            | "mssql.foreign-keys"
+            | "mssql.indexes"
+            | "mssql.objects"
+            | "mssql.partitions"
+            | "mssql.tables"
+            | "mssql.triggers" => CATALOG_PERIOD_SECONDS,
+            _ => STANDARD_PERIOD_SECONDS,
+        };
+        assert_eq!(period(id), Some(before), "{id}");
+    }
     // A read of SQL Server's table says itself whether a new connection reads it, and how often.
-    for read in DeclaredRead::ALL {
-        let recipe = read.recipe();
-        if let Repeats::EverySeconds(seconds) = recipe.repeats {
-            expected.push(recipe.id);
-            let period = plan.summary.automatic.iter().find(|entry| entry.recipe_id == recipe.id);
-            assert_eq!(period.map(|entry| u64::from(entry.every_seconds)), Some(seconds.into()), "{}", recipe.id);
+    let baselines = DECLARED.iter().filter(|read| read.subjects.contains(&RecipeSubject::Database));
+    for read in baselines.filter_map(|read| Tried::of(read.id)) {
+        if let Repeats::EverySeconds(seconds) = read.repeats {
+            expected.push(read.id);
+            assert_eq!(period(read.id), Some(seconds), "{}", read.id);
         }
     }
     expected.sort_unstable();
@@ -937,6 +958,14 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     };
     config.inventory.targets.push(shared_target);
     let with_instance = Enrollment::resolve(&workspace, &config).unwrap();
+    let shared = |id: &str| {
+        let found = with_instance.summary.automatic.iter().find(|entry| entry.recipe_id == id);
+        found.map(|entry| entry.every_seconds)
+    };
+    assert_eq!(shared("mssql.system-health-deadlocks"), Some(MIN_ACTIVITY_POLL_SECONDS));
+    for id in ["mssql.instance-wait-counters", "mssql.memory-failures", "mssql.shared-operational"] {
+        assert_eq!(shared(id), Some(STANDARD_PERIOD_SECONDS), "{id}");
+    }
     let mut instance_enrolled: Vec<&str> = with_instance
         .summary
         .automatic

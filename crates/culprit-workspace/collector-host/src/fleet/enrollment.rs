@@ -2,7 +2,8 @@
 use super::scheduler::{FleetSchedule, ScheduleClass, ScheduledCollection, native_reservation};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::{
-    CollectionBudget, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, collector_fleet::MIN_ACTIVITY_POLL_SECONDS,
+    CollectionBudget, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, NativeDatasetRules,
+    collector_fleet::MIN_ACTIVITY_POLL_SECONDS,
 };
 use std::time::Duration;
 
@@ -13,13 +14,17 @@ pub const STATISTICS_PERIOD_SECONDS: u32 = 3_600;
 const MAX_STANDARD_PERIOD_SECONDS: u32 = 86_400;
 pub const CAPACITY_UNITS: u64 = 1_000_000;
 
-pub fn preferred_period<N>(collection: &ScheduledCollection<N>, budget: &CollectionBudget) -> u32 {
+/// The read of an engine's own dataset says itself how often it repeats. What several engines read has one time for all.
+pub fn preferred_period<N: NativeDatasetRules>(collection: &ScheduledCollection<N>, budget: &CollectionBudget) -> u32 {
     if ScheduleClass::for_read(collection, budget) == ScheduleClass::Incident {
         return MIN_ACTIVITY_POLL_SECONDS;
     }
     match collection {
         // Discovery and the first closed interval each need a turn.
         ScheduledCollection::QueryHistory { .. } => QUERY_STEP_SECONDS,
+        ScheduledCollection::Snapshot { dataset: DatasetFields::Native(dataset) } => {
+            dataset.repeats_every().unwrap_or(STANDARD_PERIOD_SECONDS)
+        }
         ScheduledCollection::Snapshot { dataset: DatasetFields::Statistics } => STATISTICS_PERIOD_SECONDS,
         ScheduledCollection::Snapshot { dataset }
             if dataset.supports_standalone_catalog() || matches!(dataset, DatasetFields::Objects) =>

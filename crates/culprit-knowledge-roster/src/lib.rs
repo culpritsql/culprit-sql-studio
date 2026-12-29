@@ -1377,6 +1377,10 @@ macro_rules! engine_datasets {
             fn retained_point_family(self) -> Option<::culprit_protocol::RetainedPointFamily> {
                 match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), }
             }
+
+            fn repeats_every(self) -> Option<u32> {
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::repeats_every(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::repeats_every(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::repeats_every(own), }
+            }
         }
 
         #[cfg(feature = "mssql")]

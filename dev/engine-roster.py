@@ -1293,6 +1293,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *dataset("fn permits_plain_capture(self) -> bool", "permits_plain_capture(own)"),
             "",
             *dataset("fn retained_point_family(self) -> Option<::culprit_protocol::RetainedPointFamily>", "retained_point_family(own)"),
+            "",
+            *dataset("fn repeats_every(self) -> Option<u32>", "repeats_every(own)"),
             "        }",
             *lifted("dataset"),
             "",

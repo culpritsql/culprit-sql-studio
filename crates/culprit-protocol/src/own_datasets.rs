@@ -29,6 +29,9 @@ pub trait OwnDatasets: FactOwner {
     /// Which history its points belong to. `None` if nobody reads them over time.
     fn retained_point_family(dataset: Self::Dataset) -> Option<RetainedPointFamily>;
 
+    /// How many seconds pass until a collector reads it again by itself. `None` leaves the time to the collector.
+    fn repeats_every(dataset: Self::Dataset) -> Option<u32>;
+
     /// Whether one of its captures can be the original of an incident.
     fn admits_incident_original(dataset: Self::Dataset) -> bool;
 

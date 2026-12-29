@@ -203,6 +203,15 @@ macro_rules! declare_reads {
             }
         }
 
+        /// How often a collector reads the dataset by itself.
+        pub(crate) fn repeats_every(dataset: MssqlDataset) -> Option<u32> {
+            match dataset {
+                $(MssqlDataset::$dataset => <$read as DeclaredRecipe>::RECIPE.repeats.seconds(),)*
+                $(MssqlDataset::$own => <$own_read as DeclaredRecipe>::RECIPE.repeats.seconds(),)*
+                _ => None,
+            }
+        }
+
         /// The datasets of the table, for a `match` that also has others.
         macro_rules! datasets_of_reads {
             () => { $(MssqlDataset::$dataset)|* $(| MssqlDataset::$own)* };

@@ -136,6 +136,10 @@ impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
             .then_some(RetainedPointFamily::Commit)
     }
 
+    fn repeats_every(dataset: MssqlDataset) -> Option<u32> {
+        crate::reads::repeats_every(dataset)
+    }
+
     fn admits_incident_original(dataset: MssqlDataset) -> bool {
         dataset.incident_family().is_some()
     }

@@ -37,6 +37,10 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnDatasets
         }
     }
 
+    fn repeats_every(_: PostgresDataset) -> Option<u32> {
+        None
+    }
+
     fn admits_incident_original(_: PostgresDataset) -> bool {
         false
     }
