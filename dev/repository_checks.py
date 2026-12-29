@@ -37,6 +37,7 @@ CHECKS = {
     "package boundaries": (*PYTHON, "dev/check-boundaries.py"),
     "forgotten steps of a new shared check": (*PYTHON, "dev/shared_check_trial.py", SCRATCH),
     "code format": ("cargo", "fmt", "--all", "--check"),
+    "SQL Server's table of reads": (*PYTHON, "dev/declared_reads.py"),
     "budgets only go down": (*PYTHON, "dev/budgets.py"),
     "every test runs in some job": (*PYTHON, "dev/gated_tests.py"),
     "warehouse reads": (*PYTHON, "dev/warehouse-read-boundary.py", "--self-test"),

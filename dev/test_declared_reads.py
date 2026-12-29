@@ -1,0 +1,84 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import declared_reads as guard
+
+TABLE = """
+macro_rules! every_read {
+    ($take:ident) => {
+        $take! {
+            // Gone = point crate::catalog::gone::Gone => MssqlGone(crate::Gone);
+            Tables = point crate::catalog::tables::Tables => MssqlTable(crate::Table);
+            Plans = paged crate::plans::Plans
+                => MssqlPlan(crate::Plan);
+        }
+    };
+}
+"""
+DECLARATION = """
+pub trait DatasetRead: Send {
+    type Row: ReadRow;
+    /// Nothing here has a default = none.
+    const RECIPE: Recipe;
+    fn recordings() -> Vec<Answers>;
+}
+pub trait PagedRead {
+    type Stream: Stream<Header = Self::Header> + 'static;
+}
+
+#[derive(Clone, Copy)]
+pub enum Shared {
+    Never,
+}
+
+pub struct Recipe {
+    pub shared: Shared,
+}
+"""
+
+
+class DeclaredReadTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.write("reads.rs", TABLE)
+        self.write("reads/declaration.rs", DECLARATION)
+        self.write("catalog/tables.rs", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn a() {}\n}\n")
+        self.write("plans.rs", "#[cfg(test)]\nmod tests;\n")
+        self.write("plans/tests.rs", "#[tokio::test]\nasync fn a() {}\n")
+
+    def write(self, name, text):
+        path = self.root / guard.KNOWLEDGE / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def test_a_read_has_tests_in_its_file_or_its_folder(self):
+        self.assertEqual(guard.reads(self.root), {"Tables": "catalog::tables", "Plans": "plans"})
+        self.assertEqual(guard.without_tests(self.root), [])
+        self.write("plans/tests.rs", "// #[test]\nfn a() {}\n")
+        self.write("catalog/tables.rs", 'const A: &str = "#[test]";\n')
+        said = guard.without_tests(self.root)
+        self.assertEqual([line.split(":")[0] for line in said], ["Tables", "Plans"])
+
+    def test_a_table_that_the_guard_cannot_read_fails(self):
+        self.write("reads.rs", "every_read! { a new form }\n")
+        with self.assertRaisesRegex(ValueError, "found no read in the table"):
+            guard.without_tests(self.root)
+
+    def test_nothing_that_a_read_says_about_itself_has_a_default(self):
+        self.assertEqual(guard.with_defaults(self.root), [])
+        for old, new, said in [
+            ("const RECIPE: Recipe;", "const RECIPE: Recipe = Recipe::PLAIN;", "DatasetRead::RECIPE has a default"),
+            ("Vec<Answers>;", "Vec<Answers> { vec![] }", "DatasetRead::recordings has a default"),
+            ("+ 'static;", "+ 'static = Whole;", "PagedRead::Stream has a default"),
+            ("Clone, Copy", "Clone, Copy, Default", "a type has a default"),
+        ]:
+            with self.subTest(said):
+                self.write("reads/declaration.rs", DECLARATION.replace(old, new))
+                self.assertEqual([line.split(": ")[1] for line in guard.with_defaults(self.root)], [said])
+
+
+if __name__ == "__main__":
+    unittest.main()
