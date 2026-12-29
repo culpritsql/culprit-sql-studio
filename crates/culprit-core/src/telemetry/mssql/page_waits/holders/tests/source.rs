@@ -9,11 +9,11 @@ use crate::telemetry::{
 use culprit_model::error::Result;
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION};
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{
     MappedPageIdentity, PageWaitRelation, PageWaitRequestState, focus, holders::PageTaskHolderRelation,
     writers::PageWriterTargetState,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::{CollectionBudget, NativeRecordIdentity, SourcePartition};
 

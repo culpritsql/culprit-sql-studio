@@ -8,6 +8,7 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::{
     memory::{
         CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, MAX_CACHE_ENTRY_STATEMENTS,
@@ -16,7 +17,7 @@ use culprit_mssql::plan_cache::{
     runtime::CachedStatementContext,
 };
 use culprit_mssql::read_sources::query_store::CACHE_ENTRY_MEMORY;
-use culprit_mssql_portable::{capture::MssqlDataset, reports::statements::Twins};
+use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::TelemetryRange;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

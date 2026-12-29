@@ -115,7 +115,7 @@ mod tests {
     use crate::test_support::captures;
     use culprit_model::EngineId;
     use culprit_model::error_detail::DeliveryProblem;
-    use culprit_mssql_portable::capture::MssqlDataset;
+    use culprit_mssql::dataset::MssqlDataset;
     use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset;
     use culprit_postgres_knowledge::source_question::PostgresDataset;
 

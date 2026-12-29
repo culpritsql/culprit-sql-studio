@@ -1,4 +1,5 @@
 use super::{AnswerRows, invalid, while_readable};
+use crate::dataset::MssqlDataset;
 use crate::{
     query_store::{
         definitions::ReferencedPlan,
@@ -17,7 +18,7 @@ use crate::{
     },
 };
 use culprit_model::{EngineId, NativePlanIdentity, Roster, SourceState, TelemetryInterval};
-use culprit_mssql_portable::{PROFILE, capture::MssqlDataset};
+use culprit_mssql_portable::PROFILE;
 use culprit_protocol::{
     CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream,
     derived_diagnosis::explanation::IncidentExplanation,

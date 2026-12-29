@@ -4,6 +4,7 @@ mod record;
 pub mod scan;
 
 use super::activity::ActivitySource;
+use crate::dataset::MssqlDataset;
 use crate::{
     activity::{MssqlActivityPoint, locks::MssqlActivityLock, session_context::MssqlSessionContext},
     facts::snapshot::FactIn,
@@ -12,7 +13,7 @@ use culprit_model::{
     EngineAccess, EngineOwners, Result, SourceContinuity, SourceState, StateSourceCoverage,
     error_detail::DeliveryProblem,
 };
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivitySnapshotDescription, CapturedRange, CollectionTarget, DatasetFields, DiagnosticCaptureRef,
     NativeReadContext, ObservedSample, ObservedSourceId, SourcePartition, StateSnapshotDescription, TelemetryRange,

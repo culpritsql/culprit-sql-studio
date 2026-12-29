@@ -18,12 +18,12 @@ use culprit_model::{
     plan::digest,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests};
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::collector_fleet::MissingIdentity;

@@ -19,7 +19,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_native_collector::collector::analytical::test_support::QualificationFixture;
 use culprit_native_collector::collector::analytical::test_support::QualificationFixtureCase;
 use culprit_native_collector::collector::fleet::{FleetBackend, FleetJournal, FleetRunner};

@@ -38,6 +38,7 @@ fn export_engine_declarations() {
 
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::dataset::MssqlDataset::export(&config).unwrap();
     crate::diagnostic_incident::MssqlIncidentFamily::export(&config).unwrap();
     crate::own_reports::MssqlReport::export(&config).unwrap();
     crate::catalog::tables::MssqlTableIndexOperation::export(&config).unwrap();

@@ -1,10 +1,10 @@
 use super::super::{MssqlReport, page_task_holders, page_wait_writers};
+use crate::dataset::MssqlDataset;
 use crate::test_support::{
     page_waits::{self, SOURCE},
     saved::{Fact, Read, Row, Source, admitted, capture},
 };
 use culprit_model::{NativeIdentity, Result, SourceState};
-use culprit_mssql_portable::capture::MssqlDataset;
 
 /// Only one unqualified answer to the declared question belongs to a focused follow-up.
 fn focused_answer(source: &Source, row: Row, explain: impl Fn(&Read<'_>) -> Result<MssqlReport>) -> MssqlReport {

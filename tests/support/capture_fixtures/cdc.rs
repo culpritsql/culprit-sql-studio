@@ -5,13 +5,13 @@ pub use culprit_core::telemetry::fixture::cases::CdcCase;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::operations::cdc::{
     MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
     MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
 };
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
-use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = crate::capture_fixtures::change_capture::context(case != CdcCase::Secondary);

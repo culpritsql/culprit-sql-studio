@@ -16,9 +16,9 @@ use crate::telemetry::{
 };
 use crate::telemetry::{EngineFocus, MssqlDiagnosticFocus};
 use culprit_model::{DatabaseIdentity, ErrorCode};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::mssql_request_statement_identity;
 use culprit_mssql::request_work::page_waits::capture::{AskedRequests, can_be_asked};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::MissingIdentity};
 
 struct PopulationCase {

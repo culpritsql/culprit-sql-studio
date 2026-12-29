@@ -9,6 +9,7 @@ use crate::{
     },
 };
 use culprit_model::identity::ScanReference;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     catalog::{
         index_operations::contention::{
@@ -27,7 +28,7 @@ use culprit_mssql::{
     snapshot_facts::MssqlSnapshotFacts,
     suspect_pages::SuspectPagesRead,
 };
-use culprit_mssql_portable::{capture::MssqlDataset, plan::MssqlObjectIdentity, reports::page_holders::AskedRequests};
+use culprit_mssql_portable::{plan::MssqlObjectIdentity, reports::page_holders::AskedRequests};
 use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
 
 pub(crate) type MssqlFact =

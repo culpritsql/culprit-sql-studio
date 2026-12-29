@@ -17,10 +17,10 @@ use crate::telemetry::{
 };
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
 use culprit_model::{ComponentVersion, SharedResourceIdentity, SharedResourceKind, UtcInstant};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::session_read::{
     NativeReadSettlement, NativeReadWorkIssue, qualification::accounting::RecordedSessionWork,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::RecipePurpose;

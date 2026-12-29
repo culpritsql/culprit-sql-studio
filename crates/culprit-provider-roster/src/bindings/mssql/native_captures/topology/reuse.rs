@@ -1,7 +1,7 @@
 //! An owned index rebuild withdraws the native mapping while the original quiet capture stays replayable.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::*;
 use culprit_model::coverage::SourceOutcome;

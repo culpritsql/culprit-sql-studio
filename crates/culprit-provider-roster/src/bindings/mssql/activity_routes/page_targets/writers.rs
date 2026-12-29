@@ -5,7 +5,7 @@ use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestS
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::writer_focus;
 use crate::mssql::MssqlBinding;

@@ -4,11 +4,11 @@ use crate::telemetry::{
     TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{
     MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageIdentity, PageTargetIdentityBasis,
     PageTargetScope, PageWaitTargetKind, focus,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{ActivityWaitOwner, CollectionTarget, SourcePartition};
 
 fn shared_observation() -> PageWaitObservation {

@@ -3,7 +3,8 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_protocol::recipes::RecipeSubject;
 
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::{MssqlBinding, MssqlProvider};
 use crate::mssql::telemetry::*;

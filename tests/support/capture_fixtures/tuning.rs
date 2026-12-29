@@ -10,10 +10,10 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::workload_advice::originals::{
     NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 use culprit_protocol::SourcePartition;
 use serde_json::{Map, Value};

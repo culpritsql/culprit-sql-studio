@@ -10,6 +10,7 @@ use culprit_check_kit::{
 use culprit_model::{
     CaptureIdentity, Counter, SourceContinuity, StateSourceCoverage, coverage::SourceState, engine_access::EngineAccess,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     own_reports::{MssqlReport, MssqlReportKind},
     plan_cache::runtime::{
@@ -19,7 +20,7 @@ use culprit_mssql::{
     },
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
 };
-use culprit_mssql_portable::{capture::MssqlDataset, reports::statements::CachedStatementIdentity};
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::CollectionTarget;
 
 fn runtime_read(spilled: u64) -> CachedRuntimeRead {

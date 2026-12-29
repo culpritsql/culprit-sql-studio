@@ -1,6 +1,7 @@
 //! Qualify the retained parent before a grant lookup, and bind its exact native participant closure on return.
 
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::CaptureBinding;
 use crate::mssql::telemetry::{NativeDataset, SnapshotInput, *};

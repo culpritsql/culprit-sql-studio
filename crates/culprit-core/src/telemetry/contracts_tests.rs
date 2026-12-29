@@ -20,7 +20,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_mssql::catalog::check_constraints::MssqlCheckConstraint;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsFormat;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};

@@ -21,12 +21,12 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::definitions::scope::retained_plan_proofs_match;
 use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition},
     runtime::CachedStatementContext,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_plans::insights::PlanInsight;
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};

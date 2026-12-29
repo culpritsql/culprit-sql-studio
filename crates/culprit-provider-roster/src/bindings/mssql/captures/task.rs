@@ -4,11 +4,12 @@ use super::{CaptureBinding, MssqlFact, bind_activity_point};
 use crate::mssql::telemetry::*;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::error::Result;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     activity::reads::held::telemetry::resources::TaskSpaceRequest, request_work::task_space::TaskSpaceRead,
     row::invalid_data,
 };
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 pub(crate) fn bind_task_space_snapshot(
     read: culprit_mssql::request_work::task_space::NativeTaskSpaceSnapshot,

@@ -1,7 +1,7 @@
 //! Scope native optimizer advice to the same database and retain association and visibility gaps.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::capture_binding::{CaptureBinding, require_snapshot};
 use super::{EngineFact, MssqlFact};

@@ -1,11 +1,11 @@
 //! Validate the declared population once against the pool's current membership and native clock.
 //! Instance counters keep their native scope. They are never a selected database allocation.
 use super::{MssqlPoolCurrentAuthority, lent_authority};
+use crate::dataset::MssqlDataset;
 use crate::facts::snapshot::FactIn;
 use crate::read_sources::resources::{FILE_LATENCY, TEMP_CAPACITY};
 use crate::resources::sample::{ResourcePoint, ResourceSample};
 use culprit_model::{ObservationBounds, Result, StateSourceCoverage};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionStop, DatasetFields, StateSnapshotDescription,
     captured_snapshot::population,

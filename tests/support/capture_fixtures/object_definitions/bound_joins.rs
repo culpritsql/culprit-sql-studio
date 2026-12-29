@@ -6,10 +6,10 @@ use super::{
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::definitions::MssqlRelationalInputBinding;
 use culprit_mssql::plan_cache::definitions::scope::{bind_cached_relational_inputs, bind_retained_relational_inputs};
 use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;
 use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 use culprit_mssql_portable::plan::{

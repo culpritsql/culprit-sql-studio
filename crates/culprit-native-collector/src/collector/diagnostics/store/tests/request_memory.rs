@@ -6,8 +6,8 @@ use crate::capture_fixtures::investigations::memory::request_memory_investigatio
 use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits,
     SourceWorkState, collector_fleet::ActivityPolicy,

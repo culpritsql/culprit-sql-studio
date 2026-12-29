@@ -15,7 +15,7 @@ use culprit_evidence::{
 };
 use culprit_model::{Result, SourceState};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::sync::Arc;

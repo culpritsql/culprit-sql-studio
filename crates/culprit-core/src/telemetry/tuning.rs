@@ -15,8 +15,8 @@ use {
         plan::{DefinitionPayload, REDACTION_VERSION},
         time::SourceContinuity,
     },
+    culprit_mssql::dataset::MssqlDataset,
     culprit_mssql::workload_advice::originals::{NativeForcedPlan, NativeQueryHint},
-    culprit_mssql_portable::capture::MssqlDataset,
     culprit_protocol::DefinitionContentKind,
 };
 

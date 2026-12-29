@@ -5,7 +5,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     plan::digest,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::{
     CollectionStatus, CollectionTarget, DiagnosticCaptureRef, OutboxCaptureState, SourceShutdown,
     collector_fleet::DiagnosticAttemptReceipt,

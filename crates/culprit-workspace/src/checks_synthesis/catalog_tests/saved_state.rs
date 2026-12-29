@@ -11,8 +11,8 @@ use culprit_mssql::catalog::{
     missing_indexes::MssqlMissingIndexSnapshot,
     tables::{MssqlTableSizeSource, MssqlTableSnapshot},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
-use culprit_mssql_portable::capture::MssqlDataset;
 
 const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
 

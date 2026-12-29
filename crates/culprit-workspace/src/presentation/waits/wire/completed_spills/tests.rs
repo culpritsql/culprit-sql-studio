@@ -16,6 +16,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{coverage::SourceState, error::ErrorCode, identity::DatabaseIdentity};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::runtime::read::{CachedRuntimeReadOrigin, cached_statement_read_id};
 use culprit_mssql::{
     own_reports::completed_spills::try_shown,
@@ -25,7 +26,6 @@ use culprit_mssql::{
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
     presentation::CompletedSpillReference,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 

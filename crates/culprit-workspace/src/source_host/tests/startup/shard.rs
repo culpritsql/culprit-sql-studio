@@ -23,8 +23,8 @@ use culprit_model::{
     Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::StateSourceCoverage,
     native_counters::NativeCounterSample,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::summary::PlanCacheSummary;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::delivery::file_sink::FileTelemetrySink;
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;

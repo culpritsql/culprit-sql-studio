@@ -1,6 +1,7 @@
 //! Requests that wait for the memory to compile: from a scan, from one saved capture, and as text and JSON. Nothing here
 //! borrows the statements of the scan or the host's clock.
 use super::{MssqlReport, explained};
+use crate::dataset::MssqlDataset;
 use crate::{
     facts::{
         MssqlFact,
@@ -20,7 +21,7 @@ use culprit_check_kit::{
 use culprit_model::{
     Error, Result, disclosure::SqlDisclosure, error_detail::DeliveryProblem, locate_error, message, t, without_secrets,
 };
-use culprit_mssql_portable::{capture::MssqlDataset, reports::admission::CompilerAdmissionReport};
+use culprit_mssql_portable::reports::admission::CompilerAdmissionReport;
 use culprit_protocol::{DatasetFields, own_rows::HostRow, saved_report::OwnRead};
 use serde_json::{Value, json};
 

@@ -8,11 +8,11 @@ use culprit_model::{
     StateSourceCoverage,
 };
 use culprit_model::{Result, t};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::operations::full_text_populations::{
     FullTextPopulationReport, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
 };
 use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::full_text::{MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget};
 use culprit_protocol::{NativeReadContext, SourcePartition};

@@ -6,7 +6,7 @@ use crate::capture_fixtures::own_reports;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::CaptureIdentity;
 use culprit_model::coverage::SourceState;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::reports::backup::MssqlBackupRecord;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 #[tokio::test]

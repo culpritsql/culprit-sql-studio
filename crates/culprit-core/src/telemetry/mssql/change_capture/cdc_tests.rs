@@ -8,12 +8,12 @@ use culprit_model::time::ResetMarker;
 use culprit_model::{
     ErrorCode, SourceContinuity, SourceState, StateSourceCoverage, sections::change_capture::ChangeCaptureEntryKind,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::operations::cdc::{
     CdcReport, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
     MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
 };
 use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::SourcePartition;
 

@@ -2,7 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use crate::mssql::MssqlBinding;
 use crate::mssql::{EngineFact, MssqlFact, telemetry::*};

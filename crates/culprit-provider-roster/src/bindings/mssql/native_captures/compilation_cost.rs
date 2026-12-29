@@ -3,7 +3,7 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::resources::session_read::{MssqlSessionReadInterval, NativeReadSettlement, NativeReadWorkIssue};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use crate::mssql::captures::LogicalBinding;
 use crate::mssql::outbox_capture;

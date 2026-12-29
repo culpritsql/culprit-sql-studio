@@ -6,7 +6,7 @@ use culprit_mssql::operations::change_capture::{self, ChangeCapturePoint};
 use culprit_mssql::operations::change_feed::MssqlChangeFeedData;
 use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::{OwnedCaptures, shutdown_state};
 use crate::mssql::telemetry::*;

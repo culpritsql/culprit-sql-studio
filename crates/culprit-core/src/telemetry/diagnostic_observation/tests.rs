@@ -22,8 +22,8 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_mssql::dataset::IncidentFamily;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::DiagnosticLifecycle;

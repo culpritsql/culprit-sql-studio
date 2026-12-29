@@ -177,12 +177,12 @@ fn native_query_uses_one_bounded_catalog_witness_and_exact_binary_counter_instan
 
 #[tokio::test]
 async fn the_published_database_reference_can_only_be_reopened_for_its_original_scope() {
+    use crate::dataset::MssqlDataset;
     use crate::{
         publication_references::{prepare_operational, restore_operational},
         read_sources::resources::PERFORMANCE_COUNTERS,
         test_support::saved::{Fact, Source},
     };
-    use culprit_mssql_portable::capture::MssqlDataset;
     use culprit_protocol::{
         ObservedSample, ObservedSourceId,
         own_rows::SharedBody,

@@ -26,9 +26,9 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::query_store::failure::from_runtime;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationGap, QueryCompilationSelection};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, SourceWorkState,

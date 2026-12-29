@@ -11,7 +11,8 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_mssql::activity::blocking::statements::{BlockingStatements, SOURCE};
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlFocusedRecipeKind};
+use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::activity::{AskedChain, ChainAnswer, ChainAnswers, ChainMember};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, SourceWorkState};
 use tokio_util::sync::CancellationToken;

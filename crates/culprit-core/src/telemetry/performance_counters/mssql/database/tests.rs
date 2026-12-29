@@ -14,6 +14,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     publication_references,
     resources::performance::{
@@ -22,7 +23,6 @@ use culprit_mssql::{
         database_performance_name_is_admissible,
     },
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, TelemetryStream};
 
 fn native() -> NativeIdentity {

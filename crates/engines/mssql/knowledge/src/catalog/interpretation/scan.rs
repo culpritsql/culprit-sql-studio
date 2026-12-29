@@ -8,13 +8,13 @@ use crate::catalog::{
     projection::{MssqlIndexExt, MssqlTableExt},
     tables::{TableFullTextReport, TableTemporalReport, full_text_report, temporal_report},
 };
+use crate::dataset::MssqlDataset;
 use culprit_model::{
     EngineId, Result, SourceOutcome,
     catalog::{IndexStat, TableStat},
     coverage::consistent_source,
     locate_error,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DatasetFields;
 
 #[derive(Clone, Copy)]

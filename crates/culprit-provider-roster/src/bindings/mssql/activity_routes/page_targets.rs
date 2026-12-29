@@ -2,8 +2,8 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::activity::reads::held::fixture::with_session;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
-use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::mssql::MssqlBinding;
 use crate::mssql::{EngineFact, MssqlFact, telemetry::*};

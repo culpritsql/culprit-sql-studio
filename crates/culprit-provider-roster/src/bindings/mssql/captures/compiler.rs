@@ -1,6 +1,6 @@
 //! Attach the admitted focus and its receipt to the native compiler read.
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::{CaptureBinding, MssqlFact, bind_activity_point};
 use crate::mssql::telemetry::{NativeDataset, SnapshotInput, *};

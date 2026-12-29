@@ -1,7 +1,7 @@
 //! The SQL Server catalog installs native declarations with their selectors, subjects and readers.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::builtin_safety;
 use crate::SourceProfileAdmission;

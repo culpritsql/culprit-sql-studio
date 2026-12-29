@@ -4,10 +4,10 @@ use crate::capture_fixtures::fixture;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity, workload::StatementOrigin};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::runtime::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

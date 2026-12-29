@@ -4,11 +4,11 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_model::error::{ErrorCode, SourceRefusal};
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, time::ResetMarker};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     catalog::settings::{MssqlSettingsFormat, bounded_budget as settings_budget},
     resources::counter_capture::wait_budget,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::settings::SettingNature;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 

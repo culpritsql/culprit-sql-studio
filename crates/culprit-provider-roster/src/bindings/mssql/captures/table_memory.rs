@@ -3,12 +3,12 @@ use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::catalog::reads::table_memory::capture::TableMemoryRequest;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::operations::table_memory::TableMemoryCoverage;
 use culprit_mssql::{
     operations::table_memory::{TableMemoryFrame, TableMemoryOrigin},
     row::invalid_data,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 
 fn table_memory_target(request: &CollectionRequest) -> Result<&MssqlObjectIdentity> {

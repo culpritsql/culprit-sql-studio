@@ -13,10 +13,10 @@ use culprit_model::{
     t,
 };
 use culprit_model::{error_detail::DeliveryProblem, plan::DefinitionPayload};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::definitions::MssqlRelationalInputBinding;
 use culprit_mssql::plan_cache::definitions::scope::{bind_cached_relational_inputs, source_supports_relational_inputs};
 use culprit_mssql::row::Val;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::native_test_support::scripted::cache as native;
 use culprit_plans::insights::PlanInsight;
 use culprit_portable_roster::BuiltinPlan as Plan;

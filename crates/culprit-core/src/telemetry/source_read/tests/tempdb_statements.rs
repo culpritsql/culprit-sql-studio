@@ -11,8 +11,9 @@ use crate::{
     telemetry::{TaskSpaceObservation, native_read_context::tests::read_context, observe_diagnostic_original},
 };
 use culprit_model::DatabaseIdentity;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{source_read::named_statement::NamedStatement, test_support::task_space};
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_portable_roster::engine_ids::MSSQL;
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions);

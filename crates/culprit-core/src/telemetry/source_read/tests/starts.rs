@@ -7,7 +7,8 @@ use super::{
 use crate::telemetry::native_read_context::tests::read_context;
 use culprit_model::time::TelemetryInterval;
 use culprit_mssql::dataset::LocalResourceRead;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     DatasetFields, IntervalRecording, QueryHistoryDescription, QueryHistoryPopulationBinding, QueryIdGeneration,
 };

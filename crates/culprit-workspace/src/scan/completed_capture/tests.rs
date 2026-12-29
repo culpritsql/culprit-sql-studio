@@ -6,7 +6,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     snapshot_options::SnapshotOptions,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
@@ -37,7 +37,7 @@ fn input<'a>(
         analysis: CompletedCaptureAnalysis::from_dataset(
             crate::capture_fixtures::own_reports::mssql_instance_resources::ANALYSIS,
             culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
-                culprit_mssql_portable::capture::MssqlDataset::ProcessCpu,
+                culprit_mssql::dataset::MssqlDataset::ProcessCpu,
             )),
         ),
         budget: CompletedCaptureBudget::default(),

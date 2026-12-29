@@ -34,6 +34,7 @@ pub mod table_temporal;
 mod task_space;
 mod tuning;
 
+use crate::dataset::MssqlDataset;
 use crate::{
     attach_options,
     backup_history::BackupHistoryReport,
@@ -93,7 +94,7 @@ use culprit_model::{
     reports::memory_participants::MemoryParticipantsReport,
 };
 use culprit_mssql_portable::{
-    capture::{LabelledSection, MssqlDataset},
+    capture::LabelledSection,
     reports::{
         admission::CompilerAdmissionReport, managed_instance::ManagedInstanceResourceReport,
         page_reads::PageServerReadStatistics, performance::CounterRatioReport, statements::StatementGrantReport,

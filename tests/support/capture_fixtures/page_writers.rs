@@ -28,7 +28,7 @@ use culprit_mssql::request_work::page_waits::{
 use culprit_mssql_portable::{Handle, reports::page_writers::PageWriterRelation};
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 820_001;
 const PAGE_SEQUENCE: u64 = 820_002;

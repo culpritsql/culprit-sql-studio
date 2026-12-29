@@ -2,8 +2,8 @@ use super::*;
 use crate::mssql::{EngineFact, MssqlFact};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, error::ErrorCode};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::memory::ExecutionGrantState;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 fn request() -> CollectionRequest {

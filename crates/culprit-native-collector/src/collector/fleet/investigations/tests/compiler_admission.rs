@@ -4,8 +4,8 @@ use crate::capture_fixtures::mssql_test_ext::{ActivityCompilationAdmissionFocusR
 use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
 use super::{

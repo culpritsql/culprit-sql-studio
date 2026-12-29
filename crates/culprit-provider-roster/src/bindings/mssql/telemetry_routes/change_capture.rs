@@ -1,8 +1,8 @@
 //! Composed SQL Server CDC and Change Feed tests driven through the installed SQL Server binding.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::operations::change_capture::{self, ChangeCapturePoint};
-use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
 use crate::mssql::{EngineFact, MssqlFact};

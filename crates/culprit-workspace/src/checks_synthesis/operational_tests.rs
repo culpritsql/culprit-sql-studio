@@ -52,7 +52,7 @@ use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::delivery::recovery::reopen;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) const RECORDED_AT: &str = "2020-01-01T12:02:00Z";

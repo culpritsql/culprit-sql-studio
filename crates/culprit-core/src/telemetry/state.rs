@@ -31,7 +31,7 @@ pub type StateSnapshotDescription = culprit_protocol::StateSnapshotDescription<S
 #[cfg(test)]
 mod dataset_tests {
     use super::{NativeDataset, SnapshotDataset};
-    use culprit_mssql_portable::capture::MssqlDataset;
+    use culprit_mssql::dataset::MssqlDataset;
     use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset;
 
     #[test]

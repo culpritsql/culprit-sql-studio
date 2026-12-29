@@ -2,12 +2,12 @@ use crate::telemetry::{
     CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription, archive_admits,
 };
 use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::{
     processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE},
     processor_capture::ProcessorRead,
 };
 use culprit_mssql::test_support::cpu_pools::{context, pool};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn description() -> CollectionDescription {

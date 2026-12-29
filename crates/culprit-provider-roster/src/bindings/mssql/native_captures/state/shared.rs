@@ -14,7 +14,7 @@ use culprit_mssql::resources::{
     },
 };
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 

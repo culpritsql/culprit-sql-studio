@@ -46,7 +46,7 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::{facts::MysqlFact, source_question::MysqlQuestion};
 use culprit_postgres_portable::capture::PostgresQuestion;

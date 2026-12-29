@@ -16,13 +16,13 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     time::{ObservationBounds, SourceContinuity},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderTargetCheck;
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState,
     holders::{MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation},
     writers::PageWriterTargetState,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 830_001;
 const PAGE_SEQUENCE: u64 = 830_002;

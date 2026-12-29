@@ -16,11 +16,11 @@ use culprit_model::{
     time::SourceContinuity,
     workload::StatementOrigin,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition},
     runtime::CachedStatementContext,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, Twins};
 use culprit_protocol::query_definitions::{
     NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition, QueryDefinition,

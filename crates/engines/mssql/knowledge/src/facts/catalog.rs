@@ -2,8 +2,9 @@
 //! Bind a decoded row once, then use the same read association for immediate and retained rows.
 use super::MssqlFact;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
+use crate::dataset::MssqlDataset;
 use culprit_model::{Result, error_detail::CollectionStop};
-use culprit_mssql_portable::{capture::MssqlDataset, reports::statements::RowName};
+use culprit_mssql_portable::reports::statements::RowName;
 use culprit_protocol::DatasetFields;
 
 impl<Request, Source, Row> From<CatalogRow> for MssqlFact<Request, Source, Row> {

@@ -10,7 +10,7 @@ use culprit_model::error::Result;
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{identity::SessionLifecycle, plan::digest};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};

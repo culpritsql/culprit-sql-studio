@@ -12,7 +12,7 @@ use culprit_mssql::{
     },
 };
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::*;
 use crate::mssql::selections as binding;

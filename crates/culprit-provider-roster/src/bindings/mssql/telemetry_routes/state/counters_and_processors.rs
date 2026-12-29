@@ -6,8 +6,8 @@ use culprit_model::{
     MeasurementScope, coverage::SourceState, error::ErrorCode, error_detail::CollectionStop,
     identity::SharedResourceKind, time::ResetMarker,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::{numa_nodes::MssqlNumaNodeKind, pool, processor_capture::ProcessorRead};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetrySemantics, TelemetryStream,
 };

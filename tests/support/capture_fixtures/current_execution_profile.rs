@@ -18,6 +18,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::{
     execution_profile::{
         CurrentExecutionProfileEvidence, MssqlExecutionOperator, MssqlExecutionOperators,
@@ -28,7 +29,6 @@ use culprit_mssql::request_work::{
     workers::{MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait},
 };
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticCaptureRef,

@@ -64,7 +64,7 @@ NATIVE_PLAN = {
         ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreTarget
         ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
         MssqlManagedInstanceResourceLayout
-        LabelledSection MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
+        LabelledSection MssqlFocusedRecipeKind MssqlQuestion
         StorageEntry StorageReport
         CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
         PerformanceCounterFamily MssqlResourceGovernorCounterContext
@@ -499,7 +499,7 @@ def binding_owners():
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
-            MssqlFact MssqlReport MssqlReportKind
+            MssqlDataset MssqlFact MssqlReport MssqlReportKind
             PageTaskHolderFocus PageWaitWriterFocus
             BlockingStatements ActivityCompilationAdmissionFocusResult ActivityRequestMemoryFocusResult ActivityWaitFocusResult
             ChangeCaptureReports

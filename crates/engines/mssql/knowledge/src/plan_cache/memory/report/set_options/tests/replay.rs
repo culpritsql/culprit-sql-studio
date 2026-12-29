@@ -1,12 +1,13 @@
 //! A pair of entries that used different SET options, one already resident in the previous selection.
 use super::{context, pair};
+use crate::dataset::MssqlDataset;
 use crate::{
     own_reports::{MssqlReport, MssqlReportKind, cache_entry_memory::text},
     plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory},
     test_support::saved::{Fact, Read, Row, Source, capture, compared_with},
 };
 use culprit_model::{Metric, NativeIdentity, Result};
-use culprit_mssql_portable::{capture::MssqlDataset, reports::cache_memory::CacheEntryMemoryReport};
+use culprit_mssql_portable::reports::cache_memory::CacheEntryMemoryReport;
 use culprit_protocol::{
     NativeReadContext,
     saved_report::{SavedExplain, SavedReports},

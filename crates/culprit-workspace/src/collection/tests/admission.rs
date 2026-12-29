@@ -16,8 +16,8 @@ use culprit_model::{
     plan::digest,
     valid_digest,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_native_collector::collector::{
     capture::{CollectionAdmissionWindow, ReadAdmission},
     fleet::FleetSourceAdmission,

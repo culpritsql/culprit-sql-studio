@@ -3,8 +3,8 @@ use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::columnstore_rowgroups::ColumnstoreFrame;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::row::invalid_data;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 
 fn columnstore_target(request: &CollectionRequest) -> Result<&MssqlColumnstoreTarget> {

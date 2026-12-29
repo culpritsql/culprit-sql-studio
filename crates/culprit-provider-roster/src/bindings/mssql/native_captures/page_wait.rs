@@ -4,7 +4,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
 use crate::mssql::{

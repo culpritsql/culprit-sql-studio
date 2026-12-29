@@ -8,7 +8,7 @@ use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_mssql::columnstore_rowgroups::MssqlColumnstoreRowgroup;
 use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use culprit_mssql::columnstore_rowgroups::{self, ColumnstoreSelection};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};

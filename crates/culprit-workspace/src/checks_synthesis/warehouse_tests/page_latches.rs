@@ -48,7 +48,7 @@ use culprit_model::{
     t,
     time::SourceContinuity,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{

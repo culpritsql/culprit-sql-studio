@@ -6,7 +6,7 @@ use crate::{
 use culprit_model::{
     Counter, DatabaseIdentity, EngineId, MeasurementScope, ResetMarker, StateSourceCoverage, i18n::Message,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES, SQLITE};
 use culprit_protocol::{
     CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition,

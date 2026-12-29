@@ -9,7 +9,7 @@ use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{DiagnosticActivityRow, observe_diagnostic_activity};
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal, WaitingRequest};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::collector_fleet::ActivityPolicy;

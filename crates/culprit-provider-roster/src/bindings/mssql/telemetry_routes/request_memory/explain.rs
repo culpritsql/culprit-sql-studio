@@ -5,7 +5,7 @@ use culprit_model::Counter;
 use culprit_mssql::request_work::memory::{ExecutionGrantState, report::RequestMemoryEvidence};
 use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 

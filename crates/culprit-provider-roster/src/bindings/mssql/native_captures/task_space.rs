@@ -1,7 +1,7 @@
 //! Compare the raw nonce-owned allocation with the same live task read through the installed registry.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::*;
 use culprit_model::{identity::SharedResourceKind, plan::DefinitionPayload};

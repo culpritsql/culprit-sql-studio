@@ -19,6 +19,7 @@ use crate::capture_fixtures::{
     own_reports,
 };
 use culprit_core::{Observation, telemetry::*};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::{
     instance::{
         INSTANCE_RESOURCES_SOURCE, InstanceResourceRead,
@@ -26,7 +27,6 @@ use culprit_mssql::resources::{
     },
     sample::{ResourcePoint, ResourceSample},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{DatasetFields, ObservationReadContext, saved_report::LendsRead};
 use std::collections::BTreeMap;
 

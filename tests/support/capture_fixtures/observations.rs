@@ -10,11 +10,11 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     memory_failures::{MemoryFailureJsonDocument, MssqlOutOfMemoryObservation},
     request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_postgres_knowledge::retention::{
     CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation,

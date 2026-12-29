@@ -8,7 +8,7 @@ use culprit_core::retained_synthesis::collected_resources::ReportCompanions;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CompletedSpillStatementBinding;
 use culprit_protocol::{SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;

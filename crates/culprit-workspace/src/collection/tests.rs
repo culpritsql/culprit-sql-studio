@@ -16,7 +16,7 @@ use culprit_model::{
     error::ErrorDetail,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourcePartition, SourceShutdown,
 };

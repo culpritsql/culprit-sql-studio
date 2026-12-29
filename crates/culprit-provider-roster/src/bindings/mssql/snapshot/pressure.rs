@@ -7,11 +7,11 @@ use crate::mssql::{
     },
 };
 use culprit_core::{Pressure, waits::PressureNative};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     plan_cache::grants::StatementGrantRead, request_work::memory::NativeRequestMemory,
     resources::scan_pressure::PressureReadings,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 
 pub(super) fn bind_pressure(readings: PressureReadings) -> Pressure {
     Pressure {

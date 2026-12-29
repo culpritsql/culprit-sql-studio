@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{error::Result, identity::SharedResourceKind};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_provider::native_test_support::OwnedSourceFixture;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 #[tokio::test]

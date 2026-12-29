@@ -6,7 +6,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionSelection, SnapshotDataset};
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::{NativeIdentity, SharedResourceIdentity};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::{MAX_TELEMETRY_RECIPES, RecipeSubject, recipe_catalog_is_valid};

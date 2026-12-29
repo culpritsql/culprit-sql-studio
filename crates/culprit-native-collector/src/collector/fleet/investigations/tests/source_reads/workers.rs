@@ -8,11 +8,11 @@ use crate::capture_fixtures::worker_starvation::worker_starvation_result;
 use crate::collector::fleet::scheduler::FocusRetry;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{ErrorCode, SharedResourceKind, error_detail::CollectionStop};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     read_sources::resources::SCHEDULERS,
     resources::{pool, schedulers},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityWaitClass, CollectionStatus, DiagnosticLifecycle, OutboxCaptureState, SourceWorkState,

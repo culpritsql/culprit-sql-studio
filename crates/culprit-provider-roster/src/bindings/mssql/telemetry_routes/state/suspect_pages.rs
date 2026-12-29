@@ -7,8 +7,8 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::SourceState, error::ErrorCode, error_detail::CollectionStop,
     plan::digest,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::suspect_pages;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::native_test_support::suspect_pages_scan;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,

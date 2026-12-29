@@ -1,6 +1,7 @@
 //! Both ways in which SQL Server passes changes on: from a scan that keeps whole captures, from one saved capture, and as
 //! text and JSON. The two reports differ in their rows and their words, and in nothing else.
 use super::{MssqlReport, count, replayed};
+use crate::dataset::MssqlDataset;
 use crate::{
     facts::{
         scan::{self, OwnScan},
@@ -28,7 +29,7 @@ use culprit_model::{
     sections::change_capture::{ChangeCaptureEntry, ChangeCaptureField},
     t, without_secrets,
 };
-use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlDataset};
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::{
     DatasetFields, NativeReadContext,
     capture_history::OperationalReceipt,

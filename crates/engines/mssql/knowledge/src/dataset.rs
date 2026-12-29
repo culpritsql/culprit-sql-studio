@@ -16,9 +16,47 @@ use ts_rs::TS;
 
 mod focus;
 mod row;
-pub use culprit_mssql_portable::capture::MssqlDataset;
 pub use focus::FocusedSelection;
 use row::{PlainSubject, Unscoped, row};
+
+/// Native acquisition identities, available before a provider has read its first row.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MssqlDataset {
+    Cdc,
+    ChangeFeed,
+    BackupHistory,
+    ColumnstoreRowgroups,
+    TableMemory,
+    FullTextPopulations,
+    NumaNodes,
+    ProcessCpu,
+    DatabasePerformanceCounters,
+    SuspectPages,
+    HyperscaleLogComponents,
+    WaitCounters,
+    PlanCacheSummary,
+    CacheEntryMemory,
+    Tuning,
+    StatementGrants,
+    BlockingStatements,
+    CurrentRequestMemory,
+    PageWaitTargets,
+    PageWaitWriters,
+    PageTaskHolders,
+    TaskSpace,
+    MemoryFailures,
+    IndexOperations,
+    MissingIndexes,
+    QueryCompilation,
+    CompilerAdmission,
+    WorkerStarvation,
+    CurrentExecutionProfile,
+    CachedRuntime,
+    CachedDefinitions,
+}
 /// Additional evidence a read needs when it has no native scope attached.
 pub enum UnscopedRead {
     Refused,

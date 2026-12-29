@@ -1,6 +1,7 @@
 //! The server's own performance counters, and beside them a saved read of the counters of one database: from a scan, from
 //! one saved capture, and as text and JSON.
 use super::{MssqlReport, counter_ratios};
+use crate::dataset::MssqlDataset;
 use crate::{
     facts::{
         MssqlFact,
@@ -24,10 +25,7 @@ use culprit_check_kit::{
 use culprit_model::{
     Result, disclosure::SqlDisclosure, error_detail::DeliveryProblem, format, locate_error, message, plan::digest, t,
 };
-use culprit_mssql_portable::{
-    capture::MssqlDataset,
-    reports::performance::{MssqlResourceGovernorCounterKind, PerformanceCounterPopulation},
-};
+use culprit_mssql_portable::reports::performance::{MssqlResourceGovernorCounterKind, PerformanceCounterPopulation};
 use culprit_protocol::{
     DatasetFields,
     capture_history::RecordedRead,

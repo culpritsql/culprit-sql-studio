@@ -4,7 +4,7 @@ use super::{EngineFact, MssqlFact};
 use culprit_core::{Observation, ObservationBody, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::Result;
 use culprit_mssql::catalog::reads::security_predicates::{SOURCE, SecurityPredicateFrame, SecurityPredicatesRequest};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 const DATASET: SnapshotDataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SecurityPredicates));
 

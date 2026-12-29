@@ -3,7 +3,7 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::super::MssqlBinding;
 use crate::mssql::telemetry::*;

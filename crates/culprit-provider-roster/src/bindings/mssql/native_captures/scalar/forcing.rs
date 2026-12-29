@@ -10,7 +10,7 @@ use culprit_model::{
     identity::SharedResourceKind,
     time::{ObservationBounds, SourceContinuity},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use culprit_protocol::{CollectionStatus, SourcePartition, SourceShutdown};

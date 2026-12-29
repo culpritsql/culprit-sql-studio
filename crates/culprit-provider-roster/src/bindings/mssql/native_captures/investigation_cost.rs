@@ -10,6 +10,7 @@ use culprit_model::{
     identity::{SharedResourceIdentity, SharedResourceKind},
     wait_resources::WaitResourceKind,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     focused_recipe::MssqlFocusedRecipeKind as Focused,
     plan_cache::runtime::CachedStatementLocator,
@@ -20,7 +21,6 @@ use culprit_mssql::{
         named_statement::fixture::{asked_after_answer, held_by},
     },
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::{capture_recipes::DECLARED, native_test_support::read};
 use culprit_protocol::{
     NativeReadContext, RecipePurpose, SourcePartition,

@@ -4,12 +4,12 @@ use culprit_model::{
     CaptureIdentity, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::memory_failures::{
     MAX_MEMORY_FAILURE_OBSERVATIONS, MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot,
     MssqlOutOfMemoryObservation,
 };
 use culprit_mssql::test_support::memory_failures::observation;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use serde_json::json;
 

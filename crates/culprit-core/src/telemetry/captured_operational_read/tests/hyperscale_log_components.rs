@@ -5,9 +5,9 @@ use crate::test_support::captured_labels;
 use culprit_model::Counter;
 use culprit_model::SourceContinuity;
 use culprit_model::plan::digest;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(super) fn component_read() -> CapturedOperationalRead {

@@ -3,6 +3,7 @@ use super::{
     super::{MssqlReport, query_compilation},
     context, granted_policy, redacted_policy,
 };
+use crate::dataset::MssqlDataset;
 use crate::{
     query_store::{
         compilation::capture::CompilationSnapshot,
@@ -21,7 +22,6 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionTarget,
     captured_snapshot::{CapturedReadRef, CapturedSource, history::definitions::QueryDefinitionEvidence},

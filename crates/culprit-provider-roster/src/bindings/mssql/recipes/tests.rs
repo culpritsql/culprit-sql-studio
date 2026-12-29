@@ -11,8 +11,8 @@ mod selections;
 use crate::mssql::{MssqlBinding, saved::foreign_dataset};
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{NativeIdentity, SharedResourceKind};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_host::native::MssqlProvider;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_portable_roster::engine_ids;
 use selections::{selection, source_read, worker_request};
@@ -887,7 +887,7 @@ fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keep
     let catalogs = registrations()
         .filter(|registration| {
             matches!(registration.selector, RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset))
-            if dataset.try_map_native(Option::<culprit_mssql_portable::capture::MssqlDataset>::from).and_then(LocalResourceRead::for_dataset) == Some(LocalResourceRead::Catalog))
+            if dataset.try_map_native(Option::<culprit_mssql::dataset::MssqlDataset>::from).and_then(LocalResourceRead::for_dataset) == Some(LocalResourceRead::Catalog))
         })
         .collect::<Vec<_>>();
     assert_eq!(catalogs.len(), 11);

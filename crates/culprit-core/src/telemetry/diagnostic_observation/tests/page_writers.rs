@@ -17,6 +17,7 @@ use crate::telemetry::{
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusUpdate};
 use crate::telemetry::{DiagnosticOriginalRow, EngineDiagnosis};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope, focus};
 use culprit_mssql::request_work::page_waits::{
@@ -26,7 +27,6 @@ use culprit_mssql::request_work::page_waits::{
         PageWriterTargetState,
     },
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::page_waits::{
     PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
 };

@@ -1,7 +1,7 @@
 //! Bind the qualified SQL Server catalog read to the installed snapshot format.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::MssqlFact;
 use culprit_core::{

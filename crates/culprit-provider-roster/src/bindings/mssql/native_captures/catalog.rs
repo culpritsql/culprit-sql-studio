@@ -1,7 +1,7 @@
 //! Read every installed catalog dataset and reopen its sealed original under the same owner.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::OwnedCaptures;
 use crate::mssql::telemetry::*;

@@ -4,7 +4,7 @@ use culprit_core::{
     telemetry::{CollectionRequest, CollectionSelection, NativeDataset, SnapshotDataset},
 };
 use culprit_model::Result;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 pub(crate) trait CaptureBinding: Sized {
     type Frame: Send + 'static;

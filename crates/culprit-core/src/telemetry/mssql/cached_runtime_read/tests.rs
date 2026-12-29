@@ -10,6 +10,7 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample},
     workload::StatementOrigin,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::runtime::read::{
     CachedRuntimeReadOrigin, cached_statement_read_id, cached_statement_read_key,
 };
@@ -17,7 +18,6 @@ use culprit_mssql::plan_cache::runtime::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
 };
 use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::{CollectionTarget, SourcePartition};

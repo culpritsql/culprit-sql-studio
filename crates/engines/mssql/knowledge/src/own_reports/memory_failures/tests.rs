@@ -1,11 +1,11 @@
 use super::super::tests::{granted_policy, redacted_policy};
 use super::*;
+use crate::dataset::MssqlDataset;
 use crate::test_support::memory_failures::observation;
 use culprit_model::{
     CaptureIdentity, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     SourceState, StateSourceCoverage, i18n::ReportText,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionTarget, DatasetFields, DiagnosticCaptureRef, NativeReadContext, ObservedSample, ObservedSourceId,
     SourcePartition,

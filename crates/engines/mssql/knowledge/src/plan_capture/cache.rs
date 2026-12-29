@@ -1,12 +1,13 @@
 //! Original observations from one connected statement cache and its selected execution authority.
 use super::DefinitionRead;
 use crate::dataset::LocalResourceRead;
+use crate::dataset::MssqlDataset;
 use crate::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition, MssqlStatementPlan},
     runtime::{CachedStatementContext, CachedStatementIdentity, CachedStatementLocator, CachedStatementRuntime},
 };
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     DatasetFields, LocalResourceReadScope, NativeReadContext, captured_snapshot::HeaderSource,
     source_observation::CollectionSource,

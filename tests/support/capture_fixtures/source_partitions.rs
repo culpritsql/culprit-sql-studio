@@ -17,8 +17,9 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::{definitions::MssqlCachedPayload, runtime::CachedCounterDistribution};
-use culprit_mssql_portable::{capture::MssqlDataset, reports::statements::Twins};
+use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::{ActivityPopulation, CollectionTarget, SourcePartition};
 
 /// The native rows and logical database are identical. Only independently observed member/epoch/role facts vary.

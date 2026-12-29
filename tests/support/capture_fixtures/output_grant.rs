@@ -15,7 +15,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy};

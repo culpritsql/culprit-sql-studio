@@ -10,7 +10,7 @@ use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
 use crate::mssql::assertions::page_writer::focused_role_matches;

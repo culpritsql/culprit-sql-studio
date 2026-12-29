@@ -15,8 +15,9 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{
     Counter, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityWaitClass, CollectionTarget, NativeReadContext, SourcePartition};
 
 const MIB: u64 = 1024 * 1024;

@@ -237,8 +237,8 @@ fn the_capture_of_the_selected_read_becomes_that_read_again() {
 
 #[test]
 fn the_reserved_capture_name_requires_both_the_dataset_and_its_original_database() {
+    use crate::dataset::MssqlDataset;
     use crate::test_support::saved::{Fact, Row, Source};
-    use culprit_mssql_portable::capture::MssqlDataset;
     use culprit_protocol::own_rows::OwnRows;
 
     let reserved = <Fact as OwnRows<Source, Row>>::reserves;
@@ -265,8 +265,8 @@ fn the_reserved_capture_name_requires_both_the_dataset_and_its_original_database
 
 #[test]
 fn a_suspect_page_snapshot_can_only_publish_its_own_writable_database_and_source() {
+    use crate::dataset::MssqlDataset;
     use crate::test_support::saved::{Fact, Source};
-    use culprit_mssql_portable::capture::MssqlDataset;
     let (context, authority) = local();
     let mut header = Source::new(context, MssqlDataset::SuspectPages, SOURCE, 1).snapshot;
     let scope = |native_database, database_writable| Fact::SuspectPagesScope {

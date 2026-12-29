@@ -7,7 +7,7 @@ use culprit_mssql::source_read::query_compilation::{
 };
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::*;
 use culprit_model::{

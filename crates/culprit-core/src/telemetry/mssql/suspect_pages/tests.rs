@@ -6,11 +6,11 @@ use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{Counter, UtcInstant};
 use culprit_model::{SharedResourceKind, coverage::SourceState};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::suspect_pages::{
     self, CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE, READ, SuspectPageRow, SuspectPageSample, SuspectPagesRead,
     SuspectPagesScope, sample, valid_sample,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CapturedReadFields, CollectionDescriptionFields, CollectionTarget, ObservationFrame, SourcePartition,
     captured_snapshot::CapturedPopulation,

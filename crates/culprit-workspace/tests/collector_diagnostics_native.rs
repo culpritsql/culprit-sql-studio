@@ -6,8 +6,8 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{ErrorDetail, Result};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_native_collector::collector::diagnostics::test_support::*;
 use culprit_native_collector::collector::diagnostics::{DiagnosticPolicies, analyze_pending};

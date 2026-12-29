@@ -2,8 +2,8 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::activity::reads::held::fixture::details;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::compiler::{MAX_FOCUSED_COMPILER_GATEWAYS, focus::CompilerEvidence};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::CompilationAdmissionMembership;
 
 use super::*;

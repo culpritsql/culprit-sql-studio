@@ -5,8 +5,8 @@ use crate::telemetry::{
     StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage, identity::SessionLifecycle};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageTargetScope, focus};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity, activity::ActivityRequestFocus};
 
 /// The same request under the host's session and lock types.

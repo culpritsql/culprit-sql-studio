@@ -2,7 +2,7 @@
 
 use super::capture_binding::{CaptureBinding, requested};
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;

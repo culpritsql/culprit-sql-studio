@@ -19,7 +19,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{coverage::SourceState, time::ResetMarker};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {

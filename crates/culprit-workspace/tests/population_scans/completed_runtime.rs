@@ -16,8 +16,8 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::runtime::read::CachedRuntimeReadOrigin;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CompletedSpillState;
 use culprit_native_collector::collector::analytical::test_support::fixture_collection_selection;
 use culprit_native_collector::collector::capture;

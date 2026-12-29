@@ -4,7 +4,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::*;
 use culprit_model::time::SourceContinuity;
 use culprit_model::{MeasurementScope, ResetMarker, SourceState, StateSourceCoverage};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::{reports::wait_counter_report::WaitCounterIssue, wait_semantics::WaitCounterObservation};
 use std::time::{Duration, SystemTime};

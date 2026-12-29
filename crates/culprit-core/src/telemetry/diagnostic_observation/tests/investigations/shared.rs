@@ -16,7 +16,7 @@ use crate::telemetry::{
     DiagnosticInvestigationOutcome, DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSharedOwner,
     analyze_diagnostic_own_answer,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourceWorkState};
 

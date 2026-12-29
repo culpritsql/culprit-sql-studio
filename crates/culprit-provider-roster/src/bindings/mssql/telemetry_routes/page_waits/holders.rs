@@ -6,10 +6,10 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, SourceFailure, coverage::SourceState, error::ErrorCode,
     error_detail::CollectionStop, plan::digest,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
 
 fn task_row() -> NativeRow {

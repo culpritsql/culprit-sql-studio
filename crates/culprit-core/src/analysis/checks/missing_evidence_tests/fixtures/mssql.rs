@@ -11,6 +11,7 @@ use culprit_model::{
     waits::{WaitClass, WaitStat},
     workload::{PlanVariant, QueryFamily, RecordedTotals, RecordedWaits, StatementOrigin, family::RecordedWork},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     plan_cache::{
         PlanCacheUse,
@@ -28,7 +29,6 @@ use culprit_mssql::{
     },
     workload_advice::{TuningAdvice, TuningRecommendation, tuning},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame, SourcePartition};
 use serde_json::json;
 
