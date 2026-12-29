@@ -77,24 +77,10 @@ fn it_needs_a_query_and_at_least_one_kind_of_work() {
 }
 
 #[test]
-fn failed_runs_are_counted_and_stay_alone() {
+fn failed_runs_are_counted() {
     let failed = work(HeavyMeasure::FailedRuns, 40.0, 1_000.0);
     assert_eq!((failed.own, failed.whole, failed.highest_before), (40, 1_000, 61_999));
-    let slow = statement();
-    let failing = HeavyStatement { work: vec![failed.clone()], ..statement() };
-    assert_eq!([&slow, &failing].map(HeavyStatement::is_about_failures), [false, true]);
-    assert!(failing.is_valid());
-    let both = HeavyStatement { work: vec![slow.work[0].clone(), failed], ..statement() };
-    assert!(!both.is_valid(), "an incident is about its time or about its failures");
-}
-
-#[test]
-fn what_an_incident_can_be_about_has_one_place_in_the_ledger() {
-    let measures: Vec<_> = HeavyMeasure::all().map(LedgerMeasure::from).collect();
-    assert_eq!(measures[..2], [LedgerMeasure::Work(WorkMeasure::Elapsed), LedgerMeasure::Failures]);
-    let is_wait = |measure: &LedgerMeasure| matches!(measure, LedgerMeasure::Work(WorkMeasure::Wait { .. }));
-    assert!(measures[2..].iter().all(is_wait));
-    assert!(!HeavyMeasure::all().any(|one| one == HeavyMeasure::Wait { class: WaitClass::Cpu }));
+    assert!(HeavyStatement { work: vec![failed], ..statement() }.is_valid());
 }
 
 fn part(from: &str, until: &str, seconds: u32) -> ReadPart {

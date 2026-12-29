@@ -4,7 +4,7 @@ use super::{
     share::{EarlierHours, HourCompared, WorkMeasure},
 };
 use crate::{
-    NativeQueryIdentity, UtcInstant,
+    NativeQueryIdentity, Unit, UtcInstant,
     ledger::{LedgerMeasure, TextRules},
     waits::WaitClass,
 };
@@ -28,11 +28,6 @@ pub enum HeavyMeasure {
 }
 
 impl HeavyMeasure {
-    pub fn all() -> impl Iterator<Item = Self> {
-        let waits = WaitClass::ALL.iter().filter(|class| !matches!(class, WaitClass::Cpu | WaitClass::Other));
-        [Self::Elapsed, Self::FailedRuns].into_iter().chain(waits.map(|&class| Self::Wait { class }))
-    }
-
     /// `None` if it's no work.
     pub fn work(self) -> Option<WorkMeasure> {
         match self {
@@ -42,11 +37,12 @@ impl HeavyMeasure {
         }
     }
 
-    /// Whole seconds, or runs.
-    fn whole(self, amount: f64) -> u32 {
-        match self {
-            Self::Elapsed | Self::Wait { .. } => (amount / 1_000.0) as u32,
-            Self::FailedRuns => amount as u32,
+    /// An incident keeps whole numbers: seconds, megabytes or runs. So many milliseconds or bytes are one of them.
+    pub fn unit_size(self) -> f64 {
+        match self.work().map(WorkMeasure::unit) {
+            Some(Unit::Ms) => 1_000.0,
+            Some(Unit::Bytes) => 1_048_576.0,
+            _ => 1.0,
         }
     }
 }
@@ -120,14 +116,15 @@ pub struct HeavyWork {
 }
 
 impl HeavyWork {
-    /// The amounts are milliseconds, or runs.
+    /// The amounts are as the ledger has them: milliseconds, bytes or runs.
     pub fn new(measure: HeavyMeasure, own: f64, whole: f64, extent: WorkExtent, earlier: EarlierHours) -> Self {
+        let units = |amount: f64| (amount / measure.unit_size()) as u32;
         Self {
             measure,
-            own: measure.whole(own),
-            whole: measure.whole(whole),
+            own: units(own),
+            whole: units(whole),
             extent,
-            highest_before: measure.whole(earlier.highest),
+            highest_before: units(earlier.highest),
             hours_read: earlier.read,
             last: earlier.last,
             is_unusual: earlier.compared == HourCompared::Unusual,
@@ -141,16 +138,10 @@ impl HeavyWork {
 }
 
 impl HeavyStatement {
-    /// Whether this is about its runs that failed, and not about its time. Each of the two is a trouble of its own.
-    pub fn is_about_failures(&self) -> bool {
-        self.work.iter().any(|work| work.measure == HeavyMeasure::FailedRuns)
-    }
-
     pub fn is_valid(&self) -> bool {
         (1..=MAX_FAMILY_MEMBERS).contains(&self.queries.len())
             && self.queries.iter().all(NativeQueryIdentity::is_valid)
             && self.so_far.as_ref().is_none_or(|part| part.is_of(&self.hour))
-            && (!self.is_about_failures() || self.work.len() == 1)
             && are_valid(&self.work)
     }
 }

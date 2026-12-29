@@ -15,7 +15,10 @@ use crate::{
         followed::{KnownStatements, follow},
         recorded::TEXT_RULES,
     },
-    work_share,
+    work_share::{
+        self,
+        incident::{HourIncident, ShownBy},
+    },
 };
 use culprit_model::{
     Digest, NativeQueryIdentity, Result, TelemetryInterval, UtcInstant,
@@ -23,7 +26,7 @@ use culprit_model::{
     ledger::{EarlierPages, HourPage, LedgerKey, OlderHours, Reading, UtcHour},
     workload::{
         family::{FamilyMember, FollowedAs, StatementFamily, StatementId},
-        heavy::{FinishedHour, HeavyMeasure, HeavyStatement, HeavyWork, ReadPart},
+        heavy::{FinishedHour, HeavyStatement, ReadPart},
         share::{CallPattern, ComparedStatement, FollowedStatement, RankedStatements},
     },
 };
@@ -189,8 +192,8 @@ fn known_before(hours: &[HourPage], older: &[&OlderHours]) -> KnownStatements {
     KnownStatements::of(hours.chain(older.iter().flat_map(|other| other.statements.clone())))
 }
 
-/// Its time and its failures, as far as they were a large part of the ledger's last hour. Each of the two is a trouble of
-/// its own: it starts and ends alone, and other questions are asked about it.
+/// What it had too much of in the ledger's last hour. Each kind of incident is a trouble of its own: it starts and ends
+/// alone, and other questions are asked about it.
 fn heavy_statements(
     ledger: &Ledger,
     statement: &StatementFamily,
@@ -199,18 +202,18 @@ fn heavy_statements(
     so_far: Option<ReadPart>,
 ) -> Vec<HeavyStatement> {
     let Some(start) = hour.start() else { return Vec::new() };
-    let is_failure = |work: &HeavyWork| work.measure == HeavyMeasure::FailedRuns;
-    let (failures, time) = heavy_work(ledger, goes_on_as).into_iter().partition(is_failure);
-    let all = statement.members.iter().map(|member| member.query.clone()).collect();
-    let heavy = [(time, all), (failures, failed_queries(statement))].map(|(work, queries)| HeavyStatement {
+    let heavy = HourIncident::all().map(|kind| HeavyStatement {
         statement: goes_on_as.clone(),
         text_rules: TEXT_RULES,
         hour: start.clone(),
         so_far: so_far.clone(),
-        queries,
-        work,
+        queries: match kind.shown_by {
+            ShownBy::EveryRun => statement.members.iter().map(|member| member.query.clone()).collect(),
+            ShownBy::FailedRuns => failed_queries(statement),
+        },
+        work: heavy_work(ledger, goes_on_as, kind),
     });
-    heavy.into_iter().filter(HeavyStatement::is_valid).collect()
+    heavy.filter(HeavyStatement::is_valid).collect()
 }
 
 /// The queries of which some runs failed in this interval, the one that failed most often first. An earlier part of the

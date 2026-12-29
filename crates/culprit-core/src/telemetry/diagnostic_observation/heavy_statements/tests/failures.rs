@@ -8,6 +8,7 @@ use crate::{
     },
     test_support::captures,
 };
+use culprit_checks::work_share::incident::{HourIncident, ShownBy};
 use culprit_model::{
     Counter, NativeIdentity, NativePlanIdentity,
     runtime_measurement::{
@@ -112,13 +113,17 @@ fn the_failures_of_a_counted_statement_have_the_rows_of_its_entries() {
     assert!(found(&["5"]).is_empty(), "no run of it failed");
 }
 
+fn shown_by(incident: &DiagnosticEpisode) -> ShownBy {
+    HourIncident::of(incident.signal.heavy_statement().unwrap()).shown_by
+}
+
 #[test]
 fn a_statement_that_needs_much_time_and_fails_has_two_incidents_and_asks_only_about_the_failures() {
     let hour = failing_hour([2, 5], vec![heavy(0, ORDERS, &["4", "3"], true), failures()]);
     let incidents = incidents(&hour);
     assert_eq!(incidents.len(), 2);
     let (failing, slow): (Vec<_>, Vec<_>) =
-        incidents.into_iter().partition(|incident| incident.signal.heavy_statement().unwrap().is_about_failures());
+        incidents.into_iter().partition(|incident| shown_by(incident) == ShownBy::FailedRuns);
     assert_eq!(slow[0].source_read_focus(COMPILATION).unwrap(), None);
     let focus = failing[0].source_read_focus(COMPILATION).unwrap().unwrap();
     assert_eq!(*focus.basis, hour.rows[3].0);
@@ -130,13 +135,22 @@ fn a_statement_that_needs_much_time_and_fails_has_two_incidents_and_asks_only_ab
     assert_eq!(*asked, query("4", ORDERS));
 }
 
+/// A collector that wrote both into one would start one incident for two troubles.
+#[test]
+fn no_hour_has_a_statement_that_is_about_its_time_and_its_failures() {
+    let mut both = heavy(0, ORDERS, &["4", "3"], true);
+    assert!(failing_hour([2, 5], vec![both.clone()]).evidence().is_ok());
+    both.work.extend(failures().work);
+    assert!(failing_hour([2, 5], vec![both]).evidence().is_err());
+}
+
 #[test]
 fn each_of_the_two_goes_on_with_its_own_kind_of_hour() {
     let both = failing_hour([2, 5], vec![heavy(0, ORDERS, &["4", "3"], true), failures()]).observe(None).unwrap();
     let rows = [(query("3", ORDERS), 10_000.0), (query("4", ORDERS), 50_000.0)];
     let next = captured(1, &rows, vec![heavy(1, ORDERS, &["4", "3"], true)]).observe(Some(&both.checkpoint)).unwrap();
     let [slow] = next.revisions.as_slice() else { panic!("only the one about its time was seen again") };
-    assert!(!slow.episode.signal.heavy_statement().unwrap().is_about_failures());
+    assert_eq!(shown_by(&slow.episode), ShownBy::EveryRun);
     assert_eq!(next.checkpoint.episodes.len(), 2);
 }
 

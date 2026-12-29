@@ -7,6 +7,7 @@ use super::{
     TelemetryRecord, diagnostic_original_source_kind,
 };
 use crate::facts::EngineFact;
+use culprit_checks::work_share::incident::{HourIncident, ShownBy};
 use culprit_model::{SourceState, error_detail::CollectionStop, i18n::Message};
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryIdGeneration,
@@ -193,7 +194,7 @@ impl FollowupIncident<IncidentJournal> for DiagnosticEpisode {
                     ..
                 },
                 Some(DiagnosticReport::OriginalObservation { .. }),
-            ) if opened.is_about_failures() => FollowupCause::FailedRuns {
+            ) if HourIncident::of(opened).shown_by == ShownBy::FailedRuns => FollowupCause::FailedRuns {
                 query: opened.queries.first()?,
                 query_ids: QueryIdGeneration::of_scope(&self.scope),
             },

@@ -165,3 +165,37 @@ fn the_final_share_is_said_also_if_it_is_too_small_for_an_incident() {
     assert!(small[1].starts_with("That's less than 25%") && small[1].contains("still an incident"), "{}", small[1]);
     assert!(whole_hour(&[]).is_empty());
 }
+
+/// The ledger says how much of an hour is too much with the numbers of the kind. So two kinds can't look at the same.
+#[test]
+fn no_two_kinds_look_at_the_same_and_the_ledger_has_the_hours_that_each_compares() {
+    let looked_at: Vec<_> = measures().map(LedgerMeasure::from).collect();
+    for (index, measure) in looked_at.iter().enumerate() {
+        assert!(!looked_at[..index].contains(measure), "two kinds look at {measure:?}");
+    }
+    let waits = |class| LedgerMeasure::Work(WorkMeasure::Wait { class });
+    let expected =
+        WaitClass::ALL.iter().map(|&class| (waits(class), !matches!(class, WaitClass::Cpu | WaitClass::Other)));
+    let time_and_failures = [LedgerMeasure::Work(WorkMeasure::Elapsed), LedgerMeasure::Failures].map(|one| (one, true));
+    for (measure, opens) in expected.chain(time_and_failures) {
+        assert_eq!(can_open(measure), opens, "{measure:?}");
+    }
+    for kind in HourIncident::all() {
+        assert!(kind.limit.compared_hours <= HeavyHour::LIMIT.compared_hours, "{:?}", kind.trigger);
+    }
+}
+
+#[test]
+fn an_incident_is_about_one_kind_of_trouble() {
+    let [time, locks, failures] =
+        [HeavyMeasure::Elapsed, HeavyMeasure::Wait { class: WaitClass::Lock }, HeavyMeasure::FailedRuns]
+            .map(|measure| work(measure, 900, 1_000, 60));
+    assert!(is_valid(&opened(vec![time.clone(), locks])) && is_valid(&opened(vec![failures.clone()])));
+    assert!(!is_valid(&opened(vec![time.clone(), failures.clone()])));
+    assert!(!is_valid(&opened(vec![])));
+    let [slow, failing] = [time, failures].map(|work| opened(vec![work]));
+    assert!(is_same_trouble(&slow, &slow) && !is_same_trouble(&slow, &failing));
+    // These are in the IDs of saved incidents.
+    let in_id = |opened| serde_json::to_string(&HourIncident::of(opened).in_id()).unwrap();
+    assert_eq!([in_id(&slow), in_id(&failing)], ["false", "true"]);
+}

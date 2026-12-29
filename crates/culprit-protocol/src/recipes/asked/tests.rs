@@ -17,10 +17,7 @@ const GOOD: Questions = Questions {
     shared: |trigger| match trigger {
         SharedTrigger::LockWait => Asks::Reads(&["ship.doors"]),
         SharedTrigger::ClientWait => Asks::OtherCase(SharedTrigger::LockWait),
-        SharedTrigger::LongRequest
-        | SharedTrigger::Deadlock
-        | SharedTrigger::HeavyStatement
-        | SharedTrigger::FailingStatement => Asks::OwnReport,
+        _ => Asks::OwnReport,
     },
     own: &[MadeUp::ASKS],
     unasked: &[("only the harbour asks", &["ship.papers"])],

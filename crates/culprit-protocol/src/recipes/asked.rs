@@ -3,9 +3,29 @@
 use crate::RecipePurpose;
 use std::collections::BTreeMap;
 
-/// What can open a case on every engine. What only one engine has says for itself what it asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SharedTrigger {
+/// Names what can open a case on every engine, each of them once.
+macro_rules! shared_triggers {
+    ($($(#[$doc:meta])+ $trigger:ident,)+) => {
+        /// What can open a case on every engine. What only one engine has says for itself what it asks.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum SharedTrigger {
+            $($(#[$doc])+ $trigger,)+
+        }
+
+        impl SharedTrigger {
+            pub const ALL: &'static [Self] = &[$(Self::$trigger,)+];
+
+            /// The name of the variant, as for a trigger that only one engine has.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$trigger => stringify!($trigger),)+
+                }
+            }
+        }
+    };
+}
+
+shared_triggers! {
     /// Sessions wait for a lock.
     LockWait,
     /// A request runs for long.
@@ -18,29 +38,6 @@ pub enum SharedTrigger {
     HeavyStatement,
     /// Far more runs of a statement failed in an hour than usually.
     FailingStatement,
-}
-
-impl SharedTrigger {
-    pub const ALL: &'static [Self] = &[
-        Self::LockWait,
-        Self::LongRequest,
-        Self::ClientWait,
-        Self::Deadlock,
-        Self::HeavyStatement,
-        Self::FailingStatement,
-    ];
-
-    /// The name of the variant, as for a trigger that only one engine has.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::LockWait => "LockWait",
-            Self::LongRequest => "LongRequest",
-            Self::ClientWait => "ClientWait",
-            Self::Deadlock => "Deadlock",
-            Self::HeavyStatement => "HeavyStatement",
-            Self::FailingStatement => "FailingStatement",
-        }
-    }
 }
 
 /// What opened a case.

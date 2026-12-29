@@ -6,7 +6,10 @@ use super::{
     held_up::{HeldUp, waited_for_locks},
     verdict,
 };
-use crate::work_share::room::shorten_until;
+use crate::work_share::{
+    incident::{HourIncident, ShownBy},
+    room::shorten_until,
+};
 use culprit_check_kit::statement_work::{is_own_work, mostly_waited};
 use culprit_model::{
     NativeQueryIdentity, Result,
@@ -127,7 +130,8 @@ pub fn of_recorded_work(
     let held_up = who_held_up(Some(&recorded), waited_for_locks(&recorded), text.as_ref(), seen);
     let mut case = Case::default();
     case.merge(std::mem::take(&mut said.participants))?;
-    let had_the_trouble = opened.is_about_failures() || !did_the_work(&recorded);
+    let failed = HourIncident::of(opened).shown_by == ShownBy::FailedRuns;
+    let had_the_trouble = failed || !did_the_work(&recorded);
     let looked_at = DerivedWhen::look(opened.hour.canonical());
     case.add(measured_statement(&recorded, had_the_trouble, text, measured, &looked_at)?)?;
     let (case, who_held_it_up) = held_up.add_to(case, rule)?;

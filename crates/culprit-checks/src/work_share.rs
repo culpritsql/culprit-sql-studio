@@ -3,6 +3,7 @@
 mod failures;
 pub mod incident;
 pub mod room;
+mod time;
 
 use crate::query_family::followed::subject_key;
 use std::sync::LazyLock;

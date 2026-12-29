@@ -4,6 +4,7 @@ use culprit_model::{
     ledger::{Covered, LedgerMeasure, OlderHours},
     workload::{
         family::WorkExtent,
+        heavy::HeavyMeasure,
         share::{HourCompared, WorkMeasure},
     },
 };

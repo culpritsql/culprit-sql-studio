@@ -1,9 +1,26 @@
 //! A classified graph identifies the waiting victim and possible peers, never an exclusive culprit.
+use crate::incidents::SharedIncident;
+use culprit_check_kit::{incident_limit::IncidentLimit, who};
 use culprit_model::{
     AdvicePresentation, Engine, Result, derived_diagnosis::DerivedClaimKind, error_detail::DeliveryProblem,
     i18n::Message, locate_error, message, plan::deadlock::Deadlock,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
+use culprit_protocol::{
+    DiagnosticEvidenceRef,
+    derived_diagnosis::explanation::IncidentExplanation,
+    diagnostic_revision::{IncidentRecovery, OldMoment},
+    recipes::SharedTrigger,
+};
+
+/// The server ended a deadlock. Others take part in each of them, so each one is a case of its own.
+pub const INCIDENT: SharedIncident = SharedIncident {
+    trigger: SharedTrigger::Deadlock,
+    limit: IncidentLimit::Once("the server ended the work of one of them"),
+    responsible: who::DEADLOCK,
+    // The log says when it was, and not whether there will be another one. The report lists all of them.
+    over: IncidentRecovery::Moment(OldMoment::ShownElsewhere),
+    name: "deadlock",
+};
 
 pub fn retained(graph: Deadlock, owner: Engine, receipt: &DiagnosticEvidenceRef) -> Result<IncidentExplanation> {
     let action = advice(&graph, owner)?;

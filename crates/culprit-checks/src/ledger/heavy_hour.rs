@@ -6,14 +6,14 @@ use super::{
     Growth, HoursBefore, Ledger,
     past::{Past, WorkedHour},
 };
-use culprit_check_kit::incident_limit::FailureLimit;
+use crate::work_share::incident::{HourIncident, can_open, measures};
 use culprit_model::{
     cause::CauseSubject,
     ledger::{LedgerKey, LedgerMeasure, Reading, Rest, UtcHour},
     workload::{
         PER_DAY_MIN_HOURS,
         family::{StatementId, WorkExtent},
-        heavy::{HeavyMeasure, HeavyWork},
+        heavy::{HeavyMeasure, HeavyStatement, HeavyWork},
         share::{ComparedStatement, EarlierHours, HourCompared, WorkMeasure},
     },
 };
@@ -74,22 +74,6 @@ impl HeavyHour {
         compared_hours: 24,
         quiet_hours: 3,
     };
-    /// A statement that fails equally often all day is a finding, and nobody has to get up for it. One that never failed is
-    /// new after a few hours, because most of these troubles begin with a deployment. If it did fail before, this is wrong
-    /// once: the next hours are compared with these failures.
-    pub const FAILURES: Self = Self {
-        share: FailureLimit::STATEMENT.per_thousand as f64 / 1_000.0,
-        least: FailureLimit::STATEMENT.runs as f64,
-        growth: Growth { new_hours: Self::LIMIT.growth.earlier_hours, new_oldest_hours: 0, ..Self::LIMIT.growth },
-        ..Self::LIMIT
-    };
-
-    pub const fn of(measure: HeavyMeasure) -> Self {
-        match measure {
-            HeavyMeasure::Elapsed | HeavyMeasure::Wait { .. } => Self::LIMIT,
-            HeavyMeasure::FailedRuns => Self::FAILURES,
-        }
-    }
 
     /// What the ledger has to be opened with to judge an hour.
     pub fn window(self, hour: UtcHour) -> HoursBefore {
@@ -119,7 +103,7 @@ impl HeavyHour {
             return None;
         }
         let earlier = EarlierHours { so_far: (rest == Rest::ToCome).then(|| least.size()), ..earlier };
-        let can_open = HeavyMeasure::all().any(|one| one.work() == Some(measure));
+        let can_open = can_open(LedgerMeasure::Work(measure));
         let is_heavy = || matches!(self.weigh_last(ledger, statement, measure), Weight::Heavy(_));
         let is_incident = can_open && earlier.compared == HourCompared::Unusual && is_heavy();
         Some(ComparedStatement { statement: statement.clone(), measure, earlier, over_day: None, is_incident })
@@ -219,15 +203,14 @@ impl HeavyHour {
     }
 }
 
-/// Everything that the statement had too much of in the ledger's last hour, the largest part first.
-pub(super) fn heavy_work(ledger: &Ledger, statement: &StatementId) -> Vec<HeavyWork> {
-    let heavy =
-        HeavyMeasure::all().filter_map(|measure| match HeavyHour::of(measure).judge(ledger, statement, measure) {
-            HeavyHourState::Heavy { work, earlier } => {
-                Some(HeavyWork::new(measure, work.own, work.whole, work.extent, earlier))
-            }
-            HeavyHourState::Light | HeavyHourState::Unknown => None,
-        });
+/// Everything of this kind that the statement had too much of in the ledger's last hour, the largest part first.
+pub(super) fn heavy_work(ledger: &Ledger, statement: &StatementId, kind: &HourIncident) -> Vec<HeavyWork> {
+    let heavy = kind.looks_at.iter().filter_map(|&measure| match kind.limit.judge(ledger, statement, measure) {
+        HeavyHourState::Heavy { work, earlier } => {
+            Some(HeavyWork::new(measure, work.own, work.whole, work.extent, earlier))
+        }
+        HeavyHourState::Light | HeavyHourState::Unknown => None,
+    });
     largest_first(heavy.collect())
 }
 
@@ -236,11 +219,11 @@ pub(super) fn heavy_work(ledger: &Ledger, statement: &StatementId) -> Vec<HeavyW
 pub(super) fn finished_work(ledger: &Ledger, statement: &StatementId) -> Vec<HeavyWork> {
     let Some(hour) = ledger.window.iter().next_back() else { return Vec::new() };
     let was_large = |&measure: &HeavyMeasure| ledger.was_large_in(&own_key(statement, measure), hour);
-    let finished = HeavyMeasure::all().filter(was_large).filter_map(|measure| {
+    let finished = measures().filter(was_large).filter_map(|measure| {
         let (own, whole) = last_hour_of(ledger, statement, measure)?;
         let is_all = own.is_whole() && whole.is_whole();
         let extent = if is_all { WorkExtent::Exact } else { WorkExtent::AtLeast };
-        let earlier = HeavyHour::of(measure).past(ledger, statement, measure).earlier()?;
+        let earlier = HourIncident::that_looks_at(measure).limit.past(ledger, statement, measure).earlier()?;
         Some(HeavyWork::new(measure, own.proven()?, whole.proven()?, extent, earlier))
     });
     largest_first(finished.collect())
@@ -249,23 +232,19 @@ pub(super) fn finished_work(ledger: &Ledger, statement: &StatementId) -> Vec<Hea
 /// The quiet hours that ended an incident with these kinds of work. The work that stays high for days is
 /// still the same incident, although it doesn't grow any more. An hour that nobody read says neither that it goes on
 /// nor that it is over. `hours` starts after the last hour in which the statement was heavy.
-pub(super) fn quiet_after(
-    ledger: &Ledger,
-    statement: &StatementId,
-    measures: impl Iterator<Item = HeavyMeasure>,
-    hours: Range<UtcHour>,
-) -> Option<Range<UtcHour>> {
+pub(super) fn quiet_after(ledger: &Ledger, opened: &HeavyStatement, hours: Range<UtcHour>) -> Option<Range<UtcHour>> {
+    let (statement, limit) = (&opened.statement, HourIncident::of(opened).limit);
     let mut weights = BTreeMap::<UtcHour, Vec<Weight>>::new();
-    for measure in measures {
+    for measure in opened.work.iter().map(|work| work.measure) {
         let (own_key, whole_key) = (own_key(statement, measure), whole_key(statement, measure));
         let read = ledger.hours(&own_key).zip(ledger.hours(&whole_key));
         for ((hour, own), (_, whole)) in read.filter(|((hour, _), _)| hours.contains(hour)) {
             let was_large = ledger.was_large_in(&own_key, hour);
-            weights.entry(hour).or_default().push(HeavyHour::of(measure).weigh_closed(own, whole, was_large));
+            weights.entry(hour).or_default().push(limit.weigh_closed(own, whole, was_large));
         }
     }
     let mut quiet = QuietHours::default();
-    weights.into_iter().find_map(|(hour, weights)| quiet.enough(HeavyHour::LIMIT, hour, &heaviest(weights)))
+    weights.into_iter().find_map(|(hour, weights)| quiet.enough(limit, hour, &heaviest(weights)))
 }
 
 fn largest_first(mut work: Vec<HeavyWork>) -> Vec<HeavyWork> {

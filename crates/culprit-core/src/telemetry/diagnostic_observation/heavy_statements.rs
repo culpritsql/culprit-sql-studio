@@ -10,6 +10,7 @@ use culprit_checks::following::is_unseen_for_long;
 use culprit_checks::ledger::{
     AfterHour, Ledger, OpenIncident, after_hour, comes_back, is_known_beside, opening, whole_hour,
 };
+use culprit_checks::work_share::incident::{self, HourIncident, ShownBy};
 use culprit_evidence::original_projection::statements::StatementRecord;
 use culprit_model::{
     NativeQueryIdentity,
@@ -59,6 +60,7 @@ impl<'a> HeavyStatementEvidence<'a> {
         let rows = rows_of_each(source.query_history(), rows, recorded, source.measurement_rules())?;
         let history = CapturedHistory::new(source, recorded.history.clone())?;
         if !recorded.is_valid()
+            || !recorded.heavy.iter().all(incident::is_valid)
             || !history.read_until(&recorded.until)
             || rows.iter().any(|rows| rows.measured.is_empty())
         {
@@ -323,11 +325,11 @@ fn rows_of_each<'a>(
     let mut add = |query: &str, own: &BTreeMap<String, String>, row: MeasuredRow<'a>| {
         let named = statements.get(query).into_iter().flatten().filter(|(_, _, qualifiers)| *qualifiers == own);
         for (index, place, _) in named {
-            let row = match (recorded.heavy[*index].is_about_failures(), row.failed) {
-                (false, _) => row,
+            let row = match (HourIncident::of(&recorded.heavy[*index]).shown_by, row.failed) {
+                (ShownBy::EveryRun, _) => row,
                 // The query that failed most often comes first, because the question is about its first row.
-                (true, Some(runs)) => MeasuredRow { place: *place, amount: runs, ..row },
-                (true, None) => continue,
+                (ShownBy::FailedRuns, Some(runs)) => MeasuredRow { place: *place, amount: runs, ..row },
+                (ShownBy::FailedRuns, None) => continue,
             };
             found[*index].push(row);
         }
