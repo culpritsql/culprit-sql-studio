@@ -84,11 +84,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: "cargo test --locked -p culprit-workspace --no-default-features --test all plugin::"
 
-  # In a build of the workspace, another package can turn on a feature that this one needs and forgot to ask for.
+  # guards.yml leaves out what it has proven. This does not, because what it goes by could miss something. If a package
+  # fails here that was proven, the message says so.
   alone:
     name: Each package compiles alone
     needs: open
     if: needs.open.outputs.rest == 'true'
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -98,8 +102,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1
-      - name: Check each package, and the providers of each engine
-        run: python3 -B dev/packages_alone.py
+      - name: See what main has proven
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/proven_packages.sh "$RUNNER_TEMP/lists"
+      - name: Compile each package, and the providers of each engine
+        if: ${{ !cancelled() }}
+        run: python3 -B dev/packages_alone.py --lists "$RUNNER_TEMP/lists" --all
 
   # What takes too long for each push: a whole day of a collector's work, and hours without an archive or a warehouse.
   simulations:

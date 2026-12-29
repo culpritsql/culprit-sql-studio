@@ -15,7 +15,8 @@ permissions:
 # A push should have its answer within 15 minutes. Compiling takes most of the time, so `programs` compiles the largest test
 # programs once, and the jobs below it only start them. GitHub runs 20 jobs of this repository at once, those of
 # guards.yml included. full-suite.yml runs what doesn't fit before a release: the rest of the tests on Windows and
-# macOS, the longest simulations, and every package on its own. release.yml builds the desktop bundles.
+# macOS, the longest simulations, and every package on its own, of which guards.yml checks what a push can have broken.
+# release.yml builds the desktop bundles.
 #
 # On main a run finishes, and only the newest waiting push runs next; guards.yml checks every push. A pull request only
 # needs its latest commit, and closed-pull-request.yml stops the run of one that is merged or closed.
