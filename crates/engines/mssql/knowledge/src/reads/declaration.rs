@@ -422,6 +422,11 @@ pub const CUSTOMER_VALUE: &str = "value of a customer";
 #[cfg(any(test, feature = "native-test-support"))]
 pub const RECORDED_DATABASE: i64 = 7;
 
+/// Stands among the parts of an answer that only a login without the right gets. A statement needs one if it asks for the
+/// right before it reads, or catches the refusal.
+#[cfg(any(test, feature = "native-test-support"))]
+pub const WITHOUT_RIGHT: &str = "(without the right)";
+
 /// The answers of one server: the first one whose parts are all in a statement or in its texts is what that statement gets.
 /// If the server says something else later, the later answer has the same parts and comes after it.
 #[cfg(any(test, feature = "native-test-support"))]

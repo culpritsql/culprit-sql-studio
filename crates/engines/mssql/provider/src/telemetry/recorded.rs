@@ -14,7 +14,7 @@ use culprit_mssql_knowledge::{
     },
     plan_cache::reads::cache_entry_memory::fixture::AT,
     query_store::reads::{catalog_sql::EDITION, history::state_fixture::pressure},
-    reads::{Answers, Hidden, PartWithRights, RECORDED_DATABASE, Tried, is_refusal, recorded_version},
+    reads::{Answers, Hidden, PartWithRights, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal, recorded_version},
     resources::{
         pool::fixture as pool,
         reads::history::{fixture::instance_pressure_row, pool::fixture::process_start},
@@ -146,11 +146,11 @@ impl Lacks {
 
     /// What the server says instead. `None` if the login needs no such right for this statement.
     fn answer(&self, sql: &str, proof: bool, results: &[Vec<Rec>]) -> Option<Result<Vec<Vec<Rec>>, ReadError>> {
+        let in_the_code = |name: &str| sql.split('\'').step_by(2).any(|code| code.contains(name));
         // A name alone in quotes is only a question about it. In a longer text it's part of a statement that the server builds.
-        let reads = |name: &str| {
-            let mut texts = sql.split('\'').enumerate();
-            texts.any(|(at, text)| text.contains(name) && (at % 2 == 0 || text.contains(' ')))
-        };
+        let in_a_text =
+            |name: &str| sql.split('\'').skip(1).step_by(2).any(|text| text.contains(name) && text.contains(' '));
+        let reads = |name: &str| in_the_code(name) || in_a_text(name);
         if let Needed::ByParts(parts) = &self.needed {
             let hides: Vec<_> = parts.iter().filter(|_| !proof).flat_map(|part| part.hides).collect();
             if hides.iter().any(|hidden| matches!(hidden, Hidden::View(view) if reads(view))) {
@@ -163,23 +163,21 @@ impl Lacks {
                 .any(Option::is_some)
                 .then(|| Ok(kept.into_iter().zip(whole()).map(|(kept, whole)| kept.unwrap_or(whole)).collect()));
         }
-        let is_state = self.right.contains("STATE") || self.right.starts_with("##MS_");
         if self.right != Self::DEFINITION {
             if proof && matches!(self.needed, Needed::ByTheRead) {
                 return None;
             }
-            // The right to read a table ends with its name.
+            // The right to read a table ends with its name. A statement that the server builds can ask for it before.
             let (kept_from, number) =
-                if is_state { ("sys.dm_", 300) } else { (self.right.rsplit(' ').next().unwrap(), 229) };
-            if reads(kept_from) {
+                if self.is_state() { ("sys.dm_", 300) } else { (self.right.rsplit(' ').next().unwrap(), 229) };
+            let asks = || asked_rights(sql).any(|(right, _)| self.is(right));
+            if in_the_code(kept_from) || in_a_text(kept_from) && !asks() {
                 return Some(Err(refusal(ErrorCode::PermissionDenied, number)));
             }
         }
         // The catalog refuses nothing. It leaves out what the login may not see, unless the statement asks for the right.
-        let columns: Vec<_> = asked_rights(sql)
-            .filter(|(right, _)| *right == self.right || is_state && right.ends_with("STATE"))
-            .map(|(_, column)| (column, Val::Int(0)))
-            .collect();
+        let columns: Vec<_> =
+            asked_rights(sql).filter(|(right, _)| self.is(right)).map(|(_, column)| (column, Val::Int(0))).collect();
         let without = |rows: &Vec<Rec>| rows.iter().map(|row| replace(row, &columns)).collect();
         (!columns.is_empty()).then(|| Ok(results.iter().map(without).collect()))
     }
@@ -204,16 +202,35 @@ impl Lacks {
         let is_withheld = kept.len() < rows.len() || kept.iter().any(|row| is_shown(row));
         is_withheld.then(|| kept.into_iter().map(|row| replace(row, &columns)).collect())
     }
+
+    /// Whether a statement that asks for this right asks for the missing one. The rights to see a state have several names.
+    fn is(&self, right: &str) -> bool {
+        right == self.right || self.is_state() && right.ends_with("STATE")
+    }
+
+    fn is_state(&self) -> bool {
+        self.right.contains("STATE") || self.right.starts_with("##MS_")
+    }
+
+    /// Whether the statement goes on without the right, because it looks for it first or catches the refusal.
+    fn is_expected(&self, sql: &str) -> bool {
+        self.right != Self::DEFINITION
+            && (sql.contains("BEGIN CATCH") || asked_rights(sql).any(|(right, _)| self.is(right)))
+    }
 }
 
 /// Each right that a statement asks for with `HAS_PERMS_BY_NAME`, and the column that says whether the login has it. A right
 /// that only decides which rows there are has no column.
 fn asked_rights(sql: &str) -> impl Iterator<Item = (&str, &str)> {
-    sql.split("HAS_PERMS_BY_NAME(").skip(1).filter_map(|after| {
+    sql.match_indices("HAS_PERMS_BY_NAME(").filter_map(move |(at, question)| {
+        let (before, after) = (&sql[..at], &sql[at + question.len()..]);
         let after = after.split(" UNION ").next()?;
         let right = after.split('\'').skip(1).step_by(2).find(|right| right.starts_with("VIEW "))?;
-        // The first name after a cast's own `AS bit`.
-        let column = after.split(" AS ").skip(1).find(|name| !name.starts_with("bit)"))?;
+        let column = match before.strip_suffix(" int=").and_then(|before| before.rsplit_once('@')) {
+            Some((_, variable)) => sql.split_once(&format!("@{variable} AS "))?.1,
+            // The first name after a cast's own `AS bit`.
+            None => after.split(" AS ").skip(1).find(|name| !name.starts_with("bit)"))?,
+        };
         Some((right, column.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_').next()?))
     })
 }
@@ -304,12 +321,17 @@ impl Recorded {
             });
             let question = [sql].into_iter().chain(texts).collect::<Vec<_>>().join("\n");
             let (proof, results) = server.results(&question, limits.len(), &before);
+            let without = server.without_right(&question).filter(|_| !proof);
             before.push(question);
             trace.sent.push(sql.to_owned());
             if results.iter().any(|rows| is_refusal(rows)) {
                 return (Err(refusal(ErrorCode::PermissionDenied, 300)), None);
             }
-            let withheld = lacks.as_ref().and_then(|lacks| lacks.answer(sql, proof, &results));
+            let withheld = lacks.as_ref().and_then(|lacks| {
+                let answer = lacks.answer(sql, proof, &results)?;
+                let recorded = without.filter(|_| lacks.is_expected(sql));
+                Some(recorded.map_or(answer, |rows| Ok(vec![rows.clone()])))
+            });
             trace.withheld |= withheld.is_some();
             (withheld.unwrap_or(Ok(results)), None)
         };
@@ -334,6 +356,13 @@ impl Recorded {
         (found.iter().all(|(proof, _)| *proof), found.into_iter().map(|(_, (_, rows))| rows.clone()).collect())
     }
 
+    /// What the recording has for a login that lacks the right for which the statement asks.
+    fn without_right(&self, asked: &str) -> Option<&Vec<Rec>> {
+        let fits = |rest: &[&str]| rest.iter().all(|part| asked.contains(part));
+        let is_it = |parts: &[&str]| parts.split_first().is_some_and(|(first, rest)| *first == WITHOUT_RIGHT && fits(rest));
+        self.answers.iter().find(|(parts, _)| is_it(parts)).map(|(_, rows)| rows)
+    }
+
     /// Of the answers with the same parts, the first statement gets the first one, and the last one stays.
     fn in_turn<'a>(&'a self, (parts, _): &Answer, before: &[String]) -> &'a Answer {
         let turn = before.iter().filter(|asked| parts.iter().all(|part| asked.contains(part))).count();
@@ -356,6 +385,7 @@ fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, Colle
         Admission::Azure(_) => on(&[Product::AzureDatabase]),
         Admission::EndpointOrAzure(_) => on(&[
             Product::SqlServer,
+            Product::ManagedInstance,
             Product::AzureDatabase,
             Product::Hyperscale,
             Product::HyperscaleWithoutPageReads,
