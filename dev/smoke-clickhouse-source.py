@@ -67,8 +67,19 @@ class Server:
     def utc_now(self):
         return self.ask("SELECT toString(now64(6, 'UTC'))")
 
-    def pressure_rows(self, since, minima):
+    def write_logs(self):
+        """Afterwards the log has the end of every request that was answered. Over HTTP, ClickHouse answers first, then logs
+        the end, and only then takes the request off its list."""
+        running = "FROM system.processes WHERE is_initial_query AND query_id != queryID()"
+        deadline = time.monotonic() + 15
+        while self.ask(f"SELECT count() {running}") != "0":
+            if time.monotonic() > deadline:
+                raise AssertionError(f"still running: {self.rows(f'SELECT query_id, elapsed, left(query, 170) AS query {running}')}")
+            time.sleep(0.05)
         self.ask("SYSTEM FLUSH LOGS")
+
+    def pressure_rows(self, since, minima):
+        self.write_logs()
         return self.observe("execution_pressure", since=since, until=self.utc_now(),
                             min_duration_ms=1000, pressure_events=",".join(minima),
                             pressure_minima=",".join(map(str, minima.values())))
@@ -147,7 +158,7 @@ def verify_archived_plan_pair(db, run, workspace, target):
     for query_id, ordered, logged in [("plan-before", 1, 1), ("plan-after", 0, 1), ("plan-absent", 0, 0)]:
         db.ask("SELECT n, count() FROM orders.plan_pair GROUP BY n LIMIT 4", database="orders",
                optimize_aggregation_in_order=ordered, log_query_plans=logged, query_id=query_id)
-    db.ask("SYSTEM FLUSH LOGS")
+    db.write_logs()
     terminals = db.rows("SELECT query_id, toUnixTimestamp64Micro(query_start_time_microseconds) AS started_us, "
                         "toUnixTimestamp64Micro(event_time_microseconds) AS ended_us FROM system.query_log "
                         "WHERE query_id IN ('plan-before','plan-after','plan-absent') AND is_initial_query "
@@ -297,7 +308,6 @@ def verify_execution_spills(db):
     if left_out_on_23(db, "the spill of a join, because this release doesn't count what a join writes to disk"):
         del workloads["join"]
     since = db.utc_now()
-    # One after the other. At the same time, the row of the join was missing once in fifteen runs.
     for label, (_, query, tuning) in workloads.items():
         db.run(f"{query} SETTINGS {tuning},max_threads=1 FORMAT Null",
                "--database=orders", f"--query_id=observed-{label}-spill")
@@ -315,7 +325,7 @@ def verify_execution_spills(db):
 
 
 def report_pressure_read_cost(db):
-    db.ask("SYSTEM FLUSH LOGS")
+    db.write_logs()
     samples = db.rows(
         "SELECT query_duration_ms, read_rows, read_bytes, result_rows, memory_usage, startsWith(query, '/* culprit */') AS marker, startsWith(query_id, 'culprit-') AS owned_id "
         "FROM system.query_log WHERE type='QueryFinish' AND is_initial_query "
@@ -348,7 +358,7 @@ def verify_lost_read_question(question_test, env, password, *tests):
 
 def verify_stopped_statement(db):
     """The provider test left one statement while another one ran. Only the first may have been stopped."""
-    db.ask("SYSTEM FLUSH LOGS")
+    db.write_logs()
     rows = db.rows("SELECT query_id, exception_code, query FROM system.query_log WHERE type != 'QueryStart' AND is_initial_query "
                    "AND initial_user='source_reader' AND (query LIKE '%KILL QUERY WHERE%' OR query LIKE '%system.numbers%' "
                    "OR query LIKE '%sleep(3)%') AND query NOT LIKE '%system.processes%'")
@@ -609,7 +619,7 @@ def verify_distributed_regression(db):
     compared_since, since, upper = (db.ask(f"SELECT toString(now64(6, 'UTC') + INTERVAL {minutes} MINUTE)")
                                     for minutes in (-15, 0, 15))
     batch(1.2)
-    db.ask("SYSTEM FLUSH LOGS")
+    db.write_logs()
     rows = db.observe("distributed_regressions", compared_since=compared_since, since=since, until=upper, min_runs=5, factor=2, delta_ms=1000)
     assert any(int(row["earlier_runs"]) == 5 and int(row["recent_runs"]) == 5 and row["earlier_example"][0] != row["example"][0]
                and int(row["earlier_example"][2]) < int(row["boundary_us"]) <= int(row["example"][2]) for row in rows), rows
@@ -656,7 +666,7 @@ def verify(image, provider_test, question_test, cli):
         db.run("INSERT INTO orders.async_events SETTINGS async_insert=1,wait_for_async_insert=1 VALUES (2)")
         record_faults(db)
         metrics = record_investigation_inputs(db)
-        db.ask("SYSTEM FLUSH LOGS")
+        db.write_logs()
         db.until = db.ask("SELECT toString(now64(6, 'UTC'))")
         assert db.observe("identity")[0]["database"] == "orders"
         views = db.observe("view_events", slow_ms=1000)
