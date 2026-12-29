@@ -45,7 +45,8 @@ pub trait StoreWriteDestination: Send + Sync {
     fn visibility_check_ms(&self) -> Option<u32> {
         None
     }
-    /// How long after sending even the slowest rows are normally there. From then on they are looked for more often.
+    /// How long after sending even the slowest rows are normally there. From then on they are looked for more often. Zero
+    /// is for a store that answers a write only when its rows can be read.
     fn visibility_expected_ms(&self) -> Option<u32> {
         None
     }

@@ -458,12 +458,17 @@ mod tests {
         let path = query_file("cancellation");
         let (started, ready) = tokio::sync::oneshot::channel();
         let (finished, stopped) = tokio::sync::oneshot::channel();
-        let query = tokio::spawn(interactive(path.clone(), STATEMENT_TIMEOUT, move |conn| {
-            let _ = started.send(());
-            let result = collect::run(conn, SLOW, 1);
-            let _ = finished.send(result.as_ref().err().map(|e| e.code));
-            result
-        }));
+        let reader = read::FileReader::new(path.clone());
+        let abandoned = reader.clone();
+        let query = tokio::spawn(async move {
+            let slow = move |conn: &mut Connection, _: &std::path::Path| {
+                let _ = started.send(());
+                let result = collect::run(conn, SLOW, 1);
+                let _ = finished.send(result.as_ref().err().map(|e| e.code));
+                result
+            };
+            abandoned.execute(STATEMENT_TIMEOUT, slow).await
+        });
         ready.await.unwrap();
         query.abort();
         let _ = query.await;
@@ -471,6 +476,9 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(2), stopped).await.unwrap().unwrap(),
             Some(ErrorCode::Timeout)
         );
+        // The query tells its end before its connection closes, and Windows keeps a file that is open. The next read gets
+        // its turn after the close, and is then refused.
+        assert!(reader.execute(Duration::from_secs(2), |_, _| Ok(())).await.is_err());
         std::fs::remove_file(path).unwrap();
     }
 

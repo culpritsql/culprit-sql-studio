@@ -1,8 +1,39 @@
-import tempfile
-import unittest
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
 
-from configure_ubuntu_mirror import APT_NETWORK_CONF, INDEPENDENT_ARCHIVE, configure_mirror
+import configure_ubuntu_mirror
+from configure_ubuntu_mirror import APT_NETWORK_CONF, FALLBACK_MIRRORS, INDEPENDENT_ARCHIVE, sends_enough
+
+
+def configure_mirror(apt, slow=()):
+    return configure_ubuntu_mirror.configure_mirror(apt, lambda url: url not in slow)
+
+
+@contextmanager
+def archive(parts, pause=0.0):
+    class Archive(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            try:
+                for _ in range(parts):
+                    self.wfile.write(bytes(100_000))
+                    time.sleep(pause)
+            except OSError:
+                pass  # Whoever measures has seen enough.
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{server.server_port}/Packages.gz"
+        server.shutdown()
 
 
 class UbuntuMirrorTests(unittest.TestCase):
@@ -60,6 +91,24 @@ class UbuntuMirrorTests(unittest.TestCase):
                 self.assertTrue(url.startswith("https://"))
                 self.assertEqual(priority, f"priority:{position}")
             self.assertEqual(configure_mirror(apt), 0)
+
+    def test_a_slow_archive_goes_behind_the_first_fast_one_and_stays_as_a_reserve(self):
+        local = "http://azure.archive.ubuntu.com/ubuntu"
+        for slow, order in [
+            ([local], [*FALLBACK_MIRRORS[:1], local, *FALLBACK_MIRRORS[1:]]),
+            ([local, FALLBACK_MIRRORS[0]], [FALLBACK_MIRRORS[1], local, FALLBACK_MIRRORS[0], FALLBACK_MIRRORS[2]]),
+            ([local, *FALLBACK_MIRRORS], [local, *FALLBACK_MIRRORS]),
+        ]:
+            with self.subTest(slow=slow), tempfile.TemporaryDirectory() as directory:
+                mirrors = Path(directory) / "apt-mirrors.txt"
+                mirrors.write_text(f"{local}/\tpriority:1\n")
+                configure_mirror(Path(directory), slow)
+                self.assertEqual([line.split()[0] for line in mirrors.read_text().splitlines()], order)
+
+    def test_an_archive_is_fast_only_if_enough_arrives_in_time(self):
+        with archive(20) as fast, archive(20, pause=0.5) as slow, archive(1) as short:
+            self.assertEqual([sends_enough(url) for url in (fast, slow, short)], [True, False, False])
+        self.assertFalse(sends_enough(fast), "nobody answers any more")
 
     def test_https_only_mirrors_do_not_acquire_an_http_runner_address(self):
         with tempfile.TemporaryDirectory() as directory:

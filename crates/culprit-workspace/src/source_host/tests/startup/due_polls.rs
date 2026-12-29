@@ -27,10 +27,10 @@ const PAGE_TAKES: Duration = Duration::from_millis(150);
 /// The collector restarts between two runs. The last one begins with the backlog of the third, and all polls are due. The
 /// polls leave the large read no opening, so it gets its turn only in a long run. The number says how often at least.
 const RUNS: [(Duration, Duration, usize); 4] = [
-    (Duration::from_secs(1_500), SLOW, 1),
-    (Duration::from_secs(600), SLOW, 0),
-    (Duration::from_secs(1_800), TOO_SLOW, 0),
-    (Duration::from_secs(1_800), SLOW, 1),
+    (Duration::from_secs(1_200), SLOW, 1),
+    (Duration::from_secs(300), SLOW, 0),
+    (Duration::from_secs(1_500), TOO_SLOW, 0),
+    (Duration::from_secs(1_200), SLOW, 1),
 ];
 
 /// A read in many pages. Their rows wouldn't change how long anything takes, so they have none.
@@ -176,18 +176,21 @@ async fn a_slow_disk_and_a_large_read_keep_no_due_poll_waiting_and_every_sample_
         let gaps = ["activity", "deadlocks"].map(|schedule| {
             DATABASES.map(|(database, _)| shard.log.longest_gap(schedule, database, settled).as_millis())
         });
+        let first =
+            DATABASES.map(|(database, _)| shard.log.asked("activity", database, [start, start + lasts])[0] - start);
         let (undiagnosed, samples) = shard.log.undiagnosed(&shard).await;
         let large = shard.log.asked(LARGE, "large", settled);
         let large = large.iter().map(|at| (*at - start).as_secs()).collect::<Vec<_>>();
         let cut_short = std::mem::take(&mut *shard.log.cut_short.lock().unwrap());
         println!(
-            "run {run}, {piece:?} for each piece: longest gaps {gaps:?} ms, {undiagnosed} of {samples} undiagnosed, \
+            "run {run}, {piece:?} for each piece: first polls after {first:?}, longest gaps {gaps:?} ms, {undiagnosed} of {samples} undiagnosed, \
              large reads after {large:?} s, {cut_short} of them cut short"
         );
         shard.log.print_times();
         assert!(large.len() >= large_reads, "run {run}: {large:?}");
         if piece == SLOW {
-            late.extend(gaps.into_iter().flatten().filter(|gap| *gap > LONGEST_GAP.as_millis()).map(|gap| (run, gap)));
+            let waited = gaps.into_iter().flatten().chain(first.map(|wait| wait.as_millis()));
+            late.extend(waited.filter(|gap| *gap > LONGEST_GAP.as_millis()).map(|gap| (run, gap)));
             assert_eq!((undiagnosed, cut_short), (0, 0), "run {run}: {samples} samples");
         } else {
             assert!(undiagnosed > 20, "the last run needs a backlog: {undiagnosed} of {samples}");

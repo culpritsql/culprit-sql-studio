@@ -45,6 +45,54 @@ async fn run_reporting(
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_idle_worker_looks_only_after_a_write_and_now_and_then() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let [first, second] = captures(1..=2).try_into().unwrap();
+    let looks = || outbox.looks.load(Ordering::SeqCst);
+    let script = async {
+        sleep(secs(600)).await;
+        let idle = looks();
+        assert!((60..=121).contains(&idle), "{idle} looks in ten minutes without a write");
+        outbox.finish([first.clone()]);
+        sleep(secs(60)).await;
+        assert!(looks() > idle);
+        outbox.finish([second.clone()]);
+        sleep(secs(60)).await;
+    };
+    run(&mut worker, script).await.0.unwrap();
+    for (range, committed) in [(first, 600_000), (second, 660_000)] {
+        let sent = warehouse.sent(&range.range_id);
+        assert!(sent.len() == 1 && sent[0] <= committed + 1_000, "ready at {committed} ms and sent at {sent:?} ms");
+    }
+}
+
+/// Time alone makes it due. Nobody writes anything in between.
+#[tokio::test(start_paused = true)]
+async fn a_range_that_rests_is_due_on_time_in_an_idle_journal() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let machine = Machine::new(root.path());
+    let range = captures(1..=1).remove(0);
+    machine.holds(&store, std::slice::from_ref(&range)).await;
+    machine.wait_until(&range, 2_000).await;
+    let mut queue = Queue::default();
+    for (now, is_due) in [(0, false), (1_999, false), (2_000, true)] {
+        queue.look(&machine.analytical, now).await.unwrap();
+        let place = queue.take();
+        assert_eq!(
+            place.map(|place| place.range.entry.range_id.clone()),
+            is_due.then(|| range.range_id.clone()),
+            "{now}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_slow_call_keeps_one_place_and_new_ranges_are_sent_at_once() {
     let root = tempfile::tempdir().unwrap();
     let store = ScriptedStore::new();
@@ -858,16 +906,16 @@ fn a_turn_that_fails_is_tried_again_for_ever_unless_the_owner_or_the_journal_is_
     assert_eq!(told.load(Ordering::SeqCst), 4 * costs_a_turn.len() + 2);
 }
 
-/// How the rows of one range travel when the tables' batching window is `window` seconds: the time in seconds from
-/// their arrival to the marker, and how often the warehouse was asked for them.
-async fn marker_after_rows(window: u32, arrival: u32, range: Manifest) -> (i64, usize) {
+/// How the rows of one range travel when the warehouse says to look every `check` seconds and expects them after
+/// `expected`: the time in seconds from their arrival to the marker, and how often the warehouse was asked for them.
+async fn marker_after_rows((check, expected): (u32, u32), arrival: u32, range: Manifest) -> (i64, usize) {
     let root = tempfile::tempdir().unwrap();
     let store = ScriptedStore::new();
     let outbox = ScriptedOutbox::new(&store);
     let warehouse = ScriptedWarehouse::arriving_after(i64::from(arrival) * 1_000);
     let mut machine = Machine::new(root.path());
-    machine.policy.visibility_delay_ms = window.min(60) * 1_000;
-    machine.policy.visibility_expected_ms = Some((window + 10) * 1_000);
+    machine.policy.visibility_delay_ms = check * 1_000;
+    machine.policy.visibility_expected_ms = Some(expected * 1_000);
     outbox.finish([range.clone()]);
     let mut worker = machine.worker(&outbox, &store, &warehouse);
     let (result, _) = run(&mut worker, sleep(secs(400))).await;
@@ -879,20 +927,36 @@ async fn marker_after_rows(window: u32, arrival: u32, range: Manifest) -> (i64, 
     (late / 1_000, warehouse.row_reads.load(Ordering::SeqCst))
 }
 
+/// What ADX says when its tables' batching window is `window` seconds. It needs some more to make the rows visible.
+fn batched(window: u32) -> (u32, u32) {
+    (window.min(60), window + 10)
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_marker_follows_soon_after_the_rows_arrive() {
-    // ADX needs some seconds after its window to make the rows visible.
     let mut late = vec![];
     for (window, arrival) in [(30, 34), (30, 41), (300, 311)] {
-        late.push(marker_after_rows(window, arrival, captures(1..=1).remove(0)).await.0);
+        late.push(marker_after_rows(batched(window), arrival, captures(1..=1).remove(0)).await.0);
     }
     assert!(late.iter().all(|seconds| *seconds <= 10), "the markers left {late:?} seconds after the rows");
 }
 
 #[tokio::test(start_paused = true)]
 async fn rows_that_were_just_read_are_not_read_again_for_the_marker() {
-    let (_, reads) = marker_after_rows(30, 0, captures(1..=1).remove(0)).await;
+    let (_, reads) = marker_after_rows(batched(30), 0, captures(1..=1).remove(0)).await;
     assert_eq!(reads, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_marker_follows_at_once_when_the_answer_to_a_write_says_that_its_rows_can_be_read() {
+    let (late, reads) = marker_after_rows((60, 0), 0, captures(1..=1).remove(0)).await;
+    assert_eq!((late, reads), (0, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn rows_that_a_replica_lacks_for_a_moment_are_looked_for_again_and_not_sent_again() {
+    let (late, reads) = marker_after_rows((60, 0), 3, captures(1..=1).remove(0)).await;
+    assert!((0..=8).contains(&late) && reads == 2, "{late} seconds late after {reads} reads");
 }
 
 #[tokio::test(start_paused = true)]

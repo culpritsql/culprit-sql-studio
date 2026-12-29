@@ -152,9 +152,11 @@ impl OutboxDelivery {
         project: impl FnOnce(CompletedActivity) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let read = CompletedCaptureRead::activity_lookup(lookup.into(), budget, operation)?;
-        self.with_capture_worker(read, worker_guard, move |files, read| {
-            project(CompletedActivity::from_completed(files.completed_capture(read)?)?)
-        })
+        self.with_capture_worker(
+            read,
+            worker_guard,
+            Box::new(move |files, read| project(CompletedActivity::from_completed(files.completed_capture(read)?)?)),
+        )
         .await
     }
 
@@ -192,19 +194,23 @@ impl OutboxDelivery {
         project: impl FnOnce(CompletedBlocking) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let read = CompletedCaptureRead::activity_lookup(lookup, budget, operation)?;
-        self.with_capture_worker(read, worker_guard, move |files, read| {
-            if read.is_owned() || engine.is_some() {
-                return project(files.scoped_blocking(read, engine)?);
-            }
-            let followup = CompletedActivity::from_completed(files.completed_capture(read)?)?;
-            let Some(result) = followup.source().activity_blocking_result() else {
-                return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
-            };
-            let parent = result.focus.parent.capture_ref();
-            read.select_activity_reference(parent)?;
-            let original = CompletedActivity::from_completed(files.completed_capture(read)?)?;
-            project(CompletedBlocking::new(original, followup, read.bytes_read)?)
-        })
+        self.with_capture_worker(
+            read,
+            worker_guard,
+            Box::new(move |files, read| {
+                if read.is_owned() || engine.is_some() {
+                    return project(files.scoped_blocking(read, engine)?);
+                }
+                let followup = CompletedActivity::from_completed(files.completed_capture(read)?)?;
+                let Some(result) = followup.source().activity_blocking_result() else {
+                    return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
+                };
+                let parent = result.focus.parent.capture_ref();
+                read.select_activity_reference(parent)?;
+                let original = CompletedActivity::from_completed(files.completed_capture(read)?)?;
+                project(CompletedBlocking::new(original, followup, read.bytes_read)?)
+            }),
+        )
         .await
     }
 }

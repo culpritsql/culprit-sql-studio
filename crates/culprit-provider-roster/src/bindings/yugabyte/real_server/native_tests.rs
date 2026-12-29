@@ -270,7 +270,7 @@ async fn a_poll_names_who_holds_a_lock_and_counts_who_waits_for_it() {
         client.batch_execute(&setup).await.unwrap();
         client
     };
-    let owner = session("culprit_telemetry_owner").await;
+    let (owner, observer) = (session("culprit_telemetry_owner").await, session("culprit_telemetry_observer").await);
     owner
         .batch_execute(
             "DROP TABLE IF EXISTS public.hot_row; CREATE TABLE public.hot_row(id int PRIMARY KEY, value int)",
@@ -287,7 +287,9 @@ async fn a_poll_names_who_holds_a_lock_and_counts_who_waits_for_it() {
     });
     let writes =
         tokio::spawn(async move { writer.batch_execute("UPDATE public.hot_row SET value=3 WHERE id=1").await });
-    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    let have_waited = "application_name IN ('culprit_telemetry_waiter','culprit_telemetry_writer') AND state='active' \
+                       AND clock_timestamp()-query_start>=interval '2300 ms'";
+    super::until_sessions(&observer, have_waited, 2).await;
     let request = CollectionRequest {
         subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),

@@ -102,12 +102,11 @@ impl SerialInputFixture<'_> {
             Ok(CompletedWorker { pattern: 0, inserts: actors::completion_count(row, "completed")? })
         })
         .await?;
-        // This is actual fixture wall time, for its own work and then for the way to the gate. Activity still has to report
-        // its own qualifying native elapsed time.
-        tokio::select! {
-            _ = cancellation.cancelled() => return Err(CollectionStop::Cancelled.error()),
-            _ = tokio::time::sleep(Duration::from_millis(2300)) => (),
-        }
+        // It has done its own work and stands at the gate. Activity still has to report its own qualifying native elapsed
+        // time.
+        let such =
+            format!("r.session_id={} AND r.wait_type LIKE N'LCK[_]M[_]%' AND r.total_elapsed_time>=2300", identity.id);
+        self.fixture.until_requests(&such, 1, cancellation).await?;
         owned_case::require_active(cancellation)?;
         if self.fixture.workers.iter().flatten().any(|worker| worker.is_finished()) {
             self.fixture.finish_workload().await?;

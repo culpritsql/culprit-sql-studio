@@ -26,7 +26,7 @@ pub(super) fn keep_for_incidents(
     scope: &str,
 ) -> Result<()> {
     let kept = heads::select(tx, scope, read, |hint| listed(hint, scope))?.entries;
-    let connection = capture_journal::held_capture(tx, &read.capture.observation_id)?.connection;
+    let connection = capture_journal::connection_of(tx, &read.capture.observation_id)?;
     let mut needed = Vec::new();
     for opened in waiting::openings(tx, &connection)? {
         let opened = usable(capture_journal::decode::<CollectionDescription>(&opened))?;

@@ -17,14 +17,13 @@ use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const DATABASE: &str = "culprit_replication";
-/// A standby cancels what blocks its replay only after two minutes, and one case waits for that twice.
+/// One case waits for the next poll, and then until its standby cancels what blocks the replay.
 const CASE_TIMEOUT: Duration = Duration::from_secs(420);
 const NATIVE_PHASE_TIMEOUT: Duration = Duration::from_secs(5);
-const CONFLICT_JOIN_TIMEOUT: Duration = Duration::from_secs(140);
-// The reader is at work before the first poll. A later poll, 60 s after the first one, opens its incident, and the actual
-// 120 s standby conflict starts right after that. So the 40001 can arrive around 180 s after this actor starts. The same
-// statement works until its timeout, so it is alive beyond the conflict; 57014 is no proof. A statement that only sleeps
-// would open no incident.
+// The reader is at work before the first poll. The second one opens its incident, and the actual standby conflict starts
+// right after that. So the 40001 arrives the standby's delay after that poll.
+// The same statement works until its timeout, so it is alive beyond the conflict; 57014 is no proof. A statement that only
+// sleeps would open no incident.
 const READER_STATEMENT_TIMEOUT: Duration = Duration::from_secs(270);
 const READER_IDLE_TIMEOUT: Duration = Duration::from_secs(275);
 const MAX_ORACLE_READS: u32 = 320;
@@ -32,6 +31,16 @@ const READER: &str = "fixture-readable-secondary";
 const UNRELATED: &str = "fixture-unrelated-locks";
 const UNRELATED_LOCKS: u32 = 4096;
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// How long this standby lets a query hold up its replay before it cancels it. Each of its tests has a pair of its own.
+fn recovery_delay_seconds() -> i32 {
+    std::env::var("CULPRIT_PG_RECOVERY_DELAY_SECONDS").unwrap().parse().unwrap()
+}
+
+/// The standby has cancelled the query by then, also on a busy machine.
+fn cancelled_within() -> Duration {
+    Duration::from_secs(u64::try_from(recovery_delay_seconds()).unwrap() + 20)
+}
 
 pub struct ReadableSecondaryFixture {
     receipt_case: &'static str,
@@ -68,7 +77,7 @@ impl ReadableSecondaryFixture {
                 "fixture_case_seconds":CASE_TIMEOUT.as_secs(),"oracle_reads":fixture.oracle_reads,"oracle_read_cap":MAX_ORACLE_READS,
                 "unrelated_advisory_locks":UNRELATED_LOCKS,"observed_native_lock_rows":fixture.observed_lock_rows,
                 "max_connections":128,"max_locks_per_transaction":256,"max_prepared_transactions":16,
-                "standby_streaming_delay_seconds":120,"recovery_conflict_response_confirmed":fixture.recovery_conflict_confirmed,
+                "standby_streaming_delay_seconds":recovery_delay_seconds(),"recovery_conflict_response_confirmed":fixture.recovery_conflict_confirmed,
                 "reader_statement_timeout_seconds":READER_STATEMENT_TIMEOUT.as_secs(),"reader_idle_timeout_seconds":READER_IDLE_TIMEOUT.as_secs(),
                 "fixture_actor_dispatches":fixture.primary.queries+fixture.standby.queries+fixture.reader.iter().chain(&fixture.sleepers).map(|actor|actor.queries).sum::<u32>()+fixture.unrelated.as_ref().map_or(0,|actor|actor.queries),
                 "native_cpu":null,"native_cost_measured":false,"source_limits_changed":false,
@@ -137,7 +146,7 @@ impl ReadableSecondaryFixture {
             assert_eq!(row.get::<_, i32>("prepared"), 16);
         }
         let delay=standby.one("SELECT extract(epoch FROM pg_catalog.current_setting('max_standby_streaming_delay')::interval)::integer AS delay",&[]).await.unwrap();
-        assert_eq!(delay.get::<_, i32>(0), 120);
+        assert_eq!(delay.get::<_, i32>(0), recovery_delay_seconds());
         Self {
             receipt_case,
             specification: standby_spec,
@@ -278,11 +287,13 @@ impl ReadableSecondaryFixture {
         }
     }
     /// The first poll has to see the reader at work, because one poll alone opens no incident about it.
-    pub async fn wait_for_running_reader(&mut self) {
+    /// Until the server says that the reader's statement has run for so long.
+    pub async fn wait_until_the_reader_ran_for(&mut self, milliseconds: u32) {
         let pid = self.reader_identity.id.parse::<i32>().unwrap();
+        let milliseconds = f64::from(milliseconds);
         let until = tokio::time::Instant::now() + NATIVE_PHASE_TIMEOUT;
         loop {
-            let row = self.oracle("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND state='active' AND backend_type='client backend')", &[&pid]).await;
+            let row = self.oracle("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND state='active' AND backend_type='client backend' AND clock_timestamp()-query_start >= $2 * interval '1 millisecond')", &[&pid, &milliseconds]).await;
             if row.get::<_, bool>(0) {
                 return;
             }
@@ -317,12 +328,12 @@ impl ReadableSecondaryFixture {
         row.get(0)
     }
     pub async fn await_native_conflict(&mut self) {
-        self.reader.as_mut().unwrap().settle_recovery_conflict(CONFLICT_JOIN_TIMEOUT).await.unwrap();
+        self.reader.as_mut().unwrap().settle_recovery_conflict(cancelled_within()).await.unwrap();
         self.wait_for_conflicts(1).await;
     }
     pub async fn await_conflicts_of_many(&mut self) {
         for sleeper in &mut self.sleepers {
-            sleeper.settle_recovery_conflict(CONFLICT_JOIN_TIMEOUT).await.unwrap();
+            sleeper.settle_recovery_conflict(cancelled_within()).await.unwrap();
         }
         self.wait_for_conflicts(self.sleepers.len()).await;
     }

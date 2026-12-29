@@ -1,0 +1,20 @@
+name: Install cargo-deny
+description: cargo-deny's release binary for Linux x86_64, checked against the checksum pinned here, for deny.toml.
+runs:
+  using: composite
+  steps:
+    - name: Install cargo-deny
+      shell: bash
+      env:
+        VERSION: "0.22.2"
+        # cargo-deny-0.22.2-x86_64-unknown-linux-musl.tar.gz, as its release's .sha256 file and GitHub's digest give it.
+        SHA256: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+      run: |
+        set -euo pipefail
+        name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+        # Release assets redirect to expiring signed URLs. Request a fresh redirect for each job.
+        curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors -o "$RUNNER_TEMP/$name.tar.gz" \
+          "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+        echo "$SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum --check --strict -
+        tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"

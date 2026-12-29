@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Add a real shared check to a scratch copy, count its hand edits and find the forgotten steps that no guard notices.
 
-    python3 -B dev/shared_check_trial.py <scratch folder>          only the guards that need no compiler
-    python3 -B dev/shared_check_trial.py <scratch folder> --full   also compile, and run the owner's tests
+    python3 -B dev/shared_check_trial.py <scratch folder>
 
+It runs the guards that need no compiler, and names each step that only a build or a test of the owner notices.
 `shared_check_trial/trial.toml` lists the steps. Each is left out once, and once the work stops halfway. The trial's own
 tests are removed first, so only the repo's normal guards can notice. A result that differs from
 `shared_check_trial/expected.toml` fails, in either direction: when a gap is closed, its entry has to go.
@@ -11,6 +11,7 @@ tests are removed first, so only the repo's normal guards can notice. A result t
 """
 import argparse
 from collections import Counter
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ from boundary_rust import mask_tokens
 ROOT = Path(__file__).resolve().parents[1]
 UNNOTICED = "UNNOTICED"
 OWN_TESTS = "\n#[cfg(test)]\n"
+BUILT = "target/guards"
 PINNED_COUNT = re.compile(r" *assert_eq!\(\w+\.len\(\), \d+\);")
 PYTHON = (sys.executable, "-B")
 
@@ -40,27 +42,20 @@ FAST = {
 
 
 class Addition(NamedTuple):
-    """What a trial adds: its steps and expected results, and the guards that may notice a forgotten step.
-
-    The first guard to fail ends a run, so the slow ones only see what the others missed."""
+    """What a trial adds: its steps and expected results, the guards that it runs, and what else CI has that may notice a
+    forgotten step. The first guard to fail ends a run."""
 
     what: str
     definition: Path
-    fast: dict
-    slow: dict
+    guards: dict
+    builds: tuple = ("compiler",)
 
     def expected(self):
         return tomllib.loads((self.definition / "expected.toml").read_text(encoding="utf-8"))
 
 
-# The message test comes first: a missing message then fails before the packages that embed the messages are rebuilt.
-SHARED_CHECK = Addition("a shared check", ROOT / "dev/shared_check_trial", FAST, {
-    "message keys": ("cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"),
-    "compiler": ("cargo", "clippy", "--locked", "-p", "culprit-checks", "-p", "culprit-core", "--lib", "--no-deps", "--",
-                 "-D", "warnings"),
-    "owner's tests": ("cargo", "test", "--locked", "-p", "culprit-checks", "--lib"),
-    "boundaries": (*PYTHON, "dev/check-boundaries.py", "--source-only"),
-})
+SHARED_CHECK = Addition("a shared check", ROOT / "dev/shared_check_trial", FAST,
+                        ("message keys", "compiler", "owner's tests", "boundaries"))
 
 
 class TrialError(Exception):
@@ -76,6 +71,20 @@ def copy_checkout(source, target):
         if path.is_symlink() or path.is_file():
             (target / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(path, target / name, follow_symlinks=False)
+
+
+@contextmanager
+def workplace(root, scratch=None):
+    """A copy of the checkout to change and compile in BUILT, one at a time. The next one finds no package of Culprit there."""
+    (built := root / BUILT).mkdir(parents=True, exist_ok=True)
+    with open(built / "in-use", "w") as held, tempfile.TemporaryDirectory(prefix="culprit-copy-", dir=scratch) as folder:
+        with suppress(ImportError):  # Windows has no such lock.
+            import fcntl
+            fcntl.flock(held, fcntl.LOCK_EX)
+        copy_checkout(root, tree := Path(folder).resolve() / "tree")
+        yield tree
+        for package in built.glob("debug/build/culprit-*"):
+            shutil.rmtree(package, ignore_errors=True)
 
 
 def with_line(text, step):
@@ -211,12 +220,7 @@ def edits_outside(trial):
     return outside
 
 
-def left_to_full(was, now, slow):
-    """The fast run can't judge a step that only a slower guard notices. It has no guard named in `slow`."""
-    return now == UNNOTICED and was in slow
-
-
-def differences(what, expected, edits, outside, results, slow=()):
+def differences(what, expected, edits, outside, results, builds=()):
     """Where the trial disagrees with the expected list."""
     problems = []
     if edits != expected["hand_edits"]:
@@ -230,17 +234,15 @@ def differences(what, expected, edits, outside, results, slow=()):
         problems.append(f"{name}: only in {'the list' if name in listed else 'the trial'}")
     for name, now in results.items():
         was = listed.get(name, now)
-        if was == now or left_to_full(was, now, slow):
+        if was == now or now == UNNOTICED and was in builds:
             continue
         problems.append(f"{name}: {was} used to notice this, now nothing does" if now == UNNOTICED else
                         f"{name}: {now} notices this now, but the list says {was}")
     return problems
 
 
-def trial_run(addition, scratch, full):
-    guards = addition.fast | (addition.slow if full else {})
-    slow = () if full else addition.slow
-    expected = addition.expected()
+def trial_run(addition, scratch):
+    guards, expected = addition.guards, addition.expected()
     with tempfile.TemporaryDirectory(prefix="culprit-trial-", dir=scratch) as temporary:
         tree = Path(temporary) / "tree"
         copy_checkout(ROOT, tree)
@@ -270,18 +272,17 @@ def trial_run(addition, scratch, full):
                 # A guard that asks for the missing tests would answer for every later step too.
                 guards = {key: command for key, command in guards.items() if key != guard}
             was = expected["noticed_by"].get(name, UNNOTICED)
-            shown = f"needs --full ({was})" if left_to_full(was, guard, slow) else guard
+            shown = f"left to the build ({was})" if guard == UNNOTICED and was in addition.builds else guard
             print(f"{name:20}{shown}{f': {reason(output)}' if output else ''}", flush=True)
         for step in trial.steps:
             if "pinned" in step:
                 print(f"{step['name']:20}not tried: {step['pinned']} fails")
-    return differences(addition.what, expected, len(trial.steps), outside, results, slow)
+    return differences(addition.what, expected, len(trial.steps), outside, results, addition.builds)
 
 
 def main(addition, description):
     parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scratch", type=Path, help="folder for the temporary copy, outside this checkout")
-    parser.add_argument("--full", action="store_true", help="also compile, and run the owner's tests")
     options = parser.parse_args()
     scratch = options.scratch.resolve()
     if scratch.is_relative_to(ROOT):
@@ -289,13 +290,13 @@ def main(addition, description):
     scratch.mkdir(parents=True, exist_ok=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
-        problems = trial_run(addition, scratch, options.full)
+        problems = trial_run(addition, scratch)
     except TrialError as error:
         sys.exit(f"The trial of {addition.what} can't run: {error}")
     if problems:
         expected = addition.definition.relative_to(ROOT) / "expected.toml"
         sys.exit(f"\nDifferent from {expected}:\n" + "\n".join(f"  {line}" for line in problems))
-    print("\nAs expected." if options.full else "\nAs expected. Steps the list gives to a slower guard need --full.")
+    print("\nAs expected.")
 
 
 if __name__ == "__main__":

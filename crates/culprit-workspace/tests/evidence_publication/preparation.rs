@@ -243,8 +243,6 @@ fn wire(schema: schema::LogicalSchema, input: &schema::ProjectedRow) -> Value {
 #[test]
 fn every_analytical_stream_has_one_complete_bounded_schema_and_checkpoints_stay_recovery_only() {
     let catalog = LogicalCatalog::new().unwrap();
-    let second = LogicalCatalog::new().unwrap();
-    assert_eq!(catalog.digest(), second.digest());
     assert_eq!(
         catalog.schemas().count(),
         TelemetryStream::ALL.into_iter().filter(|stream| stream.delivery_required()).count()

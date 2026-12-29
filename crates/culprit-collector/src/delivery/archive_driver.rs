@@ -10,7 +10,10 @@ use culprit_protocol::{DeliveryPhase, RangeDomain};
 
 pub(super) enum ArchiveProgress {
     Advanced,
+    /// Something is left that can't go on yet.
     Waiting,
+    /// Nothing is left until somebody writes to the Outbox.
+    Idle,
 }
 
 /// Uploads the next payload. Once the archive has all of them, it gives them back, and only the commit is left.

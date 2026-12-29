@@ -3,8 +3,9 @@
 
 from pathlib import Path
 import re
+import time
+import urllib.request
 
-# A slow mirror can keep transferring data without ever hitting APT's connection timeout.
 # Retain the local archive only where the runner already advertises it, including its scheme.
 RUNNER_ARCHIVES = ("https://azure.archive.ubuntu.com/ubuntu", "http://azure.archive.ubuntu.com/ubuntu")
 # Independent operators remain available during an ubuntu.com DNS outage.
@@ -21,21 +22,47 @@ APT_NETWORK_CONF = (
     'Acquire::http::Timeout "10";\n'
     'Acquire::https::Timeout "10";\n'
 )
+# APT changes the mirror when one doesn't answer, but not when one is slow. On 29 December 2026 the runner's own archive sent
+# 80 kB a second, and a job that needs 69 MB ran into its limit of 15 minutes. Usually it sends more than 5 MB a second.
+SAMPLE = "dists/{release}/main/binary-amd64/Packages.gz"
+SAMPLE_BYTES = 1_000_000
+SAMPLE_SECONDS = 2
 DEFAULT_ARCHIVE = re.compile(
     r"https?://(?:azure\.archive|archive|security)\.ubuntu\.com/ubuntu/?(?=\s|$)"
 )
 
 
-def runner_mirror_list(original: str) -> str:
+def is_fast(url: str) -> bool:
+    release = re.search(r"^VERSION_CODENAME=(\w+)", Path("/etc/os-release").read_text(), re.MULTILINE)
+    return sends_enough(f"{url}/{SAMPLE.format(release=release[1])}")
+
+
+def sends_enough(url: str) -> bool:
+    end, received = time.monotonic() + SAMPLE_SECONDS, 0
+    try:
+        with urllib.request.urlopen(url, timeout=SAMPLE_SECONDS) as response:
+            while received < SAMPLE_BYTES and time.monotonic() < end:
+                part = response.read1(65536)
+                if not part:
+                    break
+                received += len(part)
+    except OSError:
+        return False
+    return received >= SAMPLE_BYTES
+
+
+def runner_mirror_list(original: str, is_fast) -> str:
     urls = {line.split()[0].rstrip("/") for line in original.splitlines() if line.strip()}
     if not any(DEFAULT_ARCHIVE.fullmatch(url) or url in FALLBACK_MIRRORS for url in urls):
         return original
     local = next((url for url in RUNNER_ARCHIVES if url in urls), None)
     mirrors = (local, *FALLBACK_MIRRORS) if local else FALLBACK_MIRRORS
+    first = next((url for url in mirrors if is_fast(url)), mirrors[0])
+    mirrors = (first, *(url for url in mirrors if url != first))
     return "".join(f"{url}\tpriority:{priority}\n" for priority, url in enumerate(mirrors, start=1))
 
 
-def configure_mirror(apt_directory: Path) -> int:
+def configure_mirror(apt_directory: Path, is_fast=is_fast) -> int:
     conf_dir = apt_directory / "apt.conf.d"
     conf_dir.mkdir(parents=True, exist_ok=True)
     conf_file = conf_dir / "99culprit-network"
@@ -52,7 +79,7 @@ def configure_mirror(apt_directory: Path) -> int:
             continue
         original = source.read_text()
         if source.suffix == ".txt":
-            updated = runner_mirror_list(original)
+            updated = runner_mirror_list(original, is_fast)
         else:
             updated = DEFAULT_ARCHIVE.sub(INDEPENDENT_ARCHIVE, original)
         if updated != original:

@@ -23,6 +23,19 @@ def capture(database, directory):
         if code == 0:
             raise RuntimeError("The controlled PostgreSQL error did not fire")
 
+    def rotated(before):
+        # PostgreSQL formats this fixture's filenames to seconds.
+        time.sleep(1.1)
+        if scalar("SELECT pg_rotate_logfile()") != "t":
+            raise RuntimeError("PostgreSQL declined the log rotation")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            after = files()
+            if all(after[fmt] and before[fmt] != after[fmt] for fmt in before):
+                return after
+            time.sleep(0.1)
+        raise RuntimeError("PostgreSQL did not publish the next log segment")
+
     cluster = scalar("SELECT system_identifier FROM pg_control_system()")
     epoch = scalar("SELECT to_char(pg_postmaster_start_time() AT TIME ZONE 'UTC', "
                    """'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')""")
@@ -31,23 +44,14 @@ def capture(database, directory):
               "native": {"id": database.hostname, "qualifiers": {}}}}
     (directory / "source.json").write_text(json.dumps(source), encoding="utf-8")
     data_dir = scalar("SHOW data_directory")
-    first = files()
+    # The log of the start can hold a connection that the server refused because it wasn't ready.
+    first = rotated(files())
     emit("53200")
-    # PostgreSQL formats this fixture's filenames to seconds.
-    time.sleep(1.1)
-    if scalar("SELECT pg_rotate_logfile()") != "t":
-        raise RuntimeError("PostgreSQL declined the log rotation")
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        second = files()
-        if all(second[fmt] and first[fmt] != second[fmt] for fmt in first):
-            break
-        time.sleep(0.1)
-    else:
-        raise RuntimeError("PostgreSQL did not publish the second log segment")
+    second = rotated(first)
     emit("40001")
 
     # The fixture role can read its own files. Wait for the logger to flush the second record before copying.
+    deadline = time.monotonic() + 15
     for fmt, name in second.items():
         while time.monotonic() < deadline:
             if "40001" in scalar(f"SELECT pg_read_file('{name}')"):

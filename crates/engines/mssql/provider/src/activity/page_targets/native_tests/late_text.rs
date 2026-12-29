@@ -70,10 +70,9 @@ impl LateTextFixture<'_> {
             Ok(CompletedWorker { pattern, inserts: actors::completion_count(row, "completed")? })
         })
         .await?;
-        tokio::select! {
-            _ = cancellation.cancelled() => Err(CollectionStop::Cancelled.error()),
-            _ = tokio::time::sleep(Duration::from_millis(1500)) => Ok(waiter),
-        }
+        let such = format!("r.session_id={} AND r.wait_type LIKE N'LCK[_]M[_]%' AND r.wait_time>1000", waiter.id);
+        self.fixture.until_requests(&such, 1, cancellation).await?;
+        Ok(waiter)
     }
 
     /// Ends when the lock of the procedure is there.

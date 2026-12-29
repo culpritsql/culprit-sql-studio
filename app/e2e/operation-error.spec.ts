@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openConnection, waitForReport } from "./demo";
+import { nextRead, openConnection, waitForReport } from "./demo";
 
 const message = "Database operation failed: Object missing (code 42P01)";
 const marker = "desktop_sample_orders";
@@ -121,6 +121,7 @@ test("leaving and returning to the scan's view before settlement does not revive
 });
 
 test("Live admission comes from Resume and is consumed before the next poll", async ({ page }) => {
+  await page.clock.install();
   await openConnection(page, "pg-demo");
   await waitForReport(page);
   const backgroundMessage = "Database operation failed: Timeout (code 57014)";
@@ -145,6 +146,7 @@ test("Live admission comes from Resume and is consumed before the next poll", as
   await page.getByRole("button", { name: /Resume/ }).click();
   await expect(alert.getByText(sentence, { exact: true })).toBeVisible();
   expect((await ipcCalls(page)).at(-1)).toEqual({ askedFor: true });
+  await nextRead(page, "live");
   await expect(alert).toContainText(backgroundMessage);
   expect((await ipcCalls(page)).at(-1)).toEqual({ askedFor: false });
   await expect(alert.getByText(sentence, { exact: true })).toHaveCount(0);

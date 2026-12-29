@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{Provider, TelemetryRequest};
+use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_core::facts::EngineFact;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
@@ -29,6 +30,7 @@ use culprit_protocol::{
 use std::{
     future::Future,
     mem::{size_of, size_of_val},
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 /// What the question sends here. One request waits in front of the one that it's about, nobody waits in `GET_LOCK()`, and
@@ -72,7 +74,7 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
         crate::registry::mysql_server_tests::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
     eprintln!("owned metadata context phase: observe prerequisites and prepare three actors");
     Box::pin(fixture.prepare_metadata_context()).await?;
-    Box::pin(fixture.wait_for_metadata_context()).await?;
+    Box::pin(fixture.wait_for_metadata_context(Duration::from_millis(WaitLimit::WAIT.lasts_ms))).await?;
     let provider: Arc<dyn Provider> =
         Arc::from(crate::registry::registration(culprit_mysql_knowledge::ID)?.open(&fixture.specification)?);
     let mut captures = OwnedCaptures::new()?;

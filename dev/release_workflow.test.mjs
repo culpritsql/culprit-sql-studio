@@ -15,7 +15,6 @@ test("a tagged draft requires a signed checksum list verified against the update
   expect(sign).toBeGreaterThanOrEqual(0);
   expect(verify).toBeGreaterThan(sign);
   expect(draft).toBeGreaterThan(verify);
-  expect(publish.if).toBe("needs.source.outputs.tag != ''");
   expect(publish.environment).toBe("release");
   for (const index of [sign, verify, draft]) {
     expect(steps[index].if).toBeUndefined();
@@ -31,6 +30,41 @@ test("a tagged draft requires a signed checksum list verified against the update
   expect(steps[draft].run).toContain(".release-tools/.github/scripts/draft_release.py");
   expect(steps[verify].run).toContain('minisign -Vm "$verified/SHA256SUMS.txt"');
   expect(steps[draft].run).toContain('"$RUNNER_TEMP/verified-checksums"');
+});
+
+test("a new tag is drafted only after the full suite and every build", async () => {
+  // This condition means the same in JavaScript.
+  const drafts = (change, event = "push", cancelled = false) => {
+    const results = { source: "success", suite: "success", macos: "success", windows: "success", linux: "success", ...change };
+    const needs = Object.fromEntries(publish.needs.map((job) => [job, { result: results[job], outputs: { tag: results.tag ?? "v1.0.0" } }]));
+    return new Function("needs", "github", "cancelled", `return ${publish.if}`)(needs, { event_name: event }, () => cancelled);
+  };
+  expect(drafts({})).toBe(true);
+  for (const job of ["suite", "macos", "windows", "linux"])
+    for (const result of ["failure", "cancelled", "skipped"]) expect([job, result, drafts({ [job]: result })]).toEqual([job, result, false]);
+  expect(drafts({}, "push", true)).toBe(false);
+  // By hand: an old tag is packaged again without the suite, and without a tag there is no draft.
+  expect(drafts({ suite: "skipped" }, "workflow_dispatch")).toBe(true);
+  expect(drafts({ suite: "failure" }, "workflow_dispatch")).toBe(false);
+  expect(drafts({ suite: "skipped", tag: "" }, "workflow_dispatch")).toBe(false);
+
+  const { suite } = workflow.jobs;
+  expect(suite.if).toBe("github.event_name == 'push'");
+  expect(suite.secrets).toBeUndefined();
+  const file = async (path) => Bun.YAML.parse(await Bun.file(new URL(`../${path}`, import.meta.url)).text());
+  const full = await file(suite.uses);
+  expect(Object.keys(full.on)).toContain("workflow_call");
+  expect(Object.keys((await file(full.jobs.ci.uses)).on)).toContain("workflow_call");
+  expect(Object.keys(full.jobs).filter((job) => full.jobs[job]["continue-on-error"])).toEqual([]);
+});
+
+// `tauri build` refuses to bundle when these differ, and a pull request builds no bundle.
+test("the interface and the app use the same Tauri release", async () => {
+  const file = (path) => Bun.file(new URL(`../${path}`, import.meta.url));
+  const rust = Bun.TOML.parse(await file("Cargo.lock").text()).package.find(({ name }) => name === "tauri").version;
+  const script = (await file("app/package.json").json()).dependencies["@tauri-apps/api"];
+  const release = (version) => version.split(".").slice(0, 2).join(".");
+  expect(release(script)).toBe(release(rust));
 });
 
 function withDraftUpload(mode, check) {
@@ -214,4 +248,25 @@ test("the verification step fails when the checksum signature is missing", () =>
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+// The cache action looks at .cargo/config.toml and not at the profiles in Cargo.toml. It never saves a full hit again, so
+// after a change there every later run would compile everything.
+test("the profile of the tests is where the cache of compiled packages notices a change", () => {
+  const read = (file) => Bun.TOML.parse(readFileSync(new URL(file, import.meta.url), "utf8")).profile;
+  expect(Object.keys(read("../Cargo.toml"))).toEqual(["release"]);
+  expect(Object.keys(read("../.cargo/config.toml"))).toEqual(["dev"]);
+});
+
+test("every workflow uses the version of Rust in rust-toolchain.toml", async () => {
+  const root = join(import.meta.dir, "..");
+  const { channel } = Bun.TOML.parse(readFileSync(join(root, "rust-toolchain.toml"), "utf8")).toolchain;
+  const named = [...new Bun.Glob(".github/**/*.yml").scanSync({ cwd: root, dot: true })].flatMap((file) =>
+    [...readFileSync(join(root, file), "utf8").matchAll(/\b(toolchain|RUSTUP_TOOLCHAIN|rust): ?(\d+\.\d+\.\d+)/g)].map(
+      ([, where, version]) => `${file} ${where} ${version}`,
+    ),
+  );
+  expect(named).toContain(`.github/workflows/guards.yml RUSTUP_TOOLCHAIN ${channel}`);
+  expect(named).toContain(`.github/workflows/collector-publish.yml rust ${channel}`);
+  expect(named.filter((use) => !use.endsWith(` ${channel}`))).toEqual([]);
 });

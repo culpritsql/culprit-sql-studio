@@ -163,7 +163,7 @@ pub mod recorded_scan_request {
 #[cfg(test)]
 mod tests {
     use super::{
-        ErrorCode, SnapshotOptions, TS,
+        ErrorCode, SnapshotOptions,
         recorded_scan_request::{deserialize, serialize},
     };
     use crate::NativeIdentity;
@@ -253,6 +253,7 @@ mod tests {
             assert!(serde_json::from_value::<SnapshotOptions>(invalid).is_err());
         }
     }
+    #[ts_rs::writer]
     #[test]
     fn shared_resource_collection_requires_an_explicit_request() {
         assert!(!SnapshotOptions::default().collect_shared_resources);
@@ -263,8 +264,12 @@ mod tests {
         request["collect_shared_resources"] = true.into();
         let options: SnapshotOptions = serde_json::from_value(request).unwrap();
         assert!(options.with_window_minutes(90).unwrap().collect_shared_resources);
-        assert!(SnapshotOptions::decl(&ts_rs::Config::default()).contains("collect_shared_resources?: boolean"));
+        assert!(
+            <SnapshotOptions as ts_rs::TS>::decl(&ts_rs::Config::default())
+                .contains("collect_shared_resources?: boolean")
+        );
     }
+    #[ts_rs::writer]
     #[test]
     fn request_memory_collection_requires_its_own_explicit_request() {
         assert!(!SnapshotOptions::default().collect_request_memory);
@@ -275,8 +280,12 @@ mod tests {
         let options: SnapshotOptions = serde_json::from_value(request).unwrap();
         assert!(!options.collect_shared_resources);
         assert!(options.with_window_minutes(90).unwrap().collect_request_memory);
-        assert!(SnapshotOptions::decl(&ts_rs::Config::default()).contains("collect_request_memory?: boolean"));
+        assert!(
+            <SnapshotOptions as ts_rs::TS>::decl(&ts_rs::Config::default())
+                .contains("collect_request_memory?: boolean")
+        );
     }
+    #[ts_rs::writer]
     #[test]
     fn optional_sources_require_an_independent_explicit_request() {
         assert!(SnapshotOptions::default().optional_sources.is_empty());
@@ -291,6 +300,9 @@ mod tests {
         let options: SnapshotOptions = serde_json::from_value(request).unwrap();
         assert!(options.with_window_minutes(90).unwrap().requests_source("memory failures"));
         assert!(SnapshotOptions::default().with_optional_source_name("bad\nsource").is_err());
-        assert!(SnapshotOptions::decl(&ts_rs::Config::default()).contains("optional_sources?: Array<SourceId>"));
+        assert!(
+            <SnapshotOptions as ts_rs::TS>::decl(&ts_rs::Config::default())
+                .contains("optional_sources?: Array<SourceId>")
+        );
     }
 }

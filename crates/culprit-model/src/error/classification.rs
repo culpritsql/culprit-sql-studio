@@ -50,6 +50,7 @@ pub struct NativeStorageCode {
 
 struct StorageWire {
     namespace: &'static str,
+    #[allow(dead_code, reason = "only the contract of the interface names the engine")]
     label: &'static str,
     diagnostic_key: &'static str,
     classes: &'static [(IoFailure, &'static [i32])],
@@ -142,6 +143,7 @@ impl<'de> Deserialize<'de> for StorageCode {
     }
 }
 
+#[ts_rs::writer]
 impl TS for StorageCode {
     type WithoutGenerics = Self;
     type OptionInnerType = Self;
@@ -525,6 +527,7 @@ mod tests {
         }
     }
 
+    #[ts_rs::writer]
     #[test]
     fn storage_code_binding_keeps_its_published_bytes() {
         let config = ts_rs::Config::new();

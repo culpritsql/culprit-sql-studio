@@ -6,6 +6,7 @@ use super::Case;
 use super::MAX_FIXTURE_MEMORY_KIB;
 use super::MAX_FIXTURE_REQUESTS;
 use super::MAX_NATIVE_OBSERVATIONS;
+#[cfg(test)]
 use super::OBSERVATION_INTERVAL;
 use super::SETTLEMENT_TIMEOUT;
 use super::SETUP_TIMEOUT;
@@ -35,7 +36,6 @@ const SEED: &str = "CREATE TABLE dbo.request_memory_fixture(id int NOT NULL PRIM
 // Locking SO_RCVBUF before connect disables Linux tcp_moderate_rcvbuf loopback autotuning so the 20-MB
 // held result stream hits TCP ZeroWindow after ~32 KiB and pins SQL Server in ASYNC_NETWORK_IO.
 const ACTOR_RECV_BUFFER_BYTES: u32 = 32 * 1024;
-const HOLDER_BACKPRESSURE_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
 
 enum AdministrativePurpose {
     Setup,
@@ -420,6 +420,7 @@ impl Fixture {
         Ok(())
     }
 
+    #[cfg(test)]
     pub async fn pause(&self) -> Result<()> {
         until_cancelled(&self.cancellation, async {
             tokio::time::sleep(OBSERVATION_INTERVAL).await;
@@ -428,15 +429,38 @@ impl Fixture {
         .await
     }
 
-    pub async fn await_holder_first_row(&mut self) -> Result<()> {
+    /// Until the server can't send any more of the holder's rows, because nobody reads them. Until then they only fill the
+    /// buffers of the network, and a holder whose rows all fit there would be done and give its memory back.
+    pub async fn await_held_output(&mut self) -> Result<()> {
         let cancellation = self.cancellation.clone();
         let holder = self.requests.first_mut().ok_or_else(invalid_data)?;
         holder.await_first_row(&cancellation).await?;
-        until_cancelled(&cancellation, async {
-            tokio::time::sleep(HOLDER_BACKPRESSURE_SETTLE).await;
-            Ok(())
-        })
-        .await
+        let session = holder.session.id.parse::<i16>().map_err(|_| invalid_data())?;
+        let request = format!("SELECT 1 FROM sys.dm_exec_requests WHERE session_id={session}");
+        let sql = format!(
+            "WHILE NOT EXISTS({request} AND wait_type='ASYNC_NETWORK_IO' AND wait_time>=200) BEGIN \
+             IF NOT EXISTS({request}) THROW 50000,'The network took every row of the holder.',1; \
+             WAITFOR DELAY '00:00:00.020' END"
+        );
+        self.watch_actors(&sql).await
+    }
+
+    /// Until the server has this session in its queue for memory. On a busy machine that can take longer than any pause.
+    pub async fn await_queued_grant(&mut self, session: &NativeActivityIdentity) -> Result<()> {
+        let session = session.id.parse::<i16>().map_err(|_| invalid_data())?;
+        let sql = format!(
+            "WHILE NOT EXISTS(SELECT 1 FROM sys.dm_exec_query_memory_grants \
+             WHERE session_id={session} AND grant_time IS NULL AND wait_time_ms>0) WAITFOR DELAY '00:00:00.020'"
+        );
+        self.watch_actors(&sql).await
+    }
+
+    /// The actors are still at work meanwhile, and whether they ended stays as open as before.
+    async fn watch_actors(&mut self, sql: &str) -> Result<()> {
+        let unconfirmed = self.control_unconfirmed;
+        self.admin_batch(sql, AdministrativePurpose::Setup).await?;
+        self.control_unconfirmed = unconfirmed;
+        Ok(())
     }
 
     pub async fn drain_original_holder(&mut self) -> Result<u32> {

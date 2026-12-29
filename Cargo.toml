@@ -1,11 +1,13 @@
 [workspace]
 resolver = "3"
-exclude = ["vendor/tiberius"]
+exclude = ["vendor/tiberius", "vendor/async-trait"]
 members = [
     "crates/culprit-*",
     "crates/culprit-workspace/collector-host",
     "crates/culprit-workspace/store-registry",
     "crates/culprit-model/engine-owners-derive",
+    "crates/culprit-typescript/macros",
+    "crates/culprit-workspace/contracts",
     "crates/engines/*/host",
     "crates/engines/*/provider",
     "crates/engines/*/knowledge",
@@ -30,8 +32,8 @@ default-members = [
     "crates/notify/culprit-*",
 ]
 
-# Keep the 0.13.0 wire implementation plus the upstream cancellation acknowledgement fix.
-# See vendor/README.md for the source comparison and removal criteria.
+# The SQL Server driver has to notice the server's answer to a cancellation, and async methods have to compile faster.
+# See vendor/README.md for both patches, the source comparison and when each copy can go.
 [patch.crates-io]
 tiberius = { path = "vendor/tiberius" }
 
@@ -97,7 +99,8 @@ culprit-notify-teams = { path = "crates/notify/culprit-notify-teams" }
 culprit-notify-pagerduty = { path = "crates/notify/culprit-notify-pagerduty" }
 culprit-notify-webhook = { path = "crates/notify/culprit-notify-webhook" }
 culprit-notify-github = { path = "crates/notify/culprit-notify-github" }
-async-trait = "0.1.95"
+# Our copy, whose methods compile faster. Packages of others keep the published one. See vendor/README.md.
+async-trait = { path = "vendor/async-trait" }
 base64 = "0.23.1"
 # UTC timestamps need no local time-zone database in portable readers.
 chrono = { version = "0.4.46", default-features = false, features = ["now", "std", "serde"] }
@@ -129,7 +132,8 @@ tokio-postgres-rustls = "0.14.0"
 tokio-util = "0.7.20"
 ureq = { version = "3.6.1", default-features = false, features = ["rustls"] }
 toml = "1.2.3"
-ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
+# ts-rs itself only where the contracts of the interface are written.
+ts-rs = { package = "culprit-typescript", path = "crates/culprit-typescript" }
 webpki-roots = "1.0.12"
 rustls-pki-types = "1.16.0"
 
@@ -140,33 +144,4 @@ strip = true
 panic = "abort"
 opt-level = 3
 
-# Line numbers for backtraces, without full debug info: on macOS unpacked split-debuginfo copies every incremental
-# .rcgu.o file into target/debug/deps/ and never garbage-collects old ones across rebuilds, accumulating hundreds of
-# thousands of .o files that slow every Cargo directory scan. Keep split-debuginfo off in dev/test.
-[profile.dev]
-debug = "line-tables-only"
-split-debuginfo = "off"
-
-[profile.dev.package."*"]
-debug = false
-
-# Keep pure-Rust TDS framing and 8-bit collation decoding fast in unoptimized native smoke tests so draining
-# 20 MiB of held sort output completes in tens of milliseconds instead of crossing SQLOS's 1-second ResourceMonitor tick.
-[profile.dev.package.asynchronous-codec]
-opt-level = 2
-[profile.dev.package.byteorder]
-opt-level = 2
-[profile.dev.package.bytes]
-opt-level = 2
-[profile.dev.package.encoding_rs]
-opt-level = 2
-[profile.dev.package.futures-util]
-opt-level = 2
-[profile.dev.package.memchr]
-opt-level = 2
-[profile.dev.package.simdutf8]
-opt-level = 2
-[profile.dev.package.tiberius]
-opt-level = 2
-[profile.dev.package.tokio-util]
-opt-level = 2
+# The profile for development and tests is in .cargo/config.toml.

@@ -1,36 +1,41 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
 
-use crate::backup_history::MssqlBackupHistoryObservation;
-use crate::columnstore_rowgroups::MssqlColumnstoreRowgroup;
-use crate::memory_failures::{
-    MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
-};
-use crate::plan_cache::runtime::CachedStatementLocator;
-use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
-use crate::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
-use crate::replication::samples::{
-    AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
-    MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
-};
-use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
-use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead};
-use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
-use crate::source_read::execution_profile::{CurrentExecutionProfileAnswer, CurrentExecutionProfileReport};
-use crate::source_read::log_rate::{LogRateAnswer, LogRateLimit};
-use crate::source_read::named_statement::{EndedRun, MemoryRequests, NamedStatement, StatementShare, TemporaryShare};
-use crate::source_read::output_grant::OutputGrantRetentionAnswer;
-use crate::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
-use crate::source_read::recent_compilations::{RecentCompilation, RecentCompilationsAnswer};
-use crate::source_read::relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
-use crate::source_read::statement_definitions::{SelectedStatement, StatementDefinitionsAnswer};
-use crate::source_read::temporary::{
-    TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
-};
-use crate::source_read::workers::WorkerStarvationAnswer;
-use ts_rs::{Config, TS};
-
+#[ts_rs::writer]
 #[test]
 fn export_engine_declarations() {
+    use crate::backup_history::MssqlBackupHistoryObservation;
+    use crate::columnstore_rowgroups::MssqlColumnstoreRowgroup;
+    use crate::memory_failures::{
+        MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
+    };
+    use crate::plan_cache::runtime::CachedStatementLocator;
+    use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
+    use crate::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
+    use crate::replication::samples::{
+        AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
+        MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
+    };
+    use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
+    use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead};
+    use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
+    use crate::source_read::execution_profile::{CurrentExecutionProfileAnswer, CurrentExecutionProfileReport};
+    use crate::source_read::log_rate::{LogRateAnswer, LogRateLimit};
+    use crate::source_read::named_statement::{
+        EndedRun, MemoryRequests, NamedStatement, StatementShare, TemporaryShare,
+    };
+    use crate::source_read::output_grant::OutputGrantRetentionAnswer;
+    use crate::source_read::query_compilation::{
+        QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
+    };
+    use crate::source_read::recent_compilations::{RecentCompilation, RecentCompilationsAnswer};
+    use crate::source_read::relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
+    use crate::source_read::statement_definitions::{SelectedStatement, StatementDefinitionsAnswer};
+    use crate::source_read::temporary::{
+        TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
+    };
+    use crate::source_read::workers::WorkerStarvationAnswer;
+    use ts_rs::{Config, TS};
+
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
     crate::diagnostic_incident::MssqlIncidentFamily::export(&config).unwrap();

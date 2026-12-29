@@ -38,7 +38,7 @@ fn most_queries(schedule: &str) -> u32 {
 }
 
 use super::native_support::{
-    archive, configured_workspace, default_period, history,
+    archive, clock, configured_workspace, default_period, history,
     idle_holder::{IdleHolder, KnownOfHolder},
     synthesis, told,
 };
@@ -55,7 +55,7 @@ async fn normal_builtin_pg_enrollment_automatically_explains_one_native_lock_inc
 }
 
 #[tokio::test]
-#[ignore = "requires the nonce-owned PostgreSQL18 fixture and explicit private safety receipt directory; waits for the next activity poll"]
+#[ignore = "requires the nonce-owned PostgreSQL18 fixture and explicit private safety receipt directory"]
 async fn normal_builtin_pg_incident_resolves_at_the_real_default_cadence_and_retains_the_original_answer() {
     MaintenanceFixture::run_automatic(AutomaticCase::DefaultCadenceRecovery, |fixture| Box::pin(prove(fixture, true)))
         .await;
@@ -112,14 +112,13 @@ async fn step_within(
     events: &mut Vec<FleetCollectionEvent>,
 ) {
     case::require_active(cancellation).unwrap();
-    let result = runner
-        .run(cancellation, Some(1), |event| {
-            assert!(events.len() < most);
-            events.push(event.clone());
-            Ok(())
-        })
-        .await
-        .unwrap();
+    let result = clock::run_without_waiting(runner, cancellation, 1, |event| {
+        assert!(events.len() < most);
+        events.push(event.clone());
+        Ok(())
+    })
+    .await
+    .unwrap();
     let schedules: Vec<_> = events.iter().map(|event| event.schedule.as_str()).collect();
     assert_eq!(
         (result.attempts, result.complete, result.incomplete),

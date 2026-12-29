@@ -90,7 +90,7 @@ impl<'a> Watch<'a> {
                 last = Some(event.clone());
                 Ok(())
             };
-            let result = runner.run(self.cancellation, Some(1), seen).await.unwrap();
+            let result = clock::run_without_waiting(&mut runner, self.cancellation, 1, seen).await.unwrap();
             let last = last.expect("a read says how it ended");
             let is_refused = self.refused.contains(&last.schedule.as_str());
             let names_the_right = last.diagnostic.as_ref().is_some_and(|why| why.refusal.is_some());

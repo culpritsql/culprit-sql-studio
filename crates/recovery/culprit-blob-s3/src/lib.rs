@@ -22,15 +22,11 @@ use culprit_evidence::delivery::object_store::transport::{FileUpload, ObjectTran
 use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_model::{error::FailureClass, locate_error};
-use std::{
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::sync::{Arc, OnceLock};
 use tokio::sync::Semaphore;
 
 pub use registration::READ;
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// The collector archives as many captures side by side.
 const MAX_PARALLEL_REQUESTS: usize = 8;
 pub struct S3Transport {
@@ -221,7 +217,7 @@ fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> FailureClass 
 fn agent(secure: bool) -> &'static ureq::Agent {
     static SECURE: OnceLock<ureq::Agent> = OnceLock::new();
     static LOOPBACK: OnceLock<ureq::Agent> = OnceLock::new();
-    (if secure { &SECURE } else { &LOOPBACK }).get_or_init(|| culprit_http::direct_agent(secure, REQUEST_TIMEOUT))
+    (if secure { &SECURE } else { &LOOPBACK }).get_or_init(|| culprit_http::archive_agent(secure))
 }
 #[cfg(feature = "write")]
 pub struct S3RecoveryProvider;
@@ -282,6 +278,7 @@ fn configure(
 #[cfg(feature = "conformance-tests")]
 #[doc(hidden)]
 pub async fn fixture_transport(settings: S3Config, credentials: Arc<dyn AccessKeyProvider>) -> Arc<S3Transport> {
+    use std::time::Duration;
     let endpoint = settings.endpoint().unwrap();
     assert!(
         endpoint

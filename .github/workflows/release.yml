@@ -3,6 +3,7 @@ name: Release
 # Push a tag that matches the app's version (app/src-tauri/tauri.conf.json), e.g. `git tag v0.1.0 && git push origin v0.1.0`,
 # to build every platform, sign and notarize the macOS app and CLI, and open a DRAFT release with the files under the
 # stable names culpritsql.com links to. Publish the draft from the Releases page when it looks right.
+# The draft waits until full-suite.yml is green for the tag. If one of its jobs fails by chance, re-run the failed jobs.
 # "Run workflow" builds artifacts only by default. Supply an existing release_tag to rebuild that immutable tag
 # with the current packaging workflow and create its draft release.
 #
@@ -89,6 +90,16 @@ jobs:
           print(f"Pinned release source: {sha}; tag: {tag or '(artifacts only)'}")
           PYTHON
 
+  # The builds don't wait for it, the draft does. A tag that is rebuilt by hand can be older than these checks.
+  suite:
+    name: Full suite
+    needs: [source]
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/full-suite.yml
+
   licenses:
     name: Third-party licenses
     needs: [source]
@@ -122,7 +133,7 @@ jobs:
     runs-on: macos-latest
     # Signing secrets can live in this environment, so required reviewers can gate who may sign a build.
     environment: release
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       CULPRIT_BUILD_REVISION: ${{ needs.source.outputs.sha }}
       HAS_APPLE_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' }}
@@ -305,7 +316,7 @@ jobs:
     runs-on: windows-latest
     # The update-signing secrets can live in this environment, limited to release tags.
     environment: release
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       CULPRIT_BUILD_REVISION: ${{ needs.source.outputs.sha }}
       HAS_UPDATER_SIGNING: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
@@ -363,7 +374,7 @@ jobs:
     runs-on: ubuntu-22.04
     # The update-signing secrets can live in this environment, limited to release tags.
     environment: release
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       CULPRIT_BUILD_REVISION: ${{ needs.source.outputs.sha }}
       HAS_UPDATER_SIGNING: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
@@ -431,8 +442,12 @@ jobs:
 
   publish:
     name: Draft the GitHub release
-    if: needs.source.outputs.tag != ''
-    needs: [source, macos, windows, linux]
+    # Without a status function, a skipped suite would skip this too.
+    if: >-
+      !cancelled() && needs.source.outputs.tag != ''
+      && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success'
+      && (needs.suite.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.suite.result == 'skipped'))
+    needs: [source, suite, macos, windows, linux]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -460,6 +475,9 @@ jobs:
           pattern: release-*
           path: out
           merge-multiple: true
+      - name: Say that a rebuild wasn't tested
+        if: needs.suite.result == 'skipped'
+        run: echo "::warning::This rebuild didn't run the full suite. Look at the tag's own run before you publish the draft."
       - name: Check the tag matches the app's version
         env:
           TAG: ${{ needs.source.outputs.tag }}

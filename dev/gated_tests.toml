@@ -1,0 +1,40 @@
+# What a pull request doesn't test, each with the reason. dev/gated_tests.py fails over everything else that is left out,
+# and over an entry here that is gone or tested by now.
+# An entry is a package and the full name of a test, or under [windows] a package and one of its modules.
+
+# No workflow can run these.
+[never]
+"culprit-cli tests::saved_report_small_stack_fixture" = "Another test starts it as a process of its own"
+"culprit-cli tests::stalled_stack_fixture" = "Another test starts it as a process of its own"
+"culprit-mssql-provider read::native_tests::stops::a_stopped_read_says_how_it_ended" = "A person names its server"
+"culprit-mssql-provider tables::native_tests::temporal::owned_sql2016_temporal_retention_columns_remain_unsupported_without_erasing_native_roles" = "SQL Server 2016 has no container image"
+"culprit-provider-roster bindings::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source" = "dev/measure_investigations.py runs it on a server of its own"
+"culprit-provider-roster bindings::mssql::native_captures::mars_census::owned_census_idle_connections_measure_small_medium_and_require_real_mars_and_foreign_request_witnesses" = "It needs a .NET client that downloads a package"
+"culprit-workspace collected_evidence::vendor_conformance::export_vendor_field_conformance_from_canonical_original_evidence" = "It writes a file for a person who asks for it"
+"culprit-workspace source_host::tests::startup::real_trouble::a_controlled_wait_is_told_with_the_statement_that_the_server_recorded_or_with_none" = "It needs somebody who makes the wait on the server, and no script does yet"
+
+# full-suite.yml runs these before a release. A pull request runs the shorter simulations beside them.
+[scheduled]
+"culprit-workspace collector_diagnostics_native::originals::history_reconciliation::more_than_4096_groups_across_intervals_archive_restart_and_reconcile_the_old_native_group" = "It takes ten minutes"
+"culprit-workspace source_host::tests::startup::archive_outage::the_default_queue_covers_more_than_an_hour_without_an_archive" = "It collects more than 8,000 captures"
+"culprit-workspace source_host::tests::startup::first_minutes::everything_that_is_due_at_the_start_is_read_archived_and_delivered" = "It needs a job of its own for the standard reads of five databases"
+"culprit-workspace source_host::tests::startup::simulated_day::a_pool_that_is_full_for_hours_needs_no_operator_and_comes_back" = "It takes more than ten minutes"
+"culprit-workspace source_host::tests::startup::simulated_day::a_slow_and_then_a_missing_archive_needs_no_operator" = "It takes more than ten minutes"
+"culprit-workspace source_host::tests::startup::simulated_day::a_whole_day_with_refused_reads_and_without_a_warehouse_for_two_hours_publishes_everything" = "It takes about an hour"
+
+# Modules whose code asks for the operating system, and that the short run on Windows leaves out. full-suite.yml
+# tests all of them there.
+[windows]
+"culprit-archive-web runtime" = "Neither the CLI nor the app contains this server"
+"culprit-archive-web server" = "Neither the CLI nor the app contains this server"
+"culprit-native-collector collector_service::file_feeds::segments" = "It has no tests of its own, and its package has the slowest test program to build"
+"culprit-native-collector collector_service::resources" = "It reads /proc, which only Linux has"
+"culprit-provider-roster bindings::mssql::native_captures::full_text::runtime" = "Only a live test, which needs a server"
+"culprit-provider-roster bindings::mssql::native_captures::jobs" = "Only a live test, which needs a server"
+"culprit-workspace agent" = "Its files belong to culprit-admission, which is tested there"
+"culprit-workspace files" = "culprit-cli saves through it, and its tests run there"
+"culprit-workspace import" = "Only the folder of another program differs"
+"culprit-workspace redaction_ingress" = "It only gives a new folder the rights that Unix has"
+"culprit-workspace secrets" = "No test reaches a real keychain: CULPRIT_KEYCHAIN is off"
+"culprit-workspace store" = "culprit-cli saves and reads through it, and its tests run there"
+"culprit-workspace store::generations" = "It only asks Unix who owns the file"

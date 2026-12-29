@@ -12,6 +12,7 @@ use culprit_protocol::{
 use culprit_yugabyte_knowledge::family::settings::SettingsRead;
 use culprit_yugabyte_portable::ID;
 use lost_read::Login::{self, Admin, Limited};
+use std::time::Duration;
 
 #[path = "../../../../../tests/support/lost_read.rs"]
 mod lost_read;
@@ -71,14 +72,19 @@ async fn limited(connector: Connector, journal: std::sync::Arc<dyn SessionJourna
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_cut_reads_end_at_the_limit_that_the_server_confirmed() {
-    // The second one sends to a client that no longer reads.
-    let sending = "SELECT repeat('x', 10000), pg_sleep(0.005) FROM generate_series(1, 1000000)";
-    for sql in ["SELECT pg_sleep(600)", sending] {
-        let read = async |port, journal| limited(login(Limited, port), journal, sql).await;
-        let ask = async |sessions: &RecordedSessions| login(Limited, server()).check_lost_read(sessions).await;
-        let sending = lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(server(), read, ask).await;
-        assert_eq!(sending, std::time::Duration::from_secs(60));
-    }
+    let ask = async |sessions: &RecordedSessions| login(Limited, server()).check_lost_read(sessions).await;
+    let sleeps = async |port, journal| limited(login(Limited, port), journal, "SELECT pg_sleep(600)").await;
+    let sending = lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(server(), sleeps, ask).await;
+    assert_eq!(sending, Duration::from_secs(60), "the server has no limit of its own");
+    // This one sends to a client that no longer reads. The server's own limit for that holds, and nobody waits for a minute.
+    let (role, _) = Limited.credentials();
+    session_settings::limit_the_sending(login(Admin, server()), &role, Some(lost_read::SENDING)).await;
+    let silent = lost_read::SILENT.as_secs();
+    let sql = format!("SELECT pg_sleep({silent})::text UNION ALL SELECT repeat('x', 50000000)");
+    let sends = async |port, journal| limited(login(Limited, port), journal, &sql).await;
+    let sending = lost_read::a_cut_read_that_sends_ends_at_the_limit_for_sending(server(), sends, ask).await;
+    assert_eq!(sending, lost_read::SENDING);
+    session_settings::limit_the_sending(login(Admin, server()), &role, None).await;
 }
 
 #[tokio::test]
@@ -105,7 +111,8 @@ async fn restarted_server_has_ended_a_cut_read() {
     lost_read::a_restart_ends_a_read(server(), read, ask).await;
 }
 
-/// The session of a real scan. Instead of one statement it sleeps, longer than a statement may run.
+/// The session of a real scan. Instead of one statement it sleeps, longer than a statement may run. The server
+/// has the limit of a scan by then. This connection gets a shorter one, and it ends with the statement.
 struct StopsOnce {
     session: ReadSession,
     instead_of: String,
@@ -121,8 +128,18 @@ impl QueryRead for StopsOnce {
         self.session.connection_ended()
     }
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
-        let sql = if sql == self.instead_of { "SELECT pg_sleep(60)" } else { sql };
-        let answer = self.session.query(sql, row_limit).await;
+        let stops = sql == self.instead_of;
+        if stops {
+            let own = self.session.query("SELECT current_setting('statement_timeout') AS own_limit", 1).await?;
+            let own_limit = format!("{}s", culprit_model::limits::OBSERVE_TIMEOUT.as_secs());
+            assert_eq!(
+                own[0].text("own_limit").as_deref(),
+                Some(own_limit.as_str()),
+                "the server has the limit of a scan"
+            );
+            self.session.query("SELECT set_config('statement_timeout','1s',false)", 1).await?;
+        }
+        let answer = self.session.query(if stops { "SELECT pg_sleep(60)" } else { sql }, row_limit).await;
         self.connections.push(self.session.connection_generation());
         answer
     }

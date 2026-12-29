@@ -512,8 +512,13 @@ async fn approved_read_hides_a_real_outer_timeout_after_a_query_downgrade() {
             f.ws.set_agent_access(NAME, AgentAccess::Stats).unwrap();
         }
 
-        // Retain the native notification so only a real deadline can release the call.
-        let reply = tokio::time::timeout(Duration::from_secs(40), query).await.unwrap();
+        // Retain the native notification so only the deadline can release the call. The clock of this runtime jumps there.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(29)).await;
+        tokio::select! { biased; reply = &mut query => panic!("{reply:?}"), () = std::future::ready(()) => () }
+        tokio::time::advance(Duration::from_secs(1)).await;
+        tokio::time::resume();
+        let reply = tokio::time::timeout(Duration::from_secs(5), query).await.unwrap();
         assert_eq!(steps.counts(), [1, 1, 1]);
         if downgrade {
             assert_eq!(reply, hidden);
@@ -525,7 +530,8 @@ async fn approved_read_hides_a_real_outer_timeout_after_a_query_downgrade() {
         }
     }
 
-    tokio::join!(attempt(false), attempt(true));
+    attempt(false).await;
+    attempt(true).await;
 }
 
 #[test]

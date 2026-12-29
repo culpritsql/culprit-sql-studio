@@ -6,7 +6,7 @@ import { shownConnection } from "./store";
 import { usePollClock } from "./use-poll-clock";
 import { pollResource } from "./use-resource";
 
-const REFRESH_MS = 1000;
+export const PROGRESS_REFRESH_MS = 1000;
 const FRESHNESS_MS = 250;
 
 type Load =
@@ -23,7 +23,7 @@ export function useSessionProgress(connection: string, session: string) {
   useEffect(() => {
     if (paused || hidden) return;
     return pollResource({
-      intervalMs: REFRESH_MS,
+      intervalMs: PROGRESS_REFRESH_MS,
       load: async (_, signal) => {
         const target = shownConnection(connection);
         const client = await api(signal);

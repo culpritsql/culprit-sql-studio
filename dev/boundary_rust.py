@@ -1,12 +1,13 @@
 """Rust source and module selection shared by the architecture checks (no Cargo invocation)."""
 from functools import cache, cached_property
 from os import sep
-from pathlib import Path
 from typing import NamedTuple
 import re
 import tomllib
 
-RUST_TOKENS = re.compile(r'''//[^\n]*|/\*|b?r(?P<hashes>\#*)".*?"(?P=hashes)|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\\n])' ''', re.S | re.X)
+# Each alternative begins with a letter or sign of its own. The search then skips all others, which takes a third of the time.
+RUST_TOKENS = re.compile(r'''//[^\n]*|/\*|r(\#*)".*?"\1|br(\#*)".*?"\2|"[^"\\]*(?:\\.[^"\\]*)*"|b"[^"\\]*(?:\\.[^"\\]*)*"
+                         |'(?:\\.|[^'\\\n])'|b'(?:\\.|[^'\\\n])' ''', re.S | re.X)
 BRACES = re.compile(r"[{}]")
 BRACKETS = re.compile(r"[\[\]]")
 PARENTHESES = re.compile(r"[()]")
@@ -14,7 +15,7 @@ BLOCK_DELIMITERS = re.compile(r"/\*|\*/")
 
 
 def blank(text):
-    return re.sub(r"[^\n]+", lambda m: " " * len(m[0]), text)
+    return "\n".join([" " * len(line) for line in text.split("\n")])
 
 
 def after_balanced(text, start, delimiters, opener):
@@ -296,15 +297,30 @@ class RustSources:
         self.strict = strict
         self.include_tests = include_tests
         self.root = root
+        self._saved = {}
+        self._files = []
         self._text = {}
         self.modules = {}
         self.target_modules = {}
         self._file_modules = {}
         self._loaded = set()
 
+    def saved(self, path):
+        """The whole text of a file. A dozen rules read the same ones."""
+        if path not in self._saved:
+            self._saved[path] = path.read_text(encoding="utf-8")
+        return self._saved[path]
+
+    def files(self):
+        """Every Rust file with its path from the root. Test and build targets count too, and what no package compiles."""
+        for base in () if self._files else (self.root / directory for directory in ("crates", "tests", "app/src-tauri")):
+            self._files += [(path, path.relative_to(self.root)) for path in sorted(base.rglob("*.rs"))
+                            if "target" not in path.relative_to(base).parts]
+        return self._files
+
     def read(self, path):
         if path not in self._text:
-            text = path.read_text()
+            text = self.saved(path)
             self._text[path] = RustText(text, mask_tokens(text)) if self.include_tests else production_views(text)
         return self._text[path]
 

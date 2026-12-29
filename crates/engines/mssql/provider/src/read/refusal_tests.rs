@@ -178,21 +178,23 @@ async fn refuse_the_second_of_three(code: u32, meaning: ErrorCode) {
 /// The complete answer has already proved that the statement ended, so a missing confirmation blocks nothing.
 #[tokio::test]
 async fn a_refusal_without_a_confirmed_stop_costs_only_its_connection() {
-    for (code, closed) in [(DENIED, false), (LOCK_TIMEOUT, false), (40197, true), (40613, true)] {
-        let first = if closed { Reply::WholeThenClosed(refused(code)) } else { Reply::Whole(refused(code)) };
-        let (mut reader, profile, _) = session(vec![first, Reply::Whole(answer(1))], NEVER).await;
-        let error = read(&mut reader, 1).await.unwrap_err();
-        assert_eq!(number(&error), Some(DatabaseCode::Number(code)), "{error:?}");
-        assert_eq!(SqlServerSession::connection_generation(&reader), None);
-        let ended = profile.check_connection(None).unwrap_err();
-        assert_eq!(ended.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(code)));
-        assert!(!reader.source_metrics().unwrap().client.has_unconfirmed_work());
-        let pool = reader.pool.clone();
-        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        let (mut next, _) = self::reader(pool);
-        assert_eq!(read(&mut next, 1).await.unwrap(), 1, "{code}: the source serves the next reader");
-        assert_eq!(next.close().await, SourceShutdown::Quiescent);
-    }
+    let cases =
+        [(DENIED, false), (LOCK_TIMEOUT, false), (40197, true), (40613, true)].map(|(code, closed)| async move {
+            let first = if closed { Reply::WholeThenClosed(refused(code)) } else { Reply::Whole(refused(code)) };
+            let (mut reader, profile, _) = session(vec![first, Reply::Whole(answer(1))], NEVER).await;
+            let error = read(&mut reader, 1).await.unwrap_err();
+            assert_eq!(number(&error), Some(DatabaseCode::Number(code)), "{error:?}");
+            assert_eq!(SqlServerSession::connection_generation(&reader), None);
+            let ended = profile.check_connection(None).unwrap_err();
+            assert_eq!(ended.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(code)));
+            assert!(!reader.source_metrics().unwrap().client.has_unconfirmed_work());
+            let pool = reader.pool.clone();
+            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+            let (mut next, _) = self::reader(pool);
+            assert_eq!(read(&mut next, 1).await.unwrap(), 1, "{code}: the source serves the next reader");
+            assert_eq!(next.close().await, SourceShutdown::Quiescent);
+        });
+    futures_util::future::join_all(cases).await;
 }
 
 #[tokio::test]

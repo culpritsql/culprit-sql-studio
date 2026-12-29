@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Fails when no workflow runs a test: a Rust test that no step compiles and selects, or a Python test in dev/.
+"""Fails when a pull request leaves a Rust test out without a reason, because no step compiles and selects it, or, for the
+short run on Windows, the tests of a module whose code asks for the operating system.
 
-Rust tests come from the source, with their module path, their cfg conditions and #[ignore]. The steps come from the
+The tests come from the source, with their module path, their cfg conditions and #[ignore]. The steps come from the
 workflows. For the live databases, dev/smoke-providers.py itself says what each of its fixtures would run; nothing is
-started. A test that CI can't run stands in NOT_RUN with the reason.
+started. The reasons stand in dev/gated_tests.toml. A test that only a later workflow runs needs one too.
 
     python3 -B dev/gated_tests.py
 """
@@ -16,33 +17,23 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
 
-from boundary_rust import BRACES, BRACKETS, TEST_ATTR, after_balanced, comma_separated, mask_tokens
+from boundary_rust import BRACES, BRACKETS, TEST_ATTR, after_balanced, comma_separated, mask_tokens, production_source
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = "dev/smoke-providers.py"
 ITEM = re.compile(r"\bmod\s+(\w+)\s*([;{])|\bfn\s+(\w+)|#\s*!?\s*\[|[;{}]")
 
-# Tests that no workflow runs, and why.
-_PROVIDER_ROSTER, _WORKSPACE = "culprit-provider-roster", "culprit-workspace"
-_CHILD = "another test starts it as a process of its own"
-NOT_RUN = {
-    ("culprit-workspace", "source_host::tests::startup::real_trouble::a_controlled_wait_is_told_with_the_statement_"
-     "that_the_server_recorded_or_with_none"): "It needs somebody who makes the wait on the server, and no script does yet",
-    **{("culprit-cli", f"tests::{name}_stack_fixture"): _CHILD for name in ("stalled", "saved_report_small")},
-    ("culprit-mssql-provider", "tables::native_tests::temporal::owned_sql2016_temporal_retention_columns_remain_"
-     "unsupported_without_erasing_native_roles"): "SQL Server 2016 has no container image",
-    ("culprit-mssql-provider", "read::native_tests::stops::a_stopped_read_says_how_it_ended"): "a person names its server",
-    (_PROVIDER_ROSTER, "bindings::mssql::native_captures::mars_census::owned_census_idle_connections_measure_small_medium_"
-     "and_require_real_mars_and_foreign_request_witnesses"): "needs a .NET client that downloads a package",
-    (_PROVIDER_ROSTER, "bindings::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_"
-     "source"): "dev/measure_investigations.py runs it on a server of its own",
-    (_WORKSPACE, "collected_evidence::vendor_conformance::export_vendor_field_conformance_from_canonical_original_"
-     "evidence"): "writes a file for a person who asks for it",
-}
+REASONS = "dev/gated_tests.toml"
+SYSTEM = re.compile(r"\bcfg!?\s*\([^\]]*?\b(?:windows|unix|target_os)\b")
+WINDOWS = re.compile(r'os: windows-latest\n\s+platform_tests: "([^"]*)"')
+# `#[ts_rs::writer]` keeps an item only where the contracts of the interface are written.
+WRITER = 'feature = "culprit-typescript/contracts"'
+FOR_TESTS = re.compile(r"(?:\b|_)(?:tests?|fixture)(?:\b|_)")
 
 
 class Test(NamedTuple):
@@ -56,7 +47,7 @@ class Test(NamedTuple):
 class Step(NamedTuple):
     """One `cargo test`. No package means the whole workspace, and no target means every target."""
     packages: tuple
-    target: str | None
+    targets: tuple
     features: frozenset
     filters: tuple = ()
     skips: tuple = ()
@@ -67,13 +58,13 @@ class Step(NamedTuple):
     def runs(self, test):
         if self.packages and test.package not in self.packages or test.package in self.excluded:
             return False
-        if self.target not in (None, test.target) or self.ignored != test.ignored:
+        if self.targets and test.target not in self.targets or self.ignored != test.ignored:
             return False
         if self.exact:
             selected = test.name in self.filters
         else:
             selected = not self.filters or any(part in test.name for part in self.filters)
-        features = {feature for package, feature in self.features if package == test.package}
+        features = {feature if package == test.package else f"{package}/{feature}" for package, feature in self.features}
         return selected and not any(part in test.name for part in self.skips) \
             and all(True in possible(condition, features) for condition in test.conditions)
 
@@ -132,7 +123,8 @@ def tests_in(path, name=(), conditions=(), folder=None, body=None):
 
 
 def cfgs(attributes):
-    return tuple(m[1] for a in attributes if (m := re.fullmatch(r"cfg\s*\((.*)\)", a, re.S)))
+    found = (WRITER if a == "ts_rs::writer" else m[1] if (m := re.fullmatch(r"cfg\s*\((.*)\)", a, re.S)) else None for a in attributes)
+    return tuple(condition for condition in found if condition)
 
 
 def features_on(packages, roots, requested=(), defaults=True):
@@ -184,7 +176,7 @@ def cargo_test(packages, arguments):
     options, filters, features = {}, [], []
     words = iter(own.split())
     for word in words:
-        if word in ("-p", "--package", "--features", "--test", "--exclude"):
+        if word in ("-p", "--package", "--features", "--test", "--exclude", "--config"):
             options.setdefault(word.replace("--package", "-p"), []).append(next(words))
         elif word.startswith("-"):
             options[word] = True
@@ -200,23 +192,29 @@ def cargo_test(packages, arguments):
     chosen = tuple(options.get("-p", ()))
     features = [feature for names in options.get("--features", ()) for feature in names.split(",")]
     roots = chosen or [name for name in packages if name not in excluded]
-    return Step(chosen, "lib" if "--lib" in options else options.get("--test", [None])[0],
+    targets = [name for name, option in (("lib", "--lib"), ("bin", "--bins")) if option in options] + options.get("--test", [])
+    return Step(chosen, tuple(targets),
                 features_on(packages, roots, features, "--no-default-features" not in options),
                 tuple(filters), tuple(skips), "--ignored" in program, "--exact" in program, tuple(excluded))
 
 
-def runner_commands(arguments, root=ROOT):
-    """The `cargo test` commands of dev/smoke-providers.py for these arguments. It starts no server and no test."""
+def runner_steps(packages, arguments, root=ROOT):
+    """What dev/smoke-providers.py starts from its one build for these arguments. It compiles nothing here and starts no server."""
     spec = importlib.util.spec_from_file_location("listed_runner", root / RUNNER)
     runner = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = runner
     spec.loader.exec_module(runner)
-    found = []
+    found, features = [], set()
+
+    def compiled(build):
+        features.update(cargo_test(packages, build).features)
+        return {(package, target): mock.Mock(path=(package, target))
+                for flag, package in zip(build, build[1:]) if flag == "-p" for target in ("lib", "all")}
 
     def record(_, command, **options):
-        if command[:2] != ["cargo", "test"]:
-            raise RuntimeError(f"listing the tests of {arguments} would run {command[:3]}")
-        found.append(command[2:])
+        (package, target), *words = command
+        step = cargo_test({}, ["--lib" if target == "lib" else f"--test {target}", "--", *words])
+        found.append(step._replace(packages=(package,), features=features))
         return 0, "test result: ok. 1 passed"
 
     # What a fixture does before its tests. Its tests come from verify(), which runs unchanged.
@@ -225,10 +223,13 @@ def runner_commands(arguments, root=ROOT):
               "receipt_directories": lambda self: {role: "" for role, *_ in self.members},
               "require_owned": lambda _: "", "sql": lambda *_, **__: (0, "")}
     fixtures = [kind for kind in vars(runner).values() if isinstance(kind, type) and hasattr(kind, "verify")]
+    script = {"IMAGE": "", "verify": lambda *_: found.extend(script_steps(packages, root / "dev/smoke-clickhouse-source.py", ()))}
     with mock.patch.object(runner.Commands, "run", record), mock.patch.object(sys, "argv", [RUNNER, *arguments]), \
+            mock.patch.multiple(runner, seed_subscription_failure=lambda _: None, test_programs=compiled,
+                                side_by_side=lambda groups, _: [group.run() for group in groups] and [],
+                                runpy=mock.Mock(run_path=lambda _: script)), \
+            mock.patch.object(runner.postgres_log_rotation, "capture", lambda *_: None), \
             contextlib.redirect_stdout(io.StringIO()), contextlib.ExitStack() as patches:
-        patches.enter_context(mock.patch.object(runner, "seed_subscription_failure", lambda _: None))
-        patches.enter_context(mock.patch.object(runner.postgres_log_rotation, "capture", lambda *_: None))
         for kind in fixtures:
             for name, stand_in in before.items():
                 if name in vars(kind):
@@ -237,9 +238,9 @@ def runner_commands(arguments, root=ROOT):
     return found
 
 
-def script_commands(source):
-    """The `cargo test` commands of another live script: one test program, and the tests it names in full."""
-    tree = ast.parse(source)
+def script_steps(packages, script, arguments):
+    """Another live script starts one test program for the tests it names in full, or for those that end with an argument."""
+    tree = ast.parse(script.read_text(encoding="utf-8"))
     for call in ast.walk(tree):
         if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "test_binary":
             package, = (ast.literal_eval(argument) for argument in call.args)
@@ -248,7 +249,8 @@ def script_commands(source):
             features = ["--features", ",".join(options["features"])] if options.get("features") else []
             names = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)
                      and isinstance(node.value, str) and re.fullmatch(r"\w+(::\w+)+", node.value)}
-            yield ["-p", package, *target, *features, "--", "--ignored", "--exact", *sorted(names)]
+            chosen = {name for name in names if name.rpartition("::")[2] in arguments} or names
+            yield cargo_test(packages, ["-p", package, *target, *features, "--", "--ignored", "--exact", *sorted(chosen)])
 
 
 def workflow_lines(text):
@@ -262,17 +264,22 @@ def workflow_lines(text):
         yield from lines
 
 
+def windows_lines(text):
+    """The commands of the platform tests with what they select on Windows."""
+    return [line for chosen in WINDOWS.findall(text) for raw in text.splitlines() if "matrix.platform_tests" in raw
+            for line in workflow_lines(raw.replace("${{ matrix.platform_tests }}", chosen))]
+
+
 def steps(packages, lines, root=ROOT):
     """Every `cargo test` that these command lines start, directly or through a script."""
     for line in dict.fromkeys(lines):
         if command := re.search(r"\bcargo test (.*)", line):
             yield cargo_test(packages, shlex.split(command[1]))
-        elif command := re.search(r"\bpython3 -B (dev/smoke-[\w-]+\.py)(.*)", line):
-            if command[1] == RUNNER:
-                commands = runner_commands(shlex.split(command[2]), root)
-            else:
-                commands = script_commands((root / command[1]).read_text(encoding="utf-8"))
-            yield from (cargo_test(packages, arguments) for arguments in commands)
+        elif command := re.search(r"\bpython3 -B dev/shared_tests\.py run (.*)", line):
+            yield cargo_test(packages, shlex.split(command[1]))
+        elif command := re.search(r"\bpython3 -B (dev/smoke-[\w-]+\.py)(?! --pull)(.*)", line):
+            words = shlex.split(command[2])
+            yield from runner_steps(packages, words, root) if command[1] == RUNNER else script_steps(packages, root / command[1], words)
 
 
 def forgotten(tests, taken, excused):
@@ -282,17 +289,18 @@ def forgotten(tests, taken, excused):
     return sorted(idle - set(excused)), sorted(set(excused) - idle)
 
 
-def never_run_python(files, commands):
-    """The (module, test class) pairs that no workflow runs. `files` maps each test module to its text."""
-    classes = {module: re.findall(r"^class (\w+)\(unittest\.", text, re.M) for module, text in files.items()}
-    ran = {(module, name) for module in files if f"{module}.py" in commands for name in classes[module]}
-    todo = list(dict.fromkeys(module for module, _ in ran))
-    while todo:
-        for module, names in re.findall(r"^from (\w+) import (\([^)]*\)|.*)", files[todo.pop()], re.M):
-            found = {(module, name) for name in classes.get(module, ()) if re.search(rf"\b{name}\b", names)} - ran
-            ran |= found
-            todo += {module for module, _ in found}
-    return sorted((module, name) for module in files for name in classes[module] if (module, name) not in ran)
+def untested_modules(package, tests, taken):
+    """The modules of a package whose code asks for the operating system, and with a test that none of these steps runs."""
+    taken = [step for step in taken if package["name"] in step.packages]
+    idle = {test.name.rpartition("::")[0] + "::" for test in tests if test.package == package["name"]
+            and test.target in ("lib", "bin") and not test.ignored and not any(step.runs(test) for step in taken)}
+    folder = Path(package["manifest_path"]).parent / "src"
+    for file in folder.rglob("*.rs"):
+        parts = file.relative_to(folder).with_suffix("").parts
+        if not FOR_TESTS.search("/".join(parts)) and SYSTEM.search(production_source(file.read_text(encoding="utf-8"))):
+            module = "::".join(part for part in parts if part not in ("lib", "main", "mod"))
+            if not taken or any(path.startswith(module and module + "::") for path in idle):
+                yield package["name"], module
 
 
 def main():
@@ -302,21 +310,31 @@ def main():
     tests = [Test(name, target["name"] if target["kind"] == ["test"] else "bin" if target["kind"] == ["bin"] else "lib", *test)
              for name, package in packages.items() for target in package["targets"] if target["test"]
              for test in tests_in(Path(target["src_path"]))]
-    workflows = [file.read_text(encoding="utf-8") for file in sorted(ROOT.glob(".github/workflows/*.yml"))]
-    lines = [line for text in workflows for line in workflow_lines(text)]
-    idle, stale = forgotten(tests, steps(packages, lines), NOT_RUN)
-    for package, name in idle:
-        print(f"{package}: no workflow runs {name}. Let a step select it, or give the reason in dev/gated_tests.py")
-    for package, name in stale:
-        print(f"{package}: {name} is gone or runs now. Take it out of NOT_RUN in dev/gated_tests.py")
-    modules = {file.stem: file.read_text(encoding="utf-8") for file in ROOT.glob("dev/test_*.py")}
-    unnamed = never_run_python(modules, "\n".join(lines))
-    for module, name in unnamed:
-        print(f"dev/{module}.py: no workflow runs {name}. Add the file to the Python tooling step in guards.yml")
-    if not (idle or stale or unnamed):
-        print(f"The workflows run {len(tests) - len(NOT_RUN)} Rust tests and every Python test ({len(modules)} files); "
-              f"{len(NOT_RUN)} Rust tests can't run there")
-    return bool(idle or stale or unnamed)
+    lines, later, windows = [], [], []
+    for file in ROOT.glob(".github/workflows/*.yml"):
+        text = file.read_text(encoding="utf-8")
+        commands = list(workflow_lines(text))
+        (lines if re.search(r"^  pull_request:", text, re.M) else later).extend(commands)
+        windows += windows_lines(text)
+    reasons = {kind: {tuple(name.partition(" ")[::2]) for name in table}
+               for kind, table in tomllib.loads((ROOT / REASONS).read_text(encoding="utf-8")).items()}
+    now, there = list(steps(packages, lines)), list(steps(packages, windows))
+    idle, runs = forgotten(tests, [*now, *steps(packages, later)], reasons["never"])
+    waits, runs_now = forgotten(tests, now, reasons["never"] | reasons["scheduled"] | set(idle))
+    modules = {module for package in packages.values() for module in untested_modules(package, tests, there)}
+    problems = {
+        f"no workflow runs it. Let a step select it, or give the reason under [never] in {REASONS}": idle,
+        f"only a later workflow runs it. Let ci.yml select it, or give the reason under [scheduled] in {REASONS}": waits,
+        "it asks for the operating system, and ci.yml leaves out tests of it on Windows. Let the platform tests select them, "
+        f"or give the reason under [windows] in {REASONS}": modules - reasons["windows"],
+        f"it is gone or tested by now. Take it out of {REASONS}": {*runs, *runs_now, *reasons["windows"] - modules} - set(idle)}
+    for problem, places in problems.items():
+        for place in sorted(places):
+            print(f"{' '.join(place).strip()}: {problem}")
+    if not any(problems.values()):
+        print(f"A pull request runs {len(tests) - len(reasons['never'] | reasons['scheduled'])} Rust tests. "
+              f"{len(reasons['scheduled'])} run later and {len(reasons['never'])} nowhere")
+    return any(problems.values())
 
 
 if __name__ == "__main__":

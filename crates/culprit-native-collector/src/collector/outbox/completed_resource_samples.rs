@@ -63,9 +63,11 @@ impl OutboxDelivery {
         project: impl FnOnce(CompletedResourceSamples) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let read = CompletedCaptureRead::resource_samples(lookup.into(), budget, operation)?;
-        self.with_completed_capture(read, worker_guard, move |completed| {
-            project(CompletedResourceSamples { completed })
-        })
+        self.with_completed_capture(
+            read,
+            worker_guard,
+            Box::new(move |completed| project(CompletedResourceSamples { completed })),
+        )
         .await
     }
     /// Require the exact saved generation and receipt under the original whole-action deadline and counters.
@@ -79,6 +81,6 @@ impl OutboxDelivery {
     ) -> Result<CompletedResourceSamples> {
         let read = CompletedCaptureRead::resource_samples_attempt(attempt.clone(), budget, cancellation.clone())?
             .for_route_until(route, deadline)?;
-        self.with_completed_capture(read, (), |completed| Ok(CompletedResourceSamples { completed })).await
+        self.with_completed_capture(read, (), Box::new(|completed| Ok(CompletedResourceSamples { completed }))).await
     }
 }

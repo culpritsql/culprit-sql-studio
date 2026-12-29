@@ -47,7 +47,7 @@ fn sample(active: bool) -> Result<Sample> {
     })
 }
 fn watch(sql: &str) -> TemplateObservation {
-    TemplateObservation { id: digest(sql.as_bytes()), observed: Arc::new(AtomicBool::new(false)) }
+    TemplateObservation::new(&digest(sql.as_bytes()))
 }
 async fn pending_native<T>(result: ReadResult<T>) -> ReadResult<T> {
     tokio::time::sleep(SAMPLE_INTERVAL * 3).await;
@@ -273,6 +273,32 @@ async fn cancellation_returns_the_borrow_after_the_first_matching_sample_without
     assert!(watch.until_active(observed).await.is_none());
     assert_eq!(observer.attempts, 2);
     assert_eq!(phase.active_samples, 1);
+    assert!(watch.was_active());
+}
+
+/// The statement ends while the observer looks at it.
+struct LastLook(Option<tokio::sync::oneshot::Sender<()>>);
+impl SampleSource for LastLook {
+    async fn sample(&mut self) -> Result<Sample> {
+        self.0.take().expect("one look").send(()).unwrap();
+        sample(true)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_statement_that_ends_during_the_matching_sample_leaves_the_observer_its_final_question() {
+    let sql = "SELECT /* culprit */ query_id FROM sys.query_store_query";
+    let watch = watch(sql);
+    let mut phase = phase(sql);
+    let (ending, ended) = tokio::sync::oneshot::channel();
+    let mut observer = LastLook(Some(ending));
+    let work = async {
+        let native = async { ended.await.map_err(|_| ReadError::Stopped(CollectionStop::Cancelled)) };
+        await_observed(native, &mut observer, &mut phase, Some(&watch)).await?;
+        tokio::time::sleep(SAMPLE_INTERVAL).await; // The final question, which nobody may cut off.
+        Ok::<_, ReadError>(())
+    };
+    assert!(matches!(watch.until_active(work).await, Some(Ok(()))), "nothing was left to stop");
     assert!(watch.was_active());
 }
 

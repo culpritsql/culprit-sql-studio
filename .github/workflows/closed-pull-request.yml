@@ -1,0 +1,25 @@
+name: Closed pull request
+
+# Main tests a merged pull request again, with the same files. So closing one ends the checks that it still has.
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  stop:
+    name: Stop ${{ matrix.checks }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        checks: [ci, guards]
+    # The group of those runs in ci.yml and guards.yml. Only its newest member goes on, and that is this job. After a merge
+    # github.ref is main here, so the group names the pull request itself.
+    concurrency:
+      group: ${{ matrix.checks }}-refs/pull/${{ github.event.pull_request.number }}/merge
+      cancel-in-progress: true
+    steps:
+      - run: echo "Joining the group stopped them"

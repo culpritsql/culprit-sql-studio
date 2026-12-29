@@ -25,10 +25,15 @@ pub(super) async fn await_observed<T>(
     template_watch: Option<&TemplateObservation>,
 ) -> ReadResult<T> {
     tokio::pin!(work);
+    let keep_observer = || template_watch.into_iter().for_each(TemplateObservation::keep_observer);
     loop {
         tokio::select! {
-            result = &mut work => return result,
+            result = &mut work => {
+                keep_observer();
+                return result;
+            }
             _ = tokio::time::sleep(SAMPLE_INTERVAL), if phase.observer_error.is_none() => {
+                keep_observer();
                 match observer.sample().await {
                     Ok(sample) => {
                         if let Some(watch) = template_watch { watch.observe(&phase.sql, sample.active); }

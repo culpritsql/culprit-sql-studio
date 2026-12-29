@@ -18,8 +18,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 
+from concurrent.futures import ProcessPoolExecutor
+from itertools import repeat
 from pathlib import Path
 from browser_inputs import BrowserInputs
 
@@ -33,9 +36,9 @@ TARGETS = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-lin
 RULE = "-" * 100
 
 
-def run(cmd):
+def run(cmd, **options):
     print("$", " ".join(cmd), file=sys.stderr)
-    subprocess.run(cmd, check=True, cwd=ROOT)
+    return subprocess.run(cmd, check=True, cwd=ROOT, **options)
 
 
 def policy():
@@ -43,6 +46,26 @@ def policy():
     with open(INPUTS.path("notices", "policy"), "rb") as f:
         licenses = tomllib.load(f)["licenses"]
     return licenses["allow"], {e["crate"]: e["allow"] for e in licenses.get("exceptions", [])}
+
+
+def may_be_license(text):
+    """Whether a file can be the text of a license: each of them says that there is no warranty."""
+    return b"arrant" in text or b"ARRANT" in text
+
+
+def copy_licenses(package, to):
+    """Copies the package's manifest and the files that can be the text of a license, and returns the new manifest."""
+    source, target = Path(package["manifest_path"]).parent, Path(to, f"{package['name']}-{package['version']}")
+    for folder, _, files in os.walk(source):
+        for name in files:
+            path = Path(folder, name)
+            text = path.read_bytes()
+            # Without a license in its manifest a package has the licenses of all its files, whatever they say.
+            if name == "Cargo.toml" or may_be_license(text) or not package["license"]:
+                copy = target / path.relative_to(source)
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                copy.write_bytes(text)
+    return str(target / "Cargo.toml")
 
 
 def crates(allow, exceptions):
@@ -63,12 +86,31 @@ def crates(allow, exceptions):
     with open(about, "w") as f:
         f.write("\n".join(config) + "\n")
     found = os.path.join(OUT, "crates.json")
-    # Every platform's crate sources, so the read below needs no network.
+    # Every platform's crate sources, so the reads below need no network.
     run(["cargo", "fetch", "--locked"])
-    run(["cargo", "about", "generate", "--workspace", "--locked", "--offline", "-c", about, "--format", "json",
-         "-o", found])
+    listed = json.loads(run(["cargo", "metadata", "--locked", "--offline", "--format-version", "1"],
+                            stdout=subprocess.PIPE).stdout)
+    foreign = [package for package in listed["packages"] if package["id"] not in listed["workspace_members"]]
+    # cargo-about compares each file of each crate with every license there is, which takes minutes of processor time, and
+    # one file in twenty can be a license. So it gets a copy with only those, outside of this repository, whose .gitignore
+    # it would obey. It asks the Cargo in $CARGO where the crates are.
+    with tempfile.TemporaryDirectory(prefix="culprit-licenses-") as folder:
+        with ProcessPoolExecutor() as pool:
+            for package, manifest in zip(foreign, pool.map(copy_licenses, foreign, repeat(folder), chunksize=8)):
+                package["manifest_path"] = manifest
+        answer, cargo = Path(folder, "metadata.json"), Path(folder, "cargo")
+        answer.write_text(json.dumps(listed))
+        cargo.write_text(f'#!/bin/sh\nexec cat "{answer}"\n')
+        cargo.chmod(0o755)
+        run(["cargo-about", "generate", "--workspace", "--locked", "--offline", "-c", about, "--format", "json",
+             "-o", found], env={**os.environ, "CARGO": str(cargo)})
     with open(found) as f:
         licenses = json.load(f)["licenses"]
+    # A license that no crate's file seemed to hold comes with its standard text. If that says nothing of a warranty, the
+    # crates may have had a text of their own.
+    unseen = [lic["id"] for lic in licenses if not lic["source_path"] and not may_be_license(lic["text"].encode())]
+    if unseen:
+        sys.exit(f"may_be_license in dev/licenses.py misses the texts of {', '.join(unseen)}")
     names = {lic["id"]: lic["name"] for lic in licenses}
     return names, [(lic["name"], sorted({f"{u['crate']['name']} {u['crate']['version']}" for u in lic["used_by"]}),
                     lic["text"]) for lic in licenses]

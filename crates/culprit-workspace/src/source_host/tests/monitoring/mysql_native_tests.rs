@@ -1,12 +1,14 @@
 //! Same normal enrollment/controller/Gold path, supplied by nonce-owned native MySQL/MariaDB actors.
 
 use super::native_support::{
-    archive, configured_workspace, default_period, history,
+    archive, clock, configured_workspace, default_period, history,
     idle_holder::{IdleHolder, KnownOfHolder},
     synthesis, told,
 };
 use super::*;
+use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
+    Counter,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
 };
@@ -30,6 +32,8 @@ use culprit_protocol::{
 use std::{collections::BTreeSet, path::Path, time::Duration};
 
 const CONNECTION: &str = "owned-builtin-mysql";
+/// Whoever has waited for this long is worth an incident.
+const TRIGGER_LIMIT: Duration = Duration::from_millis(WaitLimit::WAIT.lasts_ms);
 mod row_owners;
 mod settings;
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -128,7 +132,7 @@ async fn normal_builtin_mysql_row_lock_names_the_idle_session_with_its_transacti
     BlockingFixture::run(|fixture| Box::pin(prove(fixture, Completion::RowLock))).await;
 }
 #[tokio::test]
-#[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 supervisor and private safety receipts; waits for the next activity poll"]
+#[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 supervisor and private safety receipts"]
 async fn normal_builtin_mysql_incident_resolves_at_the_real_default_cadence_and_retains_the_original_answer() {
     BlockingFixture::run_default_cadence_recovery(|fixture| {
         Box::pin(prove(fixture, Completion::DefaultCadenceRecovery))
@@ -176,15 +180,14 @@ async fn step(
     completion: Completion,
 ) {
     assert!(!cancellation.is_cancelled());
-    let result = runner
-        .run(cancellation, Some(1), |event| {
-            events.push(event.clone());
-            let schedules: Vec<_> = events.iter().map(|event| event.schedule.as_str()).collect();
-            assert!(events.len() <= completion.most_captures(), "more captures than expected: {schedules:?}");
-            Ok(())
-        })
-        .await
-        .unwrap();
+    let result = clock::run_without_waiting(runner, cancellation, 1, |event| {
+        events.push(event.clone());
+        let schedules: Vec<_> = events.iter().map(|event| event.schedule.as_str()).collect();
+        assert!(events.len() <= completion.most_captures(), "more captures than expected: {schedules:?}");
+        Ok(())
+    })
+    .await
+    .unwrap();
     let schedules: Vec<_> = events.iter().map(|event| event.schedule.as_str()).collect();
     assert_eq!(
         (result.attempts, result.complete, result.incomplete),
@@ -194,6 +197,7 @@ async fn step(
     );
 }
 async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
+    clock::stay_behind_the_server();
     // Actual timeout and caller-retirement owners settle before the fixture's application lock is established.
     let cancellation =
         crate::registry::mysql_server_tests::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
@@ -201,7 +205,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
         Completion::RowLock => Box::pin(fixture.prepare_row_lock()).await,
         Completion::Focused | Completion::DefaultCadenceRecovery => Box::pin(fixture.prepare()).await,
     }
-    Box::pin(fixture.wait_for_default_attention()).await;
+    Box::pin(fixture.wait_until_blocked_for(TRIGGER_LIMIT)).await;
     assert!(fixture.native_relation_observed);
     let directory = owned::automatic_directory().unwrap();
     let (config, workspace, plan) = configured(&fixture.specification, &directory);
@@ -284,6 +288,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             "the first activity poll after release owns recovery"
         );
     }
+    clock::some_minutes_later();
     let last_capture = events.last().unwrap().capture.clone().unwrap();
     let mut archive = Box::pin(archive::NativeArchive::create(&directory, &fixture.cancellation)).await.unwrap();
     let mut revisions = Vec::new();
@@ -428,10 +433,11 @@ fn verify_original(
 fn verify_row_lock(victim: &ActivityObservation, holder: &ActivityObservation) {
     assert_eq!(victim.waiting_on_lock, Some(true));
     let wait = victim.wait.as_ref().unwrap();
+    let is_old = |age: Option<Counter>| age.is_some_and(|age| Duration::from_millis(age.get()) >= TRIGGER_LIMIT);
     assert_eq!(wait.native_type.as_deref(), Some("LOCK WAIT"));
-    assert!(wait.elapsed_ms.is_some_and(|elapsed| elapsed.get() >= 20_000), "{:?}", wait.elapsed_ms);
+    assert!(is_old(wait.elapsed_ms), "{:?}", wait.elapsed_ms);
     assert!(holder.key.transaction.is_some() && holder.open_transactions == Some(1));
-    assert!(holder.transaction_age_ms.is_some_and(|age| age.get() >= 20_000), "{:?}", holder.transaction_age_ms);
+    assert!(is_old(holder.transaction_age_ms), "{:?}", holder.transaction_age_ms);
 }
 fn last_statement(holder: &ActivityObservation) -> &str {
     let Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) = &holder.previous else {
@@ -483,6 +489,7 @@ fn receipt(ctx: ReceiptContext<'_>, originals: Vec<serde_json::Value>) {
         "stored_incidents":incidents,"installed_default_checks_synthesizer":true,
         "stored_output_native_queries":0,"controller_elapsed_ms":elapsed.as_millis().to_string(),
         "default_attention_ms":30_000,"activity_period_seconds":MIN_ACTIVITY_POLL_SECONDS,
+        "trigger_limit_ms":WaitLimit::WAIT.lasts_ms,
         "default_cadence_recovery_exercised":history.latest.recovery.is_some(),
         "source_capture_cap":completion.most_captures(),"source_query_cap_including_setup":events.iter().map(|event| query_limit(&event.schedule)).sum::<u32>(),
         "strict_caller_query_limit":TOO_FEW,"strict_caller_metrics":strict,

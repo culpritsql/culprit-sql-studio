@@ -26,8 +26,9 @@ type ReplicaPoint =
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
 const ACTIVITY: &str = "postgres.activity";
-/// The operator of this server wants to know about a long request after a minute, so the test needn't wait for five.
-const LONG_AFTER_MS: u32 = 60_000;
+/// The operator of this server wants to know about a long request after two seconds, so the test needn't wait for five
+/// minutes. The server's clock counts them, and nobody can move that one on.
+const LONG_AFTER_MS: u32 = 2_000;
 
 /// One poll can't know whether a request works in rounds. The first one that sees the reader for long enough after another
 /// poll opens the incident.
@@ -37,12 +38,12 @@ fn polls_until_the_incident() -> usize {
 }
 
 #[tokio::test]
-#[ignore = "requires the explicit ownedPG18 physical pair, ~3-minute default-threshold/cooldown case and private receipt directory"]
+#[ignore = "requires the explicit ownedPG18 physical pair and private receipt directory"]
 async fn real_physical_standby_reader_conflict_uses_normal_controller_and_gold_without_inventing_cancelled_sql() {
     Box::pin(ReadableSecondaryFixture::run("readable-secondary", |fixture| Box::pin(prove(fixture)))).await;
 }
 #[tokio::test]
-#[ignore = "requires the explicit ownedPG18 physical pair; short actual endpoint check without adverse/cooldown waits"]
+#[ignore = "requires the explicit ownedPG18 physical pair; short actual endpoint check without an adverse wait"]
 async fn real_physical_standby_endpoint_decodes_actual_union_columns_before_adverse_waits() {
     Box::pin(ReadableSecondaryFixture::run("readable-secondary-endpoint", |fixture| Box::pin(prove_endpoint(fixture))))
         .await;
@@ -120,7 +121,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let (timeout, cancelled): (ReadWorkMetrics, ReadWorkMetrics) = (timeout.into(), cancelled.into());
     assert!(timeout.is_valid() && cancelled.is_valid());
     Box::pin(fixture.prepare()).await;
-    Box::pin(fixture.wait_for_running_reader()).await;
+    Box::pin(fixture.wait_until_the_reader_ran_for(LONG_AFTER_MS)).await;
     let directory = owned::automatic_directory("readable-secondary").unwrap();
     let (config, workspace, mut plan) =
         configured_spec(&fixture.specification, "CULPRIT_PG_REPLICATION_PASSWORD", &directory);
@@ -157,7 +158,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
                 only_baselines_may_come_between(&events);
             }
         }
-        // Start the genuine 120 s replay conflict immediately after the adverse original.
+        // Start the genuine replay conflict immediately after the adverse original. The standby cancels the reader after its delay.
         Box::pin(fixture.begin_replay_conflict()).await;
         Box::pin(step_within(most, &mut runner, &fixture.cancellation, &mut events)).await;
         assert_eq!(events.last().unwrap().schedule, "postgres.readable-secondary-recovery");

@@ -26,6 +26,8 @@ pub(super) struct Scans<'a, D: RangeDomain + PartialEq> {
     policy: DeliveryPolicy,
     current: Lane<D>,
     historical: Lane<D>,
+    /// Nothing was left to compact at this number of writes.
+    compacted: Option<u64>,
 }
 impl<'a, D: RangeDomain + PartialEq> Scans<'a, D> {
     pub fn new(journal: &'a DeliveryJournal, store: &'a dyn RecoveryStore<D>, policy: DeliveryPolicy) -> Self {
@@ -35,13 +37,18 @@ impl<'a, D: RangeDomain + PartialEq> Scans<'a, D> {
             policy,
             current: Lane::new(RecoveryOrder::NewestFirst, HydrationPriority::Current),
             historical: Lane::new(RecoveryOrder::OldestFirst, HydrationPriority::Historical),
+            compacted: None,
         }
     }
     pub async fn step(&mut self, now: i64, cancellation: &CancellationToken, report: &Report<'_>) -> Result<()> {
-        self.journal.bind_store(self.store.id()).await?;
+        let written = self.journal.written();
         // Only here, before a page is read: a range that this forgets is no longer on any page that follows, so it
         // can't be taken for one that delivery never had.
-        self.journal.compact_retired(COMPACTED_A_TURN).await?;
+        if self.compacted != Some(written) {
+            self.journal.bind_store(self.store.id()).await?;
+            self.journal.compact_retired(COMPACTED_A_TURN).await?;
+            self.compacted = Some(written);
+        }
         let current = self.current.step(self.journal, self.store, self.policy, now, cancellation, report).await;
         if current.as_ref().is_err_and(|error| Ending::of(error).is_some()) {
             return current;

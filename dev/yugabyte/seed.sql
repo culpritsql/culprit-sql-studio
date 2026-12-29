@@ -11,11 +11,12 @@ CREATE TABLE orders (
     created_at timestamptz NOT NULL,
     notes text
 );
+-- Before the rows: YugabyteDB fills a later index in the background, and the fixture slows that down on purpose.
+CREATE INDEX orders_created_idx ON orders (created_at);
 INSERT INTO orders
 SELECT i, 1 + i % 2000, CASE WHEN i % 20 = 0 THEN 'pending' ELSE 'complete' END,
        (i % 10000)::numeric / 100, timestamptz '2026-10-01 00:00:00+00' + i * INTERVAL '1 minute',
        repeat('order-note-', 8)
 FROM generate_series(1, 20000) i;
-CREATE INDEX orders_created_idx ON orders (created_at);
 ANALYZE customers;
 ANALYZE orders;

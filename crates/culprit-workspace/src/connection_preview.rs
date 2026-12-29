@@ -125,11 +125,7 @@ fn too_large() -> Error {
     Error::invalid(t!("engine.connection.preview_too_large"))
 }
 
-#[cfg(test)]
-#[test]
-fn export_types() {
-    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
-        let config = ts_rs::Config::new().with_out_dir(dir);
-        <ImportSelection as ts_rs::TS>::export(&config).unwrap();
-    }
+#[ts_rs::writer]
+pub(crate) fn export_types(config: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
+    <ImportSelection as ts_rs::TS>::export(config)
 }

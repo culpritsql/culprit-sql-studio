@@ -17,7 +17,6 @@ async function expectShellRefusal(page: Page) {
 }
 
 test("a foreign Live action target clears the failed view and retires its session poll", async ({ page }) => {
-  await page.clock.install();
   const live = blockingEvidence();
   live.blocking = null;
   await showLiveActions(page, live);
@@ -40,7 +39,6 @@ test("a foreign Live action target clears the failed view and retires its sessio
 
 for (const foreign of ["progress", "plan"] as const) {
   test(`a foreign ${foreign} reply clears and stops progress without stopping Live`, async ({ page }) => {
-    await page.clock.install();
     const plan = progressPlan("Initial plan");
     await showProgress(page, progressObservation({ plan }));
     await expect(page.locator(".qp-plan")).toContainText("Initial plan");

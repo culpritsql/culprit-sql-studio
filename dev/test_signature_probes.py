@@ -1,5 +1,6 @@
 """Exercise the probe matcher and check public signatures in a normal Core build."""
 
+import fcntl
 import json
 import os
 import re
@@ -14,7 +15,7 @@ from unittest.mock import patch
 
 from signature_probes import (
     ROOT, ArtifactInputs, Probe, argument_span, check, check_success, clean_environment,
-    current_check_dependencies, dependencies, run_child, toolchain,
+    current_check_dependencies, dependencies, isolated_environment, run_child, toolchain,
 )
 
 
@@ -35,8 +36,6 @@ ADMITTED_OWNER = """
 """
 ENGINE_MANIFEST = ROOT / "crates/culprit-portable-roster/engines.toml"
 CORE_DEFAULTS = {"default", "all-engines", *(owner["tag"] for owner in tomllib.loads(ENGINE_MANIFEST.read_text())["engines"])}
-MODEL_ARTIFACT = ("culprit_model", "crates/culprit-model/Cargo.toml")
-POSTGRES_ARTIFACT = ("culprit_postgres_portable", "crates/engines/postgres/portable/Cargo.toml")
 CALLS = {
     name: f'let _ = culprit_model::sql::{name}("SELECT 1", OWNER)'
     for name in ("reads_only_for_grammar", "read_only_statement_for_grammar", "check_for_grammar")
@@ -115,6 +114,14 @@ def plan_operation(rejected=None):
 
 
 class SignatureProbeTests(unittest.TestCase):
+    def test_probes_share_the_lock_of_the_packages_that_they_share(self):
+        with TemporaryDirectory() as ambient, TemporaryDirectory() as private:
+            with patch.dict(os.environ, {"CARGO_HOME": ambient}):
+                own = isolated_environment(Path(private).resolve())["CARGO_HOME"]
+            with open(f"{own}/.package-cache", "a") as held, open(f"{ambient}/.package-cache", "a") as other:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                self.assertRaises(BlockingIOError, fcntl.flock, other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_exact_argument(self):
         check(Probe("span in utf-8 source", 'fn receive(_: u32) {}\nfn probe() { receive(/*arg*/"é"/*end*/); }'))
 
@@ -137,16 +144,6 @@ class SignatureProbeTests(unittest.TestCase):
         ):
             with self.subTest(source=source), self.assertRaisesRegex(AssertionError, "expected only E0308"):
                 check(Probe("unrelated error", source))
-
-    def test_core_external_signatures(self):
-        with current_check_dependencies(
-            "crates/culprit-core/Cargo.toml", "culprit_core", CORE_DEFAULTS,
-            additional=(MODEL_ARTIFACT, POSTGRES_ARTIFACT),
-        ) as args:
-            check_success("admitted public API", ADMITTED_CALLS, args)
-            for probe in (*CORE_PROBES, *RETIRED_ENGINE_PROBES):
-                with self.subTest(probe=probe.name):
-                    check(probe, args)
 
     def test_signal_exit_does_not_certify_an_expected_diagnostic(self):
         probe = Probe("compiler stopped", 'fn probe() { receive(/*arg*/"sample"/*end*/); }')
@@ -341,7 +338,6 @@ class SignatureProbeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unadmitted package input"):
                 dependencies(log, "culprit_core", inputs=inputs)
 
-
     def test_plans_signature_inventory(self):
         placeholders = re.findall(r"\b[A-Z_]{3,}\b", PLAN_OPERATIONS)
         self.assertCountEqual(placeholders, CHECKED_PLAN_OPERANDS.keys())
@@ -350,17 +346,21 @@ class SignatureProbeTests(unittest.TestCase):
         for name in ("VIEW", "SNAPSHOT", "ROW"):
             self.assertEqual(len(re.findall(r"/\*arg\*/", plan_operation(name))), 1)
 
-    def test_plans_external_signatures(self):
+    def test_external_signatures_of_core_and_plans(self):
         with current_check_dependencies(
             "crates/culprit-core/Cargo.toml", "culprit_core", CORE_DEFAULTS,
             additional=(
                 ("culprit_plans", "crates/culprit-plans/Cargo.toml"),
                 ("culprit_portable_roster", "crates/culprit-portable-roster/Cargo.toml"),
-                MODEL_ARTIFACT,
+                ("culprit_model", "crates/culprit-model/Cargo.toml"),
+                ("culprit_postgres_portable", "crates/engines/postgres/portable/Cargo.toml"),
             ),
         ) as build:
+            check_success("admitted public API", ADMITTED_CALLS, build)
             check_success("admitted plan operations", plan_operation(), build)
-            check(RETIRED_PLAN_PROBE, build)
+            for probe in (*CORE_PROBES, *RETIRED_ENGINE_PROBES, RETIRED_PLAN_PROBE):
+                with self.subTest(probe=probe.name):
+                    check(probe, build)
             for name in CHECKED_PLAN_OPERANDS:
                 with self.subTest(operand=name):
                     check(Probe(f"plan operation {name}", plan_operation(name)), build)

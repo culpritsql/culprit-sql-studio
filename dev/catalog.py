@@ -67,8 +67,8 @@ def browser_catalog_source_dirs(root, manifest):
     return paths
 
 
-def load(code):
-    return catalog_ownership.read_locale(ROOT, catalog_ownership.Ownership.read(OWNERSHIP), code)
+def load(code, ownership=None):
+    return catalog_ownership.read_locale(ROOT, ownership or catalog_ownership.Ownership.read(OWNERSHIP), code)
 
 
 def save(code, catalog):
@@ -202,9 +202,10 @@ def status():
 
 
 def stale(code=None, check=False):
-    english = load("en")
+    ownership = catalog_ownership.Ownership.read(OWNERSHIP)
+    english = load("en", ownership)
     codes = [code] if code else [language for language in languages() if language != "en"]
-    found = {language: stale_messages(english, load(language)) for language in codes}
+    found = {language: stale_messages(english, load(language, ownership)) for language in codes}
     found = {language: messages for language, messages in found.items() if messages}
     print(json.dumps(found, indent=2, ensure_ascii=False, sort_keys=True))
     return 1 if check and found else 0

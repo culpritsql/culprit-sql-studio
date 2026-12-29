@@ -98,6 +98,28 @@ pub(crate) async fn session_id(client: &mut MsClient) -> String {
         .string("id")
 }
 
+/// Waits until SQL Server lists this many such requests (`r`) of its sessions (`s`).
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) async fn until_requests(client: &mut MsClient, such: &str, expected: i64) -> culprit_model::Result<()> {
+    let count = format!(
+        "SELECT /* culprit fixture */ COUNT_BIG(*) AS requests FROM sys.dm_exec_requests AS r \
+         JOIN sys.dm_exec_sessions AS s ON s.session_id=r.session_id WHERE {such}"
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let rows = crate::conn::query(client, &count).await.map_err(crate::conn::map_error)?;
+        let seen = rows.first().map(|row| crate::read::integer(row, "requests")).transpose()?;
+        if seen == Some(expected) {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let message = format!("{seen:?} and not {expected} requests with {such}");
+            return Err(culprit_model::Error::new(culprit_model::ErrorCode::InvalidInput, message));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// An independent fixture session. It never shares the production reader's uncertainty fence.
 pub(crate) async fn connect(config: &Config, kind: crate::conn::SessionKind) -> culprit_model::Result<MsClient> {
     crate::conn::Pool::new(config.clone(), None).connect(kind).await

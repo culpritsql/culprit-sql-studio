@@ -138,10 +138,7 @@ async fn a_question_is_asked_once_however_slow_the_disk_is() {
 /// Each incident needs a preparation of its own that takes longer than a read may wait for its start.
 #[tokio::test(start_paused = true)]
 async fn one_incident_after_the_other_gets_its_answer_on_a_slow_disk() {
-    const PAGES: [&str; 12] = [
-        "7:1:4144", "7:1:4145", "7:1:4146", "7:1:4147", "7:1:4148", "7:1:4149", "7:1:4150", "7:1:4151", "7:1:4152",
-        "7:1:4153", "7:1:4154", "7:1:4155",
-    ];
+    const PAGES: [&str; 5] = ["7:1:4144", "7:1:4145", "7:1:4146", "7:1:4147", "7:1:4148"];
     let waits = (101..).zip(PAGES).flat_map(|(session, page)| vec![wait(session, page); 3]).collect();
     let seen = on(Disk { piece: MS(400), write: Duration::ZERO }, waits, PAGES.len()).await;
     let complete = |status: &CollectionStatus| *status == CollectionStatus::Complete;

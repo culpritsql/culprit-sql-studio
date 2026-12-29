@@ -13,11 +13,20 @@ use tokio::{
     time::Instant,
 };
 
-/// How long the lost statement runs on the server.
-pub(crate) const STATEMENT: Duration = Duration::from_secs(8);
+/// How long the lost statement runs on the server. The connection is cut and the first questions are answered before that.
+pub(crate) const STATEMENT: Duration = Duration::from_secs(4);
 
 /// The time limit of a read that never ends by itself, for the server to end.
-pub(crate) const LIMIT: Duration = Duration::from_secs(10);
+pub(crate) const LIMIT: Duration = Duration::from_secs(4);
+
+/// How long a statement does nothing before it sends. Its client is lost by then, so the buffers on the way are full at once,
+/// and it waits there long before `LIMIT`. Its rows are large, because a server looks at `LIMIT` between two of them, and
+/// buffers that still grow a little must not let it get there.
+pub(crate) const SILENT: Duration = Duration::from_secs(2);
+
+/// How long the server goes on sending to a client that doesn't take anything, where a test gives it such a limit. It isn't
+/// the usual minute, so whoever reads it back has it from the server.
+pub(crate) const SENDING: Duration = Duration::from_secs(5);
 
 /// Which login sends the statement or the question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,7 +80,14 @@ async fn cut(
     let journal = Arc::new(QuestionSessions::default());
     let started = Instant::now();
     let (shutdown, ()) = tokio::join!(read(port, journal.clone()), async {
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        // The statement follows as soon as its session is written down.
+        let named = async {
+            while journal.sessions().known.is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), named).await.expect("the read writes its session down");
+        tokio::time::sleep(Duration::from_millis(500)).await;
         cut.send(true).unwrap();
     });
     assert_eq!(shutdown, SourceShutdown::Unconfirmed);
@@ -134,6 +150,19 @@ pub(crate) async fn a_cut_read_ends_at_the_limit_that_its_server_confirmed(
     }
     println!("ended {:?} after it started, with a limit of {LIMIT:?}", started.elapsed());
     assert!(started.elapsed() >= LIMIT, "something else ended it");
+    sending
+}
+
+/// This one sends rows to a client that no longer reads. Its own limit doesn't end that, but the one for the sending does.
+/// Returns that one.
+pub(crate) async fn a_cut_read_that_sends_ends_at_the_limit_for_sending(
+    server: u16,
+    read: impl AsyncFnOnce(u16, Arc<dyn SessionJournal>) -> SourceShutdown,
+    ask: impl AsyncFn(&RecordedSessions) -> ReadCheck,
+) -> Duration {
+    let started = Instant::now();
+    let sending = a_cut_read_ends_at_the_limit_that_its_server_confirmed(server, read, ask).await;
+    assert!(started.elapsed() >= SILENT + SENDING, "its own limit ended it");
     sending
 }
 

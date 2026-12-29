@@ -61,17 +61,39 @@ pub(crate) enum Node {
     Select(String, BTreeMap<String, Vec<Node>>),
 }
 
+/// A message of a catalog and what it asks for.
+#[cfg_attr(not(culprit_browser_catalog), derive(Debug))]
+pub(super) struct Template {
+    /// None for a malformed message. It can't ship (the catalogs' tests read every one).
+    nodes: Option<Vec<Node>>,
+    pub kinds: BTreeMap<String, &'static str>,
+    pub branches: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Template {
+    pub fn new(message: &str) -> Self {
+        let nodes = parse(message).ok();
+        let read = nodes.as_deref().unwrap_or_default();
+        Self { kinds: kinds_in(read), branches: branches_in(read), nodes }
+    }
+
+    pub fn is_well_formed(&self) -> bool {
+        self.nodes.is_some()
+    }
+
+    /// `message` is the text that this was made from.
+    pub fn format(&self, message: &str, args: &[(&str, Arg)], lang: &Lang) -> String {
+        // As a last resort, the raw text.
+        let Some(nodes) = &self.nodes else { return message.to_string() };
+        let mut out = String::new();
+        render(nodes, args, lang, None, &mut out);
+        out
+    }
+}
+
 /// `message` with `args` in it, written for `lang`. An argument it names but isn't given stays as `{name}`.
 pub fn format_message(message: &str, args: &[(&str, Arg)], lang: &Lang) -> String {
-    match parse(message) {
-        Ok(nodes) => {
-            let mut out = String::new();
-            render(&nodes, args, lang, None, &mut out);
-            out
-        }
-        // A malformed message can't ship (the catalogs' tests read every one); as a last resort, its raw text.
-        Err(_) => message.to_string(),
-    }
+    Template::new(message).format(message, args, lang)
 }
 
 /// A number in `lang`'s digits: grouped thousands, up to two decimals, no trailing zeros.
@@ -140,6 +162,10 @@ fn render(nodes: &[Node], args: &[(&str, Arg)], lang: &Lang, count: Option<f64>,
 /// Return the declared branch keys for every argument used strictly in `{arg, select, ...}` blocks
 /// (never interpolated directly as `{arg}` or used in `{arg, plural, ...}`).
 pub fn select_only_branches(message: &str) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+    Ok(branches_in(&parse(message)?))
+}
+
+fn branches_in(nodes: &[Node]) -> BTreeMap<String, BTreeSet<String>> {
     fn walk(nodes: &[Node], selects: &mut BTreeMap<String, BTreeSet<String>>, non_select: &mut BTreeSet<String>) {
         for node in nodes {
             match node {
@@ -164,15 +190,19 @@ pub fn select_only_branches(message: &str) -> Result<BTreeMap<String, BTreeSet<S
     }
     let mut selects = BTreeMap::new();
     let mut non_select = BTreeSet::new();
-    walk(&parse(message)?, &mut selects, &mut non_select);
+    walk(nodes, &mut selects, &mut non_select);
     for name in non_select {
         selects.remove(&name);
     }
-    Ok(selects)
+    selects
 }
 
 /// What `message` asks for: each argument's name and how it's used (`text`, `plural` or `select`).
 pub fn argument_kinds(message: &str) -> Result<BTreeMap<String, &'static str>, String> {
+    Ok(kinds_in(&parse(message)?))
+}
+
+fn kinds_in(nodes: &[Node]) -> BTreeMap<String, &'static str> {
     fn walk(nodes: &[Node], out: &mut BTreeMap<String, &'static str>) {
         for node in nodes {
             match node {
@@ -192,8 +222,8 @@ pub fn argument_kinds(message: &str) -> Result<BTreeMap<String, &'static str>, S
         }
     }
     let mut out = BTreeMap::new();
-    walk(&parse(message)?, &mut out);
-    Ok(out)
+    walk(nodes, &mut out);
+    out
 }
 
 /// Parse a message, or say where it is malformed.

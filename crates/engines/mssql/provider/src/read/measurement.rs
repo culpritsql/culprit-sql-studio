@@ -38,20 +38,26 @@ use result_trace::ResultTrace;
 pub(crate) struct TemplateObservation {
     id: String,
     observed: Arc<AtomicBool>,
+    /// The statement ran at the last look, and the observer is not asking anything.
+    stoppable: Arc<AtomicBool>,
 }
 impl TemplateObservation {
+    fn new(id: &str) -> Self {
+        Self { id: id.into(), observed: Arc::default(), stoppable: Arc::default() }
+    }
     pub(crate) fn was_active(&self) -> bool {
         self.observed.load(Ordering::Acquire)
     }
     /// Stop the borrowed operation on the poll that finishes the first matching
-    /// sample. A separate timer could drop the observer during its next query.
+    /// sample. A separate timer could drop the observer during its next query, and so could a statement
+    /// that has ended meanwhile: the observer then asks for its final counters.
     /// The caller still owns the reader and must settle the original SQL.
     pub(crate) async fn until_active<T>(&self, work: impl Future<Output = T>) -> Option<T> {
         use std::{future::poll_fn, task::Poll};
         tokio::pin!(work);
         poll_fn(|context| match work.as_mut().poll(context) {
             Poll::Ready(value) => Poll::Ready(Some(value)),
-            Poll::Pending if self.was_active() => Poll::Ready(None),
+            Poll::Pending if self.stoppable.load(Ordering::Acquire) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,
         })
         .await
@@ -59,7 +65,11 @@ impl TemplateObservation {
     fn observe(&self, sql: &str, active: bool) {
         if active && digest(sql.as_bytes()) == self.id {
             self.observed.store(true, Ordering::Release);
+            self.stoppable.store(true, Ordering::Release);
         }
+    }
+    fn keep_observer(&self) {
+        self.stoppable.store(false, Ordering::Release);
     }
 }
 
@@ -204,7 +214,7 @@ impl MeasuredRead {
         if self.owner.queries() != 0 || self.phase.is_some() || self.template_watch.is_some() || !valid_digest(id) {
             return Err(invalid_data());
         }
-        let observation = TemplateObservation { id: id.into(), observed: Arc::new(AtomicBool::new(false)) };
+        let observation = TemplateObservation::new(id);
         self.template_watch = Some(observation.clone());
         Ok(observation)
     }

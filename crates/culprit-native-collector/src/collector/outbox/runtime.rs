@@ -11,6 +11,7 @@ use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
     capture::CaptureAdmission,
 };
+use culprit_collector::journal_open::Writes;
 use culprit_collector_host::outbox::room::{QueueRoom, Space};
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
@@ -59,6 +60,7 @@ pub struct Outbox {
     pub(crate) files: BlockingState<Files>,
     recovery_store_id: Option<String>,
     root: Arc<Path>,
+    writes: Writes,
     room: Room,
     stale_input: StaleSlot,
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
@@ -92,6 +94,7 @@ pub struct OutboxDelivery {
     pub(crate) files: BlockingState<Files>,
     recovery_store_id: Option<String>,
     pub(super) root: Arc<Path>,
+    writes: Writes,
     room: Room,
     #[cfg(any(test, feature = "analytical-delivery"))]
     stale_input: StaleSlot,
@@ -172,12 +175,14 @@ impl Outbox {
         };
         let root = Arc::from(files.root.as_path());
         let quarantined = files.quarantined.clone();
+        let writes = files.journal.writes().clone();
         let files = BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage)));
         Ok(Self {
             records: saved.beside(files.clone()),
             files,
             recovery_store_id,
             root,
+            writes,
             room: Room::default(),
             stale_input: StaleSlot::new(None),
             refused_diagnoses: Default::default(),
@@ -195,6 +200,7 @@ impl Outbox {
             files: self.files.clone(),
             recovery_store_id: self.recovery_store_id.clone(),
             root: self.root.clone(),
+            writes: self.writes.clone(),
             room: self.room.clone(),
             stale_input: self.stale_input.clone(),
             refused_diagnoses: self.refused_diagnoses.clone(),
@@ -286,6 +292,7 @@ impl Outbox {
             files: self.files.clone(),
             recovery_store_id: self.recovery_store_id.clone(),
             root: self.root.clone(),
+            writes: self.writes.clone(),
             room: self.room.clone(),
             #[cfg(any(test, feature = "analytical-delivery"))]
             stale_input: self.stale_input.clone(),
@@ -566,6 +573,11 @@ impl OutboxDelivery {
         self.files.acquire().await
     }
 
+    /// Changes with every write to the queue.
+    pub(crate) fn written(&self) -> u64 {
+        self.writes.so_far()
+    }
+
     pub(crate) async fn next_archive(&self, limit: u32) -> Result<Vec<String>> {
         let (next, refused) = self.files.run(|| move |files| files.next_archive(limit)).await?;
         if let Some(error) = refused {
@@ -707,6 +719,10 @@ impl
 {
     fn recovery_store_id(&self) -> Option<&str> {
         OutboxDelivery::recovery_store_id(self)
+    }
+
+    fn written(&self) -> u64 {
+        OutboxDelivery::written(self)
     }
 
     async fn next_archive(&self, limit: u32) -> Result<Vec<String>> {

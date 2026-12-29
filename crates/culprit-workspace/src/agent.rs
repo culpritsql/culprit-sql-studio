@@ -1881,15 +1881,11 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[test]
-fn export_types() {
-    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
-        let config = ts_rs::Config::new().with_out_dir(dir);
-        <AgentAccess as ts_rs::TS>::export(&config).unwrap();
-        <ApprovalRequest as ts_rs::TS>::export(&config).unwrap();
-        <ApprovalOutcome as ts_rs::TS>::export(&config).unwrap();
-        <AuditOutcome as ts_rs::TS>::export(&config).unwrap();
-        <AuditEntry as ts_rs::TS>::export(&config).unwrap();
-    }
+#[ts_rs::writer]
+pub(crate) fn export_types(config: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
+    <AgentAccess as ts_rs::TS>::export(config)?;
+    <ApprovalRequest as ts_rs::TS>::export(config)?;
+    <ApprovalOutcome as ts_rs::TS>::export(config)?;
+    <AuditOutcome as ts_rs::TS>::export(config)?;
+    <AuditEntry as ts_rs::TS>::export(config)
 }

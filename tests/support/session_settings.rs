@@ -9,7 +9,7 @@ use culprit_protocol::{
     CollectionBudget, SourceShutdown,
     text_query::{ArrayParameter, Row},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 /// The names come from the setup that a session is sent, so one that is added there is checked here too.
 fn names_of_our_setup() -> Vec<&'static str> {
@@ -48,6 +48,18 @@ pub(crate) fn a_value_that_our_connection_sets_is_read_as_the_server_had_it() {
             assert_eq!(setting.source.as_deref(), source, "{name}");
         }
     }
+}
+
+/// Gives new sessions of this role a time limit of the server's own for a client that doesn't take anything, or takes it
+/// away again.
+pub(crate) async fn limit_the_sending(admin: Connector, role: &str, limit: Option<Duration>) {
+    let admin = admin.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
+    admin.batch_execute(&tagged("SET default_transaction_read_only = off")).await.unwrap();
+    let change = match limit {
+        Some(limit) => format!("SET tcp_user_timeout = {}", limit.as_millis()),
+        None => "RESET tcp_user_timeout".into(),
+    };
+    admin.batch_execute(&tagged(&format!("ALTER ROLE {role} {change}"))).await.unwrap();
 }
 
 /// `login` has no extra rights. It may be given values of its own, in this database and everywhere.

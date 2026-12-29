@@ -161,7 +161,7 @@ impl OutboxDelivery {
         cancellation: &CancellationToken,
     ) -> Result<CompletedSnapshot> {
         let read = CompletedCaptureRead::snapshot(attempt.clone(), dataset, budget, cancellation.clone())?;
-        self.with_completed_capture(read, (), CompletedSnapshot::from_completed).await
+        self.with_completed_capture(read, (), Box::new(CompletedSnapshot::from_completed)).await
     }
 
     /// Authenticate both the original receipt and its saved connection before exposing any retained rows.
@@ -175,7 +175,7 @@ impl OutboxDelivery {
     ) -> Result<CompletedSnapshot> {
         let read = CompletedCaptureRead::snapshot(attempt.clone(), dataset, budget, cancellation.clone())?
             .for_connection(connection)?;
-        self.with_completed_capture(read, (), CompletedSnapshot::from_completed).await
+        self.with_completed_capture(read, (), Box::new(CompletedSnapshot::from_completed)).await
     }
 
     /// The receipt must belong to this saved route and generation. The deadline also bounds queued ownership.
@@ -191,7 +191,7 @@ impl OutboxDelivery {
     ) -> Result<CompletedSnapshot> {
         let read = CompletedCaptureRead::snapshot(attempt.clone(), dataset, budget, cancellation.clone())?
             .for_route_until(route, deadline)?;
-        self.with_completed_capture(read, (), CompletedSnapshot::from_completed).await
+        self.with_completed_capture(read, (), Box::new(CompletedSnapshot::from_completed)).await
     }
 
     /// The same worker owns lookup, authentication and projection under the caller's original operation.
@@ -220,9 +220,11 @@ impl OutboxDelivery {
         project: impl FnOnce(CompletedSnapshot) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let read = CompletedCaptureRead::snapshot_lookup(lookup.into(), datasets, budget, operation)?;
-        self.with_completed_capture(read, worker_guard, move |completed| {
-            project(CompletedSnapshot::from_completed(completed)?)
-        })
+        self.with_completed_capture(
+            read,
+            worker_guard,
+            Box::new(move |completed| project(CompletedSnapshot::from_completed(completed)?)),
+        )
         .await
     }
 }

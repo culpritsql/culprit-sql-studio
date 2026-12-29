@@ -83,6 +83,10 @@ impl SynthesisCapture {
     }
 }
 
+/// Boxed for the same reason as [`crate::collector::outbox::completed_capture::FromCapture`].
+type FromInput<T> =
+    Box<dyn FnOnce(&mut Files, &mut CompletedCaptureRead, SynthesisInput) -> Result<CaptureWork<T>> + Send>;
+
 impl OutboxDelivery {
     /// Every requested capture shares one row/byte allowance, deadline and serialized verification owner.
     /// The projection receives owned originals only after all selected artifact proofs have completed.
@@ -93,10 +97,8 @@ impl OutboxDelivery {
         worker_guard: impl Send + 'static,
         project: impl FnOnce(SynthesisInput) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        self.with_synthesis_worker(request, operation, worker_guard, move |_, _, input| {
-            project(input).map(CaptureWork::Read)
-        })
-        .await
+        let project: FromInput<T> = Box::new(move |_, _, input| project(input).map(CaptureWork::Read));
+        self.with_synthesis_worker(request, operation, worker_guard, project).await
     }
 
     /// The injected analyzer receives no database/provider handles. Publication follows the normal sealed path.

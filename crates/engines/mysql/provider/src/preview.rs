@@ -103,6 +103,15 @@ mod tests {
         count
     }
 
+    async fn until_active(connector: &Connector, id: u32) {
+        let begins = async {
+            while active(connector, id).await != 1 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), begins).await.expect("the query becomes active");
+    }
+
     #[tokio::test]
     #[ignore = "needs a disposable MySQL/MariaDB server and CULPRIT_MYSQL_TEST_PORT/PASSWORD"]
     async fn live_query_timeout_excludes_slow_setup_without_a_spurious_warning() {
@@ -165,13 +174,20 @@ mod tests {
         let control = connector.connect(Scope::Server).await.unwrap();
         let (owner, canceled) = oneshot::channel();
         let id = conn.id();
-        let started = Instant::now();
-        let error =
-            worker(connector.clone(), conn, control, sql, 1, "SET SESSION culprit_unsupported_timeout = 5", canceled)
-                .await
-                .unwrap_err();
+        let started = tokio::time::Instant::now();
+        let setup = "SET SESSION culprit_unsupported_timeout = 5";
+        let preview = worker(connector.clone(), conn, control, sql, 1, setup, canceled);
+        let (ended, ()) = tokio::join!(preview, async {
+            until_active(&connector, id).await;
+            // Only the worker's own clock can end it now, so that one needn't wait.
+            tokio::time::pause();
+            tokio::time::advance(PREVIEW_TIMEOUT).await;
+            tokio::time::resume();
+        });
+        let error = ended.unwrap_err();
         drop(owner);
         assert_eq!(error.code, ErrorCode::Timeout);
+        assert!(started.elapsed() >= PREVIEW_TIMEOUT, "{:?}", started.elapsed());
         assert!(started.elapsed() < crate::read::preview_lifecycle_timeout(Duration::ZERO), "{:?}", started.elapsed());
         assert_eq!(active(&connector, id).await, 0, "deadline left a server query running");
 
@@ -185,13 +201,7 @@ mod tests {
             worker(worker_connector, conn, control, sql, 1, "SET SESSION culprit_unsupported_timeout = 5", canceled)
                 .await
         });
-        for _ in 0..100 {
-            if active(&connector, id).await == 1 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(active(&connector, id).await, 1, "query never became active");
+        until_active(&connector, id).await;
         drop(owner);
         let stopped = CollectionStop::from_error(&task.await.unwrap().unwrap_err());
         assert_eq!(stopped, CollectionStop::Cancelled);

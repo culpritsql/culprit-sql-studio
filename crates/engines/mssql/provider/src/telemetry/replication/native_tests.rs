@@ -160,17 +160,26 @@ pub async fn run_replication_qualification<H: ReplicationQualificationHost>(host
         return;
     }
 
-    let cancellation = cancellation::observe(&fixture, expanded_template(&baseline.accounting), &tested_budget)
-        .await
-        .expect("actual source cancellation observation");
-    save_cost_receipt(&directory, &format!("{prefix}-cancellation"), &cancellation).unwrap();
+    // A busy server can miss the quarter of a second that it has to confirm a stop. Then only new connections can go on.
+    let mut fixture = fixture;
+    let mut tries = 1;
+    let cancellation = loop {
+        let cancellation = cancellation::observe(&fixture, expanded_template(&baseline.accounting), &tested_budget)
+            .await
+            .expect("actual source cancellation observation");
+        save_cost_receipt(&directory, &format!("{prefix}-cancellation-{tries}"), &cancellation).unwrap();
+        if cancellation.get("shutdown") != Some(&json!("unconfirmed")) {
+            break cancellation;
+        }
+        assert!(tries < 3, "SQL Server confirmed none of {tries} stops: {cancellation}");
+        tries += 1;
+        fixture = OwnedSourceFixture::open("culprit-replication-cost").await.expect("owned fixture admission");
+    };
     if cancellation["shutdown"] == json!("quiescent") {
         assert_eq!(cancellation["independently_observed_quiet"], json!(true), "{cancellation}");
     }
     host.verify_recipe_admission();
-    if cancellation.get("shutdown") != Some(&json!("unconfirmed"))
-        && fixture.pool.source_shutdown() == SourceShutdown::Quiescent
-    {
+    if fixture.pool.source_shutdown() == SourceShutdown::Quiescent {
         host.verify_archive(
             fixture.provider(),
             topology.as_ref().map(|(role, group, rows)| (role.as_str(), group.as_str(), *rows)),

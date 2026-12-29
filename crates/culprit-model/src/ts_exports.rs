@@ -1,22 +1,23 @@
 //! Explicit writer for the model's declarations. Referenced types are written by their own crates.
 
-use std::path::Path;
-use ts_rs::{Config, ExportError, TS};
+#[ts_rs::writer]
+fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportError> {
+    use ts_rs::{Config, TS};
 
-use crate::{
-    Ability, Capability, CapabilityAction, CleanupEvidence, ClientName, CloudProvider, Connect, ConnectionSecurityMode,
-    ConnectionSecuritySpec, ConstraintValidation, EngineAbilities, EngineFacts, EvidencePresentation, FileKind, Fix,
-    IndexState, LimitedResource, MaintenanceKind, MeasuredLoad, MeasurementScope, MissingCapability, PartitionTail,
-    PlanningStep, Platform, ProductFacts, ReadUnit, Refusal, ServerInfo, SessionAction, SessionIdFormat, SignalScope,
-    StatementMaintenance, StatementMetrics, StatisticsFreshness, WaitSampling, WaitScope, WriteLog, WriteRows,
-};
+    use crate::{
+        Ability, Capability, CapabilityAction, CleanupEvidence, ClientName, CloudProvider, Connect,
+        ConnectionSecurityMode, ConnectionSecuritySpec, ConstraintValidation, EngineAbilities, EngineFacts,
+        EvidencePresentation, FileKind, Fix, IndexState, LimitedResource, MaintenanceKind, MeasuredLoad,
+        MeasurementScope, MissingCapability, PartitionTail, PlanningStep, Platform, ProductFacts, ReadUnit, Refusal,
+        ServerInfo, SessionAction, SessionIdFormat, SignalScope, StatementMaintenance, StatementMetrics,
+        StatisticsFreshness, WaitSampling, WaitScope, WriteLog, WriteRows,
+    };
 
-use crate::{
-    Metric, Period, PlanBitmapOperation, PlanJoinKind, PlanNodeNames, PlanRelationKind, PlanRelationName,
-    PlanTemporaryTableUse, Severity, SqlIdent, Unit, UtcInstant,
-};
+    use crate::{
+        Metric, Period, PlanBitmapOperation, PlanJoinKind, PlanNodeNames, PlanRelationKind, PlanRelationName,
+        PlanTemporaryTableUse, Severity, SqlIdent, Unit, UtcInstant,
+    };
 
-fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     let config = Config::from_env().with_out_dir(directory);
     crate::runtime_measurement::RuntimeMeasurement::<()>::export(&config)?;
     crate::runtime_measurement::NativeDefinitionReference::export(&config)?;
@@ -604,9 +605,10 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     Ok(())
 }
 
+#[ts_rs::writer]
 #[test]
 fn write_model_typescript_when_requested() {
     if let Some(directory) = std::env::var_os("CULPRIT_MODEL_EXPORT_DIR") {
-        write_typescript(Path::new(&directory)).expect("write model declarations");
+        write_typescript(directory.as_ref()).expect("write model declarations");
     }
 }

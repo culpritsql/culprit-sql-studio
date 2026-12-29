@@ -26,8 +26,9 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
+use tokio::sync::Semaphore;
 
 /// Identify the synthetic DDL or ingestion operation without printing inline payloads.
 fn operation(text: &str) -> String {
@@ -57,16 +58,46 @@ fn only_generated_function_rejections_show_a_bounded_diagnostic() {
     }
 }
 
+/// What the emulator had to do since the last line about it.
+struct Part {
+    since: Instant,
+    commands: usize,
+    questions: usize,
+}
+impl Part {
+    fn begin() -> Self {
+        Self { since: Instant::now(), commands: 0, questions: 0 }
+    }
+}
+
 struct Emulator {
     port: u16,
+    /// As many questions at once as it has processors. More would only share them.
+    places: Semaphore,
+    part: Mutex<Part>,
 }
 impl Emulator {
+    /// The one that the supervisor started for this test.
+    fn owned() -> Arc<Self> {
+        let given = |name: &str| {
+            let value = std::env::var(name).unwrap_or_else(|_| panic!("dev/smoke-adx.py sets {name}"));
+            value.parse::<u16>().ok().filter(|number| *number > 0).unwrap_or_else(|| panic!("{name}={value}"))
+        };
+        let places = Semaphore::new(given("CULPRIT_TEST_KUSTO_CPUS").into());
+        Arc::new(Self { port: given("CULPRIT_TEST_KUSTO_PORT"), places, part: Mutex::new(Part::begin()) })
+    }
+    /// Says where the time of a test went. It measures the test, never the emulator.
+    fn finished(&self, what: &str) {
+        let Part { since, commands, questions } = std::mem::replace(&mut *self.part.lock().unwrap(), Part::begin());
+        eprintln!("{:6.1} s, {commands:3} commands, {questions:3} questions: {what}", since.elapsed().as_secs_f64());
+    }
     #[track_caller]
     fn management(&self, database: bool, text: &str) -> Value {
         self.management_result(database, text)
             .unwrap_or_else(|error| panic!("owned emulator {}: {error:?}", operation(text)))
     }
     fn management_result(&self, database: bool, text: &str) -> Result<Value> {
+        self.part.lock().unwrap().commands += 1;
         let mut body = json!({"csl":text});
         if database {
             body["db"] = json!("CulpritFixture");
@@ -106,6 +137,23 @@ impl Emulator {
         let text = std::str::from_utf8(bytes).unwrap();
         self.management(true,&format!(".ingest inline into table {table} with (format=\"json\",ingestionMappingReference=\"{table}Mapping\") <|\n{text}"));
     }
+    /// The answer, and how long it took once the question had a place.
+    async fn ask(&self, request: QueryRequest) -> (Result<QueryTable>, Duration) {
+        let _place = self.places.acquire().await.unwrap();
+        self.part.lock().unwrap().questions += 1;
+        let (port, text, started) = (self.port, request.text.clone(), Instant::now());
+        // The client keeps its thread until the answer is there.
+        let result = tokio::task::spawn_blocking(move || client::emulator_query(port, request)).await.unwrap();
+        if result.is_err() {
+            // Every request here is this fixture's synthetic SQL/KQL, never a source or cloud credential.
+            const DIAGNOSTIC_CHARS: usize = 4096;
+            eprintln!(
+                "Owned emulator failed synthetic query: {}",
+                text.chars().take(DIAGNOSTIC_CHARS).collect::<String>()
+            );
+        }
+        (result, started.elapsed())
+    }
     async fn values(&self, text: String, parameters: BTreeMap<String, Value>, columns: Vec<Column>) -> Vec<Vec<Value>> {
         self.query(QueryRequest {
             text,
@@ -136,17 +184,7 @@ impl QueryTransport for Emulator {
         "adx:test"
     }
     async fn query(&self, request: QueryRequest) -> Result<QueryTable> {
-        let text = request.text.clone();
-        let result = client::emulator_query(self.port, request);
-        if result.is_err() {
-            // Every request here is this fixture's synthetic SQL/KQL, never a source or cloud credential.
-            const DIAGNOSTIC_CHARS: usize = 4096;
-            eprintln!(
-                "Owned emulator failed synthetic query: {}",
-                text.chars().take(DIAGNOSTIC_CHARS).collect::<String>()
-            );
-        }
-        result
+        self.ask(request).await.0
     }
 }
 fn scope(range: &CommittedRange) -> BTreeMap<String, Value> {
@@ -253,6 +291,7 @@ async fn missing_tables_and_columns(emulator: &Arc<Emulator>) {
     for command in creates {
         emulator.management(true, command);
     }
+    emulator.finished("the tables of the deployment");
     assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
     emulator.management(true, ".drop column CulpritCollectorConnectionsV1.Purpose");
     assert_eq!(store.missing_columns().await.unwrap(), ["CulpritCollectorConnectionsV1.Purpose (string)"]);
@@ -266,11 +305,10 @@ async fn missing_tables_and_columns(emulator: &Arc<Emulator>) {
 // The supervisor gives each case a fresh emulator. An arrival case changes the ingestion-time policy,
 // and a publication case must begin before any other resource is visible.
 async fn database() -> (Arc<Emulator>, SchemaCatalog) {
-    let port = std::env::var("CULPRIT_TEST_KUSTO_PORT").expect("owned emulator port").parse::<u16>().unwrap();
-    assert!(port > 0);
-    let emulator = Arc::new(Emulator { port });
+    let emulator = Emulator::owned();
     emulator.management(false,".create database CulpritFixture persist (@\"/kustodata/dbs/CulpritFixture/md\", @\"/kustodata/dbs/CulpritFixture/data\")");
     missing_tables_and_columns(&emulator).await;
+    emulator.finished("the mappings, policies and functions of the deployment");
     (emulator, SchemaCatalog::new().unwrap())
 }
 
@@ -285,14 +323,7 @@ async fn published_diagnoses() {
 #[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
 async fn incident_arrivals() {
     let (emulator, catalog) = database().await;
-    query_helpers::incident_arrivals(&emulator, &catalog, ArrivalCase::Timeline).await;
-}
-
-#[tokio::test]
-#[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
-async fn new_incident_alerts() {
-    let (emulator, catalog) = database().await;
-    query_helpers::incident_arrivals(&emulator, &catalog, ArrivalCase::IncidentAlerts).await;
+    query_helpers::incident_arrivals(&emulator, &catalog, ArrivalCase::Incidents).await;
 }
 
 #[tokio::test]
@@ -329,7 +360,9 @@ async fn functional_contract_and_canonical_sets() {
     let (emulator, catalog) = database().await;
     query_helpers::query_store_views(&emulator, &catalog).await;
     provider_incident_readback(&emulator, &catalog).await;
+    emulator.finished("the captures of the providers");
     shared_resource_scopes(&emulator, &catalog).await;
+    emulator.finished("the shared resources");
     let first =
         Scenario::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()), emulator.clone())
             .await;
@@ -469,7 +502,9 @@ async fn functional_contract_and_canonical_sets() {
     }
     assert!(verify(&later.sink, &later.range, VerificationBudget::default()).await.is_err());
     assert_eq!(emulator.values(query.into(), scope(&first.range), columns).await, vec![vec![json!(12.5)]]);
+    emulator.finished("the canonical sets");
     query_helpers::freshness::assert_operator_answers(&emulator, &catalog).await;
+    emulator.finished("what an operator reads about the delay");
 }
 
 async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {

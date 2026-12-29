@@ -240,7 +240,7 @@ Copies AS (
     WHERE Revision=toDecimal128(1,0) OR IsMoment
 ), New AS (
     SELECT C.ResourceId AS NewResource,C.TargetId AS NewTarget,C.OriginalScopeId AS NewScope,C.OriginalSource AS NewSource,C.EpisodeId AS NewEpisode,C.ControllerVersion AS NewController,min(A.FirstArrivedAt) AS ArrivedAt
-    FROM Copies AS C ALL INNER JOIN (SELECT * FROM $NFirstArrivals WHERE RangeId IN (SELECT RangeId FROM Copies)) AS A ON C.RangeId=A.RangeId WHERE NOT C.IsMoment OR C.HappenedAt>=A.FirstArrivedAt-INTERVAL $NEWS_HOURS HOUR
+    FROM Copies AS C ALL INNER JOIN (SELECT * FROM $NFirstArrivals WHERE RangeId IN (SELECT RangeId FROM CulpritIncidentsV1 WHERE $EPISODE_KEY IN (SELECT arrayJoin(Arrived)))) AS A ON C.RangeId=A.RangeId WHERE NOT C.IsMoment OR C.HappenedAt>=A.FirstArrivedAt-INTERVAL $NEWS_HOURS HOUR
     GROUP BY NewResource,NewTarget,NewScope,NewSource,NewEpisode,NewController HAVING ArrivedAt>={from:DateTime64(9, 'UTC')} AND ArrivedAt<{until:DateTime64(9, 'UTC')}
 ), Shown AS (
     SELECT * FROM $NConsistentOriginals(episodes=Arrived,asof={asof:DateTime64(9, 'UTC')},arrivals_only=1) WHERE AnalysisRank=1 AND isNotNull(RecordedAt) AND isNotNull(FirstRecordedObservation)
@@ -375,15 +375,19 @@ Found AS (
     SELECT F.*,$IS_CONFIGURED AS ConfiguredRules,A.FirstArrivedAt AS ArrivedAt FROM $NFindingRows(asof={asof:DateTime64(9, 'UTC')}) AS F ALL INNER JOIN Arrived AS A ON F.RangeId=A.RangeId
     WHERE F.RangeId IN (SELECT RangeId FROM Arrived) AND has(Matches,F.ResourceId) AND length(Matches)=1 AND $IS_SERIOUS AND F.JudgedReadUntil>=A.FirstArrivedAt-INTERVAL $NEWS_HOURS HOUR
         AND (F.RangeId,F.CaseId) NOT IN (SELECT RangeId,CaseId FROM Overruled)
-), (SELECT (groupUniqArray((ResourceId,CaseId)),min(JudgedReadUntil)-INTERVAL $NEWS_HOURS HOUR) FROM Found) AS FoundCases,
+), (
+    SELECT (groupUniqArray((ResourceId,CaseId)),min(JudgedReadUntil)-INTERVAL $NEWS_HOURS HOUR) FROM CulpritFindingsV1
+    WHERE RangeId IN (SELECT RangeId FROM Arrived) AND has(Matches,ResourceId) AND length(Matches)=1 AND $IS_SERIOUS AND JudgedReadUntil>={from:DateTime64(9, 'UTC')}-INTERVAL $NEWS_HOURS HOUR
+) AS ArrivedCases,
+CaseRanges AS (SELECT RangeId FROM CulpritFindingsV1 WHERE has(ArrivedCases.1,(ResourceId,CaseId)) AND $IS_SERIOUS AND CollectedUntil>=ArrivedCases.2),
 Copies AS (
     SELECT ResourceId,CaseId,Severity,RangeId,if(JudgedReadUntil=toDateTime64(0,9,'UTC'),CollectedUntil,JudgedReadUntil) AS JudgedAt
-    FROM $NChosenFindings(ranges=(SELECT groupUniqArray(RangeId) FROM CulpritFindingsV1 WHERE has(FoundCases.1,(ResourceId,CaseId)) AND $IS_SERIOUS AND CollectedUntil>=FoundCases.2),asof={asof:DateTime64(9, 'UTC')})
-    WHERE has(FoundCases.1,(ResourceId,CaseId)) AND $IS_SERIOUS
+    FROM $NChosenFindings(ranges=(SELECT groupUniqArray(RangeId) FROM CaseRanges),asof={asof:DateTime64(9, 'UTC')})
+    WHERE has(ArrivedCases.1,(ResourceId,CaseId)) AND $IS_SERIOUS
 ),
 Told AS (
     SELECT C.ResourceId AS ToldResource,C.CaseId AS ToldCase,groupUniqArray((indexOf([$SEVERITIES],C.Severity),C.JudgedAt)) AS ToldAs
-    FROM Copies AS C ALL INNER JOIN (SELECT * FROM $NFirstArrivals WHERE RangeId IN (SELECT RangeId FROM Copies)) AS A ON C.RangeId=A.RangeId WHERE A.FirstArrivedAt<{from:DateTime64(9, 'UTC')} AND C.JudgedAt>=A.FirstArrivedAt-INTERVAL $NEWS_HOURS HOUR GROUP BY ToldResource,ToldCase
+    FROM Copies AS C ALL INNER JOIN (SELECT * FROM $NFirstArrivals WHERE RangeId IN (SELECT RangeId FROM CaseRanges)) AS A ON C.RangeId=A.RangeId WHERE A.FirstArrivedAt<{from:DateTime64(9, 'UTC')} AND C.JudgedAt>=A.FirstArrivedAt-INTERVAL $NEWS_HOURS HOUR GROUP BY ToldResource,ToldCase
 )
 SELECT ResourceId,ArrivedAt,ConnectionAlias,DatabaseName,toBool(isNotNull(DatabaseName)) AS DatabaseNameKnown,Environment,toBool(isNotNull(Environment)) AS EnvironmentKnown,Title,Summary,CaseId,SubjectId,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,toBool(isNotNull(Headline)) AS HeadlineKnown,Sql,toBool(isNotNull(Sql)) AS SqlKnown,SqlKind,toBool(isNotNull(SqlKind)) AS SqlKindKnown,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,Outlook,DeveloperAction,Verification,Caveats,Guidance,
     OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,RecordedAt AS InterpretationRecordedAt,RulesVersion,Analyzer,ConfiguredRules,FindingEvaluations,OutputCoverage,OutputLimitations,ContextIssues,

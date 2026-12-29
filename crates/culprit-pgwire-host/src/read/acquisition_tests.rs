@@ -378,12 +378,13 @@ async fn a_read_asks_to_stop_until_the_reply_ends_and_not_longer() {
         (Reply::HangFirstStop, vec!["left", "asked"]),
         (Reply::EndDuringFirstStop, vec!["left"]),
     ];
-    for (reply, expected) in cases {
+    let cases = cases.map(|(reply, expected)| async move {
         let (stops, error, shutdown) = stopped(reply.clone()).await;
         assert_eq!(stops, expected, "{reply:?}");
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
         assert_eq!(shutdown, SourceShutdown::Quiescent);
-    }
+    });
+    futures_util::future::join_all(cases).await;
 }
 
 #[tokio::test]
@@ -464,10 +465,10 @@ async fn nobody_waits_for_a_login_that_a_person_has_stopped() {
 #[tokio::test]
 async fn settings_that_were_sent_and_never_answered_may_still_run() {
     use culprit_pgwire::scripted_server::{Reply, Server};
-    for (engine, person) in [engine_ids::POSTGRES, engine_ids::YUGABYTE]
+    let cases = [engine_ids::POSTGRES, engine_ids::YUGABYTE]
         .into_iter()
-        .flat_map(|engine| [(engine.clone(), false), (engine, true)])
-    {
+        .flat_map(|engine| [(engine.clone(), false), (engine, true)]);
+    let cases = cases.map(|(engine, person)| async move {
         let server = Server::start(|_| Reply::NeverConfirm).await;
         let connector = crate::connect::loopback_of(engine, server.port);
         if person {
@@ -479,7 +480,8 @@ async fn settings_that_were_sent_and_never_answered_may_still_run() {
         }
         assert_eq!(connector.source_shutdown(), SourceShutdown::Unconfirmed, "nothing follows it");
         assert!(server.log()[0].contains("SET default_transaction_read_only"), "{:?}", server.log());
-    }
+    });
+    futures_util::future::join_all(cases).await;
 }
 
 #[test]

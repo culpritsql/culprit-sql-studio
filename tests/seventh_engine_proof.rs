@@ -1,4 +1,5 @@
-//! External composition proof. See dev/test_seventh_engine_touchpoints.py --write-harness.
+//! External composition proof. The Workspace test program runs it, and dev/test_seventh_engine_touchpoints.py counts what a new
+//! engine has to touch.
 
 use std::collections::BTreeMap;
 

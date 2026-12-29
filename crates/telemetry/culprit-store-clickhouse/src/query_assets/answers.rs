@@ -1,20 +1,17 @@
 //! One read for everything that Culprit has to say about a window: incidents and findings alike, the worst first. The first
-//! view looks only at small columns, and the last reads the whole rows of the cases that are returned.
+//! view looks only at small columns. The last asks it once, and reads the whole rows of the cases that it returned from the
+//! few analyses that they name.
 use super::{
     literal,
     ranked_cases::{Analyses, RankedCases},
     split,
 };
-use crate::{
-    catalog::SchemaCatalog,
-    eligibility::{self, Published},
-};
+use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
     query_helpers::{QueryHelperBinding, render_friendly_query},
     ranked_answers::{MOST_ANSWERS, OPEN_WITHOUT_NEWS_DAYS},
 };
 use culprit_model::Result;
-use culprit_protocol::TelemetryStream;
 
 const WINDOW_FROM: &str = "{window_from:DateTime64(9, 'UTC')}";
 const WINDOW_UNTIL: &str = "{window_until:DateTime64(9, 'UTC')}";
@@ -40,10 +37,6 @@ pub(super) fn commands(
     let archive = format!("ContractId={contract} AND RecoveryStoreId={store} AND ResourceId={resource}");
     let reads = format!("{bounds} AND JSONExtractString(SourceDescription,'observation','kind')='derived-diagnosis'");
     let since = format!("greatest({history},{WINDOW_FROM}-INTERVAL {OPEN_WITHOUT_NEWS_DAYS} DAY)");
-    let chosen = Published::by_view(format!("{n}AnswerChosenReads({args})"));
-    let batches = |stream, view: &str| -> Result<String> {
-        Ok(eligibility::complete_batches(catalog.get(stream)?, &format!("{n}{view}"), &chosen))
-    };
     let analyses = Analyses {
         published: &format!("{n}AnswerReads({args})"),
         is_configured,
@@ -57,8 +50,6 @@ pub(super) fn commands(
                 "$PUBLISHED_READS",
                 eligibility::published_where(catalog, &format!("{n}AnswerReads"), &archive, &reads, &since),
             ),
-            ("$INCIDENT_BATCHES", batches(TelemetryStream::DerivedIncidents, "AnswerIncidentBatches")?),
-            ("$FINDING_BATCHES", batches(TelemetryStream::DerivedFindings, "AnswerFindingBatches")?),
             ("$RANKED_CASES", ranked.text()?),
             ("$SHARED", SHARED.into()),
             ("$N", n.clone()),

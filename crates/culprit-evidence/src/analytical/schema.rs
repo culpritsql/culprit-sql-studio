@@ -150,6 +150,7 @@ pub struct OutputColumn {
     pub kind: ScalarType,
     pub nullable: bool,
 }
+#[derive(Clone)]
 pub struct LogicalSchema {
     table: &'static str,
     fields: Vec<Field>,

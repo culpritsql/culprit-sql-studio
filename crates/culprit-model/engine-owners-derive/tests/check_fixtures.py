@@ -1,4 +1,4 @@
-"""Type-check external owner-walk fixtures against the exact artifacts built by Cargo."""
+"""Type-check external owner-walk fixtures against the exact artifacts checked by Cargo."""
 
 import argparse
 import json
@@ -78,11 +78,12 @@ def compiler_arguments(artifact_log):
         if event["reason"] != "compiler-artifact":
             continue
         name = event["target"]["name"]
-        for filename in event["filenames"]:
-            path = Path(filename).resolve()
-            directories.add(path.parent)
-            if name in LIBRARIES and path.suffix == ".rlib":
-                artifacts[name] = path
+        paths = [Path(filename).resolve() for filename in event["filenames"]]
+        directories.update(path.parent for path in paths)
+        # Cargo compiles a library once more, to an .rlib, for build scripts and procedural macros.
+        checked = [path.suffix for path in paths] == [".rmeta"] and not event["profile"]["test"]
+        if name in LIBRARIES and checked:
+            artifacts[name] = paths[0]
     missing = set(LIBRARIES) - artifacts.keys()
     if missing:
         raise SystemExit(f"missing Cargo artifacts: {sorted(missing)}")
@@ -93,7 +94,7 @@ def compiler_arguments(artifact_log):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("artifacts", type=Path, help="JSON messages from cargo build --locked -p culprit-model --lib")
+    parser.add_argument("artifacts", type=Path, help="JSON messages from cargo clippy or cargo check with culprit-model")
     arguments = compiler_arguments(parser.parse_args().artifacts)
     for name, expected in CASES.items():
         source = FIXTURES / f"{name}.rs"

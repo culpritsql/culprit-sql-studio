@@ -2,7 +2,7 @@
 use culprit_core::supplied_logs::{LogInput, inputs};
 use culprit_model::EngineId;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
-use std::{fmt, path::PathBuf};
+use std::fmt;
 
 /// A format that one of the engines reads. A saved name that no engine lists is refused.
 #[derive(Clone, Copy)]
@@ -72,6 +72,7 @@ impl<'de> Deserialize<'de> for NativeLogFormat {
     }
 }
 
+#[ts_rs::writer]
 impl ts_rs::TS for NativeLogFormat {
     type WithoutGenerics = Self;
     type OptionInnerType = Self;
@@ -93,7 +94,7 @@ impl ts_rs::TS for NativeLogFormat {
         Self::decl(config)
     }
 
-    fn output_path() -> Option<PathBuf> {
+    fn output_path() -> Option<std::path::PathBuf> {
         Some("NativeLogFormat.ts".into())
     }
 }

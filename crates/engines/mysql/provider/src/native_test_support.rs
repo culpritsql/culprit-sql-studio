@@ -217,12 +217,13 @@ impl BlockingFixture {
     }
     /// A bounded, independent P_S oracle proves the real relation and the native wait age.
     /// It is fixture work, not a source query or an engine permission receipt.
-    pub async fn wait_for_default_attention(&mut self) {
+    /// The server says the age in whole seconds, which can be up to one too many. So the age has to be over the limit.
+    pub async fn wait_until_blocked_for(&mut self, limit: Duration) {
         for _ in 0..ORACLE_OBSERVATIONS {
             self.active().unwrap();
             self.oracle_observations += 1;
             let observed: Option<(u64, u64)> = self.admin.one(&self.oracle).await.unwrap();
-            if observed.is_some_and(|(count, seconds)| count > 0 && seconds >= 30) {
+            if observed.is_some_and(|(count, seconds)| count > 0 && Duration::from_secs(seconds) > limit) {
                 self.native_relation_observed = true;
                 return;
             }
@@ -231,7 +232,7 @@ impl BlockingFixture {
                 _=tokio::time::sleep(ORACLE_INTERVAL)=>{}
             }
         }
-        panic!("bounded native lock oracle did not observe default attention");
+        panic!("bounded native lock oracle did not observe a wait of {limit:?}");
     }
     pub async fn release_and_complete(&mut self) {
         self.active().unwrap();

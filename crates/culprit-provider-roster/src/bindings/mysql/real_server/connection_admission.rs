@@ -12,6 +12,7 @@ const REFUSALS: &str = "SHOW GLOBAL STATUS LIKE 'Connection_errors_max_connectio
 async fn operational_interval_explains_logins_refused_at_the_server_connection_limit() {
     let fixture = OwnedServer::open();
     let mut admin = fixture.control().await;
+    until_the_counters_have_an_age(&mut admin).await;
 
     let mut captures = OwnedCaptures::new().unwrap();
     let before = fixture.capture(&mut captures, "connection-refusals").await;
@@ -21,7 +22,7 @@ async fn operational_interval_explains_logins_refused_at_the_server_connection_l
     let refused = provoke_refusals(admin.opts()).await;
     admin.query_drop(format!("SET GLOBAL max_connections={previous_limit}")).await.unwrap();
     assert_eq!(refused.unwrap(), [1040; NEW_ERRORS as usize]);
-    let (_, final_count): (String, u64) = admin.query_first(REFUSALS).await.unwrap().unwrap();
+    let final_count = after_the_last_is_counted(&mut admin, initial + u64::from(NEW_ERRORS)).await;
     assert_eq!(final_count.checked_sub(initial), Some(NEW_ERRORS.into()));
     let after = fixture.capture(&mut captures, "connection-refusals").await;
     let earlier = original_evidence(&before);
@@ -43,6 +44,30 @@ async fn operational_interval_explains_logins_refused_at_the_server_connection_l
     assert_eq!(interval.seconds_since_flush.reference.capture, after.manifest.capture);
     assert_eq!(before.manifest.source_queries, after.manifest.source_queries);
     admin.disconnect().await.unwrap();
+}
+
+/// The server says in whole seconds how long it has counted. A read that comes just after its start can't tell whether the
+/// counters began before it, so it's right to compare nothing.
+async fn until_the_counters_have_an_age(admin: &mut Conn) {
+    const SECONDS: u64 = 3;
+    let age = "SHOW GLOBAL STATUS LIKE 'Uptime_since_flush_status'";
+    while admin.query_first::<(String, u64), _>(age).await.unwrap().unwrap().1 < SECONDS {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// MariaDB counts a refusal when it closes the connection, and that's after its answer. So whoever has the answer can come
+/// too early for the count. Says what the server counted, also if that isn't what was expected.
+async fn after_the_last_is_counted(admin: &mut Conn, expected: u64) -> u64 {
+    let mut counted = 0;
+    for _ in 0..50 {
+        (_, counted) = admin.query_first::<(String, u64), _>(REFUSALS).await.unwrap().unwrap();
+        if counted >= expected {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    counted
 }
 
 async fn provoke_refusals(options: &Opts) -> std::result::Result<Vec<u16>, NativeError> {

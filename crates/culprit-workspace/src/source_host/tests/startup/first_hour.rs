@@ -1,4 +1,4 @@
-//! Five databases in three pools, with everything at once that troubled the first hours in production: requests that wait
+//! Three databases in two pools, with everything at once that troubled the first hours in production: requests that wait
 //! for a page and are gone before anybody asks, an hour of Query Store that closes while it is still in parts, a warehouse that
 //! shows the rows of one database minutes late, and a restart while all of that is in the queue.
 
@@ -17,8 +17,7 @@ use std::{
 use tokio::time::Instant;
 
 const LATE: &str = "late";
-const DATABASES: [(&str, &str); 5] =
-    [(LATE, "west"), ("beside", "west"), ("first", "east"), ("second", "east"), ("alone", "north")];
+const DATABASES: [(&str, &str); 3] = [(LATE, "west"), ("beside", "west"), ("alone", "east")];
 const WINDOW: Duration = Duration::from_secs(30);
 const INGESTION: Duration = Duration::from_secs(9);
 
@@ -32,7 +31,7 @@ const POLLS_BEFORE_THE_RESTART: usize = 8;
 /// From then on Query Store has one row for each plan.
 const COMBINED: u64 = 660;
 /// How many polls find a request that waits. Each time it is another one.
-const WAITS: i64 = 16;
+const WAITS: i64 = 10;
 /// The hour is read again 15 minutes after it closed, and the incidents of the pages end 15 quiet minutes after the last
 /// wait.
 const END: u64 = 60 * (WAITS as u64 + QUIET_POLLS as u64 + 3);

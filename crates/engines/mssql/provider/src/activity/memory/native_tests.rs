@@ -28,8 +28,11 @@ const SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(60);
 const CASE_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 const ACTOR_DRAIN_TIMEOUT: Duration = Duration::from_secs(20);
+#[cfg(test)]
 const OBSERVATION_INTERVAL: Duration = Duration::from_millis(100);
-const WORKLOAD: &str = "SELECT id,payload FROM dbo.request_memory_fixture ORDER BY payload,id OPTION(MAXDOP 1,MIN_GRANT_PERCENT=55,MAX_GRANT_PERCENT=55)";
+/// 80 MB, because the buffers of the network take some of it before the server is stuck. That was up to 15 MB in twelve runs,
+/// and Linux allows 40 MB for the two connections through Docker.
+const WORKLOAD: &str = "SELECT id,payload,REPLICATE(payload,3) AS more FROM dbo.request_memory_fixture ORDER BY payload,id OPTION(MAXDOP 1,MIN_GRANT_PERCENT=55,MAX_GRANT_PERCENT=55)";
 
 #[derive(Clone, Copy)]
 enum Case {

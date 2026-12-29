@@ -1,3 +1,20 @@
 [env]
 # Recursive test exports are scratch artifacts. Publish only through dev/generated_bindings.py.
 TS_RS_EXPORT_DIR = { value = "target/bindings", relative = true }
+
+# These profiles are here and not in Cargo.toml, because the cache of the workflows looks at this file. After a change it
+# still starts from the cache before it.
+
+# Line numbers for backtraces, without full debug info: on macOS unpacked split-debuginfo copies every incremental
+# .rcgu.o file into target/debug/deps/ and never garbage-collects old ones across rebuilds, accumulating hundreds of
+# thousands of .o files that slow every Cargo directory scan. Keep split-debuginfo off in dev/test.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "off"
+
+# Tests spend most of their time in JSON, hashing and SQLite. One unoptimized copy of a shared generic slows down every
+# package that uses it, so all packages of others are optimized. It also keeps TDS framing and 8-bit collation decoding
+# fast enough to drain 20 MiB of held sort output before SQL Server's ResourceMonitor ticks after a second.
+[profile.dev.package."*"]
+debug = false
+opt-level = 2

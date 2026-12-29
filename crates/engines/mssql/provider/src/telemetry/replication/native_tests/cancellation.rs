@@ -51,10 +51,13 @@ pub(super) async fn observe(
     let shutdown = reader.close().await;
     let close_elapsed_ms = close_started.elapsed().as_secs_f64() * 1000.0;
     let source_elapsed_ms = source_started.elapsed().as_secs_f64() * 1000.0;
-    let quiet = reader.fixture_session_mut().is_quiet().await?;
-    if shutdown == SourceShutdown::Unconfirmed {
+    // Without a confirmation, nobody can ask anything on these connections again, not even whether the server is quiet.
+    let quiet = if shutdown == SourceShutdown::Unconfirmed {
         assert_no_followup(reader.fixture_session_mut()).await;
-    }
+        false
+    } else {
+        reader.fixture_session_mut().is_quiet().await?
+    };
     let metrics = reader.read_metrics().map(|work| work.client);
     let measured =
         metrics.as_ref().and_then(|metrics| metrics.templates.iter().find(|phase| phase.template_id == template));

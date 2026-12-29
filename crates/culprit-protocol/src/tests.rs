@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use ts_rs::{Config, TS};
+use ts_rs::TS;
 
 use super::*;
 
@@ -336,10 +336,11 @@ fn an_unconfirmed_settlement_keeps_the_diagnostic_of_the_first_failure() {
     assert_eq!(error.diagnostic(), cause.diagnostic());
 }
 
+#[ts_rs::writer]
 #[test]
 fn export_protocol_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_PROTOCOL_EXPORT_DIR") else { return };
-    let config = Config::from_env().with_out_dir(directory);
+    let config = ts_rs::Config::from_env().with_out_dir(directory);
     crate::capture_history::RecordedRead::<()>::export(&config).unwrap();
     crate::captured_snapshot::CapturedSnapshotRead::<(), ()>::export(&config).unwrap();
     crate::captured_snapshot::history::CapturedQueryHistoryRead::<(), ()>::export(&config).unwrap();

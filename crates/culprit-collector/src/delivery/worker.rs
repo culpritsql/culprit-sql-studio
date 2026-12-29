@@ -1,4 +1,5 @@
 //! Native archiving and analytical delivery own separate progress journals and independent I/O futures.
+use super::archive_driver::ArchiveProgress;
 use super::archive_worker::ArchiveWorker;
 use super::columns::{ColumnCheck, Obstacles};
 use super::committed_cache::CommittedRangeCache;
@@ -23,6 +24,9 @@ use std::{sync::Arc, time::Duration};
 use tokio::{sync::Mutex, time::Instant};
 use tokio_util::sync::CancellationToken;
 const TURN_DELAY: Duration = Duration::from_millis(250);
+/// Whoever found nothing to do looks again after this time, whether somebody has written or not. The end of a source's
+/// read, for example, isn't written anywhere.
+pub(super) const LOOK_AGAIN: Duration = Duration::from_secs(5);
 type Clock<'a> = dyn Fn() -> i64 + Sync + 'a;
 type ReportDelivery<'a> = dyn Fn(Option<&DeliveryEntry>, Result<DeliveryEntry>) -> Result<()> + Sync + 'a;
 
@@ -117,15 +121,23 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         let archive = async {
             let mut failed_turns = 0;
             while !cancellation.is_cancelled() {
+                let (written, started) = (self.archive.written(), Instant::now());
                 let result = self.archive.work_once(clock(), cancellation, &report).await;
-                if matches!(result, Ok(super::archive_driver::ArchiveProgress::Advanced)) {
+                if matches!(result, Ok(ArchiveProgress::Advanced)) {
                     failed_turns = 0;
                     tokio::task::yield_now().await;
                     continue;
                 }
+                let is_idle = matches!(result, Ok(ArchiveProgress::Idle));
                 let delay =
                     handle_turn(result.map(|_| ()), &report, self.archive.policy, "archive", &mut failed_turns)?;
                 wait(cancellation, delay).await;
+                while is_idle && self.archive.written() == written && started.elapsed() < LOOK_AGAIN {
+                    if cancellation.is_cancelled() {
+                        break;
+                    }
+                    wait(cancellation, TURN_DELAY).await;
+                }
             }
             Ok(())
         };
@@ -144,11 +156,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
     }
     /// The loops of `run` turn at different speeds, so a test takes their turns one at a time.
     #[cfg(test)]
-    pub(super) async fn archive_turn(
-        &mut self,
-        now: i64,
-        cancellation: &CancellationToken,
-    ) -> Result<super::archive_driver::ArchiveProgress> {
+    pub(super) async fn archive_turn(&mut self, now: i64, cancellation: &CancellationToken) -> Result<ArchiveProgress> {
         let told = FirstFailure::default();
         let progress = self.archive.work_once(now, cancellation, &Report(&|_, result| told.keep(result))).await?;
         told.or(progress)

@@ -1,10 +1,7 @@
 name: Browser package compatibility
 
+# Before a browser package is published, and in ci.yml for a pull request that changes what one of them offers.
 on:
-  schedule:
-    - cron: "31 5 * * 1"
-  pull_request:
-    branches: [main]
   workflow_call:
     inputs:
       package:
@@ -52,11 +49,10 @@ jobs:
       - name: Compare shipped declarations and runtime exports with the last release tag
         id: surface
         env:
-          PACK_WHEN: ${{ github.event_name == 'schedule' && 'always' || 'changed' }}
-          PACKAGE: ${{ inputs.package || 'both' }}
-        run: python3 -B .github/scripts/check_browser_surface.py "$PACKAGE" --github-output "$GITHUB_OUTPUT" --pack-to "$RUNNER_TEMP/browser-archives" --pack-when "$PACK_WHEN"
+          PACKAGE: ${{ inputs.package }}
+        run: python3 -B .github/scripts/check_browser_surface.py "$PACKAGE" --github-output "$GITHUB_OUTPUT" --pack-to "$RUNNER_TEMP/browser-archives" --pack-when changed
       - name: Exercise all downstream consumers
-        if: github.event_name == 'schedule' || steps.surface.outputs.changed == 'true'
+        if: steps.surface.outputs.changed == 'true'
         env:
           ARCHIVE_DIGESTS: ${{ steps.surface.outputs.archive_digests }}
         run: |

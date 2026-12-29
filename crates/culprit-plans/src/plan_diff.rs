@@ -1063,6 +1063,7 @@ pub fn what_differs_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 }
 
 #[cfg(test)]
+#[ts_rs::writer]
 #[test]
 fn export_types() {
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else { return };

@@ -10,7 +10,7 @@ use culprit_protocol::{
 #[test]
 fn only_an_active_sample_of_the_exact_template_establishes_cancellation_observation() {
     let sql = "SELECT /* culprit */ database_id FROM sys.databases";
-    let watch = TemplateObservation { id: digest(sql.as_bytes()), observed: Arc::new(AtomicBool::new(false)) };
+    let watch = TemplateObservation::new(&digest(sql.as_bytes()));
     watch.observe(sql, false);
     watch.observe("SELECT /* culprit */ name FROM sys.databases", true);
     assert!(!watch.was_active());

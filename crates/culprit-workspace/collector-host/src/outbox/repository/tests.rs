@@ -269,6 +269,26 @@ fn the_oldest_capture_the_archive_lacks_is_counted_from_its_end_and_read_from_th
 }
 
 #[test]
+fn only_a_transaction_that_changed_something_counts_as_a_write() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let id = reserve(&mut journal, |_, _| Ok(())).unwrap().identity.observation_id;
+    let writes = journal.writes().clone();
+    let before = writes.so_far();
+    let set = |tx: &CaptureTx<'_>, id: &str| {
+        Ok(tx.db().execute("UPDATE captures SET charged_bytes=charged_bytes+1 WHERE observation_id=?1", [id]).unwrap())
+    };
+    assert_eq!(journal.with_tx(|tx| set(tx, "nobody")).unwrap(), 0);
+    assert_eq!(journal.with_accounted_tx(|tx| set(tx, "nobody")).unwrap(), 0);
+    journal.contents(1).unwrap();
+    assert_eq!(writes.so_far(), before);
+    assert_eq!(journal.with_tx(|tx| set(tx, &id)).unwrap(), 1);
+    assert_eq!(writes.so_far(), before + 1);
+    assert_eq!(journal.with_accounted_tx(|tx| set(tx, &id)).unwrap(), 1);
+    assert_eq!(writes.so_far(), before + 2);
+}
+
+#[test]
 fn what_waits_for_an_operator_is_counted_for_each_connection() {
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal(root.path(), 1 << 30);

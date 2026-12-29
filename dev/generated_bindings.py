@@ -2,7 +2,6 @@
 """Check or regenerate the app bindings from isolated Rust writers."""
 
 import argparse
-import json
 import os
 import re
 import shutil
@@ -10,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
+
+from telemetry_fixture import test_programs
 
 ROOT = Path(__file__).resolve().parents[1]
 ROSTER = frozenset({"Engine.ts", "DatabaseProduct.ts", "engines.json",
@@ -366,6 +367,7 @@ CONCRETE_SHADOWS = {
 
 # The scratch tests use the same test executables that Cargo runs. Each stage gets its own fresh
 # output directory. Model, Protocol and Roster already provide nonrecursive canonical writers.
+TYPESCRIPT = "culprit-typescript"
 WRITERS = {
     "model": ("culprit-model", ("write_model_typescript_when_requested", "the_app_formats_numbers_as_this_module_does")),
     "protocol": ("culprit-protocol", ("export_protocol_declarations",)),
@@ -385,7 +387,7 @@ WRITERS = {
     "sqlite-knowledge": ("culprit-sqlite-knowledge", ("bindings::export_engine_declarations",)),
     "core": ("culprit-core", ("export_bindings_", "export_source_catalog")),
     "core-replies": ("culprit-core", ("export_composed_reply_types",)),
-    "workspace": ("culprit-workspace", ("::export_types",)),
+    "workspace": ("culprit-workspace-contracts", ("export_types",)),
     "cloud": ("culprit-cloud", ("export_discovery_bindings",)),
 }
 OWNER_ENV = {
@@ -714,33 +716,11 @@ def publish_bindings(reference, bindings):
 
 
 def test_executables():
-    packages = sorted({package for package, _ in WRITERS.values()})
-    command = ["cargo", "test", "--locked", "--lib", "--no-run", "--message-format=json"]
-    for package in packages:
-        command.extend(("-p", package))
-    expected = {package.replace("-", "_"): package for package in packages}
-    executables = {}
-    with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8") as process:
-        for line in process.stdout:
-            message = json.loads(line)
-            if message["reason"] == "compiler-message":
-                if rendered := message["message"].get("rendered"):
-                    print(rendered, end="", file=sys.stderr)
-            if message["reason"] != "compiler-artifact" or not message.get("executable"):
-                continue
-            target = message["target"]["name"]
-            if target not in expected or not message["profile"]["test"]:
-                continue
-            package = expected[target]
-            binary = Path(message["executable"])
-            if package in executables and executables[package] != binary:
-                raise ValueError(f"{package}: Cargo reported two test executables")
-            executables[package] = binary
-        if status := process.wait():
-            raise subprocess.CalledProcessError(status, command)
-    if missing := set(packages) - executables.keys():
-        raise ValueError(f"Cargo did not build writers for: {', '.join(sorted(missing))}")
-    return executables
+    """One program per package. Only they are compiled with the real ts-rs, which every other build leaves out."""
+    packages = sorted({package for package, _ in WRITERS.values()} | {TYPESCRIPT})
+    programs = test_programs(["--lib", "--features", f"{TYPESCRIPT}/contracts",
+                              *(argument for package in packages for argument in ("-p", package))])
+    return {package: Path(programs[package, "lib"].path) for package in packages}
 
 
 def recursive_tests(executable, filters, env):

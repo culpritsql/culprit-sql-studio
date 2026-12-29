@@ -1,8 +1,11 @@
 //! Everybody who waits for one row is one incident, which names who has it and what that session ran.
 use super::*;
+use culprit_check_kit::incident_limit::WaitLimit;
+use culprit_mysql_knowledge::reads::innodb_copy::RENEWED_AFTER;
 use culprit_protocol::{
     ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS, activity::PreviousRequest, collector_fleet::ActivityPolicy,
 };
+use futures_util::{StreamExt as _, stream};
 use std::{collections::BTreeSet, time::Duration};
 use support::{Conn, Queryable};
 use tokio::task::JoinSet;
@@ -14,6 +17,17 @@ mod table_queues;
 
 /// The server is told to do without InnoDB's lists while more than 200 wait.
 const TOO_MANY_FOR_THE_LIST: usize = 220;
+
+/// When everybody has begun to wait, the wait is worth an incident after this time.
+const WORTH_AN_INCIDENT: Duration = Duration::from_millis(WaitLimit::WAIT.lasts_ms + 200);
+/// An incident goes on with the next poll, whenever that comes. InnoDB only has to make a new copy of its lists for it.
+const NEXT_POLL: Duration = RENEWED_AFTER;
+
+/// Hundreds of sessions connect faster together than one after another. This is no more than the server takes in at once.
+const CONNECT_TOGETHER: usize = 16;
+
+/// What the process list says of somebody who waits for a row: this statement is at work.
+const WORKS: &str = "INFO LIKE '%culprit_queues%'";
 
 /// So whoever has the row has to come first in the answer to a question.
 const MORE_THAN_AN_ANSWER_NAMES: usize = MAX_BLOCKING_PARTICIPANTS as usize + 5;
@@ -32,10 +46,15 @@ impl Queue {
         holder.query_drop("START TRANSACTION").await.unwrap();
         holder.query_drop(format!("UPDATE culprit_queues SET n=n+100 WHERE id={row}")).await.unwrap();
         let mut queue = Self { holder, waiters: Vec::new(), waiting: JoinSet::new() };
-        for _ in 0..waiters {
-            queue.add(fixture, format!("UPDATE culprit_queues SET n=n+1 WHERE id={row}")).await;
-        }
+        queue.add_many(fixture, waiters, &format!("UPDATE culprit_queues SET n=n+1 WHERE id={row}")).await;
         queue
+    }
+
+    async fn add_many(&mut self, fixture: &OwnedServer, sessions: usize, statement: &str) {
+        let mut connected = stream::iter(0..sessions).map(|_| fixture.control()).buffer_unordered(CONNECT_TOGETHER);
+        while let Some(waiter) = connected.next().await {
+            self.wait(waiter, statement.into());
+        }
     }
 
     async fn add(&mut self, fixture: &OwnedServer, statement: String) {
@@ -53,11 +72,45 @@ impl Queue {
         });
     }
 
+    /// Waits until the server says it of each of them. On a busy machine that takes hundreds of sessions several seconds,
+    /// and a poll that comes earlier is right not to call them blocked.
+    async fn until_everybody(&self, does: &str, fixture: &OwnedServer) {
+        let mut control = fixture.control().await;
+        until(&mut control, &self.waiters, does, self.waiters.len()).await;
+        control.disconnect().await.unwrap();
+    }
+
     async fn end(mut self) {
         self.holder.query_drop("ROLLBACK").await.unwrap();
         self.waiting.join_all().await;
         self.holder.disconnect().await.unwrap();
     }
+}
+
+/// Waits until the process list says this of so many of these sessions.
+async fn until(control: &mut Conn, sessions: &[u32], does: &str, expected: usize) {
+    if sessions.is_empty() {
+        return;
+    }
+    let ids = sessions.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let count = format!("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID IN ({ids}) AND {does}");
+    let mut there = 0;
+    for _ in 0..600 {
+        there = control.query_first::<usize, _>(&count).await.unwrap().unwrap();
+        if there == expected {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{there} and not {expected} of {} sessions are there with {does} after a minute", sessions.len());
+}
+
+/// Kills these in this order, and waits until the server has ended them. One that has just ended can't be killed any more.
+async fn kill(control: &mut Conn, sessions: &[u32]) {
+    for id in sessions {
+        let _ = control.query_drop(format!("KILL {id}")).await;
+    }
+    until(control, sessions, "TRUE", 0).await;
 }
 
 /// Makes room for hundreds of sessions, and says how many the server let in before.
@@ -80,7 +133,12 @@ async fn put_the_limit_back(control: &mut Conn, limit: u32) {
     panic!("the server still has the sessions of this test after a minute");
 }
 
+/// When a test fails, the server doesn't see that its clients are gone, and a long statement keeps the table. So whoever
+/// comes next ends it, instead of waiting for it.
 async fn make_the_table(control: &mut Conn) {
+    let left = format!("SELECT ID FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() AND {WORKS}");
+    let left: Vec<u32> = control.query(left).await.unwrap();
+    kill(control, &left).await;
     for sql in [
         "USE culprit_smoke",
         "DROP TABLE IF EXISTS culprit_queues",
@@ -199,9 +257,12 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
             lines.push(Queue::behind_row(&fixture, row, waiters).await);
         }
         let holders: BTreeSet<_> = lines.iter().map(|line| line.holder.id().to_string()).collect();
+        for line in &lines {
+            line.until_everybody(WORKS, &fixture).await;
+        }
         let (mut checkpoint, mut first): (Option<DiagnosticCheckpoint>, Option<BTreeSet<String>>) = (None, None);
         for sample in 1..=3 {
-            tokio::time::sleep(Duration::from_millis(1_200)).await;
+            tokio::time::sleep(if sample == 1 { WORTH_AN_INCIDENT } else { NEXT_POLL }).await;
             let polled = fixture.capture_request(&mut captures, "row-queues", poll()).await;
             let update = incidents(&polled, checkpoint.as_ref());
             assert_eq!(update.checkpoint.episodes.len(), queues, "{case}, poll {sample}");
@@ -223,10 +284,8 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
         live_shows_who_has_the_row(&fixture, &lines, &case).await;
         if waiters == TOO_MANY_FOR_THE_LIST {
             // Fewer wait now, so the server's list is asked again.
-            for id in &lines[0].waiters[..waiters / 2] {
-                control.query_drop(format!("KILL {id}")).await.unwrap();
-            }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            kill(&mut control, &lines[0].waiters[..waiters / 2]).await;
+            tokio::time::sleep(NEXT_POLL).await;
             let polled = fixture.capture_request(&mut captures, "row-queues", poll()).await;
             let update = incidents(&polled, checkpoint.as_ref());
             assert_eq!(blamed(&update.checkpoint), holders, "{case}, with the list again");
@@ -266,8 +325,9 @@ async fn readers_behind_a_waiting_writer_belong_to_the_incident_of_whoever_has_t
     let (writer, has_the_row) = (line.waiters[0].to_string(), BTreeSet::from([line.holder.id().to_string()]));
     let mut captures = OwnedCaptures::new().unwrap();
     let (mut checkpoint, mut asked): (Option<DiagnosticCheckpoint>, _) = (None, 0);
+    line.until_everybody(WORKS, &fixture).await;
     for sample in 1..=3 {
-        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        tokio::time::sleep(if sample == 1 { WORTH_AN_INCIDENT } else { NEXT_POLL }).await;
         let polled = fixture.capture_request(&mut captures, "readers", poll()).await;
         assert_eq!(waits_for(&polled, &writer), has_the_row, "poll {sample}: the writer");
         for reader in &line.waiters[1..] {
@@ -319,8 +379,9 @@ async fn whoever_has_a_row_and_waits_for_another_one_is_named_and_not_somebody_i
     }
     let mut captures = OwnedCaptures::new().unwrap();
     let (mut checkpoint, mut asked): (Option<DiagnosticCheckpoint>, _) = (None, 0);
+    line.until_everybody(WORKS, &fixture).await;
     for sample in 1..=2 {
-        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        tokio::time::sleep(if sample == 1 { WORTH_AN_INCIDENT } else { NEXT_POLL }).await;
         let polled = fixture.capture_request(&mut captures, "a-chain", poll()).await;
         assert_eq!(waits_for(&polled, &line.waiters[0].to_string()), head, "poll {sample}");
         for waiter in &line.waiters[1..] {

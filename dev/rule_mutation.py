@@ -8,24 +8,31 @@
 
 Changed rules need a failing test or a reason in rule_mutation.toml, starting when that file was added.
 --state advances the starting commit only once the queue is empty. An explicit --since keeps it fixed.
+--answers can join the changed rules. Both then use one build of the packages below Core.
 """
 import argparse
-from collections import Counter
+from collections import Counter, namedtuple
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, suppress
 import hashlib
 import json
 import os
+import queue
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import tomllib
+import traceback
 from pathlib import Path
 from typing import NamedTuple
 
 from boundary_rust import mask_tokens
+from shared_check_trial import BUILT, workplace
+from signature_probes import run_child
 
 ROOT = Path(__file__).resolve().parent.parent
 SURVIVORS = "dev/rule_mutation.toml"
@@ -34,14 +41,15 @@ OWNERS = ("crates/culprit-checks", "crates/culprit-check-kit", "crates/culprit-p
           "crates/engines/*/portable", "crates/culprit-model", "crates/culprit-protocol", "crates/culprit-evidence",
           "crates/culprit-synthesis", "crates/culprit-core", "crates/culprit-pgwire-host")
 # One change in Core takes about two minutes, because it joins every engine. So the check that fails only asks for this
-# many of its changed rules, always the same ones, and names the others. The weekly sample is picked from all of them.
+# many of its changed rules, always the same ones, and names the others. `--package` picks from all of them.
 SAMPLED = {"culprit-core": 5}
 # Every other package, by the reason why its rules aren't tried. A new package has to be in one of the two lists.
 LEFT_OUT = {
     "It is built on Core, so one change takes even longer there. Only its own tests cover what it hides.": (
         "crates/culprit-workspace",),
     "It describes or decodes data, and decides nothing about it.": (
-        "crates/culprit-portable-roster", "crates/culprit-querylog", "crates/culprit-model/engine-owners-derive"),
+        "crates/culprit-portable-roster", "crates/culprit-querylog", "crates/culprit-model/engine-owners-derive",
+        "crates/culprit-typescript", "crates/culprit-typescript/macros"),
     "It decides how to talk to a server or a file, not what the answer means.": (
         "crates/engines/*/provider", "crates/engines/*/host", "crates/culprit-provider-contract", "crates/culprit-provider-roster",
         "crates/authentication/*", "crates/culprit-admission", "crates/culprit-cloud", "crates/culprit-driver-stream",
@@ -62,6 +70,8 @@ TESTS_BEGIN = re.compile(r"^\s*#\[cfg\((?:all\()?test\b")
 TEST_MODULE = re.compile(r"^(?:pub(?:\([a-z]+\))? )?mod \w+ \{$")
 ITEM_ENDS = re.compile(r"^(?:\}|[^\s#/].*[;}]$)")
 
+AT_ONCE = 4  # CI has so many cores.
+COPIES = [f"copy-{number}/tree" for number in range(AT_ONCE)]
 CORE = "culprit-core"
 # Says which engines each group of questions is asked of.
 ROSTER = "crates/culprit-knowledge-roster/src/lib.rs"
@@ -80,15 +90,17 @@ NOTHING = {
     "FactShareDisposition": "FactShareDisposition::Keep",
     "TelemetryCollection": "TelemetryCollection::Snapshot(snapshot.dataset)",
 }
-# Added to the copy of Core. The first run notes which test asks which engine what. Later runs silence one answer.
+# Added to the copy of Core. The first run notes once which test asks which engine what. Later runs silence one answer.
 SWITCH = """
 pub(crate) fn silenced(engine: culprit_model::EngineId, question: &str) -> bool {
-    use std::io::Write;
+    static NOTED: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
     let answer = format!("{engine}.{question}");
     if let Some(notes) = std::env::var_os("CULPRIT_ANSWER_NOTES") {
-        let test = std::thread::current().name().unwrap_or("?").to_owned();
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(notes).unwrap();
-        file.write_all(format!("{answer} {test}\\n").as_bytes()).unwrap();
+        let note = format!("{answer} {}\\n", std::thread::current().name().unwrap_or("?"));
+        if NOTED.lock().unwrap().insert(note.clone()) {
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(notes).unwrap();
+            std::io::Write::write_all(&mut file, note.as_bytes()).unwrap();
+        }
     }
     std::env::var("CULPRIT_SILENCED").is_ok_and(|silenced| silenced == answer)
 }
@@ -199,43 +211,104 @@ def candidates(since, packages):
     return {package: rules for package, rules in found.items() if rules}
 
 
-def copy_checkout(destination):
-    for name in git("ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0"):
-        if name and (ROOT / name).is_file():
-            (destination / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / name, destination / name)
+# The finished tests of one package, and the compiler call that made them. A changed rule repeats only that call.
+Program = namedtuple("Program", "tree path compiler environment")
 
 
-def run_tests(tree, package, seconds, only=(), variables=None):
-    """What the owner's tests say: passed, noticed or didn't compile."""
+def features_of_core(tree, package):
+    """What Core asks of the packages that this one uses. With the same features, all owners share one build of them."""
+    def used(by, *options):
+        shown = subprocess.run(["cargo", "tree", "--locked", "-p", by, "--all-features", "--edges", "normal,build,dev", "--prefix",
+                                "none", "--format", "{p} |{f}|", *options], cwd=tree, capture_output=True, encoding="utf-8").stdout
+        return {line.split(" ", 1)[0]: line.split("|")[1].split(",") for line in shown.splitlines()}
+    core = used(CORE)
+    return ",".join(f"{name}/{feature}" for name in used(package, "--depth", "1") if name.startswith("culprit-") and name != package
+                    for feature in core.get(name, ()) if feature)
+
+
+def build(tree, package, seconds, again=True):
+    """The tests of a package. If they are built again with a change, the compiler keeps what it can use then."""
     # A rule behind a feature that is off isn't compiled, so no test could notice it.
-    command = ["cargo", "test", "--locked", "-p", package, "--lib", "--all-features", "--", *only]
-    # Two runs differ in one line, so most of the last build can be kept.
-    environment = {**os.environ, "CARGO_TARGET_DIR": str(tree.parent / "target"), "CARGO_TERM_COLOR": "never",
-                   "CARGO_INCREMENTAL": "1", "CARGO_PROFILE_DEV_DEBUG": "0", **(variables or {})}
+    command = ["cargo", "rustc", "--locked", "-vv", "-p", package, "--lib", "--profile", "test", "--all-features",
+               "--features", features_of_core(tree, package), "--"]
+    if again:
+        # It only takes over what another folder left if both give their files the same names.
+        command += ["-C", f"incremental={tree.parent}/kept"]
+        command += [f"--remap-path-prefix={tree.parent / folder}=/culprit" for folder in ("tree", *COPIES)]
+    environment = os.environ | {"CARGO_TARGET_DIR": str(ROOT / BUILT), "CARGO_TERM_COLOR": "never",
+                                "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0"}
+    done = run_child(command, cwd=tree, env=environment, timeout=seconds)
+    if done.returncode:
+        sys.exit(f"{done.stderr[-4000:]}\n{package}: its own tests must compile before they can judge a change.")
+    # Cargo shows the call as a shell would take it: first the variables that it sets, then the compiler.
+    call, = re.findall(r"^ +Running `(.* --test .*)`$", done.stderr, re.M)
+    words = shlex.split(call)
+    start = next(index for index, word in enumerate(words) if not re.match(r"\w+=", word))
+    folder, name = (words[words.index(option) + 1] for option in ("--out-dir", "--crate-name"))
+    ending = next(word.partition("=")[2] for word in words if word.startswith("extra-filename="))
+    return Program(tree, Path(folder, name + ending), words[start:], dict(word.split("=", 1) for word in words[:start]))
+
+
+def run_tests(program, seconds, only=(), variables=None):
+    """What a package's tests say: passed or noticed. One that fails is enough, so it ends the run."""
+    # The switch isn't stable yet, but the toolchain is pinned, and none of these tests starts a compiler.
+    command = [str(program.path), "-Z", "unstable-options", "--fail-fast", *only]
+    environment = os.environ | program.environment | {"RUSTC_BOOTSTRAP": "1"} | (variables or {})
     try:
-        done = subprocess.run(command, cwd=tree, env=environment, capture_output=True, encoding="utf-8",
-                              errors="replace", timeout=seconds)
-    except subprocess.TimeoutExpired:
+        done = run_child(command, cwd=program.environment["CARGO_MANIFEST_DIR"], env=environment, timeout=seconds)
+    except TimeoutError:
         return "noticed", "the tests never finished"  # A flipped loop condition.
-    output = done.stderr + done.stdout  # The end counts: Cargo names a failed test on the standard output.
-    if done.returncode == 0:
-        return "passed", output
-    return ("didn't compile" if "could not compile" in output else "noticed"), output
+    return ("noticed" if done.returncode else "passed"), done.stderr + done.stdout
 
 
-def try_change(tree, package, change, seconds):
-    path = tree / change.path
-    original = path.read_text(encoding="utf-8")
-    lines = original.split("\n")
+def prepare(tree, package, end, variables=None):
+    """A package's tests, and how long they may take after a change."""
+    program = build(tree, package, end - time.monotonic(), again=variables is None)
+    started = time.monotonic()
+    outcome, output = run_tests(program, end - started, variables=variables)
+    if outcome != "passed" and time.monotonic() < end:
+        sys.exit(f"{output[-4000:]}\n{package}: its own tests must pass before they can judge a change.")
+    return program, max(120, 20 * (time.monotonic() - started))
+
+
+def judge(program, copy, change, seconds, end):
+    """What the tests say about one change, which only this copy of the tree gets. Most of its last build can be kept."""
+    original, path, output = program.tree / change.path, copy / change.path, copy.parent / "out"
+    kept, own = program.tree.parent / "kept", output / "kept"
+    with suppress(FileNotFoundError, FileExistsError):
+        shutil.copytree(kept, own, copy_function=os.link)  # The compiler never writes into a file that it kept.
+    lines = original.read_text(encoding="utf-8").split("\n")
     text = lines[change.line - 1]
     assert text.startswith(change.old, change.column), f"{change} moved"
     lines[change.line - 1] = text[:change.column] + change.new + text[change.column + len(change.old):]
+    path.unlink()  # It is a link to the original.
     path.write_text("\n".join(lines), encoding="utf-8")
+    changed = program._replace(path=output / program.path.name, environment={
+        name: value.replace(str(program.tree), str(copy)) for name, value in program.environment.items()})
+    compiler = [word.replace(str(program.path.parent), str(output)).replace(str(kept), str(own)) for word in program.compiler]
     try:
-        return run_tests(tree, package, seconds)[0]
+        built = run_child(compiler, cwd=copy, env=os.environ | changed.environment, timeout=end - time.monotonic())
+        if built.returncode not in (0, 1):  # Killed or crashed, for example without memory. That says nothing about the rule.
+            sys.exit(f"{built.stderr[-4000:]}\nThe compiler ended with {built.returncode} at {change}")
+        if built.returncode:
+            return "didn't compile"
+        # Most changes are noticed by the tests of their own module, which take a moment. Only then come all of them.
+        module = re.sub(r"(/mod)?\.rs$", "::", change.path.partition("/src/")[2]).replace("/", "::")
+        tries = (run_tests(changed, min(seconds, end - time.monotonic()), only)[0] for only in ([module], ()))
+        return "noticed" if "noticed" in tries else "passed"
     finally:
-        path.write_text(original, encoding="utf-8")
+        path.unlink()
+        os.link(original, path)
+
+
+def try_change(ready, free, change, end):
+    """The change, its outcome and how long that took. There is no outcome if the time is up first."""
+    copy, started, outcome = free.get(), time.monotonic(), None
+    with ExitStack() as after, suppress(TimeoutError):
+        after.callback(free.put, copy)
+        if ready and started < end:
+            outcome = judge(ready[0], copy, change, ready[1], end)
+    return change, outcome if time.monotonic() < end else None, time.monotonic() - started
 
 
 def nothing(answer):
@@ -295,8 +368,8 @@ def silence(source, named):
     return edited, pairs
 
 
-def silent_answers(tree):
-    """Every (engine, question) that Core's tests don't miss, and how many there are."""
+def check_answers(tree):
+    """Whether an engine could stop answering one of Core's questions without a test of Core that notices."""
     pairs = []
     core = {path: path.read_text(encoding="utf-8") for path in sorted(tree.glob(f"crates/{CORE}/src/**/*.rs"))
             if not is_test(path.relative_to(tree).as_posix())}
@@ -308,48 +381,57 @@ def silent_answers(tree):
     with (tree / f"crates/{CORE}/src/lib.rs").open("a", encoding="utf-8") as library:
         library.write(SWITCH)
     notes = tree.parent / "notes"
-    outcome, output = run_tests(tree, CORE, None, variables={"CULPRIT_ANSWER_NOTES": str(notes)})
-    if outcome != "passed":
-        sys.exit(f"{output[-4000:]}\n{CORE}: its own tests must pass before an answer can be silenced.")
+    program, seconds = prepare(tree, CORE, time.monotonic() + 3600, {"CULPRIT_ANSWER_NOTES": str(notes)})
     asked = {}
-    for note in set(notes.read_text(encoding="utf-8").splitlines()):
-        answer, test = note.split(" ", 1)
+    for answer, test in (note.split(" ", 1) for note in notes.read_text(encoding="utf-8").splitlines()):
         asked.setdefault(answer, set()).add(test)
-    missed = []
-    for engine, question in sorted(pairs):
-        answer = f"{engine}.{question}"
-        tests = sorted(asked.get(answer, ()))
-        noticed = tests and run_tests(tree, CORE, 600, ["--exact", *tests], {"CULPRIT_SILENCED": answer})[0] == "noticed"
-        print(f"{'noticed' if noticed else 'silent':8} {answer} (asked by {len(tests)} tests)", file=sys.stderr, flush=True)
-        if not noticed:
-            missed.append(answer)
-    return missed, len(pairs)
+    answers = [f"{engine}.{question}" for engine, question in sorted(pairs)]
+
+    def notices(answer):
+        # With many threads the quick tests don't wait for the slow ones, and one of them usually fails at once.
+        tests = ["--test-threads=16", "--exact", *sorted(asked.get(answer, ()))]
+        return answer in asked and run_tests(program, seconds, tests, {"CULPRIT_SILENCED": answer})[0] == "noticed"
+
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        verdicts = dict(zip(answers, pool.map(notices, answers)))
+    for answer, noticed in verdicts.items():
+        print(f"{'noticed' if noticed else 'silent':8} {answer} (asked by {len(asked.get(answer, ()))} tests)", file=sys.stderr)
+    print("\n".join(f"{answer}: no test in {CORE} notices when this engine stops answering."
+                    for answer, noticed in verdicts.items() if not noticed)
+          or f"Core's tests notice when any of {len(pairs)} engine answers goes silent.")
+    return not all(verdicts.values())
 
 
-def measure(found, minutes, after_each=lambda *_: None):
+def fit_at_once(sources):
+    """How many changes of a package to try at a time. For Core's 8 MB of source the compiler took 7 GB, and CI has 16."""
+    return max(1, min(AT_ONCE, 11_000_000 // sum(file.stat().st_size for file in sources.rglob("*.rs"))))
+
+
+def measure(tree, found, minutes, after_each=lambda *_: None):
     """Try the changes until the time is up: each package with its (change, outcome) pairs and the changes left over."""
     end = time.monotonic() + minutes * 60
-    with tempfile.TemporaryDirectory(prefix="culprit-rules-") as folder:
-        tree = Path(folder) / "tree"
-        copy_checkout(tree)
-        for position, (package, rules) in enumerate(found.items()):
-            tried = []
-            if not position or time.monotonic() < end:
-                outcome, output = run_tests(tree, package, None)
-                if outcome != "passed":
-                    sys.exit(f"{output[-4000:]}\n{package}: its own tests must pass before a rule can be changed.")
-                started = time.monotonic()
-                run_tests(tree, package, None)
-                seconds = max(120, 20 * (time.monotonic() - started))
-                for change in rules:
-                    if tried and time.monotonic() > end:
-                        break
-                    started = time.monotonic()
-                    outcome = try_change(tree, package, change, seconds)
-                    tried.append((change, outcome))
+    late = end + 3600  # For the first change, so that every run gets somewhere.
+    with ThreadPoolExecutor(AT_ONCE) as pool, ExitStack() as stop:
+        stop.callback(pool.shutdown, cancel_futures=True)
+        first, copies = next(iter(found), None), [tree.parent / copy for copy in (COPIES if found else ())]
+        for copy in copies:
+            shutil.copytree(tree, copy, symlinks=True, copy_function=os.link)
+        for package, rules in found.items():
+            ready, free, tried = None, queue.SimpleQueue(), {}
+            for copy in copies[:fit_at_once(tree / rules[0].path.partition("/src/")[0] / "src")]:
+                free.put(copy)
+            with suppress(TimeoutError):
+                ready = prepare(tree, package, late if package == first else end)
+            tries = [pool.submit(try_change, ready, free, change, late if (package, number) == (first, 0) else end)
+                     for number, change in enumerate(rules)]
+            for change, outcome, seconds in (each.result() for each in tries):
+                if outcome:
+                    tried[change] = outcome
                     after_each(change, outcome)
-                    print(f"{outcome:15} {time.monotonic() - started:4.0f} s  {change}", file=sys.stderr, flush=True)
-            yield package, tried, rules[len(tried):]
+                    print(f"{outcome:15} {seconds:4.0f} s  {change}", file=sys.stderr, flush=True)
+            for kept in (tree.parent / "kept", *(copy.parent / "out" for copy in copies)):
+                shutil.rmtree(kept, ignore_errors=True)
+            yield package, list(tried.items()), [change for change in rules if change not in tried]
 
 
 def headline(package, tried):
@@ -372,13 +454,13 @@ def publish(lines, pending=()):
                 file.write(f"Remaining rule changes for the next run: {len(pending)}. See the job log for the list.\n\n")
 
 
-def report_sample(package, most, seed, minutes):
-    """How many of one package's rules its tests hold in place, from a random sample."""
-    found = candidates(None, [package])
-    if not found:
-        sys.exit(f"{package}: no rules found. Check the package name.")
-    sample = {package: random.Random(seed).sample(found[package], min(most, len(found[package])))}
-    for _, tried, _ in measure(sample, minutes):
+def report_sample(tree, packages, most, seed, minutes):
+    """How many of each package's rules its tests hold in place, from a random sample."""
+    found = candidates(None, packages)
+    if unknown := set(packages) - found.keys():
+        sys.exit(f"{', '.join(unknown)}: no rules found. Check the package name.")
+    sample = {package: random.Random(seed).sample(rules, min(most, len(rules))) for package, rules in found.items()}
+    for package, tried, _ in measure(tree, sample, minutes):
         missed = sorted(change for change, outcome in tried if outcome == "passed")
         publish([headline(package, tried), f"\nTried {len(tried)} of {len(found[package])}, picked at random.",
                  *bullets("No test noticed:", missed), ""])
@@ -394,7 +476,7 @@ def starting_point(since):
     return first if before.returncode == 0 else git("rev-parse", "--verify", f"{since}^{{commit}}").strip()
 
 
-def check_changed(since, packages, state, minutes):
+def check_changed(tree, since, packages, state, minutes):
     """Whether a changed rule has no test and no reason. The state file keeps what is left for the next run."""
     earlier = json.loads(state.read_text(encoding="utf-8")) if state and state.is_file() else {}
     done, stays = set(earlier.get("done", ())), since is not None
@@ -425,7 +507,7 @@ def check_changed(since, packages, state, minutes):
     missed, needless, waiting = [], [], 0
     # The packages with the fewest changes come first and the slow ones last, so a run that is cut short has asked most.
     fewest_first = dict(sorted(found.items(), key=lambda item: (item[0] in SAMPLED, len(item[1]))))
-    for package, tried, left in measure(fewest_first, minutes, after_each):
+    for package, tried, left in measure(tree, fewest_first, minutes, after_each):
         survived = [change for change, outcome in tried if outcome == "passed"]
         unlisted = [change for change in survived if change.rule not in listed]
         publish([headline(package, tried), *bullets("No test noticed:", unlisted),
@@ -454,30 +536,25 @@ def main():
     parser.add_argument("--since", metavar="COMMIT", help="check the rules on lines changed since this commit")
     parser.add_argument("--state", type=Path, metavar="FILE", help="check what this file says is left, and update it")
     parser.add_argument("--package", action="append", help="only this package (repeatable)")
-    parser.add_argument("--packages", action="store_true", help="print the names of the packages with rules, as JSON")
     parser.add_argument("--answers", action="store_true", help="silence each engine's answers in Core, one at a time")
     parser.add_argument("--most", type=int, default=40, help="changes to try in a random sample (default 40)")
     parser.add_argument("--minutes", type=float, default=60, help="stop trying after this long (default 60)")
     parser.add_argument("--seed", default="culprit", help="picks the random sample")
     options = parser.parse_args()
-    if options.answers:
-        with tempfile.TemporaryDirectory(prefix="culprit-answers-") as folder:
-            tree = Path(folder) / "tree"
-            copy_checkout(tree)
-            missed, total = silent_answers(tree)
-        print("\n".join(f"{answer}: no test in {CORE} notices when this engine stops answering." for answer in missed)
-              or f"Core's tests notice when any of {total} engine answers goes silent.")
-        return bool(missed)
-    if options.packages:
-        print(json.dumps(sorted(candidates(None, None))))
-    elif options.since or options.state:
-        return check_changed(options.since, options.package, options.state, options.minutes)
-    elif options.package:
-        for package in options.package:
-            report_sample(package, options.most, options.seed, options.minutes)
-    else:
-        parser.error("give --since, --state, --package, --packages or --answers")
-    return 0
+    if not (options.since or options.state or options.package or options.answers):
+        parser.error("give --since, --state, --package or --answers")
+    failed = False
+    with workplace(ROOT) as tree:
+        try:
+            if options.since or options.state:
+                failed = check_changed(tree, options.since, options.package, options.state, options.minutes)
+            elif options.package:
+                report_sample(tree, options.package, options.most, options.seed, options.minutes)
+        except (Exception, SystemExit) as problem:  # The answers have nothing to do with it, so they are still asked.
+            failed = traceback.print_exception(problem) is None
+        if options.answers:  # Last, because this changes Core in the copy.
+            failed |= check_answers(tree)
+    return failed
 
 
 if __name__ == "__main__":

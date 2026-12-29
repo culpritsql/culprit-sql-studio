@@ -1,20 +1,21 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
 
-use crate::galera::{ClusterHealth, GroupMember, MariadbGaleraMetadata, MariadbGaleraPoint, RecentPause};
-use crate::group_replication::{
-    MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
-};
-use crate::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading};
-use crate::innodb_waits::{InnodbWait, InnodbWaitInterval, InnodbWaitReading};
-use crate::jobs::{
-    MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlScheduledEvent,
-};
-use crate::native_failures::error_log::MysqlErrorLogObservation;
-use crate::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
-use ts_rs::{Config, TS};
-
+#[ts_rs::writer]
 #[test]
 fn export_engine_declarations() {
+    use crate::galera::{ClusterHealth, GroupMember, MariadbGaleraMetadata, MariadbGaleraPoint, RecentPause};
+    use crate::group_replication::{
+        MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
+    };
+    use crate::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading};
+    use crate::innodb_waits::{InnodbWait, InnodbWaitInterval, InnodbWaitReading};
+    use crate::jobs::{
+        MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlScheduledEvent,
+    };
+    use crate::native_failures::error_log::MysqlErrorLogObservation;
+    use crate::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
+    use ts_rs::{Config, TS};
+
     let Some(directory) = std::env::var_os("CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
     crate::own_reports::MysqlReport::export(&config).unwrap();

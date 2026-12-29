@@ -755,6 +755,7 @@ mod tests {
             let map: serde_json::Map<String, serde_json::Value> =
                 cases.into_iter().map(|(name, c)| (name.to_string(), serde_json::json!(c))).collect();
             let text = serde_json::to_string_pretty(&map).expect("cases") + "\n";
+            std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(std::path::Path::new(&dir).join("format-cases.json"), text)
                 .expect("app/src/gen/format-cases.json");
         }

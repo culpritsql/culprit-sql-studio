@@ -65,6 +65,24 @@ fn require_single_generation(changed: usize) -> Result<()> {
     Ok(())
 }
 
+/// Whether the queue could let go of one of these. `steps` and `inputs` select observation IDs. The conditions are those of
+/// `pinned_ids`, `unsettled_capture_ids` and, for inputs, `originals_requiring_inputs`, but nothing is read beyond the first
+/// that is free.
+pub(crate) fn any_free(conn: &JournalRead<'_>, steps: &str, inputs: &str) -> Result<bool> {
+    let held = "observation_id IN (SELECT observation_id FROM diagnostic_pins)
+        OR observation_id IN (SELECT observation_id FROM captures WHERE source_work IN (?1,?2))";
+    let required =
+        "observation_id IN (SELECT observation_id FROM captures WHERE source_work<>?3 OR archive_range IS NULL)";
+    let any = format!(
+        "SELECT EXISTS(SELECT 1 FROM ({steps}) WHERE NOT ({held}))
+         OR EXISTS(SELECT 1 FROM ({inputs}) WHERE NOT ({held}) AND NOT ({required}))"
+    );
+    let mut any = conn.db().prepare_cached(&any).map_err(failed_here!())?;
+    let states = [SourceWorkState::Active, SourceWorkState::Unconfirmed, SourceWorkState::Quiescent];
+    let [active, unconfirmed, quiescent] = states.map(|state| encode(&state));
+    any.query_row([active?, unconfirmed?, quiescent?], |row| row.get(0)).map_err(failed_here!())
+}
+
 /// Only an absent original or a quiescent one with a verified archive acknowledgement
 /// may release a replay input. An in-progress source can still publish new evidence.
 pub(crate) fn originals_requiring_inputs(tx: &CaptureTx<'_>) -> Result<BTreeSet<String>> {

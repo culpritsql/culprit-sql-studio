@@ -5,7 +5,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from unittest import mock
 
@@ -78,7 +77,7 @@ class SharedCheckTrial(unittest.TestCase):
 
     def guards(self, **files):
         fast = {name: (sys.executable, "listed.py", file) for name, file in files.items()}
-        self.addition = trial.Addition("a rule", self.trial, fast, {})
+        self.addition = trial.Addition("a rule", self.trial, fast)
 
     def edit(self, name, old, new):
         path = self.root / name
@@ -90,7 +89,7 @@ class SharedCheckTrial(unittest.TestCase):
         before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
         try:
             with contextlib.redirect_stdout(io.StringIO()) as output:
-                return trial.trial_run(self.addition, self.scratch, full=False), output.getvalue()
+                return trial.trial_run(self.addition, self.scratch), output.getvalue()
         finally:
             self.assertEqual(list(self.scratch.iterdir()), [], "the scratch copy is left behind")
             self.assertEqual({path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}, before)
@@ -155,10 +154,10 @@ class SharedCheckTrial(unittest.TestCase):
         with self.assertRaisesRegex(trial.TrialError, "found it 0 times"):
             trial.with_line("  early\n  early\n", {"name": "list", "file": "list.txt", "after": "early", "insert": "often"})
 
-    def test_a_guard_only_the_full_run_has_is_left_to_it(self):
+    def test_what_only_a_build_notices_is_left_to_it(self):
         expected = {"hand_edits": 1, "outside": {}, "noticed_by": {"rule": "compiler"}}
         result = ("a rule", expected, 1, {}, {"rule": trial.UNNOTICED})
-        self.assertEqual(trial.differences(*result, slow=("compiler",)), [])
+        self.assertEqual(trial.differences(*result, builds=("compiler",)), [])
         self.assertEqual(trial.differences(*result), ["rule: compiler used to notice this, now nothing does"])
 
     def test_the_reason_is_the_error_and_not_the_last_line(self):

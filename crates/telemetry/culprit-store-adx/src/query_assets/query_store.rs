@@ -18,10 +18,10 @@ pub(super) fn commands(catalog: &SchemaCatalog, binding: &QueryHelperBinding) ->
     let rows = |stream, function: &str| -> Result<String> {
         let command = eligibility::eligible_among(
             catalog.get(stream)?,
-            &format!("{n}{function}({PARAMETERS})"),
-            &format!("{n}QueryStoreReads({ARGS})"),
+            &format!("{n}{function}(Ranges:(RangeId:string),since:datetime,asof:datetime)"),
+            &format!("{n}ChosenReads(Ranges,asof)"),
             &format!(
-                "ContractId == {contract} and CollectedUntil >= window_from and CollectedUntil <= asof and RangeId in ({n}QueryStoreSelection({ARGS}) | project RangeId)"
+                "ContractId == {contract} and CollectedUntil >= since and CollectedUntil <= asof and RangeId in ((Ranges | project RangeId))"
             ),
         );
         Ok(command.trim_end().into())

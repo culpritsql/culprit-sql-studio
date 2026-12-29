@@ -1427,7 +1427,7 @@ Check live coverage after activation. For example, Azure SQL deadlock polling ne
 provision the [database event session](providers/mssql.md#azure-sql-deadlock-events) before it can read graphs.
 The collector never creates the session. A missing or stopped session leaves deadlock evidence unavailable.
 
-The [driver patch](../dev/check-tiberius.py) keeps the SQL Server reader responsible for observing cancellation
+The [driver patch](../dev/check-vendored.py) keeps the SQL Server reader responsible for observing cancellation
 across message boundaries. The [active cancellation tests](../crates/engines/mssql/provider/src/read/admission_prerequisites.rs)
 exercise a deadline and a dropped read. Unconfirmed shutdown blocks further work against the affected source.
 
@@ -1696,6 +1696,8 @@ bounded readback. A publication-table projection supports resource/time selectio
 `--store clickhouse --replicated` emits `ReplicatedMergeTree` tables using server-configured replication paths/macros.
 For that layout, configure a positive `target.write.insert_quorum` and a read/write endpoint with the required replica consistency.
 Single-node tables use synchronous inserts and local fsync; that does not promise survival of node or disk loss.
+An insert is answered when its rows can be read, so the service reads them back at once and the completion record follows
+within a second or so. Rows that a replica lacks for a moment are looked for again 10, 20 and 40 seconds after sending.
 Replica failover, distributed routing and cloud deployments need separate qualification. The owned native fixture
 verifies single-node ClickHouse 26.8.36.3, not those deployment guarantees.
 
@@ -3998,7 +4000,8 @@ seconds so far, again every ten minutes, and `archive-reachable` at the next ans
 `culprit_collector_archive_silent_seconds` is 0 while the archive answers. At a start without the archive the collector
 reads no database, because only the archive can confirm that no other collector owns them. It stays up, tries again
 every five seconds, reports the event with `collecting` set to `false` and the name of the `archive`, and `/ready` gives
-the reason `archive-awaited`. An archive whose container doesn't exist counts as one that doesn't answer.
+the reason `archive-awaited`. An archive that takes a request and says nothing for 30 seconds doesn't answer, and neither
+does one whose container doesn't exist.
 
 `culprit_collector_archive_root_bytes` is the size of `recovery.json`, the one object that every commit writes again. It
 grows with the number of databases and with what the warehouse doesn't have yet, but not with the incidents that the
@@ -4365,7 +4368,7 @@ bounded completion without unsolicited rows. The stricter writer scenario requir
 remain observable while all five writer/reader controls are checked. Select it explicitly:
 
 ```sh
-python3 -B dev/smoke-providers.py mssql --test culprit-provider-roster \
+python3 -B dev/smoke-providers.py mssql-fresh-server --test culprit-provider-roster \
   native_captures::writers::local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources
 ```
 

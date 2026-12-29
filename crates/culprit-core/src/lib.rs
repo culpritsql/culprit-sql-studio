@@ -5,6 +5,7 @@ extern crate self as culprit_core;
 #[cfg(test)]
 macro_rules! export_bindings {
     ($($declaration:ty),+ $(,)?) => {
+        #[ts_rs::writer]
         #[test]
         fn export_bindings_declared_types() -> std::result::Result<(), ts_rs::ExportError> {
             let config = ts_rs::Config::from_env();

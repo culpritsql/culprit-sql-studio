@@ -3,7 +3,7 @@ import type { LiveState } from "../src/gen/LiveState";
 import type { QueryProgress } from "../src/lib/query-progress";
 import type { Api } from "../src/lib/api";
 import { progressLiveState } from "../src/test/query-progress";
-import { openConnection, waitForReport } from "./demo";
+import { nextRead, openConnection, waitForReport } from "./demo";
 
 export type ProgressCall = { connection: string; session: string; withPlan: boolean; requestKey: string | null };
 export type ProgressProbe = {
@@ -15,8 +15,9 @@ export type ProgressProbe = {
 };
 export type ProgressWindow = typeof window & { queryProgressProbe: ProgressProbe };
 
-/** Script native API points only. The production panel still owns polling, caching and rendering. */
+/** Script native API points only. The production panel still owns polling, caching and rendering, on the page's clock. */
 export async function showProgress(page: Page, point: QueryProgress, connection = "mysql-demo"): Promise<void> {
+  await page.clock.install();
   await openConnection(page, connection);
   await waitForReport(page);
   await page.evaluate(async ({ point, connection, live, apiPath, storePath }) => {
@@ -37,10 +38,18 @@ export async function showProgress(page: Page, point: QueryProgress, connection 
   await expect(page.locator(".qprog")).toBeVisible();
 }
 
+/** Replace the native point, and let the panel read it. */
 export async function replaceProgress(page: Page, point: QueryProgress, connection = "mysql-demo"): Promise<void> {
   await page.evaluate(({ point, connection }) => {
     (window as ProgressWindow).queryProgressProbe.frames[connection] = point;
   }, { point, connection });
+  await nextRead(page, "progress");
+}
+
+/** The calls after one more read. */
+export async function moreProgressCalls(page: Page): Promise<ProgressCall[]> {
+  await nextRead(page, "progress");
+  return progressCalls(page);
 }
 
 export function progressCalls(page: Page): Promise<ProgressCall[]> {

@@ -11,7 +11,9 @@ pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::
     culprit_protocol::confirm_shutdown(reader.close().await, result)
 }
 
+mod held_statement;
 pub mod replica_script;
+pub use held_statement::HeldStatement;
 
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {

@@ -45,8 +45,9 @@ impl<'a> Copies<'a> {
         let store = own.recovery_store_id.clone();
         let assets = culprit_store_adx::query_assets::configured(own).unwrap();
         for command in &assets.commands {
-            emulator.management(true, command);
+            emulator.management(true, &unchecked(command));
         }
+        emulator.finished(&format!("the functions of the views again, for {name}"));
         Self { emulator, template: template.manifest().range_id.clone(), name, store, assets }
     }
 
@@ -213,44 +214,58 @@ pub(super) async fn assert_arrivals(
         let expected = if step == 0 { vec![(database.to_owned(), episode)] } else { vec![] };
         assert_eq!(copies.named_as_held_back().await, expected, "until its first record arrives");
     }
+    copies.emulator.finished("the deliveries");
     match check {
-        ArrivalCase::Timeline => assert_timeline(&copies, &steps).await,
-        ArrivalCase::IncidentAlerts => assert_ranked_alerts(&copies, &steps, Alert::Incidents, 0..STEPS).await,
+        ArrivalCase::Incidents => {
+            // The alarm looks back from now, so it comes first. Without the policy nothing can be asked by its arrival.
+            assert_timeline(&copies, &steps).await;
+            emulator.finished("the times of the incidents and the alarm");
+            assert_ranked_alerts(&copies, &steps, Alert::Incidents, 0..STEPS).await;
+            emulator.finished("the alerts about new incidents");
+            assert_undated(&copies).await;
+            emulator.finished("arrivals that nobody dated");
+        }
         ArrivalCase::FirstFindingAlerts => assert_ranked_alerts(&copies, &steps, Alert::Findings, 0..1).await,
         ArrivalCase::LaterFindingAlerts => assert_ranked_alerts(&copies, &steps, Alert::Findings, 1..STEPS).await,
     }
+    emulator.finished("the alerts about new findings");
 }
 
 async fn assert_timeline(copies: &Copies<'_>, steps: &[String]) {
     let name = copies.name;
     let began = &steps[0];
-    for (step, times) in steps.windows(2).enumerate() {
+    let told = steps.windows(2).map(async |times| {
         let history = format!(
             "{name}NewIncidentWindow(datetime({}),datetime({}),datetime({})) | project ConnectionAlias,Number=tostring(tolong(Revision)),Current=tolower(tostring(ConfiguredRules))",
             steps[0], steps[1], times[1],
         );
-        let rows = copies.strings(history, &["ConnectionAlias", "Number", "Current"]).await;
-        let heads = rows.into_iter().map(|row| (row[0].clone(), row[1].parse().unwrap(), row[2].parse().unwrap()));
-        assert_heads_at(step, &heads.collect::<Vec<_>>());
         let [from, until] = [&times[0], &times[1]];
         let new =
             format!("{name}NewDeadlocks(datetime({from}),datetime({until}),datetime({until})) | project EventPosition");
-        let new = copies.strings(new, &["EventPosition"]).await;
-        assert_new_deadlocks(step, new.into_iter().flatten().collect());
+        tokio::join!(
+            copies.strings(history, &["ConnectionAlias", "Number", "Current"]),
+            copies.strings(new, &["EventPosition"])
+        )
+    });
+    for (step, (heads, deadlocks)) in join_all(told).await.into_iter().enumerate() {
+        let heads = heads.into_iter().map(|row| (row[0].clone(), row[1].parse().unwrap(), row[2].parse().unwrap()));
+        assert_heads_at(step, &heads.collect::<Vec<_>>());
+        assert_new_deadlocks(step, deadlocks.into_iter().flatten().collect());
     }
-    assert_incident_alarm(copies).await;
 
     let (database, first_seen, last_seen) = OVER;
     let over = format!(
         "{name}RecordedIncidentAlertsDuring({},datetime({began}),now()) | project Open=tolower(tostring(IsOpen)),First=tostring(datetime_diff(\"minute\",datetime({began}),SeenFrom)),Last=tostring(datetime_diff(\"minute\",datetime({began}),SeenUntil))",
         text(database)
     );
-    let over = copies.strings(over, &["Open", "First", "Last"]).await;
+    let ((), over) = tokio::join!(assert_incident_alarm(copies), copies.strings(over, &["Open", "First", "Last"]));
     assert_eq!(over, [["false".to_owned(), first_seen.to_string(), last_seen.to_string()]], "it says that it's over");
+}
 
+/// Without the policy nobody knows when something arrived. Then no alert is raised, and the availability says why.
+async fn assert_undated(copies: &Copies<'_>) {
     let emulator = copies.emulator;
-    // Without the policy nobody knows when something arrived. Then no alert is raised, and the availability says why.
-    let dated = format!("{name}UndatedArrivals(now())");
+    let dated = format!("{}UndatedArrivals(now())", copies.name);
     assert_eq!(count(emulator, &dated).await, 0);
     emulator.management(true, ".alter table CulpritPublishedRangesV1 policy ingestiontime false");
     let undated = Row { range_id: "0".repeat(64), read_ended: 0, ..arriving(0).remove(0) };
@@ -296,18 +311,19 @@ async fn assert_ranked_alerts(copies: &Copies<'_>, steps: &[String], alert: Aler
         Alert::Incidents => "NewIncidents",
         Alert::Findings => "NewHighFindings",
     };
-    for step in windows {
+    // Everything has arrived, and each question says until when. So no answer depends on the others.
+    let asked = windows.flat_map(|step| databases().into_iter().map(move |database| (step, database)));
+    let told = join_all(asked.map(async |(step, database)| {
         let (from, until) = (&steps[step], &steps[step + 1]);
-        eprintln!("Owned emulator {function} window {} of {STEPS}", step + 1);
-        for database in databases() {
-            let told = format!(
-                "{name}{function}({},datetime({from}),datetime({until}),datetime({until})) | order by Rank asc | project CaseId,Cases=tostring(Cases)",
-                text(database)
-            );
-            let told = copies.strings(told, &["CaseId", "Cases"]).await;
-            let told = told.into_iter().map(|row| (row[0].clone(), row[1].parse().unwrap()));
-            assert_told(database, step, alert, &told.collect::<Vec<_>>());
-        }
+        let told = format!(
+            "{name}{function}({},datetime({from}),datetime({until}),datetime({until})) | order by Rank asc | project CaseId,Cases=tostring(Cases)",
+            text(database)
+        );
+        (step, database, copies.strings(told, &["CaseId", "Cases"]).await)
+    }));
+    for (step, database, told) in told.await {
+        let told = told.into_iter().map(|row| (row[0].clone(), row[1].parse().unwrap()));
+        assert_told(database, step, alert, &told.collect::<Vec<_>>());
     }
 }
 
@@ -320,19 +336,27 @@ pub(super) async fn assert_counting(
     let copies = Copies::new(emulator, "SeveralAnalyses", template, description);
     let (name, began) = (copies.name, copies.now().await);
     copies.deliver(&began, &several_analyses::published());
-    for database in several_analyses::databases() {
+    let shown = join_all(several_analyses::databases().into_iter().map(async |database| {
         let day = format!("{},now()-1d,now(),now()", text(database));
         let answers = format!(
             "{name}AnswersAt({day}) | order by Rank asc | project CaseId,AnalysisId,Readings=tostring(Readings)"
         );
-        let answers = copies.strings(answers, &["CaseId", "AnalysisId", "Readings"]).await;
+        let listed =
+            async |list: &str| copies.strings(format!("{name}{list}({day}) | project CaseId"), &["CaseId"]).await;
+        let (answers, findings, new) = tokio::join!(
+            copies.strings(answers, &["CaseId", "AnalysisId", "Readings"]),
+            listed("Findings"),
+            listed("NewHighFindings")
+        );
+        (database, answers, [("Findings", findings), ("NewHighFindings", new)])
+    }));
+    for (database, answers, lists) in shown.await {
         let answers = answers.into_iter().map(|row| {
             let [case, analysis, readings] = <[String; 3]>::try_from(row).unwrap();
             (case, analysis, readings.parse().unwrap())
         });
         several_analyses::assert_counting(database, &answers.collect::<Vec<_>>());
-        for list in ["Findings", "NewHighFindings"] {
-            let listed = copies.strings(format!("{name}{list}({day}) | project CaseId"), &["CaseId"]).await;
+        for (list, listed) in lists {
             several_analyses::assert_listed(database, list, listed.into_iter().flatten().collect());
         }
     }

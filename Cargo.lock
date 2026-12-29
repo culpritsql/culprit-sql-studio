@@ -158,6 +158,15 @@ dependencies = [
 [[package]]
 name = "async-trait"
 version = "0.1.95"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.12",
+]
+
+[[package]]
+name = "async-trait"
+version = "0.1.95"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
 dependencies = [
@@ -805,7 +814,7 @@ dependencies = [
 name = "culprit-admission"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-model",
  "culprit-protocol",
  "libc",
@@ -821,7 +830,7 @@ dependencies = [
 name = "culprit-app"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "block2",
  "culprit-admission",
  "culprit-auth",
@@ -876,7 +885,7 @@ dependencies = [
 name = "culprit-auth"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-model",
  "culprit-protocol",
  "rustix",
@@ -890,7 +899,7 @@ dependencies = [
 name = "culprit-auth-aws"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-auth",
  "culprit-http",
@@ -911,7 +920,7 @@ dependencies = [
 name = "culprit-auth-azure"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "base64 0.23.1",
  "culprit-auth",
  "culprit-http",
@@ -930,7 +939,7 @@ dependencies = [
 name = "culprit-blob-azure"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "base64 0.23.1",
  "chrono",
  "culprit-auth",
@@ -948,7 +957,7 @@ dependencies = [
 name = "culprit-blob-s3"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-auth",
  "culprit-evidence",
@@ -970,9 +979,9 @@ version = "0.7.4"
 dependencies = [
  "culprit-model",
  "culprit-protocol",
+ "culprit-typescript",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
@@ -991,7 +1000,7 @@ dependencies = [
 name = "culprit-cli"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "base64 0.23.1",
  "chrono",
  "clap",
@@ -1051,9 +1060,9 @@ dependencies = [
  "culprit-clickhouse-portable",
  "culprit-model",
  "culprit-protocol",
+ "culprit-typescript",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
@@ -1061,16 +1070,16 @@ name = "culprit-clickhouse-portable"
 version = "0.7.4"
 dependencies = [
  "culprit-model",
+ "culprit-typescript",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
 name = "culprit-clickhouse-provider"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-clickhouse-knowledge",
  "culprit-clickhouse-portable",
  "culprit-http",
@@ -1089,22 +1098,22 @@ dependencies = [
 name = "culprit-cloud"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-auth",
  "culprit-model",
  "culprit-portable-roster",
+ "culprit-typescript",
  "serde",
  "serde_json",
  "tokio",
- "ts-rs",
 ]
 
 [[package]]
 name = "culprit-collector"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-admission",
  "culprit-evidence",
@@ -1125,7 +1134,7 @@ dependencies = [
 name = "culprit-collector-host"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-admission",
  "culprit-collector",
@@ -1164,6 +1173,7 @@ dependencies = [
  "culprit-protocol",
  "culprit-sqlite-knowledge",
  "culprit-sqlite-portable",
+ "culprit-typescript",
  "culprit-yugabyte-knowledge",
  "culprit-yugabyte-portable",
  "flate2",
@@ -1171,7 +1181,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "ts-rs",
 ]
 
 [[package]]
@@ -1197,7 +1206,7 @@ dependencies = [
 name = "culprit-evidence"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "base64 0.23.1",
  "chrono",
  "culprit-admission",
@@ -1240,7 +1249,7 @@ dependencies = [
 name = "culprit-mcp"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-admission",
  "culprit-checks",
@@ -1273,13 +1282,13 @@ version = "0.7.4"
 dependencies = [
  "chrono",
  "culprit-engine-owners-derive",
+ "culprit-typescript",
  "icu_locale_core",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "stacker",
  "thiserror 2.0.27",
- "ts-rs",
  "zeroize",
 ]
 
@@ -1287,18 +1296,18 @@ dependencies = [
 name = "culprit-mssql"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-check-kit",
  "culprit-model",
  "culprit-mssql-portable",
  "culprit-plans",
  "culprit-protocol",
+ "culprit-typescript",
  "roxmltree",
  "serde",
  "serde_json",
  "tokio",
- "ts-rs",
  "uuid",
 ]
 
@@ -1321,17 +1330,17 @@ version = "0.7.4"
 dependencies = [
  "chrono",
  "culprit-model",
+ "culprit-typescript",
  "roxmltree",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
 name = "culprit-mssql-provider"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-admission",
  "culprit-driver-stream",
@@ -1367,16 +1376,16 @@ dependencies = [
 name = "culprit-mysql-knowledge"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-check-kit",
  "culprit-model",
  "culprit-mysql-portable",
  "culprit-plans",
  "culprit-protocol",
+ "culprit-typescript",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
@@ -1384,16 +1393,16 @@ name = "culprit-mysql-portable"
 version = "0.7.4"
 dependencies = [
  "culprit-model",
+ "culprit-typescript",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
 name = "culprit-mysql-provider"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-driver-stream",
  "culprit-model",
  "culprit-mysql-knowledge",
@@ -1412,7 +1421,7 @@ dependencies = [
 name = "culprit-native-collector"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-admission",
  "culprit-auth",
@@ -1452,7 +1461,7 @@ dependencies = [
 name = "culprit-notify"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-admission",
  "culprit-auth",
@@ -1470,7 +1479,7 @@ dependencies = [
 name = "culprit-notify-github"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-auth",
  "culprit-model",
  "culprit-notify",
@@ -1485,7 +1494,7 @@ dependencies = [
 name = "culprit-notify-pagerduty"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-auth",
  "culprit-model",
  "culprit-notify",
@@ -1500,7 +1509,7 @@ dependencies = [
 name = "culprit-notify-slack"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-auth",
  "culprit-model",
  "culprit-notify",
@@ -1515,7 +1524,7 @@ dependencies = [
 name = "culprit-notify-teams"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-auth",
  "culprit-model",
  "culprit-notify",
@@ -1530,7 +1539,7 @@ dependencies = [
 name = "culprit-notify-webhook"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-auth",
  "culprit-model",
  "culprit-notify",
@@ -1546,7 +1555,7 @@ dependencies = [
 name = "culprit-pgwire"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-model",
  "culprit-protocol",
  "culprit-read",
@@ -1563,7 +1572,7 @@ dependencies = [
 name = "culprit-pgwire-host"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-driver-stream",
  "culprit-model",
  "culprit-pgwire",
@@ -1586,9 +1595,9 @@ name = "culprit-plans"
 version = "0.7.4"
 dependencies = [
  "culprit-model",
+ "culprit-typescript",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
@@ -1610,16 +1619,16 @@ dependencies = [
 name = "culprit-postgres-family-knowledge"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-check-kit",
  "culprit-model",
  "culprit-postgres-family-portable",
  "culprit-protocol",
+ "culprit-typescript",
  "culprit-yugabyte-portable",
  "serde",
  "serde_json",
  "tokio",
- "ts-rs",
 ]
 
 [[package]]
@@ -1647,7 +1656,7 @@ dependencies = [
 name = "culprit-postgres-knowledge"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-check-kit",
  "culprit-model",
@@ -1655,10 +1664,10 @@ dependencies = [
  "culprit-postgres-family-knowledge",
  "culprit-postgres-portable",
  "culprit-protocol",
+ "culprit-typescript",
  "serde",
  "serde_json",
  "tokio",
- "ts-rs",
 ]
 
 [[package]]
@@ -1667,16 +1676,16 @@ version = "0.7.4"
 dependencies = [
  "culprit-model",
  "culprit-postgres-family-portable",
+ "culprit-typescript",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
 name = "culprit-postgres-provider"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-model",
  "culprit-pgwire",
  "culprit-pgwire-host",
@@ -1695,7 +1704,7 @@ dependencies = [
 name = "culprit-process"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-auth",
  "culprit-model",
  "process-wrap",
@@ -1707,12 +1716,12 @@ dependencies = [
 name = "culprit-protocol"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-model",
+ "culprit-typescript",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
@@ -1728,9 +1737,10 @@ dependencies = [
 name = "culprit-provider-roster"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-admission",
+ "culprit-check-kit",
  "culprit-checks",
  "culprit-clickhouse-host",
  "culprit-clickhouse-knowledge",
@@ -1790,7 +1800,7 @@ dependencies = [
 name = "culprit-read"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-model",
  "culprit-protocol",
@@ -1818,9 +1828,9 @@ dependencies = [
  "culprit-model",
  "culprit-protocol",
  "culprit-sqlite-portable",
+ "culprit-typescript",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
@@ -1835,7 +1845,7 @@ dependencies = [
 name = "culprit-sqlite-provider"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-model",
  "culprit-protocol",
  "culprit-read",
@@ -1852,7 +1862,7 @@ dependencies = [
 name = "culprit-store-adx"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "base64 0.23.1",
  "chrono",
  "culprit-auth",
@@ -1874,7 +1884,7 @@ dependencies = [
 name = "culprit-store-clickhouse"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-auth",
  "culprit-evidence",
@@ -1914,10 +1924,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-typescript"
+version = "0.7.4"
+dependencies = [
+ "culprit-typescript-macros",
+ "ts-rs",
+]
+
+[[package]]
+name = "culprit-typescript-macros"
+version = "0.7.4"
+
+[[package]]
 name = "culprit-warehouse"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-admission",
  "culprit-auth",
@@ -1948,7 +1970,7 @@ name = "culprit-workspace"
 version = "0.7.4"
 dependencies = [
  "apple-native-keyring-store",
- "async-trait",
+ "async-trait 0.1.95",
  "base64 0.23.1",
  "chrono",
  "culprit-admission",
@@ -1999,6 +2021,7 @@ dependencies = [
  "culprit-store-clickhouse",
  "culprit-store-registry",
  "culprit-synthesis",
+ "culprit-typescript",
  "culprit-warehouse",
  "culprit-workspace",
  "culprit-yugabyte-knowledge",
@@ -2022,11 +2045,18 @@ dependencies = [
  "tokio-postgres",
  "tokio-util",
  "toml",
- "ts-rs",
  "ureq",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
  "zeroize",
+]
+
+[[package]]
+name = "culprit-workspace-contracts"
+version = "0.7.4"
+dependencies = [
+ "culprit-typescript",
+ "culprit-workspace",
 ]
 
 [[package]]
@@ -2046,18 +2076,18 @@ dependencies = [
 name = "culprit-yugabyte-knowledge"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "chrono",
  "culprit-check-kit",
  "culprit-model",
  "culprit-plans",
  "culprit-postgres-family-knowledge",
  "culprit-protocol",
+ "culprit-typescript",
  "culprit-yugabyte-portable",
  "serde",
  "serde_json",
  "tokio",
- "ts-rs",
 ]
 
 [[package]]
@@ -2066,16 +2096,16 @@ version = "0.7.4"
 dependencies = [
  "culprit-model",
  "culprit-postgres-family-portable",
+ "culprit-typescript",
  "serde",
  "serde_json",
- "ts-rs",
 ]
 
 [[package]]
 name = "culprit-yugabyte-provider"
 version = "0.7.4"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95",
  "culprit-model",
  "culprit-pgwire",
  "culprit-pgwire-host",
@@ -6111,7 +6141,7 @@ dependencies = [
 name = "tiberius"
 version = "0.13.0"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95 (registry+https://github.com/rust-lang/crates.io-index)",
  "asynchronous-codec",
  "byteorder",
  "bytes",
@@ -6250,7 +6280,7 @@ version = "0.7.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fe2abe36f278f336bb3c4204c0e700afe15769872a68df39d4c1351e33a2cf69"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95 (registry+https://github.com/rust-lang/crates.io-index)",
  "byteorder",
  "bytes",
  "fallible-iterator 0.2.0",
@@ -7643,7 +7673,7 @@ version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
 dependencies = [
- "async-trait",
+ "async-trait 0.1.95 (registry+https://github.com/rust-lang/crates.io-index)",
  "bitflags",
  "endi",
  "futures-core",

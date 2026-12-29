@@ -178,6 +178,7 @@ mod tests {
     assert_not_implemented!(PartialOrd);
     assert_not_implemented!(Ord);
 
+    #[ts_rs::writer]
     #[test]
     fn decoded_ids_keep_the_exact_wire_tag_without_admitting_it() {
         let id = EngineId::from_static("fixture-owner");

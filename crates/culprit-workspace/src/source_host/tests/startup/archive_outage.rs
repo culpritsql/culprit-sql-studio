@@ -101,8 +101,10 @@ async fn shard(limits: OutboxLimits) -> Shard<Log> {
 }
 
 impl Shard<Log> {
-    async fn captures(&self) -> u32 {
-        Outbox::inspect(&self.config.state.join("outbox"), 1, None).await.unwrap().captures
+    /// Captures that the archive or a diagnosis still waits for. The others stay to be compared with the next ones.
+    async fn waiting(&self) -> i64 {
+        let queue = Outbox::inspect(&self.config.state.join("outbox"), 1, None).await.unwrap();
+        i64::from(queue.unarchived).max(super::full_queue::undiagnosed(&self.config.state))
     }
 
     /// Three times what the schedules need to fill the queue. It has to be full, and empty again, within this time.
@@ -153,7 +155,7 @@ impl Shard<Log> {
         let speed = self.archived_per_second().await;
         println!("the archive takes {speed:.1} captures a second");
         assert!(speed >= ENOUGH_PER_SECOND, "only {speed:.1} captures a second");
-        let nearly_empty = async || self.captures().await <= 40;
+        let nearly_empty = async || self.waiting().await <= 40;
         until(&self.config, "the queue is nearly empty", (self.at_most(), STEP), nearly_empty).await;
         let empty = Instant::now();
         tokio::time::sleep(Duration::from_secs(300)).await;

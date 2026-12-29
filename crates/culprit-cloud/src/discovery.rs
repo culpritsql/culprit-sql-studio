@@ -631,6 +631,7 @@ mod tests {
         }
     }
 
+    #[ts_rs::writer]
     #[test]
     fn export_discovery_bindings() {
         let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else { return };
@@ -638,6 +639,7 @@ mod tests {
         Cloud::export(&config).unwrap();
         DiscoveredDatabase::export(&config).unwrap();
         DiscoveryResult::export(&config).unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(
             std::path::Path::new(&directory).join("discovery.json"),
             serde_json::to_string_pretty(&serde_json::json!({"result_limit": DISCOVERY_LIMIT})).unwrap() + "\n",

@@ -1,7 +1,11 @@
 import { expect, test } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import { currentWorkReport, progressObservation, progressPlan, requestPageServerReadReport, sessionProgressContext } from "../src/test/query-progress";
-import { progressCalls, replaceProgress, showProgress, type ProgressWindow } from "./query-progress";
+import { nextRead } from "./demo";
+import { moreProgressCalls, progressCalls, replaceProgress, showProgress, type ProgressWindow } from "./query-progress";
+
+// The view scrolls to the operator at work, smoothly unless the user asked for calm.
+test.use({ contextOptions: { reducedMotion: "no-preference" } });
 
 test("request page-server counts remain exact in folded shared details and clear when native evidence is unavailable", async ({ page }) => {
   await showProgress(page, progressObservation({ engine: "mssql", page_server_reads: "9007199254740993", page_server_reads_report: requestPageServerReadReport() }), "mssql-demo");
@@ -17,7 +21,7 @@ test("request page-server counts remain exact in folded shared details and clear
   await expect(limits).toContainText("does not measure physical storage I/O");
   await replaceProgress(page, progressObservation({ engine: "mssql", running: null, request_key: null }), "mssql-demo");
   await expect(panel).not.toContainText("Native page-server reads for this request");
-  await expect.poll(async () => (await progressCalls(page)).length).toBeGreaterThan(2);
+  await expect.poll(async () => (await moreProgressCalls(page)).length).toBeGreaterThan(2);
 });
 
 test("unavailable and independent observations keep polling, clear plans and a same-SQL new native request gets one plan read", async ({ page }, info) => {
@@ -30,7 +34,7 @@ test("unavailable and independent observations keep polling, clear plans and a s
   await expect(panel).toContainText(english["ui.query_progress.unavailable"]);
   await expect(panel.locator(".qp-plan")).not.toContainText("Original native plan");
   await expect(panel.locator(".freshness")).not.toHaveText(english["ui.query_progress.stopped"]);
-  await expect.poll(async () => (await progressCalls(page)).filter((call) => call.requestKey === null).length).toBeGreaterThan(1);
+  await expect.poll(async () => (await moreProgressCalls(page)).filter((call) => call.requestKey === null).length).toBeGreaterThan(1);
 
   await replaceProgress(page, progressObservation({ running: null, request_key: null, statement: null, session_context: sessionProgressContext() }));
   await expect(panel).toContainText(english["ui.query_progress.independent"]);
@@ -45,7 +49,7 @@ test("unavailable and independent observations keep polling, clear plans and a s
   expect(next.statement).toBe(original.statement);
   await replaceProgress(page, next);
   await expect(panel.locator(".qp-plan")).toContainText("Replacement native plan");
-  await expect.poll(async () => (await progressCalls(page)).filter((call) => call.requestKey === "native-request-b").length).toBeGreaterThan(2);
+  await expect.poll(async () => (await moreProgressCalls(page)).filter((call) => call.requestKey === "native-request-b").length).toBeGreaterThan(2);
   const calls = await progressCalls(page);
   expect(calls.filter((call) => call.requestKey === "native-request-b" && call.withPlan)).toHaveLength(1);
   expect(calls.filter((call) => call.requestKey === null && call.withPlan)).toHaveLength(0);
@@ -64,6 +68,7 @@ test("a late progress reply cannot follow the same session ID onto another conne
   const panel = page.locator(".qprog");
   await expect(panel.locator(".qp-plan")).toContainText("Original native plan");
   await page.evaluate(() => { (window as ProgressWindow).queryProgressProbe.heldConnections.push("mysql-demo"); });
+  await nextRead(page, "progress");
   await expect.poll(() => page.evaluate(() => (window as ProgressWindow).queryProgressProbe.pending.length)).toBeGreaterThan(0);
   const replacement = progressObservation({ request_key: "other-connection-native-request", plan: progressPlan("Other route native plan") });
   await page.evaluate(async ({ replacement, storePath }) => {
@@ -82,7 +87,7 @@ test("a late progress reply cannot follow the same session ID onto another conne
     const probe = (window as ProgressWindow).queryProgressProbe;
     for (const pending of probe.pending.splice(0)) pending.resolve(retired);
   }, retired);
-  await expect.poll(async () => (await progressCalls(page)).filter((call) => call.connection === "other-progress-route").length).toBeGreaterThan(1);
+  await expect.poll(async () => (await moreProgressCalls(page)).filter((call) => call.connection === "other-progress-route").length).toBeGreaterThan(1);
   await expect(panel.locator(".qp-plan")).toContainText("Other route native plan");
   await expect(panel).not.toContainText("Retired reply must not appear");
 });
@@ -95,7 +100,9 @@ test("watching another session discards the previous session's pending native re
     probe.live.sessions.push({ ...probe.live.sessions[0]!, id: "43" });
     probe.heldConnections.push("mysql-demo");
   });
+  await nextRead(page, "progress");
   await expect.poll(() => page.evaluate(() => (window as ProgressWindow).queryProgressProbe.pending.length)).toBeGreaterThan(0);
+  await nextRead(page, "live");
   await expect(page.locator('tr[data-session="43"]')).toBeVisible();
   await replaceProgress(page, progressObservation({ session: "43", request_key: "session-43-native-request", plan: progressPlan("New session native plan") }));
   await page.evaluate(() => { (window as ProgressWindow).queryProgressProbe.heldConnections = []; });
@@ -106,20 +113,18 @@ test("watching another session discards the previous session's pending native re
     const probe = (window as ProgressWindow).queryProgressProbe;
     for (const pending of probe.pending.splice(0)) pending.resolve(retired);
   }, progressObservation({ plan: progressPlan("Retired session reply must not appear") }));
-  await expect.poll(async () => (await progressCalls(page)).filter((call) => call.session === "43").length).toBeGreaterThan(1);
+  await expect.poll(async () => (await moreProgressCalls(page)).filter((call) => call.session === "43").length).toBeGreaterThan(1);
   await expect(panel.locator(".qp-plan")).toContainText("New session native plan");
   await expect(panel).not.toContainText("Retired session reply must not appear");
 });
 
 test("an unavailable initial request continues refreshing and only an explicit idle observation stops polling", async ({ page }) => {
-  await page.clock.install();
   await showProgress(page, progressObservation({ running: null, request_key: null, statement: null }));
   const panel = page.locator(".qprog");
   await expect(panel.locator(".qp-state")).toHaveText(english["ui.query_progress.unverified"]);
-  await expect.poll(async () => (await progressCalls(page)).length).toBeGreaterThan(2);
+  await expect.poll(async () => (await moreProgressCalls(page)).length).toBeGreaterThan(2);
   expect((await progressCalls(page)).filter((call) => call.withPlan)).toHaveLength(1);
   await replaceProgress(page, progressObservation({ running: false, request_key: null, state: "idle", statement: null }));
-  await page.clock.runFor(1500);
   await expect(panel.locator(".freshness")).toHaveText(english["ui.query_progress.stopped"]);
   const stoppedCount = (await progressCalls(page)).length;
   await page.clock.runFor(3500);

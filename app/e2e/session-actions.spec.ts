@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import { blockingEvidence } from "../src/test/blocking";
+import { nextRead } from "./demo";
 import { actionCalls, showLiveActions, type ActionWindow } from "./live-actions";
 
 test("a same-ID replacement retires the blocker confirmation without signalling the new native session", async ({ page }) => {
@@ -15,6 +16,7 @@ test("a same-ID replacement retires the blocker confirmation without signalling 
       session.sql = "SELECT replacement_session";
     }
   });
+  await nextRead(page, "live");
   await expect(card).toContainText("replacement_session");
   await expect(card).toContainText(english["ui.session_actions.changed"]);
   await expect(card.getByRole("button", { name: english["ui.blocking_chains.cancel.confirm"].replace("{session}", "30"), exact: true })).toHaveCount(0);
@@ -33,6 +35,7 @@ test("a new request in the same session retires row cancellation rather than ado
     session.action_target!.statement!.id = "next-native-statement";
     session.sql = "SELECT next_request";
   });
+  await nextRead(page, "live");
   await expect(row).toContainText("next_request");
   await expect(row).toContainText(english["ui.session_actions.changed"]);
   await expect(row.getByRole("button", { name: english["ui.live.action.cancel_confirm"].replace("{session}", "30"), exact: true })).toHaveCount(0);
@@ -53,6 +56,7 @@ test("whole-session termination keeps the original request and route when only i
     session.action_target!.context.observed_until = "2026-11-15T10:02:01Z";
     session.sql = "SELECT next_request";
   });
+  await nextRead(page, "live");
   await expect(row).toContainText("next_request");
   await row.getByRole("button", { name: english["ui.live.action.end_confirm"].replace("{session}", "30"), exact: true }).click();
   await expect.poll(() => actionCalls(page)).toEqual([{ route: live.session_action_route!, target: live.sessions[0]!.action_target!, action: "terminate" }]);

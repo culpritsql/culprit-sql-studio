@@ -2232,16 +2232,12 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[test]
-fn export_types() {
-    if let Some(dir) = std::env::var_os("TS_RS_EXPORT_DIR") {
-        let config = ts_rs::Config::new().with_out_dir(dir);
-        <ImportSource as ts_rs::TS>::export(&config).unwrap();
-        <ImportCandidate as ts_rs::TS>::export(&config).unwrap();
-        <ImportSkipReason as ts_rs::TS>::export(&config).unwrap();
-        <SkippedImport as ts_rs::TS>::export(&config).unwrap();
-    }
+#[ts_rs::writer]
+pub(crate) fn export_types(config: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
+    <ImportSource as ts_rs::TS>::export(config)?;
+    <ImportCandidate as ts_rs::TS>::export(config)?;
+    <ImportSkipReason as ts_rs::TS>::export(config)?;
+    <SkippedImport as ts_rs::TS>::export(config)
 }
 
 #[cfg(test)]

@@ -1,12 +1,12 @@
 # TimescaleDB development database
 
-Verified with TimescaleDB **2.31.0**, PostgreSQL **17.11**, on an arm64 container. The seed creates 120,000 sensor readings in 14 chunks, compresses seven chunks, adds an ordinary table, and creates an unpopulated continuous aggregate. All data is synthetic.
+Verified with TimescaleDB **2.31.0**, PostgreSQL **17.11**, on an arm64 container. The digest below names the image for x64 and arm64. The seed creates 120,000 sensor readings in 14 chunks, compresses seven chunks, adds an ordinary table, and creates an unpopulated continuous aggregate. All data is synthetic.
 
 ```sh
 docker run --rm -d --name culprit-timescale-provider --cpus 2 --memory 1g \
   -p 127.0.0.1:55435:5432 \
   -e POSTGRES_PASSWORD=culprit -e POSTGRES_DB=culprit_timescale \
-  timescale/timescaledb@sha256:d971568f9af05e218866181151117f517282f05f299a0e4010dc6a97704f6f2c \
+  timescale/timescaledb@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538 \
   -c shared_preload_libraries=timescaledb,pg_stat_statements
 docker exec -i culprit-timescale-provider psql -U postgres -d culprit_timescale -X < dev/timescale/seed.sql
 docker exec -i culprit-timescale-provider psql -U postgres -d culprit_timescale -X < dev/timescale/workload.sql

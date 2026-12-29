@@ -15,6 +15,13 @@ use culprit_model::Result;
 use culprit_protocol::{TelemetryStream, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE};
 /// A finding that an alert may tell, in the rows as they were published and as the views read them.
 const IS_SERIOUS: &str = "Actionability in (\"needs-attention\",\"optional-improvement\") and not(Inactive) and InputReadComplete and tostring(todynamic(OutputCoverage).findings.state) == \"evaluated\"";
+/// Ranks the rows, and says beside each how many there are: its place from the start and from the end make up the total.
+/// `toscalar(Rows | count)` would let Kusto work out all of the rows a second time.
+pub(crate) fn ranked() -> String {
+    format!("| order by {WORST_FIRST}\n| extend Rank=row_number()\n{WITH_TOTAL}")
+}
+/// The second half of [`ranked`], for rows that have a `Rank`.
+pub(crate) const WITH_TOTAL: &str = "| order by Rank desc\n| extend Cases=Rank+row_number()-1";
 pub(crate) fn string(value: &str) -> Result<String> {
     serde_json::to_string(value).map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())
 }
@@ -103,7 +110,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$IS_CONFIGURED", is_configured),
         ("$RULES", string(&binding.policy.rules_version)?),
         ("$SHOWN_FIRST", SHOWN_FIRST.into()),
-        ("$WORST_FIRST", WORST_FIRST.into()),
+        ("$RANKED", ranked()),
         ("$NEWEST_FIRST", NEWEST_FIRST.into()),
         ("$JUDGED_LAST_FIRST", JUDGED_LAST_FIRST.into()),
         ("$MOST_NEW", MOST_NEW_CASES.to_string()),

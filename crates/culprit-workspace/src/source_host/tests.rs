@@ -627,6 +627,8 @@ fn clickhouse_configuration_uses_its_password_profile_without_acquiring_it_offli
     )
     .unwrap();
     assert!(configured.contract.destination().starts_with("clickhouse:"));
+    let policy = delivery_policy(configured.destination.as_ref());
+    assert_eq!(policy.visibility_expected_ms, Some(0), "an insert is answered when its rows can be read");
     assert_ne!(configured.contract.schema_digest(), culprit_store_adx::catalog::SchemaCatalog::new().unwrap().digest());
     assert!(!config.state.exists());
     let path = root.path().join("collector.json");

@@ -280,7 +280,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
         .unwrap();
     assert_eq!(retained.string("yb_status"), "ERROR");
     let sleeping = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        super::until_it_sleeps(global.fixture_client(), &pid).await;
         let progress =
             provider.query_progress(&id, false).await.map(crate::yugabyte::interactive::bind_progress).unwrap();
         assert!(progress.running == Some(true) && progress.statement.as_deref().unwrap().contains("pg_sleep"));
@@ -310,8 +310,9 @@ async fn live_index_progress_reports_backfill_rows_without_a_guessed_percentage(
     let pid = identity.string("pid");
     let id = format!("{}/{pid}/{}", identity.string("node"), identity.string("started"));
     let table = format!("public.culprit_progress_index_{pid}");
-    // One tablet keeps the fixture's native per-tablet rate limit independent of the host's CPU count.
-    active.batch_execute(&tagged(&format!("CREATE TABLE {table} (id int PRIMARY KEY, value int) SPLIT INTO 1 TABLETS; INSERT INTO {table} SELECT n,n%10 FROM generate_series(1,20000) n; ANALYZE {table}"))).await.unwrap();
+    // One tablet keeps the fixture's native per-tablet rate limit independent of the host's CPU count. At its 1,000 rows
+    // a second the server works for five seconds, and it says so from the first one on.
+    active.batch_execute(&tagged(&format!("CREATE TABLE {table} (id int PRIMARY KEY, value int) SPLIT INTO 1 TABLETS; INSERT INTO {table} SELECT n,n%10 FROM generate_series(1,5000) n; ANALYZE {table}"))).await.unwrap();
     let sql = tagged(&format!(
         "/* application comment */ CREATE INDEX culprit_progress_idx_{pid} ON {table}(value) WHERE value=1"
     ));
@@ -948,7 +949,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     active.batch_execute(&tagged("SET application_name='culprit_native_progress_test'")).await.unwrap();
     let pid = query_one(&active, "SELECT pg_backend_pid()::text AS pid").await.unwrap().unwrap().string("pid");
     let sleeper = tokio::spawn(async move { active.batch_execute(&tagged("SELECT pg_sleep(15)")).await });
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    super::until_it_sleeps(&client, &pid).await;
     let live = provider.live().await.unwrap();
     let running = live
         .sessions

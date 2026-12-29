@@ -16,14 +16,29 @@ from unittest.mock import Mock, patch
 
 
 sys.path.insert(0, str(Path(__file__).parent))
+import shared_tests
+import telemetry_fixture
 from replication_fixtures import OwnedNetwork
 spec = importlib.util.spec_from_file_location("smoke_providers", Path(__file__).with_name("smoke-providers.py"))
 smoke = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = smoke
 spec.loader.exec_module(smoke)
+# No test may compile Rust. Whoever calls main() gets these programs, which nobody starts.
+smoke.test_programs = Mock(return_value={})
 container_spec = importlib.util.spec_from_file_location("smoke_container", Path(__file__).with_name("smoke-container.py"))
 container = importlib.util.module_from_spec(container_spec)
 container_spec.loader.exec_module(container)
+
+
+def tests_of(name):
+    """Every test of a plain fixture, whichever of its servers runs it."""
+    return [test for tests in smoke.parts(smoke.fixture_named(name)).values() for test in tests]
+
+
+def compiled(*crates):
+    """Stand-ins for the programs of a build. Each path says which one was started."""
+    return patch.dict(smoke.PROGRAMS, {(crate, target): Mock(path=f"{crate}/{target}", folder=f"folder of {crate}")
+                                       for crate in crates for target in ("lib", "all")}, clear=True)
 
 
 class ContainerAllocator(unittest.TestCase):
@@ -218,7 +233,13 @@ class DisposableOwnership(unittest.TestCase):
         self.assertIn("CULPRIT_SMOKE_RESTART", run_tests.call_args.args[3])
 
     def test_the_extension_package_is_there_before_the_server_starts_with_its_own_settings(self):
-        for database, _ in smoke.servers(smoke.FIXTURES[0], None):
+        with_the_package = []
+        for part, database, _ in [*smoke.servers(smoke.FIXTURES[0], None),
+                                  *smoke.servers(smoke.FIXTURES[0], [("culprit-postgres-provider", "wire::tests::")])]:
+            if not database.has_hypopg:
+                self.assertIsNone(database.launch_configuration, part)
+                continue
+            with_the_package.append(part)
             plain = smoke.Database(smoke.FIXTURES[0])
             plain.owner = database.owner
             commands = []
@@ -233,6 +254,7 @@ class DisposableOwnership(unittest.TestCase):
             _, setup, _, *server = created[image + 1:]
             self.assertRegex(setup, r'apt-get install .* postgresql-18-hypopg; } && exec docker-entrypoint.sh "\$@"$')
             self.assertEqual(server, [*plain.configuration()[1], *database.options])
+        self.assertEqual(with_the_package, ["reads", "chosen tests"], "whoever asks for hypothetical indexes")
 
     def test_readiness_deadline_cannot_wait_forever_after_restart(self):
         database = self.database()
@@ -284,7 +306,7 @@ class PostgresOutputConsumerAcceptance(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory}), redirect_stdout(io.StringIO()):
             database.verify()
             database.test.assert_called_once_with(
-                "culprit-workspace", smoke.POSTGRES_OUTPUT_CONSUMER_TEST, library=True,
+                "culprit-workspace", smoke.POSTGRES_OUTPUT_CONSUMER_TEST,
                 environment={"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory},
             )
 
@@ -310,11 +332,15 @@ class PostgresOutputConsumerAcceptance(unittest.TestCase):
     def test_missing_real_native_matches_cannot_pass(self):
         commands = Mock()
         commands.run.return_value = (0, "test result: ok. 0 passed; 0 failed; 1 filtered out\n")
-        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "did not execute any live tests"):
+        with compiled(smoke.WORKSPACE), redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(RuntimeError, "did not execute any live tests"):
             smoke.run_tests(commands, "culprit-workspace", smoke.POSTGRES_OUTPUT_CONSUMER_TEST, {}, engine="postgres")
-        args = commands.run.call_args.args[0]
-        self.assertIn("--lib", args)
-        self.assertIn("postgres-native-tests", args[args.index("--features") + 1].split(","))
+        self.assertEqual(commands.run.call_args.args[0][0], "culprit-workspace/lib")
+
+
+def fixtures_in_ci():
+    workflow = (Path(smoke.ROOT) / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    return {name for names in re.findall(r'fixtures: "([^"]*)"', workflow) for name in names.split()}
 
 
 class PostgresReleases(unittest.TestCase):
@@ -326,9 +352,7 @@ class PostgresReleases(unittest.TestCase):
         self.assertEqual(list(smoke.POSTGRES_RELEASE_IMAGES), [f"postgres-{release}" for release in measured])
         for release, image in zip(measured, smoke.POSTGRES_RELEASE_IMAGES.values(), strict=True):
             self.assertEqual(image.removeprefix("postgres:").partition(".")[0], release)
-        workflow = (self.root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        more = re.search(r'fixture: postgres\n.*\n\s+more: "([^"]*)"', workflow)[1].split()
-        self.assertLessEqual(set(smoke.POSTGRES_RELEASE_IMAGES), set(more))
+        self.assertLessEqual(set(smoke.POSTGRES_RELEASE_IMAGES), fixtures_in_ci())
 
     def test_a_collector_polls_each_release_on_a_server_of_its_own_with_the_statement_counters_installed(self):
         for name, image in smoke.POSTGRES_RELEASE_IMAGES.items():
@@ -359,22 +383,14 @@ class MysqlReleases(unittest.TestCase):
         profile = (self.root / "crates/engines/mysql/knowledge/src/reads/capture/profile.rs").read_text(encoding="utf-8")
         approved = re.search(r"pub const EVERY: Releases = &\[([A-Z0-9_, ]+)\];", profile)[1].split(", ")
         self.assertIn("MYSQL_8_0", approved)
-        workflow = (self.root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        in_ci = re.findall(r"- (?:\{ )?fixture: ([^\s,]+)", workflow)
-        images = {fixture.image for fixture in smoke.FIXTURES if fixture.name in in_ci}
+        images = {fixture.image for fixture in smoke.FIXTURES if fixture.name in fixtures_in_ci()}
         for release in approved:
             product, major, minor = release.lower().split("_")
             self.assertIn(f"{product}:{major}.{minor}", images)
 
     def test_mysql_8_0_runs_every_test_of_8_4(self):
-        ran = {}
-        for name in ("mysql", "mysql-8.0"):
-            database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == name))
-            with patch.object(database, "test") as test:
-                database.verify()
-            ran[name] = test.call_args_list
-        self.assertGreater(len(ran["mysql"]), 8)
-        self.assertEqual(ran["mysql-8.0"], ran["mysql"])
+        self.assertGreater(len(tests_of("mysql")), 8)
+        self.assertEqual(tests_of("mysql-8.0"), tests_of("mysql"))
 
 
 class ReplicationOwnership(unittest.TestCase):
@@ -495,7 +511,7 @@ class ReadableSecondaryOwnership(unittest.TestCase):
     def test_selected_recovery_configuration_reuses_the_pair_without_changing_default_replication(self):
         primary, standby = self.pair()
         default = smoke.PostgresReplication(primary, standby, smoke.OWNER_LABEL)
-        self.assertNotIn("max_standby_streaming_delay=120s", standby.launch_configuration[1])
+        self.assertFalse([option for option in standby.launch_configuration[1] if "max_standby_streaming_delay" in option])
         primary, standby = self.pair()
         selected = smoke.PostgresReadableRecovery(primary, standby, smoke.OWNER_LABEL)
         self.assertIsInstance(selected, smoke.PostgresReplication)
@@ -505,26 +521,27 @@ class ReadableSecondaryOwnership(unittest.TestCase):
         command = standby.launch_configuration[1]
         self.assertIn('"$@"', command[1])
         for option in ("max_connections=128", "max_locks_per_transaction=256", "max_prepared_transactions=16",
-                       "max_standby_streaming_delay=120s", "max_standby_archive_delay=120s"):
+                       "max_standby_streaming_delay=30s", "max_standby_archive_delay=30s"):
             self.assertIn(option, command)
         self.assertEqual(default.slot[:13], selected.slot[:13])
 
-    def test_recovery_engine_library_including_shared_driver_guards_uses_the_same_owned_standby(self):
-        primary, standby = self.pair()
-        primary.port, standby.port = "55439", "55440"
-        primary.test = Mock()
-        topology = smoke.PostgresReadableRecovery(primary, standby, smoke.OWNER_LABEL)
-        topology.verify()
-        calls = primary.test.call_args_list
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0].args, ("culprit-workspace", "source_host::tests::monitoring::native_tests::readable_secondary::"))
-        self.assertEqual(calls[1].args, (smoke.PROVIDER_ROSTER, "telemetry::native_tests::standby_errors::"))
-        self.assertTrue(all(call.kwargs["library"] for call in calls))
-        for call in calls:
-            environment = call.kwargs["environment"]
-            self.assertEqual(environment["CULPRIT_PREVIEW_PG_PORT"], standby.port)
-            self.assertEqual(environment["CULPRIT_PG_REPLICATION_NONCE"], primary.owner)
-            self.assertEqual(environment["CULPRIT_PG_RECOVERY_FIXTURE"], "owned-physical-standby")
+    def test_each_recovery_test_gets_a_pair_of_its_own_and_learns_how_long_that_standby_waits(self):
+        for name, delay, test in (
+                ("postgres-readable-secondary", "30", (smoke.WORKSPACE, "source_host::tests::monitoring::native_tests::readable_secondary::")),
+                ("postgres-standby-errors", "5", (smoke.PROVIDER_ROSTER, "telemetry::native_tests::standby_errors::"))):
+            pairs = []
+            with self.subTest(fixture=name), patch.object(smoke.PostgresReadableRecovery, "__enter__", lambda pair: pairs.append(pair) or pair), \
+                    patch.object(smoke.Database, "test") as run:
+                [group] = smoke.groups(name, None)
+                group.run()
+                [pair] = pairs
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args, test)
+                environment = run.call_args.kwargs["environment"]
+                self.assertEqual(environment["CULPRIT_PG_REPLICATION_NONCE"], pair.primary.owner)
+                self.assertEqual(environment["CULPRIT_PG_RECOVERY_FIXTURE"], "owned-physical-standby")
+                self.assertEqual(environment["CULPRIT_PG_RECOVERY_DELAY_SECONDS"], delay)
+                self.assertIn(f"max_standby_streaming_delay={delay}s", pair.standby.launch_configuration[1])
 
     def test_failed_recovery_standby_setup_keeps_existing_exact_reverse_cleanup(self):
         primary, standby = self.pair()
@@ -1123,31 +1140,23 @@ class NativeSelection(unittest.TestCase):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
         database.test_environment = Mock(return_value={})
         module = smoke.MSSQL_REFUSED_CONNECTION
-        selected = module + "owned_refused_loopback_preserves_real_admission_and_retires_only_the_sealed_empty_original"
+        selected = smoke.MSSQL_REFUSED_CONNECTION_TEST
         for selection in ("", module, selected):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 database.test(smoke.PROVIDER_ROSTER, selection)
                 self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection == "")
-        with patch.object(database, "test") as run:
-            database.verify([(smoke.PROVIDER_ROSTER, selected)])
-            run.assert_called_once_with(smoke.PROVIDER_ROSTER, selected, library=True, skip=None)
 
     def test_mssql_default_verification_runs_the_native_tests_of_the_provider_once(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        database.test = Mock()
-        database.verify()
-        ordinary = [call for call in database.test.call_args_list if call.args == ("culprit-mssql-provider", "native_tests::")]
-        self.assertEqual(len(ordinary), 1, "default verification owns one broad native run")
+        self.assertEqual(tests_of("mssql").count(("culprit-mssql-provider", "native_tests::")), 1)
 
     def test_mssql_broad_selection_runs_writer_sql_without_claiming_strict_writer_qualification(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
         database.test_environment = Mock(return_value={})
-        strict_prefix = smoke.MSSQL_NATIVE_CAPTURES + "writers::"
         strict = smoke.MSSQL_STRICT_WRITER
         with patch.object(smoke, "run_tests") as run_tests:
             database.test(smoke.PROVIDER_ROSTER, smoke.MSSQL_NATIVE_CAPTURES)
             self.assertIn(strict, run_tests.call_args.kwargs["skip"])
-            database.test(smoke.PROVIDER_ROSTER, strict_prefix + strict)
+            database.test(smoke.PROVIDER_ROSTER, strict)
             self.assertNotIn(strict, run_tests.call_args.kwargs["skip"])
             database.test("culprit-mssql-provider", "activity::page_targets::writers::sql::native_tests::")
             self.assertNotIn(strict, run_tests.call_args.kwargs["skip"])
@@ -1168,16 +1177,6 @@ class NativeSelection(unittest.TestCase):
             database.test(smoke.PROVIDER_ROSTER, smoke.MSSQL_RELATIONAL_INPUT_TESTS)
             self.assertIn(smoke.MSSQL_SCALAR_GRANT_TEST, run.call_args.kwargs["skip"])
 
-    def test_mssql_relational_input_fixture_runs_in_the_library_of_the_adapter(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        with patch.object(database, "test") as run:
-            database.verify()
-            run.assert_any_call(smoke.PROVIDER_ROSTER, smoke.MSSQL_RELATIONAL_INPUT_TESTS)
-            run.reset_mock()
-            selection = smoke.MSSQL_RELATIONAL_INPUT_TESTS + "psp::owned_healthy_psp"
-            database.verify([(smoke.PROVIDER_ROSTER, selection)])
-            run.assert_called_once_with(smoke.PROVIDER_ROSTER, selection, library=True, skip=None)
-
     def test_sql_worker_file_limit_is_inherited_and_restored_even_on_fixture_failure(self):
         for hard, expected in [(smoke.resource.RLIM_INFINITY, 1024), (600, 600)]:
             with self.subTest(hard=hard), patch.object(smoke.resource, "getrlimit", return_value=(256, hard)), \
@@ -1187,58 +1186,6 @@ class NativeSelection(unittest.TestCase):
                     raise RuntimeError("fixture failed")
                 self.assertEqual(limits.call_args.args, (smoke.resource.RLIMIT_NOFILE, (256, hard)))
 
-    def test_a_selection_of_an_adapter_runs_in_its_library_and_one_of_workspace_needs_the_server_tests(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        for selection in ("checks_synthesis::explanations::", smoke.MSSQL_UNSETTLED_TEST):
-            with self.subTest(selection=selection), patch.object(database, "test") as run:
-                database.verify([("culprit-workspace", selection)])
-                run.assert_called_once_with("culprit-workspace", selection, test_features=("mssql-native-tests",))
-        with patch.object(database, "test") as run:
-            database.verify([
-                (smoke.PROVIDER_ROSTER, "scan::memory::live_"),
-                (smoke.PROVIDER_ROSTER, "scan::full_scan"),
-                ("culprit-workspace", "live_providers::live_registered_provider"),
-            ])
-            self.assertEqual(run.call_args_list[0].args, (smoke.PROVIDER_ROSTER, "scan::memory::live_"))
-            self.assertEqual(run.call_args_list[0].kwargs, {"library": True, "skip": None})
-            self.assertEqual(run.call_args_list[1].args, (smoke.PROVIDER_ROSTER, "scan::full_scan"))
-            self.assertEqual(run.call_args_list[1].kwargs, {"library": True, "skip": None})
-            self.assertEqual(run.call_args_list[2].args, ("culprit-workspace", "live_providers::live_registered_provider"))
-            self.assertEqual(run.call_args_list[2].kwargs, {"library": False, "skip": None})
-        database.test_environment = Mock(return_value={})
-        with patch.object(smoke, "run_tests") as run_tests:
-            database.verify([(smoke.PROVIDER_ROSTER, "scan::full_scan")])
-            self.assertTrue(run_tests.call_args.kwargs["library"])
-            self.assertIn(smoke.MSSQL_SCALAR_GRANT_TEST, run_tests.call_args.kwargs["skip"])
-
-    def test_default_mssql_run_includes_live_workspace_scan_and_storage_selections(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        with patch.object(database, "test") as run:
-            database.verify()
-        calls = [(call.args, call.kwargs) for call in run.call_args_list]
-        for selection in (smoke.MSSQL_SCAN_FULL_TEST, smoke.MSSQL_SCAN_STORAGE_TEST):
-            self.assertIn(((smoke.PROVIDER_ROSTER, selection), {}), calls)
-
-    def test_selected_sql_worker_case_uses_the_installed_workspace_library(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        with patch.object(database, "test") as run:
-            database.verify([("culprit-workspace", smoke.MSSQL_WORKER_STARVATION_TEST)])
-            run.assert_called_once_with("culprit-workspace", smoke.MSSQL_WORKER_STARVATION_TEST,
-                                        test_features=("mssql-native-tests",))
-
-    def test_mysql_counter_incidents_use_the_library_of_its_adapter(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
-        with patch.object(database, "test") as run:
-            database.verify()
-        self.assertIn(
-            (("culprit-provider-roster", smoke.MYSQL_OPERATIONAL_TESTS), {}),
-            [(call.args, call.kwargs) for call in run.call_args_list],
-        )
-        selected = smoke.MYSQL_OPERATIONAL_TESTS + "innodb_waits::two_scheduled_metric_reads"
-        with patch.object(database, "test") as run:
-            database.verify([("culprit-provider-roster", selected)])
-        run.assert_called_once_with("culprit-provider-roster", selected, library=True, skip=None)
-
     def test_broad_mysql_provider_selection_stays_on_native_driver_tests(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
         database.test_environment = Mock(return_value={})
@@ -1246,21 +1193,6 @@ class NativeSelection(unittest.TestCase):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 database.test("culprit-mysql-provider", selection)
             self.assertEqual(run_tests.call_args.kwargs["skip"], [smoke.RESTART_TEST])
-
-    def test_explicit_replication_movement_selection_uses_the_library_of_the_adapter(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
-        selection = "real_server::replication_movement::"
-        with patch.object(database, "test") as run:
-            database.verify([("culprit-provider-roster", selection)])
-        run.assert_called_once_with("culprit-provider-roster", selection, library=True, skip=None)
-
-    def test_explicit_group_replication_selection_uses_the_library_of_the_adapter(self):
-        from mysql_group_replication_fixture import NEGATIVE_SELECTION, POSITIVE_SELECTION
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
-        for selection in (POSITIVE_SELECTION, NEGATIVE_SELECTION):
-            with self.subTest(selection=selection), patch.object(database, "test") as run:
-                database.verify([("culprit-provider-roster", selection)])
-            run.assert_called_once_with("culprit-provider-roster", selection, library=True, skip=None)
 
     def test_postgres_selections_admit_only_requested_optional_modules(self):
         prefix = "telemetry::"
@@ -1281,10 +1213,7 @@ class NativeSelection(unittest.TestCase):
 
     def test_default_verification_keeps_installed_and_absent_job_cases_on_their_own_fixtures(self):
         for fixture in smoke.FIXTURES:
-            database = smoke.Database(fixture)
-            database.test = Mock()
-            database.verify()
-            selections = [call.args[1] for call in database.test.call_args_list if "jobs::" in call.args[1]]
+            selections = [selection for _, selection in tests_of(fixture.name) if "jobs::" in selection]
             expected = {
                 "timescale": ["telemetry::native_tests::jobs::compatibility::", "telemetry::native_tests::jobs::limits::"],
                 "postgres": ["telemetry::native_tests::jobs::absent::"],
@@ -1292,34 +1221,16 @@ class NativeSelection(unittest.TestCase):
             with self.subTest(fixture=fixture.name):
                 self.assertEqual(selections, expected)
 
-    def test_explicit_fixture_selection_does_not_add_a_second_default_jobs_run(self):
-        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "timescale"))
-        database.test = Mock()
-        database.verify([(smoke.PROVIDER_ROSTER, "telemetry::native_tests::jobs::limits::")])
-        database.test.assert_called_once_with(smoke.PROVIDER_ROSTER, "telemetry::native_tests::jobs::limits::", library=True, skip=None)
-
-
     def test_mssql_query_history_runs_on_dedicated_empty_catalog_fixture_and_leaves_shared_smoke_workload_intact(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        database.test = Mock()
         history = smoke.MSSQL_QUERY_HISTORY_TEST
         self.assertNotIn("native_tests::", history)
         self.assertEqual(smoke.MSSQL_DEDICATED_CASES["mssql-query-history"], (smoke.EmptyCatalogDatabase, ((smoke.PROVIDER_ROSTER, history),)))
-        database.verify()
-        selections = [call.args for call in database.test.call_args_list]
-        self.assertEqual(selections[0], ("culprit-workspace", "live_providers::live_registered_provider"))
-        self.assertEqual(selections.count(("culprit-mssql-provider", "native_tests::")), 1)
-        self.assertEqual(selections.count((smoke.PROVIDER_ROSTER, history)), 0)
-        database.test.reset_mock()
-        database.verify([(smoke.PROVIDER_ROSTER, history)])
-        database.test.assert_called_once_with(smoke.PROVIDER_ROSTER, history, library=True, skip=None)
+        self.assertNotIn((smoke.PROVIDER_ROSTER, history), tests_of("mssql"))
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests") as tests:
             smoke.Database.test(database, smoke.PROVIDER_ROSTER, smoke.MSSQL_NATIVE_CAPTURES)
         self.assertIn(history, tests.call_args.kwargs["skip"])
-        database.test.reset_mock()
-        database.verify([("culprit-mssql-provider", "native_tests::")])
-        database.test.assert_called_once_with("culprit-mssql-provider", "native_tests::", library=True, skip=None)
 
     def test_agent_metadata_success_cannot_hide_a_failed_history_selection(self):
         database = smoke.AgentDatabase(smoke.replace(
@@ -1330,8 +1241,6 @@ class NativeSelection(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "incomplete Agent execution"):
             database.verify([(smoke.PROVIDER_ROSTER, metadata), (smoke.PROVIDER_ROSTER, history)])
         self.assertEqual([call.args[1] for call in database.test.call_args_list], [metadata, history])
-        for call in database.test.call_args_list:
-            self.assertEqual(call.kwargs, {"library": True, "skip": None})
 
 
 class ChildProcesses(unittest.TestCase):
@@ -1605,36 +1514,33 @@ class ClusterOwnership(unittest.TestCase):
 
 
 class FilesInMemory(unittest.TestCase):
-    fixtures = [fixture for fixture in smoke.FIXTURES if fixture.name in smoke.FILES_IN_MEMORY]
+    fixtures = [fixture for fixture in smoke.FIXTURES if smoke.memory_for_files(fixture)]
 
     def test_the_servers_that_sync_most_keep_their_files_in_memory(self):
-        self.assertEqual([fixture.name for fixture in self.fixtures], ["postgres", "yugabyte"])
+        self.assertEqual([fixture.name for fixture in self.fixtures], [
+            "postgres", "mysql", "mysql-8.0", "mysql-5.7", "mariadb-10.6", "mariadb-10.11", "mariadb-11.8", "yugabyte"])
 
     def test_only_the_test_of_a_restart_needs_the_files_of_its_server_on_disk(self):
         for fixture in self.fixtures:
             provider = f"culprit-{fixture.engine}-provider"
             restart, other = [provider, smoke.RESTART_TEST], [provider, "wire_tests::live_"]
-            for tests, expected in [(None, [(True, None), (False, [tuple(restart)])]), ([other], [(True, [other])]),
-                                    ([restart], [(False, [restart])]),
+            for tests, expected in [([other], [(True, [other])]), ([restart], [(False, [restart])]),
                                     ([restart, other], [(True, [other]), (False, [restart])])]:
                 with self.subTest(fixture=fixture.name, tests=tests):
                     servers = smoke.servers(fixture, tests)
-                    self.assertEqual([("--tmpfs" in server.container_options, tests) for server, tests in servers], expected)
-
-    def test_a_server_with_its_files_in_memory_leaves_the_restart_to_the_other_one(self):
-        for fixture in self.fixtures:
-            with self.subTest(fixture=fixture.name), patch.object(smoke, "run_tests") as run:
-                smoke.servers(fixture, None)[0][0].verify()
-                self.assertNotIn(smoke.RESTART_TEST, [call.args[2] for call in run.call_args_list])
+                    self.assertEqual([("--tmpfs" in server.container_options, tests) for _, server, tests in servers], expected)
+            for part, server, tests in smoke.servers(fixture, None):
+                self.assertEqual("--tmpfs" not in server.container_options, tuple(restart) in tests, part)
 
     def test_a_server_that_has_to_restart_keeps_its_files_on_disk(self):
         timescale = next(f for f in smoke.FIXTURES if f.name == "timescale")
         replication = smoke.Fixture("pg-repl-primary", "postgres:18.6", "postgres", 5432, "culprit_replication", "postgres")
         for fixture in (timescale, replication):
             self.assertFalse(smoke.Database(fixture).files_in_memory, fixture.name)
-        with patch.object(smoke, "run_tests") as run:
-            smoke.Database(timescale).verify()
-        self.assertEqual(run.call_args.args[2], smoke.RESTART_TEST)
+        for fixture in smoke.FIXTURES:
+            for part, tests in smoke.parts(fixture).items():
+                # The tests after it would look for the server at its old port.
+                self.assertFalse([test for test in tests[:-1] if smoke.RESTART_TEST in test[1]], (fixture.name, part))
 
     def test_a_server_with_its_files_in_memory_is_never_restarted(self):
         for fixture in self.fixtures:
@@ -1658,33 +1564,12 @@ class YugabyteSelections(unittest.TestCase):
     def selections(self, fixture, selected=None):
         with patch.object(smoke, "run_tests") as run:
             fixture.verify(selected)
-        return [(call.args[1], call.args[2], call.kwargs["library"], tuple(call.kwargs.get("skip", ())),
-                 tuple(call.kwargs.get("test_features", ()))) for call in run.call_args_list]
+        return [(call.args[1], call.args[2], tuple(call.kwargs["skip"])) for call in run.call_args_list]
 
-    def test_single_node_defaults_and_explicit_filters_use_the_same_disjoint_targets(self):
-        expected = [
-            ("culprit-workspace", "live_providers::live_registered_provider", False),
-            ("culprit-workspace", "live_providers::live_measured_plan_", False),
-            ("culprit-workspace", "live_providers::native_telemetry_", False),
-            (smoke.PROVIDER_ROSTER, "real_server::native_tests::", True),
-            (smoke.PROVIDER_ROSTER, "real_server::database_tests::", True),
-            ("culprit-yugabyte-provider", "wire_tests::live_ysql_", True),
-            ("culprit-yugabyte-provider", "interactive_tests::wire::live::", True),
-            ("culprit-workspace", "services::live_native_", False),
-            ("culprit-workspace", smoke.YUGABYTE_MONITORING_TESTS, True),
-        ]
-        defaults = self.selections(self.database)
-        self.assertEqual([case[:3] for case in defaults], expected)
-        self.assertEqual(self.selections(self.database, [case[:2] for case in expected]), defaults)
-
-    def test_cluster_defaults_and_explicit_filters_use_the_provider_roster(self):
+    def test_the_cluster_runs_its_module_and_no_other(self):
         cluster = "real_server::cluster_tests::"
-        defaults = self.selections(self.cluster)
-        self.assertEqual([case[:3] for case in defaults], [(smoke.PROVIDER_ROSTER, cluster, True)])
-        self.assertEqual(self.selections(self.cluster, [(smoke.PROVIDER_ROSTER, cluster)]), defaults)
-        case = cluster + "live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces"
-        self.assertEqual(self.selections(self.cluster, [(smoke.PROVIDER_ROSTER, case)])[0][:3],
-                         (smoke.PROVIDER_ROSTER, case, True))
+        self.assertEqual([case[:2] for case in self.selections(self.cluster)], [(smoke.PROVIDER_ROSTER, cluster)])
+        self.assertNotIn((smoke.PROVIDER_ROSTER, cluster), tests_of("yugabyte"))
 
     def test_a_broad_filter_keeps_each_live_module_on_its_own_fixture(self):
         prefix = "real_server::"
@@ -1692,61 +1577,344 @@ class YugabyteSelections(unittest.TestCase):
                                  (self.cluster, ["cluster_tests"])):
             with self.subTest(fixture=type(fixture).__name__):
                 [selection] = self.selections(fixture, [(smoke.PROVIDER_ROSTER, prefix)])
-                self.assertEqual(selection[:3], (smoke.PROVIDER_ROSTER, prefix, True))
+                self.assertEqual(selection[:2], (smoke.PROVIDER_ROSTER, prefix))
                 admitted = [name for name in ("native_tests", "database_tests", "cluster_tests")
-                            if not any(skip in prefix + name + "::" for skip in selection[3])]
+                            if not any(skip in prefix + name + "::" for skip in selection[2])]
                 self.assertEqual(admitted, modules)
 
 
 class TestSelection(unittest.TestCase):
-    def test_postgres_reuses_one_collector_build_for_readers_incidents_and_logs(self):
-        workspace = smoke.native_test_build("culprit-workspace", "postgres", ())
-        self.assertEqual(workspace[:3], ["-p", "culprit-workspace", "--features"])
-        features = ["postgres-native-tests", "store-adx", "recovery-azure", "auth-azure"]
-        self.assertCountEqual(workspace[3].split(","), ["collector", *features, "culprit-native-collector/default"])
-        logs = smoke.native_test_build("culprit-native-collector", "postgres", ("analytical-delivery",))
-        self.assertEqual(logs[:5], ["-p", "culprit-native-collector", "-p", "culprit-workspace", "--features"])
-        shared = [f"culprit-workspace/{feature}" for feature in features]
-        self.assertCountEqual(logs[5].split(","), ["analytical-delivery", *shared])
-
-    def test_collector_build_is_specific_to_the_postgres_fixture(self):
-        self.assertEqual(smoke.native_test_build("culprit-postgres-provider", "postgres", ()),
-                         ["-p", "culprit-postgres-provider", "--features", "native-test-support"])
-        self.assertEqual(smoke.native_test_build("culprit-workspace", "mysql", ("mysql-native-tests",)),
-                         ["-p", "culprit-workspace", "--features", "collector,mysql-native-tests"])
-
-    def test_a_shared_provider_filter_selects_only_the_fixture_engine(self):
-        for engine in ("mssql", "postgres", "mysql", "yugabyte"):
-            commands = Mock()
-            commands.run.return_value = (0, "test result: ok. 1 passed")
-            with self.subTest(engine=engine), redirect_stdout(io.StringIO()):
-                smoke.run_tests(commands, smoke.PROVIDER_ROSTER, "native_tests::", {}, engine=engine)
-                command = commands.run.call_args.args[0]
-                self.assertIn("--no-default-features", command)
-                self.assertEqual(command[command.index("--features") + 1], engine)
-
-    def test_a_provider_filter_cannot_run_without_an_engine(self):
+    def run_tests(self, crate, selection, *replies, **options):
         commands = Mock()
-        with self.assertRaisesRegex(ValueError, "fixture's engine"), redirect_stdout(io.StringIO()):
-            smoke.run_tests(commands, smoke.PROVIDER_ROSTER, "native_tests::", {})
-        commands.run.assert_not_called()
+        commands.run.side_effect = replies or [(0, "test result: ok. 1 passed")]
+        with compiled(smoke.WORKSPACE, smoke.PROVIDER_ROSTER, "culprit-mysql-provider"), redirect_stdout(io.StringIO()):
+            smoke.run_tests(commands, crate, selection, {}, **options)
+        return commands.run.call_args
+
+    def test_one_build_has_the_programs_and_features_of_all_the_engines(self):
+        words = smoke.build_arguments(["postgres", "mysql"])
+        self.assertEqual([after for flag, after in zip(words, words[1:]) if flag == "-p"], [
+            "culprit-workspace", "culprit-provider-roster", "culprit-postgres-provider", "culprit-mysql-provider"])
+        self.assertIn("--lib --test all --features", " ".join(words))
+        self.assertEqual(set(words[-1].split(",")), {
+            *(f"culprit-workspace/{feature}" for feature in ("store-adx", "recovery-azure", "postgres-native-tests", "mysql-native-tests")),
+            "culprit-postgres-provider/native-test-support"})
+
+    def test_only_the_fixture_with_log_files_gets_the_large_program_that_reads_them(self):
+        reader = ["-p", smoke.LOG_READER, "--lib", "--features", f"{smoke.LOG_READER}/analytical-delivery"]
+        self.assertEqual(smoke.build_arguments(["postgres"], [smoke.LOG_READER]), reader)
+        self.assertIn(smoke.LOG_READER, smoke.build_arguments(["postgres"], logs=True))
+
+    def test_somebody_who_names_a_test_only_waits_for_its_crate(self):
+        self.assertEqual(smoke.build_arguments(["mssql"], ["culprit-mssql-provider"] * 2), ["-p", "culprit-mssql-provider", "--lib"])
+        self.assertEqual(smoke.build_arguments(["mysql"], ["culprit-workspace"])[:5],
+                         ["-p", "culprit-workspace", "--lib", "--test", "all"])
+
+    def test_a_live_test_starts_in_the_program_that_holds_it_and_in_the_folder_of_its_crate(self):
+        for crate, selection, program in (
+                (smoke.WORKSPACE, "live_providers::native_telemetry_", "culprit-workspace/all"),
+                (smoke.WORKSPACE, "services::live_native_", "culprit-workspace/all"),
+                (smoke.WORKSPACE, smoke.MSSQL_UNSETTLED_TEST, "culprit-workspace/lib"),
+                ("culprit-mysql-provider", "read::native_tests::", "culprit-mysql-provider/lib")):
+            with self.subTest(selection=selection):
+                call = self.run_tests(crate, selection, skip=["slow::"])
+                self.assertEqual(call.args[0], [program, selection, "--ignored", "--test-threads=1", "--skip", "slow::"])
+                self.assertEqual(call.kwargs["cwd"], f"folder of {crate}")
+
+    def test_a_filter_of_the_roster_selects_only_the_engine_of_the_fixture(self):
+        for engine in smoke.ENGINES:
+            for selection in ("native_tests::", f"bindings::{engine}::native_tests::"):
+                call = self.run_tests(smoke.PROVIDER_ROSTER, selection, engine=engine)
+                self.assertEqual(call.args[0][1], f"bindings::{engine}::native_tests::")
+        with self.assertRaisesRegex(ValueError, "fixture's engine"):
+            self.run_tests(smoke.PROVIDER_ROSTER, "native_tests::")
 
     def test_a_successful_command_with_zero_cases_is_not_validation(self):
-        commands = Mock()
-        commands.run.return_value = (0, "test result: ok. 0 passed; 0 failed; 4 filtered out")
-        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "did not execute any"):
-            smoke.run_tests(commands, "culprit-yugabyte-provider", "missing-case", {})
+        with self.assertRaisesRegex(RuntimeError, "did not execute any"):
+            self.run_tests("culprit-mysql-provider", "missing-case", (0, "test result: ok. 0 passed; 0 failed; 4 filtered out"))
 
-    def test_a_failed_group_lets_the_others_run_and_fails_the_script_at_its_end(self):
-        commands = Mock()
-        commands.run.side_effect = [(101, "test result: FAILED. 3 passed; 1 failed"), (0, "test result: ok. 2 passed; 0 failed")]
-        with redirect_stdout(io.StringIO()), patch.object(smoke, "FAILED_TESTS", []) as failed:
+    def test_a_failed_filter_lets_the_others_run_and_fails_its_server_at_the_end(self):
+        replies = iter([(101, "test result: FAILED. 3 passed; 1 failed"), (0, "test result: ok. 2 passed; 0 failed")])
+        def server():
             for selection in ("first::", "second::"):
-                smoke.run_tests(commands, "culprit-mysql-provider", selection, {})
-            self.assertEqual((commands.run.call_count, failed), (2, ["culprit-mysql-provider first::"]))
-            with patch.object(smoke, "servers", return_value=[]), patch.object(smoke.signal, "signal"), \
-                    patch("sys.argv", ["smoke-providers.py", "mysql"]), self.assertRaisesRegex(RuntimeError, "first::"):
-                smoke.main()
+                self.run_tests("culprit-mysql-provider", selection, next(replies))
+        with self.assertRaises(RuntimeError) as failure:
+            smoke.failing_at_the_end(server)()
+        self.assertEqual(str(failure.exception), "Failed:\n  culprit-mysql-provider first::")
+        self.assertEqual(list(replies), [], "the second filter ran as well")
+        smoke.failing_at_the_end(lambda: None)()  # The next server starts without the failures of this one.
+
+    def test_the_build_comes_before_the_first_server_and_a_failed_server_fails_the_script(self):
+        steps = Mock()
+        steps.build.return_value, steps.pool.return_value = {}, ["mysql, provider"]
+        with patch.object(smoke, "test_programs", steps.build), patch.object(smoke, "side_by_side", steps.pool), \
+                patch.object(smoke.signal, "signal"), self.assertRaisesRegex(RuntimeError, "Failed: mysql, provider"), \
+                patch("sys.argv", ["smoke-providers.py", "--parallel", "3", "mysql", "mariadb-row-owners"]):
+            smoke.main()
+        self.assertEqual([call[0] for call in steps.mock_calls], ["build", "pool"])
+        steps.build.assert_called_once_with(smoke.build_arguments(["mysql"]))
+        chosen, lanes = steps.pool.call_args.args
+        self.assertEqual(lanes, 3)
+        self.assertEqual([(group.name, group.memory) for group in chosen], [
+            ("mysql, collector", 2), ("mysql, provider", 2), ("mariadb-row-owners", 1)])
+
+
+class ServerImages(unittest.TestCase):
+    """The images of a job come while it fetches its programs. Nobody would notice a wrong one, only the job would be slower."""
+
+    def test_the_images_of_a_fixture_are_those_that_its_servers_start(self):
+        class Started(Exception):
+            pass
+
+        for name in [*(fixture.name for fixture in smoke.FIXTURES), *smoke.SPECIAL_FIXTURES]:
+            if name in ("clickhouse-source", "yugabyte-cluster", "postgres-activity-cost"):
+                continue  # They have a script and a compose file of their own, and one compiles first.
+            started = set()
+
+            def start(database):
+                started.add(database.fixture.image)
+                raise Started
+
+            with self.subTest(fixture=name), patch.object(smoke.Database, "start", start), \
+                    patch.object(smoke.Commands, "run", return_value=(1, "nothing to remove")), redirect_stdout(io.StringIO()):
+                for group in smoke.groups(name, None):
+                    with self.assertRaises(Started):
+                        group.run()
+                self.assertEqual(started, set(smoke.images(name)))
+        image, = smoke.images("yugabyte-cluster")
+        self.assertIn(image, (Path(smoke.ROOT) / "dev/yugabyte/cluster.compose.yml").read_text())
+
+    def docker(self, present, ends):
+        """Docker with these images. A pull ends once its image is in `ends`, which says how."""
+        pulls = []
+
+        def pull(arguments, **_):
+            pulls.append(arguments[-1])
+            process = Mock()
+            process.poll = lambda: setattr(process, "returncode", ends.get(arguments[-1])) or process.returncode
+            return process
+
+        inspect = lambda arguments, **_: Mock(returncode=int(arguments[-1] not in present))
+        docker = patch.multiple(smoke.subprocess, Popen=pull, run=inspect)
+        docker.start()
+        self.addCleanup(docker.stop)
+        return pulls
+
+    def test_each_missing_image_is_pulled_once_and_no_server_starts(self):
+        pulls = self.docker({"postgres:18.6"}, {"mysql:8.4": 0, "clickhouse/clickhouse-server:26.8": 1})
+        with patch.object(smoke, "test_programs") as build, patch.object(smoke, "side_by_side") as servers, \
+                redirect_stdout(io.StringIO()) as output, \
+                patch("sys.argv", ["smoke-providers.py", "--pull", "--parallel", "3", "postgres", "mysql", "mysql-row-owners", "clickhouse-source"]):
+            smoke.main()
+        self.assertEqual(pulls, ["mysql:8.4", "clickhouse/clickhouse-server:26.8"])
+        self.assertRegex(output.getvalue(), "mysql:8.4: here after .*\n.*:26.8: missing after")
+        build.assert_not_called()
+        servers.assert_not_called()
+
+    def test_images_come_two_at_a_time_in_the_order_of_the_servers(self):
+        ends = {}
+        pulls = self.docker(set(), ends)
+        arriving = smoke.Images(["mysql", "postgres", "mariadb-11.8", "mysql-row-owners"])
+        with redirect_stdout(io.StringIO()):
+            self.assertFalse(arriving.here(["mysql:8.4"]))
+            self.assertEqual(pulls, ["mysql:8.4", "postgres:18.6"])
+            ends["postgres:18.6"] = 0
+            self.assertTrue(arriving.here(["postgres:18.6"]))
+            self.assertFalse(arriving.here(["mysql:8.4"]))
+            self.assertEqual(pulls, ["mysql:8.4", "postgres:18.6", "mariadb:11.8"])
+            # Whoever starts its server now sees what is wrong.
+            ends["mysql:8.4"] = 1
+            self.assertTrue(arriving.here(["mysql:8.4"]))
+            self.assertFalse(arriving.here(["postgres:18.6", "mariadb:11.8"]))
+
+
+class CompiledPrograms(unittest.TestCase):
+    def test_cargo_tells_each_program_and_the_folder_of_its_package(self):
+        def artifact(package_id, kind, name, executable, test=True):
+            return json.dumps({"reason": "compiler-artifact", "package_id": package_id, "manifest_path": "/repo/some/Cargo.toml",
+                               "target": {"kind": [kind], "name": name}, "profile": {"test": test}, "executable": executable})
+        lines = [artifact("path+file:///repo/culprit-workspace#0.7.4", "lib", "culprit_workspace", "/target/lib"),
+                 artifact("path+file:///repo/culprit-workspace#0.7.4", "test", "all", "/target/all"),
+                 artifact("path+file:///repo/mysql/provider#culprit-mysql-provider@0.7.4", "lib", "culprit_mysql_provider", "/target/mysql"),
+                 artifact("path+file:///repo/culprit-model#0.7.4", "lib", "culprit_model", None),
+                 artifact("path+file:///repo/culprit-macros#0.7.4", "proc-macro", "culprit_macros", "/target/macros"),
+                 artifact("path+file:///repo/culprit-cli#0.7.4", "bin", "culprit", "/target/culprit", test=False),
+                 json.dumps({"reason": "build-finished", "success": True})]
+        with patch.object(telemetry_fixture.subprocess, "run", return_value=Mock(stdout="\n".join(lines))) as cargo:
+            programs = telemetry_fixture.test_programs(["-p", "culprit-workspace"])
+        self.assertEqual({key: program.path for key, program in programs.items()}, {
+            ("culprit-workspace", "lib"): "/target/lib", ("culprit-workspace", "all"): "/target/all",
+            ("culprit-mysql-provider", "lib"): "/target/mysql", ("culprit-macros", "lib"): "/target/macros"})
+        self.assertEqual({str(program.folder) for program in programs.values()}, {"/repo/some"})
+        self.assertEqual(cargo.call_args.args[0][:4], ["cargo", "test", "--locked", "--no-run"])
+
+
+class SharedPrograms(unittest.TestCase):
+    """One build for many jobs. A program without what a job asks for would pass with fewer tests."""
+    BUILT = ["-p", "app", "-p", "store", "--lib", "--test", "all", "--features", "app/live,store/write"]
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name).resolve()
+
+    def built(self, programs, arguments=None):
+        """The folder that `pack` leaves behind. Each program is a script that writes down how it was started."""
+        compiled = {}
+        for package, target in programs:
+            source = self.folder / f"compiled-{package}-{target}"
+            source.write_text(f'#!/bin/sh\necho "{package} {target}: $@ in $(basename "$PWD")" >> {self.folder}/started\n'
+                              f'test {package} != broken\n')
+            source.chmod(0o755)
+            home = self.folder / "repo" / package
+            home.mkdir(parents=True, exist_ok=True)
+            compiled[package, target] = telemetry_fixture.Program(str(source), home)
+        with (patch.object(shared_tests, "ROOT", self.folder / "repo"), redirect_stdout(io.StringIO()),
+              patch.object(shared_tests, "test_programs", return_value=compiled), patch.object(subprocess, "run")):
+            shared_tests.build(self.folder / "shared", arguments or self.BUILT, copies=True)
+        return patch.dict(os.environ, {telemetry_fixture.SHARED: str(self.folder / "shared")})
+
+    def started(self, *arguments):
+        with (patch.object(telemetry_fixture, "ROOT", self.folder / "repo"), patch.object(shared_tests, "ROOT", self.folder / "repo"),
+              redirect_stdout(io.StringIO())):
+            shared_tests.run(list(arguments))
+        return (self.folder / "started").read_text().splitlines()
+
+    def test_a_job_gets_the_copies_without_compiling(self):
+        with self.built([("app", "lib"), ("app", "all"), ("store", "lib")]), patch.object(telemetry_fixture, "ROOT", Path("/here")):
+            programs = telemetry_fixture.test_programs(["-p", "app", "--lib", "--features", "live"])
+        self.assertEqual(programs["app", "lib"], (str(self.folder / "shared/app-lib"), Path("/here/app")))
+        self.assertEqual(len(programs), 3)
+
+    def test_what_the_shared_build_left_out_is_refused(self):
+        with self.built([("app", "lib")]):
+            for arguments, missing in ((["-p", "other", "--lib"], "packages: other"), (["-p", "app", "--bins"], "targets: bins"),
+                                       (["-p", "app"], f"targets: {telemetry_fixture.EVERY_TARGET}"),
+                                       (["-p", "app", "--lib", "--features", "live,tls"], "features: app/tls")):
+                with self.assertRaisesRegex(RuntimeError, re.escape(missing)):
+                    telemetry_fixture.test_programs(arguments)
+        with self.assertRaisesRegex(ValueError, "--release"):
+            telemetry_fixture.selection(["--release"])
+
+    def test_a_build_of_every_package_but_some_lacks_only_those(self):
+        with self.built([("app", "lib"), ("store", "lib")], ["--workspace", "--exclude", "slow", "--exclude", "large"]):
+            self.assertEqual(len(telemetry_fixture.test_programs(["-p", "app", "--lib"])), 2)
+            for arguments, missing in ((["-p", "slow"], "packages: slow"), (["--workspace", "--exclude", "large"], "packages: slow")):
+                with self.assertRaisesRegex(RuntimeError, re.escape(missing)):
+                    telemetry_fixture.test_programs(arguments)
+            self.assertEqual(self.started("--workspace", "--exclude", "slow", "--exclude", "large", "--exclude", "store"), ["app lib:  in app"])
+        with self.built([("app", "lib")]), self.assertRaisesRegex(RuntimeError, telemetry_fixture.EVERY_PACKAGE):
+            telemetry_fixture.test_programs(["--workspace", "--lib"])
+
+    def test_how_the_programs_are_compiled_is_not_what_they_hold(self):
+        fast = ["--config", ".cargo/simulated-days.toml"]
+        self.assertEqual(telemetry_fixture.selection([*fast, *self.BUILT]), telemetry_fixture.selection(self.BUILT))
+
+    def test_the_chosen_programs_run_in_the_folders_of_their_packages(self):
+        with self.built([("app", "lib"), ("app", "all"), ("store", "lib")]):
+            self.assertEqual(self.started("-p", "app", "--lib", "--", "reads", "--ignored"), ["app lib: reads --ignored in app"])
+
+    def test_a_program_that_was_not_copied_finds_the_library_of_rust(self):
+        with self.built([("app", "lib")]) as _, patch.object(shared_tests, "rust_libraries") as asked:
+            self.started("-p", "app", "--lib")
+            asked.assert_not_called()
+        folder = Path(shared_tests.rust_libraries().popitem()[1].split(os.pathsep)[0])
+        self.assertTrue(list(folder.glob("*std-*")), folder)
+
+    def test_the_others_still_run_after_one_has_failed(self):
+        with self.built([("broken", "lib"), ("store", "lib")], ["-p", "broken", "-p", "store", "--lib"]):
+            with self.assertRaisesRegex(RuntimeError, "Failed: broken lib$"):
+                self.started("-p", "broken", "-p", "store", "--lib")
+        self.assertIn("store lib:  in store", (self.folder / "started").read_text())
+
+    def test_finished_programs_are_not_built_again(self):
+        with patch.dict(os.environ, {telemetry_fixture.SHARED: "somewhere"}), self.assertRaisesRegex(RuntimeError, "nothing to compile"):
+            shared_tests.build(self.folder, self.BUILT, copies=False)
+
+
+@unittest.skipUnless(os.name == "posix", "a group is a forked process")
+class SideBySide(unittest.TestCase):
+    """The pool as a program of its own, because it answers signals and its groups are processes."""
+    PROGRAM = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from side_by_side import Group, side_by_side, uninterrupted
+events = Path(sys.argv[2])
+def group(name, memory=1, seconds=0.0, fails=False, waits=None):
+    def run():
+        (events / f"{name}-started").touch()
+        try:
+            while waits and not (events / waits).exists():
+                time.sleep(0.01)
+            time.sleep(seconds)
+            print("output of", name)
+            if fails:
+                raise RuntimeError(f"{name} is broken")
+        finally:
+            with uninterrupted():
+                (events / f"{name}-cleans").touch()
+                time.sleep(0.3)
+                (events / f"{name}-removed").touch()
+    return Group(name, memory, run)
+"""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.events = Path(directory.name)
+
+    def start(self, body):
+        process = subprocess.Popen([sys.executable, "-B", "-c", self.PROGRAM + body, str(Path(smoke.__file__).parent), str(self.events)],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(process.communicate)
+        self.addCleanup(process.kill)
+        return process
+
+    def wait_for(self, name):
+        deadline = time.monotonic() + 30
+        while not (self.events / name).exists():
+            self.assertLess(time.monotonic(), deadline, name)
+            time.sleep(0.01)
+
+    def test_a_broken_group_hides_no_other_and_each_output_stays_whole(self):
+        # `a` waits until `b` has cleaned up, so they only end when they run at the same time.
+        body = "print(side_by_side([group('a', waits='b-removed'), group('b', fails=True), group('c')], {}))"
+        output, _ = self.start(body.format(2)).communicate(timeout=60)
+        self.assertRegex(output, r"===== b: FAILED after \d+ seconds =====\noutput of b\n(?s:.*)RuntimeError: b is broken")
+        for name in "ac":
+            self.assertRegex(output, rf"===== {name}: passed after \d+ seconds =====\noutput of {name}\n")
+        self.assertTrue(output.endswith("['b']\n"), output)
+        output, _ = self.start("print(side_by_side([group('a', fails=True), group('b')], 1))").communicate(timeout=60)
+        self.assertRegex(output, r"output of a\n(?s:.*)RuntimeError: a is broken\noutput of b\n\['a'\]\n$")
+
+    def test_a_group_waits_for_the_memory_that_it_needs(self):
+        body = """
+def alone():
+    assert not (events / 'small-started').exists() or (events / 'small-removed').exists()
+print(side_by_side([group('small', 6, seconds=0.3), Group('large', 9, alone), Group('larger than all', 20, lambda: None)], 3, memory=14))"""
+        output, _ = self.start(body).communicate(timeout=60)
+        self.assertTrue(output.endswith("[]\n"), output)
+
+    def test_a_group_that_is_not_ready_lets_the_others_go_first(self):
+        body = """
+def late():
+    assert (events / 'early-removed').exists()
+print(side_by_side([Group('late', 1, late, lambda: (events / 'early-removed').exists()), group('early')], 2))"""
+        output, _ = self.start(body).communicate(timeout=60)
+        self.assertRegex(output, r"early: passed (?s:.*)late: passed (?s:.*)\[\]\n$")
+
+    def test_signals_stop_every_group_once_and_nothing_new_starts(self):
+        process = self.start("side_by_side([group('works', seconds=60), group('cleans'), group('next')], 2)")
+        self.wait_for("works-started")
+        self.wait_for("cleans-cleans")
+        # `timeout` signals its child and then the whole group of processes.
+        process.send_signal(smoke.signal.SIGTERM)
+        os.killpg(process.pid, smoke.signal.SIGTERM)
+        output, diagnostics = process.communicate(timeout=30)
+        self.assertIn("KeyboardInterrupt", diagnostics)
+        self.assertEqual(sorted(path.name for path in self.events.glob("*-removed")), ["cleans-removed", "works-removed"], output)
+        self.assertFalse((self.events / "next-started").exists())
 
 
 class GaleraSupervisor(unittest.TestCase):
@@ -1796,11 +1964,6 @@ class GaleraSupervisor(unittest.TestCase):
                 self.assertEqual(database.sql.call_count, 2)
                 database.test.assert_called_once()
 
-    def test_exact_native_galera_selection_uses_the_library_of_the_adapter(self):
-        from mariadb_galera_fixture import NATIVE_SELECTION
-        database = self.database()
-        database.verify([("culprit-provider-roster", NATIVE_SELECTION)])
-        database.test.assert_called_once_with("culprit-provider-roster", NATIVE_SELECTION, library=True, skip=None)
 
 
 class MySqlNativeAcceptance(unittest.TestCase):
@@ -1808,15 +1971,14 @@ class MySqlNativeAcceptance(unittest.TestCase):
         fixture = next(fixture for fixture in smoke.FIXTURES if fixture.name == source)
         return smoke.MySqlAcceptanceDatabase(fixture, policy)
 
-    def test_all_explicit_cases_share_library_selection_and_preserve_feature_boundaries(self):
+    def test_every_policy_runs_its_own_tests_with_its_receipts(self):
         for name, (source, policy) in smoke.MYSQL_ACCEPTANCE_CASES.items():
             with self.subTest(case=name):
                 database = self.database(source, policy)
                 with patch.object(database, "receipt_environment", return_value={"receipt": "owned"}), \
                      patch.object(database, "test") as execute:
                     database.verify()
-                execute.assert_called_once_with("culprit-workspace", policy.selection, library=True,
-                                                test_features=policy.test_features, environment={"receipt": "owned"})
+                execute.assert_called_once_with("culprit-workspace", policy.selection, environment={"receipt": "owned"})
         self.assertEqual(set(smoke.MYSQL_ACCEPTANCE_CASES), {
             "mysql-automatic-blocking", "mariadb-automatic-blocking", "mysql-metadata-context", "mariadb-metadata-context",
             "mysql-automatic-row-lock", "mariadb-automatic-row-lock",
@@ -1824,28 +1986,6 @@ class MySqlNativeAcceptance(unittest.TestCase):
             "mysql-automatic-recovery", "mariadb-automatic-recovery",
             "mysql-settings", "mariadb-settings", "mysql-settings-healthy", "mariadb-settings-healthy",
         })
-        self.assertNotIn("mysql-native-tests", smoke.NATIVE_TEST_FEATURES["culprit-workspace"])
-        self.assertEqual(smoke.MYSQL_METADATA_CONTEXT.test_features, ("mysql-native-tests",))
-
-    def test_both_policies_reach_the_real_command_builder_with_the_engine_library_and_exact_features(self):
-        for policy in (smoke.MYSQL_AUTOMATIC_BLOCKING, smoke.MYSQL_AUTOMATIC_ROW_LOCK, smoke.MYSQL_ROW_OWNERS, smoke.MYSQL_AUTOMATIC_RECOVERY, smoke.MYSQL_METADATA_CONTEXT, smoke.MYSQL_SETTINGS, smoke.MYSQL_SETTINGS_HEALTHY):
-            database = self.database("mysql", policy)
-            database.commands = Mock()
-            database.commands.run.return_value = (0, "test result: ok. 1 passed; 0 failed")
-            database.test_environment = Mock(return_value={"original": "environment"})
-            with patch.object(database, "receipt_environment", return_value={"receipt": "owned"}), \
-                 redirect_stdout(io.StringIO()):
-                database.verify()
-            call = database.commands.run.call_args
-            command = call.args[0]
-            self.assertEqual(command[:5], ["cargo", "test", "--locked", "-p", "culprit-workspace"])
-            self.assertIn("--lib", command)
-            self.assertNotIn("--test", command)
-            self.assertEqual(command[command.index("--features") + 1].split(","),
-                             ["collector", *policy.test_features])
-            self.assertIn(policy.selection, command)
-            self.assertIn("--ignored", command)
-            self.assertEqual(call.kwargs["env"], {"original": "environment", "receipt": "owned"})
 
     def test_other_versions_and_cross_policy_or_unrelated_selectors_refuse_before_receipts_or_test(self):
         for policy in (smoke.MYSQL_AUTOMATIC_BLOCKING, smoke.MYSQL_AUTOMATIC_ROW_LOCK, smoke.MYSQL_ROW_OWNERS, smoke.MYSQL_AUTOMATIC_RECOVERY, smoke.MYSQL_METADATA_CONTEXT, smoke.MYSQL_SETTINGS, smoke.MYSQL_SETTINGS_HEALTHY):

@@ -35,14 +35,15 @@ mod full_log;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataset::MssqlDataset;
     use crate::platform::EngineEdition;
-    use crate::source_read;
-    use culprit_protocol::DatasetFields;
 
     /// A dataset without a recipe compiles, and only a user who asks for it learns that nothing reads it.
+    #[ts_rs::writer]
     #[test]
     fn every_dataset_has_a_recipe_that_fills_it() {
+        use crate::{dataset::MssqlDataset, source_read};
+        use culprit_protocol::DatasetFields;
+
         let filled: Vec<_> = DECLARED
             .iter()
             .filter_map(|read| match read.selects {

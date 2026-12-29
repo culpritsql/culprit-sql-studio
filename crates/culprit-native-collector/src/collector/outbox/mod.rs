@@ -762,8 +762,8 @@ impl Files {
         Ok(Reservation { entry: capture, directory })
     }
     pub(crate) fn room(&self) -> Result<QueueRoom> {
-        let limits = self.journal.limits();
-        self.journal.with_conn(|conn| queue_room(conn, limits, self.store.kept))
+        let contents = self.journal.contents(DIAGNOSTIC_CONTROLLER_VERSION)?;
+        Ok(QueueRoom::of(contents, self.journal.limits(), self.store.kept))
     }
     /// What may leave now, oldest first. The originals of open incidents, and what later analyses would read beside
     /// their own capture, only leave when the queue needs their room.
@@ -1001,7 +1001,7 @@ fn read_identity(root: &Path) -> Result<Identity> {
     Ok(identity)
 }
 fn lock(path: &Path) -> Result<durable_fs::FileLock> {
-    durable_fs::own_file(path).map_err(|error| match error {
+    culprit_collector::journal_open::own_journal(path).map_err(|error| match error {
         durable_fs::OwnershipError::InvalidFile => locate_error!(problem(OutboxProblem::Integrity)),
         durable_fs::OwnershipError::Contended => locate_error!(problem(OutboxProblem::Locked)),
         durable_fs::OwnershipError::Io(error) => io_failure_at(locate_error!(storage()), &error, path),

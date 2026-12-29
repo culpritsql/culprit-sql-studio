@@ -8,6 +8,7 @@ use crate::capture_fixtures::{
     window::window,
 };
 use culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription;
+use futures_util::future::join_all;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -22,7 +23,8 @@ pub(super) async fn assert_shown_once(server: &Server, catalog: &SchemaCatalog, 
             let capture = Recovery::capture(server.client.destination(), catalog.digest(), source, rows, sequence);
             Scenario::new(server, capture).await.complete().await;
         }
-        for (view, shown) in [("Incidents", &case.shown[case.shown.len() - 1..]), ("IncidentHistory", case.shown)] {
+        let views = [("Incidents", &case.shown[case.shown.len() - 1..]), ("IncidentHistory", case.shown)];
+        let views = views.map(async |(view, shown)| {
             let query = format!(
                 "SELECT toUInt64(Revision) AS Revision,RulesVersion,toUInt64(dateDiff('day',fromUnixTimestamp64Nano({first}),InterpretationRecordedAt)) AS Day,ConfiguredRules,OtherAnalyses,arrayStringConcat(arraySort(OtherRulesVersions),',') AS OtherRules FROM FriendlySmoke{view}(resource='{label}',from=toDateTime64('2019-01-01',9,'UTC'),until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({until})) ORDER BY Revision"
             );
@@ -49,14 +51,16 @@ pub(super) async fn assert_shown_once(server: &Server, catalog: &SchemaCatalog, 
             });
             let expected = expected.collect::<Vec<_>>();
             assert_eq!(server.values(query, BTreeMap::new(), &columns).await, expected, "{view}: {}", case.name);
-        }
+        });
         let query = format!(
             "SELECT State,ConfiguredRules,toUInt64(Readings) AS Readings FROM FriendlySmokeAnswersAt(resource='{label}',window_from=toDateTime64('2019-01-01',9,'UTC'),window_until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({until})) WHERE Kind='incident'"
         );
         let columns = [("State", "String"), ("ConfiguredRules", "Bool"), ("Readings", "UInt64")];
         let configured = rules_version(case.shown[case.shown.len() - 1].rules, current) == current.rules_version;
         let expected = vec![vec![json!("complete"), json!(configured), json!(case.shown.len())]];
-        assert_eq!(server.values(query, BTreeMap::new(), &columns).await, expected, "{}", case.name);
+        let answers =
+            async { assert_eq!(server.values(query, BTreeMap::new(), &columns).await, expected, "{}", case.name) };
+        tokio::join!(join_all(views), answers);
     }
 }
 
@@ -75,7 +79,7 @@ pub(super) async fn assert_found_in_their_hours(
     }
     let time = |at: &str| format!("toDateTime64('{}',9,'UTC')", at.trim_end_matches('Z').replace('T', " "));
     let as_of = time("2020-01-09T00:00:00Z");
-    for ([from, until], hours, has_incident) in WINDOWS_WITH_HOURS {
+    let windows = WINDOWS_WITH_HOURS.into_iter().map(async |([from, until], hours, has_incident)| {
         let asked = window(from, until);
         let (from_time, until_time) = (time(&asked.from), time(&asked.until));
         let query = format!(
@@ -85,7 +89,8 @@ pub(super) async fn assert_found_in_their_hours(
         let found = server.values(query, BTreeMap::new(), &columns).await;
         let expected = [hours, hours, u64::from(has_incident)].map(|count| json!(count));
         assert_eq!(found, [expected], "from {from} to {until}");
-    }
+    });
+    join_all(windows).await;
     let whole = window(0, 48);
     let query = format!(
         "SELECT toUInt64(FoundOnDays) AS Days,toUInt64(toHour(FoundSince,'UTC')) AS Since FROM FriendlySmokeWarnings(resource='{label}',from={},until={},asof={as_of})",

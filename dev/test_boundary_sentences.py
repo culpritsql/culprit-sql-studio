@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from boundary_rust import RustSources
 from boundary_sentences import FORMATS, verify_stored_sentences
 
 
@@ -22,7 +23,11 @@ class StoredSentenceTests(unittest.TestCase):
         return path
 
     def verify(self, source, relative="crates/example/src/words.rs"):
-        verify_stored_sentences(self.root, [self.write(relative, source)])
+        path = self.write(relative, source)
+        try:
+            verify_stored_sentences(self.root, RustSources(self.root))
+        finally:
+            path.unlink()
 
     def test_a_formatted_text_is_refused_in_the_argument_and_in_its_variable(self):
         for source, said in (

@@ -3,7 +3,12 @@ use super::sink::*;
 use crate::delivery::evidence::PreparedRange;
 use crate::failing::{Failed, Failing, Fate, SharedFailing, Stage};
 use crate::failure::{io_failure, io_failure_at, journal_failure};
-use crate::{blocking_state::BlockingState, durable_fs, journal_open::other_version, quarantine};
+use crate::{
+    blocking_state::BlockingState,
+    durable_fs,
+    journal_open::{Writes, other_version},
+    quarantine,
+};
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::range::{RangeDomain, RangeManifest};
 use culprit_evidence::delivery::recovery::CommittedRange;
@@ -61,6 +66,7 @@ const COMPACT_RETIRED_QUERY: &str = "DELETE FROM delivery_manifests WHERE id IN 
 /// Looks at one range of each phase, unless many are being sent again.
 const UNSENT_QUERY: &str = "SELECT min((SELECT captured_at FROM deliveries WHERE phase=before.column1 AND json_extract(state,'$.times.dispatched_ms') IS NULL ORDER BY captured_at LIMIT 1)) FROM (VALUES('captured'),('committed'),('dispatch-pending')) AS before";
 const LONGEST_DUE_QUERY: &str = "SELECT id,manifest_bytes,json_extract(state,'$.retry_at_ms') FROM deliveries WHERE phase NOT IN ('retired','quarantined') AND json_extract(state,'$.retry_at_ms')<=?1 ORDER BY json_extract(state,'$.retry_at_ms'),ordinal LIMIT ?2";
+const NEXT_DUE_QUERY: &str = "SELECT json_extract(state,'$.retry_at_ms') FROM deliveries WHERE phase NOT IN ('retired','quarantined') ORDER BY json_extract(state,'$.retry_at_ms'),ordinal LIMIT 1";
 /// Looks at a fixed number of ranges, whatever the size of a backlog. The other query reaches the rest.
 const NEWEST_DUE_QUERY: &str = "SELECT id,manifest_bytes,json_extract(state,'$.retry_at_ms') FROM (SELECT ordinal,id,state,manifest_bytes FROM deliveries WHERE phase NOT IN ('retired','quarantined') ORDER BY ordinal DESC LIMIT 128) WHERE json_extract(state,'$.retry_at_ms')<=?1 ORDER BY ordinal DESC LIMIT ?2";
 fn storage() -> culprit_model::Error {
@@ -167,6 +173,7 @@ pub(super) struct DueRange {
 struct Journal {
     contract: Contract,
     connection: Connection,
+    writes: Writes,
     _owner: durable_fs::FileLock,
     /// When the oldest committed range was collected that there is no room for yet.
     without_room_ms: Option<i64>,
@@ -188,7 +195,7 @@ impl Journal {
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let owner = own(root)?;
-        let mut connection = crate::journal_open::open_writer(&path, storage)?;
+        let (mut connection, writes) = crate::journal_open::open_counted(&path, storage)?;
         configure(&connection)?;
         let tx = connection
             .transaction()
@@ -209,7 +216,7 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         durable_fs::sync_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
-        Ok(Self { contract, connection, _owner: owner, without_room_ms: None, lost: BTreeMap::new() })
+        Ok(Self { contract, connection, writes, _owner: owner, without_room_ms: None, lost: BTreeMap::new() })
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
         contract.validate()?;
@@ -225,7 +232,7 @@ impl Journal {
             return Err(locate_error!(error, "delivery.journal.format_supported"));
         }
         drop(preflight);
-        let connection = crate::journal_open::open_writer(&path, storage)?;
+        let (connection, writes) = crate::journal_open::open_counted(&path, storage)?;
         configure(&connection)?;
         let stored: String = connection
             .query_row("SELECT contract FROM identity", [], |row| row.get(0))
@@ -233,12 +240,13 @@ impl Journal {
         if decode::<Contract>(&stored)? != contract {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
-        Ok(Self { contract, connection, _owner: owner, without_room_ms: None, lost: BTreeMap::new() })
+        Ok(Self { contract, connection, writes, _owner: owner, without_room_ms: None, lost: BTreeMap::new() })
     }
     pub fn register<D: RangeDomain>(&mut self, range: &PreparedRange<D>) -> Result<()> {
         self.insert_range(range.manifest(), &range.directory, &State::default(), HydrationPriority::Current)
     }
-    fn check_store(&self, store_id: &str) -> Result<()> {
+    /// Whether the journal already belongs to this store. False if it doesn't belong to any yet.
+    fn check_store(&self, store_id: &str) -> Result<bool> {
         if !valid_digest(store_id) {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error(), "delivery.journal.store_id"));
         }
@@ -249,10 +257,12 @@ impl Journal {
         if existing.as_deref().is_some_and(|existing| existing != store_id) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
-        Ok(())
+        Ok(existing.is_some())
     }
     fn bind_store(&self, store_id: &str) -> Result<()> {
-        self.check_store(store_id)?;
+        if self.check_store(store_id)? {
+            return Ok(());
+        }
         self.connection
             .execute("UPDATE identity SET store_id=?1 WHERE store_id IS NULL", [store_id])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
@@ -623,6 +633,11 @@ impl Journal {
     /// The newest half first, then those that have waited longest since they were due. So neither a cold backlog nor a
     /// steady stream of new ranges holds up the other, and a range that isn't due takes nobody's place. A range that is
     /// `held` already has one.
+    fn next_due(&self) -> Result<Option<i64>> {
+        let failed = |error: rusqlite::Error| journal_failure(locate_error!(storage()), &error);
+        let mut next = self.connection.prepare_cached(NEXT_DUE_QUERY).map_err(failed)?;
+        next.query_row([], |row| row.get(0)).optional().map_err(failed)
+    }
     fn due(&self, now: i64, limit: u32, held: &[String]) -> Result<Vec<DueRange>> {
         if limit == 0 || limit > 128 {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
@@ -667,6 +682,7 @@ impl Journal {
 /// file lock or let another state transition pass a transaction whose outcome is still unknown.
 pub struct DeliveryJournal {
     state: BlockingState<Journal>,
+    writes: Writes,
     failing: SharedFailing,
 }
 #[derive(Clone)]
@@ -688,9 +704,9 @@ impl DeliveryJournal {
         DeliveryHealthReader { state: self.state.clone(), failing: self.failing.clone() }
     }
     fn from_journal(journal: Journal) -> Result<Self> {
-        let failing = journal.failing()?;
+        let (failing, writes) = (journal.failing()?, journal.writes.clone());
         let state = BlockingState::new(journal, || locate_error!(DeliveryProblem::Storage.error()));
-        Ok(Self { state, failing })
+        Ok(Self { state, writes, failing })
     }
     pub fn create(root: &Path, contract: Contract) -> Result<Self> {
         Journal::create(root, contract).and_then(Self::from_journal)
@@ -840,6 +856,13 @@ impl DeliveryJournal {
     pub(super) async fn due(&self, now: i64, limit: u32, held: Vec<String>) -> Result<Vec<DueRange>> {
         self.state.run(|| move |journal| journal.due(now, limit, &held)).await
     }
+    /// When the next range is due that isn't retired or quarantined, if there is one.
+    pub(super) async fn next_due(&self) -> Result<Option<i64>> {
+        self.state.run(|| |journal| journal.next_due()).await
+    }
+    pub(super) fn written(&self) -> u64 {
+        self.writes.so_far()
+    }
     pub async fn compact_retired(&self, limit: u32) -> Result<()> {
         if limit == 0 || limit > 128 {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
@@ -847,10 +870,13 @@ impl DeliveryJournal {
         self.state
             .run(|| {
                 move |journal| {
-                    journal
-                        .connection
-                        .execute(COMPACT_RETIRED_QUERY, params![encode(&DeliveryPhase::Retired)?, limit])
-                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                    let failed = |error: rusqlite::Error| journal_failure(locate_error!(storage()), &error);
+                    let tx = journal.connection.transaction().map_err(failed)?;
+                    let retired = params![encode(&DeliveryPhase::Retired)?, limit];
+                    // Nothing to compact is no write, or whoever waits for one would look again each time.
+                    if tx.execute(COMPACT_RETIRED_QUERY, retired).map_err(failed)? > 0 {
+                        tx.commit().map_err(failed)?;
+                    }
                     Ok(())
                 }
             })
@@ -1003,6 +1029,7 @@ mod health_tests {
             (COMPACT_RETIRED_QUERY, "INDEX retired_delivery", 2),
             (UNSENT_QUERY, "INDEX delivery_backlog", 0),
             (LONGEST_DUE_QUERY, "INDEX due_delivery", 2),
+            (NEXT_DUE_QUERY, "INDEX due_delivery", 0),
         ] {
             let mut statement = journal.connection.prepare(&format!("EXPLAIN QUERY PLAN {query}")).unwrap();
             let plan = statement

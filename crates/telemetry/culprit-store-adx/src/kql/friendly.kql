@@ -40,6 +40,12 @@ Reads
 | project RangeId,IsNewest,IsNewestOfSource,ChangesJudgedAt
 }
 
+.create-or-alter function $NListed(Names:dynamic) {
+// The names of a list that a query has worked out with `toscalar`. Kusto works out a query inside of `in (...)` again
+// wherever the filter stands, even if it is materialized, and these filters stand in each other. A list is there once.
+print RangeId=Names | mv-expand RangeId to typeof(string) | where isnotempty(RangeId)
+}
+
 $CHOSEN_READS
 
 .create-or-alter function $NNames(asof:datetime) {
@@ -79,15 +85,17 @@ $CHOSEN_CHANGES
 $CHOSEN_DEADLOCKS
 
 .create-or-alter function $NEpisodeRows(Episodes:(EpisodeId:string),asof:datetime) {
-let Ranges=CulpritIncidentsV1 | where EpisodeId in ((Episodes | project EpisodeId)) | distinct RangeId;
-$NChosenIncidents(Ranges,asof) | where EpisodeId in ((Episodes | project EpisodeId))
+let Asked=toscalar(Episodes | summarize make_set(EpisodeId));
+let Ranges=CulpritIncidentsV1 | where EpisodeId in (Asked) | distinct RangeId;
+$NChosenIncidents(Ranges,asof) | where EpisodeId in (Asked)
 }
 
 .create-or-alter function $NCompleteness(Ranges:(RangeId:string),asof:datetime) {
-let Incidents=$NChosenIncidents(Ranges,asof) | summarize IncidentRows=count() by RangeId;
-let Findings=$NChosenFindings(Ranges,asof) | summarize FindingRows=count() by RangeId;
-let Changes=$NChosenChanges(Ranges,asof) | summarize ChangeRows=count() by RangeId;
-$NHeaders(Ranges,asof)
+let Asked=toscalar(Ranges | summarize make_set(RangeId));
+let Incidents=$NChosenIncidents($NListed(Asked),asof) | summarize IncidentRows=count() by RangeId;
+let Findings=$NChosenFindings($NListed(Asked),asof) | summarize FindingRows=count() by RangeId;
+let Changes=$NChosenChanges($NListed(Asked),asof) | summarize ChangeRows=count() by RangeId;
+$NHeaders($NListed(Asked),asof)
 | lookup kind=leftouter Incidents on RangeId | lookup kind=leftouter Findings on RangeId | lookup kind=leftouter Changes on RangeId
 | extend OutputRowsComplete=coalesce(IncidentRows,0) == tolong(Header.counts.incidents) and coalesce(FindingRows,0) == tolong(Header.counts.findings) and coalesce(ChangeRows,0) == tolong(Header.counts.changes)
 }
@@ -313,10 +321,10 @@ $NFirstArrivals(Arrived) | where FirstArrivedAt >= window_from
 
 .create-or-alter function $NNewIncidentWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 let Arrived=materialize($NNewPublications(window_from,window_until,asof));
-let Episodes=materialize(CulpritIncidentsV1 | where (Revision == todecimal(1) or Lifecycle in ($MOMENTARY)) and RangeId in ((Arrived | project RangeId)) | distinct EpisodeId);
-let Eligible=materialize($NEpisodeRows(Episodes,asof));
-let Rows=materialize(Eligible
-    | join kind=inner ($NFirstArrivals(Eligible) | where FirstArrivedAt <= asof) on RangeId);
+let Episodes=toscalar(CulpritIncidentsV1 | where (Revision == todecimal(1) or Lifecycle in ($MOMENTARY)) and RangeId in ((Arrived | project RangeId)) | summarize make_set(EpisodeId));
+let Ranges=toscalar(CulpritIncidentsV1 | where EpisodeId in (Episodes) | summarize make_set(RangeId));
+let Rows=materialize($NEpisodeRows(($NListed(Episodes) | project EpisodeId=RangeId),asof)
+    | join kind=inner ($NFirstArrivals($NListed(Ranges)) | where FirstArrivedAt <= asof) on RangeId);
 let New=materialize(Rows
     | where Revision == todecimal(1) or Lifecycle in ($MOMENTARY)
     | extend HappenedAt=iff(Lifecycle in ($MOMENTARY),todatetime(NativeLastSeenAt),datetime(null))
@@ -354,12 +362,13 @@ Rows
 
 .create-or-alter function $NNewIncidents(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
 let Matches=$NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId;
-let New=materialize($NNewIncidentWindow(window_from,window_until,asof) | join kind=leftsemi Matches on ResourceId | extend Kind="incident");
-New
-| order by $WORST_FIRST
-| extend Rank=row_number(),Cases=toscalar(New | count)
+$NNewIncidentWindow(window_from,window_until,asof)
+| join kind=leftsemi Matches on ResourceId
+| extend Kind="incident"
+$RANKED
 | where Rank <= $MOST_NEW
 | project-away ResourceId,Kind
+| order by Rank asc
 }
 
 
@@ -377,7 +386,8 @@ let Stored=materialize($NNewestStates((CulpritIncidentsV1 | where ContractId == 
     | extend IsOver=Lifecycle in ($ENDED)
     | where not(IsOver) or LastNewsAt >= asof-$UNREAD_AFTER_DAYS*1d);
 let Over=Stored | where IsOver | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,Lifecycle,SaidAt;
-let SaidIn=CulpritIncidentsV1 | where EpisodeId in ((Over | project EpisodeId)) and Lifecycle in ($ENDED) | distinct RangeId;
+let OverEpisodes=toscalar(Over | summarize make_set(EpisodeId));
+let SaidIn=CulpritIncidentsV1 | where EpisodeId in (OverEpisodes) and Lifecycle in ($ENDED) | distinct RangeId;
 let Settled=$NChosenIncidents(SaidIn,asof) | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,Lifecycle,SaidAt=CollectedUntil;
 union (Stored | where not(IsOver) | project EpisodeId),
     (Over | join kind=leftanti Settled on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,Lifecycle,SaidAt | project EpisodeId)
@@ -465,28 +475,30 @@ Selected
 }
 
 .create-or-alter function $NNewFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
-let Matches=materialize($NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId);
+let Matched=toscalar($NResourceSelection(resource,asof) | project ResourceId);
 let Arrived=materialize($NNewPublications(window_from,window_until,asof));
-let Candidates=$NArrivals()
+let ArrivedReads=toscalar(Arrived | summarize make_set(RangeId));
+let Candidates=toscalar($NArrivals()
     | where SourceName == $ANALYSES and ArrivedAt < window_until and JudgedReadUntil >= window_from-$NEWS_HOURS*1h
-    | where ResourceId in ((Matches | project ResourceId))
-    | distinct RangeId;
-let AlertReads=$NAnalysisReads(asof) | where RangeId in ((Candidates | project RangeId));
+    | where isnotempty(Matched) and ResourceId == Matched
+    | summarize make_set(RangeId));
+let AlertReads=$NAnalysisReads(asof) | where RangeId in (Candidates);
 $ALERT_JUDGED_READS
 $OVERRULED_FINDINGS
-let Found=materialize($NChosenFindings(Arrived,asof)
+let Found=materialize($NChosenFindings($NListed(ArrivedReads),asof)
+    | where isnotempty(Matched) and ResourceId == Matched
     | join kind=leftanti OverruledFindings on RangeId,CaseId
     | extend ConfiguredRules=$NConfiguredInterpretation(Analyzer,RulesVersion)
-    | join kind=leftsemi Matches on ResourceId
     | join kind=inner Arrived on RangeId
     | where $IS_SERIOUS and JudgedReadUntil >= FirstArrivedAt-$NEWS_HOURS*1h);
-let Since=toscalar(Found | summarize min(JudgedReadUntil))-$NEWS_HOURS*1h;
-let Ranges=CulpritFindingsV1 | where CollectedUntil >= Since and CaseId in ((Found | project CaseId)) and $IS_SERIOUS | distinct RangeId;
-let Copies=materialize($NChosenFindings(Ranges,asof)
-    | where CaseId in ((Found | project CaseId)) and $IS_SERIOUS
+// What was found has arrived in the window, at most $NEWS_HOURS hours after it was judged. What is known counts as long before.
+let FoundCases=toscalar(Found | summarize make_set(CaseId));
+let Ranges=toscalar(CulpritFindingsV1 | where CollectedUntil >= window_from-2*$NEWS_HOURS*1h and CaseId in (FoundCases) and $IS_SERIOUS | summarize make_set(RangeId));
+let Copies=materialize($NChosenFindings($NListed(Ranges),asof)
+    | where CaseId in (FoundCases) and $IS_SERIOUS
     | project ResourceId,CaseId,Severity,RangeId,JudgedAt=coalesce(JudgedReadUntil,CollectedUntil));
 let Told=Copies
-    | join kind=inner ($NFirstArrivals(Copies) | where FirstArrivedAt < window_from) on RangeId
+    | join kind=inner ($NFirstArrivals($NListed(Ranges)) | where FirstArrivedAt < window_from) on RangeId
     | where JudgedAt >= FirstArrivedAt-$NEWS_HOURS*1h
     | project ResourceId,CaseId,ToldSeverity=array_index_of(dynamic([$SEVERITIES]),Severity),ToldFor=JudgedAt;
 let Known=Found
@@ -502,16 +514,16 @@ Found
 }
 
 .create-or-alter function $NNewHighFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
-let New=materialize($NNewFindings(resource,window_from,window_until,asof) | where Severity == "high"
-    | order by CaseId asc,$NEWEST_FIRST
-    | where row_number(1,CaseId != prev(CaseId)) == 1
-    | extend Kind="finding",SeenUntil=EndedAt
-    | project-away Revision,EndedAt,AnalysisId,RangeId,RowOrdinal);
-New
-| order by $WORST_FIRST
-| extend Rank=row_number(),Cases=toscalar(New | count)
+$NNewFindings(resource,window_from,window_until,asof)
+| where Severity == "high"
+| order by CaseId asc,$NEWEST_FIRST
+| where row_number(1,CaseId != prev(CaseId)) == 1
+| extend Kind="finding",SeenUntil=EndedAt
+| project-away Revision,EndedAt,AnalysisId,RangeId,RowOrdinal
+$RANKED
 | where Rank <= $MOST_NEW
 | project-away ResourceId,Kind,SeenUntil
+| order by Rank asc
 }
 
 .create-or-alter function $NNewHighFindingsDuring(resource:string,window_from:datetime,window_until:datetime) {
@@ -521,15 +533,14 @@ Selected
 }
 
 .create-or-alter function $NNewRegressions(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
-let New=materialize($NNewFindings(resource,window_from,window_until,asof) | where CheckId in ($REGRESSION_CHECKS)
-    | order by CaseId asc,$NEWEST_FIRST
-    | where row_number(1,CaseId != prev(CaseId)) == 1
-    | extend Kind="finding",SeenUntil=EndedAt
-    | project-away Revision,EndedAt,AnalysisId,RangeId,RowOrdinal);
-let Shown=materialize(New
-    | order by $WORST_FIRST
-    | extend Rank=row_number(),Cases=toscalar(New | count)
-    | where Rank <= $MOST_NEW);
+let Shown=materialize($NNewFindings(resource,window_from,window_until,asof)
+| where CheckId in ($REGRESSION_CHECKS)
+| order by CaseId asc,$NEWEST_FIRST
+| where row_number(1,CaseId != prev(CaseId)) == 1
+| extend Kind="finding",SeenUntil=EndedAt
+| project-away Revision,EndedAt,AnalysisId,RangeId,RowOrdinal
+$RANKED
+| where Rank <= $MOST_NEW);
 let Marks=Shown
     | project ResourceId,FindingId,JudgedFrom=OriginalObservedFrom,JudgedUntil=OriginalObservedUntil
     | join kind=inner ($NChangeRows(asof) | where ChangeKind in ("mark","index","setting","code","version")
@@ -561,12 +572,12 @@ CulpritDeadlocksV1NamespaceRows($CONTRACT,$STORE,$FROM,asof)
 }
 
 .create-or-alter function $NNewDeadlocks(window_from:datetime,window_until:datetime,asof:datetime) {
-let New=materialize($NNewPublications(window_from,window_until,asof));
-let Arrived=materialize(CulpritDeadlocksV1 | where RangeId in ((New | project RangeId)) | distinct ResourceId,SourceId,EventPosition,EventAt);
-let Ranges=CulpritDeadlocksV1 | where EventPosition in ((Arrived | project EventPosition)) | join kind=leftsemi Arrived on ResourceId,SourceId,EventPosition,EventAt | distinct RangeId;
-let Copies=materialize($NChosenDeadlocks(Ranges,asof) | join kind=leftsemi Arrived on ResourceId,SourceId,EventPosition,EventAt);
+let New=toscalar($NNewPublications(window_from,window_until,asof) | summarize make_set(RangeId));
+let Arrived=materialize(CulpritDeadlocksV1 | where RangeId in (New) | distinct ResourceId,SourceId,EventPosition,EventAt);
+let Ranges=toscalar(CulpritDeadlocksV1 | where EventPosition in ((Arrived | project EventPosition)) | join kind=leftsemi Arrived on ResourceId,SourceId,EventPosition,EventAt | summarize make_set(RangeId));
+let Copies=materialize($NChosenDeadlocks($NListed(Ranges),asof) | join kind=leftsemi Arrived on ResourceId,SourceId,EventPosition,EventAt);
 let Told=Copies
-    | join kind=inner ($NFirstArrivals(Copies)) on RangeId
+    | join kind=inner ($NFirstArrivals($NListed(Ranges))) on RangeId
     | summarize ArrivedAt=min(FirstArrivedAt) by ResourceId,SourceId,EventPosition,EventAt
     | where ArrivedAt >= window_from and ArrivedAt < window_until and EventAt >= ArrivedAt-$NEWS_HOURS*1h;
 Copies
@@ -598,8 +609,8 @@ $NNewestReads(asof)
 }
 
 .create-or-alter function $NFleetSummary(window_from:datetime,window_until:datetime,asof:datetime,max_age:timespan) {
-let Newest=$NNewestAnalyses(asof) | where IsNewest;
-let Meta=$NChosenReads(Newest,asof)
+let Newest=toscalar($NNewestAnalyses(asof) | where IsNewest | summarize make_set(RangeId));
+let Meta=$NChosenReads($NListed(Newest),asof)
     | project ResourceId,Engine,Environment,EnvironmentKnown=HasEnvironment,SourcePartition=SourceDescription.partition;
 let Findings=$NFindingWindow(window_from,window_until,asof)
     | where not(Inactive)

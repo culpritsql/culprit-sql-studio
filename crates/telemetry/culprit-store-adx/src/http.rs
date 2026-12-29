@@ -19,6 +19,8 @@ use zeroize::Zeroizing;
 
 const METADATA_BYTES: u64 = 64 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(45);
+/// Without TLS, only tests ask, and only this computer.
+const LOOPBACK_TIMEOUT: Duration = Duration::from_secs(135);
 /// ADX shows all rows of a batching window at once, so hundreds of ranges ask for their receipts together. With two
 /// requests at a time they stood in line.
 const MAX_PARALLEL_REQUESTS: usize = 4;
@@ -229,6 +231,6 @@ pub(crate) fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> Fa
 pub(crate) fn agent(https_only: bool) -> &'static ureq::Agent {
     static CLOUD: OnceLock<ureq::Agent> = OnceLock::new();
     static LOOPBACK: OnceLock<ureq::Agent> = OnceLock::new();
-    let cell = if https_only { &CLOUD } else { &LOOPBACK };
-    cell.get_or_init(|| culprit_http::direct_agent(https_only, HTTP_TIMEOUT))
+    let (cell, timeout) = if https_only { (&CLOUD, HTTP_TIMEOUT) } else { (&LOOPBACK, LOOPBACK_TIMEOUT) };
+    cell.get_or_init(|| culprit_http::direct_agent(https_only, timeout))
 }

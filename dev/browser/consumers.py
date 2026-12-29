@@ -77,7 +77,9 @@ def build_fleet_server(copy):
     if "workspace" not in tomllib.loads(manifest.read_text()):
         with manifest.open("a") as out:
             out.write('\n[workspace]\nexclude = ["vendor"]\n')
-    run("cargo", "build", "--locked", cwd=copy)
+    # This folder is built once and thrown away. Debug information and incremental files take a fifth of that build.
+    environment = os.environ | {"CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_INCREMENTAL": "0"}
+    run("cargo", "build", "--locked", cwd=copy, env=environment)
 
 
 def check_consumer(name, source, copy, archives, handoff):

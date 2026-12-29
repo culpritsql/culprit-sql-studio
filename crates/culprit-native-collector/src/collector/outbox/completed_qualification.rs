@@ -54,6 +54,7 @@ impl OutboxDelivery {
     ) -> Result<CompletedQualificationOriginal> {
         let read =
             CompletedCaptureRead::qualification(connection, attempt.clone(), collection, budget, cancellation.clone())?;
-        self.with_completed_capture(read, (), |original| Ok(CompletedQualificationOriginal { original })).await
+        self.with_completed_capture(read, (), Box::new(|original| Ok(CompletedQualificationOriginal { original })))
+            .await
     }
 }

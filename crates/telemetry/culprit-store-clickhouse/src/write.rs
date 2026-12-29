@@ -85,6 +85,12 @@ impl culprit_evidence::analytical::write_store::StoreWriteDestination for WriteD
         self.catalog.digest()
     }
 
+    /// Inserts are synchronous, so the answer to one comes when its rows can be read. Only a replica that is behind lacks
+    /// them for a moment.
+    fn visibility_expected_ms(&self) -> Option<u32> {
+        Some(0)
+    }
+
     fn open(self: Box<Self>) -> Result<OpenedStore> {
         let credential = self.credentials.password(&self.profile)?;
         let ingestion = Arc::new(ClickHouseIngestor::new(
