@@ -23,16 +23,17 @@ impl BlockingFixture {
         self.active()?;
         self.prepare_table().await?;
         self.start_schema_statement()?;
-        self.wait_for_ticket_cohort(false).await?;
+        self.wait_for_ticket_cohort(None).await?;
         self.active()?;
         let sql = format!("SELECT id FROM `{}` WHERE id=1", self.table);
         self.affected.as_mut().unwrap().start_workload(sql)?;
         Ok(())
     }
-    pub async fn wait_for_metadata_context(&mut self) -> Result<()> {
-        self.wait_for_ticket_cohort(true).await
+    /// The victim has waited for longer than this limit, by a clock of whole seconds.
+    pub async fn wait_for_metadata_context(&mut self, limit: Duration) -> Result<()> {
+        self.wait_for_ticket_cohort(Some(limit)).await
     }
-    async fn wait_for_ticket_cohort(&mut self, require_victim: bool) -> Result<()> {
+    async fn wait_for_ticket_cohort(&mut self, victim_waits_for: Option<Duration>) -> Result<()> {
         while self.oracle_observations < ORACLE_OBSERVATIONS {
             self.active()?;
             self.oracle_observations += 1;
@@ -43,9 +44,10 @@ impl BlockingFixture {
             );
             let observed: Option<(u64, u64, u64, u64)> = self.admin.one(&sql).await?;
             if observed.is_some_and(|(gate, holder, victim, seconds)| {
-                gate > 0 && holder > 0 && (!require_victim || victim > 0 && seconds >= 30)
+                let is_old = |limit| victim > 0 && Duration::from_secs(seconds) > limit;
+                gate > 0 && holder > 0 && victim_waits_for.is_none_or(is_old)
             }) {
-                if require_victim {
+                if victim_waits_for.is_some() {
                     self.native_relation_observed = true;
                 }
                 return Ok(());

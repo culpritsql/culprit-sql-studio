@@ -48,8 +48,6 @@ async fn same_owned_schema_queue_excludes_the_other_object_and_ended_request() {
 async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) -> Result<()> {
     require_active(cancellation)?;
     let (object, other) = fixture.start_schema_queue(cancellation).await?;
-    tokio::select! {_ = cancellation.cancelled()=>return Err(CollectionStop::Cancelled.error()),
-    _ = tokio::time::sleep(Duration::from_millis(1500))=>{}}
     require_active(cancellation)?;
     if fixture.any_worker_finished() {
         return Err(unexpected());

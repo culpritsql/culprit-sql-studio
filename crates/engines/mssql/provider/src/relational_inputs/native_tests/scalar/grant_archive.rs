@@ -109,8 +109,7 @@ fn capture_episode<'a>(
         let prime = probe.record(2, CacheExpectation::New).await;
         assert_context(&prime, ParameterValues::Same);
         fixture.start_actor().await?;
-        fixture.await_holder_first_row().await?;
-        fixture.pause().await?;
+        fixture.await_held_output().await?;
         owned_case::require_active(&cancellation)?;
         probe
             .observe_original_cache_context(
@@ -253,7 +252,7 @@ async fn capture_waiter(
         tokio::time::timeout(CONTROL_TIMEOUT, submitting.notified()).await.map_err(|_| CollectionStop::TimedOut.error())
     })
     .await?;
-    fixture.pause().await?;
+    Box::pin(fixture.await_queued_grant(actor)).await?;
     capture_original(archive, driver, ScalarGrantPoint::Waiter, &cancellation, native_work).await?;
     // The held stream is released only after the exact sealed holder and waiter have been qualified.
     let waiter = archive.waiter(actor, statement).await?;

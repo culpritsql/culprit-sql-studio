@@ -136,7 +136,7 @@ async fn a_stop_that_nobody_confirms_stays_unknown() {
     let (first, rest) = cut_row(9);
     let ended = [rest.clone(), DONE.to_vec()].concat();
     let unreadable = [&[0x7f, 1, 0, 21, 0, 0, 1, 0], &STOPPED[..]].concat();
-    for (name, then) in [
+    let cases = [
         ("closed at once", vec![Close]),
         ("closed in the row", vec![Part(rest), Close]),
         ("closed after the answer", vec![End(ended.clone()), Close]),
@@ -144,7 +144,12 @@ async fn a_stop_that_nobody_confirms_stays_unknown() {
         ("reset", vec![End(ended.clone()), Reset]),
         ("unreadable packet", vec![End(ended.clone()), Raw(unreadable)]),
         ("silent", vec![End(ended)]),
-    ] {
-        assert_eq!(stopped(first.clone(), then).await, UNKNOWN, "{name}");
+    ];
+    let cases = cases.map(|(name, then)| {
+        let first = first.clone();
+        async move { (name, stopped(first, then).await) }
+    });
+    for (name, ended) in futures_util::future::join_all(cases).await {
+        assert_eq!(ended, UNKNOWN, "{name}");
     }
 }

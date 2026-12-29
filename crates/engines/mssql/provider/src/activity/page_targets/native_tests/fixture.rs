@@ -125,6 +125,20 @@ impl Fixture {
         let config = self.connection_config(application);
         async move { crate::test_support::connect(&config, SessionKind::User).await }
     }
+    /// Waits until SQL Server lists this many such requests, and asks it in a session of its own.
+    #[cfg(feature = "native-test-support")]
+    pub(super) async fn until_requests(
+        &self,
+        such: &str,
+        expected: i64,
+        cancellation: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        use crate::test_support::{owned_case, until_requests};
+        let mut observer = self.client("page-fixture-observer").await?;
+        let seen = owned_case::until_cancelled(cancellation, until_requests(&mut observer, such, expected)).await;
+        owned_case::retire(observer).await?;
+        seen
+    }
     #[cfg(feature = "native-test-support")]
     pub(super) fn isolated_pool(&self, application: &str) -> Arc<Pool> {
         Arc::new(Pool::new(self.connection_config(application), None))

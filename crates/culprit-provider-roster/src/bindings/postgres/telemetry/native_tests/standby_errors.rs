@@ -18,8 +18,7 @@ const NEW_ERRORS: usize = 10;
 const LOCK: PostgresReplicationError =
     PostgresReplicationError::Recovery { conflict: PostgresRecoveryConflictKind::Lock };
 
-/// One cancelled query is normal on a standby. The standby gives every query 120 seconds before it cancels it, so both
-/// parts together take four minutes.
+/// One cancelled query is normal on a standby. This one cancels a query after a few seconds.
 #[tokio::test]
 #[ignore = "requires the owned physical PostgreSQL standby and its native recovery deadline"]
 async fn one_lock_conflict_stays_in_the_captures_and_ten_open_one_incident() {

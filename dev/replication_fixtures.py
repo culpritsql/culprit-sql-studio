@@ -4,8 +4,9 @@ from contextlib import ExitStack
 from ipaddress import IPv4Network
 import re
 import secrets
-import tempfile
 import time
+
+from side_by_side import uninterrupted
 
 
 RFC1918_NETWORKS = tuple(IPv4Network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -48,6 +49,7 @@ class OwnedNetwork:
     def __exit__(self, *exception):
         self.close()
 
+    @uninterrupted()
     def close(self):
         status, owner = self.commands.run(["docker", "network", "inspect", "--format",
                                            '{{index .Labels "' + self.label + '"}}', self.name], check=False)
@@ -130,38 +132,36 @@ exec postgres -D "$PGDATA" -c "cluster_name=$CULPRIT_REPLICATION_MARKER" "$@"
             "CULPRIT_PG_REPLICATION_PASSWORD": self.primary.password,
         }
         for crate, selection in selected_tests or [("culprit-provider-roster", "telemetry::native_tests::replication::")]:
-            self.primary.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
+            self.primary.test(crate, selection, environment=environment)
 
 
 class PostgresReadableRecovery(PostgresReplication):
     """The same disposable pair, with explicit fixture-only recovery delay and lock-table capacity."""
 
-    def __init__(self, primary, standby, owner_label):
+    def __init__(self, primary, standby, owner_label, *, delay=30):
+        # So many seconds a query may hold up the replay before the standby cancels it. PostgreSQL's own default is enough
+        # to ask who holds it up, and to ask again.
+        self.delay = delay
         capacity = ("-c", "max_connections=128", "-c", "max_locks_per_transaction=256",
                     "-c", "max_prepared_transactions=16")
         primary.options += list(capacity)
         super().__init__(primary, standby, owner_label, standby_options=(*capacity,
-                         "-c", "max_standby_streaming_delay=120s", "-c", "max_standby_archive_delay=120s"))
+                         "-c", f"max_standby_streaming_delay={delay}s", "-c", f"max_standby_archive_delay={delay}s"))
 
-    def verify(self, selected_tests=None):
+    def verify(self, tests):
         environment = {
             "CULPRIT_PG_REPLICATION_PRIMARY_PORT": self.primary.port,
             "CULPRIT_PG_REPLICATION_STANDBY_PORT": self.standby.port,
             "CULPRIT_PG_REPLICATION_NONCE": self.nonce,
             "CULPRIT_PG_REPLICATION_PASSWORD": self.primary.password,
             "CULPRIT_PG_RECOVERY_FIXTURE": "owned-physical-standby",
+            "CULPRIT_PG_RECOVERY_DELAY_SECONDS": str(self.delay),
             "CULPRIT_PREVIEW_PG_DATABASE": self.standby.fixture.database,
             "CULPRIT_PREVIEW_PG_PORT": self.standby.port,
             "CULPRIT_PREVIEW_PG_PASSWORD": self.primary.password,
         }
-        tests = selected_tests or [
-            ("culprit-workspace", "source_host::tests::monitoring::native_tests::readable_secondary::"),
-            ("culprit-provider-roster", "telemetry::native_tests::standby_errors::"),
-        ]
         for crate, selection in tests:
-            with tempfile.TemporaryDirectory(prefix="culprit-postgres-") as directory:
-                self.primary.test(crate, selection, library=True,
-                                  environment=environment | {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory})
+            self.primary.test(crate, selection, environment=environment)
 
 
 class MySqlReplication:
@@ -252,4 +252,4 @@ class MySqlReplication:
                 "off" if "--performance-schema=OFF" in self.database.options else "on",
         }
         for crate, selection in selected_tests or [("culprit-provider-roster", "real_server::channel_replication::")]:
-            self.database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
+            self.database.test(crate, selection, environment=environment)

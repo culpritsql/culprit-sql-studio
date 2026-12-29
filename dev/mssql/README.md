@@ -21,9 +21,11 @@ python3 -B dev/smoke-providers.py mssql --test culprit-mssql-provider native_tes
 These cases compare Query Store fragments with interactive projections, validate native operational units, exercise cancellation and work accounting, and inspect session setup tags and safety settings on the server. The default SQL Server smoke run includes them in CI.
 
 The ordinary SQL2022 fixture excludes cases with different native prerequisites. Linux CI runs these
-supported cases separately on the same existing runner, each with a fresh nonce and normal cleanup:
+supported cases in one job of their own, each with its own server, a fresh nonce and normal cleanup:
 
 ```sh
+python3 -B dev/smoke-providers.py mssql-fresh-server  # contended writers and a refused connection; both count what the server has seen
+python3 -B dev/smoke-providers.py mssql-worker-starvation  # takes all workers of its server
 python3 -B dev/smoke-providers.py mssql-empty-catalog  # no smoke table or prior application workload
 python3 -B dev/smoke-providers.py mssql-database-counters  # fresh namespace; strict native name-collision proof
 python3 -B dev/smoke-providers.py mssql-fulltext      # matching mssql-server-fts package, verified after restart

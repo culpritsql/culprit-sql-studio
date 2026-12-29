@@ -25,6 +25,12 @@ impl PageFixture<'_> {
     pub async fn start_schema_queue(&mut self, cancellation: &CancellationToken) -> Result<(i64, i64)> {
         let objects = setup(self.0, cancellation).await?;
         start_actors(self.0, cancellation).await?;
+        // Both changes wait for the holder, and the reader has waited behind its own for half a second.
+        let such = format!(
+            "s.program_name IN (N'{GATE_APP}',N'{OTHER_APP}',N'{VICTIM_APP}') AND r.wait_type LIKE N'LCK[_]M[_]%' \
+             AND r.wait_time>=500"
+        );
+        self.0.until_requests(&such, 3, cancellation).await?;
         Ok(objects)
     }
 

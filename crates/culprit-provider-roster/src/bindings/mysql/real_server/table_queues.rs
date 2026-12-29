@@ -3,13 +3,17 @@
 use super::*;
 use culprit_model::coverage::UnreadAnswer;
 use culprit_mysql_knowledge::lock_capture::{METADATA_INSTRUMENT_SQL, metadata_locks_not_listed};
+use std::time::Instant;
 
 const INSTRUMENT: &str =
     "UPDATE performance_schema.setup_instruments SET ENABLED='{}', TIMED='{}' WHERE NAME='wait/lock/metadata/sql/mdl'";
 
-/// What the process list calls somebody who waits for a table, and somebody who reads one.
-const WAITS: &str = "'Waiting for table metadata lock'";
-const READS: &str = "'executing','Sending data'";
+/// What the process list says of somebody who waits for a table, and of somebody who reads one.
+pub(super) const WAITS: &str = "STATE='Waiting for table metadata lock'";
+const READS: &str = "STATE IN ('executing','Sending data')";
+
+/// The server says in whole seconds how long somebody has waited for a table, so this takes a second longer.
+pub(super) const WORTH_AN_INCIDENT: Duration = super::WORTH_AN_INCIDENT.saturating_add(Duration::from_secs(1));
 
 /// What the answer to the incident's question says that this session runs, or ran last.
 fn statement_of(answer: &Captured, session: &str) -> Option<String> {
@@ -21,6 +25,38 @@ fn statement_of(answer: &Captured, session: &str) -> Option<String> {
         _ => None,
     });
     runs.or_else(|| ran_last(answer, session))
+}
+
+/// A poll that found all of these waiting for a table, and how long it took. MariaDB wakes each of them once a second, to
+/// see whether its client is still there. A poll that comes just then is right not to call that session blocked, so another
+/// one is taken.
+pub(super) async fn poll_while_all_wait(
+    fixture: &OwnedServer,
+    captures: &mut OwnedCaptures,
+    label: &str,
+    sessions: &[u32],
+) -> (Box<Captured>, Duration) {
+    for _ in 0..5 {
+        let began = Instant::now();
+        let polled = fixture.capture_request(captures, label, poll()).await;
+        let took = began.elapsed();
+        let waiting: BTreeSet<_> =
+            polled.records.iter().filter_map(|record| waits_for_a_table(&record.record)).collect();
+        let awake: Vec<_> = sessions.iter().filter(|session| !waiting.contains(&session.to_string())).collect();
+        if awake.is_empty() {
+            return (polled, took);
+        }
+        println!("{label}: a poll found {awake:?} awake");
+        tokio::time::sleep(NEXT_POLL).await;
+    }
+    panic!("{label}: five polls in a row found somebody awake");
+}
+
+/// The session, if the server says that it waits for a table.
+fn waits_for_a_table(record: &TelemetryRecord) -> Option<String> {
+    let TelemetryRecord::Activity(row) = record else { return None };
+    let state = row.wait.as_ref()?.native_type.as_ref()?;
+    (WAITS == format!("STATE='{state}'")).then(|| row.key.session.id.clone())
 }
 
 /// Turns the server's list of such locks on or off, and says what it was before.
@@ -89,36 +125,14 @@ impl Queue {
     }
 
     async fn add_readers(&mut self, fixture: &OwnedServer, readers: usize) {
-        for _ in 0..readers {
-            self.add(fixture, "SELECT SUM(n) FROM culprit_queues".into()).await;
-        }
+        self.add_many(fixture, readers, "SELECT SUM(n) FROM culprit_queues").await;
         self.until_everybody(WAITS, fixture).await;
-    }
-
-    /// Waits until the server says it of each of them. On a busy machine that takes hundreds of sessions several seconds,
-    /// and a poll that comes earlier is right not to call them blocked.
-    async fn until_everybody(&self, states: &str, fixture: &OwnedServer) {
-        let ids = self.waiters.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-        let count =
-            format!("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID IN ({ids}) AND STATE IN ({states})");
-        let (mut control, everybody) = (fixture.control().await, self.waiters.len());
-        let mut there = 0;
-        for _ in 0..600 {
-            there = control.query_first::<usize, _>(&count).await.unwrap().unwrap();
-            if there == everybody {
-                return control.disconnect().await.unwrap();
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("{there} of {everybody} are in {states} after a minute");
     }
 
     /// The change comes last. As soon as it's gone, the others don't wait any more.
     async fn kill_the_waiters(&mut self, control: &mut Conn) {
-        for id in self.waiters.drain(..).rev() {
-            control.query_drop(format!("KILL {id}")).await.unwrap();
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        let last_first: Vec<_> = self.waiters.drain(..).rev().collect();
+        kill(control, &last_first).await;
     }
 }
 
@@ -139,9 +153,9 @@ async fn everybody_behind_a_change_of_a_table_is_one_incident_that_names_who_for
         let (mut checkpoint, mut first): (Option<DiagnosticCheckpoint>, Option<String>) = (None, None);
         let mut ran = BTreeSet::new();
         for sample in 1..=3 {
-            tokio::time::sleep(Duration::from_millis(2_200)).await;
+            tokio::time::sleep(if sample == 1 { WORTH_AN_INCIDENT } else { NEXT_POLL }).await;
             let case = format!("{in_the_way:?}, {readers} readers, poll {sample}");
-            let polled = fixture.capture_request(&mut captures, "table-queues", poll()).await;
+            let (polled, _) = poll_while_all_wait(&fixture, &mut captures, "table-queues", &line.waiters).await;
             assert_eq!(waits_for(&polled, &change), holder, "{case}: the change");
             for reader in &line.waiters[1..] {
                 let ahead = waits_for(&polled, &reader.to_string());
@@ -194,8 +208,9 @@ async fn without_the_list_of_table_locks_everybody_is_in_one_incident_that_goes_
             list_table_locks(&mut control, "YES").await;
             line.add_readers(&fixture, 5).await;
         }
-        tokio::time::sleep(Duration::from_millis(2_200)).await;
-        let polled = fixture.capture_request(&mut captures, "without-the-list", poll()).await;
+        // What is new has to wait for so long that it would be worth an incident of its own.
+        tokio::time::sleep(if matches!(sample, 1 | 3) { WORTH_AN_INCIDENT } else { NEXT_POLL }).await;
+        let (polled, _) = poll_while_all_wait(&fixture, &mut captures, "without-the-list", &line.waiters).await;
         let coverage = &polled.source().unwrap().observation.activity().unwrap().coverage;
         let refused = (sample < 3).then(|| UnreadAnswer::Refused(Box::new(metadata_locks_not_listed())));
         assert_eq!(coverage.unread_blockers, Vec::from_iter(refused), "poll {sample}");
@@ -217,8 +232,8 @@ async fn without_the_list_of_table_locks_everybody_is_in_one_incident_that_goes_
     }
     line.end().await;
     next.change_the_table(&fixture, 20).await;
-    tokio::time::sleep(Duration::from_millis(2_200)).await;
-    let polled = fixture.capture_request(&mut captures, "without-the-list", poll()).await;
+    tokio::time::sleep(WORTH_AN_INCIDENT).await;
+    let (polled, _) = poll_while_all_wait(&fixture, &mut captures, "without-the-list", &next.waiters).await;
     let update = incidents(&polled, checkpoint.as_ref());
     assert_eq!(blamed(&update.checkpoint), BTreeSet::from([next.holder.id().to_string()]));
     ids.extend(update.checkpoint.episodes.iter().map(|episode| episode.id.clone()));

@@ -11,9 +11,9 @@ python3 -B dev/smoke-providers.py yugabyte yugabyte-cluster
 ## Manual single-node checks
 
 ```sh
-docker run --rm -d --name culprit-yugabyte-provider --cpus 3 --memory 6g \
+docker run --rm -d --name culprit-yugabyte-provider --cpus 3 --memory 3g \
   -p 127.0.0.1:55434:5433 \
-  yugabytedb/yugabyte@sha256:e604d9e273a1fc3fccaf6ecbfe6ac6e3b93d2b4f06a075c461e3d73676d183fc \
+  yugabytedb/yugabyte@sha256:b6dba322c7340e1a87affd9b4715fa938354b6ab81b0b0833b07f6b5d085e274 \
   bin/yugabyted start --background=false --callhome=false \
   --tserver_flags=memory_limit_hard_bytes=2147483648,backfill_index_rate_rows_per_sec=1000 \
   --master_flags=memory_limit_hard_bytes=536870912

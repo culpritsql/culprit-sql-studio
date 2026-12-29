@@ -1,6 +1,8 @@
 //! What a poll costs while nobody waits, and while hundreds of sessions wait for a row or behind a change of a table.
-use super::{table_queues::list_table_locks, *};
-use std::time::Instant;
+use super::{
+    table_queues::{self, list_table_locks, poll_while_all_wait},
+    *,
+};
 
 const POLLS: usize = 8;
 
@@ -37,18 +39,27 @@ async fn names_the_holder_however_many_wait(lock: &str) {
             ("table", 1..) => Queue::behind_a_change(&fixture, waiters - 1).await,
             _ => Queue::behind_row(&fixture, 1, waiters).await,
         };
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Nobody has to wait for a server on which nobody waits.
+        if waiters > 0 {
+            let (waits, worth_an_incident) = match lock {
+                "table" => (table_queues::WAITS, table_queues::WORTH_AN_INCIDENT),
+                _ => (WORKS, WORTH_AN_INCIDENT),
+            };
+            line.until_everybody(waits, &fixture).await;
+            tokio::time::sleep(worth_an_incident).await;
+        }
+        // Whoever comes later waits for the change, and only that one waits for the holder.
+        let change = if lock == "table" { line.waiters.get(..1).unwrap_or_default() } else { &[] };
         let from = server_time(&mut control).await;
         let (mut took, mut queries) = (Vec::new(), BTreeSet::new());
         for _ in 0..POLLS {
-            let began = Instant::now();
-            let polled = fixture.capture_request(&mut captures, "poll-cost", poll()).await;
-            took.push(began.elapsed().as_millis());
+            let (polled, time) = poll_while_all_wait(&fixture, &mut captures, "poll-cost", change).await;
+            took.push(time.as_millis());
             queries.insert(polled.manifest.source_queries);
             let expected = (waiters > 0).then(|| line.holder.id().to_string()).into_iter().collect();
             let blamed = blamed(&incidents(&polled, None).checkpoint);
             assert_eq!(blamed, expected, "{version}, {waiters} waiting for the {lock}");
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            tokio::time::sleep(NEXT_POLL).await;
         }
         let until = server_time(&mut control).await;
         took.sort_unstable();

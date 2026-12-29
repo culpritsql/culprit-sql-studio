@@ -63,8 +63,9 @@ impl OriginalTarget {
     }
 
     fn install_sql(&self, path: &str) -> String {
+        let dispatch = dispatch_sql(1);
         format!(
-            "{STOP}{DROP_TARGET}ALTER EVENT SESSION [system_health] ON SERVER ADD TARGET package0.event_file(SET {});{START}{STOP}{START}",
+            "{STOP}{DROP_TARGET}{dispatch}ALTER EVENT SESSION [system_health] ON SERVER ADD TARGET package0.event_file(SET {});{START}{STOP}{START}",
             self.options.with_filename(path)
         )
     }
@@ -104,15 +105,30 @@ async fn owned_batch(fixture: &OwnedSourceFixture, sql: &str) -> Result<()> {
     .map_err(|_| CollectionStop::CancellationUnconfirmed.error())?
 }
 
-async fn plant_deadlock(fixture: &OwnedSourceFixture) -> Result<()> {
+async fn plant_deadlock(fixture: &OwnedSourceFixture, from: &str, file_stem: &str) -> Result<()> {
     owned_batch(
         fixture,
         &format!("CREATE TABLE {TABLE}(id int NOT NULL PRIMARY KEY,n int);INSERT {TABLE} VALUES(1,0),(2,0);"),
     )
     .await?;
     collide(fixture).await?;
+    owned_batch(fixture, &await_report(from, file_stem)).await?;
     // Only this disposable fixture's target is flushed. The configured-file collector never reads target_data or does DDL.
     owned_batch(fixture, &format!("{STOP}{START}")).await
+}
+
+/// SQL Server often writes its report only after the victim got its error, and a stopped session wouldn't get it any more.
+fn await_report(from: &str, file_stem: &str) -> String {
+    let files = culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::quote(file_stem);
+    format!(
+        "DECLARE @until datetime2=DATEADD(second,4,SYSUTCDATETIME());
+        WHILE NOT EXISTS(SELECT 1 FROM sys.fn_xe_file_target_read_file(N'{files}*.xel',NULL,NULL,NULL)
+            WHERE object_name=N'xml_deadlock_report' AND CAST(timestamp_utc AS datetime2)>=CONVERT(datetime2,N'{from}',127))
+        BEGIN
+            IF SYSUTCDATETIME()>@until THROW 50000,N'SQL Server wrote no report about the deadlock',1;
+            WAITFOR DELAY '00:00:00.050';
+        END"
+    )
 }
 
 async fn collide(fixture: &OwnedSourceFixture) -> Result<()> {
@@ -133,7 +149,8 @@ async fn collide(fixture: &OwnedSourceFixture) -> Result<()> {
     let completed =
         (first_result.is_ok() && victim(&second_result)) || (second_result.is_ok() && victim(&first_result));
     drop((first, second));
-    if completed { Ok(()) } else { Err(invalid_data()) }
+    assert!(completed, "SQL Server has to end one of both transactions: {first_result:?}, {second_result:?}");
+    Ok(())
 }
 
 /// How the event session names its file. SQL Server accepts all three.
@@ -151,7 +168,6 @@ pub enum EventFile {
 pub struct Fixture {
     pub(crate) admitted: OwnedSourceFixture,
     pub(crate) from: String,
-    #[cfg(test)]
     pub(crate) file_stem: String,
     additional_sessions: Vec<String>,
 }
@@ -269,18 +285,12 @@ pub async fn run<T>(
         #[cfg(feature = "native-test-support")]
         EventFile::InFolder => (format!("{stem}/{stem}.xel"), false),
     };
-    let mut fixture = Fixture {
-        admitted,
-        #[cfg(test)]
-        file_stem,
-        from: String::new(),
-        additional_sessions: vec![],
-    };
+    let mut fixture = Fixture { admitted, file_stem, from: String::new(), additional_sessions: vec![] };
     fixture.from = fixture.native_time().await?;
     let outcome = AssertUnwindSafe(async {
         fixture.batch(&original.install_sql(&path)).await?;
         if readable {
-            plant_deadlock(&fixture.admitted).await?;
+            plant_deadlock(&fixture.admitted, &fixture.from, &fixture.file_stem).await?;
         }
         work(&mut fixture).await
     })

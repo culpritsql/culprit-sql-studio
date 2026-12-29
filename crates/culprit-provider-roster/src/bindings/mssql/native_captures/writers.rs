@@ -34,8 +34,9 @@ fn invalid(reason: &str) -> Error {
 }
 
 /// The writers wait for their page only now and then, and three reads in a row have to meet the same wait. A busy machine
-/// needs many attempts for that. The first one that meets it ends the search, so more time doesn't weaken the proof.
-const QUALIFICATION_DEADLINE: Duration = Duration::from_secs(60);
+/// needs many attempts for that: usually 6 seconds' worth, once 58. The first one that meets it ends the search, so more
+/// time doesn't weaken the proof.
+const QUALIFICATION_DEADLINE: Duration = Duration::from_secs(120);
 /// The last attempt and the last wave of writers may still run when the search is over.
 const LAST_ATTEMPT: Duration = Duration::from_secs(15);
 const NO_WAITER_BACKOFF: Duration = Duration::from_millis(25);

@@ -225,4 +225,4 @@ class MySqlGroupReplication:
             f"owner checks {self.owner_checks}; native observations {self.online_observations}", flush=True,
         )
         for crate, selection in selected_tests or [("culprit-provider-roster", POSITIVE_SELECTION)]:
-            self.database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
+            self.database.test(crate, selection, environment=environment)

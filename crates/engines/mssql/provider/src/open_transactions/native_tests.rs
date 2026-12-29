@@ -206,7 +206,8 @@ async fn native_tempdb_comparable_interventions_distinguish_internal_sort_user_t
         batch(&mut temp_actor, "WAITFOR DELAY '00:00:02';DROP TABLE #staged").await;
         temp_actor
     });
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    let such = format!("r.session_id={temp_spid} AND r.wait_type=N'WAITFOR'");
+    crate::test_support::until_requests(&mut admin, &such, 1).await.unwrap();
     let (task_snap, _) = {
         let provider = crate::test_support::scan_provider(pool.clone(), "127.0.0.1", port);
         culprit_mssql_knowledge::scan::areas::task_space::collect(&crate::collect::Scan(&provider), true).await

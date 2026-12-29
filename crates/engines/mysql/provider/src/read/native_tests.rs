@@ -65,9 +65,12 @@ async fn a_native_reader_retires_under_backpressure_without_waiting_for_the_cons
     );
     reader.begin_stream("WITH RECURSIVE n AS (SELECT 1 AS value UNION ALL SELECT value+1 FROM n WHERE value<100) SELECT value FROM n",
         vec![], 101).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !reader.active.as_ref().unwrap().is_finished() {
+        assert!(tokio::time::Instant::now() < deadline, "the native owner remained blocked on page delivery");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert!(reader.streaming.is_some(), "the consumer must still own its receiver");
-    assert!(reader.active.as_ref().unwrap().is_finished(), "the native owner remained blocked on page delivery");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
 }
@@ -431,36 +434,41 @@ async fn sleep(connector: Connector, journal: Arc<dyn SessionJournal>) -> Source
     assert!(reader.read(&sql, vec![], 1).await.is_err());
     reader.close().await
 }
-/// The second one sends to a client that no longer reads. The limit doesn't end that, and `net_write_timeout` does.
+async fn limited(sql: &str, port: u16, journal: Arc<dyn SessionJournal>) -> SourceShutdown {
+    let connector = login(lost_read::Login::Limited, port);
+    connector.sessions.keep_in(journal);
+    // The server gets nine tenths of the time that the client waits.
+    let waits = (lost_read::LIMIT.as_millis() as u32 * 10).div_ceil(9);
+    let budget = CollectionBudget { statement_timeout_ms: waits, page_bytes: 8 << 20, ..Default::default() };
+    assert_eq!(statement_limit(&budget), lost_read::LIMIT);
+    let mut reader = ReadSession::new(Arc::new(connector), budget, Scope::Server);
+    assert!(reader.read(sql, vec![], 100_000).await.is_err());
+    reader.close().await
+}
+/// `max_execution_time` ends the first one, and `net_write_timeout` the second one.
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn native_cut_reads_end_at_the_limit_that_the_server_confirmed() {
-    use lost_read::Login::Limited;
     let port = connection_spec(None).port.unwrap();
-    // Not the usual minute, so the value has to come from the server.
-    set_sending_limit(20).await;
-    let sending = "SELECT REPEAT('x',10000) AS filler,SLEEP(0.005) AS pause FROM information_schema.COLUMNS a,information_schema.COLUMNS b";
-    for sql in ["SELECT SLEEP(600)", sending] {
-        let read = async |port, journal| {
-            let connector = login(Limited, port);
-            connector.sessions.keep_in(journal);
-            // The server gets nine tenths of the time that the client waits.
-            let waits = (lost_read::LIMIT.as_millis() as u32 * 10).div_ceil(9);
-            let budget = CollectionBudget { statement_timeout_ms: waits, page_bytes: 8 << 20, ..Default::default() };
-            assert_eq!(statement_limit(&budget), lost_read::LIMIT);
-            let mut reader = ReadSession::new(Arc::new(connector), budget, Scope::Server);
-            assert!(reader.read(sql, vec![], 100_000).await.is_err());
-            reader.close().await
-        };
-        let ask = async |sessions: &RecordedSessions| {
-            let answer = crate::lost_read::check(&login(Limited, port), sessions).await;
-            println!("{answer:?}: {}", what_runs().await);
-            answer
-        };
-        let sending = lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(port, read, ask).await;
-        assert_eq!(sending, Duration::from_secs(20));
-    }
-    set_sending_limit(60).await;
+    let ask = async |sessions: &RecordedSessions| {
+        let answer = crate::lost_read::check(&login(lost_read::Login::Limited, port), sessions).await;
+        println!("{answer:?}: {}", what_runs().await);
+        answer
+    };
+    let sleeps = async |port, journal| limited("SELECT SLEEP(600)", port, journal).await;
+    let sends = async |port, journal| {
+        // MySQL 5.7 makes no text of more than 4 MiB.
+        let rows = "SELECT REPEAT('x',4000000) FROM information_schema.COLUMNS a,information_schema.COLUMNS b";
+        let sql = format!("SELECT SLEEP({}) AS filler UNION ALL {rows}", lost_read::SILENT.as_secs());
+        limited(&sql, port, journal).await
+    };
+    set_sending_limit(lost_read::SENDING).await;
+    let limits = tokio::join!(
+        lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(port, sleeps, ask),
+        lost_read::a_cut_read_that_sends_ends_at_the_limit_for_sending(port, sends, ask),
+    );
+    assert_eq!(limits, (lost_read::SENDING, lost_read::SENDING));
+    set_sending_limit(Duration::from_secs(60)).await;
 }
 /// What the server itself says, for whoever has to find out why a read didn't end. If MySQL can't set its timer for a
 /// limit, the statement runs without one, and only a counter says so
@@ -474,10 +482,10 @@ async fn what_runs() -> String {
     let limits: Vec<(String, String)> = admin.query("SHOW GLOBAL STATUS LIKE 'Max%time%'").await.unwrap();
     format!("{sessions:?} {limits:?}")
 }
-async fn set_sending_limit(seconds: u32) {
+async fn set_sending_limit(limit: Duration) {
     let admin = connector();
     let mut admin = admin.connect(Scope::Server).await.unwrap();
-    admin.query_drop(format!("SET GLOBAL net_write_timeout={seconds}")).await.unwrap();
+    admin.query_drop(format!("SET GLOBAL net_write_timeout={}", limit.as_secs())).await.unwrap();
 }
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]

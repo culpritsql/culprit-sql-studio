@@ -114,7 +114,6 @@ class SqlServerReplication:
     def __enter__(self):
         started = time.monotonic()
         try:
-            self.require_cached_images()
             self.stack.enter_context(self.network)
             for role, database, _ in self.members:
                 self.stack.enter_context(database)
@@ -242,13 +241,6 @@ WHERE g.name={sql_string(self.name)} ORDER BY r.replica_server_name;
              "culprit-ag-peer-probe", member_hostname(peer), str(ENDPOINT_PORT)],
             timeout=remaining, check=False, echo=True)
         print(f"Owned AG peer probe exit={status}", flush=True)
-
-    def require_cached_images(self):
-        for _, database, _ in self.members:
-            status, _ = database.commands.run(
-                ["docker", "image", "inspect", database.fixture.image, "--format", "{{.Id}}"], check=False)
-            if status:
-                raise RuntimeError("the optional AG fixture requires the already cached SQL Server 2022 image")
 
     @staticmethod
     def sql(database, statement, *, selected_database="master", timeout=30):
@@ -437,10 +429,10 @@ THEN N'ready' ELSE N'pending' END"""
                            "CULPRIT_MSSQL_REPLICATION_EXPECT_ROWS": str(rows),
                            "CULPRIT_NATIVE_COST_RECEIPT_DIR": str(directories[role])}
             for crate, selection in tests:
-                database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
+                database.test(crate, selection, environment=environment)
         if not selected_tests:
             # It reads the secondary and starts its work on the primary.
-            self.secondary.test("culprit-workspace", AG_SECONDARY_TEST, test_features=("mssql-native-tests",), environment={
+            self.secondary.test("culprit-workspace", AG_SECONDARY_TEST, environment={
                 "CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE": "secondary", "CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP": self.name,
                 "CULPRIT_MSSQL_AG_PRIMARY_PORT": self.primary.port, "CULPRIT_MSSQL_AG_PRIMARY_OWNER": self.primary.owner,
                 "CULPRIT_MSSQL_AG_PRIMARY_PASSWORD": self.primary.password,

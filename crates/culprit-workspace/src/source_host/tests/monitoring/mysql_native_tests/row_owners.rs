@@ -13,7 +13,7 @@ use culprit_protocol::derived_diagnosis::DerivedAnswerKind;
 
 /// The collector finds the wait in its first poll and asks one question about it, before or after the wait is over.
 async fn told(fixture: &mut BlockingFixture, is_over_first: bool) -> Vec<WarehouseWindowReport> {
-    Box::pin(fixture.wait_for_default_attention()).await;
+    Box::pin(fixture.wait_until_blocked_for(TRIGGER_LIMIT)).await;
     let directory = owned::automatic_directory().unwrap();
     let cancellation = fixture.cancellation.clone();
     let configured = configured(&fixture.specification, &directory);

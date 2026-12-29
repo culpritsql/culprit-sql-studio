@@ -21,13 +21,12 @@ async fn a_standard_collector_polls_a_server_of_every_release_that_its_baselines
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
         let first_polls = u32::try_from(BASELINES.len()).unwrap();
-        runner
-            .run(&CancellationToken::new(), Some(first_polls), |event| {
-                events.push(event.clone());
-                Ok(())
-            })
-            .await
-            .unwrap();
+        clock::run_without_waiting(&mut runner, &CancellationToken::new(), first_polls, |event| {
+            events.push(event.clone());
+            Ok(())
+        })
+        .await
+        .unwrap();
     }
     events.sort_by(|one, other| one.schedule.cmp(&other.schedule));
     let polled: Vec<_> =

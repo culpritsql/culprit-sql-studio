@@ -272,7 +272,7 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
         let result = reader.query("SELECT pg_catalog.pg_sleep(30)", 1).await;
         (reader, result)
     });
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    until_sessions(&admin, &format!("pid={pid} AND wait_event='PgSleep'"), 1).await;
     admin.simple_query(&crate::rows::tagged(&format!("SELECT pg_catalog.pg_terminate_backend({pid})"))).await.unwrap();
     let (mut reader, result) = read.await.unwrap();
     assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
@@ -303,6 +303,22 @@ async fn dates_lock_waits(client: &tokio_postgres::Client) -> bool {
     let sql = "/* culprit */ SELECT current_setting('server_version_num')::int >= 140000";
     client.query_one(sql, &[]).await.unwrap().get(0)
 }
+
+/// Waits until this is the number of sessions with such a row in `pg_stat_activity`. The observer has no transaction open,
+/// because inside of one it would always see the same rows.
+async fn until_sessions(observer: &tokio_postgres::Client, such: &str, expected: usize) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let count = format!("/* culprit */ SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE {such}");
+    loop {
+        let seen: i64 = observer.query_one(&count, &[]).await.unwrap().get(0);
+        if seen == expected as i64 {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{seen} and not {expected} sessions with {such}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+const WAITS: &str = "wait_event_type='Lock'";
 
 /// Passes the questions of a read on and keeps their texts.
 struct Recorder {
@@ -378,16 +394,7 @@ async fn native_poll_goes_through_the_locks_once_if_somebody_waits_and_never_oth
                 waiter.batch_execute("/* culprit */ UPDATE public.lock_reads SET value=2").await
             }));
         }
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            let waits = "/* culprit */ SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock'";
-            let seen: i64 = observer.query_one(waits, &[]).await.unwrap().get(0);
-            if seen == waiters as i64 {
-                break;
-            }
-            assert!(tokio::time::Instant::now() < deadline, "{seen} of {waiters} sessions wait");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        until_sessions(&observer, WAITS, waiters).await;
         let plan = reader.query(&format!("EXPLAIN (ANALYZE, FORMAT JSON) {sessions}"), 1).await.unwrap();
         let plan = serde_json::from_str(&plan[0].string("QUERY PLAN")).unwrap();
         let expected = if dated { vec![u64::from(waiters > 0)] } else { vec![] };
@@ -430,7 +437,8 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
     for _ in 0..12 {
         crowd.push(client().await);
     }
-    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    until_sessions(&crowd[0], WAITS, waiting.len()).await;
+    tokio::time::sleep(Duration::from_millis(1_050)).await;
     let budget = CollectionBudget { max_snapshot_rows: 13, ..Default::default() };
     let mut reader = session(budget.clone());
     let port = spec().port.unwrap();
@@ -501,7 +509,7 @@ async fn native_lock_queue_names_the_table_and_the_holder_of_many_other_locks() 
         tokio::spawn(
             async move { waiter.batch_execute("/* culprit */ ALTER TABLE public.queued ADD note text").await },
         );
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    until_sessions(&client().await, WAITS, 1).await;
     let budget = CollectionBudget::default();
     let mut reader = session(budget.clone());
     let meta = metadata::read(&mut reader, "127.0.0.1", spec().port.unwrap()).await.unwrap();
@@ -591,14 +599,19 @@ async fn limited(connector: Connector, journal: std::sync::Arc<dyn SessionJourna
 async fn native_cut_reads_end_at_the_limit_that_the_server_confirmed() {
     use lost_read::Login::Limited;
     let port = spec().port.unwrap();
-    // The second one sends to a client that no longer reads.
-    let sending = "SELECT repeat('x', 10000), pg_sleep(0.005) FROM generate_series(1, 1000000)";
-    for sql in ["SELECT pg_sleep(600)", sending] {
-        let read = async |port, journal| limited(login(Limited, port), journal, sql).await;
-        let ask = async |sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
-        let sending = lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(port, read, ask).await;
-        assert_eq!(sending, std::time::Duration::from_secs(60));
-    }
+    let ask = async |sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
+    let sleeps = async |port, journal| limited(login(Limited, port), journal, "SELECT pg_sleep(600)").await;
+    let sending = lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(port, sleeps, ask).await;
+    assert_eq!(sending, Duration::from_secs(60), "the server has no limit of its own");
+    // This one sends to a client that no longer reads. The server's own limit for that holds, and nobody waits for a minute.
+    let (role, _) = Limited.credentials();
+    session_settings::limit_the_sending(connector(), &role, Some(lost_read::SENDING)).await;
+    let silent = lost_read::SILENT.as_secs();
+    let sql = format!("SELECT pg_sleep({silent})::text UNION ALL SELECT repeat('x', 50000000)");
+    let sends = async |port, journal| limited(login(Limited, port), journal, &sql).await;
+    let sending = lost_read::a_cut_read_that_sends_ends_at_the_limit_for_sending(port, sends, ask).await;
+    assert_eq!(sending, lost_read::SENDING);
+    session_settings::limit_the_sending(connector(), &role, None).await;
 }
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]

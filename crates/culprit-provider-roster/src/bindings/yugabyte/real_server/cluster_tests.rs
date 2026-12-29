@@ -322,7 +322,7 @@ async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_fail
     let paused = pause_fixture_node();
     let before = monitor.notices();
     let observe = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        super::until_it_sleeps(monitor.fixture_client(), &identity.string("pid")).await;
         let (progress, _) = native::read_session_progress(&monitor, &id, false).await.unwrap();
         assert_eq!(progress.running, Some(true));
         assert_eq!(

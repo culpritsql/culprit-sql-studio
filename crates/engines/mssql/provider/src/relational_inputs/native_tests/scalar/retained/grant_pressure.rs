@@ -20,8 +20,7 @@ pub(crate) async fn source_phase_control(fixture: &mut Fixture) -> culprit_model
             let prime = probe.record(2, CacheExpectation::New).await;
             assert_context(&prime, ParameterValues::Same);
             fixture.start_actor().await?;
-            fixture.await_holder_first_row().await?;
-            fixture.pause().await?;
+            fixture.await_held_output().await?;
             assert!(fixture.outputs_are_held());
             let (admitted, database) = fixture.original_context()?;
             let observer =

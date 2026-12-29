@@ -816,7 +816,10 @@ async fn the_poll_sees_who_waits_for_a_row_and_who_has_it() {
         let _ = waiter.disconnect().await;
         result
     });
-    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    let mut observer = provider.connector.connect_unconfigured().await.unwrap();
+    until_innodb_lists(&mut observer, &format!("trx_state='LOCK WAIT' AND trx_mysql_thread_id={waiter_id}")).await;
+    observer.disconnect().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1050)).await;
     let (frame, _) = activity(&provider).await;
     let live = provider.live().await.unwrap();
     let asked = frame.rows.iter().find(|row| row.key.session.id == waiter_id).expect("the blocked request");
@@ -1043,16 +1046,16 @@ fn assert_read_and_found(
 
 /// InnoDB lists its transactions from a copy, and renews it only after nobody has read it for 100 ms. So a read soon after
 /// another one, such as the last of the test before, doesn't have a transaction that began in between.
-async fn until_innodb_lists_its_transaction(session: &mut mysql_async::Conn) {
+async fn until_innodb_lists(session: &mut mysql_async::Conn, transaction: &str) {
     use mysql_async::prelude::Queryable;
-    const LISTED: &str = "SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id=CONNECTION_ID()";
+    let listed = format!("SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE {transaction}");
     for _ in 0..50 {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        if session.query_first::<u64, _>(LISTED).await.unwrap() == Some(1) {
+        if session.query_first::<u64, _>(&listed).await.unwrap() == Some(1) {
             return;
         }
     }
-    panic!("InnoDB never listed the open transaction");
+    panic!("InnoDB never listed a transaction with {transaction}");
 }
 
 #[tokio::test]
@@ -1088,7 +1091,7 @@ async fn a_populated_replication_channel_and_open_transaction_preserve_scope_wit
     admin.query_drop("USE culprit_smoke").await.unwrap();
     admin.query_drop("START TRANSACTION").await.unwrap();
     admin.query_drop("UPDATE smoke_rows SET value=value WHERE id=1").await.unwrap();
-    until_innodb_lists_its_transaction(&mut admin).await;
+    until_innodb_lists(&mut admin, "trx_mysql_thread_id=CONNECTION_ID()").await;
     let (_, complete, records) = capture(&provider, MysqlSnapshotKind::Cleanup).await;
     admin.query_drop("ROLLBACK").await.unwrap();
     admin.disconnect().await.unwrap();

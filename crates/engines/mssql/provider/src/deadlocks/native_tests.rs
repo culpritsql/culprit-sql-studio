@@ -101,7 +101,8 @@ async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser(
                 events.iter().map(|event| &event.proof).collect::<Vec<_>>(),
                 repeat.iter().map(|event| &event.proof).collect::<Vec<_>>()
             );
-            let event = events.iter().find(|event| !event.graphs.is_empty()).ok_or_else(invalid_data)?;
+            let event = events.iter().find(|event| !event.graphs.is_empty());
+            let event = event.unwrap_or_else(|| panic!("no deadlock among {} events from {} to {until}", events.len(), fixture.from));
             let graph = &event.graphs[0];
             assert_eq!(graph.processes.iter().filter(|process| process.victim).count(), 1);
             let mut exported = DeadlockEvent {

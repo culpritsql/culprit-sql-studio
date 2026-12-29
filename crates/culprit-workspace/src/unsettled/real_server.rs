@@ -3,14 +3,15 @@ use crate::{NewConnection, Workspace, source_operation::OperationRoute};
 use culprit_admission::{SourceAdmission, SourceAdmissionScope};
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
+use culprit_mssql_provider::native_test_support::{self, HeldStatement};
 use culprit_native_collector::collector::{
-    fleet::{FleetJournal, FleetRunner},
+    fleet::{FleetJournal, FleetRunner, PlannedWait},
     outbox::Outbox,
     service::{SourceNotice, WaitReason},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, FleetCollectionEvent, OutboxLimits, lost_read::ReadEnd};
 use std::{cell::Cell, sync::Arc, time::Duration};
-use tokio::{io::AsyncWriteExt, net::TcpListener};
+use tokio::{io::AsyncWriteExt, net::TcpListener, sync::mpsc, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 const PASSWORD: &str = "CULPRIT_MSSQL_SOURCE_TEST_PASSWORD";
@@ -57,7 +58,7 @@ fn target(name: &str) -> FleetTarget {
     }
 }
 
-/// Takes about 70 seconds: a server is asked one minute after its read was lost.
+/// The statement ends once the collector holds its server. The collector asks a minute later, and its clock moves on to that.
 #[tokio::test]
 #[ignore = "requires loopback SQL Server with CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn a_statement_behind_a_cut_connection_holds_its_server_until_sql_server_confirms_the_end() {
@@ -90,9 +91,10 @@ async fn a_statement_behind_a_cut_connection_holds_its_server_until_sql_server_c
     spec.password = Some(std::env::var(PASSWORD).unwrap().into());
     let provider = culprit_mssql_provider::MssqlProvider::new(&spec).unwrap();
     provider.journal_sessions(journal);
-    let read = culprit_mssql_provider::native_test_support::read(&provider, "WAITFOR DELAY '00:00:30'");
+    let mut statement = Box::pin(HeldStatement::prepare(server, &std::env::var(PASSWORD).unwrap())).await;
+    let read = Box::pin(native_test_support::read(&provider, HeldStatement::SQL));
     let (lost, ()) = tokio::join!(read, async {
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        Box::pin(statement.until_it_runs()).await;
         cut.cancel();
     });
     assert_eq!(CollectionStop::from_error(&lost.unwrap_err()), CollectionStop::CancellationUnconfirmed);
@@ -103,16 +105,17 @@ async fn a_statement_behind_a_cut_connection_holds_its_server_until_sql_server_c
     let journal = FleetJournal::open(&root.path().join("fleet"), &inventory, "one").await.unwrap();
     let mut outbox = Outbox::create(roster, &root.path().join("outbox"), OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
-    let (stop, held, released) = (CancellationToken::new(), Cell::new(false), Cell::new(false));
+    let (stop, released) = (CancellationToken::new(), Cell::new(false));
+    let (hold, mut held) = mpsc::unbounded_channel();
+    let (wait, mut planned) = mpsc::unbounded_channel();
     let others = Cell::new(0);
     let on_hold = |notice: &SourceNotice| {
         let SourceNotice::Wait(wait) = notice else { panic!("every record can be read") };
         let WaitReason::MayStillRun { observation_id, .. } = &wait.reason else { panic!("nothing was tried") };
         assert_eq!((wait.group.as_str(), observation_id), ("lost", &id));
-        if wait.next.is_some() {
-            held.set(true)
-        } else {
-            released.set(true)
+        match wait.next {
+            Some(question) => hold.send(Instant::now() + question).unwrap(),
+            None => released.set(true),
         }
         Ok(())
     };
@@ -126,8 +129,27 @@ async fn a_statement_behind_a_cut_connection_holds_its_server_until_sql_server_c
         Ok(())
     };
     let mut runner = FleetRunner::new(&workspace, &inventory, "one", &journal, &mut outbox).unwrap();
-    let run = runner.run_reporting(&stop, None, |_| Ok(()), on_hold, report);
-    tokio::time::timeout(Duration::from_secs(150), run).await.expect("the server confirms the end").unwrap();
-    assert!(held.get());
+    let plan = |planned: PlannedWait<'_>| {
+        if let PlannedWait::Turn(delay) = planned {
+            wait.send(delay).unwrap();
+        }
+        Ok(())
+    };
+    let run = Box::pin(runner.run_reporting(&stop, None, plan, on_hold, report));
+    let first_question = Box::pin(async {
+        let question = held.recv().await.unwrap();
+        assert!(!released.get(), "the statement still ran");
+        statement.end().await;
+        // From then on the clock stays, because the server needs its own time for the answer.
+        while Instant::now() < question {
+            let delay = planned.recv().await.unwrap();
+            tokio::time::pause();
+            tokio::time::advance(delay).await;
+            tokio::time::resume();
+        }
+        Ok(())
+    });
+    let both = Box::pin(async { tokio::try_join!(run, first_question) });
+    tokio::time::timeout(Duration::from_secs(150), both).await.expect("the server confirms the end").unwrap();
     assert!(workspace.collection_admission_summary().await.unwrap().is_empty());
 }
