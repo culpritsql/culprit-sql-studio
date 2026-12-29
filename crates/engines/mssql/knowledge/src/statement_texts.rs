@@ -6,7 +6,9 @@
 //! Only an idle session has no handle in an earlier read. Its last batch is asked for by the times of its last request.
 use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
 use crate::changing_modules;
+use crate::reads::{Hidden, Lacking, PartWithRights};
 use crate::request_work::{decode_statement_identity, mssql_module_of_handle, mssql_text_identity};
+use crate::rights;
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text};
 use crate::session::{LOCK_WAIT_AFTER_A_GUARD_MS, ReadError, SqlServerSession, is_lock_timeout, missing_reason};
 use crate::sql_parameter::SqlParameter;
@@ -27,6 +29,13 @@ pub fn asks_for_client_text(sql: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// The names of procedures in an answer with texts. Each code without its name says which right shows it.
+pub(crate) const MODULE_NAMES: PartWithRights = PartWithRights {
+    rights: rights::DEFINITION,
+    hides: &[Hidden::Column("module_name")],
+    lacks: &[Lacking::Field("code")],
+};
 
 /// One read asks for this many different texts.
 pub const MAX_TEXTS: usize = 128;

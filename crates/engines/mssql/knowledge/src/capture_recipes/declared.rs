@@ -26,7 +26,7 @@ use crate::platform;
 use crate::query_store::reads::compilation;
 use crate::query_store::reads::tuning;
 use crate::read_sources;
-use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGETS, WORKER_QUEUE};
+use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGETS};
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
 use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
@@ -598,37 +598,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(activity::task_space()),
         },
         reader: Reader::TaskSpace,
-    },
-    CaptureRead {
-        id: "mssql.worker-starvation",
-        version: 3,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Question(MssqlQuestion::WorkerStarvation),
-        subjects: &[
-            RecipeSubject::Database,
-            RecipeSubject::Shared(SharedResourceKind::Instance),
-            RecipeSubject::Shared(SharedResourceKind::Node),
-            RecipeSubject::Shared(SharedResourceKind::Pool),
-        ],
-        editions: platform::CATALOG_EDITIONS,
-        sources: &[WORKER_QUEUE.id],
-        rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Source(resources::worker_budget),
-        uses: Uses {
-            workers: AtMost(1),
-            data_reads: AtMost(704),
-            // Compilation can refresh system statistics and write to the log on a cold server.
-            log_writes: AtMost(1_870),
-            memory_grants: AtMost(1_584),
-            at_high_cpu: None,
-        },
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Activity),
-            statements: |_, _| Ok(activity::worker_starvation()),
-        },
-        reader: Reader::WorkerStarvation,
     },
     CaptureRead {
         id: "mssql.settings",

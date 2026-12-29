@@ -10,7 +10,7 @@ use culprit_protocol::CollectionBudget;
 use held::{blocking, memory, page_targets as pages, participants, worker_starvation::sql as workers};
 use pages::sql::TaskRows;
 
-fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<String> {
+pub(crate) fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<String> {
     [
         (IdentityDetail::Endpoint, Availability::NotApplicable),
         (IdentityDetail::AzureDatabase, Availability::NotApplicable),
@@ -63,7 +63,7 @@ pub(crate) fn blocking(admission: Admission) -> Vec<String> {
     statements
 }
 
-fn load_and_final_proof(detail: crate::local_source::Detail) -> [String; 3] {
+pub(crate) fn load_and_final_proof(detail: crate::local_source::Detail) -> [String; 3] {
     [
         crate::resources::reads::sql::DATABASE.latest(),
         crate::resources::instance::pressure::instance_pressure_sql(),
@@ -155,14 +155,6 @@ pub(crate) fn task_space() -> Vec<String> {
     let mut statements = projections(held::tempdb::sql::observation);
     statements.push(statement_texts::query());
     statements.push(participants::participants_sql());
-    statements
-}
-
-pub(crate) fn worker_starvation() -> Vec<String> {
-    let mut statements = projections(workers::answer);
-    statements.extend(load_and_final_proof(crate::local_source::Detail::Activity));
-    statements.push(statement_texts::client_query());
-    statements.push(statement_texts::query());
     statements
 }
 

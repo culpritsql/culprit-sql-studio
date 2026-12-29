@@ -93,6 +93,8 @@ macro_rules! every_read {
             own {
                 BackupHistory = crate::backup_history::reads::BackupHistory
                     => MssqlBackupHistory(crate::backup_history::MssqlBackupHistoryObservation);
+                WorkerStarvation = crate::activity::reads::held::worker_starvation::WorkerStarvation
+                    => MssqlWorkerStarvation(crate::request_work::workers::MssqlWorkerStarvationPoint<Request>);
             }
             shared {}
         }

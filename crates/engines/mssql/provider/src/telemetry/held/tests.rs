@@ -131,7 +131,9 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
     match read.reader() {
         Reader::Declared(_) => unreachable!("the Provider Roster plays what it recorded"),
         Reader::AgentJobs => frozen::agent_jobs(read).await,
-        Reader::BackupHistory => unreachable!("the Provider Roster plays what it recorded"),
+        Reader::BackupHistory | Reader::WorkerStarvation => {
+            unreachable!("the Provider Roster plays what it recorded")
+        }
         Reader::ChangeCapture => frozen::change_capture(read).await,
         Reader::NativeFailures => frozen::native_failures(read).await,
         Reader::Replication => frozen::replication(read).await,
@@ -184,7 +186,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::RequestMemory => held(read, async |server| request_memory::script(read, server).await).await,
         Reader::Settings => frozen::settings(read).await,
         Reader::TaskSpace => held(read, async |server| vec![task_space::script(read, server).await]).await,
-        Reader::WorkerStarvation => held(read, async |server| worker_starvation::script(read, server).await).await,
     }
 }
 

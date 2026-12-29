@@ -4,6 +4,7 @@
 //! `no_current_request`, the oldest transaction and the connection of an idle session.
 use super::{AT, DATABASE, REQUESTS, Roster, SESSIONS};
 use crate::activity::reads::{query_memory, session_context::RESERVED_PAGES};
+use crate::reads::Answers;
 use crate::row::{NativeRow, Val, optional_counter, optional_signed_integer, optional_text};
 use crate::session::ReadResult;
 
@@ -29,6 +30,15 @@ pub fn answer(sql: &str, next: Option<&ReadResult<Vec<NativeRow>>>) -> Option<Ve
     let rows = next.filter(|_| asks_who_is_there(sql))?.as_ref().ok()?;
     let is_its_own = rows.first().is_some_and(|row| row.get(SESSIONS).is_some());
     (!is_its_own).then(|| vec![of(rows)])
+}
+
+/// What the three statements of a poll get, if these rows are its sessions and nobody has memory for a query.
+pub fn poll(rows: Vec<NativeRow>) -> Answers {
+    vec![
+        (&["DECLARE /* culprit */ @native_observed_at"], vec![of(&rows)]),
+        (&["AS memory_grants"], vec![query_memory::fixture::answer("")]),
+        (&["WHERE SUBSTRING(@P3,s.session_id,1)='1'"], rows),
+    ]
 }
 
 /// The same roster for a login that may not read the views about transactions.

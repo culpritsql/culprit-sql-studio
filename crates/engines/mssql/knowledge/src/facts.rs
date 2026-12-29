@@ -21,7 +21,6 @@ use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::page_waits::focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
 use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
 use crate::request_work::page_waits::{holders::PageTaskHolderObservation, writers::PageWaitWriterObservation};
-use crate::request_work::workers::{MssqlWorkerRequest, MssqlWorkerStarvationPoint};
 use crate::request_work::{
     memory::{ExecutionGrantObservation, RequestMemorySnapshot},
     task_space::{TaskSpaceObservation, TaskSpaceSnapshot},
@@ -164,7 +163,6 @@ macro_rules! declare_facts {
             MssqlSuspectPages(Box<SuspectPageSample>),
             DatabaseProperties(Box<DatabasePropertiesObservation>),
             MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-            MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<Request>>),
             MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<Request>>>),
             MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
             MssqlAgentJob(Box<MssqlAgentJob>),
@@ -482,11 +480,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::PageTaskHolders(holders) => holders.record_definitions(fields),
             Self::PageWaitWriters(writers) => writers.record_definitions(fields),
             Self::MssqlCurrentExecutionProfile(profile) => profile.record_definitions(fields),
-            Self::MssqlWorkerStarvation(point) => {
-                for (index, request) in point.requests.iter().enumerate() {
-                    fields.add_request(format_args!("requests/{index}/observation"), &request.observation);
-                }
-            }
             Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
             Self::MssqlQueryCompilation(compilation) => fields.add(Sql, "statement", &compilation.statement),
             Self::MssqlCachedDefinition(definition) => {
@@ -607,7 +600,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlChangeFeed(point) => point.key(),
             Self::MssqlColumnstoreRowgroup(point) => point.key(),
             Self::MssqlFullTextPopulation(point) => point.key(),
-            Self::MssqlWorkerStarvation(point) => point.key(),
             Self::MssqlCurrentExecutionProfile(point) => point.key(),
             Self::MssqlExtendedEvent(obs) => obs.key(),
             Self::MssqlAgentJob(point) => point.key(),
@@ -752,7 +744,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
-            | Self::MssqlWorkerStarvation(_)
             | Self::MssqlCurrentExecutionProfile(_)
             | Self::MssqlExtendedEvent(_)
             | Self::MssqlAgentJob(_)
@@ -850,12 +841,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::TaskSpace(obs) => obs.redact_for_grammar(grammar),
             Self::ExecutionGrant(grant) => grant.redact_for_grammar(grammar),
             Self::CurrentRequestWork(obs) => obs.redact(),
-            Self::MssqlWorkerStarvation(point) => {
-                for MssqlWorkerRequest { observation, before_check, after_check } in &mut point.requests {
-                    public((before_check, after_check));
-                    observation.redact_for_grammar(grammar);
-                }
-            }
             Self::MssqlExtendedEvent(obs) => obs.redact(),
             Self::MssqlCacheEntryMemory(entry) => entry.redact(grammar),
             Self::MssqlCurrentExecutionProfile(point) => point.redact(),
@@ -1188,7 +1173,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
         match self {
             Self::MssqlOperationalSpace(space) => space.scope.into(),
             Self::MssqlInstanceResources(_)
-            | Self::MssqlWorkerStarvation(_)
             | Self::MssqlExtendedEvent(_)
             | Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
@@ -1221,9 +1205,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             }
             Self::MssqlInstanceResources(point) => {
                 source == crate::resources::instance::INSTANCE_RESOURCES_SOURCE && point.is_valid()
-            }
-            Self::MssqlWorkerStarvation(point) => {
-                source == crate::read_sources::activity::WORKER_QUEUE.id && point.is_valid()
             }
             Self::MssqlCurrentExecutionProfile(point) => {
                 source == crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE && point.is_valid()

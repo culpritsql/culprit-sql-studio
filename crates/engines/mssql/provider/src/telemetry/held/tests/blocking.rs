@@ -4,7 +4,7 @@ use crate::read::ReadSession;
 use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::activity::reads::held::blocking::fixture::{bound, owner, reader, replies, waiter};
-use culprit_mssql_knowledge::activity::reads::held::fixture::details;
+use culprit_mssql_knowledge::activity::reads::held::fixture::{details, procedure};
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
 use culprit_mssql_knowledge::activity::reads::roster::fixture::position;
 use culprit_mssql_knowledge::{
@@ -190,7 +190,7 @@ async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_
 fn locks() -> Vec<Rec> {
     use culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::{endpoint, entries};
     let mut list = endpoint(entries());
-    list[2] = replace(&list[2], &[("checked_sql_handle", super::server::procedure())]);
+    list[2] = replace(&list[2], &[("checked_sql_handle", procedure())]);
     list
 }
 
@@ -199,7 +199,7 @@ fn locks() -> Vec<Rec> {
 pub(super) fn answers(server: Server) -> Vec<Answer> {
     let member = [("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))];
     let mut sessions = culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::actors();
-    sessions[1] = replace(&sessions[1], &[("sql_handle", super::server::procedure())]);
+    sessions[1] = replace(&sessions[1], &[("sql_handle", procedure())]);
     let sessions = sessions.iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
     vec![
         server.load(),

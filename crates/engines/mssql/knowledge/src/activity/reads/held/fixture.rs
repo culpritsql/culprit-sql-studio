@@ -109,12 +109,22 @@ pub fn details(ordinal: i64, sql: &str) -> NativeRow {
     ])
 }
 
+/// A text of the [`procedure`], if the login may see its name.
+pub fn of_procedure(ordinal: i64, sql: &str) -> NativeRow {
+    crate::row::replace(&details(ordinal, sql), &[("module_name", Val::Text("dbo.place_order".into()))])
+}
+
 /// What a text is that SQL Server no longer keeps.
 pub fn gone(ordinal: i64) -> NativeRow {
     crate::row::replace(
         &details(ordinal, ""),
         &[("encrypted", Val::Null), ("bytes", Val::Null), ("payload", Val::Null)],
     )
+}
+
+/// The handle of a procedure in the database of these rows. It has the numbers of both.
+pub fn procedure() -> Val {
+    Val::Text(format!("03000500E1A3B20E{}", "00".repeat(56)))
 }
 
 /// The same row with a statement of its own.

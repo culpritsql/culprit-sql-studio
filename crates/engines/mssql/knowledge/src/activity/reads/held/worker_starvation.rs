@@ -19,10 +19,12 @@ use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, t};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::{BTreeMap, BTreeSet};
+mod declared;
 pub mod decode;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod sql;
+pub use declared::WorkerStarvation;
 
 struct Population {
     at: String,
