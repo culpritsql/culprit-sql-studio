@@ -18,6 +18,7 @@ use crate::{
         PlanInputOrigin,
         cache::{CacheHeader, CacheSelection},
     },
+    platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     read_sources,
     reads::{
         Cost, DatasetRead, DeclaredRecipe, PagedRead, Process, ReadId, ReadRow, Recipe, Repeats, Saved, WithoutRights,
@@ -26,7 +27,7 @@ use crate::{
     safety::{Admission, DeclaredSql, streams},
     session::Opening,
 };
-use culprit_model::{Result, coverage::UnreadCount};
+use culprit_model::{Result, coverage::UnreadCount, error::SourceRefusal};
 use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::{CollectionBudget, CollectionStop, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 
@@ -76,7 +77,8 @@ impl Layout {
                     culprit_model::ErrorCode::PermissionDenied,
                     culprit_model::t!("provider.mssql.grants.metadata_unavailable"),
                 )
-                .with_hint("GRANT VIEW DEFINITION TO [<user>];"));
+                .with_hint("GRANT VIEW DEFINITION TO [<user>];")
+                .with_refusal(SourceRefusal::missing_right(rights::DEFINITION)));
             }
             return Ok(None);
         }
@@ -214,8 +216,8 @@ impl DeclaredRecipe for StatementGrants {
         version: 3,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
-        editions: &[],
-        rights: rights::SERVER_STATE,
+        editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
+        rights: rights::AZURE_SERVER_STATE,
         without_rights: WithoutRights::Refused,
         limit: CaptureLimit::Inclusive(Clone::clone),
         cost: Cost::Unmeasured("only Azure SQL Database answers it"),

@@ -313,6 +313,7 @@ use a slow cadence and measure its cost before scheduling it across a fleet. It 
 `operations.ndjson`, including Culprit's own queries for cost investigation. It preserves native handles,
 statement byte offsets, compilation generations, exact counters in kibibytes and timestamps without invented
 UTC offsets. Query hashes group related statements; they do not identify a cache entry or prove continuity.
+Only Azure SQL Database has this collection. Its cache holds the statements of one database.
 The app uses the same native relation and decoder, then summarizes the selected workload separately.
 
 One owned SQL statement supplies bounded pages; a final native completion and identity check establish the
