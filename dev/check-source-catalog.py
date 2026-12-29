@@ -22,9 +22,10 @@ def problems(root):
     for engine in sorted((root / "crates/engines").iterdir()):
         declared, listed = [], set()
         for path in sorted(engine.glob("*/src/**/*.rs")):
-            if "test" in path.relative_to(engine).as_posix():
-                continue
-            code = rust.mask_tokens(rust.production_source(path.read_text(encoding="utf-8")), literals=True)
+            text = path.read_text(encoding="utf-8")
+            if "test" in path.relative_to(engine).as_posix() or not re.search(r"\bSource\b", text):
+                continue  # Each pattern above needs the name of this type.
+            code = rust.mask_tokens(rust.production_source(text), literals=True)
             site = path.relative_to(root).as_posix()
             declared += [(source[1], f"{site}:{code.count(chr(10), 0, source.start()) + 1}")
                          for source in DECLARED.finditer(code)]

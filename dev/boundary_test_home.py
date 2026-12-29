@@ -17,20 +17,22 @@ STACK_SIZE_PROBE = re.compile(
 )
 
 
-def verify_test_workspaces(root, sources):
-    for path in sources:
-        rel = path.relative_to(root).as_posix()
-        source = path.read_text()
+def verify_test_workspaces(rust):
+    for path, relative in rust.files():
+        rel = relative.as_posix()
+        source = rust.saved(path)
         code = mask_tokens(source)
-        test_path = any(part == "tests" or part.endswith("_tests") for part in path.relative_to(root).parts[:-1])
+        test_path = any(part == "tests" or part.endswith("_tests") for part in relative.parts[:-1])
         test_path |= path.stem == "tests" or path.stem.endswith("_tests")
         tests = code if test_path else pieces_at(code, test_only_ranges(source))
         if not tests:
             continue
-        check(rel, mask_tokens(tests, literals=True), DEFAULT_OPEN)
-        if rel != CLI + "tests/workspace.rs":
+        if "Workspace" in tests or "Paths" in tests:
+            check(rel, mask_tokens(tests, literals=True), DEFAULT_OPEN)
+        if rel != CLI + "tests/workspace.rs" and "CARGO_BIN_EXE_culprit" in tests:
             check(rel, tests, BINARY_ENV)
-        check(rel, tests, BINARY_NAME)
+        if "Command" in tests:
+            check(rel, tests, BINARY_NAME)
         if rel == CLI + "src/main.rs":
             if fixture := STACK_FIXTURE.search(tests):
                 brace = tests.index("{", fixture.start())

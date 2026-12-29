@@ -97,6 +97,9 @@ def attributes_before(syntax, offset):
         offset = prefix.start()
 
 
+FIELD_FROM_REST = re.compile(r"[{,]\s*\.\.")
+
+
 def structure_update(body):
     # Only `..` at the start of a field. Skip expressions inside groups, even if they contain commas.
     skip = 0
@@ -214,7 +217,7 @@ def possible_profile_updates(modules, spellings):
             break
         names = expanded
     for module in modules:
-        for literal in RECORD_CONSTRUCTION.finditer(module.syntax):
+        for literal in RECORD_CONSTRUCTION.finditer(module.syntax) if FIELD_FROM_REST.search(module.syntax) else ():
             if path_parts(literal[1])[-1] in names:
                 end = after_balanced(module.syntax, literal.end(), BRACES, "{")
                 if structure_update(module.syntax[literal.end():end - 1]):

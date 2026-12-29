@@ -1,10 +1,8 @@
 """Run the portable owner touchpoint proof without compiling or modifying a checkout."""
 
 import hashlib
-import json
 from pathlib import Path
 import runpy
-import shlex
 import shutil
 import subprocess
 import sys
@@ -187,46 +185,5 @@ class SeventhEngineTouchpoints(unittest.TestCase):
             self.assertEqual(set(snapshot(scratch)), {MANIFEST})
 
 
-def write_harness():
-    """Place the external Rust test in a scratch Cargo package without modifying the workspace."""
-    directory = ROOT / "target/tmp-builder/seventh-engine-proof"
-    path = directory / "Cargo.toml"
-    test = ROOT / "tests/seventh_engine_proof.rs"
-    crate = ROOT / "crates"
-    shared = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["dependencies"]
-    serde_version = json.dumps(shared["serde"]["version"])
-    json_version = json.dumps(shared["serde_json"]["version"])
-    directory.mkdir(parents=True, exist_ok=True)
-    # Start offline resolution with the exact dependency versions already admitted by the workspace.
-    # Cargo prunes unrelated packages when it resolves the smaller, independent consumer.
-    shutil.copyfile(ROOT / "Cargo.lock", directory / "Cargo.lock")
-    path.write_text(f"""[workspace]
-
-[package]
-name = "culprit-seventh-engine-proof"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[[test]]
-name = "seventh_engine_proof"
-path = {json.dumps(str(test))}
-
-[dependencies]
-culprit-model = {{ path = {json.dumps(str(crate / "culprit-model"))} }}
-culprit-plans = {{ path = {json.dumps(str(crate / "culprit-plans"))}, default-features = false }}
-culprit-portable-roster = {{ path = {json.dumps(str(crate / "culprit-portable-roster"))}, default-features = false, features = ["plan-codecs", "sqlite"] }}
-culprit-protocol = {{ path = {json.dumps(str(crate / "culprit-protocol"))} }}
-culprit-check-kit = {{ path = {json.dumps(str(crate / "culprit-check-kit"))} }}
-culprit-checks = {{ path = {json.dumps(str(crate / "culprit-checks"))} }}
-serde = {{ version = {serde_version}, features = ["derive"] }}
-serde_json = {json_version}
-""", encoding="utf-8")
-    print(shlex.join(["cargo", "test", "--offline", "--manifest-path", str(path)]))
-
-
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--write-harness"]:
-        write_harness()
-    else:
-        unittest.main()
+    unittest.main()

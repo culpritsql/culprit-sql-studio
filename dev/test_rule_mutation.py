@@ -11,6 +11,7 @@ from unittest import mock
 
 import rule_mutation as mutation
 
+REAL = {name: getattr(mutation, name) for name in ("build", "run_child", "run_tests")}
 SOURCE = '''use a::b;
 const LIMIT: f64 = 1_000.5;
 pub(crate) const RUNS: usize = 20;
@@ -71,6 +72,9 @@ class Rules(unittest.TestCase):
         ])
         self.assertEqual(mutation.changed_lines(diff), {"crates/x/src/new.rs": {4, 5, 6, 12}})
 
+    def test_the_packages_below_are_built_as_core_builds_them(self):
+        self.assertIn("culprit-model/test-support", mutation.features_of_core(mutation.ROOT, "culprit-clickhouse-knowledge"))
+
     def test_only_rule_owners_are_measured(self):
         named = [mutation.package_of(f"crates/{path}/src/lib.rs") for path in (
             "culprit-checks", "engines/mssql/knowledge", "culprit-pgwire-host",
@@ -107,7 +111,10 @@ class ChangedRules(unittest.TestCase):
             path.parent.mkdir(parents=True)
         (self.root / "crates/culprit-checks/Cargo.toml").write_text('[package]\nname = "culprit-checks"\n')
         (self.root / ".gitignore").write_text("state.json\n")
-        self.enterContext(mock.patch.multiple(mutation, ROOT=self.root, run_tests=self.own_tests))
+        self.enterContext(mock.patch.multiple(
+            mutation, ROOT=self.root, run_tests=self.own_tests,
+            build=lambda tree, *_, **__: mutation.Program(tree, tree / "tests", [], {"TREE": str(tree)}),
+            run_child=lambda *_, **__: subprocess.CompletedProcess([], 0)))
         self.enterContext(mock.patch.dict(mutation.os.environ))
         mutation.os.environ.pop("GITHUB_STEP_SUMMARY", None)
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
@@ -115,8 +122,8 @@ class ChangedRules(unittest.TestCase):
         self.list.write_text("# Empty\n")
         self.switched_on = self.commit("const TESTED_OLD: u32 = 1;\nconst OLD: u32 = 2;\n")
 
-    def own_tests(self, tree, package, seconds, only=(), variables=None):
-        text = (tree / "crates/culprit-checks/src/lib.rs").read_text()
+    def own_tests(self, program, seconds, only=(), variables=None):
+        text = Path(program.environment["TREE"], "crates/culprit-checks/src/lib.rs").read_text()
         tested = [line for line in self.rules.read_text().splitlines() if "TESTED" in line]
         return ("passed" if all(line in text for line in tested) else "noticed"), ""
 
@@ -129,7 +136,8 @@ class ChangedRules(unittest.TestCase):
 
     def check(self, since=None, state=None, minutes=60):
         with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
-            failed = mutation.check_changed(since, None, state, minutes)
+            with mutation.workplace(self.root) as tree:
+                failed = mutation.check_changed(tree, since, None, state, minutes)
         return failed, output.getvalue()
 
     def allow(self, rule):
@@ -225,10 +233,22 @@ class ChangedRules(unittest.TestCase):
         self.check(state=self.state, minutes=0)
         self.assertEqual(json.loads(self.state.read_text())["done"], [])
 
+    def test_a_real_build_judges_each_change_in_its_own_copy(self):
+        (self.root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/culprit-checks"]\nresolver = "3"\n')
+        (self.root / "Cargo.lock").write_text('version = 4\n\n[[package]]\nname = "culprit-checks"\nversion = "0.0.0"\n')
+        self.commit('const TESTED: u32 = 2;\nconst FREE: u32 = 2;\nconst SIZE: usize = 2;\nconst ROW: [u32; 2] = [FREE; SIZE];\n'
+                    '#[test]\nfn holds() {\n    assert_eq!((TESTED, ROW.len()), (2, 2));\n'
+                    '    assert!(std::fs::read_to_string("src/lib.rs").unwrap().contains(&format!("FREE: u32 = {FREE};")));\n}\n')
+        with mock.patch.multiple(mutation, **REAL), contextlib.redirect_stderr(io.StringIO()), mutation.workplace(self.root) as tree:
+            (_, tried, _), = mutation.measure(tree, mutation.candidates(self.switched_on, None), 5)
+        self.assertEqual({change.text.split(":")[0]: outcome for change, outcome in tried},
+                         {"const TESTED": "noticed", "const FREE": "passed", "const SIZE": "didn't compile"})
+
     def test_a_random_sample_only_reports(self):
         self.commit("const FREE: u32 = 5;\nconst TESTED: u32 = 1;\n")
         with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
-            self.assertIsNone(mutation.report_sample("culprit-checks", 40, "seed", 60))
+            with mutation.workplace(self.root) as tree:
+                self.assertIsNone(mutation.report_sample(tree, ["culprit-checks"], 40, "seed", 60))
         self.assertIn("noticed 1 of 2 rule changes", output.getvalue())
         self.assertIn("Tried 2 of 2, picked at random.", output.getvalue())
 

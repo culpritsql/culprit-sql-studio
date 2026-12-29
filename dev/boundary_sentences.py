@@ -19,18 +19,17 @@ SINGLE_COLON = re.compile(r"(?<!:):(?!:)")
 TEST_DIRECTORY = re.compile(r"(?:^|_)(?:tests|test_support|fixtures?|benches)$")
 
 
-def verify_stored_sentences(root, sources):
+def verify_stored_sentences(root, rust):
     owner = root / FORMATS
     if not owner.is_file():
         return
     formats = set(TEXT_FORMAT.findall(owner.read_text())) - CONDITIONS
     if not formats:
         raise RuntimeError(f"{FORMATS}: no function that returns a formatted text was found")
-    for path in sources:
-        rel = path.relative_to(root)
+    for path, rel in rust.files():
         if any(TEST_DIRECTORY.search(part) for part in (*rel.parts[:-1], path.stem)):
             continue
-        source = path.read_text()
+        source = rust.saved(path)
         if "message!" not in source:
             continue
         code = mask_tokens(production_source(source), literals=True)

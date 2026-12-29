@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tomllib
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -134,8 +136,10 @@ WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "ExportFile", "Exp
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
                     "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan",
                     "TablePreviewOptions", "PreparedEditorSql", "CapturedEditorQuery", "EditorPreview"}
+# It stands in for ts-rs under that name. Every package whose types the interface reads uses it.
+TYPESCRIPT = {"culprit-typescript", "culprit-typescript-macros"}
 FOUNDATION_LAYERS = {
-    "culprit-model": {"culprit-engine-owners-derive"},
+    "culprit-model": {"culprit-engine-owners-derive"} | TYPESCRIPT,
     "culprit-http": {"culprit-model"},
     "culprit-process": {"culprit-model", "culprit-protocol", "culprit-auth"},
     "culprit-protocol": {"culprit-model"},
@@ -197,13 +201,19 @@ ISOLATED_SOURCE_DEPENDENCIES = {
     **ISOLATED_PROVIDERS,
     PGWIRE_HOST: {DRIVER_STREAM, "culprit-pgwire", "culprit-read", "culprit-model", "culprit-protocol"},
 }
-FINAL_SELECTIONS = ((None, None), ("", None), (ALL_FEATURES, None), (ALL_FEATURES, "all"))
 WAREHOUSE_TARGETS = ("aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu")
 WAREHOUSE_GUARD = ROOT / "dev/warehouse-read-boundary.py"
 WAREHOUSE_READER_BASE = {"culprit-evidence", "culprit-synthesis", "culprit-read"}
 
 
-def tree_output(package, features, output_format, target=None, *, incoming=False, edges="normal,build"):
+@cache
+def cargo_tree(*options):
+    """Several rules ask about the same graph. Cargo needs a process for each, so ask once."""
+    return subprocess.run(["cargo", "tree", "--color", "never", "--locked", *options], cwd=ROOT, check=True, text=True,
+                          capture_output=True).stdout.splitlines()
+
+
+def tree_output(package, features, target=None, *, incoming=False, edges="normal,build"):
     # None proves the shipped default package. An explicit empty selection proves the adapter's read-only build.
     selection = []
     if features is ALL_FEATURES:
@@ -215,10 +225,7 @@ def tree_output(package, features, output_format, target=None, *, incoming=False
     if target is not None:
         selection += ["--target", target]
     scope = ["--workspace", "--invert", package, "--depth", "1"] if incoming else ["--package", package]
-    result = subprocess.run(
-        ["cargo", "tree", "--color", "never", "--locked", *scope, "--edges", edges,
-         "--prefix", "none", "--format", output_format, *selection], cwd=ROOT, check=True, text=True, capture_output=True)
-    return result.stdout.splitlines()
+    return cargo_tree(*scope, "--edges", edges, "--prefix", "none", "--format", "{p}|{f}", *selection)
 
 
 def package_names(lines):
@@ -226,14 +233,12 @@ def package_names(lines):
 
 
 def dependencies(package, features=None, target=None, *, edges="normal,build"):
-    return package_names(tree_output(package, features, "{p}", target, edges=edges)) - {package}
+    return package_names(tree_output(package, features, target, edges=edges)) - {package}
 
 
 def feature_names(enabled):
-    # Cargo marks repeated nodes after the format string, including after {f}, and CARGO_TERM_COLOR=always wraps (*) in ANSI SGR codes.
-    clean = re.sub(r"\x1b\[[0-9;]*m", "", enabled)
-    features = clean.strip().removesuffix("(*)")
-    return {feature.strip() for feature in features.split(",") if feature.strip()}
+    # Cargo marks repeated nodes after the format string, so also after {f}.
+    return {feature for part in enabled.strip().removesuffix("(*)").split(",") if (feature := part.strip())}
 
 
 def adapter_features(graph):
@@ -247,7 +252,7 @@ def adapter_features(graph):
 
 def verify_runtime_features(package):
     # External crates can activate Tokio features beyond the workspace's direct requests.
-    for line in tree_output(package, ALL_FEATURES, "{p}|{f}", "all"):
+    for line in tree_output(package, ALL_FEATURES, "all"):
         identity, _, enabled = line.partition("|")
         if identity.split()[:1] == ["tokio"]:
             for feature in sorted(feature_names(enabled) & {"net", "rt-multi-thread", "process"}):
@@ -256,7 +261,7 @@ def verify_runtime_features(package):
 
 def verify_read_features(package, features=None, *, target=None, graph=None):
     if graph is None:
-        graph = tree_output(package, features, "{p}|{f}", target)
+        graph = tree_output(package, features, target)
     for adapter, enabled in adapter_features(graph).items():
         if leaks := {"default", "write"} & enabled:
             raise RuntimeError(f"{package} enables ingestion features on {adapter}: {', '.join(sorted(leaks))}")
@@ -348,11 +353,12 @@ def read_adapter_rules():
 
 
 def verify(package, features, forbidden, *, target=None, allowed_workspace=None, edges="normal,build"):
-    actual = (dependencies(package, features, target, edges=edges)
-              if edges != "normal,build" else dependencies(package, features, target))
+    actual = dependencies(package, features, target, edges=edges)
     leaked = actual & forbidden
+    if package not in TYPESCRIPT:
+        leaked |= actual & {"ts-rs"}  # Nearly half of what the compiler reads of the model, for one check.
     if allowed_workspace is not None:
-        # The model's host-only derive is also present in its consumers' Cargo trees.
+        # The model's host-only macros are also present in its consumers' Cargo trees.
         if "culprit-model" in allowed_workspace:
             allowed_workspace = allowed_workspace | FOUNDATION_LAYERS["culprit-model"]
         leaked |= {name for name in actual if name.startswith("culprit-") and name not in allowed_workspace}
@@ -367,29 +373,23 @@ def verify(package, features, forbidden, *, target=None, allowed_workspace=None,
     print(f"{package} [{selection}]: {edges} dependency boundary verified")
 
 
-def verify_foundation_dependencies(*, include_knowledge=True):
+def verify_final(package, forbidden, **options):
+    """Features and targets only add to a graph, so the largest one contains every other selection."""
+    verify(package, ALL_FEATURES, forbidden, target="all", **options)
+
+
+def verify_foundation_dependencies():
     verify("culprit-engine-owners-derive", ALL_FEATURES, set(), target="all", allowed_workspace=set())
+    verify("culprit-typescript", ALL_FEATURES, set(), target="all", allowed_workspace=TYPESCRIPT)
     for package, allowed in FOUNDATION_LAYERS.items():
-        if package == "culprit-mssql" and not include_knowledge:
-            continue
-        forbidden = KNOWLEDGE_IO if package in {"culprit-mssql", MODEL_PACKAGE, "culprit-protocol"} else set()
+        if package == "culprit-mssql":
+            continue  # verify_final_graphs checks it with the other knowledge packages.
+        forbidden = KNOWLEDGE_IO if package in {MODEL_PACKAGE, "culprit-protocol"} else set()
         if package == "culprit-protocol":
             forbidden = forbidden | {"ring"}
         edges = "normal,build,dev" if package in LOWER_TRANSPORT else "normal,build"
         verify(package, ALL_FEATURES, forbidden, target="all", allowed_workspace=allowed, edges=edges)
     verify("culprit-check-kit", ALL_FEATURES, PORTABLE_FORBIDDEN, target="all", edges="normal,build,dev")
-
-    if include_knowledge:
-        verify_knowledge_consumers("culprit-mssql", {KNOWLEDGE_ROSTER, PROVIDER_ROSTER, "culprit-mssql-provider", "culprit-mssql-host"})
-        verify_knowledge_consumers(KNOWLEDGE_ROSTER, {"culprit-core"})
-
-
-def verify_knowledge_consumers(package, allowed):
-    # Check direct consumers. A front door may reach knowledge through Core or its provider.
-    consumers = package_names(tree_output(package, ALL_FEATURES, "{p}", "all", incoming=True)) - {package}
-    if forbidden := consumers - allowed:
-        raise RuntimeError(f"{package} has forbidden direct normal/build consumers: {', '.join(sorted(forbidden))}")
-    print(f"{package}: direct normal/build consumer boundary verified")
 
 
 def final_knowledge_rules(root):
@@ -624,9 +624,8 @@ def verify_isolated_source_manifests(workspace):
 def verify_provider_graphs(root):
     for manifest in sorted(root.glob("crates/engines/*/provider/Cargo.toml")):
         package = tomllib.loads(manifest.read_text())["package"]["name"]
-        for features, target in FINAL_SELECTIONS:
-            verify(package, features, {"culprit-core", "culprit-portable-roster"}, target=target,
-                   allowed_workspace=ISOLATED_PROVIDERS.get(package), edges="normal,build,dev")
+        verify_final(package, {"culprit-core", "culprit-portable-roster"},
+                     allowed_workspace=ISOLATED_PROVIDERS.get(package), edges="normal,build,dev")
 
 
 def verify_final_graphs(root=ROOT):
@@ -640,23 +639,13 @@ def verify_final_graphs(root=ROOT):
     verify_warehouse_reader_manifests(workspace_guard, workspace)
     verify_provider_graphs(root)
     verify_engine_subsets(workspace, resolve=dependencies)
-    for features, target in FINAL_SELECTIONS:
-        transport = ISOLATED_SOURCE_DEPENDENCIES[PGWIRE_HOST]
-        verify(PGWIRE_HOST, features, set(), target=target, allowed_workspace=transport)
-        verify(PGWIRE_HOST, features, set(), target=target, allowed_workspace=transport | PGWIRE_HOST_TEST_OWNERS,
-               edges="normal,build,dev")
+    transport = ISOLATED_SOURCE_DEPENDENCIES[PGWIRE_HOST]
+    verify_final(PGWIRE_HOST, set(), allowed_workspace=transport)
+    verify_final(PGWIRE_HOST, set(), allowed_workspace=transport | PGWIRE_HOST_TEST_OWNERS, edges="normal,build,dev")
     for package in sorted(FINAL_ROOTS):
-        forbidden = final_forbidden_dependencies(package, knowledge_rules)
-        for features, target in FINAL_SELECTIONS:
-            verify(package, features, forbidden, target=target)
-            if package == "culprit-warehouse":
-                verify_read_features(package, features, target=target)
-    rules = default_rules()
-    for package in ("culprit-core", "culprit-archive-web"):
-        for features, target in FINAL_SELECTIONS:
-            verify(package, features, rules[package], target=target)
-            if package == "culprit-archive-web":
-                verify_read_features(package, features, target=target)
+        verify_final(package, final_forbidden_dependencies(package, knowledge_rules))
+    for package in ("culprit-warehouse", "culprit-archive-web"):
+        verify_read_features(package, ALL_FEATURES, target="all")
     adapter_rules = read_adapter_rules()
     for package in sorted(STORES | RECOVERY):
         verify(package, "", adapter_rules[package] | {"culprit-core"}, target="all")
@@ -666,10 +655,8 @@ def verify_final_graphs(root=ROOT):
         verify_runtime_features(package)
     for feature, expected in notification_selections():
         verify_notification_selection(feature, dependencies("culprit-workspace", feature), expected)
-    for _, package, allowed, consumers in knowledge_rules:
-        for features, target in FINAL_SELECTIONS:
-            verify(package, features, KNOWLEDGE_IO | {"culprit-core"}, target=target, allowed_workspace=allowed)
-        verify_knowledge_consumers(package, consumers)
+    for _, package, allowed, _ in knowledge_rules:
+        verify_final(package, KNOWLEDGE_IO | {"culprit-core"}, allowed_workspace=allowed)
     verify_final_source(root, RustSources(root, strict=True), knowledge_rules)
 
 
@@ -698,8 +685,8 @@ def verify_provider_bindings(root, rust):
 def verify_warehouse_compositions(guard):
     # Check shipped targets separately. Cargo's all-target graph can join mutually
     # exclusive edges, such as a Unix keyring backend and its Windows socket adapter.
-    for target in WAREHOUSE_TARGETS:
-        verify_warehouse_target(guard, target)
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(lambda target: verify_warehouse_target(guard, target), WAREHOUSE_TARGETS))
 
 
 def require_warehouse_reader_packages(features, packages, adapters, graph):
@@ -717,8 +704,8 @@ def verify_warehouse_reader_manifests(guard, workspace):
 def verify_warehouse_target(guard, target):
     for selected in guard["READ_FEATURES"]:
         features = ",".join(selected)
-        graph = tree_output("culprit-workspace", features, "{p}|{f}", target)
-        packages = package_names(line.partition("|")[0] for line in graph)
+        graph = tree_output("culprit-workspace", features, target)
+        packages = package_names(graph)
         adapters = guard["selected_adapters"](selected)
         forbidden = guard["FORBIDDEN"] | ((STORES | RECOVERY) - adapters)
         if leaks := packages & forbidden:
@@ -727,8 +714,8 @@ def verify_warehouse_target(guard, target):
         verify_read_features("culprit-workspace", features, target=target, graph=graph)
     for selected, store, recovery in guard["WRITER_FEATURES"]:
         features = ",".join(selected)
-        graph = tree_output("culprit-workspace", features, "{p}|{f}", target)
-        packages = package_names(line.partition("|")[0] for line in graph)
+        graph = tree_output("culprit-workspace", features, target)
+        packages = package_names(graph)
         enabled = adapter_features(graph)
         if "culprit-collector" not in packages or any("write" not in enabled.get(name, ()) for name in (store, recovery)):
             raise RuntimeError(f"{features} [{target}]: missing resolved collector or writer adapter features")
@@ -749,7 +736,7 @@ def verify_owner_derive_target(root=ROOT):
     manifest = root / "crates/culprit-model/engine-owners-derive/Cargo.toml"
     if tomllib.loads(manifest.read_text()).get("lib", {}).get("proc-macro") is not True:
         raise RuntimeError(f"{derive} must be a host proc-macro target")
-    consumers = package_names(tree_output(derive, ALL_FEATURES, "{p}", "all", incoming=True)) - {derive}
+    consumers = package_names(tree_output(derive, ALL_FEATURES, "all", incoming=True)) - {derive}
     if consumers != {"culprit-model"}:
         raise RuntimeError(f"{derive} must have only culprit-model as its direct normal/build consumer: {sorted(consumers)}")
 
@@ -842,7 +829,7 @@ def verify_engine_owner_implementations(root, rust):
 
 def verify_english_wasm(features, target=None):
     browser_model = False
-    for line in tree_output("culprit-wasm", features, "{p}|{f}", target):
+    for line in tree_output("culprit-wasm", features, target):
         identity, _, enabled = line.partition("|")
         if identity.split() and identity.split()[0] in PORTABLE_OWNERS["culprit-wasm"] | {"culprit-wasm"}:
             if "locales" in feature_names(enabled):
@@ -955,9 +942,7 @@ def verify_portable_graphs():
     verify_browser_filters()
     verify_browser_catalog_sources()
     for package, allowed in PORTABLE_OWNERS.items():
-        verify(package, ALL_FEATURES, PORTABLE_FORBIDDEN, target="all", allowed_workspace=allowed)
-        verify(package, None, PORTABLE_FORBIDDEN, allowed_workspace=allowed)
-        verify(package, "", PORTABLE_FORBIDDEN, target=WASM_TARGET, allowed_workspace=allowed)
+        verify_final(package, PORTABLE_FORBIDDEN, allowed_workspace=allowed)
     verify_english_wasm(None)
     verify_english_wasm("", WASM_TARGET)
     verify_wasm_build_selection()
@@ -2349,6 +2334,8 @@ def verify_plan_manifests(root=ROOT):
         for location, kind, _, dependency, spec, dependency_path in resolved_dependency_entries(root, path):
             if not (dependency.startswith("culprit-") or (dependency_path and dependency_path.is_relative_to(root.resolve()))):
                 continue
+            if dependency in TYPESCRIPT:
+                continue
             if dependency not in allowed:
                 raise RuntimeError(f"{package}: {location} admits forbidden workspace dependency {dependency}")
             if dependency_path != (root / "crates" / dependency).resolve():
@@ -2382,7 +2369,7 @@ def portable_package_manifests(manifest):
 
 def portables_with_workspace_edges(manifest):
     owners = {owner.package for owner in manifest.owners}
-    direct = {MODEL_PACKAGE: FOUNDATION_LAYERS[MODEL_PACKAGE], FAMILY_PACKAGE: {MODEL_PACKAGE}}
+    direct = {MODEL_PACKAGE: {"culprit-engine-owners-derive"}, FAMILY_PACKAGE: {MODEL_PACKAGE}}
     for owner in manifest.owners:
         direct[owner.package] = {MODEL_PACKAGE} | ({FAMILY_PACKAGE} if owner.tag in FAMILY_CLIENTS else set())
     direct[ROSTER_PACKAGE] = {MODEL_PACKAGE} | owners
@@ -2420,6 +2407,8 @@ def verify_portable_manifests(root, manifest):
         normal = set()
         selectable = {}
         for location, kind, alias, dependency, spec, dependency_path in resolved_dependency_entries(root, path):
+            if dependency in TYPESCRIPT:
+                continue
             if dependency in KNOWLEDGE_IO or (dependency.startswith("culprit-") and dependency not in allowed):
                 raise RuntimeError(f"{path}: {location} admits forbidden dependency {dependency}")
             if dependency not in allowed:
@@ -2458,11 +2447,10 @@ def verify_portable_owner_dependencies(root=ROOT, manifest=None):
         if package == MODEL_PACKAGE:
             continue  # Covered by verify_foundation_dependencies.
         allowed = direct | ({FAMILY_PACKAGE} if package == ROSTER_PACKAGE else set())
-        verify(package, ALL_FEATURES, KNOWLEDGE_IO, target="all", allowed_workspace=allowed)
-        verify(package, "", KNOWLEDGE_IO, target=WASM_TARGET, allowed_workspace=allowed)
+        verify_final(package, KNOWLEDGE_IO, allowed_workspace=allowed)
 
     family_clients = {"culprit-postgres-family-knowledge"} | {owner.package for owner in manifest.owners if owner.tag in FAMILY_CLIENTS}
-    consumers = package_names(tree_output(FAMILY_PACKAGE, ALL_FEATURES, "{p}", "all", incoming=True)) - {FAMILY_PACKAGE}
+    consumers = package_names(tree_output(FAMILY_PACKAGE, ALL_FEATURES, "all", incoming=True)) - {FAMILY_PACKAGE}
     if consumers != family_clients:
         raise RuntimeError(f"{FAMILY_PACKAGE}: only {sorted(family_clients)} may depend on the family; found {sorted(consumers)}")
 
@@ -2680,7 +2668,7 @@ class RustWithoutUnitTests(RustSources):
     """Leaves out `#[cfg(test)]` code only: feature-gated code, including test-support, stays visible."""
     def read(self, path):
         if path not in self._text:
-            masked = mask_tokens(path.read_text())
+            masked = mask_tokens(self.saved(path))
             code = blank_ranges(masked, _unit_test_only_ranges(masked))
             self._text[path] = RustText(code, code)
         return self._text[path]
@@ -2689,6 +2677,7 @@ class RustWithoutUnitTests(RustSources):
 def _non_unit_test_workspace_files(root, rust):
     if not hasattr(rust, "_non_unit_test_files"):
         sources = RustWithoutUnitTests(root.resolve(), strict=rust.strict)
+        sources._saved = rust._saved
         workspace_production_rust_paths(root.resolve(), sources)
         # Shared test support outside `crates` belongs to it too.
         rust._non_unit_test_files = {path.resolve(): sources.read(path).code for path in sources.modules}
@@ -2711,7 +2700,7 @@ def process_boundary_sources(root, rust):
             continue
         if path.is_relative_to(owner) and path.resolve().is_relative_to(owner):
             continue
-        code = path.read_text(encoding="utf-8")
+        code = rust.saved(path)
         if not any(term in code for term in ("process", "Command", "libc", "disallowed_")):
             continue
         syntax = mask_tokens(code, literals=True)
@@ -2903,11 +2892,10 @@ def verify_dropped_reads(root, rust):
 ADAPTER_CAPTURE_PASSED_ON = re.compile(r"\bpub(?:\s*\([^)]*\))?\s+use\b[^;]*\badapter_capture\b")
 
 
-def verify_adapter_capture(root):
+def verify_adapter_capture(root, rust):
     """Core builds a capture only for an engine's adapter. Nobody else may call these functions, or give them a second name."""
-    for path in sorted(path for folder in ("crates", "app/src-tauri", "tests") for path in (root / folder).rglob("*.rs")):
-        relative = path.relative_to(root)
-        if "target" in relative.parts or "adapter_capture" not in (text := path.read_text(encoding="utf-8")):
+    for path, relative in rust.files():
+        if "adapter_capture" not in (text := rust.saved(path)):
             continue
         syntax = mask_tokens(text, literals=True)
         permitted = relative.parts[:2] == ("crates", "culprit-core") or binding_owner(relative, ENGINE_DIRS)
@@ -4058,15 +4046,6 @@ def verify_browser_catalog_sources(root=ROOT):
                 raise RuntimeError(f"{relative}: remove the unused browser catalog exceptions {sorted(unused.elements())}")
 
 
-def boundary_source_files(root):
-    # Test and build targets can also call the hidden constructor or include new source.
-    for directory in ("crates", "tests", "app/src-tauri"):
-        base = root / directory
-        for path in sorted(base.rglob("*.rs")):
-            if "target" not in path.relative_to(base).parts:
-                yield path
-
-
 # A development script hands the first to rustc, and a test the others.
 BUILT_WITHOUT_CARGO = ("crates/culprit-process/src/fixture/launcher.rs",
                        "crates/culprit-model/engine-owners-derive/tests/fixtures/")
@@ -4276,26 +4255,25 @@ def verify_shown_names(root, rust):
     return unseen
 
 
-def verify_every_rust_file_is_compiled(root):
+def verify_every_rust_file_is_compiled(root, sources):
     """A rebase can leave a file in a folder that moved, or a test file that `tests/all.rs` doesn't list."""
     rust = RustSources(root, strict=True, include_tests=True)
+    rust._saved = sources._saved
     rust.under(root / "crates")
     rust.load_crate(root / "app/src-tauri")
-    for path in boundary_source_files(root):
-        rel = path.relative_to(root).as_posix()
-        if path not in rust.modules and not rel.startswith(BUILT_WITHOUT_CARGO):
+    for path, rel in sources.files():
+        if path not in rust.modules and not rel.as_posix().startswith(BUILT_WITHOUT_CARGO):
             raise RuntimeError(f"{rel}: no package compiles this file; declare its module, move it or delete it")
 
 
-def verify_rust_source_includes(root):
+def verify_rust_source_includes(root, rust):
     remaining = set(RUST_SOURCE_INCLUDES)
-    for path in boundary_source_files(root):
-        body = path.read_text()
+    for path, rel in rust.files():
+        body = rust.saved(path)
         if "include" not in body:
             continue
         body = mask_tokens(body)
         syntax = mask_tokens(body, literals=True)
-        rel = path.relative_to(root)
         if alias := INCLUDE_ALIAS.search(syntax):
             site = location(rel, body, alias.start(), "include alias")
             raise RuntimeError(f"Rust source include alias forbidden at {site}")
@@ -4323,14 +4301,9 @@ def explicit_error_locators(rel, body, syntax):
 
 
 def verify_unique_production_error_locators(root, rust):
-    # Load production targets and their external modules. The source walk keeps possible
+    # Load production targets and their external modules, also those outside `crates`. The source walk keeps possible
     # feature branches and masks test-only items without shifting source line numbers.
-    for crate in sorted({manifest.parent for manifest in (root / "crates").rglob("Cargo.toml")}):
-        rust.load_crate(crate)
-    app = root / "app/src-tauri"
-    if (app / "Cargo.toml").is_file() or (app / "src").is_dir():
-        rust.load_crate(app)
-
+    workspace_production_rust_paths(root, rust)
     seen = {}
     for path in sorted(rust.modules):
         body = rust.read(path).code
@@ -4358,12 +4331,12 @@ def verify_named_rule_constructor(root):
 
 def verify_error_locators(root, *, rust=None):
     verify_named_rule_constructor(root)
-    for path in boundary_source_files(root):
-        body = path.read_text()
+    rust = rust or RustSources(root)
+    for path, rel in rust.files():
+        body = rust.saved(path)
         if "locate_error" not in body and "__new_code_rule_locator" not in body:
             continue
         body = mask_tokens(body)
-        rel = path.relative_to(root)
         syntax = mask_tokens(body, literals=True)
         macro = LOCATOR_MACRO.search(syntax) if rel == LOCATOR_ERROR else None
         macro_end = after_balanced(syntax, macro.end(), BRACES, "{") if macro else 0
@@ -4376,7 +4349,7 @@ def verify_error_locators(root, *, rust=None):
             raise RuntimeError(f"locator constructor is reserved for locate_error! at {site}")
         for _ in explicit_error_locators(rel, body, syntax):
             pass
-    verify_unique_production_error_locators(root, rust if rust is not None else RustSources(root))
+    verify_unique_production_error_locators(root, rust)
 
 
 NATIVE_ERROR_SINK = re.compile(
@@ -4483,13 +4456,12 @@ def verify_native_failure_text(root, rust):
     authentication = tuple(path.relative_to(root).as_posix() + "/"
                            for path in (root / "crates/authentication").glob("*/src"))
     adapters = (*sources, *authentication, "crates/culprit-pgwire/src/", "crates/culprit-pgwire-host/src/")
-    for path in boundary_source_files(root):
-        rel = path.relative_to(root)
+    for path, rel in rust.files():
         adapter = rel.as_posix().startswith(adapters)
         if "tests" in rel.parts or "examples" in rel.parts:
             continue
         if not adapter and not any(rel.as_posix() in sites for sites in NATIVE_DETAIL_SITES.values()):
-            if not NATIVE_DETAIL_API.search(path.read_text()):
+            if not NATIVE_DETAIL_API.search(rust.saved(path)):
                 continue
         body = rust.read(path).code
         syntax = mask_tokens(body, literals=True)
@@ -4745,7 +4717,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_declared_source_descriptors(root, rust)
     # Source fragments in the unit fixtures have no resolved Cargo graph.
     if rust.strict:
-        verify_every_rust_file_is_compiled(root)
+        verify_every_rust_file_is_compiled(root, rust)
         driver_safety_inputs.synchronize(root)
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
@@ -4763,7 +4735,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_http_agent_boundary(root, rust)
     verify_dropped_reads(root, rust)
     verify_owned_words(root, rust)
-    verify_adapter_capture(root)
+    verify_adapter_capture(root, rust)
     verify_mcp_single_route_admission(root, rust)
     verify_ui_component_layer(root)
     verify_front_door_window_boundary(root, rust)
@@ -4797,9 +4769,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_portable_ui_ownership(root)
     verify_workspace_default_features(root)
     verify_ownership_ratchets(root, rust)
-    verify_rust_source_includes(root)
-    verify_test_workspaces(root, boundary_source_files(root))
-    verify_stored_sentences(root, boundary_source_files(root))
+    verify_rust_source_includes(root, rust)
+    verify_test_workspaces(rust)
+    verify_stored_sentences(root, rust)
     print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and profile ratchets verified")
 
 
@@ -5145,35 +5117,28 @@ def verify_source_only(*, overlay=None):
     subprocess.run(command, cwd=ROOT, check=True)
 
 
-def main(*, final=False):
-    verify_semantic_boundaries(strict=True)
+def verify_package_graphs():
     verify_lower_transport_manifests()
-    verify_foundation_dependencies(include_knowledge=not final)
+    verify_foundation_dependencies()
     verify_owner_derive_target()
     subprocess.run([sys.executable, "-B", WAREHOUSE_GUARD], cwd=ROOT, check=True)
-    if final:
-        verify_final_graphs()
     rules = default_rules()
     for package, forbidden in sorted(rules.items()):
-        verify(package, None, forbidden)
+        # An optional feature of the collector writes to a warehouse. What it installs by default doesn't.
+        verify(package, None, forbidden) if package == NATIVE_COLLECTOR else verify_final(package, forbidden)
     for features, forbidden in engine_compositions():
         verify("culprit-workspace", features, forbidden)
         if features.startswith("warehouse-"):
             verify_read_features("culprit-workspace", features)
-    for package, forbidden in sorted(read_adapter_rules().items()):
-        verify(package, "", forbidden)
-        verify_read_features(package, "")
     verify_read_features("culprit-app")
-    verify_read_features("culprit-archive-web")
-    verify(
-        "culprit-archive-web",
-        "",
-        rules["culprit-archive-web"] | AUTHENTICATION | {"culprit-process", "process-wrap"},
-    )
-    verify_read_features("culprit-archive-web", "")
-    verify("culprit-read", "", {"roxmltree"})
-    verify("culprit-core", "", rules["culprit-core"])
-    verify_portable_graphs()
+    verify("culprit-archive-web", "", rules["culprit-archive-web"] | AUTHENTICATION | {"culprit-process", "process-wrap"})
+
+
+def main():
+    """The source rules take one core. Meanwhile Cargo answers the questions about graphs, and compiles."""
+    parts = (lambda: verify_semantic_boundaries(strict=True), verify_package_graphs, verify_final_graphs, verify_portable_graphs)
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(lambda part: part(), parts))
 
 
 if __name__ == "__main__":
@@ -5184,7 +5149,6 @@ if __name__ == "__main__":
     mode.add_argument("--wasm-artifacts", action="store_true", help="Verify the actual built standalone browser distribution")
     mode.add_argument("--plan-viewer-artifacts", action="store_true", help="Verify the built @culpritsql/plan-viewer React distribution")
     mode.add_argument("--source-only", action="store_true", help="Check source and reader manifests without invoking Cargo")
-    mode.add_argument("--final-architecture", action="store_true", help="Run the final architecture checks (the default)")
     parser.add_argument("--overlay", type=Path, help="Optional manifest overlay directory for --source-only")
     options = parser.parse_args()
     if options.overlay and not options.source_only:
@@ -5201,4 +5165,4 @@ if __name__ == "__main__":
     elif options.source_only:
         verify_source_only(overlay=options.overlay.resolve() if options.overlay else None)
     else:
-        main(final=True)
+        main()

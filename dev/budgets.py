@@ -22,7 +22,7 @@ from boundary_engines import binding_owner
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET = "dev/budgets.toml"
 # The guards, the trials that forget a step on purpose, and the tests of both. Generators and smoke tests aren't here.
-GUARD = re.compile(r"dev/(?:(?:check-boundaries|boundary_\w+|warehouse-read-boundary|check-source-catalog|check-tiberius"
+GUARD = re.compile(r"dev/(?:(?:check-boundaries|boundary_\w+|warehouse-read-boundary|check-source-catalog|check-vendored"
                    r"|driver_safety_inputs|signature_probes|budgets|gated_tests|rule_mutation|\w+_trial)"
                    r"|test_(?:check_boundaries|boundary_\w+|check_source_catalog|signature_probes|budgets|gated_tests"
                    r"|rule_mutation|\w+_trial|seventh_engine_touchpoints))\.py")
@@ -79,10 +79,11 @@ USE = re.compile(r"\buse\s+([^;]+);")
 FIELD = re.compile(r"\s*(?:#\s*\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(\w+)\s*(:(?!:)|$)")
 
 
-def git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, encoding="utf-8").stdout
+def git(root, *args, asks=None):
+    return subprocess.run(["git", "-C", str(root), *args], input=asks, check=True, capture_output=True, encoding="utf-8").stdout
 
 
+@cache  # Most counts ask for the same few folders.
 def tracked(root, *paths):
     """Files Git knows or would add, so a new file counts before it is committed."""
     listed = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", *paths)
@@ -212,7 +213,8 @@ def engine_lines(root):
             continue
         whole_file = named.search(inside)
         code = OWN_TOOLS.sub("", rust.mask_tokens(code, literals=True))
-        lines[package] += sum(bool(whole_file and line.strip() or named.search(line)) for line in code.splitlines())
+        if whole_file or named.search(code):
+            lines[package] += sum(bool(whole_file and line.strip() or named.search(line)) for line in code.splitlines())
     return +lines
 
 
@@ -387,9 +389,10 @@ def tightest(root, loosened):
         sys.exit("The budget check needs the full history: fetch with `git fetch --unshallow`.")
     lowest = {}
     # --full-history keeps versions that a merge dropped.
-    for commit in git(root, "log", "--full-history", "--diff-filter=AM", "--format=%H", "--", BUDGET).split():
+    committed = git(root, "log", "--full-history", "--diff-filter=AM", f"--format=%H:{BUDGET}", "--", BUDGET)
+    for version in git(root, "cat-file", "--batch=%%%%", asks=committed).split("%%\n")[1:]:  # No TOML has this line.
         try:
-            budget = tomllib.loads(git(root, "show", f"{commit}:{BUDGET}"))
+            budget = tomllib.loads(version)
         except tomllib.TOMLDecodeError:
             continue  # That commit failed its own check, and no later one can repair it.
         for name, limit in flat(budget.get("limits", {})).items():
@@ -430,6 +433,7 @@ def problems(budget, counts, lowest):
 def main(root=ROOT):
     budget = tomllib.loads((root / BUDGET).read_text(encoding="utf-8"))
     compiled.cache_clear()
+    tracked.cache_clear()
     counts = {name: count(root) for name, count in COUNTS.items()}
     for name, allowed in budget.get("loosened", {}).items():
         print(f"LOOSENED {name}: {allowed.get('reason', 'no reason given')}")

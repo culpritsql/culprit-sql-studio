@@ -96,12 +96,12 @@ def isolated_environment(directory):
     cargo_home = directory / "cargo-home"
     cargo_home.mkdir()
     source_cache = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
-    for name in ("registry", "git"):
-        cached = source_cache / name
-        if cached.is_dir():
-            (cargo_home / name).symlink_to(cached.resolve(), target_is_directory=True)
+    # With the files that Cargo locks, or this Cargo unpacks a package while another one does the same.
+    for name in ("registry", "git", ".package-cache", ".package-cache-mutate"):
+        if source_cache.is_dir() and (name.startswith(".") or (source_cache / name).is_dir()):
+            (cargo_home / name).symlink_to(source_cache.resolve() / name)
     env = clean_environment()
-    env.update(CARGO_HOME=str(cargo_home), CARGO_BUILD_JOBS="4", CARGO_PROFILE_DEV_DEBUG="0")
+    env.update(CARGO_HOME=str(cargo_home), CARGO_BUILD_JOBS="4", CARGO_INCREMENTAL="0", CARGO_PROFILE_DEV_DEBUG="0")
     return env
 
 
@@ -109,7 +109,7 @@ def workspace_manifests(root):
     root_manifest = root / "Cargo.toml"
     workspace = tomllib.loads(root_manifest.read_text(encoding="utf-8")).get("workspace", {})
     paths = {root_manifest}
-    for pattern in workspace.get("members", []):
+    for pattern in ("vendor/*", *workspace.get("members", [])):
         paths.update((directory / "Cargo.toml").resolve() for directory in root.glob(pattern))
     return {path for path in paths if path.is_file() and path.is_relative_to(root)}
 
@@ -208,6 +208,8 @@ def current_check_dependencies(manifest, crate, features, *, additional=(), root
         command = [
             tools.cargo, "check", "--locked", "--manifest-path", str(manifest), "--lib", "--profile", "dev",
             "--message-format=json", "--target", tools.host, "--target-dir", "target", "--config", 'build.build-dir="build"',
+            # Only build scripts and macros run here. Optimizing them takes a third of the whole build.
+            "--config", 'profile.dev.package."*".opt-level=0',
         ]
         for name in ("config", "config.toml"):
             config = root / ".cargo" / name
@@ -226,7 +228,6 @@ def current_check_dependencies(manifest, crate, features, *, additional=(), root
         except ValueError as error:
             raise RuntimeError(f"{manifest}: {error}\n{result.stderr}{result.stdout}") from error
         yield ProbeBuild(directory, env, tuple(arguments))
-
 
 
 def argument_span(source):

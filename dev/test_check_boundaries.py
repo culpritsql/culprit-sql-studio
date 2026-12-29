@@ -7,22 +7,28 @@ import sys
 import tempfile
 import unittest
 import runpy
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import call, patch
 
-
 from boundary_engines import SINGLE_ENGINE_ROOTS
-from test_boundary_driver_reads import DriverReadTests
-from test_boundary_pgwire import PgwireBoundaryTests
-from test_boundary_sentences import StoredSentenceTests
-from test_seventh_engine_touchpoints import SeventhEngineTouchpoints, append_fixture_owner
-from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
+from test_seventh_engine_touchpoints import append_fixture_owner
 
 SPEC = importlib.util.spec_from_file_location("check_boundaries", Path(__file__).with_name("check-boundaries.py"))
 BOUNDARIES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BOUNDARIES)
+
+
+@contextmanager
+def cargo_stand_in(**answers):
+    """Answer for Cargo. The guard asks once for each graph, so it has to forget the answers of the last case."""
+    BOUNDARIES.cargo_tree.cache_clear()
+    try:
+        with patch.object(BOUNDARIES.subprocess, "run", **answers) as run:
+            yield run
+    finally:
+        BOUNDARIES.cargo_tree.cache_clear()
 
 
 def installed_engine_graphs():
@@ -307,6 +313,14 @@ class BrowserWorkflowInputTests(unittest.TestCase):
         escaped = str(path).replace(" ", "\\ ")
         self.write(f"target/{BOUNDARIES.WASM_TARGET}/release/culprit_wasm.d", f"parser.wasm: {escaped}\n")
 
+    def assert_both_filters_must_name(self, name, **options):
+        for workflow in ("wasm-sync.yml", "plan-viewer-sync.yml"):
+            with self.assertRaisesRegex(RuntimeError, rf"{workflow}.*{name}"):
+                BOUNDARIES.verify_browser_filters(self.root, **options)
+            path = self.root / ".github/workflows" / workflow
+            path.write_text(path.read_text().replace("    paths:\n", f'    paths:\n      - "{name}"\n'))
+        BOUNDARIES.verify_browser_filters(self.root, **options)
+
     def test_both_publishers_track_the_compiled_model_storage_schema(self):
         schema = Path("crates/culprit-model/schema/storage-code.json")
         self.compiler_reads(self.write(schema, (BOUNDARIES.ROOT / schema).read_text()))
@@ -319,12 +333,7 @@ class BrowserWorkflowInputTests(unittest.TestCase):
         moved = self.root / "shared model.rs"
         source.rename(moved)
         self.compiler_reads(moved)
-        for name in ("wasm-sync.yml", "plan-viewer-sync.yml"):
-            with self.assertRaisesRegex(RuntimeError, rf"{name}.*shared model.rs"):
-                BOUNDARIES.verify_browser_filters(self.root, compiled=True)
-            path = self.root / ".github/workflows" / name
-            path.write_text(path.read_text().replace("    paths:\n", '    paths:\n      - "shared model.rs"\n'))
-        BOUNDARIES.verify_browser_filters(self.root, compiled=True)
+        self.assert_both_filters_must_name("shared model.rs", compiled=True)
 
     def test_relocated_packaged_stack_policy_is_read_and_required_in_both_filters(self):
         spec = self.root / "dev/browser-inputs.toml"
@@ -341,12 +350,7 @@ class BrowserWorkflowInputTests(unittest.TestCase):
              "import runpy; print(runpy.run_path('build-wasm.py')['SAVED_PLAN_STACK_BYTES'])"],
             cwd=self.root / "dev", text=True)
         self.assertEqual(int(output), 9 * 1024 * 1024)
-        for workflow in ("wasm-sync.yml", "plan-viewer-sync.yml"):
-            with self.assertRaisesRegex(RuntimeError, rf"{workflow}.*policy/decoder-stack.txt"):
-                BOUNDARIES.verify_browser_filters(self.root)
-            path = self.root / ".github/workflows" / workflow
-            path.write_text(path.read_text().replace("    paths:\n", f'    paths:\n      - "{moved}"\n'))
-        BOUNDARIES.verify_browser_filters(self.root)
+        self.assert_both_filters_must_name(moved)
 
     def test_installed_dependencies_are_not_repository_inputs_but_source_symlinks_still_fail(self):
         inputs = BOUNDARIES.BrowserInputs(self.root)
@@ -386,12 +390,7 @@ class BrowserWorkflowInputTests(unittest.TestCase):
         module = "dev/model_support/declarations.py"
         self.write(module, (BOUNDARIES.ROOT / "dev/ts_model_declarations.py").read_text())
         self.write("dev/ts_model_declarations.py", "from model_support.declarations import declaration_closure, digest")
-        for workflow in ("wasm-sync.yml", "plan-viewer-sync.yml"):
-            with self.assertRaisesRegex(RuntimeError, rf"{workflow}.*{module}"):
-                BOUNDARIES.verify_browser_filters(self.root)
-            path = self.root / ".github/workflows" / workflow
-            path.write_text(path.read_text().replace("    paths:\n", f'    paths:\n      - "{module}"\n'))
-        BOUNDARIES.verify_browser_filters(self.root)
+        self.assert_both_filters_must_name(module)
 
     def test_star_import_with_all_naming_a_submodule_is_refused(self):
         self.write("dev/build-plan-viewer.py", "from ts_model_declarations import declaration_closure")
@@ -480,28 +479,21 @@ class BrowserWorkflowInputTests(unittest.TestCase):
 
 
 class DependencyBoundaryTests(unittest.TestCase):
-    def foundation_graphs(self, dependencies, consumers=None):
+    def foundation_graphs(self, dependencies):
         def resolved(command, **_):
             self.assertIn("--all-features", command)
             self.assertEqual(command[command.index("--target") + 1], "all")
-            if "--invert" in command:
-                self.assertEqual(command[command.index("--edges") + 1], "normal,build")
-                self.assertIn("--workspace", command)
-                self.assertEqual(command[command.index("--depth") + 1], "1")
-                package = command[command.index("--invert") + 1]
-                packages = (package, *(consumers or {}).get(package, ()))
+            package = command[command.index("--package") + 1]
+            edges = command[command.index("--edges") + 1]
+            if package == "culprit-check-kit":
+                self.assertIn(edges, {"normal,build", "normal,build,dev"})
             else:
-                package = command[command.index("--package") + 1]
-                edges = command[command.index("--edges") + 1]
-                if package == "culprit-check-kit":
-                    self.assertIn(edges, {"normal,build", "normal,build,dev"})
-                else:
-                    include_dev = package in BOUNDARIES.LOWER_TRANSPORT
-                    self.assertEqual(edges, "normal,build,dev" if include_dev else "normal,build")
-                packages = (package, *dependencies.get(package, ()))
+                include_dev = package in BOUNDARIES.LOWER_TRANSPORT
+                self.assertEqual(edges, "normal,build,dev" if include_dev else "normal,build")
+            packages = (package, *dependencies.get(package, ()))
             return subprocess.CompletedProcess(command, 0, stdout="\n".join(f"{name} v0.1.0" for name in packages))
 
-        return patch.object(BOUNDARIES.subprocess, "run", side_effect=resolved)
+        return cargo_stand_in(side_effect=resolved)
 
     def assert_foundation_dependency_rejected(self, package, dependency):
         with self.foundation_graphs({package: (dependency,)}), redirect_stdout(StringIO()):
@@ -519,6 +511,13 @@ class DependencyBoundaryTests(unittest.TestCase):
         with self.foundation_graphs(graphs), redirect_stdout(StringIO()):
             BOUNDARIES.verify_foundation_dependencies()
         self.assert_foundation_dependency_rejected("culprit-engine-owners-derive", "culprit-model")
+
+    def test_only_the_stand_in_for_ts_rs_may_use_the_real_one(self):
+        self.assert_foundation_dependency_rejected("culprit-model", "ts-rs")
+        self.assert_foundation_dependency_rejected("culprit-typescript", "culprit-model")
+        graphs = {"culprit-typescript": ("culprit-typescript-macros", "ts-rs"), "culprit-model": ("culprit-typescript",)}
+        with self.foundation_graphs(graphs), redirect_stdout(StringIO()):
+            BOUNDARIES.verify_foundation_dependencies()
 
     def test_pgwire_resolved_graph_forbids_core_provider_host_and_engine_owners(self):
         for dependency in (
@@ -551,23 +550,6 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_foundation_kit_cannot_depend_on_checks(self):
         self.assert_foundation_dependency_rejected("culprit-check-kit", "culprit-checks")
-
-    def test_foundation_knowledge_cannot_depend_on_checks_drivers_or_io(self):
-        for dependency in ("culprit-checks", "culprit-mssql-provider", "tiberius", "tokio", "ureq", "same-file"):
-            with self.subTest(dependency=dependency):
-                self.assert_foundation_dependency_rejected("culprit-mssql", dependency)
-
-    def test_foundation_knowledge_refuses_other_direct_consumers(self):
-        roster = BOUNDARIES.KNOWLEDGE_ROSTER
-        allowed = {"culprit-mssql": (roster, "culprit-mssql-provider", "culprit-mssql-host"), roster: ("culprit-core",)}
-        with self.foundation_graphs({}, allowed), redirect_stdout(StringIO()):
-            BOUNDARIES.verify_foundation_dependencies()
-        for package, direct in allowed.items():
-            planted = {**allowed, package: (*direct, "culprit-checks")}
-            refused = f"{package} has forbidden direct normal/build consumers: culprit-checks"
-            with self.subTest(package=package), self.foundation_graphs({}, planted), redirect_stdout(StringIO()):
-                with self.assertRaisesRegex(RuntimeError, refused):
-                    BOUNDARIES.verify_foundation_dependencies()
 
     def test_foundations_allow_the_lower_layers(self):
         graphs = {
@@ -609,7 +591,7 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_resolved_queries_separate_defaults_explicit_features_and_read_only_adapters(self):
         reply = subprocess.CompletedProcess([], 0, stdout="culprit-workspace v0.5.6\nculprit-read v0.5.6\n")
-        with patch.object(BOUNDARIES.subprocess, "run", return_value=reply) as run:
+        with cargo_stand_in(return_value=reply) as run:
             self.assertEqual(BOUNDARIES.dependencies("culprit-workspace"), {"culprit-read"})
             default = run.call_args.args[0]
             self.assertNotIn("--no-default-features", default)
@@ -626,10 +608,7 @@ class DependencyBoundaryTests(unittest.TestCase):
                 self.assertEqual(arguments[arguments.index("--edges") + 1], "normal,build")
                 self.assertIn("--locked", arguments)
                 self.assertTrue(run.call_args.kwargs["check"])
-        self.assertEqual(
-            BOUNDARIES.feature_names("browser-catalog \x1b[33m\x1b[2m(*)\x1b[39m\x1b[22m"),
-            {"browser-catalog"},
-        )
+        self.assertEqual(BOUNDARIES.feature_names("browser-catalog (*)"), {"browser-catalog"})
 
     def test_native_stores_stay_behind_workspace_and_process_helpers_stay_out(self):
         stores = {"keyring", "keyring-core", "apple-native-keyring-store", "windows-native-keyring-store",
@@ -662,13 +641,13 @@ class DependencyBoundaryTests(unittest.TestCase):
         for package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY:
             for feature in ["write", "default", "read,write", "read, write\n"]:
                 reply = subprocess.CompletedProcess([], 0, stdout=f"culprit-app v0.5.6|\n{package} v0.5.6|{feature}\n")
-                with self.subTest(package=package, feature=feature), patch.object(BOUNDARIES.subprocess, "run", return_value=reply):
+                with self.subTest(package=package, feature=feature), cargo_stand_in(return_value=reply):
                     with self.assertRaisesRegex(RuntimeError, package):
                         BOUNDARIES.verify_read_features("culprit-app")
 
     def test_read_feature_query_uses_the_actual_normal_and_build_graph(self):
         reply = subprocess.CompletedProcess([], 0, stdout="culprit-app v0.5.6|\nculprit-store-adx v0.5.6|\n")
-        with patch.object(BOUNDARIES.subprocess, "run", return_value=reply) as run, redirect_stdout(StringIO()):
+        with cargo_stand_in(return_value=reply) as run, redirect_stdout(StringIO()):
             BOUNDARIES.verify_read_features("culprit-app")
             arguments = run.call_args.args[0]
             self.assertEqual(arguments[arguments.index("--edges") + 1], "normal,build")
@@ -735,7 +714,7 @@ class DependencyBoundaryTests(unittest.TestCase):
                 patch.object(BOUNDARIES, "verify_narrow_browser_plan_surface") as narrow_surface, \
                 patch.object(BOUNDARIES, "tree_output", return_value=[]), \
                 patch.object(BOUNDARIES.subprocess, "run") as run, redirect_stdout(StringIO()):
-            BOUNDARIES.main(final=True)
+            BOUNDARIES.main()
         semantic.assert_called_once_with(strict=True)
         owner_derive.assert_called_once_with()
         final_graphs.assert_called_once_with()
@@ -751,9 +730,8 @@ class DependencyBoundaryTests(unittest.TestCase):
             self.assertIn((package, BOUNDARIES.ALL_FEATURES), calls)
         read_features.assert_any_call("culprit-app")
         for package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY:
-            self.assertIn((package, None), calls)
             self.assertIn((package, ""), calls)
-        self.assertIn(("culprit-evidence", None), calls)
+        self.assertIn((BOUNDARIES.NATIVE_COLLECTOR, None), calls)
         for features, _ in BOUNDARIES.engine_compositions():
             self.assertIn(("culprit-workspace", features), calls)
         english.assert_any_call(None)
@@ -761,7 +739,7 @@ class DependencyBoundaryTests(unittest.TestCase):
         build_selection.assert_called_once()
         filters.assert_called_once()
         packages = [BOUNDARIES.MODEL_PACKAGE, *(owner.package for owner in BOUNDARIES.BUILTIN_MANIFEST.owners)]
-        self.assertEqual(run.call_args_list, [
+        self.assertCountEqual(run.call_args_list, [
             call([sys.executable, "-B", BOUNDARIES.WAREHOUSE_GUARD], cwd=BOUNDARIES.ROOT, check=True),
             call(["cargo", "check", "--locked", "--no-default-features", "--features",
                   "culprit-model/native-profile", *(arg for package in packages for arg in ("-p", package))],
@@ -801,7 +779,7 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_portable_target_queries_keep_normal_build_edges_and_one_package(self):
         reply = subprocess.CompletedProcess([], 0, stdout="culprit-wasm v0.5.6\nculprit-plans v0.5.6\n")
-        with patch.object(BOUNDARIES.subprocess, "run", return_value=reply) as run:
+        with cargo_stand_in(return_value=reply) as run:
             BOUNDARIES.dependencies("culprit-wasm", "", BOUNDARIES.WASM_TARGET)
         command = run.call_args.args[0]
         self.assertEqual(command[command.index("--package") + 1], "culprit-wasm")
@@ -1023,7 +1001,7 @@ class FinalArchitectureTests(unittest.TestCase):
             with self.subTest(feature=feature), patch.object(BOUNDARIES, "tree_output", return_value=graph) as tree:
                 with self.assertRaisesRegex(RuntimeError, f"culprit-read.*tokio/{feature}"):
                     BOUNDARIES.verify_runtime_features("culprit-read")
-                tree.assert_called_once_with("culprit-read", BOUNDARIES.ALL_FEATURES, "{p}|{f}", "all")
+                tree.assert_called_once_with("culprit-read", BOUNDARIES.ALL_FEATURES, "all")
 
     def test_each_notification_feature_selects_exactly_its_own_adapter(self):
         workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
@@ -1162,66 +1140,51 @@ class FinalArchitectureTests(unittest.TestCase):
                 ):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
 
-    def test_final_graphs_checks_core_and_archive_web_across_all_selections_and_targets(self):
+    def test_final_graphs_check_each_product_selection_and_the_readers(self):
         notifications = dict(BOUNDARIES.notification_selections())
-
         installed = installed_engine_graphs()
+        seen = []
 
-        def run_final(injected_package=None, injected_selection=None, injected_leak=None):
-            seen = []
+        def graph(package, features=None, target=None, *, edges="normal,build"):
+            seen.append((package, features, target))
+            if package == "culprit-workspace" and features in notifications:
+                return set(notifications[features])
+            return installed.get((package, features, target), set())
 
-            def graph(package, features=None, target=None, *, edges="normal,build"):
-                seen.append((package, features, target, edges))
-                if package == "culprit-workspace" and features in notifications:
-                    return set(notifications[features])
-                if (package, (features, target)) == (injected_package, injected_selection):
-                    return {injected_leak}
-                return installed.get((package, features, target), set())
+        with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
+                patch.object(BOUNDARIES, "verify_warehouse_compositions"), \
+                patch.object(BOUNDARIES, "verify_final_source"), \
+                patch.object(BOUNDARIES, "verify_read_features") as read_features, \
+                patch.object(BOUNDARIES, "tree_output", return_value=[]), \
+                redirect_stdout(StringIO()):
+            BOUNDARIES.verify_final_graphs()
+        self.assertLessEqual(installed.keys(), set(seen))
+        for package in ("culprit-warehouse", "culprit-archive-web"):
+            read_features.assert_any_call(package, BOUNDARIES.ALL_FEATURES, target="all")
 
-            with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
-                    patch.object(BOUNDARIES, "verify_final_manifest_graphs"), \
-                    patch.object(BOUNDARIES, "verify_isolated_source_manifests"), \
-                    patch.object(BOUNDARIES, "verify_sqlite_knowledge_manifests"), \
-                    patch.object(BOUNDARIES, "verify_warehouse_reader_manifests"), \
-                    patch.object(BOUNDARIES, "verify_provider_graphs"), \
-                    patch.object(BOUNDARIES, "verify_warehouse_compositions"), \
-                    patch.object(BOUNDARIES, "verify_final_source"), \
-                    patch.object(BOUNDARIES, "verify_read_features") as read_features, \
-                    patch.object(BOUNDARIES, "tree_output", return_value=[]), \
-                    redirect_stdout(StringIO()):
-                BOUNDARIES.verify_final_graphs()
-            return seen, read_features
-
-        seen, read_features = run_final()
-        for package, features, target in installed:
-            self.assertIn((package, features, target, "normal,build"), seen)
+    def test_core_and_archive_web_cannot_read_a_source_for_any_feature_or_target(self):
         for package in ("culprit-core", "culprit-archive-web"):
-            for features, target in BOUNDARIES.FINAL_SELECTIONS:
-                self.assertIn((package, features, target, "normal,build"), seen)
-                if package == "culprit-archive-web":
-                    read_features.assert_any_call("culprit-archive-web", features, target=target)
+            for leak in ("culprit-read", BOUNDARIES.DRIVER_STREAM):
+                def graph(asked, features=None, target=None, *, edges="normal,build"):
+                    return {leak} if (asked, features, target) == (package, BOUNDARIES.ALL_FEATURES, "all") else set()
 
-        for package, leaks in (
-            ("culprit-core", ("culprit-read", BOUNDARIES.DRIVER_STREAM)),
-            ("culprit-archive-web", ("culprit-read", BOUNDARIES.DRIVER_STREAM)),
-        ):
-            for leak in leaks:
-                for selection in BOUNDARIES.FINAL_SELECTIONS:
-                    with self.subTest(package=package, leak=leak, selection=selection):
-                        with self.assertRaisesRegex(
-                            RuntimeError, rf"{package} \[.*\] includes forbidden build dependencies: {leak}"
-                        ):
-                            run_final(package, selection, leak)
+                with self.subTest(package=package, leak=leak), patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
+                        patch.object(BOUNDARIES, "verify_foundation_dependencies"), \
+                        patch.object(BOUNDARIES, "verify_owner_derive_target"), \
+                        patch.object(BOUNDARIES.subprocess, "run"), redirect_stdout(StringIO()):
+                    with self.assertRaisesRegex(RuntimeError, rf"{package} \[.*\] includes forbidden build dependencies: {leak}"):
+                        BOUNDARIES.verify_package_graphs()
 
     def test_workspace_and_core_reject_direct_engine_owners_while_allowing_dev(self):
         knowledge_rules = list(BOUNDARIES.final_knowledge_rules(BOUNDARIES.ROOT))
         self.assertEqual(len(knowledge_rules), 7)
-        cases = [("culprit-core", pkg, None) for pkg in sorted(BOUNDARIES.PORTABLE_ENGINE_PACKAGES)]
+        cases = [("culprit-core", pkg) for pkg in sorted(BOUNDARIES.PORTABLE_ENGINE_PACKAGES)]
+        cases.append(("culprit-checks", BOUNDARIES.KNOWLEDGE_ROSTER))
         for _, knowledge_pkg, _, allowed_consumers in knowledge_rules:
             for consumer in ("culprit-workspace", "culprit-core"):
                 self.assertNotIn(consumer, allowed_consumers)
-                cases.append((consumer, knowledge_pkg, allowed_consumers))
-        for consumer, pkg, allowed_consumers in cases:
+                cases.append((consumer, knowledge_pkg))
+        for consumer, pkg in cases:
             workspace = self.fixture()
             workspace.workspace[pkg] = {"path": f"crates/{pkg}"}
             workspace.packages[consumer] = {
@@ -1244,11 +1207,6 @@ class FinalArchitectureTests(unittest.TestCase):
                     workspace.packages[consumer] = manifest
                     with self.assertRaisesRegex(RuntimeError, rf"{consumer} directly depends on {pkg} outside its composition boundary"):
                         BOUNDARIES.verify_direct_owner_dependencies(workspace, knowledge_rules)
-            if allowed_consumers is not None:
-                with self.subTest(consumer=consumer, package=pkg, shape="resolved-incoming"):
-                    with patch.object(BOUNDARIES, "tree_output", return_value=[f"{pkg} v0.6.5", f"{consumer} v0.6.5"]):
-                        with self.assertRaisesRegex(RuntimeError, rf"{pkg} has forbidden direct normal/build consumers: {consumer}"):
-                            BOUNDARIES.verify_knowledge_consumers(pkg, allowed_consumers)
 
     def test_protocol_rejects_transitive_tokio_core_and_drivers_in_manifest_and_resolved_graphs(self):
         forbidden_targets = ("tokio", "culprit-core", "tiberius", "tokio-postgres", "mysql_async", "rusqlite")
@@ -1313,27 +1271,22 @@ class FinalArchitectureTests(unittest.TestCase):
 
             with self.subTest(graph="foundation-resolved", leak=leak):
                 def foundation_tree(command, **_):
-                    if "--invert" in command:
-                        packages = (command[command.index("--invert") + 1],)
-                    else:
-                        pkg = command[command.index("--package") + 1]
-                        packages = (pkg, leak) if pkg == "culprit-protocol" else (pkg,)
+                    pkg = command[command.index("--package") + 1]
+                    packages = (pkg, leak) if pkg == "culprit-protocol" else (pkg,)
                     return subprocess.CompletedProcess(command, 0, stdout="\n".join(f"{name} v0.1.0" for name in packages))
 
-                with patch.object(BOUNDARIES.subprocess, "run", side_effect=foundation_tree), redirect_stdout(StringIO()):
+                with cargo_stand_in(side_effect=foundation_tree), redirect_stdout(StringIO()):
                     with self.assertRaisesRegex(
                         RuntimeError, rf"culprit-protocol .*forbidden build dependencies: {leak}"
                     ):
                         BOUNDARIES.verify_foundation_dependencies()
 
             forbidden_set = BOUNDARIES.final_forbidden_dependencies("culprit-protocol", [])
-            for features, target in BOUNDARIES.FINAL_SELECTIONS:
-                with self.subTest(graph="final-resolved", leak=leak, features=features, target=target):
-                    with patch.object(BOUNDARIES, "dependencies", return_value={leak}):
-                        with self.assertRaisesRegex(
-                            RuntimeError, rf"culprit-protocol \[.*\] includes forbidden build dependencies: {leak}"
-                        ):
-                            BOUNDARIES.verify("culprit-protocol", features, forbidden_set, target=target)
+            with self.subTest(graph="final-resolved", leak=leak), patch.object(BOUNDARIES, "dependencies", return_value={leak}):
+                with self.assertRaisesRegex(
+                    RuntimeError, rf"culprit-protocol \[.*\] includes forbidden build dependencies: {leak}"
+                ):
+                    BOUNDARIES.verify_final("culprit-protocol", forbidden_set)
 
     def test_only_streaming_drivers_and_the_wire_host_can_own_row_delivery(self):
         stream = "culprit-driver-stream"
@@ -1699,8 +1652,8 @@ class FinalArchitectureTests(unittest.TestCase):
             workspace.assert_reader(("warehouse-adx", "evidence-azure"))
 
     def test_resolved_reader_and_writer_matrices_are_distinct(self):
-        def graphs(package, features, fmt, target):
-            self.assertEqual((package, fmt), ("culprit-workspace", "{p}|{f}"))
+        def graphs(package, features, target):
+            self.assertEqual(package, "culprit-workspace")
             self.assertIn(target, BOUNDARIES.WAREHOUSE_TARGETS)
             selection = tuple(features.split(","))
             for expected, store, recovery in self.guard["WRITER_FEATURES"]:
@@ -1739,7 +1692,7 @@ class FinalArchitectureTests(unittest.TestCase):
                         BOUNDARIES.verify_warehouse_reader_manifests(self.guard, workspace)
 
     def test_resolved_reader_refuses_write_on_a_selected_backend(self):
-        def graphs(package, features, fmt, target):
+        def graphs(package, features, target):
             selected = BOUNDARIES.WAREHOUSE_READER_BASE | self.guard["selected_adapters"](features.split(","))
             return [f"{name} v1|{'write' if name == 'culprit-store-adx' else 'read'}" for name in selected]
 
@@ -2113,7 +2066,7 @@ class EngineOwnerBoundaryTests(unittest.TestCase):
             with patch.object(BOUNDARIES, "tree_output", return_value=[derive, model]) as tree:
                 BOUNDARIES.verify_owner_derive_target(root)
                 tree.assert_called_once_with("culprit-engine-owners-derive", BOUNDARIES.ALL_FEATURES,
-                                             "{p}", "all", incoming=True)
+                                             "all", incoming=True)
             with patch.object(BOUNDARIES, "tree_output", return_value=[derive, model, "culprit-core v0.1.0"]):
                 with self.assertRaisesRegex(RuntimeError, "only culprit-model as its direct .*culprit-core"):
                     BOUNDARIES.verify_owner_derive_target(root)
@@ -2826,7 +2779,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-provider-roster/src/bindings/mysql/mod.rs", call)
         self.write("crates/culprit-core/src/facts.rs", "use crate::adapter_capture::activity_frame;")
         self.write("crates/culprit-workspace/src/lib.rs", "// adapter_capture is for the adapters")
-        BOUNDARIES.verify_adapter_capture(self.root)
+        BOUNDARIES.verify_adapter_capture(self.root, BOUNDARIES.RustSources(self.root))
         for path, planted in (("crates/culprit-workspace/tests/all.rs", call),
                               ("crates/engines/mysql/provider/src/lib.rs", "use culprit_core::{adapter_capture as frames};"),
                               ("crates/engines/mysql/host/src/lib.rs", call),
@@ -2836,7 +2789,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                               ("crates/culprit-core/src/telemetry.rs", "pub(crate) use crate::adapter_capture;")):
             self.write(path, planted)
             with self.subTest(path), self.assertRaisesRegex(RuntimeError, f"{path}:1 only Core and registered provider projections"):
-                BOUNDARIES.verify_adapter_capture(self.root)
+                BOUNDARIES.verify_adapter_capture(self.root, BOUNDARIES.RustSources(self.root))
             (self.root / path).unlink()
 
     def test_one_capture_proves_nothing_and_the_collector_names_no_page(self):
@@ -3453,6 +3406,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
             BOUNDARIES.verify_ceilings(self.root)
 
+    def assert_unidentified_after(self, source, before, replacement):
+        with self.subTest(replacement=replacement):
+            original = source.read_text()
+            self.assertIn(before, original)
+            source.write_text(original.replace(before, replacement))
+            with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
+                self.check_owners()
+            source.write_text(original)
+
     def test_graded_signals_follow_only_the_imported_static_check_declaration(self):
         self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
         self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
@@ -3484,13 +3446,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             (registration, "queue::POLICY", "unrelated::POLICY"),
             (registration, "as GRADED;", "as GRADED; use culprit_checks::queue::POLICY as GRADED;"),
         ):
-            with self.subTest(replacement=replacement):
-                original = source.read_text()
-                self.assertIn(before, original)
-                source.write_text(original.replace(before, replacement))
-                with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
-                    self.check_owners()
-                source.write_text(original)
+            self.assert_unidentified_after(source, before, replacement)
 
     def test_registrations_share_kit_declarations_without_accepting_other_crates(self):
         self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
@@ -3511,13 +3467,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             (registration, "culprit_check_kit", "external_kit"),
             (registration, "settings::", "workload_family::"),
         ):
-            with self.subTest(replacement=replacement):
-                original = source.read_text()
-                self.assertIn(before, original)
-                source.write_text(original.replace(before, replacement))
-                with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
-                    self.check_owners()
-                source.write_text(original)
+            self.assert_unidentified_after(source, before, replacement)
 
     def test_a_declared_check_id_is_not_parsed_or_compared_outside_its_registration(self):
         self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
@@ -3573,13 +3523,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             (registration, "database::QUEUE", "unrelated::QUEUE"),
             (native_owner, "pub static QUEUE", "#[cfg(test)] pub static QUEUE"),
         ):
-            with self.subTest(replacement=replacement):
-                original = source.read_text()
-                self.assertIn(before, original)
-                source.write_text(original.replace(before, replacement))
-                with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
-                    self.check_owners()
-                source.write_text(original)
+            self.assert_unidentified_after(source, before, replacement)
 
     def test_native_registration_follows_the_imported_declaration_and_its_own_identity(self):
         owner = self.native_declarations(CHURN="connection-churn", OTHER="other-check")
@@ -5009,7 +4953,7 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
                     with self.assertRaisesRegex(RuntimeError, detail):
                         BOUNDARIES.verify_portable_manifests(self.root, self.manifest)
 
-    def test_owner_graph_checks_all_targets_and_standalone_browser(self):
+    def test_owner_graph_checks_every_feature_and_target(self):
         family = BOUNDARIES.FAMILY_PACKAGE
         with patch.object(BOUNDARIES, "tree_output",
                           return_value=[family, "culprit-postgres-family-knowledge", "culprit-postgres-portable",
@@ -5018,9 +4962,7 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
             BOUNDARIES.verify_portable_owner_dependencies(self.root, self.manifest)
         verify.assert_any_call(self.owner.package, BOUNDARIES.ALL_FEATURES, BOUNDARIES.KNOWLEDGE_IO, target="all",
                                allowed_workspace={"culprit-model"})
-        verify.assert_any_call(self.owner.package, "", BOUNDARIES.KNOWLEDGE_IO, target=BOUNDARIES.WASM_TARGET,
-                               allowed_workspace={"culprit-model"})
-        graph.assert_called_once_with(family, BOUNDARIES.ALL_FEATURES, "{p}", "all", incoming=True)
+        graph.assert_called_once_with(family, BOUNDARIES.ALL_FEATURES, "all", incoming=True)
         with patch.object(BOUNDARIES, "tree_output", return_value=[family, "culprit-core"]), patch.object(BOUNDARIES, "verify"):
             with self.assertRaisesRegex(RuntimeError, "may depend on the family.*culprit-core"):
                 BOUNDARIES.verify_portable_owner_dependencies(self.root, self.manifest)
@@ -5265,11 +5207,8 @@ class TestWorkspaceBoundaries(unittest.TestCase):
                     source.parent.mkdir(parents=True, exist_ok=True)
                     source.write_text(body)
                     with self.assertRaisesRegex(RuntimeError, "isolated test workspace launcher"):
-                        BOUNDARIES.verify_test_workspaces(root, [source])
-
-    def test_shared_launcher_and_explicit_workspaces_pass(self):
-        root = BOUNDARIES.ROOT
-        BOUNDARIES.verify_test_workspaces(root, BOUNDARIES.boundary_source_files(root))
+                        BOUNDARIES.verify_test_workspaces(BOUNDARIES.RustSources(root))
+                    source.unlink()
 
 
 class SemanticBoundaryTests(unittest.TestCase):
@@ -5285,14 +5224,14 @@ class SemanticBoundaryTests(unittest.TestCase):
             }.items():
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text)
-            BOUNDARIES.verify_every_rust_file_is_compiled(root)
+            BOUNDARIES.verify_every_rust_file_is_compiled(root, BOUNDARIES.RustSources(root))
             for path in ("crates/one/tests/forgotten.rs", "crates/one/src/moved/rows.rs", "crates/gone/src/tests.rs",
                          "app/src-tauri/src/old.rs", "tests/support/unused.rs"):
                 stray = root / path
                 stray.parent.mkdir(parents=True, exist_ok=True)
                 stray.write_text("#[test] fn checks_something() {}")
                 with self.assertRaisesRegex(RuntimeError, f"{path}: no package compiles this file"):
-                    BOUNDARIES.verify_every_rust_file_is_compiled(root)
+                    BOUNDARIES.verify_every_rust_file_is_compiled(root, BOUNDARIES.RustSources(root))
                 stray.unlink()
 
     def test_presentation_code_and_native_dependencies_cannot_return_to_front_doors(self):
@@ -5816,11 +5755,11 @@ class SemanticBoundaryTests(unittest.TestCase):
             storage = model / "error/classification.rs"
             storage.parent.mkdir()
             storage.write_text('include!(concat!(env!("OUT_DIR"), "/storage_wire.rs"));\n')
-            BOUNDARIES.verify_rust_source_includes(root)
+            BOUNDARIES.verify_rust_source_includes(root, BOUNDARIES.RustSources(root))
 
             storage.write_text('include!("../../../culprit-collector/schema/storage-code.rs");\n')
             with self.assertRaisesRegex(RuntimeError, r"new Rust source include.*error/classification\.rs:1"):
-                BOUNDARIES.verify_rust_source_includes(root)
+                BOUNDARIES.verify_rust_source_includes(root, BOUNDARIES.RustSources(root))
             storage.unlink()
 
             for added in (
@@ -5830,14 +5769,14 @@ class SemanticBoundaryTests(unittest.TestCase):
                 with self.subTest(added=added):
                     consumer.write_text(added)
                     with self.assertRaisesRegex(RuntimeError, r"new Rust source include.*consumer/src/lib.rs:1"):
-                        BOUNDARIES.verify_rust_source_includes(root)
+                        BOUNDARIES.verify_rust_source_includes(root, BOUNDARIES.RustSources(root))
             consumer.write_text('use core::{include as expand};')
             with self.assertRaisesRegex(RuntimeError, "Rust source include alias forbidden"):
-                BOUNDARIES.verify_rust_source_includes(root)
+                BOUNDARIES.verify_rust_source_includes(root, BOUNDARIES.RustSources(root))
             consumer.write_text("")
             generated.write_text(generated.read_text() * 2)
             with self.assertRaisesRegex(RuntimeError, r"new Rust source include.*i18n/mod.rs:2"):
-                BOUNDARIES.verify_rust_source_includes(root)
+                BOUNDARIES.verify_rust_source_includes(root, BOUNDARIES.RustSources(root))
 
     def test_real_comments_are_masked_while_literal_contents_and_line_numbers_survive(self):
         body = 'let url = "https://example.test/"; /* outer /* nested */ end */\n'
@@ -5948,10 +5887,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                 )
         with self.assertRaisesRegex(RuntimeError, "NewDataset"):
             BOUNDARIES.verify_runtime_dataset_inventory(registry, shared | {"NewDataset"})
-
-    def test_actual_repository_passes_semantic_boundaries(self):
-        with redirect_stdout(StringIO()):
-            BOUNDARIES.verify_semantic_boundaries(BOUNDARIES.ROOT)
 
     def test_engine_readers_must_use_declared_source_descriptors(self):
         for layer in ("knowledge", "provider"):
