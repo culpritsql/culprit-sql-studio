@@ -8,6 +8,9 @@ use culprit_protocol::recipes::{Asks, Questions, SharedTrigger};
 const NOT_MEASURED: &str =
     "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.";
 
+/// Which compilations of a query failed or took long. The one read about an hour of a statement.
+pub(crate) const COMPILATIONS: &str = "mssql.query-compilation";
+
 /// What a host registers for SQL Server.
 pub const QUESTIONS: Questions = Questions {
     shared: |trigger| match trigger {
@@ -23,7 +26,7 @@ pub const QUESTIONS: Questions = Questions {
         ]),
         SharedTrigger::ClientWait => Asks::Reads(&["mssql.current-request-memory"]),
         // Runs can fail because the query was compiled for other values, or never got its plan.
-        SharedTrigger::FailingStatement => Asks::Reads(&["mssql.query-compilation"]),
+        SharedTrigger::FailingStatement => Asks::Reads(&[COMPILATIONS]),
         SharedTrigger::Deadlock | SharedTrigger::LoggedFailure | SharedTrigger::HeavyStatement => Asks::OwnReport,
     },
     own: &[MssqlDiagnosticSignal::ASKS, MssqlOriginalCondition::ASKS, MssqlDiagnosticIncident::ASKS],

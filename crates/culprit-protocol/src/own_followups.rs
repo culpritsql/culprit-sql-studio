@@ -18,6 +18,7 @@ use crate::{
     invalid_page,
     own_datasets::OwnQuestions,
     own_rows::Lends,
+    recipes::SharedTrigger,
     source_read::{FollowupOrigin, SnapshotReceipts, SourceReadExecutionScope},
 };
 use culprit_model::{
@@ -140,8 +141,9 @@ pub enum FollowupCause<'a> {
     CurrentWork(&'a DiagnosticEvidenceRef),
     /// A request has run for long, and nobody has seen yet what it's at work on. It can end before anybody looks.
     UnseenWork(&'a ActivityKey),
-    /// Many more runs of a query fail than usual. Its ID means this query only in that history.
-    FailedRuns { query: &'a NativeQueryIdentity, query_ids: QueryIdGeneration },
+    /// A statement did far more in an hour than it usually does, or failed far more often. The engine says for each kind of
+    /// such an hour in its `questions.rs` whether it asks. The ID means this query only in that history.
+    StatementHour { trigger: SharedTrigger, query: &'a NativeQueryIdentity, query_ids: QueryIdGeneration },
 }
 
 /// What an engine still has to ask about a trouble that every engine can have.

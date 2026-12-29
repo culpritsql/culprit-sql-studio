@@ -68,7 +68,7 @@ pub const COMPILATION_ADMISSION: SignalKind<Signal> = SignalKind {
     asks: Asks::Reads(&[
         "mssql.focused-compiler-admission",
         "mssql.focused-shared-compiler-admission",
-        "mssql.query-compilation",
+        crate::questions::COMPILATIONS,
     ]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: crate::who::COMPILING,

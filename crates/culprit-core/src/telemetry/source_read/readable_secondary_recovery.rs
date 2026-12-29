@@ -30,7 +30,7 @@ impl OwnFollowups<IncidentJournal> for SecondaryRecovery {
     fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<()> {
         match cause {
             FollowupCause::CurrentWork(_) | FollowupCause::UnseenWork(_) => CauseQuestions::Asks(&[()]),
-            FollowupCause::LockWait(_) | FollowupCause::ClientOutput { .. } | FollowupCause::FailedRuns { .. } => {
+            FollowupCause::LockWait(_) | FollowupCause::ClientOutput { .. } | FollowupCause::StatementHour { .. } => {
                 CauseQuestions::NoQuestion
             }
         }

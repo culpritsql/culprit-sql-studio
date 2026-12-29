@@ -34,13 +34,14 @@ use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::SourcePartition;
-use culprit_protocol::recipes::RecipeSubject;
+use culprit_protocol::recipes::{RecipeSubject, SharedTrigger};
 use culprit_protocol::source_read::{ReadAuthority, ReadQuestion};
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticLifecycle, ReadQueryMetrics,
     SourceReadHeader, collector_fleet::DiagnosticAnalysisIssue, own_followups::FollowupCause,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticCaptureRef};
+mod declared_reads;
 mod log_rates;
 mod query_compilation;
 mod relational_input;
@@ -1069,7 +1070,15 @@ fn every_engine_decides_what_it_asks_about_a_trouble_that_all_of_them_can_have()
             ],
         ),
         (FollowupCause::UnseenWork(key), vec![ReadableSecondaryRecovery, Mssql(MssqlQuestion::StatementDefinitions)]),
-        (FollowupCause::FailedRuns { query: &query, query_ids }, vec![Mssql(MssqlQuestion::CompilationHistory)]),
+        (
+            FollowupCause::StatementHour {
+                trigger: SharedTrigger::FailingStatement,
+                query: &query,
+                query_ids: query_ids.clone(),
+            },
+            vec![Mssql(MssqlQuestion::CompilationHistory)],
+        ),
+        (FollowupCause::StatementHour { trigger: SharedTrigger::HeavyStatement, query: &query, query_ids }, vec![]),
     ] {
         for question in SourceReadQuestion::all() {
             assert_eq!(question.is_asked_about(&cause), asked.contains(&question), "{question:?} about {cause:?}");

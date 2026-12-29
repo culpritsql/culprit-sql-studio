@@ -140,7 +140,7 @@ where
             FollowupCause::LockWait(_)
             | FollowupCause::CurrentWork(_)
             | FollowupCause::UnseenWork(_)
-            | FollowupCause::FailedRuns { .. } => CauseQuestions::NoQuestion,
+            | FollowupCause::StatementHour { .. } => CauseQuestions::NoQuestion,
         }
     }
 

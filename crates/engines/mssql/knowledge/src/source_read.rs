@@ -7,6 +7,7 @@ use culprit_protocol::{
     DatasetFields,
     own_datasets::OwnQuestions,
     own_followups::{CauseQuestions, FollowupCause},
+    recipes::Trigger,
     source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows},
 };
 mod answers;
@@ -27,7 +28,12 @@ mod scopes;
 pub mod statement_definitions;
 pub mod temporary;
 pub mod workers;
-use crate::{dataset::MssqlDataset, facts::MssqlFact, request_work::workers::WORKER_SCOPES};
+use crate::{
+    dataset::MssqlDataset,
+    facts::MssqlFact,
+    questions::{COMPILATIONS, QUESTIONS},
+    request_work::workers::WORKER_SCOPES,
+};
 use culprit_protocol::NativeReadContext;
 
 pub use prerequisite::{CurrentExecutionPrerequisite, MssqlPrerequisite};
@@ -175,11 +181,15 @@ fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<MssqlQuestion> {
         FollowupCause::CurrentWork(_) => {
             CauseQuestions::Asks(&[MssqlQuestion::CurrentExecutionProfile, MssqlQuestion::RelationalInputContext])
         }
-        FollowupCause::FailedRuns { .. } => CauseQuestions::Asks(&[MssqlQuestion::CompilationHistory]),
+        FollowupCause::StatementHour { trigger, .. }
+            if QUESTIONS.of(Trigger::Shared(*trigger)).includes(COMPILATIONS) =>
+        {
+            CauseQuestions::Asks(&[MssqlQuestion::CompilationHistory])
+        }
         // The plan of a request that is over can still be in the cache.
         FollowupCause::UnseenWork(_) => CauseQuestions::Asks(&[MssqlQuestion::StatementDefinitions]),
         // The general question about a lock names everybody who takes part.
-        FollowupCause::LockWait(_) => CauseQuestions::NoQuestion,
+        FollowupCause::LockWait(_) | FollowupCause::StatementHour { .. } => CauseQuestions::NoQuestion,
     }
 }
 
