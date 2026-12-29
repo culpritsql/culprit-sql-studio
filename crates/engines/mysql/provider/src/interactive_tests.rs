@@ -201,14 +201,16 @@ mod live {
                 () = until_running(&observer, &table, 1) => {}
                 ended = &mut leaving.running => panic!("{sql} ended by itself: {ended:?}"),
             }
-            if leaving.leave(sql).await {
-                assert_eq!(running(&observer, &table).await, 0, "{sql}: the server has said that it ended");
+            let answered = leaving.leave(sql).await;
+            // The server answers first and clears its list after that. A statement that went on would be there for longer
+            // than this waits.
+            until_running(&observer, &table, 0).await;
+            if answered {
                 assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
                 assert_eq!(provider.run("SELECT 1", 1).await.unwrap().rows, [[1]], "the connection can be used again");
-                continue;
+            } else {
+                assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "nobody waited for the proof");
             }
-            until_running(&observer, &table, 0).await;
-            assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "nobody waited for the proof");
         }
         let kept = observer.run(&format!("SELECT id FROM {table} ORDER BY id"), 10).await.unwrap();
         assert_eq!(kept.rows, [[1], [2]], "the cancelled change was rolled back");

@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 struct LetsGo {
     question: ReadSession,
     holder: mysql_async::Conn,
-    /// When the last read of InnoDB's copy ended.
-    last_read: Option<Instant>,
+    /// When it asked for InnoDB's copy the last time.
+    last_asked: Option<Instant>,
     /// How often it has asked who has the row.
     looks: u32,
     /// How often it has waited for a new copy.
@@ -36,11 +36,10 @@ impl QueryRead for LetsGo {
                 self.holder.query_drop("ROLLBACK").await.unwrap();
             }
         }
-        let rows = self.question.read(sql, parameters, row_limit).await;
         if is_read_by(sql) {
-            self.last_read = Some(Instant::now());
+            self.last_asked = Some(Instant::now());
         }
-        rows
+        self.question.read(sql, parameters, row_limit).await
     }
     async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
         unreachable!("a question about a lock explains nothing")
@@ -50,7 +49,7 @@ impl QueryRead for LetsGo {
     }
     async fn until_innodb_looks_again(&mut self) -> Result<bool> {
         let is_renewed = self.question.until_innodb_looks_again().await?;
-        let quiet = self.last_read.expect("it has looked before").elapsed();
+        let quiet = self.last_asked.expect("it has looked before").elapsed();
         self.pauses += 1;
         assert!(is_renewed && quiet >= RENEWED_AFTER, "{is_renewed} after {quiet:?}");
         Ok(is_renewed)
@@ -93,7 +92,7 @@ async fn a_row_that_is_let_go_between_the_two_looks_leaves_the_chain_incomplete(
     };
     let budget = bounded_budget(&CollectionBudget::default());
     let question = ReadSession::new(provider.connector.clone(), budget.clone(), Scope::Server);
-    let mut reader = LetsGo { question, holder, last_read: None, looks: 0, pauses: 0 };
+    let mut reader = LetsGo { question, holder, last_asked: None, looks: 0, pauses: 0 };
     let answer = blocking::capture(&mut reader, provider.connector.as_ref(), &request, &budget).await;
     assert_eq!(reader.question.close().await, SourceShutdown::Quiescent);
     waiting.await.unwrap();
