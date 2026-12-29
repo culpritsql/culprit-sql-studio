@@ -8,8 +8,13 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
+use std::sync::LazyLock;
+
+/// The contract is a part of the program. Its fingerprints take longer than the rest of what a store does when it opens.
+static CONTRACT: LazyLock<Result<LogicalCatalog>> = LazyLock::new(LogicalCatalog::assemble);
 
 /// Logical schemas and publication contracts shared by physical stores.
+#[derive(Clone)]
 pub struct LogicalCatalog {
     schemas: Vec<(TelemetryStream, LogicalSchema)>,
     digest: String,
@@ -17,6 +22,9 @@ pub struct LogicalCatalog {
 }
 impl LogicalCatalog {
     pub fn new() -> Result<Self> {
+        CONTRACT.clone()
+    }
+    fn assemble() -> Result<Self> {
         use TelemetryStream::*;
         let mut schemas = Vec::new();
         for stream in TelemetryStream::ALL {
@@ -119,5 +127,17 @@ impl<S: super::RowProjection> super::ProjectionCatalog for PhysicalCatalog<S> {
     }
     fn publication(&self) -> &dyn super::RowProjection {
         self.publication()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_contract_has_the_same_fingerprint_each_time_it_is_assembled() {
+        let assembled = LogicalCatalog::assemble().unwrap();
+        assert_eq!(assembled.digest(), LogicalCatalog::assemble().unwrap().digest());
+        assert_eq!(assembled.digest(), LogicalCatalog::new().unwrap().digest());
     }
 }

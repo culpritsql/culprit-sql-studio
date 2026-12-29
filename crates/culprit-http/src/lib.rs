@@ -27,6 +27,13 @@ use ureq::{
 /// Upper bound applied to TCP/TLS connection establishment unless a caller sets a shorter global timeout.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// For one object of an archive with its transfer. The largest take a while on a slow line.
+const OBJECT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// An archive answers within seconds once it has the whole request, however large the object is. One that is silent for
+/// longer doesn't answer at all, and whoever waits for it should hear so.
+const ARCHIVE_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Hard upper bound on HTTP redirect hops even when redirects are explicitly enabled.
 pub const MAX_REDIRECTS: u32 = 10;
 
@@ -51,6 +58,7 @@ pub struct HttpClientOptions {
     max_redirects: u32,
     connect_timeout: Option<Duration>,
     global_timeout: Option<Duration>,
+    answer_timeout: Option<Duration>,
     user_agent: Option<&'static str>,
     root_certs: Option<Arc<Vec<Certificate<'static>>>>,
     marks_unserved: bool,
@@ -65,6 +73,7 @@ impl HttpClientOptions {
             max_redirects: 0,
             connect_timeout: Some(timeout.min(DEFAULT_CONNECT_TIMEOUT)),
             global_timeout: Some(timeout),
+            answer_timeout: None,
             user_agent: None,
             root_certs: None,
             marks_unserved: false,
@@ -86,6 +95,12 @@ impl HttpClientOptions {
     /// Override the connection establishment timeout.
     pub fn connect_timeout(mut self, timeout: Duration) -> Self {
         self.connect_timeout = Some(timeout);
+        self
+    }
+
+    /// Bound the time from the end of the request to the headers of its answer. By default only the global timeout does.
+    pub fn answer_timeout(mut self, timeout: Duration) -> Self {
+        self.answer_timeout = Some(timeout);
         self
     }
 
@@ -139,6 +154,7 @@ impl HttpClientOptions {
                 .http_status_as_error(false)
                 .timeout_connect(self.connect_timeout)
                 .timeout_global(self.global_timeout)
+                .timeout_recv_response(self.answer_timeout)
                 .proxy(proxy);
             if let Some(user_agent) = self.user_agent {
                 builder = builder.user_agent(user_agent);
@@ -585,6 +601,11 @@ pub fn direct_agent(https_only: bool, timeout: Duration) -> ureq::Agent {
     HttpClientOptions::direct(timeout).https_only(https_only).build()
 }
 
+/// The direct agent of every adapter for an archive of objects.
+pub fn archive_agent(https_only: bool) -> ureq::Agent {
+    HttpClientOptions::direct(OBJECT_TIMEOUT).https_only(https_only).answer_timeout(ARCHIVE_ANSWER_TIMEOUT).build()
+}
+
 /// Classify a rejection at receipt so a date-form Retry-After uses the same clock as its response.
 pub fn rejection_class<T>(response: &Response<T>, received_at: DateTime<Utc>) -> FailureClass {
     let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
@@ -602,8 +623,8 @@ pub fn read_bounded_string(
 #[cfg(test)]
 mod tests {
     use crate::{
-        DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, MAX_REDIRECTS, ProxyPolicy, direct_agent, read_bounded_string,
-        rejection_class, send_if, take_unserved,
+        ARCHIVE_ANSWER_TIMEOUT, DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, MAX_REDIRECTS, OBJECT_TIMEOUT, ProxyPolicy,
+        archive_agent, direct_agent, read_bounded_string, rejection_class, send_if, take_unserved,
     };
     use chrono::{DateTime, Utc};
     use culprit_model::error::{FailureClass, HttpFailure};
@@ -732,7 +753,10 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
     fn a_request_that_no_http_server_took_differs_from_a_lost_reply() {
         let marking = HttpClientOptions::direct(Duration::from_secs(5)).https_only(false).marks_unserved().build();
         let send = |agent: &ureq::Agent, address: String| take_unserved(agent.post(address).send("x").unwrap_err());
-        let refused = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        // Nobody listens on the port of an open connection. One that was given back could go to the next server.
+        let somebody = TcpListener::bind("127.0.0.1:0").unwrap();
+        let held = TcpStream::connect(somebody.local_addr().unwrap()).unwrap();
+        let refused = held.local_addr().unwrap().port();
         let plain_server = answer_after(
             |tcp| {
                 let _ = tcp.read(&mut [0; 4096]);
@@ -1063,6 +1087,23 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
             assert_eq!(config.timeouts().global, Some(timeout));
             assert!(!config.tls_config().disable_verification());
             assert!(matches!(config.tls_config().root_certs(), RootCerts::WebPki));
+        }
+    }
+
+    #[test]
+    fn a_server_that_takes_the_request_and_stays_silent_is_given_up_long_before_a_transfer_would_be() {
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/", silent.local_addr().unwrap());
+        let options = HttpClientOptions::direct(Duration::from_secs(60)).https_only(false);
+        let error = options.answer_timeout(Duration::from_millis(100)).build().get(&address).call().unwrap_err();
+        assert!(matches!(error, ureq::Error::Timeout(ureq::Timeout::RecvResponse)), "{error}");
+        for https_only in [true, false] {
+            let agent = archive_agent(https_only);
+            let config = agent.config();
+            assert_eq!(config.https_only(), https_only);
+            assert!(config.proxy().is_none());
+            assert_eq!(config.timeouts().global, Some(OBJECT_TIMEOUT));
+            assert_eq!(config.timeouts().recv_response, Some(ARCHIVE_ANSWER_TIMEOUT));
         }
     }
 

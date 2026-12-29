@@ -73,9 +73,14 @@ fn the_status_asks_for_its_rows_once_and_a_head_checks_only_the_analyses_since_t
     let read = ["Headers", "IncidentBatches", "FindingBatches", "ChangeBatches"];
     assert_eq!(read.map(|rows| uses("Completeness", rows)), [1; 4]);
     assert_eq!((uses("CountingFindings", "FindingRows"), uses("NewFindings", "FindingRows")), (1, 1));
-    // The same is true of a named subquery. What it found is asked once for the rows and once for all their cases.
+    let read = ["AnswerCases", "IncidentBatches", "FindingBatches"];
+    assert_eq!(read.map(|rows| uses("AnswersAt", rows)), [1; 3]);
+    // The same is true of a named subquery. The cases that may have been told before come straight from the table: one too
+    // many changes nothing, and to ask for what was found would plan all of it again.
     let new = assets.commands.iter().find(|command| command.contains("VIEW PilotNewFindings ")).unwrap();
-    assert_eq!(new.matches("FROM Found").count(), 2);
+    assert_eq!(["FROM Found", "FROM Copies"].map(|named| new.matches(named).count()), [1; 2]);
+    let new = assets.commands.iter().find(|command| command.contains("VIEW PilotNewIncidentWindow ")).unwrap();
+    assert_eq!(new.matches("FROM Copies").count(), 1);
 }
 
 /// Where a view says `x IN Alias`, ClickHouse stores the subquery of that name there once more, and plans it twice.

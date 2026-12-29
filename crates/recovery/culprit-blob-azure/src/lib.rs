@@ -20,17 +20,13 @@ use culprit_evidence::delivery::object_store::transport::{FileUpload, ObjectTran
 use culprit_evidence::delivery::object_store::transport::{ObjectRead, WriteCondition};
 use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error_detail::DeliveryProblem};
-use std::{
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::sync::{Arc, OnceLock};
 use tokio::sync::Semaphore;
 
 const STORAGE_VERSION: &str = "2023-11-03";
 pub const STORAGE_AUDIENCE: &str = "https://storage.azure.com/";
 pub use registration::READ;
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// The collector archives as many captures side by side.
 const MAX_PARALLEL_REQUESTS: usize = 8;
 
@@ -199,7 +195,7 @@ fn agent(secure: bool) -> &'static ureq::Agent {
     static AZURE: OnceLock<ureq::Agent> = OnceLock::new();
     static EMULATOR: OnceLock<ureq::Agent> = OnceLock::new();
     let agent = if secure { &AZURE } else { &EMULATOR };
-    agent.get_or_init(|| culprit_http::direct_agent(secure, REQUEST_TIMEOUT))
+    agent.get_or_init(|| culprit_http::archive_agent(secure))
 }
 
 #[cfg(all(test, feature = "write"))]

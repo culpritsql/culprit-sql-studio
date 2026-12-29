@@ -473,6 +473,24 @@ fn a_poll_is_complete_unless_a_row_policy_can_hide_requests_from_the_login() {
     assert!(polled(answered(Err(CollectionStop::SourceChanged.error()))).is_err(), "the collector itself stopped");
 }
 
+/// A server is polled right after its restart too, and that poll is kept.
+#[test]
+fn a_poll_in_the_first_seconds_of_a_server_is_valid_and_shows_no_end_of_a_request() {
+    type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
+    for (uptime_s, knows_its_start) in [(5, false), (500, true)] {
+        let server = Identity { uptime_s, observed_at: "2026-01-02 03:04:10.000000".into(), ..fixture() };
+        let replies =
+            [identity_reply(server.clone()), processes_reply(), policy_reply(&[EVERYBODY]), identity_reply(server)];
+        let Capture::Activity(poll) = complete(poll_reader(Script::new(replies)).observe()).unwrap() else {
+            panic!("a poll")
+        };
+        let frame: Frame = poll.activity();
+        assert_eq!(frame.snapshot.epoch.is_some(), knows_its_start);
+        assert!(frame.snapshot.is_valid(), "{:?}", frame.snapshot);
+        assert_eq!(frame.snapshot.can_show_absence(), knows_its_start);
+    }
+}
+
 #[test]
 fn a_malformed_optional_response_is_unavailable_only_after_settlement() {
     use culprit_protocol::SourceShutdown;

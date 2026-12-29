@@ -23,7 +23,8 @@ const SHORTEST_LOOK_MS: i64 = 10_000;
 pub struct DeliveryPolicy {
     /// The longest pause before accepted data is looked for, and between two looks.
     pub visibility_delay_ms: u32,
-    /// How long after sending even slow data is normally there. None keeps the same pause all the time.
+    /// How long after sending even slow data is normally there. Zero looks at once. None keeps the same pause all the
+    /// time.
     pub visibility_expected_ms: Option<u32>,
     /// Keep polling for accepted data before repeating a physical submission. None uses the poll interval.
     pub visibility_timeout_ms: Option<u32>,
@@ -66,6 +67,11 @@ impl DeliveryPolicy {
     }
     fn visibility_timeout(&self) -> i64 {
         i64::from(self.visibility_timeout_ms.unwrap_or(self.visibility_delay_ms))
+    }
+    /// When to look for the first time for what has just been sent.
+    fn first_look(&self, sent: i64) -> i64 {
+        let longest = self.visibility_delay_ms;
+        sent.saturating_add(self.visibility_expected_ms.map_or(longest, |after| after.min(longest)).into())
     }
     /// When to look again for what was sent and isn't there. One look falls on the time when it is expected. After
     /// that the pauses grow with the time it is late. The time of sending follows from the saved `deadline`.
@@ -275,7 +281,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
     async fn begin_visibility_wait(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, now: i64) -> Result<()> {
         let deadline = now.saturating_add(self.policy.visibility_timeout());
         entry.state.visibility_deadline_ms = Some(deadline);
-        self.transition(entry, phase, self.policy.next_look(deadline, now)).await
+        self.transition(entry, phase, self.policy.first_look(now)).await
     }
     async fn retry_visibility(&self, entry: &mut PendingRange<D>, resend: DeliveryPhase, now: i64) -> Result<()> {
         let deadline = entry
@@ -325,7 +331,7 @@ mod tests {
         };
         let (sent, deadline) = (7_000, 367_000);
         let next = |at: &i64| (*at < deadline).then(|| policy.next_look(deadline, *at));
-        std::iter::successors(next(&sent), next).map(|at| (at - sent) / 1_000).collect()
+        std::iter::successors(Some(policy.first_look(sent)), next).map(|at| (at - sent) / 1_000).collect()
     }
 
     #[test]
@@ -334,5 +340,6 @@ mod tests {
         assert_eq!(looks(60, Some(310)), [60, 120, 180, 240, 300, 310, 320, 330, 350, 360]);
         assert_eq!(looks(30, Some(40)), [30, 40, 50, 60, 80, 110, 140, 170, 200, 230, 260, 290, 320, 350, 360]);
         assert_eq!(looks(10, Some(20))[..5], [10, 20, 30, 40, 50]);
+        assert_eq!(looks(60, Some(0)), [0, 10, 20, 40, 80, 140, 200, 260, 320, 360]);
     }
 }

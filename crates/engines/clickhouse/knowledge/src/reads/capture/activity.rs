@@ -155,8 +155,9 @@ impl ActivityFrame {
             })
             .collect();
         let observations = rows.len() as u32;
-        // Only a poll that has the requests of every login can show that one of them has ended.
-        let is_complete = self.hidden.is_none() && !self.capped;
+        // Only a poll that has the requests of every login can show that one of them has ended, and only on a server that
+        // can be told from the one before a restart. In its first half minute nobody can say when it started.
+        let is_complete = self.epoch.is_some() && self.hidden.is_none() && !self.capped;
         let hidden = (self.hidden == Some(Hidden::ByPolicy)).then(|| SourceFailure::missing(rights::EVERY_PROCESS));
         let source = CURRENT_REQUEST_WORK.source().into();
         let mut coverage = StateSourceCoverage::observed(source, observations, is_complete)
