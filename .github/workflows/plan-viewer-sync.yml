@@ -34,6 +34,7 @@ on:
       - "crates/culprit-portable-roster/**"
       - "crates/engines/*/portable/**"
       - "crates/culprit-plans/**"
+      - "crates/culprit-typescript/**"
       - "crates/culprit-wasm/**"
       - "deny.toml"
       - "dev/browser-inputs.toml"
@@ -90,7 +91,8 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: standalone-wasm-english
+          # The build profiles are in this file, and the action doesn't look at it.
+          key: standalone-wasm-english-${{ hashFiles('Cargo.toml') }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

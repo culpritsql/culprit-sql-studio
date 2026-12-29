@@ -1,0 +1,136 @@
+name: Full suite
+
+# CI, and what takes too long for each push. release.yml calls this for a new tag and drafts the release only if it is
+# green. Start it by hand on main before the tag: what is green for a commit isn't repeated.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+# Read-only token, no secrets; third-party actions are pinned to commit SHAs (the comment says which tag).
+permissions:
+  contents: read
+
+concurrency:
+  group: full-suite-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CULPRIT_KEYCHAIN: "off"
+
+jobs:
+  open:
+    name: What isn't green yet
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      ci: ${{ steps.runs.outputs.ci }}
+      rest: ${{ steps.runs.outputs.rest }}
+    steps:
+      - name: Look for green runs of this commit
+        id: runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          not_green() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?head_sha=$GITHUB_SHA&event=$2&status=success&per_page=1" --jq '.total_count == 0'
+          }
+          ci=$(not_green ci.yml push)
+          rest=$(not_green full-suite.yml workflow_dispatch)
+          # A green full suite includes CI.
+          [ "$rest" = true ] || ci=false
+          printf 'ci=%s\nrest=%s\n' "$ci" "$rest" | tee -a "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI
+    needs: open
+    if: needs.open.outputs.ci == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  # A pull request runs the tests of the code that differs there. This runs all of them.
+  tests:
+    name: All tests and Clippy (${{ matrix.system }})
+    needs: open
+    if: needs.open.outputs.rest == 'true'
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Check the UI and build it, because the desktop crate embeds it
+        working-directory: app
+        run: bun install --frozen-lockfile && bun run check && bun run build && bun scripts/check-bundled-locales.ts
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # ci.yml runs all tests of the desktop app on both.
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast --workspace --exclude culprit-app
+      - name: Workspace without bundled providers
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p culprit-workspace --no-default-features -- -D warnings
+      - name: Test plugins without bundled providers
+        if: ${{ !cancelled() }}
+        run: "cargo test --locked -p culprit-workspace --no-default-features --test all plugin::"
+
+  # In a build of the workspace, another package can turn on a feature that this one needs and forgot to ask for.
+  alone:
+    name: Each package compiles alone
+    needs: open
+    if: needs.open.outputs.rest == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.1
+      - name: Check each package, and the providers of each engine
+        run: python3 -B dev/packages_alone.py
+
+  # What takes too long for each push: a whole day of a collector's work, and hours without an archive or a warehouse.
+  simulations:
+    name: Long simulations
+    needs: open
+    if: needs.open.outputs.rest == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.1
+      - name: Run the simulations that a push leaves out
+        run: "cargo test --locked --no-fail-fast -p culprit-workspace --features culprit-workspace/adapter-conformance --lib --test all -- --ignored source_host::tests::startup:: history_reconciliation::more_than_4096"
+
+  # The only live tests with the build for Linux on arm64.
+  arm64:
+    name: Live providers on arm64
+    needs: open
+    if: needs.open.outputs.rest == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.1
+      - name: Verify the providers
+        run: python3 -B dev/smoke-providers.py --parallel 2 timescale yugabyte yugabyte-cluster

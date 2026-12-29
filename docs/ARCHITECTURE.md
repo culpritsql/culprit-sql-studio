@@ -131,7 +131,7 @@ change affects those inputs, review the changed cases and regenerate the corpus 
 CULPRIT_UPDATE_FRONT_DOOR_CAPTURES=1 cargo test --locked -p culprit-workspace --test all recorded_captures::front_door_inputs_match_native_builders
 ```
 
-Run `python3 -B dev/check-boundaries.py --final-architecture` to check the resolved production graph
+Run `python3 -B dev/check-boundaries.py` to check the resolved production graph
 with default, featureless, all-feature and all-target selections. The
 [warehouse read check](../dev/warehouse-read-boundary.py) verifies the reader and writer selections
 from their manifests. An all-target dependency check uses the edge kinds specified by its caller.
@@ -200,6 +200,7 @@ shows every required and optional workspace dependency. Refresh it with
 | Crates | What they own |
 |---|---|
 | [`culprit-model`](../crates/culprit-model), [`culprit-engine-owners-derive`](../crates/culprit-model/engine-owners-derive) | Portable values and a typed ownership traversal. The derive runs on the build host. |
+| [`culprit-typescript`](../crates/culprit-typescript), [`culprit-typescript-macros`](../crates/culprit-typescript/macros), [`culprit-workspace-contracts`](../crates/culprit-workspace/contracts) | The stand-in for `ts-rs`, and the program that writes Workspace's types for the UI. |
 | [`culprit-portable-roster`](../crates/culprit-portable-roster), [`crates/engines`](../crates/engines) | Shipped portable registrations and owner crates. PostgreSQL and YugabyteDB share a family crate for shared portable policy. |
 | [`culprit-plans`](../crates/culprit-plans), [`culprit-wasm`](../crates/culprit-wasm) | Registered plan, deadlock and event readers, generic plan analysis and explicit-clock exports. WASM exposes the plan operations to the browser. |
 | [`culprit-protocol`](../crates/culprit-protocol), [`culprit-read`](../crates/culprit-read) | Typed capture contracts, admission, page lifecycle and settlement. |
@@ -1432,7 +1433,9 @@ attachment each establish a separate owner scope. The traversal checks the plan'
 that owner and restores the snapshot's scope before visiting the next field. Both owners must be
 installed. The boundary check restricts independent scopes to these plan types.
 
-Types shown by the UI derive `ts_rs::TS`.
+Types shown by the UI derive `ts_rs::TS`. That name belongs to [`culprit-typescript`](../crates/culprit-typescript). It
+leaves the derive and everything marked `#[ts_rs::writer]` out of ordinary builds, because their code is nearly half of
+what the compiler reads of the model. Only the command below builds with the real `ts-rs`.
 From the repository root, run `python3 -B dev/generated_bindings.py --write` to regenerate
 `app/src/gen`. Each Rust writer exports to an empty staging directory. The assembler selects the
 canonical owner for each declaration and JSON catalog. Run the same command with `--check`
@@ -2057,9 +2060,7 @@ a separate SQLite-only roster. It exercises codec detection, the tagged companio
 export, capture, and the check and section contracts. It refuses a companion tagged for a different
 owner. Run these cases in the Workspace test binary with
 `cargo test --locked -p culprit-workspace --test all seventh_engine_proof::`.
-To test the same contracts from an external package, generate the standalone harness with
-`python3 -B dev/test_seventh_engine_touchpoints.py --write-harness` and run the printed command.
-Both paths cover plans, typed capture, analysis and localized messages.
+They cover plans, typed capture, analysis and localized messages.
 
 The [structural proof](../dev/test_seventh_engine_touchpoints.py) runs the real portable roster generator
 in a scratch tree. It checks that an owner with Portable and Knowledge but no host changes only its
@@ -2141,15 +2142,21 @@ for the current source and manifest measurements.
   disposable fixture. The `yugabyte-cluster` case also runs the four three-node failure/aggregation checks from
   `dev/yugabyte/cluster.compose.yml` in an owned network. The `ssh` case generates isolated OpenSSH keys and a
   PostgreSQL certificate valid only for `localhost`, verifying strict TLS identity through the tunnel and rejection
-  of a mismatched hostname. Both cases are included in `all` and CI's Live provider jobs.
+  of a mismatched hostname. Both cases are included in `all` and in CI's live database jobs.
+  The runner compiles all test programs of the named fixtures with one Cargo command and then starts them directly.
+  Cargo would compile the shared crates again for each other choice of packages and features. `--parallel <servers>`
+  runs several servers at once within 14 GB of container memory ([`side_by_side.py`](../dev/side_by_side.py)); without
+  it they run one after another. A failed server doesn't hide the others. `--pull` only gets the images of the named
+  fixtures, which CI does while a job still fetches its programs.
   To iterate on one live case without repeating unrelated suites, add `--test <crate> <test-filter>`; repeat the option
-  to run several selections in the same disposable fixture. A selection that executes zero tests fails the runner.
+  to run several selections in the same disposable fixture. Then only the named crates are compiled. A filter for
+  `culprit-provider-roster` starts below `bindings::<engine>::`. A selection that executes zero tests fails the runner.
   Replication topologies are separate optional fixtures: `postgres-replication`, `postgres-16-replication`,
   `mssql-replication` and `mysql-moving-replication` create actual primary/replica pairs. The MySQL/MariaDB
   `*-replication` and `*-no-performance-schema` fixtures exercise multiple stopped channels, native failures,
   permissions and instrumentation availability. Broad test filters exclude optional topology modules unless their
-  full module path is selected. CI runs these topologies in three independent native replication suites, keeping
-  SQL Server work/cancellation observations as artifacts. See
+  full module path is selected. CI runs these topologies in its live database jobs, keeping SQL Server
+  work/cancellation observations as artifacts. See
   [collector qualification](collector.md#identity-storage-and-probes) for limits on what these tests establish.
   SQL Server page-holder compatibility requires genuine native task evidence, authenticated original receipts and
   confirmed shutdown, while preserving unavailable owners. On SQL Server 2022 and 2025 neither

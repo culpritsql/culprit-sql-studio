@@ -15,22 +15,22 @@ Engine identity is appropriate when selecting a driver, parser or native detail 
 
 - For a change to shared behavior, exercise the same entry point with two providers that supply different evidence. Include the case most likely to produce a false diagnosis, such as missing coverage, a counter reset, or a measured zero. For a provider-only change, exercise its native contract and its immediate consumer.
 - For an automatic follow-up, verify that the expected result advances the incident and that a missing or mismatched identity cannot advance it. For a new or expanded production read, review its scope, budget and measured cost on representative data.
-- For dependency direction and semantic boundaries, run `python3 -B dev/check-boundaries.py --final-architecture`. Review the provider, knowledge, service and read-only adapter edges, typed ownership and the source inventory. For a native capture, trace collection discovery, focused admission, offline replay and scan attachment through the registered owner. A shared dataset needs two providers that declare or collect it. Trace both to verify the measurement has the same meaning.
+- For dependency direction and semantic boundaries, run `python3 -B dev/check-boundaries.py`. Review the provider, knowledge, service and read-only adapter edges, typed ownership and the source inventory. For a native capture, trace collection discovery, focused admission, offline replay and scan attachment through the registered owner. A shared dataset needs two providers that declare or collect it. Trace both to verify the measurement has the same meaning.
 
 ## Guards to run before pushing
 
-The [Guards workflow](.github/workflows/guards.yml) refuses a change that these commands refuse. The first six take seconds, the last three compile.
+The [Guards workflow](.github/workflows/guards.yml) refuses a change that these commands refuse. The first six take seconds, the last three compile. `python3 -B dev/repository_checks.py` runs the first seven and every Python test side by side, and finds new `test_*.py` files itself; add a part of a name to run only that.
 
 | Command | What it asks |
 | --- | --- |
 | `cargo fmt --all --check` | Is the code formatted? |
 | `python3 -B dev/budgets.py` | Did a count that may only fall go up, or go down without lowering its limit in `dev/budgets.toml`? |
-| `python3 -B dev/gated_tests.py` | Does some workflow run every test? |
+| `python3 -B dev/gated_tests.py` | Does a pull request run every test, and on Windows the tests of code that asks for the operating system? What it leaves out needs a line with the reason in `dev/gated_tests.toml`. |
 | `python3 dev/catalog.py stale --check` and `ownership --check` | Is every sentence translated from its current English, and does its owner hold it? |
 | `python3 -B dev/dependency_page.py --check` | Does the dependency page match the manifests? |
 | `python3 -B dev/shared_check_trial.py FOLDER` and `dev/captured_read_trial.py FOLDER` | Does forgetting a step of a new check or SQL Server read still fail? They work in a copy inside `FOLDER`. |
 | `python3 -B dev/check-boundaries.py` | Do dependencies and shared code keep to their direction? |
 | `python3 -B dev/rule_mutation.py --since origin/main` | Does the owner's test notice each rule you changed? A rule without a test needs one, or a line with the reason in `dev/rule_mutation.toml`. |
-| `python3 -B dev/new_engine_trial.py FOLDER` | Can an engine still be added with the listed steps? It needs about 4 GB in `FOLDER`. |
+| `python3 -B dev/new_engine_trial.py FOLDER` | Can an engine still be added with the listed steps? The copy goes into `FOLDER`, the build into `target/guards`. |
 
 Use the existing architecture map to locate the owner and the repository validation table to choose the final checks. [Architecture](docs/ARCHITECTURE.md) · [Validation](CLAUDE.md#validation-choose-the-scope-before-compiling)
