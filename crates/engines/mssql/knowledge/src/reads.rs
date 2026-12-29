@@ -213,3 +213,6 @@ pub(crate) const fn count_outside_archive(archive: ArchiveSources) -> usize {
     }
     count
 }
+
+#[cfg(test)]
+mod tests;

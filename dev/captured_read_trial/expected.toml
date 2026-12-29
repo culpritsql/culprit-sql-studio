@@ -1,41 +1,14 @@
 # What the trial of a captured SQL Server read finds today. It fails when a gap opens, and also when one closes: then name
 # the guard that notices it, so the gap can't come back.
-hand_edits = 25
+hand_edits = 3
 
-# Hand edits outside the engine's own packages. `goal` is the plan's number for one more read.
+# Every edit is in the engine's own packages. A new one outside belongs into the declaration of the read.
 [outside]
-# Three projection edits and two admission tests moved with the SQL Server binding.
-# Keep these visible even though each file belongs to this engine's own module.
-"crates/culprit-provider-roster" = { now = 5, goal = 0 }
-# A test there lists what a new connection reads by itself.
-"crates/culprit-workspace" = { now = 1, goal = 0 }
-# The list of the types that the app's bindings hold.
-dev = { now = 1, goal = 0 }
 
 # The first guard that fails when a step is left out, in the order of captured_read_trial.py.
 [noticed_by]
-# dev/rule_mutation.py asks for them: no test then notices a change in the read's own rules.
-"own tests" = "UNNOTICED"
-"abandoned halfway" = "engine's tests"
-dataset = "compiler"
+"own tests" = "table of reads"
+"abandoned halfway" = "compiler"
 read = "compiler"
 module = "compiler"
-dataset-row = "compiler"
-reader = "compiler"
-recipe = "engine's tests"
-outside-archive = "compiler"
-fact = "compiler"
-fact-definition = "compiler"
-fact-key = "compiler"
-fact-disposition = "compiler"
-fact-mask = "compiler"
-fact-sharing = "compiler"
-fact-validity = "compiler"
-fact-dataset = "compiler"
-type-export = "type bindings"
-type-list = "type bindings"
-script-arm = "engine's tests"
-script = "engine's tests"
-binding = "compiler"
-binding-module = "compiler"
-binding-arm = "compiler"
+table = "compiler"
