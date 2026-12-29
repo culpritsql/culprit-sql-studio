@@ -7,7 +7,8 @@ It runs the guards that need no compiler, and names each step that only a build 
 `shared_check_trial/trial.toml` lists the steps. Each is left out once, and once the work stops halfway. The trial's own
 tests are removed first, so only the repo's normal guards can notice. A result that differs from
 `shared_check_trial/expected.toml` fails, in either direction: when a gap is closed, its entry has to go.
-`captured_read_trial.py` does the same for a SQL Server read.
+`captured_read_trial.py` does the same for a SQL Server read, and `--of new_incident_trial/one_engine` for what is in that
+folder.
 """
 import argparse
 from collections import Counter
@@ -56,6 +57,12 @@ class Addition(NamedTuple):
 
 SHARED_CHECK = Addition("a shared check", ROOT / "dev/shared_check_trial", FAST,
                         ("message keys", "compiler", "owner's tests", "boundaries"))
+
+
+def described(folder):
+    """A trial whose steps file says itself what it adds."""
+    spec = tomllib.loads((definition := ROOT / "dev" / folder).joinpath("trial.toml").read_text(encoding="utf-8"))
+    return Addition(spec["what"], definition, FAST, tuple(spec["builds"]))
 
 
 class TrialError(Exception):
@@ -283,7 +290,9 @@ def trial_run(addition, scratch):
 def main(addition, description):
     parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scratch", type=Path, help="folder for the temporary copy, outside this checkout")
+    parser.add_argument("--of", metavar="FOLDER", help="add what is described in this folder of dev/ instead")
     options = parser.parse_args()
+    addition = described(options.of) if options.of else addition
     scratch = options.scratch.resolve()
     if scratch.is_relative_to(ROOT):
         parser.error("the scratch folder must be outside this checkout")

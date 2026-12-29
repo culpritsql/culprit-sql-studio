@@ -1,0 +1,87 @@
+# An incident that only ClickHouse has: rows for another node pile up, because sending them keeps failing. The read is there
+# already. Each step is one hand edit. When a step no longer fits the code, move it. When it takes one more, add it.
+what = "an incident for one engine"
+# What CI has beside the quick guards that this trial runs.
+builds = ["compiler", "message keys"]
+owner = "crates/engines/clickhouse/"
+# What exists when the work stops halfway: the engine knows the incident, and no row shows it.
+halfway = ["incident", "responsible", "own-work", "after-restart", "limit", "title", "next-step", "questions", "english"]
+# Rebuilds the generated message files. Forgetting it is a step too, but not a hand edit.
+generate = ["dev/catalog.py", "bundle", "--write"]
+
+[[step]]
+name = "incident"
+file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
+within = "pub enum ClickHouseIncident {"
+after = "    DistributedSendBlocked,"
+insert = "    DistributedSendFailing,"
+
+[[step]]
+name = "responsible"
+file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
+within = "    pub fn responsible(self) -> Responsibility {"
+after = "        match self {"
+insert = "            Self::DistributedSendFailing => who::REPLICATION,"
+
+[[step]]
+name = "own-work"
+file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
+within = "    pub fn is_the_work_of_the_query(self) -> bool {"
+after = "            | Self::DistributedSendBlocked"
+insert = "            | Self::DistributedSendFailing"
+
+[[step]]
+name = "after-restart"
+file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
+within = "    pub fn after_restart(self) -> AfterRestart {"
+after = "            | Self::DistributedSendBlocked"
+insert = "            | Self::DistributedSendFailing"
+
+# A few failures are normal while another node starts.
+[[step]]
+name = "limit"
+file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
+within = "    pub fn incident_limit(self) -> IncidentLimit {"
+after = "        match self {"
+insert = "            Self::DistributedSendFailing => IncidentLimit::Repeats(10),"
+
+[[step]]
+name = "title"
+file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
+within = "    pub fn title(self) -> Message {"
+after = "        match self {"
+insert = '            Self::DistributedSendFailing => message!("provider.clickhouse.incident.send_failing.title"),'
+
+[[step]]
+name = "next-step"
+file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
+within = "    pub fn followup(self) -> Message {"
+after = "        match self {"
+insert = '            Self::DistributedSendFailing => message!("provider.clickhouse.incident.send_failing.followup"),'
+
+[[step]]
+name = "rule"
+file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
+within = "    pub fn incident(&self) -> Option<ClickHouseIncident> {"
+after = "            Self::DistributedQueue(row) if row.is_blocked == 1 && row.data_files > 0 => DistributedSendBlocked,"
+insert = "            Self::DistributedQueue(row) if row.error_count > 0 && row.data_files > 0 => DistributedSendFailing,"
+
+[[step]]
+name = "extent"
+file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
+within = "    pub fn incident_extent(&self) -> Extent {"
+after = "            Self::DistributedRegression(row) => row.more_time(),"
+insert = "            Self::DistributedQueue(row) => Extent::times(row.error_count),"
+
+[[step]]
+name = "questions"
+file = "crates/engines/clickhouse/knowledge/src/questions.rs"
+after = "    DistributedSendBlocked => Asks::OwnReport,"
+insert = "    DistributedSendFailing => Asks::OwnReport,"
+
+[[step]]
+name = "english"
+file = "crates/engines/clickhouse/locales/knowledge/en.json"
+[step.messages]
+"provider.clickhouse.incident.send_failing.followup" = "Check whether this node reaches the other shard, and whether the table there accepts the rows."
+"provider.clickhouse.incident.send_failing.title" = "Rows for another node wait here, because sending them keeps failing"

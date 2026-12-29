@@ -1,0 +1,22 @@
+# What the trial of an incident for one engine finds today. It fails when a gap opens, and also when one closes: then name
+# the guard that notices it, so the gap can't come back.
+hand_edits = 11
+
+# Shared code learns nothing about it. This has to stay empty.
+[outside]
+
+[noticed_by]
+"own tests" = "UNNOTICED"
+"abandoned halfway" = "UNNOTICED"
+incident = "compiler"
+responsible = "compiler"
+own-work = "compiler"
+after-restart = "compiler"
+limit = "compiler"
+title = "compiler"
+next-step = "compiler"
+rule = "UNNOTICED"
+extent = "UNNOTICED"
+questions = "compiler"
+english = "message keys"
+generate = "catalog ownership"

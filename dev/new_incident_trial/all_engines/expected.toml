@@ -1,0 +1,46 @@
+# What the trial of an incident for all engines finds today. It fails when a gap opens, and also when one closes: then name
+# the guard that notices it, so the gap can't come back.
+hand_edits = 30
+
+# Hand edits outside the package that decides about incidents. `goal` is one line for each engine, one for the name, and
+# two for a measure that the hours didn't have.
+[outside]
+"crates/culprit-core" = { now = 3, goal = 0 }
+"crates/culprit-model" = { now = 6, goal = 2 }
+"crates/culprit-protocol" = { now = 4, goal = 1 }
+"crates/engines" = { now = 5 }
+
+[noticed_by]
+"own tests" = "UNNOTICED"
+"abandoned halfway" = "compiler"
+measure = "compiler"
+measure-list = "UNNOTICED"
+measure-work = "compiler"
+measure-unit = "compiler"
+is-about = "compiler"
+trigger = "compiler"
+trigger-list = "UNNOTICED"
+trigger-name = "compiler"
+limit = "compiler"
+limit-arm = "compiler"
+own-trouble = "compiler"
+words = "compiler"
+module = "compiler"
+title = "compiler"
+hour = "compiler"
+hours-before = "compiler"
+whole-hour = "compiler"
+next-step = "compiler"
+import = "compiler"
+declaration = "UNNOTICED"
+digest = "UNNOTICED"
+same-trouble = "UNNOTICED"
+clickhouse = "compiler"
+mssql = "compiler"
+mysql = "compiler"
+postgres = "compiler"
+yugabyte = "compiler"
+english = "message keys"
+test-engine = "test compiler"
+test-measures = "tests"
+generate = "catalog ownership"

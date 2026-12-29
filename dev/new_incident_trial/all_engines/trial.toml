@@ -1,0 +1,241 @@
+# An incident that every engine can have: a statement writes far more of the log than it usually does. The hours of its
+# source already have the numbers. Each step is one hand edit.
+# When a step no longer fits the code, move it. When adding an incident needs one more edit, add a step.
+what = "an incident for all engines"
+# What CI has beside the quick guards that this trial runs.
+builds = ["compiler", "message keys", "test compiler", "tests"]
+owner = "crates/culprit-checks/"
+# What exists when the work stops halfway: the incident with its rule and texts, and no engine that says what it asks.
+halfway = ["measure", "measure-list", "measure-work", "measure-unit", "is-about", "trigger", "trigger-list", "trigger-name",
+    "limit", "limit-arm", "own-trouble", "words", "module", "title", "hour", "hours-before", "whole-hour", "next-step", "import",
+    "english"]
+generate = ["dev/catalog.py", "bundle", "--write"]
+
+[[step]]
+name = "measure"
+file = "crates/culprit-model/src/workload/heavy.rs"
+within = "pub enum HeavyMeasure {"
+after = "    Elapsed,"
+insert = "    LogBytes,"
+
+[[step]]
+name = "measure-list"
+file = "crates/culprit-model/src/workload/heavy.rs"
+within = "impl HeavyMeasure {"
+after = "        [Self::Elapsed, Self::FailedRuns].into_iter().chain(waits.map(|&class| Self::Wait { class }))"
+insert = "            .chain([Self::LogBytes])"
+
+[[step]]
+name = "measure-work"
+file = "crates/culprit-model/src/workload/heavy.rs"
+within = "impl HeavyMeasure {"
+after = "            Self::Elapsed => Some(WorkMeasure::Elapsed),"
+insert = "            Self::LogBytes => Some(WorkMeasure::LogBytes),"
+
+[[step]]
+name = "measure-unit"
+file = "crates/culprit-model/src/workload/heavy.rs"
+within = "    fn whole(self, amount: f64) -> u32 {"
+after = "        match self {"
+insert = "            Self::LogBytes => (amount / 1_048_576.0) as u32,"
+
+[[step]]
+name = "is-about"
+file = "crates/culprit-model/src/workload/heavy.rs"
+after = "impl HeavyStatement {"
+insert = """
+    pub fn is_about_log(&self) -> bool {
+        self.work.iter().any(|work| work.measure == HeavyMeasure::LogBytes)
+    }
+"""
+
+[[step]]
+name = "trigger"
+file = "crates/culprit-protocol/src/recipes/asked.rs"
+within = "pub enum SharedTrigger {"
+after = "    FailingStatement,"
+insert = """
+    /// A statement wrote far more of the log in an hour than it usually does.
+    LogHeavyStatement,"""
+
+[[step]]
+name = "trigger-list"
+file = "crates/culprit-protocol/src/recipes/asked.rs"
+within = "    pub const ALL: &'static [Self] = &["
+after = "        Self::FailingStatement,"
+insert = "        Self::LogHeavyStatement,"
+
+[[step]]
+name = "trigger-name"
+file = "crates/culprit-protocol/src/recipes/asked.rs"
+after = '            Self::FailingStatement => "FailingStatement",'
+insert = '            Self::LogHeavyStatement => "LogHeavyStatement",'
+
+[[step]]
+name = "limit"
+file = "crates/culprit-checks/src/ledger/heavy_hour.rs"
+after = "impl HeavyHour {"
+insert = """
+    /// A quarter of the log, and at least a gigabyte of it.
+    pub const LOG: Self = Self { least: 1_073_741_824.0, ..Self::LIMIT };"""
+
+[[step]]
+name = "limit-arm"
+file = "crates/culprit-checks/src/ledger/heavy_hour.rs"
+within = "    pub const fn of(measure: HeavyMeasure) -> Self {"
+after = "        match measure {"
+insert = "            HeavyMeasure::LogBytes => Self::LOG,"
+
+[[step]]
+name = "own-trouble"
+file = "crates/culprit-checks/src/ledger/compared.rs"
+within = ") -> Vec<HeavyStatement> {"
+after = "    });"
+insert = "    let heavy = heavy.into_iter().flat_map(work_share::written_log::apart);"
+
+[[step]]
+name = "words"
+file = "crates/culprit-checks/src/work_share/written_log.rs"
+new = "written_log.rs"
+
+[[step]]
+name = "module"
+file = "crates/culprit-checks/src/work_share.rs"
+after = "pub mod room;"
+insert = "pub(crate) mod written_log;"
+
+[[step]]
+name = "title"
+file = "crates/culprit-checks/src/work_share/incident.rs"
+within = "pub fn title(opened: &HeavyStatement) -> Option<Message> {"
+after = "    let work = opened.work.first()?;"
+insert = """
+    if opened.is_about_log() {
+        return Some(written_log::title(work, opened.so_far.as_ref()));
+    }"""
+
+[[step]]
+name = "hour"
+file = "crates/culprit-checks/src/work_share/incident.rs"
+after = "fn hour(opened: &HeavyStatement, work: &HeavyWork) -> Message {"
+insert = """
+    if opened.is_about_log() {
+        return written_log::hour(work, &opened.hour, opened.so_far.is_some());
+    }"""
+
+[[step]]
+name = "hours-before"
+file = "crates/culprit-checks/src/work_share/incident.rs"
+after = "fn before(work: &HeavyWork) -> Message {"
+insert = """
+    if work.measure == HeavyMeasure::LogBytes {
+        return written_log::before(work);
+    }"""
+
+[[step]]
+name = "whole-hour"
+file = "crates/culprit-checks/src/work_share/incident.rs"
+after = "pub fn whole_hour(work: &[HeavyWork]) -> Vec<Message> {"
+insert = """
+    if let [log] = work
+        && log.measure == HeavyMeasure::LogBytes
+    {
+        return vec![written_log::finished(log)];
+    }"""
+
+[[step]]
+name = "next-step"
+file = "crates/culprit-checks/src/work_share/incident.rs"
+after = "pub fn next_step(opened: &HeavyStatement) -> Option<Message> {"
+insert = """
+    if opened.is_about_log() {
+        return Some(written_log::next_step());
+    }"""
+
+[[step]]
+name = "import"
+file = "crates/culprit-checks/src/work_share/incident.rs"
+after = "use super::{failures, kind, last_like_it};"
+insert = "use super::written_log;"
+
+[[step]]
+name = "declaration"
+file = "crates/culprit-core/src/telemetry/diagnostics/originals.rs"
+within = "    fn declared(&self) -> RecordedTrouble {"
+after = "            Self::Engine(condition) => return condition.known().declared(),"
+insert = """
+            Self::HeavyStatement { opened } if opened.is_about_log() => (
+                IncidentLimit::Decided("it wrote far more of the log in an hour than in the hours before"),
+                who::MEASURED_STATEMENT,
+                Trigger::Shared(SharedTrigger::LogHeavyStatement),
+            ),"""
+
+[[step]]
+name = "digest"
+file = "crates/culprit-core/src/telemetry/diagnostics/originals.rs"
+after = "        if let Self::HeavyStatement { opened } = self {"
+insert = """
+            if opened.is_about_log() {
+                let same = ("diagnostic-heavy-statement-v2", &opened.statement, opened.text_rules, "log");
+                return Some(culprit_protocol::capture_digest(&same));
+            }"""
+
+[[step]]
+name = "same-trouble"
+file = "crates/culprit-core/src/telemetry/diagnostics/originals.rs"
+after = "                && opened.is_about_failures() == heavy.is_about_failures()"
+insert = "                && opened.is_about_log() == heavy.is_about_log()"
+
+[[step]]
+name = "clickhouse"
+file = "crates/engines/clickhouse/knowledge/src/questions.rs"
+after = "        SharedTrigger::HeavyStatement => Asks::OwnReport,"
+insert = '        SharedTrigger::LogHeavyStatement => Asks::Nothing { reason: "ClickHouse has no such log." },'
+
+[[step]]
+name = "mssql"
+file = "crates/engines/mssql/knowledge/src/questions.rs"
+after = "        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,"
+insert = "        SharedTrigger::LogHeavyStatement => Asks::OwnReport,"
+
+[[step]]
+name = "mysql"
+file = "crates/engines/mysql/knowledge/src/questions.rs"
+after = "        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement | SharedTrigger::FailingStatement => Asks::OwnReport,"
+insert = '        SharedTrigger::LogHeavyStatement => Asks::Nothing { reason: "MySQL has no such number for a statement." },'
+
+[[step]]
+name = "postgres"
+file = "crates/engines/postgres/knowledge/src/questions.rs"
+after = "        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,"
+insert = "        SharedTrigger::LogHeavyStatement => Asks::OwnReport,"
+
+[[step]]
+name = "yugabyte"
+file = "crates/engines/yugabyte/knowledge/src/questions.rs"
+after = "        SharedTrigger::LockWait | SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,"
+insert = '        SharedTrigger::LogHeavyStatement => Asks::Nothing { reason: "YugabyteDB has no such number for a statement." },'
+
+[[step]]
+name = "english"
+file = "crates/culprit-checks/locales/checks/en.json"
+[step.messages]
+"check.work_share.log.before" = "In the hours before, it wrote at most {highest} in one hour. Culprit read {read} of these hours."
+"check.work_share.log.finished" = "When this hour was over, it had written {own} of {whole} ({share})."
+"check.work_share.log.fix" = "Find out which of its changes are needed. Many small transactions, changes that change nothing and indexes that nobody uses all write to the log."
+"check.work_share.log.hour" = "In the hour that started at {time}, it wrote {own} of {whole} of the log ({share})."
+"check.work_share.log.hour_so_far" = "In the hour that started at {time}, it had written {own} of {whole} of the log so far ({share})."
+"check.work_share.log.title" = "One statement wrote {share} of the log in an hour"
+"check.work_share.log.title_so_far" = "One statement wrote {share} of the log within {minutes, plural, one {# minute} other {# minutes}}"
+
+[[step]]
+name = "test-engine"
+file = "crates/culprit-protocol/src/recipes/asked/tests.rs"
+after = "    shared: |trigger| match trigger {"
+insert = "        SharedTrigger::LogHeavyStatement => Asks::OwnReport,"
+
+[[step]]
+name = "test-measures"
+file = "crates/culprit-model/src/workload/heavy/tests.rs"
+after = "    let is_wait = |measure: &LedgerMeasure| matches!(measure, LedgerMeasure::Work(WorkMeasure::Wait { .. }));"
+insert = "    let is_wait = |measure: &LedgerMeasure| is_wait(measure) || *measure == LedgerMeasure::Work(WorkMeasure::LogBytes);"

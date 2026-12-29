@@ -30,6 +30,10 @@ FIRST = "test_signature_probes.SignatureProbeTests"
 # The slowest come first here too.
 CHECKS = {
     "forgotten steps of a new SQL Server read": (*PYTHON, "dev/captured_read_trial.py", SCRATCH),
+    "forgotten steps of a new incident for one engine":
+        (*PYTHON, "dev/shared_check_trial.py", SCRATCH, "--of", "new_incident_trial/one_engine"),
+    "forgotten steps of a new incident for all engines":
+        (*PYTHON, "dev/shared_check_trial.py", SCRATCH, "--of", "new_incident_trial/all_engines"),
     "package boundaries": (*PYTHON, "dev/check-boundaries.py"),
     "forgotten steps of a new shared check": (*PYTHON, "dev/shared_check_trial.py", SCRATCH),
     "code format": ("cargo", "fmt", "--all", "--check"),

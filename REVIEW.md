@@ -28,7 +28,7 @@ The [Guards workflow](.github/workflows/guards.yml) refuses a change that these 
 | `python3 -B dev/gated_tests.py` | Does a pull request run every test, and on Windows the tests of code that asks for the operating system? What it leaves out needs a line with the reason in `dev/gated_tests.toml`. |
 | `python3 dev/catalog.py stale --check` and `ownership --check` | Is every sentence translated from its current English, and does its owner hold it? |
 | `python3 -B dev/dependency_page.py --check` | Does the dependency page match the manifests? |
-| `python3 -B dev/shared_check_trial.py FOLDER` and `dev/captured_read_trial.py FOLDER` | Does forgetting a step of a new check or SQL Server read still fail? They work in a copy inside `FOLDER`. |
+| `python3 -B dev/shared_check_trial.py FOLDER` and `dev/captured_read_trial.py FOLDER` | Does forgetting a step of a new check or SQL Server read still fail? They work in a copy inside `FOLDER`. `--of new_incident_trial/one_engine` or `/all_engines` tries a new incident. |
 | `python3 -B dev/check-boundaries.py` | Do dependencies and shared code keep to their direction? |
 | `python3 -B dev/rule_mutation.py --since origin/main` | Does the owner's test notice each rule you changed? A rule without a test needs one, or a line with the reason in `dev/rule_mutation.toml`. |
 | `python3 -B dev/new_engine_trial.py FOLDER` | Can an engine still be added with the listed steps? The copy goes into `FOLDER`, the build into `target/guards`. |
