@@ -139,6 +139,7 @@ impl Harness {
         Self::with_recovery_store(None).await
     }
     async fn with_recovery_store(store_id: Option<&str>) -> Self {
+        culprit_admission::durable_fs::skip_the_disk();
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("outbox");
         let mut outbox = match store_id {
