@@ -4,7 +4,10 @@
 //! incident and each surface shows it without knowing the kinds.
 use super::{last_like_it, time};
 use crate::ledger::{HeavyHour, is_normal_by_now};
-use culprit_check_kit::{incident_limit::IncidentLimit, shared_incident::SharedIncident};
+use culprit_check_kit::{
+    incident_limit::IncidentLimit,
+    shared_incident::{NameInHistory, SharedIncident},
+};
 use culprit_model::{
     Unit, UtcInstant,
     derived_diagnosis::DerivedClaimKind,
@@ -34,7 +37,7 @@ static KINDS: &[&HourIncident] = &[
 pub struct HourIncident {
     /// Its name. Each engine says in its `questions.rs` what it asks about it.
     pub trigger: SharedTrigger,
-    /// One of these is enough. No other kind looks at them.
+    /// One of these is enough. No other kind looks at them, and an incident of this kind tells of nothing else.
     pub looks_at: &'static [HeavyMeasure],
     /// So much of an hour it takes, so far above the hours before, and so many quiet hours end it.
     pub limit: HeavyHour,
@@ -81,9 +84,9 @@ impl HourIncident {
         opened.work.first().map_or(&time::INCIDENT, |work| Self::that_looks_at(work.measure))
     }
 
-    /// A wait that opens no incident alone is time too.
+    /// The kind to which this belongs. One that belongs to none would be told as time, and `is_valid` refuses it.
     pub(crate) fn that_looks_at(measure: HeavyMeasure) -> &'static Self {
-        KINDS.iter().find(|kind| kind.looks_at.contains(&measure)).copied().unwrap_or(&time::INCIDENT)
+        Self::all().find(|kind| kind.looks_at.contains(&measure)).unwrap_or(&time::INCIDENT)
     }
 
     pub(crate) fn all() -> impl Iterator<Item = &'static Self> {
@@ -97,7 +100,7 @@ impl HourIncident {
             limit: IncidentLimit::Decided(self.why),
             responsible: self.responsible,
             over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
-            name: "other",
+            name: NameInHistory::ItsEvidenceHasOne,
         }
     }
 }

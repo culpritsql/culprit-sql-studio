@@ -2,7 +2,7 @@
 //!
 //! A kind of incident is one [`DeclaredIncident`] beside its rule, and one line in the engine's list of kinds. Nothing in
 //! it has a default, so a kind without a limit or without a word on who is responsible doesn't compile. The kinds that
-//! every engine has are declared the same way, with `culprit_checks::incidents::SharedIncident`.
+//! every engine has are declared the same way, with [`SharedIncident`](crate::shared_incident::SharedIncident).
 //!
 //! What a case keeps of such an incident is an [`IncidentCase`], also beside the rule. [`own_incidents!`] makes the
 //! engine's list of them.

@@ -495,3 +495,30 @@ fn only_what_is_unusual_needs_an_earlier_time() {
     let high = (now - 24..=now).map(|hour| work(hour, 40.0, 60.0)).collect();
     assert_eq!(judged(high), (HourCompared::Usual, None));
 }
+
+/// Two weeks of hours with a hundredth of a limit, and then so much of a whole. A new kind is tested by being in the list.
+#[test]
+fn each_kind_opens_from_its_limits_on_and_not_below_them() {
+    for kind in HourIncident::all() {
+        let HeavyHour { share, least, .. } = kind.limit;
+        for &measure in kind.looks_at {
+            let hour = |hour, own: f64, whole: f64| {
+                let (own_key, whole_key) = (own_key(&id(), measure), whole_key(&id(), measure));
+                let measured = [own_key.measure, whole_key.measure].into();
+                let entries = [(own_key, sum(own)), (whole_key, sum(whole))];
+                HourPage { measured, ..at(hour, page(1, Covered::whole(), &entries)) }
+            };
+            let opens = |own, whole| {
+                let last = 24 * 14;
+                let before = (0..last).map(|at| hour(at, least / 100.0, whole));
+                let ledger = open(before.chain([hour(last, own, whole)]).collect(), kind.limit.window(UtcHour(last)));
+                kind.limit.judge(&ledger, &id(), measure).is_incident()
+            };
+            let whole = 10.0 * least / share;
+            let what = (kind.trigger, measure);
+            assert!(opens(whole * share, whole) && opens(least, least), "{what:?} at its limits");
+            assert!(!opens(whole * share * 0.99, whole), "{what:?} with a smaller part");
+            assert!(!opens(least * 0.99, least), "{what:?} with too little");
+        }
+    }
+}

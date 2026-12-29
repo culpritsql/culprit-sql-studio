@@ -5,9 +5,14 @@ use crate::{
     operational_fixture::{FROM, NODE, OTHER, Row, UNTIL, source},
     storage_wait::{YsqlStorageOperation, YsqlStorageRequest},
 };
+use culprit_check_kit::{
+    incident_limit::LimitedIncident as _,
+    test_support::{extents, opens_from_its_limit_on, saved_incidents},
+};
 use culprit_model::{StateSourceCoverage, UtcInstant};
 use culprit_protocol::{
     diagnostic_revision::NativeIncident,
+    own_incidents::OwnIncident as _,
     own_rows::{Lends, test_support::SavedRead},
 };
 use culprit_yugabyte_portable::reports::TerminationReason;
@@ -19,6 +24,48 @@ fn observe(row: &Row, check: impl FnOnce(&IncidentRead<'_, Fact, SavedRead<Infal
     let read = IncidentRead { source: &source, dataset: DatasetFields::Operational, recorded: Recorded::Nothing };
     let view = IncidentRow::Operational(RowView { own: row.lend(), row });
     check(&read, &view);
+}
+
+#[test]
+fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
+    let kinds = YugabyteDiagnosticIncident::ASKS;
+    let lines = include_str!("../diagnostic_incident/saved.jsonl");
+    let saved = saved_incidents::<YugabyteDiagnosticIncident>(kinds, lines, |_| None);
+    // Their rows say how far these go, and not what a case keeps.
+    let waits = ["2026-01-03T00:04:49Z", "2026-01-03T00:04:50Z"].map(|last| {
+        let row = Row::counters(YSQL_ASH_SOURCE, waited_until(last).counters("2026-01-03T00:00:00Z", FROM).unwrap());
+        (row, Extent::default())
+    });
+    let ended = Row::ended(TerminationReason::TempFileLimit, NODE);
+    let extent = Lends::<Fact>::lend(&ended).unwrap().incident_extent();
+    let mut shown: Vec<_> = extents(&saved).collect();
+    for (row, extent) in waits.into_iter().chain([(ended, extent)]) {
+        observe(&row, |read, view| {
+            let IncidentRow::Operational(own) = view else { unreachable!() };
+            let incident = Fact::incident(Family::Operational, read, view).unwrap();
+            let was_over = incident.recovery_policy().old_moment().is_some();
+            assert_eq!(incident.moment(Fact::dated_row(read, view)).is_some(), was_over);
+            let extent = Fact::extent(read, own).unwrap_or(extent);
+            shown.push((incident.trigger().name(), incident.incident_limit(), extent));
+        });
+    }
+    opens_from_its_limit_on(kinds, shown);
+}
+
+/// The first of the three samples is at 00:04:20.
+fn waited_until(last: &str) -> YsqlStorageWaitEvidence {
+    YsqlStorageWaitEvidence {
+        request: YsqlStorageRequest {
+            node: NODE.into(),
+            database_oid: 1,
+            query_id: "-42".into(),
+            request_id: "12345678-1111-2222-3333-444444444444".into(),
+            operation: YsqlStorageOperation::Write,
+        },
+        samples: ["2026-01-03T00:04:20Z".into(), "2026-01-03T00:04:44Z".into(), last.into()],
+        transaction_conflict: true,
+        process: Some(34),
+    }
 }
 
 #[test]
@@ -71,18 +118,7 @@ fn a_local_termination_is_grouped_by_cause_and_needs_its_original_key() {
 
 #[test]
 fn storage_wait_explanation_belongs_to_the_original_sampled_request() {
-    let wait = YsqlStorageWaitEvidence {
-        request: YsqlStorageRequest {
-            node: NODE.into(),
-            database_oid: 1,
-            query_id: "-42".into(),
-            request_id: "12345678-1111-2222-3333-444444444444".into(),
-            operation: YsqlStorageOperation::Write,
-        },
-        samples: ["2026-01-03T00:04:40Z".into(), "2026-01-03T00:04:44Z".into(), "2026-01-03T00:04:47Z".into()],
-        transaction_conflict: true,
-        process: Some(34),
-    };
+    let wait = waited_until("2026-01-03T00:04:47Z");
     let mut row = Row::counters(YSQL_ASH_SOURCE, wait.counters("2026-01-03T00:00:00Z", FROM).unwrap());
     let incident = YugabyteDiagnosticIncident::YsqlStorageWait { request: Box::new(wait.request.clone()) };
     observe(&row, |read, view| {

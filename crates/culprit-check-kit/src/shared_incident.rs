@@ -24,8 +24,15 @@ pub struct SharedIncident {
     pub responsible: Responsibility,
     /// Whether it was a single moment, or how a later read shows that it's over.
     pub over: IncidentRecovery,
-    /// Selects its name in the history of incidents, for a case whose evidence gives it no title of its own.
-    pub name: &'static str,
+    pub name: NameInHistory,
+}
+
+/// What the history of incidents calls a case.
+#[derive(Clone, Copy, Debug)]
+pub enum NameInHistory {
+    /// This one of the names in `view.incident_history.condition`. A test looks for one that isn't there.
+    Kind(&'static str),
+    ItsEvidenceHasOne,
 }
 
 impl SharedIncident {
@@ -35,6 +42,10 @@ impl SharedIncident {
     }
 
     pub fn title(&self) -> Message {
-        message!("view.incident_history.condition", kind = MessageValue::keyword(self.name))
+        let kind = match self.name {
+            NameInHistory::Kind(name) => name,
+            NameInHistory::ItsEvidenceHasOne => "other",
+        };
+        message!("view.incident_history.condition", kind = MessageValue::keyword(kind))
     }
 }

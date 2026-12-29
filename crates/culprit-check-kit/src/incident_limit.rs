@@ -3,7 +3,7 @@
 //! Every busy database has short waits all the time. What stays below its limit isn't lost: its rows keep it, and other
 //! evidence can refer to it. It only opens no incident and asks no further question. An incident that is already open
 //! goes on below the limit.
-use crate::shared_incident::SharedIncident;
+use crate::shared_incident::{NameInHistory, SharedIncident};
 use culprit_model::{
     Counter, Digest,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, REPLICA_BEHIND_BYTES},
@@ -197,7 +197,7 @@ impl LoggedFailure {
         limit: IncidentLimit::Once("only failures that count once become this condition"),
         responsible: crate::who::FAILED_STATEMENT,
         over: LOGGED,
-        name: "failure",
+        name: NameInHistory::Kind("failure"),
     };
 }
 
@@ -216,7 +216,7 @@ impl RepeatedFailure {
         limit: IncidentLimit::SAME_EVENT,
         responsible: crate::who::FAILED_STATEMENT,
         over: LOGGED,
-        name: "failure",
+        name: NameInHistory::Kind("failure"),
     };
 }
 

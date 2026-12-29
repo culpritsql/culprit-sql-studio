@@ -191,7 +191,7 @@ where
     }
 
     fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
-        Some(Extent::times(thread_group(read, row)?.queued))
+        Some(thread_group(read, row)?.extent())
     }
 
     fn context<'a>(

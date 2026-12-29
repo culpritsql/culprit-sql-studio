@@ -34,17 +34,20 @@ own_incidents! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_check_kit::test_support::{saved_incidents, unsorted_in};
+    use crate::facts::PostgresFact;
+    use culprit_check_kit::test_support::{
+        between_two_reads, extents, opens_from_its_limit_on, saved_incidents, unsorted_in,
+    };
     use culprit_model::{Digest, UtcInstant};
     use culprit_protocol::diagnostic_revision::{AfterRestart, IncidentRecovery, Moment, NativeIncident, OldMoment};
     use culprit_protocol::own_incidents::OwnIncident as _;
 
     #[test]
-    fn every_incident_keeps_its_saved_form() {
-        saved_incidents::<PostgresDiagnosticIncident>(
-            PostgresDiagnosticIncident::ASKS,
-            include_str!("diagnostic_incident/saved.jsonl"),
-        );
+    fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
+        let kinds = PostgresDiagnosticIncident::ASKS;
+        let lines = include_str!("diagnostic_incident/saved.jsonl");
+        let saved = saved_incidents(kinds, lines, between_two_reads::<PostgresFact<(), (), (), (), (), ()>>);
+        opens_from_its_limit_on(kinds, extents(&saved));
     }
 
     #[test]

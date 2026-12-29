@@ -100,6 +100,11 @@ impl MariadbThreadGroup {
         (self.is_valid() && self.stalled_with_waiters()).then_some(StalledGroup { group: self.group })
     }
 
+    /// How many requests wait in it.
+    pub fn extent(&self) -> Extent {
+        Extent::times(self.queued)
+    }
+
     pub fn accepting_work(&self) -> bool {
         !self.stalled && self.queued == 0
     }

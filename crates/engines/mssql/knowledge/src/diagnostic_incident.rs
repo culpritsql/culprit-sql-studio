@@ -45,7 +45,7 @@ impl IncidentFamily for MssqlIncidentFamily {
 mod tests {
     use super::*;
     use crate::agent_jobs::JOBS;
-    use culprit_check_kit::test_support::{saved_incidents, unsorted_in};
+    use culprit_check_kit::test_support::{extents, opens_from_its_limit_on, saved_incidents, unsorted_in};
     use culprit_protocol::{
         NativeRecordIdentity,
         diagnostic_revision::{IncidentRecovery, NativeIncident},
@@ -56,11 +56,11 @@ mod tests {
     }
 
     #[test]
-    fn every_incident_keeps_its_saved_form() {
-        saved_incidents::<MssqlDiagnosticIncident>(
-            MssqlDiagnosticIncident::ASKS,
-            include_str!("diagnostic_incident/saved.jsonl"),
-        );
+    fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
+        let kinds = MssqlDiagnosticIncident::ASKS;
+        let lines = include_str!("diagnostic_incident/saved.jsonl");
+        let saved = saved_incidents::<MssqlDiagnosticIncident>(kinds, lines, |_| None);
+        opens_from_its_limit_on(kinds, extents(&saved));
     }
 
     #[test]

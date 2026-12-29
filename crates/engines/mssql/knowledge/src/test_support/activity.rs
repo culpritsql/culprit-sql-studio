@@ -20,10 +20,10 @@ use culprit_protocol::{
     captured_snapshot::{CapturedSource, CapturedStreamRows},
     source_observation::CollectionSource,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The description of the read, as a collector records it beside its rows.
-#[derive(Clone, Debug, PartialEq, Serialize, EngineOwners)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ActivitySource {
     pub target: CollectionTarget,

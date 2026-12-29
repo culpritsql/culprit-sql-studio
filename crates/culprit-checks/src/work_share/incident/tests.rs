@@ -196,3 +196,15 @@ fn an_incident_is_about_one_kind_of_trouble() {
     let [slow, failing] = [time, failures].map(|work| opened(vec![work]));
     assert!(is_same_trouble(&slow, &slow) && !is_same_trouble(&slow, &failing));
 }
+
+/// One that belongs to no kind opens nothing, so its owner has to say why. It would be told as time.
+#[test]
+fn every_measure_belongs_to_one_kind_or_no_incident_tells_of_it() {
+    // It's in the run time already, or it doesn't say what the statement waited for.
+    let left_out = [WaitClass::Cpu, WaitClass::Other].map(|class| HeavyMeasure::Wait { class });
+    for measure in HeavyMeasure::all() {
+        let expected = usize::from(!left_out.contains(&measure));
+        assert_eq!(measures().filter(|one| *one == measure).count(), expected, "{measure:?}");
+        assert_eq!(is_valid(&opened(vec![work(measure, 900, 1_000, 60)])), expected == 1, "{measure:?}");
+    }
+}

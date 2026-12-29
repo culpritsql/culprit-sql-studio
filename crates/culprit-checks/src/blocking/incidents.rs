@@ -2,7 +2,7 @@
 //! of them against its limit.
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, WaitLimit},
-    shared_incident::SharedIncident,
+    shared_incident::{NameInHistory, SharedIncident},
     who,
 };
 use culprit_protocol::{
@@ -24,7 +24,7 @@ pub const LOCK_WAIT: SharedIncident = SharedIncident {
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: who::LOCK_HOLDER,
     over: NO_SESSION_SURVIVES,
-    name: "lock",
+    name: NameInHistory::Kind("lock"),
 };
 
 /// Something other than a lock blocks a request.
@@ -33,7 +33,7 @@ const BLOCKED: SharedIncident = SharedIncident {
     limit: BY_POLICY,
     responsible: who::LOCK_HOLDER,
     over: NO_SESSION_SURVIVES,
-    name: "blocked",
+    name: NameInHistory::Kind("blocked"),
 };
 
 /// A session runs nothing, and others wait for what it still has.
@@ -42,7 +42,7 @@ const IDLE_BLOCKER: SharedIncident = SharedIncident {
     limit: BY_POLICY,
     responsible: who::LOCK_HOLDER,
     over: NO_SESSION_SURVIVES,
-    name: "idle-blocker",
+    name: NameInHistory::Kind("idle-blocker"),
 };
 
 const LONG_REQUEST: SharedIncident = SharedIncident {
@@ -50,7 +50,7 @@ const LONG_REQUEST: SharedIncident = SharedIncident {
     limit: BY_POLICY,
     responsible: who::LONG_REQUEST,
     over: NO_SESSION_SURVIVES,
-    name: "long-running",
+    name: NameInHistory::Kind("long-running"),
 };
 
 /// A request has rows that its client doesn't take. The poll says nothing about memory, and only one of the engines
@@ -60,7 +60,7 @@ pub const CLIENT_WAIT: SharedIncident = SharedIncident {
     limit: IncidentLimit::Wait(WaitLimit::CLIENT),
     responsible: who::CLIENT,
     over: NO_SESSION_SURVIVES,
-    name: "client-output",
+    name: NameInHistory::Kind("client-output"),
 };
 
 /// The incident of a request that a policy reports.

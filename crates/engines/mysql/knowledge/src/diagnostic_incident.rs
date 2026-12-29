@@ -40,13 +40,22 @@ own_incidents! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_check_kit::test_support::saved_incidents;
+    use crate::{facts::MysqlFact, thread_pool::MariadbThreadGroup};
+    use culprit_check_kit::{
+        declared_incident::KnownCase as _,
+        test_support::{between_two_reads, extents, opens_from_its_limit_on, saved_incidents},
+    };
 
     #[test]
-    fn every_incident_keeps_its_saved_form() {
-        saved_incidents::<MysqlDiagnosticIncident>(
-            MysqlDiagnosticIncident::ASKS,
-            include_str!("diagnostic_incident/saved.jsonl"),
-        );
+    fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
+        let kinds = MysqlDiagnosticIncident::ASKS;
+        let lines = include_str!("diagnostic_incident/saved.jsonl");
+        let saved = saved_incidents(kinds, lines, between_two_reads::<MysqlFact<(), (), ()>>);
+        // How many wait is in the row of the group and not in the case.
+        let groups = [4, 5].map(|queued| {
+            let group = MariadbThreadGroup { group: 2, group_count: 3, active: 0, standby: 0, queued, stalled: true };
+            ("ThreadPoolGroupStalled", group.stalled_group().unwrap().limit(), group.extent())
+        });
+        opens_from_its_limit_on(kinds, extents(&saved).chain(groups));
     }
 }

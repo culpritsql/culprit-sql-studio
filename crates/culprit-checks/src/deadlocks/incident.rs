@@ -1,5 +1,9 @@
 //! A classified graph identifies the waiting victim and possible peers, never an exclusive culprit.
-use culprit_check_kit::{incident_limit::IncidentLimit, shared_incident::SharedIncident, who};
+use culprit_check_kit::{
+    incident_limit::IncidentLimit,
+    shared_incident::{NameInHistory, SharedIncident},
+    who,
+};
 use culprit_model::{
     AdvicePresentation, Engine, Result, derived_diagnosis::DerivedClaimKind, error_detail::DeliveryProblem,
     i18n::Message, locate_error, message, plan::deadlock::Deadlock,
@@ -18,7 +22,7 @@ pub const INCIDENT: SharedIncident = SharedIncident {
     responsible: who::DEADLOCK,
     // The log says when it was, and not whether there will be another one. The report lists all of them.
     over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(())),
-    name: "deadlock",
+    name: NameInHistory::Kind("deadlock"),
 };
 
 pub fn retained(graph: Deadlock, owner: Engine, receipt: &DiagnosticEvidenceRef) -> Result<IncidentExplanation> {

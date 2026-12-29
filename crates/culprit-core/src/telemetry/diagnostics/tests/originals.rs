@@ -177,19 +177,13 @@ fn an_exact_worker_member_cannot_claim_another_engines_operational_source_on_cap
 
 #[test]
 fn every_sql_server_original_preserves_its_flat_record_and_requires_the_observed_owner() {
-    for original in [
-        r#"{"kind":"mssql-out-of-memory"}"#,
-        r#"{"kind":"mssql-worker-queue"}"#,
-        r#"{"kind":"mssql-extended-event","error":"701"}"#,
-        r#"{"kind":"mssql-extended-event","error":"1205","only_at":"2026-10-01T03:12:00.000000000Z"}"#,
-        r#"{"kind":"mssql-cleanup-boundary","session":{"id":"55","generation":"session-1"},"transaction":{"id":"117","generation":"transaction-1"}}"#,
-        concat!(
-            r#"{"kind":"mssql-temporary-space","request":{"session":{"id":"55","generation":"session-1"},"#,
-            r#""request":{"id":"0","generation":"request-1"},"transaction":null},"statement_identity":{"id":"stmt","qualifiers":{}}}"#,
-        ),
-    ] {
-        let condition: DiagnosticOriginalCondition = serde_json::from_str(original).unwrap();
-        assert_eq!(serde_json::to_string(&condition).unwrap(), original);
+    let saved = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../engines/mssql/knowledge/src/diagnostic_signal/original/saved.jsonl"
+    ));
+    for original in culprit_check_kit::test_support::saved_cases(saved) {
+        let condition: DiagnosticOriginalCondition = serde_json::from_value(original.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&condition).unwrap(), original);
         culprit_model::OwnerVisitor::walk(&condition, &mut |id| id == &MSSQL).unwrap();
         assert!(culprit_model::OwnerVisitor::walk(&condition, &mut |id| id == &MYSQL).is_err());
     }

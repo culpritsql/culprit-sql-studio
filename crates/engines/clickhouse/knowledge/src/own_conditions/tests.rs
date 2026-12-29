@@ -1,6 +1,7 @@
 use super::*;
 use crate::evidence::ClickHouseIncident;
 use crate::test_capture::{Row, failed_insert, family, row, saved};
+use culprit_check_kit::test_support::saved_conditions;
 use culprit_protocol::own_rows::test_support::SavedRead;
 use std::convert::Infallible;
 
@@ -37,52 +38,12 @@ fn a_failed_insert_names_its_own_family_as_context_and_only_a_healthy_row_clears
 }
 
 #[test]
-fn every_incident_keeps_its_saved_form() {
-    let kinds = [
-        "async-insert-failure",
-        "concurrency-limit",
-        "cpu-slot-wait",
-        "deadlock-avoided",
-        "disk-space",
-        "distributed-query-regression",
-        "distributed-send-blocked",
-        "external-aggregation",
-        "external-distinct",
-        "external-join",
-        "external-set",
-        "external-sort",
-        "global-worker-queue-delay",
-        "growing-merge-queue",
-        "keeper",
-        "low-memory-headroom",
-        "materialized-view-failure",
-        "memory-limit",
-        "memory-overcommit-wait",
-        "mutation-failure",
-        "network-failure",
-        "packed-part-writer-spill",
-        "parts-limit",
-        "query-limit",
-        "read-only-write",
-        "read-write-lock-wait",
-        "rejected-query",
-        "replica-delay",
-        "replica-read-only",
-        "replica-session-expired",
-        "replica-unavailable",
-        "replication-retry",
-        "slow-materialized-view",
-        "sustained-cpu",
-        "task-scheduling-failure",
-        "thread-pool-lock-wait",
-        "timeout",
-        "worker-queue-wait",
-    ];
-    for kind in kinds {
-        let line = format!(r#"{{"kind":"click-house","incident":"{kind}","subject":"{}"}}"#, "a".repeat(64));
-        let saved: ClickhouseCondition = serde_json::from_str(&line).unwrap();
-        assert_eq!(serde_json::to_string(&saved).unwrap(), line);
-        assert!(saved.is_valid());
-    }
-    assert_eq!(kinds.len(), ClickHouseIncident::ASKS.len(), "a new kind needs its saved name here");
+fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
+    let shown_by = |_: Option<()>, row: &ClickHouseObservation| {
+        Some((
+            ClickhouseCondition::Recorded(ClickHouseOriginalCondition::from_observation(row)?),
+            row.incident_extent(),
+        ))
+    };
+    saved_conditions(ClickHouseIncident::ASKS, include_str!("saved.jsonl"), shown_by, &[]);
 }

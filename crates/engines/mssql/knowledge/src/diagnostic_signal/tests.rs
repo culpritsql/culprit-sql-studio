@@ -1,17 +1,30 @@
 //! Which waits of a request start an investigation, and what the request has to carry for it.
-use super::{MssqlDiagnosticSignal as Signal, WaitingRequest};
-use crate::{activity::MssqlActivityPoint, facts::MssqlFact, test_support::page_waits};
+use super::{MssqlDiagnosticSignal as Signal, WaitingRequest, original::MssqlOriginalCondition};
+use crate::{
+    activity::MssqlActivityPoint,
+    facts::MssqlFact,
+    request_work::task_space::HeldTemporarySpace,
+    test_support::{
+        page_waits,
+        request_memory::context,
+        saved::{Fact, Row, Source},
+    },
+};
 use culprit_check_kit::{
-    incident_limit::{IncidentLimit, Trouble, WaitLimit},
+    incident_limit::{Extent, IncidentLimit, Trouble, WaitLimit},
+    own_conditions::OwnConditions,
+    own_incidents::{IncidentRead, OwnIncidents as _, Recorded},
     own_signals::{DeclaredSignal as _, GeneralQuestion, OwnSignal, SeesSignals, SignalName},
-    test_support::saved_signals,
+    test_support::{saved_conditions, saved_signals},
 };
 use culprit_model::{
     ActivityScopeBasis::{self, InstanceMember, OtherDatabase, RequestDatabase},
     NativeIdentity,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_protocol::{ActivityWaitClass as Class, NativeRecordIdentity, TelemetryStream, blocking::Contended};
+use culprit_protocol::{
+    ActivityWaitClass as Class, NativeRecordIdentity, TelemetryStream, blocking::Contended, own_rows::RowView,
+};
 
 mod unanswered;
 
@@ -358,8 +371,44 @@ fn a_signal_has_a_statement_or_its_code() {
     assert!(!signal(None, Some(nameless)).is_valid());
 }
 
-/// Reports and open cases have them like this.
+/// Reports and open cases have them like this. What a signal declares as its first question is the one that it really
+/// asks, and the state of the case follows that question.
 #[test]
-fn every_signal_keeps_its_saved_form() {
-    saved_signals::<Signal>(Signal::ASKS, include_str!("saved.jsonl"));
+fn every_signal_keeps_its_saved_form_and_follows_its_own_first_question() {
+    use crate::focused_recipe::rules;
+    use culprit_protocol::collector_diagnostics::WholePoll;
+    for signal in saved_signals::<Signal>(Signal::ASKS, include_str!("saved.jsonl")) {
+        let own = signal.primary_questions(None).first().map(|first| rules(*first).recipe.whole_poll);
+        let fits = match signal.general_question() {
+            GeneralQuestion::AboutTheRequestAndOthers => own == Some(Some(WholePoll::Latest)),
+            GeneralQuestion::AboutTheRequest => own.is_some_and(|whole| whole != Some(WholePoll::Latest)),
+            // The question that all engines share, or one that needs a row of a later read.
+            GeneralQuestion::AboutThoseInvolved => own.is_none(),
+            GeneralQuestion::AboutItsEvidence => matches!(signal, Signal::PageTaskWait { .. }),
+            GeneralQuestion::Nothing => false,
+        };
+        assert!(fits, "{signal:?} declares {:?} and asks {own:?}", signal.general_question());
+    }
+}
+
+#[test]
+fn every_trouble_in_a_row_keeps_its_saved_form_and_opens_from_its_limit_on() {
+    // One row alone doesn't show these.
+    let others = [
+        ("WorkerQueue", Extent::times(4)),
+        ("WorkerQueue", Extent::times(5)),
+        ("ExtendedEvent", Extent::times(1)),
+        ("TemporarySpace", HeldTemporarySpace::extent(Some((1 << 30) - 1))),
+        ("TemporarySpace", HeldTemporarySpace::extent(Some(1 << 30))),
+    ];
+    let shown_by = |dataset: Option<_>, fact: &Fact| {
+        let dataset = dataset?;
+        let source = Source::snapshot(context(), dataset, "the server's own rows", 1, true);
+        let read = IncidentRead { source: &source, dataset, recorded: Recorded::Nothing };
+        let row = source.row("row", fact.clone());
+        let row = RowView { own: Some(fact), row: &row };
+        let condition = Fact::condition(<Fact as OwnConditions<_, Row>>::family(&read)?, &read, &row)?;
+        Some((condition, Fact::extent(&read, &row).unwrap_or_else(|| fact.incident_extent())))
+    };
+    saved_conditions(MssqlOriginalCondition::ASKS, include_str!("original/saved.jsonl"), shown_by, &others);
 }

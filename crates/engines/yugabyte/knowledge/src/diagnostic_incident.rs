@@ -50,21 +50,12 @@ impl IncidentFamily for YugabyteIncidentFamily {
 mod tests {
     use super::*;
     use crate::evidence::{YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE};
-    use culprit_check_kit::test_support::saved_incidents;
     use culprit_model::UtcInstant;
     use culprit_protocol::{
         NativeRecordIdentity,
         diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident, OldMoment},
     };
     use culprit_yugabyte_portable::reports::TerminationReason;
-
-    #[test]
-    fn every_incident_keeps_its_saved_form() {
-        saved_incidents::<YugabyteDiagnosticIncident>(
-            YugabyteDiagnosticIncident::ASKS,
-            include_str!("diagnostic_incident/saved.jsonl"),
-        );
-    }
 
     #[test]
     fn the_next_crash_on_a_node_is_the_same_trouble_and_a_full_node_lasts() {
