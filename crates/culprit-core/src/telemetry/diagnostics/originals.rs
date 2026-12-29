@@ -277,8 +277,8 @@ impl DiagnosticOriginalCondition {
             )));
         }
         if let Self::HeavyStatement { opened } = self {
-            let kind = HourIncident::of(opened).in_id();
-            let same = ("diagnostic-heavy-statement-v2", &opened.statement, opened.text_rules, kind);
+            let kind = HourIncident::of(opened).trigger.name();
+            let same = ("diagnostic-heavy-statement-v3", &opened.statement, opened.text_rules, kind);
             return Some(culprit_protocol::capture_digest(&same));
         }
         if let Some(subject) = self.happens_to() {

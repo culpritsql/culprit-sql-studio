@@ -75,15 +75,6 @@ pub struct Words {
     pub not_known: Option<fn() -> Message>,
 }
 
-/// What tells the incidents of one statement apart in their IDs.
-#[derive(serde::Serialize)]
-#[serde(untagged)]
-pub enum KindInId {
-    /// The first two kinds had only this flag, and their IDs stay.
-    IsAboutFailures(bool),
-    Name(&'static str),
-}
-
 impl HourIncident {
     /// Of an incident that such an hour opened. The first kind of work is the one with the largest share.
     pub fn of(opened: &HeavyStatement) -> &'static Self {
@@ -107,14 +98,6 @@ impl HourIncident {
             responsible: self.responsible,
             over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
             name: "other",
-        }
-    }
-
-    pub fn in_id(&self) -> KindInId {
-        match self.trigger {
-            SharedTrigger::HeavyStatement => KindInId::IsAboutFailures(false),
-            SharedTrigger::FailingStatement => KindInId::IsAboutFailures(true),
-            other => KindInId::Name(other.name()),
         }
     }
 }

@@ -195,7 +195,4 @@ fn an_incident_is_about_one_kind_of_trouble() {
     assert!(!is_valid(&opened(vec![])));
     let [slow, failing] = [time, failures].map(|work| opened(vec![work]));
     assert!(is_same_trouble(&slow, &slow) && !is_same_trouble(&slow, &failing));
-    // These are in the IDs of saved incidents.
-    let in_id = |opened| serde_json::to_string(&HourIncident::of(opened).in_id()).unwrap();
-    assert_eq!([in_id(&slow), in_id(&failing)], ["false", "true"]);
 }
