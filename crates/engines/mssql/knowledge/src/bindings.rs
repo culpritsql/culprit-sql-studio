@@ -1,4 +1,6 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
+//!
+//! A row of SQL Server's table of reads needs no line here. The table exports it with the types that it's made of.
 
 #[ts_rs::writer]
 #[test]
@@ -37,7 +39,8 @@ fn export_engine_declarations() {
     use ts_rs::{Config, TS};
 
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
-    let config = Config::from_env().with_out_dir(directory);
+    let config = Config::from_env().with_out_dir(&directory);
+    export_rows_of_reads(&config, directory.as_ref());
     crate::dataset::MssqlDataset::export(&config).unwrap();
     crate::diagnostic_incident::MssqlIncidentFamily::export(&config).unwrap();
     crate::own_reports::MssqlReport::export(&config).unwrap();
@@ -188,7 +191,6 @@ fn export_engine_declarations() {
     crate::query_store::compilation::MssqlCompilationTimings::export(&config).unwrap();
     crate::query_store::compilation::MssqlQueryCompilation::export(&config).unwrap();
     crate::plan_cache::grants::StatementGrantSnapshot::<()>::export(&config).unwrap();
-    crate::plan_cache::grants::StatementGrantStatistics::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryMemoryFocus::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryStatement::export(&config).unwrap();
     crate::plan_cache::memory::CacheKeyAttribute::export(&config).unwrap();
@@ -255,9 +257,6 @@ fn export_engine_declarations() {
     crate::catalog::foreign_keys::MssqlForeignKeyAction::export(&config).unwrap();
     crate::catalog::foreign_keys::MssqlForeignKeyColumn::export(&config).unwrap();
     crate::catalog::foreign_keys::MssqlForeignKey::export(&config).unwrap();
-    crate::catalog::index_operations::MssqlIndexIdentity::export(&config).unwrap();
-    crate::catalog::index_operations::MssqlIndexCounter::export(&config).unwrap();
-    crate::catalog::index_operations::MssqlIndexOperations::export(&config).unwrap();
     crate::catalog::indexes::MssqlIndexSnapshot::export(&config).unwrap();
     crate::catalog::indexes::MssqlStoredIndexOptions::export(&config).unwrap();
     crate::catalog::indexes::MssqlPartitionCompression::export(&config).unwrap();
@@ -265,7 +264,6 @@ fn export_engine_declarations() {
     crate::catalog::indexes::MssqlIndexedViewCatalog::export(&config).unwrap();
     crate::catalog::indexes::MssqlColumnstoreColumn::export(&config).unwrap();
     crate::catalog::indexes::MssqlColumnstoreConfiguration::export(&config).unwrap();
-    crate::catalog::missing_indexes::MssqlMissingIndexSnapshot::export(&config).unwrap();
     crate::catalog::objects::MssqlCatalogObject::export(&config).unwrap();
     crate::catalog::partitions::MssqlPartitionBoundary::export(&config).unwrap();
     crate::catalog::statistics::MssqlStatisticsSnapshot::export(&config).unwrap();
@@ -358,4 +356,32 @@ fn export_engine_declarations() {
     crate::suspect_pages::SuspectPageRow::export(&config).unwrap();
     crate::suspect_pages::SuspectPagesScope::export(&config).unwrap();
     crate::suspect_pages::PageDamage::export(&config).unwrap();
+}
+
+/// `dev/generated_bindings.py` reads their names from this file, so they stand in no list there.
+#[ts_rs::writer]
+fn export_rows_of_reads(config: &ts_rs::Config, directory: &std::path::Path) {
+    use std::{any::type_name, collections::BTreeSet};
+    use ts_rs::{TS, TypeVisitor};
+
+    struct Export<'a> {
+        config: &'a ts_rs::Config,
+        files: BTreeSet<String>,
+    }
+    impl TypeVisitor for Export<'_> {
+        fn visit<T: TS + 'static + ?Sized>(&mut self) {
+            let own = type_name::<T>().starts_with(concat!(env!("CARGO_CRATE_NAME"), "::"));
+            let Some(file) = T::output_path().filter(|_| own) else { return };
+            if self.files.insert(file.to_str().unwrap().to_owned()) {
+                T::export(self.config).unwrap();
+                T::visit_dependencies(self);
+            }
+        }
+    }
+    let mut export = Export { config, files: BTreeSet::new() };
+    macro_rules! visit_rows {
+        ($($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)*) => { $(export.visit::<$row>();)* };
+    }
+    crate::reads::every_read! { visit_rows }
+    std::fs::write(directory.join("rows-of-reads.json"), serde_json::to_vec(&export.files).unwrap()).unwrap();
 }

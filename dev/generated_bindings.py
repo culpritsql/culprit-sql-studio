@@ -2,6 +2,7 @@
 """Check or regenerate the app bindings from isolated Rust writers."""
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -402,6 +403,8 @@ OWNER_ENV = {
     "mssql-knowledge": "CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR",
     "mysql-knowledge": "CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR",
 }
+# An engine whose reads stand in one table exports their rows from it, and says here which types these are.
+ROWS_OF_READS = "rows-of-reads.json"
 RECURSIVE_REFERENCES = {
     "core": {"core-replies", "model", "plans", "protocol", "roster", *NATIVE_PLAN,
              *(owner for owner in WRITERS if owner.endswith("-knowledge"))},
@@ -490,7 +493,6 @@ def binding_owners():
             MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             AgentHistoryIdentity AgentActiveIdentity AgentActiveTime AgentHistoryTime AgentExecutionDiagnostics AgentRunIdentity AgentRunTime AgentRunDiagnostics
             CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
-            StatementGrantStatistics
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
             CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
@@ -518,9 +520,8 @@ def binding_owners():
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
             MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn
-            MssqlFullTextChangeTracking MssqlFullTextIndex MssqlIndexConfiguration MssqlIndexCounter MssqlIndexIdentity
-            MssqlIndexOperations MssqlIndexSnapshot
-            MssqlIndexedViewCatalog MssqlMissingIndexSnapshot MssqlPartitionBoundary MssqlPartitionCompression MssqlStatisticsSnapshot
+            MssqlFullTextChangeTracking MssqlFullTextIndex MssqlIndexConfiguration MssqlIndexSnapshot
+            MssqlIndexedViewCatalog MssqlPartitionBoundary MssqlPartitionCompression MssqlStatisticsSnapshot
             MssqlStoredIndexOptions MssqlTableFullText MssqlTableSizeSource MssqlTableSnapshot MssqlTableStorageConfiguration
             MssqlTableTemporalConfiguration
             MssqlBackupHistoryObservation
@@ -574,6 +575,17 @@ def binding_owners():
         "workspace": WORKSPACE,
         "cloud": CLOUD,
     }
+
+
+def take_rows_of_reads(stages, ownership):
+    """Give each engine the types that its table of reads exported, besides those that `ownership` lists."""
+    owned = dict(ownership)
+    for owner, directory in stages.items():
+        listed = directory / ROWS_OF_READS
+        if listed.is_file():
+            owned[owner] = ownership[owner] | frozenset(json.loads(listed.read_text()))
+            listed.unlink()
+    return owned
 
 
 def files_in(directory):
@@ -792,7 +804,8 @@ def main():
         ownership = binding_owners()
         find_owners(ownership)
         with tempfile.TemporaryDirectory(prefix="culprit-bindings-") as directory:
-            bindings = staged_bindings(export_bindings(Path(directory), test_executables()), ownership)
+            stages = export_bindings(Path(directory), test_executables())
+            bindings = staged_bindings(stages, take_rows_of_reads(stages, ownership))
         if args.check:
             compare_bindings(reference, bindings)
         else:

@@ -118,6 +118,17 @@ class BindingFixture(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "yugabyte: unexpected binding: MssqlPlanFacts.ts"):
             self.assemble()
 
+    def test_an_engine_owns_the_rows_that_its_table_of_reads_exported(self):
+        self.emit("yugabyte", "YugabyteRow.ts", b"export type YugabyteRow = { reads: number };\n")
+        with self.assertRaisesRegex(ValueError, "yugabyte: unexpected binding: YugabyteRow.ts"):
+            bindings.staged_bindings(self.stages, self.owners)
+        self.emit("yugabyte", bindings.ROWS_OF_READS, b'["YugabyteRow.ts"]')
+        owners = bindings.take_rows_of_reads(self.stages, self.owners)
+        self.assertIn("YugabyteRow.ts", bindings.staged_bindings(self.stages, owners))
+        (self.stages["yugabyte"] / "YugabyteRow.ts").unlink()
+        with self.assertRaisesRegex(ValueError, "missing owned bindings: YugabyteRow.ts"):
+            bindings.staged_bindings(self.stages, owners)
+
     def test_a_merged_export_cannot_publish_two_declarations(self):
         self.emit("model", "Finding.ts", b"export type Finding = string;\nexport type Shadow = number;\n")
         with self.assertRaisesRegex(ValueError, "model: expected one TypeScript declaration: Finding.ts"):
