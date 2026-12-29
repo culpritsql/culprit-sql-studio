@@ -92,7 +92,10 @@ pub(crate) fn source_coverage<
 }
 
 impl SelectedRead<'_> {
-    pub fn contains<Request, Source, Row>(&self, point: &MssqlFact<Request, Source, Row>) -> bool {
+    pub fn contains<Session: RequestSession, Lock: ActivityLock, Source, Row>(
+        &self,
+        point: &MssqlFact<RequestPoint<Session, Lock>, Source, Row>,
+    ) -> bool {
         match (self, point) {
             (Self::BackupHistory(read), MssqlFact::MssqlBackupHistory(point)) => read.contains(point),
             (Self::ColumnstoreRowgroups(read), MssqlFact::MssqlColumnstoreRowgroup(point)) => read.contains(point),

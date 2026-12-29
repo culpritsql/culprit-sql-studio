@@ -19,8 +19,8 @@ pub(crate) mod selected;
 #[cfg(any(test, feature = "native-test-support"))]
 pub use declaration::{Answers, CUSTOMER_VALUE, RECORDED_DATABASE, Tried};
 pub use declaration::{
-    Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, MaskedText, PartWithRights, Process, ReadId,
-    ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
+    Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, MaskedText, NestedTexts, PartWithRights,
+    Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
 };
 pub use own::{Captures, CapturesOf, FillsDataset, OwnRead};
 pub use paged::{PageOpening, Paged, PagedRead, PagesOfOneOwner};
@@ -38,7 +38,11 @@ use crate::dataset::{DatabaseAnalysis, DatasetFacts, LocalResourceRead, MssqlDat
 use crate::facts::MssqlFact;
 use crate::focused_recipe::MssqlFocusedRecipeKind;
 use culprit_protocol::{
-    DatasetFields, TelemetryStream, own_datasets::OwnDatasets, saved_scan::ScanUse, scan_sources::ArchiveSources,
+    DatasetFields, TelemetryStream,
+    activity::{ActivityLock, RequestPoint, RequestSession},
+    own_datasets::OwnDatasets,
+    saved_scan::ScanUse,
+    scan_sources::ArchiveSources,
 };
 
 /// Hands the table to the macro with this name.
@@ -217,7 +221,7 @@ macro_rules! declare_reads {
             $(Tried::read::<$shared_read>(),)*
         ];
 
-        impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
+        impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<RequestPoint<Session, Lock>, Source, Row> {
             /// The row, if its read is in the table.
             pub(crate) fn read_row(&self) -> Option<&dyn declaration::AnyRow> {
                 match self {
@@ -247,6 +251,14 @@ macro_rules! declare_reads {
                 self.read_row().map(|row| row.places()).unwrap_or_default()
             }
 
+            /// Those of them that repeat the request of the question, which no poll reads a text for.
+            #[cfg(any(test, feature = "native-test-support"))]
+            pub fn asked_places(&self) -> &'static [&'static str] {
+                self.read_row().map(|row| row.asked_places()).unwrap_or_default()
+            }
+        }
+
+        impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
             /// What the read calls the rows that it takes, if it's in the table.
             pub(crate) fn read_sources(&self) -> Option<&'static [&'static str]> {
                 match self {

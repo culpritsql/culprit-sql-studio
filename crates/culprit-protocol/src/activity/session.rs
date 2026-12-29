@@ -25,7 +25,7 @@ pub struct ActivitySessionContext<Native> {
 }
 
 /// What an engine says of its own part of a session row. The host's union of all engines' parts passes each question on.
-pub trait NativeSessionDetails: Sized {
+pub trait NativeSessionDetails: Sized + 'static {
     /// Native details can only establish a generation for the selected owner.
     fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool;
     /// Whether the facts observed together in one row agree. The context may hold this part inside the host's union.

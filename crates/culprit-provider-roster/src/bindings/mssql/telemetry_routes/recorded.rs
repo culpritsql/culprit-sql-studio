@@ -14,7 +14,7 @@ use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
     native_test_support::scripted::recorded::{Asked, Lacks, Needed, Recorded},
 };
-use culprit_protocol::DefinitionFields;
+use culprit_protocol::{DefinitionFields, SamplePayload, activity::ACTIVITY_TEXTS};
 use futures_util::FutureExt;
 use parts::Seen;
 use serde_json::Value;
@@ -174,10 +174,14 @@ fn keeps_its_promises(
     fact.record_definitions(&mut declared);
     let declared: BTreeSet<_> = declared.into_references().into_iter().map(|text| text.pointer.to_string()).collect();
     assert_eq!(declared, texts.keys().cloned().collect(), "{on}: the row declares other texts than it has");
-    for place in fact.masked_places() {
+    let places = fact.masked_places();
+    let undeclared: Vec<_> = texts.keys().filter(|text| !places.iter().any(|place| is_at(place, text))).collect();
+    assert!(undeclared.is_empty(), "{on}: the row has texts at {undeclared:?}, and its read declares none there");
+    let asked = fact.asked_places();
+    for place in places.into_iter().filter(|place| !asked.contains(place)) {
         masked.insert(place);
         assert!(server.said(CUSTOMER_VALUE), "{on}: CUSTOMER_VALUE has to be in the texts that the server answered");
-        if texts.get(&format!("/{place}")).is_some_and(|text| text["state"] == "available") {
+        if texts.iter().any(|(at, text)| is_at(place, at) && text["state"] == "available") {
             filled.insert(place);
         }
     }
@@ -197,6 +201,21 @@ fn keeps_its_promises(
     }
     let shown = serde_json::to_string(&shown).unwrap();
     assert!(!shown.contains(CUSTOMER_VALUE), "{on} shows a customer's value: {shown}");
+}
+
+/// Whether the declared place is this one. [`culprit_mssql::reads::NestedTexts`] says what the stars in it are.
+fn is_at(place: &str, pointer: &str) -> bool {
+    let mut found = pointer.split('/').skip(1);
+    for part in place.split('/') {
+        if part == "**" {
+            return ACTIVITY_TEXTS.contains(&found.collect::<Vec<_>>().join("/").as_str());
+        }
+        let fits = |at: &str| part == at || part == "*" && at.bytes().all(|digit| digit.is_ascii_digit());
+        if !found.next().is_some_and(fits) {
+            return false;
+        }
+    }
+    found.next().is_none()
 }
 
 /// Every text of the customer in the saved row. Each one says in its state whether it's there.

@@ -1,7 +1,11 @@
 //! Which saved rows a capture of a declared read may hold.
 use super::{DeclaredRead, Process};
 use crate::{capture_recipes::Selects, facts::MssqlFact, plan_capture::cache::CacheSource};
-use culprit_protocol::{CollectionTarget, ObservedSample, SourcePartition, recipes::RecipeSubject};
+use culprit_protocol::{
+    CollectionTarget, ObservedSample, SourcePartition,
+    activity::{ActivityLock, RequestPoint, RequestSession},
+    recipes::RecipeSubject,
+};
 
 impl DeclaredRead {
     fn of_capture(source: &impl CacheSource) -> Option<Self> {
@@ -47,9 +51,9 @@ impl DeclaredRead {
 }
 
 /// A row of a declared read stands in a capture of that read, and such a capture has no other row.
-pub(crate) fn may_hold<Request, Source, Row>(
+pub(crate) fn may_hold<Session: RequestSession, Lock: ActivityLock, Source, Row>(
     source: &impl CacheSource,
-    own: Option<&MssqlFact<Request, Source, Row>>,
+    own: Option<&MssqlFact<RequestPoint<Session, Lock>, Source, Row>>,
     sample: ObservedSample<'_>,
 ) -> bool {
     match own.and_then(|row| row.declared_read().zip(row.read_row())) {

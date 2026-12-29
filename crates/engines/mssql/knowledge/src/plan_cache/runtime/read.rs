@@ -17,7 +17,9 @@ use culprit_model::{
 use culprit_protocol::source_observation::CollectionSource;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DatasetFields, DiagnosticEvidenceRef, ObservedSample, SourcePartition,
-    StateSnapshotDescription, canonical_time,
+    StateSnapshotDescription,
+    activity::{ActivityLock, RequestPoint, RequestSession},
+    canonical_time,
     captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotRead, CapturedSource, HeaderSource, population},
     own_cached_statements::{OwnCachedStatements, OwnDefinition, StatementRow},
     own_rows::{HostSource, Lends},
@@ -98,9 +100,9 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
 impl CacheRead {
     /// Check in both directions. A cache dataset cannot carry unrelated measurements,
     /// and a cache point cannot move to another stream with the same physical label.
-    pub(crate) fn require_row<Request, Source, Row>(
+    pub(crate) fn require_row<Session: RequestSession, Lock: ActivityLock, Source, Row>(
         source: &impl CacheSource,
-        own: Option<&MssqlFact<Request, Source, Row>>,
+        own: Option<&MssqlFact<RequestPoint<Session, Lock>, Source, Row>>,
         sample: ObservedSample<'_>,
     ) -> Result<()> {
         let fits = match own.and_then(MssqlFact::cache_measurement) {

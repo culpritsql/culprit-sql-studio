@@ -26,7 +26,7 @@ pub trait DeclaredRecipe: Sized + Send + Sync + 'static {
 
 /// A read that fills one dataset with one kind of row.
 pub trait DatasetRead: DeclaredRecipe {
-    type Row: ReadRow;
+    type Row: ReadRow + Serialize + DeserializeOwned + Clone + Send + Sync;
     const SAVED: Saved;
     /// What the checks do with its rows. If none reads them yet, it says which one has to. Those of a dataset that every
     /// engine has are read the same way for all of them, which is [`ScanUse::Shared`].
@@ -224,8 +224,8 @@ pub enum Process {
     IfKnown,
 }
 
-/// One row of a capture.
-pub trait ReadRow: Serialize + DeserializeOwned + Clone + Send + Sync + 'static {
+/// One row of a capture. A row that holds a request is one for every request type of a host.
+pub trait ReadRow: Sized + 'static {
     const TEXTS: Texts<Self>;
     const SHARED: Shared;
     /// What one row is about, the server or the database.
@@ -239,6 +239,8 @@ pub trait ReadRow: Serialize + DeserializeOwned + Clone + Send + Sync + 'static 
 pub enum Texts<Row: 'static> {
     None,
     Masked(&'static [MaskedText<Row>]),
+    /// The row has a request, a list or a plan with texts, so each row has them at other places.
+    Nested(NestedTexts<Row>),
 }
 
 /// The archive keeps the text by itself, and the row keeps its place. Both are declared with how it's masked.
@@ -248,6 +250,16 @@ pub struct MaskedText<Row> {
     pub at: &'static str,
     /// `None` if this row has none.
     pub text: fn(&Row) -> Option<&DefinitionPayload>,
+    pub mask: fn(&mut Row, &GrammarProfile),
+}
+
+pub struct NestedTexts<Row> {
+    /// Every place that a saved row can have one at. A `*` is a position in a list, and `**` is wherever a request keeps the
+    /// text of its statement or batch.
+    pub at: &'static [&'static str],
+    /// Those of the request that the question is about. The row repeats it as the poll saw it, and a poll reads no text.
+    pub asked: &'static [&'static str],
+    pub record: for<'a> fn(&'a Row, &mut DefinitionFields<'a, '_>),
     pub mask: fn(&mut Row, &GrammarProfile),
 }
 
@@ -301,6 +313,9 @@ pub(crate) trait AnyRow {
     fn as_any(&self) -> &dyn Any;
     #[cfg(any(test, feature = "native-test-support"))]
     fn places(&self) -> Vec<&'static str>;
+    /// Those of them that only repeat the question.
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn asked_places(&self) -> &'static [&'static str];
 }
 
 impl<Row: ReadRow> AnyRow for Row {
@@ -323,16 +338,24 @@ impl<Row: ReadRow> AnyRow for Row {
     }
 
     fn record_texts<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
-        for MaskedText { kind, at, text, .. } in Row::TEXTS.masked() {
-            if let Some(text) = text(self) {
-                fields.add(*kind, at, text);
+        match Row::TEXTS {
+            Texts::None => {}
+            Texts::Masked(texts) => {
+                for MaskedText { kind, at, text, .. } in texts {
+                    if let Some(text) = text(self) {
+                        fields.add(*kind, at, text);
+                    }
+                }
             }
+            Texts::Nested(texts) => (texts.record)(self, fields),
         }
     }
 
     fn mask_texts(&mut self, grammar: &GrammarProfile) {
-        for text in Row::TEXTS.masked() {
-            (text.mask)(self, grammar);
+        match Row::TEXTS {
+            Texts::None => {}
+            Texts::Masked(texts) => texts.iter().for_each(|text| (text.mask)(self, grammar)),
+            Texts::Nested(texts) => (texts.mask)(self, grammar),
         }
     }
 
@@ -342,15 +365,18 @@ impl<Row: ReadRow> AnyRow for Row {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn places(&self) -> Vec<&'static str> {
-        Row::TEXTS.masked().iter().map(|text| text.at).collect()
+        match Row::TEXTS {
+            Texts::None => Vec::new(),
+            Texts::Masked(texts) => texts.iter().map(|text| text.at).collect(),
+            Texts::Nested(texts) => [texts.at, texts.asked].concat(),
+        }
     }
-}
 
-impl<Row> Texts<Row> {
-    pub(super) fn masked(self) -> &'static [MaskedText<Row>] {
-        match self {
-            Self::None => &[],
-            Self::Masked(texts) => texts,
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn asked_places(&self) -> &'static [&'static str] {
+        match Row::TEXTS {
+            Texts::None | Texts::Masked(_) => &[],
+            Texts::Nested(texts) => texts.asked,
         }
     }
 }
