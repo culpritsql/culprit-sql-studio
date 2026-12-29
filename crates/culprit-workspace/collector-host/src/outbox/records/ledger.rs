@@ -194,12 +194,12 @@ pub fn scopes(conn: &JournalRead<'_>) -> Result<u64> {
     u64::try_from(count).map_err(|_| locate_error!(integrity()))
 }
 
+/// The scopes count their own pages.
+pub(super) const CHARGES: &[Charge] = &[Charge { name: "ledger_scopes", table: "ledger_scopes", bytes: "$.bytes" }];
+
+#[cfg(any(test, feature = "test-support"))]
 pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes: i64 = conn
-        .db()
-        .query_row("SELECT coalesce(sum(bytes),0) FROM ledger_scopes", [], |row| row.get(0))
-        .map_err(failed_here!())?;
-    repository::bytes_from_sql(bytes)
+    repository::charges::bytes_of(conn, CHARGES)
 }
 
 fn remove_hours(tx: &CaptureTx<'_>, scope: &str, source: &str, hours: Range<UtcHour>) -> Result<()> {

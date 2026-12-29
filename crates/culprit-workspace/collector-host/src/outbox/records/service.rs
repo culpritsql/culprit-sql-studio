@@ -18,14 +18,8 @@ pub fn write(tx: &CaptureTx<'_>, name: &str, value_json: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes: i64 = conn
-        .db()
-        .query_row(
-            "SELECT coalesce(sum(length(CAST(name AS BLOB))+length(CAST(value_json AS BLOB))),0) FROM service_records",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(failed_here!())?;
-    repository::bytes_from_sql(bytes)
-}
+pub(super) const CHARGES: &[Charge] = &[Charge {
+    name: "service_records",
+    table: "service_records",
+    bytes: "octet_length($.name)+octet_length($.value_json)",
+}];

@@ -29,6 +29,7 @@ use std::{
     path::Path,
 };
 
+pub(super) mod charges;
 pub mod pins;
 pub mod retention;
 pub mod selection;
@@ -82,7 +83,7 @@ pub struct Inventory<D: CaptureDomain> {
     pub next_cursor: Option<String>,
 }
 
-pub const JOURNAL_VERSION: i64 = 47;
+pub const JOURNAL_VERSION: i64 = 48;
 const APPLICATION_ID: i64 = 0x43554c54;
 const _: () = assert!(MAX_REQUEST_BYTES == 131_072);
 
@@ -103,14 +104,17 @@ CREATE TABLE captures(observation_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,seq
 CREATE TABLE batches(batch_id TEXT PRIMARY KEY,observation_id TEXT NOT NULL REFERENCES captures(observation_id),
   stream TEXT NOT NULL,file TEXT NOT NULL,sha TEXT NOT NULL,rows INTEGER NOT NULL,bytes INTEGER NOT NULL);
 CREATE TABLE range_heads(range_key TEXT PRIMARY KEY,observation_id TEXT NOT NULL REFERENCES captures(observation_id));
+-- A capture that leaves takes its own rows along, and SQLite looks for others that refer to it.
+CREATE INDEX batch_capture ON batches(observation_id);
+CREATE INDEX range_head_capture ON range_heads(observation_id);
 CREATE TABLE diagnostic_pins(owner TEXT NOT NULL,observation_id TEXT NOT NULL,PRIMARY KEY(owner,observation_id));
 CREATE INDEX diagnostic_pin_capture ON diagnostic_pins(observation_id);
 CREATE INDEX capture_state ON captures(state,archive_range,collected_until_ms);
 CREATE INDEX capture_collection ON captures(connection,collection,state,epoch DESC,sequence DESC);
--- Every read asks what the queue holds and owes, so these answer without a walk through all captures.
-CREATE INDEX capture_charge ON captures(charged_bytes);
+-- Every read asks what the queue still owes, so these answer without a walk through all captures.
 CREATE INDEX capture_work ON captures(source_work);
 CREATE INDEX capture_control ON captures(epoch,sequence) WHERE connection_pending_json IS NOT NULL;
+CREATE INDEX capture_unarchived ON captures(epoch,sequence) WHERE archive_range IS NULL;
 CREATE TABLE capture_discard(
   slot INTEGER PRIMARY KEY CHECK(slot=1),
   observation_id TEXT NOT NULL REFERENCES captures(observation_id)
@@ -120,6 +124,10 @@ CREATE TABLE discarded_quarantines(observation_id TEXT PRIMARY KEY,rule TEXT,qua
 /// Every health sample runs this, so the index alone has to answer it.
 const UNARCHIVED_QUERY: &str =
     "SELECT count(*),min(collected_until_ms) FROM captures WHERE state=?1 AND archive_range IS NULL";
+
+/// The `+` keeps SQLite from sorting everything that waits.
+const NEXT_ARCHIVE_QUERY: &str =
+    "SELECT observation_id FROM captures WHERE +state=?1 AND archive_range IS NULL ORDER BY epoch,sequence LIMIT ?2";
 
 pub struct PreparedCommit<'a>(Transaction<'a>);
 
@@ -273,6 +281,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         for schema in super::records::SCHEMAS {
             tx.execute_batch(schema).map_err(failed_here!())?;
         }
+        tx.execute_batch(&charges::schema()).map_err(failed_here!())?;
         tx.execute("INSERT INTO metadata VALUES(?1,?2,0,0,0,0,0)", params![id, encode(&limits)?])
             .map_err(failed_here!())?;
         tx.pragma_update(None, "user_version", JOURNAL_VERSION).map_err(failed_here!())?;
@@ -411,6 +420,9 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         }
         let limits: OutboxLimits = decode(&limits)?;
         validate_limits(&limits)?;
+        // So each test that looks at a queue also proves its totals.
+        #[cfg(any(test, feature = "test-support"))]
+        charges::assert_counted(&JournalRead(&conn));
         if !scoped {
             configure_connection(&conn, &limits)?;
         }
@@ -438,8 +450,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         let request_bytes = request_json.len() as u64;
         let charge = reservation_charge::<D>(request, request_bytes)?;
         let tx = self.conn.transaction().map_err(failed_here!())?;
-        let (count, _) = capture_usage(&tx)?;
-        let used = used_bytes(&JournalRead(&tx))?;
+        let used = used(&JournalRead(&tx))?;
         let debts: u32 = tx
             .query_row(
                 "SELECT count(*) FROM captures WHERE source_work IN (?1,?2) AND (connection=?3 OR saved_id=?4)",
@@ -465,7 +476,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         if pending > 0 {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
-        require_room(&self.limits, count.checked_add(1), used.checked_add(charge))?;
+        require_room(&self.limits, used.captures.checked_add(1), used.bytes.checked_add(charge))?;
         Ok((tx, ReservationSpace { request_json, request_bytes, charge }))
     }
 
@@ -666,7 +677,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
     }
 
     fn check_commit_capacity(tx: &Transaction<'_>, limits: &OutboxLimits) -> Result<()> {
-        require_room(limits, Some(0), Some(used_bytes(&JournalRead(tx))?))
+        require_room(limits, Some(0), Some(used(&JournalRead(tx))?.bytes))
     }
     pub fn manifest_seal(&self, id: &str) -> Result<Option<String>> {
         self.conn
@@ -852,15 +863,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         }
         let after = cursor.map(decode::<(i64, i64)>).transpose()?.unwrap_or((i64::MAX, i64::MAX));
         let tx = self.conn.unchecked_transaction().map_err(failed_here!())?;
-        let (captures, charged_bytes): (u32, i64) = tx
-            .query_row("SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .map_err(failed_here!())?;
-        let diagnostic_bytes = metadata_bytes(&tx)?;
-        let charged_bytes = bytes_from_sql(charged_bytes)?
-            .checked_add(diagnostic_bytes)
-            .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
+        let Space { captures, bytes: charged_bytes } = used(&JournalRead(&tx))?;
         let ready: u32 = tx
             .query_row("SELECT count(*) FROM captures WHERE state=?1", [encode(&OutboxCaptureState::Ready)?], |row| {
                 row.get(0)
@@ -944,7 +947,9 @@ fn configure_connection(conn: &Connection, limits: &OutboxLimits) -> Result<()> 
     })
 }
 fn configure_owner(conn: &Connection, limits: &OutboxLimits) -> Result<()> {
-    crate::journal_open::configure_wal(conn, journal_config(limits)?, storage, || problem(OutboxProblem::Integrity))
+    crate::journal_open::configure_wal(conn, journal_config(limits)?, storage, || problem(OutboxProblem::Integrity))?;
+    // Without this, a row that another one replaces leaves without the trigger that takes back its charge.
+    conn.pragma_update(None, "recursive_triggers", true).map_err(failed_here!())
 }
 
 pub fn encode(value: &impl serde::Serialize) -> Result<String> {
@@ -968,15 +973,6 @@ pub fn bytes_to_sql(bytes: u64) -> Result<i64> {
 }
 pub fn bytes_from_sql(bytes: i64) -> Result<u64> {
     bytes.try_into().map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))
-}
-
-fn capture_usage(conn: &Connection) -> Result<(u32, u64)> {
-    let (count, charged): (u32, i64) = conn
-        .query_row("SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .map_err(failed_here!())?;
-    Ok((count, bytes_from_sql(charged)?))
 }
 
 pub struct CaptureReceiptColumns {
@@ -1004,27 +1000,10 @@ pub fn capture_receipt_columns(conn: &JournalRead<'_>, id: &str) -> Result<Optio
         .map_err(failed_here!())
 }
 
-pub(crate) fn unsettled_capture_ids(conn: &JournalRead<'_>) -> Result<Vec<String>> {
-    let mut statement =
-        conn.db().prepare("SELECT observation_id FROM captures WHERE source_work IN(?1,?2)").map_err(failed_here!())?;
-    statement
-        .query_map(params![encode(&SourceWorkState::Active)?, encode(&SourceWorkState::Unconfirmed)?], |row| row.get(0))
-        .map_err(failed_here!())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(failed_here!())
-}
-
 /// Whether only this outbox has the capture.
 pub(crate) fn awaits_archive(conn: &JournalRead<'_>, observation_id: &str) -> Result<bool> {
     let waits = "SELECT EXISTS(SELECT 1 FROM captures WHERE observation_id=?1 AND archive_range IS NULL)";
     conn.db().query_row(waits, [observation_id], |row| row.get(0)).map_err(failed_here!())
-}
-
-fn capture_bytes(conn: &Connection) -> Result<u64> {
-    let bytes = conn
-        .query_row("SELECT coalesce(sum(charged_bytes),0) FROM captures", [], |row| row.get(0))
-        .map_err(failed_here!())?;
-    bytes_from_sql(bytes)
 }
 
 pub fn pin_focus(tx: &CaptureTx<'_>, capture: &str, prerequisites: impl IntoIterator<Item = String>) -> Result<()> {
@@ -1063,9 +1042,11 @@ pub fn require_room(limits: &OutboxLimits, captures: Option<u32>, bytes: Option<
     Ok(())
 }
 
+/// What the journal's limits count: every capture and every record store's rows.
 pub fn used(conn: &JournalRead<'_>) -> Result<Space> {
-    let (captures, _) = capture_usage(conn.db())?;
-    Ok(Space { captures, bytes: used_bytes(conn)? })
+    let (captures, charged) = charges::captures(conn)?;
+    let bytes = charged.checked_add(charges::records(conn)?);
+    Ok(Space { captures, bytes: bytes.ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))? })
 }
 
 /// The captures that a diagnosis or its analysis still needs, and every record store's rows.
@@ -1090,7 +1071,7 @@ pub fn held_for_diagnoses(conn: &JournalRead<'_>) -> Result<Space> {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(failed_here!())?;
-    let bytes = bytes_from_sql(charged)?.checked_add(metadata_bytes(conn.db())?);
+    let bytes = bytes_from_sql(charged)?.checked_add(charges::records(conn)?);
     Ok(Space { captures, bytes: bytes.ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))? })
 }
 
@@ -1161,17 +1142,6 @@ pub fn limits(conn: &JournalRead<'_>) -> Result<OutboxLimits> {
     let stored: String =
         conn.db().query_row("SELECT limits_json FROM metadata", [], |row| row.get(0)).map_err(failed_here!())?;
     decode(&stored)
-}
-
-/// What the journal's limits count: every capture and every record store's rows.
-pub fn used_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    capture_bytes(conn.db())?
-        .checked_add(metadata_bytes(conn.db())?)
-        .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
-}
-
-fn metadata_bytes(conn: &Connection) -> Result<u64> {
-    super::records::charged_bytes(&JournalRead(conn))
 }
 
 impl<D: CaptureDomain> CaptureJournal<D> {
@@ -1300,12 +1270,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
     // --- Archive and eviction capture-table mutations ---
     pub fn next_archive(&self, limit: u32) -> Result<Vec<String>> {
         let ready = encode(&OutboxCaptureState::Ready)?;
-        let mut statement = self
-            .conn
-            .prepare_cached(
-                "SELECT observation_id FROM captures WHERE state=?1 AND archive_range IS NULL ORDER BY epoch,sequence LIMIT ?2",
-            )
-            .map_err(failed_here!())?;
+        let mut statement = self.conn.prepare_cached(NEXT_ARCHIVE_QUERY).map_err(failed_here!())?;
         let waiting = statement.query_map(params![ready, limit], |row| row.get(0)).map_err(failed_here!())?;
         waiting.collect::<rusqlite::Result<_>>().map_err(failed_here!())
     }
@@ -1561,14 +1526,12 @@ impl<D: CaptureDomain> CaptureJournal<D> {
     ) -> Result<()> {
         let limits = self.limits.clone();
         let tx = self.conn.transaction().map_err(failed_here!())?;
-        let (count, used) = capture_usage(&tx)?;
-        let metadata = metadata_bytes(&tx)?;
-        let used = used
+        let Space { captures, bytes } = used(&JournalRead(&tx))?;
+        let bytes = bytes
             .checked_sub(previous_charged)
             .and_then(|bytes| bytes.checked_add(charge))
-            .and_then(|bytes| bytes.checked_add(metadata))
             .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
-        require_room(&limits, Some(count), Some(used))?;
+        require_room(&limits, Some(captures), Some(bytes))?;
         if tx
             .execute(
                 "UPDATE captures SET state=?1,charged_bytes=?2,problem=NULL,manifest_sha=NULL WHERE observation_id=?3 AND state=?4 AND source_work=?5",

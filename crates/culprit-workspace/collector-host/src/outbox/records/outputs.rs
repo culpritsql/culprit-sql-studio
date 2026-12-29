@@ -110,13 +110,12 @@ fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
-pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes: i64 = conn.db().query_row(
-        "SELECT coalesce(sum(length(CAST(analysis_id AS BLOB))+length(CAST(primary_observation_id AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(coalesce(policy_key,'') AS BLOB))+length(CAST(output_digest AS BLOB))+length(CAST(coalesce(result_json,'') AS BLOB))+128),0) FROM synthesized_outputs",
-        [], |row| row.get(0),
-    ).map_err(failed_here!())?;
-    capture_journal::bytes_from_sql(bytes)
-}
+pub(super) const CHARGES: &[Charge] = &[Charge {
+    name: "synthesized_outputs",
+    table: "synthesized_outputs",
+    bytes: "octet_length($.analysis_id)+octet_length($.primary_observation_id)+octet_length($.observation_id)
+        +coalesce(octet_length($.policy_key),0)+octet_length($.output_digest)+coalesce(octet_length($.result_json),0)+128",
+}];
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE synthesized_outputs(analysis_id TEXT PRIMARY KEY,primary_observation_id TEXT NOT NULL,observation_id TEXT NOT NULL UNIQUE,policy_key TEXT,output_digest TEXT NOT NULL,result_json TEXT);

@@ -451,10 +451,20 @@ fn name_of(conn: &JournalRead<'_>, id: &str, copy: &str) -> Result<DiagnosticCap
     }
 }
 
-pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes: i64 = conn.db().query_row("SELECT (SELECT coalesce(sum(length(CAST(head_key AS BLOB))+length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(capture_json AS BLOB))+length(CAST(source_json AS BLOB))+length(CAST(collected_from AS BLOB))+length(CAST(collected_until AS BLOB))+136),0) FROM synthesis_context_heads)+(SELECT coalesce(sum(length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(connection AS BLOB))+80),0) FROM synthesis_dropped_heads)",[],|row|row.get(0)).map_err(failed_here!())?;
-    capture_journal::bytes_from_sql(bytes)
-}
+pub(super) const CHARGES: &[Charge] = &[
+    Charge {
+        name: "synthesis_context_heads",
+        table: "synthesis_context_heads",
+        bytes: "octet_length($.head_key)+octet_length($.scope_key)+octet_length($.family_key)
+            +octet_length($.observation_id)+octet_length($.capture_json)+octet_length($.source_json)
+            +octet_length($.collected_from)+octet_length($.collected_until)+136",
+    },
+    Charge {
+        name: "synthesis_dropped_heads",
+        table: "synthesis_dropped_heads",
+        bytes: "octet_length($.scope_key)+octet_length($.family_key)+octet_length($.connection)+80",
+    },
+];
 
 #[cfg(test)]
 mod tests;

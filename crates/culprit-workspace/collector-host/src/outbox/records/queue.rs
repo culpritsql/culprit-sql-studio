@@ -16,7 +16,13 @@ CREATE TABLE synthesis_configuration(id INTEGER PRIMARY KEY CHECK(id=1),policy_k
 CREATE TABLE synthesis_jobs(primary_id TEXT PRIMARY KEY,policy_key TEXT NOT NULL,primary_json TEXT NOT NULL,plan_json TEXT,queued_at TEXT NOT NULL);
 CREATE TABLE synthesis_failure_watermark(id INTEGER PRIMARY KEY CHECK(id=1),total INTEGER NOT NULL CHECK(total>0),latest_json TEXT NOT NULL);
 CREATE TABLE synthesis_processed(primary_id TEXT NOT NULL,policy_key TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(primary_id,policy_key));
+CREATE INDEX synthesis_without_result ON synthesis_processed(policy_key) WHERE coalesce(json_extract(result_json,'$.outcome'),'') NOT IN ('committed','nothing-new');
 ";
+/// By the rules of today: those that failed, and rows that nobody can read. Each turn asks for them, and almost all of the
+/// others went well.
+pub(in crate::outbox) const WITHOUT_RESULT_QUERY: &str = "SELECT result_json FROM synthesis_processed
+     WHERE policy_key=(SELECT policy_key FROM synthesis_configuration WHERE id=1)
+       AND coalesce(json_extract(result_json,'$.outcome'),'') NOT IN ('committed','nothing-new') LIMIT ?1";
 
 #[derive(Clone)]
 pub struct Job<P> {
@@ -369,10 +375,30 @@ pub fn before_remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     heads::remove(tx, id)
 }
 
-pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes: i64 = conn.db().query_row("SELECT (SELECT coalesce(sum(length(CAST(policy_key AS BLOB))+length(CAST(registration_json AS BLOB))+64),0) FROM synthesis_configuration)+(SELECT coalesce(sum(length(CAST(latest_json AS BLOB))+72),0) FROM synthesis_failure_watermark)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(primary_json AS BLOB))+length(CAST(coalesce(plan_json,'') AS BLOB))+128),0) FROM synthesis_jobs)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(result_json AS BLOB))+96),0) FROM synthesis_processed)",[],|row|row.get(0)).map_err(failed_here!())?;
-    capture_journal::bytes_from_sql(bytes)
-}
+pub(super) const CHARGES: &[Charge] = &[
+    Charge {
+        name: "synthesis_configuration",
+        table: "synthesis_configuration",
+        bytes: "octet_length($.policy_key)+octet_length($.registration_json)+64",
+    },
+    Charge {
+        name: "synthesis_failure_watermark",
+        table: "synthesis_failure_watermark",
+        bytes: "octet_length($.latest_json)+72",
+    },
+    Charge {
+        name: "synthesis_jobs",
+        table: "synthesis_jobs",
+        bytes: "octet_length($.primary_id)+octet_length($.policy_key)+octet_length($.primary_json)
+            +coalesce(octet_length($.plan_json),0)+128",
+    },
+    Charge {
+        name: "synthesis_processed",
+        table: "synthesis_processed",
+        bytes: "octet_length($.primary_id)+octet_length($.policy_key)+octet_length($.result_json)+96",
+    },
+];
+
 pub fn backlog(conn: &JournalRead<'_>, limit: u32, check: &dyn Fn() -> Result<()>) -> Result<SynthesisBacklog> {
     check()?;
     let candidates = pending_candidates(conn)?;
@@ -393,29 +419,18 @@ pub fn backlog(conn: &JournalRead<'_>, limit: u32, check: &dyn Fn() -> Result<()
         })
         .transpose()?;
     // Each capture has at most one result by the rules of today. What earlier ones made of it says nothing about these.
-    let mut query = conn
-        .db()
-        .prepare(
-            "SELECT result_json FROM synthesis_processed
-             WHERE policy_key=(SELECT policy_key FROM synthesis_configuration WHERE id=1) LIMIT ?1",
-        )
-        .map_err(failed_here!())?;
+    let mut query = conn.db().prepare_cached(WITHOUT_RESULT_QUERY).map_err(failed_here!())?;
     let mut rows = query.query([i64::from(limit) + 1]).map_err(failed_here!())?;
-    let mut seen = 0_u32;
     let mut failed = 0_u32;
     while let Some(row) = rows.next().map_err(failed_here!())? {
         check()?;
-        seen = seen.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
-        if seen > limit {
-            return Err(locate_error!(integrity()));
-        }
         let encoded: String = row.get(0).map_err(failed_here!())?;
-        let terminal: Terminal = capture_journal::decode(&encoded)?;
-        match terminal {
-            Terminal::Committed { output } if output.is_valid() => (),
-            Terminal::Committed { .. } => return Err(locate_error!(integrity())),
-            Terminal::NothingNew => (),
-            Terminal::Failed { .. } => failed += 1,
+        let Terminal::Failed { .. } = capture_journal::decode(&encoded)? else {
+            return Err(locate_error!(integrity()));
+        };
+        failed = failed.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
+        if failed > limit {
+            return Err(locate_error!(integrity()));
         }
     }
     let failure_watermark = failure_watermark(conn)?;

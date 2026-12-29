@@ -105,12 +105,11 @@ pub fn make_room(tx: &CaptureTx<'_>, bytes: u64) -> Result<()> {
     Ok(())
 }
 
+pub(super) const CHARGES: &[Charge] =
+    &[Charge { name: "incident_answers", table: "incident_answers", bytes: "$.bytes" }];
+
 pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes: i64 = conn
-        .db()
-        .query_row("SELECT coalesce(sum(bytes),0) FROM incident_answers", [], |row| row.get(0))
-        .map_err(failed_here!())?;
-    repository::bytes_from_sql(bytes)
+    repository::charges::bytes_of(conn, CHARGES)
 }
 
 pub(crate) const SCHEMA: &str = "

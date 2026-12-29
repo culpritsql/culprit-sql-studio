@@ -2,7 +2,6 @@
 use super::{CaptureTx, JournalRead};
 use culprit_model::Result;
 use rusqlite::params;
-use std::collections::BTreeSet;
 
 /// Holds what a local result was made from until the archive has the result.
 pub fn derived_owner(id: &str) -> String {
@@ -158,15 +157,6 @@ pub fn owners(conn: &JournalRead<'_>, prefix: &str, limit: u32) -> Result<Vec<St
         .map_err(failed_here!())?;
     query
         .query_map(params![prefix, limit], |row| row.get(0))
-        .map_err(failed_here!())?
-        .collect::<rusqlite::Result<_>>()
-        .map_err(failed_here!())
-}
-
-pub(crate) fn pinned_ids(conn: &JournalRead<'_>) -> Result<BTreeSet<String>> {
-    let mut query = conn.db().prepare("SELECT DISTINCT observation_id FROM diagnostic_pins").map_err(failed_here!())?;
-    query
-        .query_map([], |row| row.get(0))
         .map_err(failed_here!())?
         .collect::<rusqlite::Result<_>>()
         .map_err(failed_here!())

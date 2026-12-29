@@ -53,56 +53,31 @@ pub fn archived(tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// What an archived diagnosis leaves. The last one of each database keeps its step, but a copy of it from the archive is
+/// no more than earlier history.
+const STEPS: &str = "SELECT observation_id FROM diagnostic_steps WHERE archived=1 AND result_json IS NOT NULL
+     AND observation_id NOT IN (SELECT observation_id FROM diagnostic_heads)";
+pub(in crate::outbox) const INPUTS: &str = "SELECT observation_id FROM diagnostic_inputs AS i WHERE acknowledged=1
+     AND NOT EXISTS(SELECT 1 FROM diagnostic_steps AS s WHERE s.input_id=i.observation_id)";
+
 /// The current checkpoint and every queued/native/focus owner remain authoritative, including Deferred work.
 pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> Result<()> {
-    if !may_compact(tx)? {
+    let steps = capture_journal::retention::free(tx, STEPS)?;
+    if steps.is_empty() && capture_journal::retention::free_inputs(tx, INPUTS)?.is_empty() {
         return Ok(());
     }
-    let (mut protected, latest) = protected_captures::<E>(tx)?;
-    let steps = {
-        let mut query = tx
-            .db()
-            .prepare("SELECT observation_id FROM diagnostic_steps WHERE archived=1 AND result_json IS NOT NULL")
-            .map_err(failed_here!())?;
-        query
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(failed_here!())?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(failed_here!())?
-    };
+    // These are megabytes to read, check and decode, so not after each archived capture.
+    let known = known_to_checkpoints::<E>(tx)?;
     let mut changed = 0;
-    for id in steps {
-        if !protected.contains(&id) && !latest.contains(&id) {
-            changed += tx
-                .db()
-                .execute("DELETE FROM diagnostic_steps WHERE observation_id=?1", [&id])
-                .map_err(failed_here!())?;
-        }
+    for id in steps.iter().filter(|id| !known.contains(*id)) {
+        changed +=
+            tx.db().execute("DELETE FROM diagnostic_steps WHERE observation_id=?1", [id]).map_err(failed_here!())?;
     }
-    protected.extend(capture_journal::retention::originals_requiring_inputs(tx)?);
-    let inputs = {
-        let mut query = tx
-            .db()
-            .prepare(
-                "SELECT i.observation_id FROM diagnostic_inputs i
-                 WHERE i.acknowledged=1
-                   AND NOT EXISTS(SELECT 1 FROM diagnostic_steps s WHERE s.input_id=i.observation_id)",
-            )
-            .map_err(failed_here!())?;
-        query
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(failed_here!())?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(failed_here!())?
-    };
-    for id in inputs {
-        if !protected.contains(&id) {
-            // Restored bytes and their exact quota charge retire in this same atomic row deletion.
-            changed += tx
-                .db()
-                .execute("DELETE FROM diagnostic_inputs WHERE observation_id=?1", [&id])
-                .map_err(failed_here!())?;
-        }
+    // A step that has just gone can have been the last to need its input.
+    for id in capture_journal::retention::free_inputs(tx, INPUTS)?.iter().filter(|id| !known.contains(*id)) {
+        // Restored bytes and their exact quota charge retire in this same atomic row deletion.
+        changed +=
+            tx.db().execute("DELETE FROM diagnostic_inputs WHERE observation_id=?1", [id]).map_err(failed_here!())?;
     }
     if changed > 0 {
         capture_journal::retention::advance_diagnostic_generation(tx)?;
@@ -110,32 +85,16 @@ pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> R
     Ok(())
 }
 
-/// Whether a row is left that neither the queue nor the last diagnosis of a database holds. The saved states can hold more,
-/// but they are megabytes that would have to be read, checked and decoded after each archived capture.
-fn may_compact(conn: &JournalRead<'_>) -> Result<bool> {
-    let steps = "SELECT observation_id FROM diagnostic_steps WHERE archived=1 AND result_json IS NOT NULL
-         AND observation_id NOT IN (SELECT observation_id FROM diagnostic_heads)";
-    let inputs = "SELECT observation_id FROM diagnostic_inputs AS i WHERE acknowledged=1
-         AND NOT EXISTS(SELECT 1 FROM diagnostic_steps AS s WHERE s.input_id=i.observation_id)";
-    capture_journal::retention::any_free(conn, steps, inputs)
-}
-
-/// Beside what the current state needs, the last diagnosis of each database. It keeps its step, but a copy of it from the
-/// archive is no more than earlier history.
-fn protected_captures<E: CheckpointEpisode + DeserializeOwned>(
-    conn: &JournalRead<'_>,
-) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
-    let mut latest = BTreeSet::new();
-    let mut protected = capture_journal::pins::pinned_ids(conn)?;
-    protected.extend(crate::outbox::repository::unsettled_capture_ids(conn)?);
+/// What the saved state of a database refers to.
+fn known_to_checkpoints<E: CheckpointEpisode + DeserializeOwned>(conn: &JournalRead<'_>) -> Result<BTreeSet<String>> {
+    let mut known = BTreeSet::new();
     checkpoint::visit_heads(conn, "", [], |head| {
         let checkpoint = head.checkpoint::<E>()?;
-        latest.insert(head.receipt.capture.observation_id);
-        protected.insert(checkpoint.input.capture.observation_id.clone());
+        known.insert(checkpoint.input.capture.observation_id.clone());
         checkpoint.visit_episode_captures(|observation| {
-            protected.insert(observation.to_owned());
+            known.insert(observation.to_owned());
             Ok(())
         })
     })?;
-    Ok((protected, latest))
+    Ok(known)
 }

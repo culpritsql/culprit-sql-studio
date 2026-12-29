@@ -679,8 +679,10 @@ connection, capture tables, revision ordering and retention pins. The [participa
 own their respective diagnostic, qualification and synthesis records. A read view supports preflight. A
 transaction-scoped write view lets each store enroll its records and pins with the allocated revision.
 The journal checks the combined charge before committing. A failure rolls back the enrollment and revision
-together. Cold replay checks the current retirement generation, controller version and retained byte charge
-before it promotes cached evidence to pending work.
+together. Each store declares beside its tables what a row charges. Triggers keep the
+[totals](../crates/culprit-workspace/collector-host/src/outbox/repository/charges.rs) in the transaction that writes the
+row, so the check takes as long for 8,000 captures as for ten. Cold replay checks the current retirement generation,
+controller version and retained byte charge before it promotes cached evidence to pending work.
 
 Resolved credential interfaces live in `culprit-protocol` and are re-exported by `culprit-auth`.
 The latter owns secret-store, command-execution and interactive sign-in contracts. Azure workload/managed identity

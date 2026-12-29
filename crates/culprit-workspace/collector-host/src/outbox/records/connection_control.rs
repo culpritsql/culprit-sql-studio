@@ -1,7 +1,7 @@
 //! What a capture still owes about its connection attempt, and the output that tells it.
 //! This store owns the `connection_*` columns. The capture's state and charge stay with the repository.
 use super::*;
-use crate::outbox::repository::{bytes_from_sql, encode, pins};
+use crate::outbox::repository::{encode, pins};
 use culprit_protocol::{OutboxCaptureState, SourceWorkState};
 
 fn pin_owner(id: &str) -> String {
@@ -140,19 +140,17 @@ pub fn release_results(tx: &CaptureTx<'_>) -> Result<()> {
     pins::unpin_owners(tx, RESULT_OWNER)
 }
 
+/// Few reads fail, so SQLite looks for those and sorts them. Without each `+` it walks through every capture.
+pub(in crate::outbox) const NEXT_ARCHIVED_QUERY: &str = "SELECT observation_id FROM captures AS c
+     WHERE state IN (?1,?2) AND +source_work IN (?3,?4)
+       AND connection_pending_json IS NULL AND connection_output IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM captures AS o WHERE o.observation_id=c.connection_output)
+     ORDER BY +epoch,+sequence";
+
 /// The oldest failed read whose record is archived, whose work is settled and that nothing refers to. The output
 /// leaves this journal only once its archive is verified, and that archive holds what the read left behind.
 pub fn next_archived(conn: &JournalRead<'_>) -> Result<Option<String>> {
-    let mut query = conn
-        .db()
-        .prepare(
-            "SELECT observation_id FROM captures AS c
-             WHERE state IN (?1,?2) AND source_work IN (?3,?4)
-               AND connection_pending_json IS NULL AND connection_output IS NOT NULL
-               AND NOT EXISTS (SELECT 1 FROM captures AS o WHERE o.observation_id=c.connection_output)
-             ORDER BY epoch,sequence",
-        )
-        .map_err(failed_here!())?;
+    let mut query = conn.db().prepare_cached(NEXT_ARCHIVED_QUERY).map_err(failed_here!())?;
     let mut rows = query
         .query(params![
             encode(&OutboxCaptureState::Incomplete)?,
@@ -199,14 +197,13 @@ pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     pins::unpin_pair(tx, &pin_owner(id), id)
 }
 
+pub(super) const CHARGES: &[Charge] = &[Charge {
+    name: "connection_control",
+    table: "captures",
+    bytes: "coalesce(octet_length($.connection_pending_json),0)",
+}];
+
+#[cfg(any(test, feature = "test-support"))]
 pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes = conn
-        .db()
-        .query_row(
-            "SELECT coalesce(sum(octet_length(connection_pending_json)),0) FROM captures WHERE connection_pending_json IS NOT NULL",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(failed_here!())?;
-    bytes_from_sql(bytes)
+    crate::outbox::repository::charges::bytes_of(conn, CHARGES)
 }

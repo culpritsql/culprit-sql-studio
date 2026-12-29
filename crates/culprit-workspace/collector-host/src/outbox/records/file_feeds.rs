@@ -1,6 +1,6 @@
 //! How far each file feed has read. A head moves only with the capture that holds the bytes before it.
 use super::*;
-use crate::outbox::repository::{bytes_from_sql, decode, encode, settle_file_capture};
+use crate::outbox::repository::{decode, encode, settle_file_capture};
 use culprit_protocol::{CollectionStop, FileFeedPosition, FileFeedRange};
 
 pub(crate) const SCHEMA: &str = "CREATE TABLE file_feed_heads(
@@ -105,14 +105,8 @@ pub fn abandon(tx: &CaptureTx<'_>, capture_id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes = conn
-        .db()
-        .query_row(
-            "SELECT coalesce(sum(length(feed_id)+length(coalesce(position,''))+length(coalesce(pending_capture,''))+128),0) FROM file_feed_heads",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(failed_here!())?;
-    bytes_from_sql(bytes)
-}
+pub(super) const CHARGES: &[Charge] = &[Charge {
+    name: "file_feed_heads",
+    table: "file_feed_heads",
+    bytes: "octet_length($.feed_id)+coalesce(octet_length($.position),0)+coalesce(octet_length($.pending_capture),0)+128",
+}];
