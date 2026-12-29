@@ -1,11 +1,13 @@
 //! Read one cache layout, carry its statement witnesses and qualify the same physical owner at EOF.
 use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::{
+    dataset::LocalResourceRead,
     local_source::Context,
     plan_capture::{
         PlanInputOrigin,
         cache::{CacheFocus, CacheHeader, CacheRead, CacheRow, CacheSelection},
     },
+    reads::PagesOfOneOwner,
     row::{NativeRow, RowError, decode_rows, invalid_data},
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime},
     sql_parameter::{SqlParameter, limit_parameter},
@@ -167,6 +169,12 @@ impl<D: CacheRecipe> CacheCapture<D> {
         self.observed.as_ref().ok_or_else(invalid_data)
     }
 }
+impl<D: CacheRecipe> PagesOfOneOwner for CacheCapture<D> {
+    fn answered_by() -> Option<LocalResourceRead> {
+        D::records_role().then_some(LocalResourceRead::Measurement)
+    }
+}
+
 #[async_trait::async_trait]
 impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
     type Header = CacheHeader;

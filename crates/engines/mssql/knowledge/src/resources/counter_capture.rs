@@ -1,23 +1,12 @@
-//! Shared and database counter captures retain their exact membership, native clock and per-source outcome.
-use crate::{
-    activity::WaitSample, dataset::MssqlDataset, memory_failures::MssqlOutOfMemoryObservation,
-    resources::pool::MssqlPoolCurrentAuthority,
-};
+//! The capture of wait counters keeps its exact owner, its clock and the outcome of its source.
+use crate::{activity::WaitSample, resources::pool::MssqlPoolCurrentAuthority};
 use culprit_model::StateSourceCoverage;
-use culprit_protocol::{CollectionBudget, NativeReadContext};
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum CounterRead {
-    Waits,
-    MemoryFailures,
-}
-impl CounterRead {
-    pub fn dataset(self) -> MssqlDataset {
-        match self {
-            Self::Waits => MssqlDataset::WaitCounters,
-            Self::MemoryFailures => MssqlDataset::MemoryFailures,
-        }
-    }
-}
+use culprit_protocol::{CollectionBudget, CollectionTarget, NativeReadContext};
+
+/// Asks for the waits of the database, of the server or of the elastic pool that the request names.
+#[derive(Clone, Copy)]
+pub struct WaitCounterRequest;
+
 pub fn wait_budget(caller: &CollectionBudget) -> CollectionBudget {
     // Includes both clocks, original/final authority, source and owned session setup.
     caller.intersection(&CollectionBudget {
@@ -31,44 +20,24 @@ pub fn wait_budget(caller: &CollectionBudget) -> CollectionBudget {
         ..CollectionBudget::upper_limits()
     })
 }
-pub enum CounterRows {
-    Waits(Vec<WaitSample>),
-    MemoryFailures(Vec<MssqlOutOfMemoryObservation>),
-}
-impl CounterRows {
-    pub fn count(&self) -> usize {
-        match self {
-            Self::Waits(rows) => rows.len(),
-            Self::MemoryFailures(rows) => rows.len(),
-        }
-    }
-}
 const SHARED_WAIT_COUNTERS_CAPTURE_SOURCE: &str = "shared-wait-counter-state";
 const WAIT_COUNTERS_CAPTURE_SOURCE: &str = "wait-counter-state";
-const SHARED_MEMORY_FAILURES_CAPTURE_SOURCE: &str = "shared-memory-failure-state";
 
 pub struct CounterFrame {
     pub context: NativeReadContext,
     pub pool: Option<MssqlPoolCurrentAuthority>,
     pub coverage: StateSourceCoverage,
-    pub rows: Option<CounterRows>,
+    pub rows: Vec<WaitSample>,
 }
 
 impl CounterFrame {
-    pub fn capture_source(&self, dataset: MssqlDataset) -> Option<&'static str> {
-        use culprit_protocol::CollectionTarget;
-        match (dataset, &self.pool, &self.context.target) {
-            (MssqlDataset::WaitCounters, Some(_), CollectionTarget::Shared(_)) => {
-                Some(crate::resources::pool::MSSQL_POOL_CURRENT_SOURCE)
-            }
-            (MssqlDataset::WaitCounters, None, CollectionTarget::Shared(_)) => {
-                Some(SHARED_WAIT_COUNTERS_CAPTURE_SOURCE)
-            }
-            (MssqlDataset::WaitCounters, None, CollectionTarget::Database(_)) => Some(WAIT_COUNTERS_CAPTURE_SOURCE),
-            (MssqlDataset::MemoryFailures, None, CollectionTarget::Shared(_)) => {
-                Some(SHARED_MEMORY_FAILURES_CAPTURE_SOURCE)
-            }
-            _ => None,
+    /// What the capture calls itself. Only a pool has the authority of one.
+    pub fn capture_source(&self) -> Option<&'static str> {
+        match (&self.pool, &self.context.target) {
+            (Some(_), CollectionTarget::Shared(_)) => Some(crate::resources::pool::MSSQL_POOL_CURRENT_SOURCE),
+            (None, CollectionTarget::Shared(_)) => Some(SHARED_WAIT_COUNTERS_CAPTURE_SOURCE),
+            (None, CollectionTarget::Database(_)) => Some(WAIT_COUNTERS_CAPTURE_SOURCE),
+            (Some(_), CollectionTarget::Database(_)) | (_, CollectionTarget::ConfiguredConnection(_)) => None,
         }
     }
 }
@@ -77,7 +46,7 @@ impl CounterFrame {
 mod tests {
     use super::*;
     use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-    use culprit_protocol::{CollectionTarget, SourcePartition};
+    use culprit_protocol::SourcePartition;
 
     fn frame(target: CollectionTarget, pool: bool) -> CounterFrame {
         CounterFrame {
@@ -113,12 +82,12 @@ mod tests {
                 }
             }),
             coverage: StateSourceCoverage::collected("waits".into(), 0),
-            rows: None,
+            rows: Vec::new(),
         }
     }
 
     #[test]
-    fn counter_capture_source_matrix_enforces_valid_dataset_pool_and_target_combinations() {
+    fn the_authority_of_a_pool_names_the_capture_and_no_database_has_one() {
         let db = CollectionTarget::Database(DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None));
         let shared = CollectionTarget::Shared(SharedResourceIdentity {
             engine: crate::ID,
@@ -127,24 +96,9 @@ mod tests {
             native: NativeIdentity::new("inst"),
         });
 
-        assert_eq!(
-            frame(db.clone(), false).capture_source(MssqlDataset::WaitCounters),
-            Some(WAIT_COUNTERS_CAPTURE_SOURCE)
-        );
-        assert_eq!(frame(db.clone(), true).capture_source(MssqlDataset::WaitCounters), None);
-        assert_eq!(frame(db, false).capture_source(MssqlDataset::MemoryFailures), None);
-        assert_eq!(
-            frame(shared.clone(), false).capture_source(MssqlDataset::WaitCounters),
-            Some(SHARED_WAIT_COUNTERS_CAPTURE_SOURCE)
-        );
-        assert_eq!(
-            frame(shared.clone(), true).capture_source(MssqlDataset::WaitCounters),
-            Some(crate::resources::pool::MSSQL_POOL_CURRENT_SOURCE)
-        );
-        assert_eq!(
-            frame(shared.clone(), false).capture_source(MssqlDataset::MemoryFailures),
-            Some(SHARED_MEMORY_FAILURES_CAPTURE_SOURCE)
-        );
-        assert_eq!(frame(shared, true).capture_source(MssqlDataset::MemoryFailures), None);
+        assert_eq!(frame(db.clone(), false).capture_source(), Some(WAIT_COUNTERS_CAPTURE_SOURCE));
+        assert_eq!(frame(db, true).capture_source(), None);
+        assert_eq!(frame(shared.clone(), false).capture_source(), Some(SHARED_WAIT_COUNTERS_CAPTURE_SOURCE));
+        assert_eq!(frame(shared, true).capture_source(), Some(crate::resources::pool::MSSQL_POOL_CURRENT_SOURCE));
     }
 }

@@ -35,6 +35,14 @@ impl Identity {
             Self::PoolNative(context) => CollectionTarget::Shared(context.current.point.pool.clone()),
         }
     }
+    /// The edition and the major version of the server.
+    pub fn release(&self) -> (i64, u32) {
+        match self {
+            Self::Instance(context) => (context.engine_edition(), context.major),
+            Self::LocalDatabase(context) => (context.activity.edition, context.activity.major),
+            _ => (crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE, 12),
+        }
+    }
     pub fn partition(&self) -> Result<SourcePartition> {
         Ok(match self {
             Self::LocalDatabase(context) => context.source_partition()?,

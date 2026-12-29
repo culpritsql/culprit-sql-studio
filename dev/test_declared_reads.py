@@ -8,10 +8,18 @@ TABLE = """
 macro_rules! every_read {
     ($take:ident) => {
         $take! {
-            // Gone = point crate::catalog::gone::Gone => MssqlGone(crate::Gone);
-            Tables = point crate::catalog::tables::Tables => MssqlTable(crate::Table);
-            Plans = paged crate::plans::Plans
-                => MssqlPlan(crate::Plan);
+            forms {
+                // Gone = point crate::catalog::gone::Gone => MssqlGone(crate::Gone);
+                AllTables = point crate::catalog::tables::Tables => MssqlTable(crate::Table);
+                Plans = paged crate::plans::Plans
+                    => MssqlPlan(crate::Plan);
+            }
+            own {
+                Backups = crate::backups::Backups => MssqlBackup(crate::Backup), MssqlGap(crate::Gap);
+            }
+            shared {
+                crate::locks::reads::Locks => MssqlLock(crate::Lock);
+            }
         }
     };
 }
@@ -48,6 +56,8 @@ class DeclaredReadTests(unittest.TestCase):
         self.write("catalog/tables.rs", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn a() {}\n}\n")
         self.write("plans.rs", "#[cfg(test)]\nmod tests;\n")
         self.write("plans/tests.rs", "#[tokio::test]\nasync fn a() {}\n")
+        self.write("backups/tests.rs", "#[tokio::test]\nasync fn a() {}\n")
+        self.write("locks/tests.rs", "#[test]\nfn a() {}\n")
 
     def write(self, name, text):
         path = self.root / guard.KNOWLEDGE / name
@@ -55,12 +65,14 @@ class DeclaredReadTests(unittest.TestCase):
         path.write_text(text)
 
     def test_a_read_has_tests_in_its_file_or_its_folder(self):
-        self.assertEqual(guard.reads(self.root), {"Tables": "catalog::tables", "Plans": "plans"})
+        read = {"Tables": "catalog::tables", "Plans": "plans", "Backups": "backups", "Locks": "locks::reads"}
+        self.assertEqual(guard.reads(self.root), read)
         self.assertEqual(guard.without_tests(self.root), [])
         self.write("plans/tests.rs", "// #[test]\nfn a() {}\n")
+        self.write("locks/tests.rs", "fn a() {}\n")
         self.write("catalog/tables.rs", 'const A: &str = "#[test]";\n')
         said = guard.without_tests(self.root)
-        self.assertEqual([line.split(":")[0] for line in said], ["Tables", "Plans"])
+        self.assertEqual([line.split(":")[0] for line in said], ["Tables", "Plans", "Locks"])
 
     def test_a_table_that_the_guard_cannot_read_fails(self):
         self.write("reads.rs", "every_read! { a new form }\n")

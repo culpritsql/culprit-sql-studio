@@ -16,15 +16,15 @@ use std::future::Future;
 /// Native inputs used by the projection and by this host. Test drivers stay with the provider.
 pub mod native {
     pub use culprit_mssql_provider::{
-        ActivityApproval, AgentJobsRequest, BackupHistoryRequest, BlockingRequest, CacheEntryMemoryFocus, CacheRead,
-        CacheRequest, CatalogRead, Census, CleanupRequest, CounterRead, DeadlockSelection, FrozenDeclaration,
-        FrozenRequest, GrantRequest, HeldRequest, HistorySelection, HolderRequest, LocalPoint, LogicalCapture,
-        LogicalRead, LogicalRequest, ManagedInstanceSelection, MssqlChangeCaptureFamily, MssqlColumnstoreTarget,
+        ActivityApproval, AgentJobsRequest, BackupHistory, BlockingRequest, CacheEntryMemoryFocus, CacheRead,
+        CacheRequest, CatalogRead, Census, CleanupRequest, DeadlockSelection, FrozenDeclaration, FrozenRequest,
+        GrantRequest, HeldRequest, HistorySelection, HolderRequest, LocalPoint, LogicalCapture, LogicalRead,
+        LogicalRequest, ManagedInstanceSelection, MssqlChangeCaptureFamily, MssqlColumnstoreTarget,
         MssqlFullTextPopulationTarget, MssqlProvider, NativeExecutionFocus, NativeFailuresRequest, OperationalRequest,
         PoolSettingsRequest, ProcessorRead, QueryPlanPoint, ReaderWork, RecoveryRequest, ReplicationRequest,
         ResourceHistorySelection, SettingsRequest, StreamRequest, StreamedCapture, TableMemoryRequest,
-        TaskSpaceRequest, WriterRequest, capture_budgets, capture_recipes, component_version, request_work, safety,
-        sources,
+        TaskSpaceRequest, WaitCounterRequest, WriterRequest, capture_budgets, capture_recipes, component_version,
+        request_work, safety, sources,
     };
 }
 

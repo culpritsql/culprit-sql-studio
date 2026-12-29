@@ -8,7 +8,7 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::{
     capture_recipes::CaptureLimit,
-    dataset::{DatabaseAnalysis, DatasetFacts, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
+    dataset::DatabaseAnalysis,
     local_source::Detail,
     plan_cache::{
         reads::capture::{CacheAuthority, CacheCapture, CacheRecipe},
@@ -19,7 +19,9 @@ use crate::{
         cache::{CacheHeader, CacheSelection},
     },
     read_sources,
-    reads::{Cost, DatasetRead, PagedRead, Process, ReadRow, Recipe, Repeats, WithoutRights},
+    reads::{
+        Cost, DatasetRead, DeclaredRecipe, PagedRead, Process, ReadId, ReadRow, Recipe, Repeats, Saved, WithoutRights,
+    },
     rights,
     safety::{Admission, DeclaredSql, streams},
     session::Opening,
@@ -206,22 +208,18 @@ async fn selected_entries<R: SqlServerSession>(
 
 pub struct StatementGrants;
 
-impl DatasetRead for StatementGrants {
-    type Row = StatementGrantStatistics;
-    const RECIPE: Recipe = Recipe {
-        id: "mssql.statement-grants",
+impl DeclaredRecipe for StatementGrants {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.statement-grants"),
         version: 3,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
-        source: read_sources::activity::STATEMENT_GRANTS.id,
-        capture: read_sources::activity::STATEMENT_GRANTS.id,
         rights: rights::SERVER_STATE,
         without_rights: WithoutRights::Refused,
         limit: CaptureLimit::Inclusive(Clone::clone),
         cost: Cost::Unmeasured("only Azure SQL Database answers it"),
         repeats: Repeats::WhenAsked,
-        process: Process::Required,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -229,22 +227,22 @@ impl DatasetRead for StatementGrants {
             statements: |_, _| Ok(streams::statement_grants()),
         },
     };
-    const FACTS: DatasetFacts = DatasetFacts {
-        streams: SAMPLES,
-        plain_subject: PlainSubject::Any,
-        plain_capture: true,
-        unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-        commit_point: false,
-        local: None,
-        incident: None,
-        scan: ScanUse::Read(DatabaseAnalysis::MemoryGrants),
-    };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         let layout = fixture::layout_row(true, &crate::plan_cache::reads::grants::COLUMNS);
         let row = fixture::with_text(&format!("SELECT '{CUSTOMER_VALUE}'"));
         vec![vec![(&["AS metadata_visibility"], vec![layout]), (&["qs.plan_handle"], vec![row])]]
     }
+}
+
+impl DatasetRead for StatementGrants {
+    type Row = StatementGrantStatistics;
+    const SAVED: Saved = Saved {
+        source: read_sources::activity::STATEMENT_GRANTS.id,
+        capture: read_sources::activity::STATEMENT_GRANTS.id,
+        process: Process::Required,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Read(DatabaseAnalysis::MemoryGrants);
 }
 
 impl PagedRead for StatementGrants {
@@ -262,7 +260,7 @@ impl PagedRead for StatementGrants {
 impl CacheRecipe for StatementGrants {
     type Layout = Layout;
     type Row = StatementGrantStatistics;
-    const SOURCE: &'static str = Self::RECIPE.source;
+    const SOURCE: &'static str = Self::SAVED.source;
     const AUTHORITY: CacheAuthority = CacheAuthority::AzurePrimary;
     async fn layout<R: SqlServerSession>(
         &self,
@@ -284,7 +282,7 @@ impl CacheRecipe for StatementGrants {
         decode(row, layout)
     }
     fn records_role() -> bool {
-        Self::FACTS.local.is_some()
+        false
     }
     fn counted_statement(row: &mut StatementGrantStatistics) -> Option<&mut CachedStatementIdentity> {
         Some(&mut row.context.identity)

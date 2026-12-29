@@ -10,7 +10,7 @@ use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     catalog::{reads::settings::capture::SettingsRequest, settings::MssqlSettingsFormat},
-    resources::counter_capture::{CounterRead, CounterRows},
+    resources::counter_capture::WaitCounterRequest,
     session::Opening,
 };
 
@@ -521,7 +521,7 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
     let mut waits_src = crate::telemetry::frozen::tests::scripted(
         "mssql.wait-counters",
         FakeRead::new(waits_rows).with_generation(1),
-        CounterRead::Waits,
+        WaitCounterRequest,
         &CollectionSubject::Database,
         &waits_budget,
         Some(approval),
@@ -530,7 +530,7 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
     let waits_frame = waits_src.observe().await.unwrap();
     assert_eq!(waits_frame.context.target, frame.context.target);
     assert_eq!(waits_frame.context.partition, SourcePartition::Target);
-    let Some(CounterRows::Waits(records)) = waits_frame.rows else { panic!("native wait counter") };
+    let records = waits_frame.rows;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].name, "WRITELOG");
     assert_eq!(records[0].wait_time_ms.get(), 91);

@@ -1209,8 +1209,13 @@ A new read of SQL Server is its own file with a `mod` line, and one row in
 decoder and one recording of what a server answered. It also says what the read costs, how often it repeats, which rights
 it needs and what happens without them, what it masks and who may see it. None of this has a default, so a read that
 leaves one out doesn't compile. The dataset, the fact, the app's types, the recipe and the host's binding follow from the
-table. So does a test that plays the recording on each product that the read admits.
-[The trial](../dev/captured_read_trial/read.rs) has a complete example.
+table. [The trial](../dev/captured_read_trial/read.rs) has a complete example.
+
+A read has one of three forms. `point` gets all rows at once, `paged` gets them in pages, and `selected` asks about one
+object that the request names. Reads that fit none of them are `own`: they declare the same and keep their own capture.
+[The Provider Roster](../crates/culprit-provider-roster/src/bindings/mssql/telemetry_routes/recorded.rs) plays every
+recording on each product that the read admits. It fails if a row holds a text that isn't declared, or if a declared place
+stays empty.
 
 The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case it
 lists the reads that it asks for, or says that the first report is the whole story, that another case asks, or why nobody

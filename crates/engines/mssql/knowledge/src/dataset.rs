@@ -18,11 +18,16 @@ use ts_rs::TS;
 mod focus;
 mod row;
 pub use focus::FocusedSelection;
+pub(crate) use row::DatasetFacts;
 use row::row;
-pub use row::{DatasetFacts, PlainSubject, SAMPLES, Unscoped};
+pub use row::{PlainSubject, SAMPLES, Unscoped};
 
 macro_rules! declare_datasets {
-    ($($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)*) => {
+    (
+        forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+        own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
+        shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
+    ) => {
         /// Native acquisition identities, available before a provider has read its first row.
         #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
         #[serde(rename_all = "kebab-case")]
@@ -31,7 +36,6 @@ macro_rules! declare_datasets {
         pub enum MssqlDataset {
             Cdc,
             ChangeFeed,
-            BackupHistory,
             ColumnstoreRowgroups,
             TableMemory,
             FullTextPopulations,
@@ -50,7 +54,6 @@ macro_rules! declare_datasets {
             PageWaitWriters,
             PageTaskHolders,
             TaskSpace,
-            MemoryFailures,
             QueryCompilation,
             CompilerAdmission,
             WorkerStarvation,
@@ -59,6 +62,7 @@ macro_rules! declare_datasets {
             CachedDefinitions,
             // The reads of the table.
             $($dataset,)*
+            $($own,)*
         }
     };
 }
@@ -82,11 +86,11 @@ pub trait DatasetRules: Sized {
 
 impl DatasetRules for MssqlDataset {
     fn incident_family(self) -> Option<IncidentFamily> {
-        row(self).incident
+        IncidentFamily::of(DatasetFields::Native(self))
     }
 
     fn scan_use(self) -> ScanUse<DatabaseAnalysis> {
-        row(self).scan
+        row(self).read_by
     }
 
     fn unscoped_read(self, target: &CollectionTarget, plain_snapshot: bool) -> UnscopedRead {
@@ -124,11 +128,12 @@ impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
     }
 
     fn permits_plain_capture(dataset: MssqlDataset) -> bool {
-        row(dataset).plain_capture
+        row(dataset).complete_without_scope
     }
 
     fn retained_point_family(dataset: MssqlDataset) -> Option<RetainedPointFamily> {
-        row(dataset).commit_point.then_some(RetainedPointFamily::Commit)
+        matches!(dataset, MssqlDataset::HyperscaleLogComponents | MssqlDataset::DatabasePerformanceCounters)
+            .then_some(RetainedPointFamily::Commit)
     }
 
     fn admits_incident_original(dataset: MssqlDataset) -> bool {
@@ -181,7 +186,7 @@ impl LocalResourceRead {
             | DatasetFields::Objects
             | DatasetFields::Triggers => Some(Self::Catalog),
             DatasetFields::Operational | DatasetFields::Cleanup => Some(Self::Measurement),
-            DatasetFields::Native(native) => row(native).local,
+            DatasetFields::Native(native) => row(native).answered_by,
             _ => None,
         }
     }
@@ -308,16 +313,19 @@ fn memory_failure_incident(
 }
 
 impl IncidentFamily {
-    pub fn for_dataset(dataset: DatasetFields<MssqlDataset>, owner: &EngineId) -> Option<Self> {
-        if owner != &crate::ID {
-            return None;
-        }
+    /// The family whose trouble the captures of this dataset show.
+    fn of(dataset: DatasetFields<MssqlDataset>) -> Option<Self> {
         match dataset {
             DatasetFields::Operational => Some(Self::WorkerQueues),
             DatasetFields::Cleanup => Some(Self::Cleanup),
-            DatasetFields::Native(native) => row(native).incident,
+            DatasetFields::Native(MssqlDataset::MemoryFailures) => Some(Self::MemoryFailures),
+            DatasetFields::Native(MssqlDataset::TaskSpace) => Some(Self::TaskSpace),
             _ => None,
         }
+    }
+
+    pub fn for_dataset(dataset: DatasetFields<MssqlDataset>, owner: &EngineId) -> Option<Self> {
+        if owner == &crate::ID { Self::of(dataset) } else { None }
     }
 
     /// The route to a database does not make server-wide worker counts database-local.

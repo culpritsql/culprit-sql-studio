@@ -383,7 +383,7 @@ WRITERS = {
     "postgres-knowledge": ("culprit-postgres-knowledge", ("bindings::export_engine_declarations",)),
     "yugabyte-knowledge": ("culprit-yugabyte-knowledge", ("bindings::export_engine_declarations",)),
     "clickhouse-knowledge": ("culprit-clickhouse-knowledge", ("bindings::export_engine_declarations",)),
-    "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations",)),
+    "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations", "reads::tests::texts::")),
     "mysql-knowledge": ("culprit-mysql-knowledge", ("bindings::export_engine_declarations",)),
     "sqlite-knowledge": ("culprit-sqlite-knowledge", ("bindings::export_engine_declarations",)),
     "core": ("culprit-core", ("export_bindings_", "export_source_catalog")),

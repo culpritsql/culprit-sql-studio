@@ -4,7 +4,7 @@
     python3 -B dev/declared_reads.py
 
 Each read of the table needs a test in its own module or in the folder of that module, because the test that plays every
-recording knows nothing about what this one read decides. And nothing that a read has to say about itself may get a
+recording knows nothing about what this one read decides. A module called `reads` belongs to the one that it's in. And nothing that a read has to say about itself may get a
 default. Then the compiler asks every new read for it: what is masked, who may see it, how long it's valid, what it costs,
 which rights it needs and what happens without them.
 """
@@ -17,7 +17,8 @@ from boundary_rust import item_end, mask_tokens
 ROOT = Path(__file__).resolve().parents[1]
 KNOWLEDGE = Path("crates/engines/mssql/knowledge/src")
 TABLE = KNOWLEDGE / "reads.rs"
-ROW = re.compile(r"^\s*(\w+) = \w+ crate::([\w:]+)::\w+\s*=> \w+\(", re.MULTILINE)
+# `Dataset = form read => Fact(row)`, or the same without a form or a dataset.
+ROW = re.compile(r"^\s*(?:\w+ = (?:\w+ )?)?crate::([\w:]+)::(\w+)\s*=>", re.MULTILINE)
 TEST = re.compile(r"#\[(?:tokio::)?test\b")
 # A read implements the traits in this folder, and declares itself with the types in this file.
 DECLARATION = TABLE.with_suffix("") / "declaration.rs"
@@ -29,8 +30,8 @@ def code_of(path):
 
 
 def reads(root):
-    """The module of each read of the table, by the name of its dataset."""
-    found = {row[1]: row[2] for row in ROW.finditer(code_of(root / TABLE))}
+    """The module of each read of the table, by the name of its type."""
+    found = {row[2]: row[1] for row in ROW.finditer(code_of(root / TABLE))}
     if not found:
         raise ValueError(f"{TABLE}: found no read in the table")
     return found
@@ -38,11 +39,11 @@ def reads(root):
 
 def without_tests(root):
     problems = []
-    for dataset, module in reads(root).items():
-        module = KNOWLEDGE / module.replace("::", "/")
+    for read, module in reads(root).items():
+        module = KNOWLEDGE / module.removesuffix("::reads").replace("::", "/")
         files = [root / f"{module}.rs", *(root / module).rglob("*.rs")]
         if not any(file.is_file() and TEST.search(code_of(file)) for file in files):
-            problems.append(f"{dataset}: neither {module}.rs nor its folder has a test")
+            problems.append(f"{read}: neither {module}.rs nor its folder has a test")
     return problems
 
 

@@ -54,8 +54,8 @@ async fn suspect_pages<R: SqlServerSession>(
 
 impl FrozenRequest for LocalPoint {
     type Capture = PointCapture<Self>;
-    fn capture(self, Opening { host, port, .. }: Opening) -> Result<Self::Capture> {
-        Ok(PointCapture::new(self, host, port))
+    fn capture(self, Opening { subject, host, port, .. }: Opening) -> Result<Self::Capture> {
+        Ok(PointCapture::new(self, subject, host, port))
     }
 }
 

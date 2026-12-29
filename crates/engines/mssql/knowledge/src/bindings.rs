@@ -380,7 +380,15 @@ fn export_rows_of_reads(config: &ts_rs::Config, directory: &std::path::Path) {
     }
     let mut export = Export { config, files: BTreeSet::new() };
     macro_rules! visit_rows {
-        ($($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)*) => { $(export.visit::<$row>();)* };
+        (
+            forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+            own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
+            shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
+        ) => {
+            $(export.visit::<$row>();)*
+            $($(export.visit::<$own_row>();)*)*
+            $($(export.visit::<$shared_row>();)*)*
+        };
     }
     crate::reads::every_read! { visit_rows }
     std::fs::write(directory.join("rows-of-reads.json"), serde_json::to_vec(&export.files).unwrap()).unwrap();

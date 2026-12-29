@@ -73,7 +73,6 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
         crate::capture_fixtures::cleanup::CleanupCase::LocalSnapshotProtector,
     );
     assert_eq!(cleanup.observation.snapshot().unwrap().dataset, SnapshotDataset::Cleanup);
-    let (_, memory_rows) = crate::capture_fixtures::observations::memory_failure_evidence();
     let failures = crate::capture_fixtures::native_failures::native_failure_evidence_cases();
     let (mysql, mysql_rows) = failures
         .iter()
@@ -87,7 +86,7 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
     let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
 
     for (seq, source, rows, foreign, replace_selected) in
-        [(401, &cleanup, &cleanup_rows, &memory_rows[0], true), (403, mysql, mysql_rows, &mssql_rows[0], false)]
+        [(401, &cleanup, &cleanup_rows, &mssql_rows[0], true), (403, mysql, mysql_rows, &mssql_rows[0], false)]
     {
         let archive = |rows| {
             ReadOnlyFixture::capture_selected(

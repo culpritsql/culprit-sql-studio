@@ -11,7 +11,7 @@ use culprit_mssql_knowledge::catalog::reads::settings::capture::SettingsRequest;
 use culprit_mssql_knowledge::operations::storage::OperationalRows;
 use culprit_mssql_knowledge::query_store::snapshot::{QueryPlanPoint, QueryPlanRows};
 use culprit_mssql_knowledge::reads::{Point, ReadRow};
-use culprit_mssql_knowledge::resources::counter_capture::{CounterRead, CounterRows};
+use culprit_mssql_knowledge::resources::counter_capture::WaitCounterRequest;
 
 fn identity() -> Rec {
     Rec::of(&[
@@ -322,11 +322,11 @@ pub(in crate::telemetry) fn point_replies(
         Ok(vec![identity()]),
     ]
 }
-fn wait_point_source(reply: crate::read::ReadResult<Vec<Rec>>) -> Scripted<CounterRead> {
+fn wait_point_source(reply: crate::read::ReadResult<Vec<Rec>>) -> Scripted<WaitCounterRequest> {
     scripted(
         "mssql.wait-counters",
         point_reader(reply),
-        CounterRead::Waits,
+        WaitCounterRequest,
         &CollectionSubject::Database,
         &budget(),
         None,
@@ -361,7 +361,7 @@ async fn wait_snapshots_export_native_types_and_counter_semantics_with_per_sourc
     let frame = source.observe().await.unwrap();
     assert_eq!(frame.coverage.records, 2);
     assert!(frame.coverage.complete_scope);
-    let Some(CounterRows::Waits(records)) = frame.rows else { panic!("native wait counters") };
+    let records = frame.rows;
     assert_eq!(records.len(), 2);
     for counter in records {
         assert_eq!(counter.wait_time_ms.get(), 9_007_199_254_740_993);
@@ -378,7 +378,7 @@ async fn failed_wait_counter_reads_preserve_unknown_coverage_without_claiming_a_
     assert_eq!(frame.coverage.state, SourceState::Unavailable);
     assert_eq!(frame.coverage.stopped, Some(CollectionStop::RowLimit));
     assert!(!frame.coverage.complete_scope);
-    assert!(frame.rows.is_none());
+    assert!(frame.rows.is_empty());
     assert!(source.verify().await.unwrap());
 }
 

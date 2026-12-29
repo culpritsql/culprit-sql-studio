@@ -1,5 +1,9 @@
 use super::*;
 use crate::resources::test_support::refusal;
+use culprit_mssql_knowledge::{
+    reads::{PointRead, Proof},
+    subject::DatabaseAuthority,
+};
 
 const FROM: &str = "2020-01-01T06:02:00Z";
 const UNTIL: &str = "2020-01-01T06:02:01Z";
@@ -65,7 +69,7 @@ async fn native_missing_index_hints_use_the_existing_decoder_and_known_read_writ
             FakeRead::new(script(edition, true, true, false, authority(edition, Some(true), FINAL))).with_generation(1);
         let mut source = capture(native, &catalog_budget());
         let frame = source.observe().await.unwrap();
-        assert!(frame.local);
+        assert!(matches!(MissingIndexes::PROOF, Proof::Database(DatabaseAuthority::Catalog)));
         assert!(frame.target.database().unwrap().incarnation.is_none());
         let context = NativeReadContext {
             target: frame.target.clone(),

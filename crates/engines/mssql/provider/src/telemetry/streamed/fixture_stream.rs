@@ -64,6 +64,7 @@ impl NativeStreamRead for StreamingRead {
         self.batches.pop_front().expect("unexpected native batch")
     }
 }
+#[cfg(test)]
 pub(super) fn identity() -> Rec {
     Rec::of(&[
         ("database_name", Val::Text("sample".into())),

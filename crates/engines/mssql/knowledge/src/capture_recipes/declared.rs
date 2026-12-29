@@ -10,7 +10,6 @@ use crate::activity::reads::held::telemetry::{participants, recovery, statements
 use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
-use crate::backup_history;
 use crate::catalog::capture::CatalogRead;
 use crate::catalog::reads::{columnstore_rowgroups, full_text_populations, table_memory};
 use crate::dataset::MssqlDataset;
@@ -30,7 +29,7 @@ use crate::query_store::reads::tuning;
 use crate::read_sources;
 use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGETS, WORKER_QUEUE};
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
-use crate::reads::{Cost, DeclaredRead, Listed, RECIPES};
+use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES};
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
 use crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
 use crate::request_work::page_waits::budget;
@@ -167,17 +166,27 @@ pub enum Reader {
 }
 
 impl CaptureRead {
-    /// A read of the table says all of this in its own file.
+    /// A read with a form has one source, and its dataset selects it.
     pub(crate) const fn declared<R: Listed>() -> Self {
+        let (selects, reader) = (Selects::Dataset(Native(R::DATASET)), Reader::Declared(R::NAME));
+        Self::of::<R>(selects, const { &[R::SAVED.source] }, reader)
+    }
+
+    pub(crate) const fn own<R: OwnRead>() -> Self {
+        Self::of::<R>(R::SELECTS, R::SOURCES, R::READER)
+    }
+
+    /// A read of the table says all of this in its own file.
+    const fn of<R: DeclaredRecipe>(selects: Selects, sources: &'static [&'static str], reader: Reader) -> Self {
         let recipe = R::RECIPE;
         Self {
-            id: recipe.id,
+            id: recipe.id.name(),
             version: recipe.version,
             purpose: recipe.purpose,
-            selects: Selects::Dataset(Native(R::DATASET)),
+            selects,
             subjects: recipe.subjects,
             editions: recipe.editions,
-            sources: const { &[R::RECIPE.source] },
+            sources,
             rights: recipe.rights,
             limit: recipe.limit,
             uses: match recipe.cost {
@@ -187,7 +196,7 @@ impl CaptureRead {
             builtin_safety: recipe.builtin_safety,
             measured_profile: recipe.measured_profile,
             sql: recipe.sql,
-            reader: Reader::Declared(R::NAME),
+            reader,
         }
     }
 
@@ -663,28 +672,6 @@ const WRITTEN: &[CaptureRead] = &[
         reader: Reader::PoolSettings,
     },
     CaptureRead {
-        id: "mssql.memory-failures",
-        version: 4,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Dataset(Native(MssqlDataset::MemoryFailures)),
-        subjects: &[
-            RecipeSubject::Shared(SharedResourceKind::Instance),
-            RecipeSubject::Shared(SharedResourceKind::Pool),
-        ],
-        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE, platform::ENGINE_EDITION_MANAGED_INSTANCE],
-        sources: &[sources::MEMORY_FAILURES.name],
-        rights: rights::MEMORY_FAILURES,
-        limit: CaptureLimit::Source(limits::memory_failure),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: true,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::Instance, Owner::Pool]),
-            statements: |_, _| Ok(snapshot::memory_failures()),
-        },
-        reader: Reader::Counters,
-    },
-    CaptureRead {
         id: "mssql.pool-wait-counters",
         version: 1,
         purpose: RecipePurpose::Baseline,
@@ -1106,25 +1093,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::admitted(change_capture::templates(MssqlChangeCaptureFamily::ChangeFeed))),
         },
         reader: Reader::ChangeCapture,
-    },
-    CaptureRead {
-        id: "mssql.backup-history",
-        version: 3,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::BackupHistory)),
-        subjects: &[RecipeSubject::Database],
-        editions: platform::CATALOG_EDITIONS,
-        sources: &[sources::BACKUP_HISTORY.name],
-        rights: rights::BACKUP_HISTORY,
-        limit: CaptureLimit::Source(backup_history::reads::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::InstanceEpoch, Owner::AzureIdentity]),
-            statements: |_, _| Ok(snapshot::backup_history()),
-        },
-        reader: Reader::BackupHistory,
     },
     CaptureRead {
         id: "mssql.native-failures",

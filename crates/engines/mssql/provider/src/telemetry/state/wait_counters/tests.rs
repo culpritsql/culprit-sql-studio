@@ -7,10 +7,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_mssql_knowledge::resources::counter_capture::{
-    CounterRead::{self, Waits},
-    CounterRows, wait_budget as bounded_budget,
-};
+use culprit_mssql_knowledge::resources::counter_capture::{WaitCounterRequest, wait_budget as bounded_budget};
 use std::sync::atomic::Ordering;
 
 const FROM: &str = "2020-01-01T06:00:01Z";
@@ -42,10 +39,10 @@ fn capture(
     subject: &CollectionSubject,
     caller: &CollectionBudget,
     approval: Option<crate::ActivityApproval>,
-) -> Result<Scripted<CounterRead>> {
-    scripted("mssql.instance-wait-counters", io, Waits, subject, caller, approval)
+) -> Result<Scripted<WaitCounterRequest>> {
+    scripted("mssql.instance-wait-counters", io, WaitCounterRequest, subject, caller, approval)
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> Scripted<CounterRead> {
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> Scripted<WaitCounterRequest> {
     capture(FakeRead::new(rows).with_generation(1), &super::super::shared_tests::subject(), &budget(total), None)
         .unwrap()
 }
@@ -63,7 +60,7 @@ async fn boxed_and_mi_instance_waits_reuse_server_reader_and_seal_exact_scope_an
         assert_eq!(target, owner);
         assert!(valid_digest(epoch));
         assert!(frame.context.database_writable.is_none(), "shared server waits do not borrow a member database role");
-        let Some(CounterRows::Waits(counters)) = frame.rows else { panic!("wait counters") };
+        let counters = frame.rows;
         assert_eq!(counters.len(), 2, "idle types stay in raw evidence");
         for row in &counters {
             assert_eq!(row.scope, MeasurementScope::Server);
@@ -149,12 +146,7 @@ async fn denied_wait_population_is_unavailable_while_a_complete_zero_population_
         assert_eq!(frame.coverage.error_code, denied.then_some(ErrorCode::PermissionDenied));
         assert_eq!(frame.coverage.complete_scope, !denied);
         assert_eq!(frame.coverage.records, 0);
-        if denied {
-            assert!(frame.rows.is_none());
-        } else {
-            let Some(CounterRows::Waits(rows)) = frame.rows else { panic!() };
-            assert!(rows.is_empty());
-        }
+        assert!(frame.rows.is_empty());
         assert!(source.verify().await.unwrap());
         assert_eq!(source.query_count(), 7);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

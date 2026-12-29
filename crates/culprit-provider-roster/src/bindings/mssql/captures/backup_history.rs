@@ -2,7 +2,7 @@
 
 use super::capture_binding::{CaptureBinding, require_snapshot};
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql::backup_history::reads::BackupHistoryRequest;
+use culprit_mssql::backup_history::reads::BackupHistory;
 use culprit_mssql::dataset::MssqlDataset;
 
 use super::MssqlFact;
@@ -22,7 +22,7 @@ fn bind_backup_history(frame: BackupHistoryFrame) -> Result<FrozenObservation> {
     )
 }
 
-impl CaptureBinding for BackupHistoryRequest {
+impl CaptureBinding for BackupHistory {
     type Frame = BackupHistoryFrame;
     const ENVELOPE_BYTES: Option<usize> = None;
 

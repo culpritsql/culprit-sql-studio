@@ -2,6 +2,8 @@
 use super::*;
 use crate::session::FrozenRequest;
 
+#[ts_rs::writer]
+mod texts;
 #[path = "../../../../../../dev/captured_read_trial/read.rs"]
 mod trial;
 
@@ -22,6 +24,6 @@ fn the_read_of_the_trial_is_a_whole_read() {
         CaptureRead::declared::<R>()
     }
     let read = opens::<trial::SecurityPredicates>();
-    assert_eq!(read.id, trial::SecurityPredicates::RECIPE.id);
+    assert_eq!(read.id, trial::SecurityPredicates::RECIPE.id.name());
     assert_eq!(trial::SecurityPredicates::recordings().len(), 1);
 }

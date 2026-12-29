@@ -42,7 +42,7 @@ use culprit_protocol::{
     capture_history::RecordedRead, captured_snapshot::CapturedSnapshotRead, settings::SettingObservation,
 };
 
-use crate::backup_history::{MssqlBackupHistoryObservation, MssqlBackupHistoryScope};
+use crate::backup_history::MssqlBackupHistoryScope;
 use crate::catalog::check_constraints::MssqlCheckConstraint;
 use crate::catalog::columns::MssqlColumnDefinition;
 use crate::catalog::foreign_keys::MssqlForeignKey;
@@ -101,7 +101,11 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 macro_rules! declare_facts {
-    ($($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)*) => {
+    (
+        forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+        own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
+        shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
+    ) => {
         /// Closed catalog of SQL Server facts across live scans, captures, object definitions, replication, and scopes.
         #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
         #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -169,7 +173,6 @@ macro_rules! declare_facts {
             MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
             MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<Request>>),
             MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<Request>>>),
-            MssqlOutOfMemory(Box<MssqlOutOfMemoryObservation>),
             MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
             MssqlAgentJob(Box<MssqlAgentJob>),
             MssqlAgentStep(Box<MssqlAgentStep>),
@@ -177,7 +180,6 @@ macro_rules! declare_facts {
             MssqlAgentContext(Box<MssqlAgentContext>),
             MssqlCdc(Box<MssqlCdcObservation>),
             MssqlChangeFeed(Box<MssqlChangeFeedObservation>),
-            MssqlBackupHistory(Box<MssqlBackupHistoryObservation>),
             MssqlColumnstoreRowgroup(Box<MssqlColumnstoreRowgroup>),
             MssqlTableMemory(Box<MssqlTableMemory>),
             MssqlFullTextPopulation(Box<MssqlFullTextPopulation>),
@@ -303,6 +305,8 @@ macro_rules! declare_facts {
 
             // The rows of the table's reads.
             $($fact(Box<$row>),)*
+            $($($own_fact(Box<$own_row>),)*)*
+            $($($shared_fact(Box<$shared_row>),)*)*
         }
     };
 }
@@ -539,14 +543,12 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
-            | Self::MssqlOutOfMemory(_)
             | Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
             | Self::MssqlAgentContext(_)
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
-            | Self::MssqlBackupHistory(_)
             | Self::MssqlColumnstoreRowgroup(_)
             | Self::MssqlTableMemory(_)
             | Self::MssqlFullTextPopulation(_)
@@ -641,13 +643,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::ReadableSecondaryRecovery(point) => point.key(),
             Self::MssqlCdc(point) => point.key(),
             Self::MssqlChangeFeed(point) => point.key(),
-            Self::MssqlBackupHistory(point) => point.key(),
             Self::MssqlColumnstoreRowgroup(point) => point.key(),
             Self::MssqlTableMemory(point) => point.key(),
             Self::MssqlFullTextPopulation(point) => point.key(),
             Self::MssqlWorkerStarvation(point) => point.key(),
             Self::MssqlCurrentExecutionProfile(point) => point.key(),
-            Self::MssqlOutOfMemory(obs) => obs.key(),
             Self::MssqlExtendedEvent(obs) => obs.key(),
             Self::MssqlAgentJob(point) => point.key(),
             Self::MssqlAgentStep(point) => point.key(),
@@ -802,7 +802,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlInstanceResources(_)
             | Self::MssqlWorkerStarvation(_)
             | Self::MssqlCurrentExecutionProfile(_)
-            | Self::MssqlOutOfMemory(_)
             | Self::MssqlExtendedEvent(_)
             | Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
@@ -810,7 +809,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlAgentContext(_)
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
-            | Self::MssqlBackupHistory(_)
             | Self::MssqlColumnstoreRowgroup(_)
             | Self::MssqlTableMemory(_)
             | Self::MssqlFullTextPopulation(_)
@@ -999,14 +997,12 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
-            | Self::MssqlOutOfMemory(_)
             | Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
             | Self::MssqlAgentContext(_)
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
-            | Self::MssqlBackupHistory(_)
             | Self::MssqlColumnstoreRowgroup(_)
             | Self::MssqlTableMemory(_)
             | Self::MssqlFullTextPopulation(_)
@@ -1266,7 +1262,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlOperationalSpace(space) => space.scope.into(),
             Self::MssqlInstanceResources(_)
             | Self::MssqlWorkerStarvation(_)
-            | Self::MssqlOutOfMemory(_)
             | Self::MssqlExtendedEvent(_)
             | Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
@@ -1279,8 +1274,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
     }
 
     fn valid_sample_from(&self, source: &str) -> bool {
-        if let Some((read, row)) = self.declared_read().zip(self.read_row()) {
-            return source == read.source() && row.is_valid_row();
+        if let Some((sources, row)) = self.read_sources().zip(self.read_row()) {
+            return sources.contains(&source) && row.is_valid_row();
         }
         match self {
             facts_of_reads!() => false,
@@ -1306,7 +1301,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlCurrentExecutionProfile(point) => {
                 source == crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE && point.is_valid()
             }
-            Self::MssqlOutOfMemory(obs) => obs.is_valid(),
             Self::MssqlExtendedEvent(obs) => obs.is_valid(),
             Self::MssqlAgentJob(point) => source == crate::agent_jobs::JOBS && point.is_valid(),
             Self::MssqlAgentStep(point) => source == crate::agent_jobs::STEPS && point.is_valid(),
@@ -1314,7 +1308,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlAgentContext(point) => source == crate::agent_jobs::CONTEXT && point.is_valid(),
             Self::MssqlCdc(point) => source == point.source() && point.is_valid(),
             Self::MssqlChangeFeed(point) => source == point.source() && point.is_valid(),
-            Self::MssqlBackupHistory(point) => source == crate::backup_history::SOURCE && point.is_valid(),
             Self::MssqlColumnstoreRowgroup(point) => source == crate::columnstore_rowgroups::SOURCE && point.is_valid(),
             Self::MssqlTableMemory(point) => {
                 source == crate::operations::table_memory::MSSQL_TABLE_MEMORY_SOURCE && point.is_valid()

@@ -11,19 +11,17 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_mssql_knowledge::{
-    memory_failures::reads::fixture::{platform, row},
-    resources::{
-        counter_capture::{
-            CounterRead::{self, MemoryFailures},
-            CounterRows,
-        },
-        reads::history::pool::fixture::process_start,
+    memory_failures::reads::{
+        MemoryFailures,
+        fixture::{platform, row},
     },
+    reads::Point,
+    resources::reads::history::pool::fixture::process_start,
 };
 
 const RECIPE: &str = "mssql.memory-failures";
 
-pub(in crate::telemetry) fn subject() -> CollectionSubject {
+fn subject() -> CollectionSubject {
     CollectionSubject::Shared {
         resource: SharedResourceIdentity {
             engine: culprit_mssql_knowledge::ID,
@@ -36,7 +34,7 @@ pub(in crate::telemetry) fn subject() -> CollectionSubject {
 fn budget() -> CollectionBudget {
     CollectionBudget { page_rows: 1, ..Default::default() }
 }
-fn source(after: Rec, failure: Option<ReadError>) -> Scripted<CounterRead> {
+fn source(after: Rec, failure: Option<ReadError>) -> Scripted<Point<MemoryFailures>> {
     source_with_budget(after, failure, &subject(), &budget())
 }
 fn source_with_budget(
@@ -44,26 +42,9 @@ fn source_with_budget(
     failure: Option<ReadError>,
     subject: &CollectionSubject,
     budget: &CollectionBudget,
-) -> Scripted<CounterRead> {
+) -> Scripted<Point<MemoryFailures>> {
     let io = FakeRead::new(replies(after, failure));
-    scripted(RECIPE, io, MemoryFailures, subject, budget, None).unwrap()
-}
-pub(in crate::telemetry) fn pool_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
-    replies(identity_row(), None)
-}
-pub(in crate::telemetry) fn instance_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
-    use crate::instance::test_support::{epoch, metadata};
-    let managed = |at: &str| replace(&metadata(), &[("edition", Val::Int(8)), ("observed_at", Val::Text(at.into()))]);
-    vec![
-        Ok(vec![managed("2020-01-01T06:02:00Z")]),
-        Ok(vec![epoch(100)]),
-        Ok(vec![super::tests::clock(false, "2020-01-01T06:02:00Z")]),
-        Ok(vec![platform(8)]),
-        Ok(vec![row()]),
-        Ok(vec![super::tests::clock(false, "2020-01-01T06:02:01Z")]),
-        Ok(vec![managed("2020-01-01T06:02:02Z")]),
-        Ok(vec![epoch(100)]),
-    ]
+    scripted(RECIPE, io, Point::<MemoryFailures>::default(), subject, budget, None).unwrap()
 }
 fn replies(after: Rec, failure: Option<ReadError>) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     let mut replies = vec![
@@ -108,7 +89,7 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
     let mut source = frozen::open(
         pool,
         crate::telemetry::held::tests::row(RECIPE),
-        MemoryFailures,
+        Point::<MemoryFailures>::default(),
         culprit_mssql_knowledge::query_store::reads::history::fixture::opening(subject(), budget()),
         None,
     )
@@ -150,13 +131,10 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
 async fn explicit_pool_capture_pages_a_frozen_native_multiset_and_rechecks_the_exact_owner() {
     let mut source = source(identity_row(), None);
     let frame = source.observe().await.unwrap();
-    assert!(
-        matches!(frame.context.target, CollectionTarget::Shared(ref target) if target.kind == SharedResourceKind::Pool)
-    );
-    assert!(frame.context.has_qualified_local_owner(), "the rows belong to one start of the pool's process");
+    assert!(matches!(frame.target, CollectionTarget::Shared(ref target) if target.kind == SharedResourceKind::Pool));
     assert_eq!(frame.coverage.records, 2);
     assert_eq!(frame.coverage.state, SourceState::Collected);
-    let Some(CounterRows::MemoryFailures(rows)) = frame.rows else { panic!("memory failure rows") };
+    let rows = frame.rows;
     assert_eq!(rows.len(), 2);
     let positions = rows.iter().map(|fact| fact.position).collect::<Vec<_>>();
     let keys = rows.iter().map(|fact| fact.key().unwrap()).collect::<Vec<_>>();
@@ -207,7 +185,11 @@ fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_st
             }
             _ => unreachable!(),
         }
-        assert!(scripted(RECIPE, FakeRead::new(vec![]), MemoryFailures, &invalid, &budget(), None).is_err(), "{fault}");
+        assert!(
+            scripted(RECIPE, FakeRead::new(vec![]), Point::<MemoryFailures>::default(), &invalid, &budget(), None)
+                .is_err(),
+            "{fault}"
+        );
     }
     let subject = subject();
     assert!(culprit_mssql_knowledge::operations::reads::current::pool::is_pool(&subject));

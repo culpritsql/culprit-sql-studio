@@ -16,9 +16,9 @@ use crate::{
         reads::capture::{CatalogCapture, CatalogRecipe},
         sql::CatalogWindow,
     },
-    dataset::{DatabaseAnalysis, DatasetFacts, LocalResourceRead, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
+    dataset::DatabaseAnalysis,
     platform,
-    reads::{Cost, DatasetRead, PagedRead, Process, Recipe, Repeats, WithoutRights},
+    reads::{Cost, DatasetRead, DeclaredRecipe, PagedRead, Process, ReadId, Recipe, Repeats, Saved, WithoutRights},
     rights,
     safety::{Admission, DeclaredSql, Owner},
     session::Opening,
@@ -56,23 +56,19 @@ pub async fn application<R: SqlServerSession>(reader: &mut R) -> Result<Applicat
 
 pub struct IndexOperations;
 
-impl DatasetRead for IndexOperations {
-    type Row = MssqlIndexOperations;
-    const RECIPE: Recipe = Recipe {
-        id: "mssql.index-operations",
+impl DeclaredRecipe for IndexOperations {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.index-operations"),
         version: 3,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: platform::CATALOG_EDITIONS,
-        source: INDEX_OPERATIONS_SOURCE,
-        capture: "index-operational-state",
         rights: rights::STATE_AND_DEFINITION,
         // A row whose index the login can't see comes without its name.
         without_rights: WithoutRights::Refused,
         limit: CaptureLimit::Source(limits::catalog),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),
-        process: Process::IfKnown,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -83,16 +79,6 @@ impl DatasetRead for IndexOperations {
             },
         },
     };
-    const FACTS: DatasetFacts = DatasetFacts {
-        streams: SAMPLES,
-        plain_subject: PlainSubject::Any,
-        plain_capture: true,
-        unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-        commit_point: false,
-        local: Some(LocalResourceRead::Catalog),
-        incident: None,
-        scan: ScanUse::Read(DatabaseAnalysis::IndexCounters),
-    };
     /// Whether the server has the option for sequential keys.
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
@@ -101,6 +87,13 @@ impl DatasetRead for IndexOperations {
         };
         vec![with(true), with(false)]
     }
+}
+
+impl DatasetRead for IndexOperations {
+    type Row = MssqlIndexOperations;
+    const SAVED: Saved =
+        Saved { source: INDEX_OPERATIONS_SOURCE, capture: "index-operational-state", process: Process::IfKnown };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Read(DatabaseAnalysis::IndexCounters);
 }
 
 impl PagedRead for IndexOperations {
@@ -118,7 +111,7 @@ impl PagedRead for IndexOperations {
 impl CatalogRecipe for IndexOperations {
     type Layout = Layout;
     type Row = MssqlIndexOperations;
-    const SOURCE: &'static str = Self::RECIPE.source;
+    const SOURCE: &'static str = Self::SAVED.source;
     const WITHOUT_RIGHTS: WithoutRights = Self::RECIPE.without_rights;
     const LIST: Option<CatalogRead> = None;
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, _budget: &CollectionBudget) -> Result<Layout> {

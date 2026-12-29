@@ -5,7 +5,6 @@ mod native_catalog;
 mod page_cost;
 mod source_read;
 mod stopped_read;
-pub(in crate::telemetry) mod table_reads;
 use super::{fixture_stream::*, *};
 use crate::{
     read::{ReadBatch, ReadResult},

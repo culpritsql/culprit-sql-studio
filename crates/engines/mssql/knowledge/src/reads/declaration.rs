@@ -1,25 +1,33 @@
 //! What a read has to say about itself. Nothing here has a default, so a read that forgets one doesn't compile.
 use super::DeclaredRead;
 use crate::capture_recipes::{CaptureLimit, Uses};
-use crate::dataset::{DatasetFacts, MssqlDataset};
+use crate::dataset::{DatabaseAnalysis, MssqlDataset};
 use crate::facts::MssqlFact;
 use crate::safety::DeclaredSql;
+use crate::subject::Identity;
 use culprit_model::{GrammarProfile, MeasurementScope, Result, error::DeclaredRight, plan::DefinitionPayload};
 use culprit_protocol::{
     DefinitionContentKind, DefinitionFields, RecipePurpose, recipes::RecipeSubject, redact::FactShareDisposition,
+    saved_scan::ScanUse,
 };
 use serde::{Serialize, de::DeserializeOwned};
+use std::marker::PhantomData;
 
-/// One read of SQL Server that fills one dataset with one kind of row.
-pub trait DatasetRead: Send + Sync + 'static {
-    type Row: ReadRow;
-    const RECIPE: Recipe;
-    /// What the rest of Culprit has to know about its captures.
-    const FACTS: DatasetFacts;
+/// One read of SQL Server, whatever its form.
+pub trait DeclaredRecipe: Sized + Send + Sync + 'static {
+    const RECIPE: Recipe<Self>;
     /// What a server answered. More than one if the server's version or rights change the statements. The tests run the
     /// read against each of them, so a read without one doesn't compile there.
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers>;
+}
+
+/// A read that fills one dataset with one kind of row.
+pub trait DatasetRead: DeclaredRecipe {
+    type Row: ReadRow;
+    const SAVED: Saved;
+    /// What the checks do with its rows. If none reads them yet, it says which one has to.
+    const READ_BY: ScanUse<DatabaseAnalysis>;
 }
 
 /// The place of a read in the table. Only its row there can write this.
@@ -29,32 +37,62 @@ pub trait Listed: DatasetRead {
     fn into_fact<Request, Source, Row>(row: Self::Row) -> MssqlFact<Request, Source, Row>;
 }
 
+/// The name of a read in schedules, logs and incidents. It knows its read, so one recipe can't take what it doesn't say
+/// from another one.
+pub struct ReadId<Read> {
+    name: &'static str,
+    read: PhantomData<fn() -> Read>,
+}
+
+impl<Read> ReadId<Read> {
+    pub const fn new(name: &'static str) -> Self {
+        Self { name, read: PhantomData }
+    }
+
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+}
+
 /// What a read asks, what it may spend and who may ask it.
-pub struct Recipe {
-    pub id: &'static str,
+pub struct Recipe<Read> {
+    pub id: ReadId<Read>,
     /// Goes up when the statements or the meaning of a row change.
     pub version: u32,
     pub purpose: RecipePurpose,
     pub subjects: &'static [RecipeSubject],
     /// An empty list means every edition.
     pub editions: &'static [i64],
-    /// Its coverage has this name, and a row counts only under it. Saved reports hold it.
-    pub source: &'static str,
-    /// What a saved capture calls the read.
-    pub capture: &'static str,
     /// What the login needs. A refusal names it.
     pub rights: &'static [DeclaredRight],
     pub without_rights: WithoutRights,
     pub limit: CaptureLimit,
     pub cost: Cost,
     pub repeats: Repeats,
-    pub process: Process,
     /// Whether it comes with a built-in profile that admits its statements. Without one its cost is unqualified.
     pub builtin_safety: bool,
     /// Whether a cost that was measured on a server can admit it, which only a baseline has.
     pub measured_profile: bool,
     /// Every statement that it can send.
     pub sql: DeclaredSql,
+}
+
+impl<Read> Recipe<Read> {
+    pub(super) const fn is_sound(&self) {
+        assert!(
+            matches!(self.purpose, RecipePurpose::Baseline) == matches!(self.repeats, Repeats::EverySeconds(_)),
+            "a baseline says how often it repeats, and every other read only answers a question"
+        );
+    }
+}
+
+/// What a saved capture says about the read that took it.
+pub struct Saved {
+    /// Its coverage has this name, and a row counts only under it. Saved reports hold it.
+    pub source: &'static str,
+    /// What the capture calls the read.
+    pub capture: &'static str,
+    pub process: Process,
 }
 
 /// What a read uses of its server at most.
@@ -128,11 +166,11 @@ pub enum Shared {
     Never,
 }
 
-/// What a point read is about: one database that proved itself, on a server that has room for the read.
+/// What a point read is about. Its owner proved itself, and the server has room for the read.
 pub struct Asked<'a> {
     pub(super) budget: &'a culprit_protocol::CollectionBudget,
     pub(super) limit: usize,
-    pub(super) database_id: Option<u32>,
+    pub(super) owner: &'a Identity,
 }
 
 impl Asked<'_> {
@@ -145,9 +183,18 @@ impl Asked<'_> {
         self.limit
     }
 
-    /// Azure SQL Database shows a login only its own database, so there is nothing to compare.
+    /// The number that every row of the database has. Azure SQL Database shows a login only its own database, so there is
+    /// nothing to compare, and a server has more than one.
     pub fn database_id(&self) -> Option<u32> {
-        self.database_id
+        match self.owner {
+            Identity::CatalogDatabase(database) => Some(database.database_id()),
+            Identity::LocalDatabase(database) => Some(database.database_id),
+            _ => None,
+        }
+    }
+
+    pub fn is_a_pool(&self) -> bool {
+        matches!(self.owner, Identity::PoolServed(_))
     }
 }
 
@@ -159,6 +206,8 @@ pub(crate) trait AnyRow {
     fn disposition(&self) -> FactShareDisposition;
     fn record_texts<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>);
     fn mask_texts(&mut self, grammar: &GrammarProfile);
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn places(&self) -> Vec<&'static str>;
 }
 
 impl<Row: ReadRow> AnyRow for Row {
@@ -193,14 +242,41 @@ impl<Row: ReadRow> AnyRow for Row {
             (text.mask)(self, grammar);
         }
     }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn places(&self) -> Vec<&'static str> {
+        Row::TEXTS.masked().iter().map(|text| text.at).collect()
+    }
 }
 
 impl<Row> Texts<Row> {
-    fn masked(self) -> &'static [MaskedText<Row>] {
+    pub(super) fn masked(self) -> &'static [MaskedText<Row>] {
         match self {
             Self::None => &[],
             Self::Masked(texts) => texts,
         }
+    }
+}
+
+/// A read without its type, for the tests.
+#[cfg(any(test, feature = "native-test-support"))]
+pub struct Tried {
+    pub id: &'static str,
+    pub cost: Cost,
+    pub repeats: Repeats,
+    pub recordings: fn() -> Vec<Answers>,
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+impl Tried {
+    pub(super) const fn read<R: DeclaredRecipe>() -> Self {
+        let Recipe { id, cost, repeats, .. } = R::RECIPE;
+        Self { id: id.name(), cost, repeats, recordings: R::recordings }
+    }
+
+    /// `None` if the read isn't in the table yet.
+    pub fn of(id: &str) -> Option<&'static Self> {
+        super::TRIED.iter().find(|read| read.id == id)
     }
 }
 

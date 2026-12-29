@@ -4,10 +4,10 @@ use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::{
     capture_recipes::{CaptureLimit, limits},
     catalog::{EDITIONS, expression, object_identity, sql::expression_projection},
-    dataset::{DatasetFacts, LocalResourceRead, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
+    dataset::DatabaseAnalysis,
     reads::{
-        Asked, Cost, DatasetRead, Found, MaskedText, PointRead, Process, ReadRow, Recipe, Repeats, Shared, Texts,
-        WithoutRights, one_statement,
+        Asked, Cost, DatasetRead, DeclaredRecipe, Found, MaskedText, PointRead, Process, Proof, ReadId, ReadRow,
+        Recipe, Repeats, Saved, Shared, Texts, WithoutRights, one_statement,
     },
     rights,
     row::{NativeRow, RowError, boolean, code, invalid_data, text},
@@ -66,22 +66,18 @@ impl ReadRow for MssqlSecurityPredicate {
 
 pub struct SecurityPredicates;
 
-impl DatasetRead for SecurityPredicates {
-    type Row = MssqlSecurityPredicate;
-    const RECIPE: Recipe = Recipe {
-        id: "mssql.security-predicates",
+impl DeclaredRecipe for SecurityPredicates {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.security-predicates"),
         version: 1,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,
-        source: "security-predicates",
-        capture: "security-predicate-state",
         rights: rights::STATE_AND_DEFINITION,
         without_rights: WithoutRights::ObjectsHidden,
         limit: CaptureLimit::Source(limits::catalog),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),
-        process: Process::IfKnown,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -89,26 +85,23 @@ impl DatasetRead for SecurityPredicates {
             statements: |_, budget| Ok(vec![sql(longest(budget))]),
         },
     };
-    const FACTS: DatasetFacts = DatasetFacts {
-        streams: SAMPLES,
-        plain_subject: PlainSubject::Database,
-        plain_capture: true,
-        unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-        commit_point: false,
-        local: Some(LocalResourceRead::Catalog),
-        incident: None,
-        scan: ScanUse::AwaitsCheck(Vec::new()),
-    };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         vec![vec![(&["sys.security_predicates"], vec![recorded()])]]
     }
 }
 
+impl DatasetRead for SecurityPredicates {
+    type Row = MssqlSecurityPredicate;
+    const SAVED: Saved =
+        Saved { source: "security-predicates", capture: "security-predicate-state", process: Process::IfKnown };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::AwaitsCheck(Vec::new());
+}
+
 #[async_trait::async_trait]
 impl PointRead for SecurityPredicates {
-    const AUTHORITY: DatabaseAuthority = DatabaseAuthority::Catalog;
-    async fn rows<S: SqlServerSession>(io: &mut S, asked: &Asked<'_>) -> Result<Found<MssqlSecurityPredicate>> {
+    const PROOF: Proof = Proof::Database(DatabaseAuthority::Catalog);
+    async fn rows<S: SqlServerSession>(io: &mut S, asked: &Asked<'_>) -> Result<Option<Found<MssqlSecurityPredicate>>> {
         let (longest, engine) = (longest(asked.budget()), io.engine());
         one_statement(io, asked, &sql(longest), |row| decode(row, longest, engine.grammar())).await
     }

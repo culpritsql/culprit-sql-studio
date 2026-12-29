@@ -14,8 +14,11 @@ use crate::sql_parameter::SqlParameter;
 use crate::sql_time::utc_local_iso;
 use crate::{
     capture_recipes::{CaptureLimit, limits},
-    dataset::{DatabaseAnalysis, DatasetFacts, LocalResourceRead, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
-    reads::{Asked, Cost, DatasetRead, Found, PointRead, Process, ReadRow, Recipe, Repeats, WithoutRights},
+    dataset::DatabaseAnalysis,
+    reads::{
+        Asked, Cost, DatasetRead, DeclaredRecipe, Found, PointRead, Process, Proof, ReadId, ReadRow, Recipe, Repeats,
+        Saved, WithoutRights,
+    },
     rights,
     safety::{Admission, DeclaredSql, Owner},
     session::{ReadError, SqlServerSession},
@@ -168,22 +171,18 @@ pub async fn application(reader: &mut impl SqlServerSession) -> Result<Recommend
 /// The recommendations for the selected database.
 pub struct MissingIndexes;
 
-impl DatasetRead for MissingIndexes {
-    type Row = MssqlMissingIndexSnapshot;
-    const RECIPE: Recipe = Recipe {
-        id: "mssql.missing-indexes",
+impl DeclaredRecipe for MissingIndexes {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.missing-indexes"),
         version: 3,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
-        source: crate::read_sources::catalog::MISSING_INDEXES.id,
-        capture: "missing-index-state",
         rights: rights::SERVER_STATE,
         without_rights: WithoutRights::ObjectsHidden,
         limit: CaptureLimit::Source(limits::catalog),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),
-        process: Process::IfKnown,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -191,29 +190,32 @@ impl DatasetRead for MissingIndexes {
             statements: |_, _| Ok(templates()),
         },
     };
-    const FACTS: DatasetFacts = DatasetFacts {
-        streams: SAMPLES,
-        plain_subject: PlainSubject::Any,
-        plain_capture: true,
-        unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-        commit_point: false,
-        local: Some(LocalResourceRead::Catalog),
-        incident: None,
-        scan: ScanUse::Read(DatabaseAnalysis::SuggestedIndexes),
-    };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         vec![vec![(&["query_hash"], vec![fixture::link()]), (&["avg_user_impact"], vec![fixture::row()])]]
     }
 }
 
+impl DatasetRead for MissingIndexes {
+    type Row = MssqlMissingIndexSnapshot;
+    const SAVED: Saved = Saved {
+        source: crate::read_sources::catalog::MISSING_INDEXES.id,
+        capture: "missing-index-state",
+        process: Process::IfKnown,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Read(DatabaseAnalysis::SuggestedIndexes);
+}
+
 #[async_trait::async_trait]
 impl PointRead for MissingIndexes {
-    const AUTHORITY: DatabaseAuthority = DatabaseAuthority::Catalog;
-    async fn rows<S: SqlServerSession>(io: &mut S, asked: &Asked<'_>) -> Result<Found<MssqlMissingIndexSnapshot>> {
+    const PROOF: Proof = Proof::Database(DatabaseAuthority::Catalog);
+    async fn rows<S: SqlServerSession>(
+        io: &mut S,
+        asked: &Asked<'_>,
+    ) -> Result<Option<Found<MssqlMissingIndexSnapshot>>> {
         let found = read_for_database(io, asked.limit(), asked.database_id()).await?;
         let gap = found.query_link_failure.map(|error| SourceFailure::of(&error, rights::SERVER_STATE));
-        Ok(Found { rows: found.indexes, unread_counts: found.unread_counts, gap })
+        Ok(Some(Found { rows: found.indexes, unread_counts: found.unread_counts, gap }))
     }
 }
 

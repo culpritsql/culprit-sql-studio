@@ -25,9 +25,9 @@ pub struct QueryPlanRead {
 
 impl FrozenRequest for QueryPlanPoint {
     type Capture = PointCapture<QueryPlanRead>;
-    fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Self::Capture> {
+    fn capture(self, Opening { subject, budget, host, port, .. }: Opening) -> Result<Self::Capture> {
         let read = QueryPlanRead { point: self, max_rows: budget.max_snapshot_rows as usize };
-        Ok(PointCapture::new(read, host, port))
+        Ok(PointCapture::new(read, subject, host, port))
     }
 }
 

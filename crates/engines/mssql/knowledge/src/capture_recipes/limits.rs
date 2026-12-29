@@ -141,8 +141,9 @@ fn query_history(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
+const CATALOG_READER_QUERIES: u32 = 12;
+
 pub(crate) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
-    const CATALOG_READER_QUERIES: u32 = 12;
     CollectionBudget {
         max_queries: requested.max_queries.min(CATALOG_READER_QUERIES),
         max_snapshot_rows: requested.max_snapshot_rows.min(10_000),
@@ -173,7 +174,7 @@ pub(super) fn catalog_list(requested: &CollectionBudget) -> CollectionBudget {
     })
 }
 
-pub(super) fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {
+pub(crate) fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {
     const OBSERVATION_CLOCKS: u32 = 2;
     crate::scan::areas::memory_failures::bounded_budget(caller, OBSERVATION_CLOCKS)
 }

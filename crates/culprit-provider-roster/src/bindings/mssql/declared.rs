@@ -13,12 +13,12 @@ use culprit_model::Result;
 use culprit_mssql::reads::{Paged, PagedRead, Point, PointRead, ReadVisitor};
 use culprit_mssql_host::native::LogicalRead;
 use culprit_mssql_host::native::{
-    ActivityApproval, AgentJobsRequest, BackupHistoryRequest, BlockingRequest, CacheEntryMemoryFocus, CacheRequest,
-    Census, CleanupRequest, CounterRead, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest,
-    LocalPoint, LogicalRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget, MssqlFullTextPopulationTarget,
+    ActivityApproval, AgentJobsRequest, BackupHistory, BlockingRequest, CacheEntryMemoryFocus, CacheRequest, Census,
+    CleanupRequest, FrozenDeclaration, FrozenRequest, GrantRequest, HeldRequest, HolderRequest, LocalPoint,
+    LogicalRequest, MssqlChangeCaptureFamily, MssqlColumnstoreTarget, MssqlFullTextPopulationTarget,
     NativeExecutionFocus, NativeFailuresRequest, OperationalRequest, PoolSettingsRequest, ProcessorRead,
     QueryPlanPoint, RecoveryRequest, ReplicationRequest, SettingsRequest, StreamRequest, TableMemoryRequest,
-    TaskSpaceRequest, WriterRequest,
+    TaskSpaceRequest, WaitCounterRequest, WriterRequest,
     capture_recipes::{CaptureRead, Reader},
     request_work::{compiler::CompilerLookup, page_waits::capture::PagePopulation, workers::WorkerReadScope},
 };
@@ -37,7 +37,7 @@ impl MssqlBinding {
         match read.reader() {
             Reader::Declared(name) => name.visit(Open { binding: self, read, request, approval }),
             Reader::AgentJobs => self.frozen_source::<AgentJobsRequest>(read, request, approval),
-            Reader::BackupHistory => self.frozen_source::<BackupHistoryRequest>(read, request, approval),
+            Reader::BackupHistory => self.frozen_source::<BackupHistory>(read, request, approval),
             Reader::BlockingStatements => self.held_source::<culprit_mssql::activity::reads::held::telemetry::blocking_statements::StatementRequest>(read, request, approval),
             Reader::Blocking => self.held_source::<BlockingRequest>(read, request, approval),
             Reader::CacheEntryMemory => self.frozen_source::<CacheEntryMemoryFocus>(read, request, approval),
@@ -65,7 +65,7 @@ impl MssqlBinding {
             }
             Reader::ResourceHistory => self.resource_history_source(read, request, approval),
             Reader::CompilerAdmission => self.held_source::<CompilerLookup>(read, request, approval),
-            Reader::Counters => self.frozen_source::<CounterRead>(read, request, approval),
+            Reader::Counters => self.frozen_source::<WaitCounterRequest>(read, request, approval),
             Reader::CurrentExecutionProfile => self.held_source::<NativeExecutionFocus>(read, request, approval),
             Reader::CurrentRequestWork => self.held_source::<NativeRequestOrigin>(read, request, approval),
             Reader::FullTextPopulations => self.frozen_source::<MssqlFullTextPopulationTarget>(read, request, approval),

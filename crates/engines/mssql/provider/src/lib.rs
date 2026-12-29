@@ -124,7 +124,7 @@ pub use culprit_mssql_knowledge::{
         resources::{GrantRequest, TaskSpaceRequest},
     },
     agent_jobs::reads::inventory::AgentJobsRequest,
-    backup_history::reads::BackupHistoryRequest,
+    backup_history::reads::BackupHistory,
     capture_recipes,
     catalog::{
         capture::CatalogRead,
@@ -143,7 +143,7 @@ pub use culprit_mssql_knowledge::{
     replication::reads::capture::ReplicationRequest,
     request_work::{self, execution_profile::NativeExecutionFocus},
     resources::{
-        counter_capture::CounterRead, processor_capture::ProcessorRead,
+        counter_capture::WaitCounterRequest, processor_capture::ProcessorRead,
         reads::history::pool::settings::capture::PoolSettingsRequest,
     },
     session::{FrozenDeclaration, FrozenRequest, Opening, StreamRequest},

@@ -179,7 +179,7 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
 
     let substitute = "embedding-native-memory-source";
     row.source = substitute.into();
-    assert!(row.is_valid(), "source names are not native fact semantics");
+    assert!(!row.is_valid(), "the row is from the source that its read declares, and from no other one");
     let record = TelemetryRecord::Operational(row);
     assert!(
         ExportedRecord::new_in(&declared, &capture, record.clone(), engine).is_err(),
@@ -193,10 +193,7 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
     snapshot.sources[0].source = substitute.into();
     let error = ExportedRecord::new_in(&substituted, &capture, record, engine)
         .expect_err("substituting both the row and its coverage cannot change the native source of this dataset");
-    assert_eq!(
-        error.diagnostic().unwrap().locator_in_test(),
-        Some("telemetry.export.mssql_operational_row_matches_dataset")
-    );
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.cached_sample_matches"));
 }
 
 #[test]

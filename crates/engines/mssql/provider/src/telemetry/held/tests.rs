@@ -6,7 +6,7 @@ use crate::resources::test_support::FakeRead;
 use crate::telemetry::frozen::tests as frozen;
 use crate::telemetry::history_tests::declared as history;
 use crate::telemetry::resources::declared as resources;
-use crate::telemetry::streamed::tests::{declared as streamed, table_reads};
+use crate::telemetry::streamed::tests::declared as streamed;
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::activity::reads::held::fixture::{details, waiter_row};
 use culprit_mssql_knowledge::{
@@ -15,6 +15,7 @@ use culprit_mssql_knowledge::{
         resources::{GrantRequest, TaskSpaceRequest},
     },
     capture_recipes::{self, DECLARED},
+    reads::Tried,
     request_work::compiler::{CompilerLookup, CompilerRead, reads::fixture as gateways},
 };
 use culprit_protocol::{SourcePartition, recipes::RecipeSubject, request_work::RequestOrigin};
@@ -128,9 +129,9 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
     use capture_recipes::Reader;
     let shared = matches!(read.subjects, [RecipeSubject::Shared(_)]);
     match read.reader() {
-        Reader::Declared(name) => name.visit(table_reads::Play(read)).await,
+        Reader::Declared(_) => unreachable!("the Provider Roster plays what it recorded"),
         Reader::AgentJobs => frozen::agent_jobs(read).await,
-        Reader::BackupHistory => frozen::backup_history(read).await,
+        Reader::BackupHistory => unreachable!("the Provider Roster plays what it recorded"),
         Reader::ChangeCapture => frozen::change_capture(read).await,
         Reader::NativeFailures => frozen::native_failures(read).await,
         Reader::Replication => frozen::replication(read).await,
@@ -204,7 +205,8 @@ const REPORTS_BY_PLATFORM: &str = "mssql.replication";
 #[tokio::test]
 async fn a_declared_recipe_sends_and_reports_only_what_its_row_says() {
     let mut wrong = Vec::new();
-    for read in DECLARED {
+    // The Provider Roster asks the same of every read that has a recording.
+    for read in DECLARED.iter().filter(|read| Tried::of(read.id).is_none()) {
         let declared = read.sql.templates(&budget(read)).unwrap();
         let mut sent = Vec::new();
         // The panic's own message says what the script lacks.

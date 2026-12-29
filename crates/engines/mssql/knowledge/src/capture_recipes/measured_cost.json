@@ -1,7 +1,6 @@
 {"server": "16.0.4335.5 Developer Edition (64-bit)", "measured_on": "2026-12-27", "emulated_cpu": true, "reads": {
   "mssql.activity": {"not_measured": "not measured yet"},
   "mssql.agent-jobs": {"not_measured": "not measured yet"},
-  "mssql.backup-history": {"not_measured": "not measured yet"},
   "mssql.blocking": {"statements": "d9238364c3b52cd2ecf919d3461ac916e367e7d69a9c3d084ddaf15a79a7db58", "sizes": {"small": {"statements": 13, "cpu_ms": 254, "duration_ms": 1383, "logical_reads": 24959, "physical_reads": 0, "cold_physical_reads": 752, "log_bytes": 0, "cold_log_bytes": 242, "tempdb_log_bytes": 54046, "bytes": 49742, "grant_kb": 0, "asked_grant_kb": 0, "price": 0, "spills": 0, "tempdb_kb": 64, "workers": 1, "locks_application_tables": false, "answered": true}}},
   "mssql.blocking-statements": {"statements": "f6ef36fabf5c68049c0f4413953ccba5a6eb149fe3320c6b984ebb3178c9922b", "sizes": {"small": {"statements": 7, "cpu_ms": 136, "duration_ms": 170, "logical_reads": 15941, "physical_reads": 8, "cold_physical_reads": 553, "log_bytes": 0, "cold_log_bytes": 0, "tempdb_log_bytes": 20676, "bytes": 2115, "grant_kb": 0, "asked_grant_kb": 0, "price": 0, "spills": 0, "tempdb_kb": 64, "workers": 1, "locks_application_tables": false, "answered": true}}},
   "mssql.cache-entry-memory": {"not_measured": "only Azure SQL Database answers it"},
@@ -33,7 +32,6 @@
   "mssql.instance-activity": {"not_measured": "not measured yet"},
   "mssql.instance-wait-counters": {"not_measured": "not measured yet"},
   "mssql.managed-instance-resource-history": {"not_measured": "only a managed instance answers it"},
-  "mssql.memory-failures": {"not_measured": "only Azure SQL Database answers it"},
   "mssql.native-failures": {"not_measured": "not measured yet"},
   "mssql.numa-nodes": {"not_measured": "not measured yet"},
   "mssql.objects": {"not_measured": "not measured yet"},

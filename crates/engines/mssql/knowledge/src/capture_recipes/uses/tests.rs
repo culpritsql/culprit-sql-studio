@@ -1,6 +1,6 @@
 use super::*;
-use crate::capture_recipes::{CaptureLimit, CaptureRead, DECLARED, Reader};
-use crate::reads;
+use crate::capture_recipes::{CaptureLimit, CaptureRead, DECLARED};
+use crate::reads::{self, Tried};
 use Most::{AtMost, StatedNone, Unmeasured};
 use culprit_protocol::{CollectionBudget, declared_read_fingerprint};
 use std::collections::BTreeMap;
@@ -87,13 +87,10 @@ fn judged(says: Most, measured: Option<u32>) -> Option<String> {
 /// A read of the table says itself why nobody measured it, and then no numbers are recorded for it.
 fn recorded(read: &CaptureRead, measured: &Measured) -> Option<Read> {
     let recorded = measured.reads.get(read.id).cloned();
-    match read.reader() {
-        Reader::Declared(name) => match name.recipe().cost {
-            reads::Cost::Measured(_) => recorded,
-            reads::Cost::Unmeasured(reason) => {
-                Some(Read { not_measured: Some(reason.into()), ..recorded.unwrap_or_default() })
-            }
-        },
+    match Tried::of(read.id).map(|read| read.cost) {
+        Some(reads::Cost::Unmeasured(reason)) => {
+            Some(Read { not_measured: Some(reason.into()), ..recorded.unwrap_or_default() })
+        }
         _ => recorded,
     }
 }

@@ -1,16 +1,32 @@
 //! Reads whose rows come in pages, so the capture can have more of them than fit into memory.
 use super::Listed;
+use crate::dataset::{DatasetFacts, LocalResourceRead};
 use crate::session::{Opening, StreamDeclaration, StreamHolder, StreamRequest};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, recipes::RecipeSubject};
 use std::marker::PhantomData;
 
 pub trait PagedRead: Listed {
     type Header: PageOpening;
     /// The body that proves the owner, asks for the pages and says at the end whether they are all.
-    type Stream: StreamDeclaration<Header = Self::Header, Row = Self::Row> + 'static;
+    type Stream: StreamDeclaration<Header = Self::Header, Row = Self::Row> + PagesOfOneOwner + 'static;
     fn stream(opening: Opening) -> Self::Stream;
     /// Whether the row says everything that its entry has. One that doesn't makes the capture incomplete.
     fn is_whole(row: &Self::Row) -> bool;
+}
+
+/// The body of a paged read, by what it proves.
+pub trait PagesOfOneOwner {
+    /// Which process may answer for the database, so that the capture names both.
+    fn answered_by() -> Option<LocalResourceRead>;
+}
+
+/// Every body proves a database.
+pub(super) const fn is_sound<R: PagedRead>() -> bool {
+    matches!(R::RECIPE.subjects, [RecipeSubject::Database])
+}
+
+pub(super) fn facts<R: PagedRead>() -> DatasetFacts {
+    DatasetFacts::of_plain_rows(R::RECIPE.subjects, R::Stream::answered_by(), R::READ_BY)
 }
 
 /// What is known when the first page comes.

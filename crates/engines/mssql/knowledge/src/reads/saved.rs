@@ -1,7 +1,7 @@
 //! Which saved rows a capture of a declared read may hold.
 use super::{DeclaredRead, Process};
 use crate::{facts::MssqlFact, plan_capture::cache::CacheSource};
-use culprit_protocol::{DatasetFields, ObservedSample, SourcePartition};
+use culprit_protocol::{CollectionTarget, DatasetFields, ObservedSample, SourcePartition, recipes::RecipeSubject};
 
 impl DeclaredRead {
     fn of_capture(source: &impl CacheSource) -> Option<Self> {
@@ -9,15 +9,26 @@ impl DeclaredRead {
         Self::ALL.iter().copied().find(|read| *dataset == read.dataset().into())
     }
 
-    /// Whether the capture is what the read saves: all rows of one database of one server, under the name of the read.
+    /// Whether this is a database, a server or an elastic pool of SQL Server, whichever the read asks about.
+    pub(crate) fn asks_about(self, target: &CollectionTarget) -> bool {
+        target.engine() == crate::ID
+            && self.recipe().subjects.iter().any(|subject| match (subject, target) {
+                (RecipeSubject::Database, CollectionTarget::Database(_)) => true,
+                (RecipeSubject::Shared(kind), CollectionTarget::Shared(resource)) => *kind == resource.kind,
+                _ => false,
+            })
+    }
+
+    /// Whether the capture is what the read saves: all rows of one owner that the read asks. It's called after the read, or
+    /// after its only source.
     pub(crate) fn took(self, source: &impl CacheSource) -> bool {
         let (target, partition) = source.target_partition();
         Self::of_capture(source) == Some(self)
-            && source.source_name() == self.capture()
+            && [self.capture(), self.source()].contains(&source.source_name())
             && source.is_plain()
             && target.is_valid()
-            && target.database().is_some_and(|database| database.engine == crate::ID)
-            && match self.recipe().process {
+            && self.asks_about(target)
+            && match self.saved().process {
                 Process::Required => matches!(partition, SourcePartition::InstanceLocal { .. }),
                 Process::IfKnown => true,
             }

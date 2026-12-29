@@ -1,8 +1,5 @@
 //! Native telemetry statements, including the read variants chosen by capability discovery.
-use crate::activity::reads::IdentityDetail;
 use crate::catalog::reads::settings;
-use crate::local_source::{self, Detail};
-use crate::memory_failures;
 use crate::operations::reads::{
     Kind, log, open_transactions, queues,
     version_store::{self, persistent},
@@ -47,10 +44,6 @@ fn version_cleanup() -> Vec<String> {
     ]
 }
 
-pub(crate) fn memory_failures() -> Vec<String> {
-    vec![memory_failures::PLATFORM_SQL.to_owned(), memory_failures::history_sql()]
-}
-
 pub(crate) fn process_cpu() -> Vec<String> {
     vec![processors::topology_sql(true), cpu::native::pool_sql(), cpu::native::history_sql()]
 }
@@ -77,14 +70,6 @@ pub(crate) fn agent_jobs() -> Vec<String> {
         crate::resources::instance::pressure::instance_pressure_sql(),
     ]);
     statements
-}
-
-pub(crate) fn backup_history() -> Vec<String> {
-    use crate::backup_history::{MssqlBackupHistoryProfile as Profile, history_sql, metadata_sql};
-    let profiles = [Profile::AzureSqlDatabase, Profile::SqlServerMsdb];
-    let mut statements = vec![local_source::query(IdentityDetail::Endpoint, Detail::Authority)];
-    statements.extend(profiles.into_iter().flat_map(|profile| [metadata_sql(profile), history_sql(profile)]));
-    under_load(statements)
 }
 
 /// What the event session of the whole server kept.

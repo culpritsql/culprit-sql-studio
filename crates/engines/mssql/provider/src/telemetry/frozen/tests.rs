@@ -9,7 +9,6 @@ use crate::{
 use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::{
     agent_jobs::reads::inventory::AgentJobsRequest,
-    backup_history::reads::BackupHistoryRequest,
     catalog::reads::settings::capture::SettingsRequest,
     local_point::LocalPoint,
     native_failures::reads::NativeFailuresRequest,
@@ -17,7 +16,7 @@ use culprit_mssql_knowledge::{
     query_store::snapshot::QueryPlanPoint,
     replication::reads::capture::ReplicationRequest,
     resources::reads::history::pool::settings::capture::PoolSettingsRequest,
-    resources::{counter_capture::CounterRead, processor_capture::ProcessorRead},
+    resources::{counter_capture::WaitCounterRequest, processor_capture::ProcessorRead},
     safety::{Admission, Owner},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject};
@@ -130,17 +129,13 @@ pub(in crate::telemetry) async fn pool_settings(read: &CaptureRead) -> Vec<Captu
 }
 
 pub(in crate::telemetry) async fn counters(read: &CaptureRead) -> Vec<Captured> {
-    use crate::telemetry::state::{memory_failure_tests, pool_current, shared_tests, tests, wait_counters};
-    let failures = read.id == "mssql.memory-failures";
+    use crate::telemetry::state::{pool_current, shared_tests, tests, wait_counters};
     let script = |owner| match owner {
-        Owner::Instance if failures => (shared_tests::subject(), vec![memory_failure_tests::instance_replies()]),
         Owner::Instance => (shared_tests::subject(), vec![wait_counters::tests::replies(3)]),
-        Owner::Pool => (memory_failure_tests::subject(), vec![memory_failure_tests::pool_replies()]),
         Owner::CurrentPool => (pool_current::tests::subject(), vec![pool_current::tests::replies()]),
         _ => (CollectionSubject::Database, vec![tests::point_replies(Ok(vec![pool_current::tests::wait()]))]),
     };
-    let request = if failures { CounterRead::MemoryFailures } else { CounterRead::Waits };
-    captured(read, request, script, |frame| vec![frame.coverage.source.clone()]).await
+    captured(read, WaitCounterRequest, script, |frame| vec![frame.coverage.source.clone()]).await
 }
 
 pub(in crate::telemetry) async fn processors(read: &CaptureRead) -> Vec<Captured> {
@@ -229,15 +224,6 @@ pub(in crate::telemetry) async fn agent_jobs(read: &CaptureRead) -> Vec<Captured
         ("Azure SQL Database", CollectionSubject::Database, azure()),
     ];
     servers(read, AgentJobsRequest, scripts, |frame| frame.sources.iter().map(|row| row.source.clone()).collect()).await
-}
-
-pub(in crate::telemetry) async fn backup_history(read: &CaptureRead) -> Vec<Captured> {
-    use culprit_mssql_knowledge::backup_history::fixture::{azure_row, msdb_row};
-    let scripts = vec![
-        ("a server", CollectionSubject::Database, backup_history::replies(3, vec![msdb_row()])),
-        ("Azure SQL Database", CollectionSubject::Database, backup_history::replies(5, vec![azure_row()])),
-    ];
-    servers(read, BackupHistoryRequest, scripts, |frame| vec![frame.coverage.source.clone()]).await
 }
 
 pub(in crate::telemetry) async fn change_capture(read: &CaptureRead) -> Vec<Captured> {

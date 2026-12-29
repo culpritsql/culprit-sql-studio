@@ -20,7 +20,7 @@ insert = "pub mod security_predicates;"
 name = "table"
 file = "crates/engines/mssql/knowledge/src/reads.rs"
 within = "        $take! {"
-after = "                => MssqlStatementGrants(crate::plan_cache::grants::StatementGrantStatistics);"
+after = "                    => MssqlStatementGrants(crate::plan_cache::grants::StatementGrantStatistics);"
 insert = """
-            SecurityPredicates = point crate::catalog::reads::security_predicates::SecurityPredicates
-                => MssqlSecurityPredicate(crate::catalog::reads::security_predicates::MssqlSecurityPredicate);"""
+                SecurityPredicates = point crate::catalog::reads::security_predicates::SecurityPredicates
+                    => MssqlSecurityPredicate(crate::catalog::reads::security_predicates::MssqlSecurityPredicate);"""

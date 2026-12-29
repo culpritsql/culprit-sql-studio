@@ -35,11 +35,11 @@ pub(crate) fn platforms(server: PlatformCapabilities) -> &'static [&'static str]
 #[cfg(test)]
 mod tests;
 
-pub(crate) const SINCE_2022: &str = "SQL Server 2022+";
+pub const SINCE_2022: &str = "SQL Server 2022+";
 pub(crate) const BEFORE_2022: &str = "SQL Server 2012-2019";
-pub(crate) const MANAGED_INSTANCE: &str = "Azure SQL Managed Instance";
-pub(crate) const AZURE: &str = "Azure SQL Database";
-const ELASTIC_POOL: &str = "Azure SQL elastic pool";
+pub const MANAGED_INSTANCE: &str = "Azure SQL Managed Instance";
+pub const AZURE: &str = "Azure SQL Database";
+pub const ELASTIC_POOL: &str = "Azure SQL elastic pool";
 const BASIC: &str = "Basic";
 const S0: &str = "S0";
 const S1: &str = "S1";
@@ -92,7 +92,7 @@ pub(crate) const HAS_SHOWPLAN: &str = database_right!("'SHOWPLAN'");
 /// What every login may read. Nobody can say what one lacks that the server refuses it.
 pub const OPEN: &[DeclaredRight] = &[];
 /// Without this one the catalog leaves out the objects that the login may not see, and says nothing.
-pub(crate) const EVERY_OBJECT: &str = "VIEW DEFINITION";
+pub const EVERY_OBJECT: &str = "VIEW DEFINITION";
 /// Objects and columns of the database.
 pub const DEFINITION: &[DeclaredRight] = &[DeclaredRight::to_every_row(EVERY_OBJECT)];
 /// The audits of the server and their specifications. Azure SQL Database keeps its setting outside the database.

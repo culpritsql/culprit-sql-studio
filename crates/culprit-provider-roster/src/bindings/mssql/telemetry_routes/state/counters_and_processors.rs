@@ -25,20 +25,6 @@ pub(in super::super) fn pool_memory_failure_replies(after: NativeRow) -> Replies
     ]
 }
 
-pub(in super::super) fn instance_memory_failure_replies() -> Replies {
-    let managed = |at: &str| replace(&scripted::metadata_of(8), &[("observed_at", Val::Text(at.into()))]);
-    vec![
-        Ok(vec![managed("2020-01-01T06:02:00Z")]),
-        Ok(vec![instance_epoch(100)]),
-        Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
-        Ok(vec![edition(8)]),
-        Ok(vec![oom_row()]),
-        Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
-        Ok(vec![managed("2020-01-01T06:02:02Z")]),
-        Ok(vec![instance_epoch(100)]),
-    ]
-}
-
 pub(in super::super) fn instance_wait_replies(edition: i64) -> Replies {
     let member =
         |edition: i64, at: &str| replace(&scripted::metadata_of(edition), &[("observed_at", Val::Text(at.into()))]);

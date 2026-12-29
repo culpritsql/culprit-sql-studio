@@ -6,8 +6,9 @@ use crate::{
         sql::CatalogWindow,
     },
     database_identity::{GovernanceProjection, acquisition::DatabaseAcquisition, profile},
+    dataset::LocalResourceRead,
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
-    reads::WithoutRights,
+    reads::{PagesOfOneOwner, WithoutRights},
     resources::reads::admission::admit_resources,
     row::{NativeRow, RowError, decode_rows, invalid_data},
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime, clock},
@@ -118,6 +119,12 @@ impl<D: CatalogRecipe> CatalogCapture<D> {
         self.observed.as_ref().ok_or_else(invalid_data)
     }
 }
+impl<D: CatalogRecipe> PagesOfOneOwner for CatalogCapture<D> {
+    fn answered_by() -> Option<LocalResourceRead> {
+        Some(LocalResourceRead::Catalog)
+    }
+}
+
 #[async_trait::async_trait]
 impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
     type Header = CatalogHeader;

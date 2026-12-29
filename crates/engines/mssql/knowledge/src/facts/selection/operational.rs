@@ -37,19 +37,15 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         target: &culprit_protocol::CollectionTarget,
         sample: &culprit_protocol::ObservedSample<'_>,
     ) -> bool {
-        use crate::{memory_failures::MemoryFailureSnapshot, read_sources, source_read::logical::LogicalRead};
+        use crate::source_read::logical::LogicalRead;
         if !sample.is_plain() {
             return false;
         }
         let source = sample.source.as_str();
         if let Some(read) = DeclaredRead::of(dataset) {
-            return self.declared_read() == Some(read) && source == read.source() && target.database().is_some();
+            return self.declared_read() == Some(read) && source == read.source() && read.asks_about(target);
         }
         match (dataset, self) {
-            (MssqlDataset::MemoryFailures, Self::MssqlOutOfMemory(_)) => {
-                source == read_sources::resources::MEMORY_FAILURES.id
-                    && MemoryFailureSnapshot::retained_resource(target).is_some()
-            }
             (MssqlDataset::QueryCompilation, Self::MssqlQueryCompilation(_)) => {
                 source == LogicalRead::QueryCompilation.source() && target.database().is_some()
             }
@@ -62,7 +58,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 datasets_of_reads!()
                 | MssqlDataset::Cdc
                 | MssqlDataset::ChangeFeed
-                | MssqlDataset::BackupHistory
                 | MssqlDataset::ColumnstoreRowgroups
                 | MssqlDataset::TableMemory
                 | MssqlDataset::FullTextPopulations
@@ -80,7 +75,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 | MssqlDataset::PageWaitWriters
                 | MssqlDataset::PageTaskHolders
                 | MssqlDataset::TaskSpace
-                | MssqlDataset::MemoryFailures
                 | MssqlDataset::QueryCompilation
                 | MssqlDataset::CompilerAdmission
                 | MssqlDataset::WorkerStarvation
