@@ -167,7 +167,7 @@ def fixed_sample(package, rules):
 
 
 def is_test(path):
-    return "/tests/" in path or path.endswith("tests.rs") or "/test_" in path
+    return "/tests/" in path or path.endswith(("tests.rs", "/fixture.rs", "/fixtures.rs")) or "/test_" in path
 
 
 def git(*args):

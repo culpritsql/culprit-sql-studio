@@ -255,6 +255,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_longer_text_loses_its_end() {
+        let whole = DefinitionPayload::from_redacted_text("SELECT größe".into());
+        for most in [14, 15] {
+            let mut kept = whole.clone();
+            kept.cut_to(most);
+            assert_eq!(kept, whole, "{most} bytes are enough");
+        }
+        // The ß takes the bytes 11 and 12, so a cut inside it leaves it out.
+        for (most, left) in [(13, "SELECT größ"), (12, "SELECT grö")] {
+            let mut cut = whole.clone();
+            cut.cut_to(most);
+            assert_eq!(cut, DefinitionPayload::from_redacted_text(left.into()).with_cut(true));
+            assert!(cut.is_valid());
+        }
+    }
+
+    #[test]
     fn only_the_current_redactor_can_author_a_saved_definition() {
         assert_eq!(REDACTION_VERSION, 2);
         let payload = DefinitionPayload::from_redacted_text("SELECT ?".into());
