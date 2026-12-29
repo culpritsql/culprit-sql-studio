@@ -1,0 +1,20 @@
+name: Clocks of new SQL Servers
+on:
+  push:
+    branches: [ci/clock-starts]
+permissions:
+  contents: read
+jobs:
+  starts:
+    name: Machine ${{ matrix.machine }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: lscpu | grep 'Model name' && python3 -B dev/buffers.py
