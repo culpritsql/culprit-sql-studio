@@ -1,0 +1,60 @@
+//! What a case asks a recorded server. Most questions are about a request that a poll saw, so their recordings begin with
+//! that poll.
+use super::*;
+use crate::bindings::mssql::native_captures::{
+    OwnedCaptures,
+    questions::{question, this_server},
+};
+use culprit_mssql::capture_recipes::Selects;
+
+/// What a collector without a budget of its own asks this read.
+pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> CollectionRequest {
+    let recipe = crate::mssql::declaration().recipes.into_iter().find(|recipe| recipe.id == read.id).unwrap();
+    let subject = server.subject.clone();
+    match (read.selects, read.reader()) {
+        (_, Reader::Declared(name)) => name.visit(Question { recipe: &recipe, subject }),
+        (Selects::Question(_) | Selects::Focused(_) | Selects::Blocking | Selects::CurrentRequestWork, _) => {
+            asked_after_a_poll(&recipe, server).await
+        }
+        _ => scheduled::request(&recipe, subject),
+    }
+}
+
+struct Question<'a> {
+    recipe: &'a RecipeDescriptor,
+    subject: CollectionSubject,
+}
+
+impl ReadVisitor for Question<'_> {
+    type Output = CollectionRequest;
+
+    fn point<R: PointRead>(self) -> CollectionRequest {
+        scheduled::request(self.recipe, self.subject)
+    }
+
+    fn paged<R: PagedRead>(self) -> CollectionRequest {
+        scheduled::request(self.recipe, self.subject)
+    }
+
+    fn selected<R: SelectedRead>(self) -> CollectionRequest {
+        CollectionRequest {
+            subject: self.subject,
+            selection: crate::mssql::selections::about::<R>(R::recorded_target()),
+            budget: CollectionBudget::default().intersection(&self.recipe.budget),
+        }
+    }
+}
+
+async fn asked_after_a_poll(recipe: &RecipeDescriptor, server: &Recorded) -> CollectionRequest {
+    let connected = || server.provider(None).0;
+    let whole = match &server.subject {
+        CollectionSubject::Shared { .. } => Some(this_server(connected).await.unwrap()),
+        _ => None,
+    };
+    let mut case = OwnedCaptures::new(connected()).unwrap();
+    let asked = question(&mut case, recipe, whole.as_ref(), &Value::Null).await;
+    let (subject, selection) = asked.unwrap_or_else(|error| {
+        panic!("{} on {:?}: the recording leads to no question: {error:?}", recipe.id, server.product)
+    });
+    CollectionRequest { subject, selection, budget: CollectionBudget::default().intersection(&recipe.budget) }
+}

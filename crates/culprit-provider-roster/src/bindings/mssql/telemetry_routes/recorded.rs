@@ -1,9 +1,11 @@
 //! Plays each read of SQL Server's table against the servers that its declaration recorded, opened as the host opens it, and
 //! checks what every read has to keep. So a new read needs no test here.
+mod asked;
 mod parts;
 
 use super::{scheduled::capture, *};
 use crate::mssql::MssqlFact;
+use asked::request;
 use culprit_core::facts::EngineFact;
 use culprit_model::{Error, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
 use culprit_mssql::{
@@ -29,48 +31,13 @@ struct Played {
     asked: Asked,
 }
 
-/// What a collector without a budget of its own asks this read.
-fn request(read: &CaptureRead, subject: CollectionSubject) -> CollectionRequest {
-    let recipes = crate::mssql::declaration().recipes;
-    let recipe = recipes.iter().find(|recipe| recipe.id == read.id).unwrap();
-    match read.reader() {
-        Reader::Declared(name) => name.visit(Question { recipe, subject }),
-        _ => scheduled::request(recipe, subject),
-    }
-}
-
-struct Question<'a> {
-    recipe: &'a RecipeDescriptor,
-    subject: CollectionSubject,
-}
-
-impl ReadVisitor for Question<'_> {
-    type Output = CollectionRequest;
-
-    fn point<R: PointRead>(self) -> CollectionRequest {
-        scheduled::request(self.recipe, self.subject)
-    }
-
-    fn paged<R: PagedRead>(self) -> CollectionRequest {
-        scheduled::request(self.recipe, self.subject)
-    }
-
-    fn selected<R: SelectedRead>(self) -> CollectionRequest {
-        CollectionRequest {
-            subject: self.subject,
-            selection: crate::mssql::selections::about::<R>(R::recorded_target()),
-            budget: CollectionBudget::default().intersection(&self.recipe.budget),
-        }
-    }
-}
-
-async fn play(read: &CaptureRead, server: &Recorded, lacks: Option<&Lacks>) -> Played {
-    let request = request(read, server.subject.clone());
+async fn play(read: &CaptureRead, request: &CollectionRequest, server: &Recorded, lacks: Option<&Lacks>) -> Played {
     let (provider, asked) = server.provider(lacks);
-    let source = MssqlBinding::bind(provider).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
+    let source = MssqlBinding::bind(provider).telemetry_source(TelemetryRequest::Ordinary(request));
+    let source = source.unwrap_or_else(|error| panic!("{} of {:?} isn't opened: {error:?}", read.id, server.product));
     // As the host does. So a refusal names the right that the declaration has for it.
     let mut source = culprit_read::with_declared_rights(source, read.rights);
-    let answer = AssertUnwindSafe(capture(source.as_mut(), &request)).catch_unwind().await;
+    let answer = AssertUnwindSafe(capture(source.as_mut(), request)).catch_unwind().await;
     // The panic's own message says which answer the recording lacks.
     let answer = answer.unwrap_or_else(|_| panic!("{} can't be read from {:?}", read.id, server.product));
     assert_eq!(source.close().await, SourceShutdown::Quiescent, "{}", read.id);
@@ -92,11 +59,11 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
     let mut wrong = Vec::new();
     for (read, servers) in recorded() {
         let id = read.id;
-        let declared = read.sql.templates(&request(read, CollectionSubject::Database).budget).unwrap();
+        let declared = read.sql.templates(&request(read, &servers[0]).await.budget).unwrap();
         let (mut sent, mut filled, mut masked) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         for server in servers {
             let on = format!("{id} on {:?}", server.product);
-            let played = play(read, &server, None).await;
+            let played = play(read, &request(read, &server).await, &server, None).await;
             let (capture, records) = played.answer.unwrap_or_else(|error| panic!("{on}: {error:?}"));
             let sources: BTreeSet<_> = coverage(&capture).iter().map(|source| source.source.as_str()).collect();
             if sources != read.sources.iter().copied().collect() {
@@ -257,9 +224,11 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
         let mut needed = BTreeSet::new();
         let mut parts: Vec<_> = Tried::of(read.id).unwrap().parts.iter().collect();
         for server in servers {
+            // Both answers are to one question.
+            let request = request(read, &server).await;
             for lacks in server.rights(read) {
                 let on = format!("{} on {:?} without {}", read.id, server.product, lacks.right);
-                let played = play(read, &server, Some(&lacks)).await;
+                let played = play(read, &request, &server, Some(&lacks)).await;
                 if !played.asked.withheld {
                     idle.insert((server.product, lacks.right));
                     continue;
@@ -268,7 +237,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                 withheld += 1;
                 if let Needed::ByAPart(part) = lacks.needed {
                     parts.retain(|other| !std::ptr::eq(*other, part));
-                    let whole = Seen::in_answer(&play(read, &server, None).await.answer.unwrap());
+                    let whole = Seen::in_answer(&play(read, &request, &server, None).await.answer.unwrap());
                     let missing = match &played.answer {
                         Ok(answer) => parts::check(&whole, &Seen::in_answer(answer), part.lacks, &lacks.right),
                         Err(error) => vec![format!("fails with {error:?}, although only a part is missing")],
@@ -314,7 +283,7 @@ const OF_OBJECTS: [&str; 3] = ["sys.objects", "sys.tables", "sys.indexes"];
 async fn a_read_declares_the_rights_that_the_server_does_not_refuse() {
     let mut wrong = Vec::new();
     for (read, servers) in recorded() {
-        let budget = request(read, servers[0].subject.clone()).budget;
+        let budget = request(read, &servers[0]).await.budget;
         let reads_objects = read.sql.templates(&budget).unwrap().iter().any(|sql| {
             sql.split(|letter: char| !letter.is_ascii_alphanumeric() && !"._".contains(letter))
                 .any(|word| OF_OBJECTS.contains(&word))
@@ -324,12 +293,13 @@ async fn a_read_declares_the_rights_that_the_server_does_not_refuse() {
             wrong.push(format!("{} reads objects and doesn't declare {}", read.id, Lacks::DEFINITION));
         }
         for server in servers {
-            let whole = play(read, &server, None).await;
+            let request = request(read, &server).await;
+            let whole = play(read, &request, &server, None).await;
             let seen = |played: Played| played.answer.as_ref().map(Seen::in_answer).ok();
             let undeclared = server.undeclared(read, &whole.asked.sent);
             let whole = seen(whole);
             for lacks in undeclared {
-                if seen(play(read, &server, Some(&lacks)).await) != whole {
+                if seen(play(read, &request, &server, Some(&lacks)).await) != whole {
                     wrong.push(format!("{} on {:?} needs {}", read.id, server.product, lacks.right));
                 }
             }

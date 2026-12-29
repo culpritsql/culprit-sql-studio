@@ -24,7 +24,7 @@ use culprit_mssql_knowledge::{
     safety::{Admission, Owner},
     session::{CLOCK, scripted::refusal},
 };
-use culprit_protocol::CollectionSubject;
+use culprit_protocol::{CollectionSubject, recipes::RecipeSubject};
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex},
@@ -36,6 +36,12 @@ pub enum Product {
     SqlServer,
     ManagedInstance,
     AzureDatabase,
+    /// Its requests say how much they read from page servers.
+    Hyperscale,
+    /// An older one, whose requests don't say it.
+    HyperscaleWithoutPageReads,
+    /// A database whose service tier the login can't see.
+    HiddenTier,
     ElasticPool,
 }
 
@@ -43,8 +49,22 @@ impl Product {
     const fn edition(self) -> i64 {
         match self {
             Self::SqlServer => 3,
-            Self::AzureDatabase | Self::ElasticPool => 5,
+            Self::AzureDatabase
+            | Self::Hyperscale
+            | Self::HyperscaleWithoutPageReads
+            | Self::HiddenTier
+            | Self::ElasticPool => 5,
             Self::ManagedInstance => 8,
+        }
+    }
+
+    /// Its answer to [`page_server_reads::CAPABILITY`](culprit_mssql_knowledge::activity::reads::page_server_reads).
+    const fn page_server_reads(self) -> i64 {
+        match self {
+            Self::SqlServer | Self::ManagedInstance | Self::AzureDatabase | Self::ElasticPool => 0,
+            Self::Hyperscale => 1,
+            Self::HiddenTier => 2,
+            Self::HyperscaleWithoutPageReads => 3,
         }
     }
 
@@ -57,7 +77,9 @@ impl Product {
         match self {
             Self::SqlServer => &[rights::SINCE_2022],
             Self::ManagedInstance => &[rights::MANAGED_INSTANCE],
-            Self::AzureDatabase => &[rights::AZURE],
+            Self::AzureDatabase | Self::Hyperscale | Self::HyperscaleWithoutPageReads | Self::HiddenTier => {
+                &[rights::AZURE]
+            }
             Self::ElasticPool => &[rights::ELASTIC_POOL, rights::AZURE],
         }
     }
@@ -94,7 +116,7 @@ impl Lacks {
     pub const DEFINITION: &'static str = rights::EVERY_OBJECT;
 
     /// What the server says instead. `None` if the login needs no such right for this statement.
-    fn answer(&self, sql: &str, proof: bool, rows: &[Rec]) -> Option<Result<Vec<Rec>, ReadError>> {
+    fn answer(&self, sql: &str, proof: bool, results: &[Vec<Rec>]) -> Option<Result<Vec<Vec<Rec>>, ReadError>> {
         // A name alone in quotes is only a question about it. In a longer text it's part of a statement that the server builds.
         let reads = |name: &str| {
             let mut texts = sql.split('\'').enumerate();
@@ -105,7 +127,12 @@ impl Lacks {
             if hides.iter().any(|hidden| matches!(hidden, Hidden::View(view) if reads(view))) {
                 return Some(Err(refusal(ErrorCode::PermissionDenied, 300)));
             }
-            return self.without(hides, sql, rows).map(Ok);
+            let kept: Vec<_> = results.iter().map(|rows| self.without(hides, sql, rows)).collect();
+            let whole = || results.iter().cloned();
+            return kept
+                .iter()
+                .any(Option::is_some)
+                .then(|| Ok(kept.into_iter().zip(whole()).map(|(kept, whole)| kept.unwrap_or(whole)).collect()));
         }
         let is_state = self.right.contains("STATE") || self.right.starts_with("##MS_");
         if self.right != Self::DEFINITION {
@@ -124,7 +151,8 @@ impl Lacks {
             .filter(|(right, _)| *right == self.right || is_state && right.ends_with("STATE"))
             .map(|(_, column)| (column, Val::Int(0)))
             .collect();
-        (!columns.is_empty()).then(|| Ok(rows.iter().map(|row| replace(row, &columns)).collect()))
+        let without = |rows: &Vec<Rec>| rows.iter().map(|row| replace(row, &columns)).collect();
+        (!columns.is_empty()).then(|| Ok(results.iter().map(without).collect()))
     }
 
     /// The same rows without the part. `None` if this statement has nothing of it.
@@ -229,21 +257,33 @@ impl Recorded {
     pub fn provider(&self, lacks: Option<&Lacks>) -> (MssqlProvider, Arc<Mutex<Asked>>) {
         let asked = Arc::new(Mutex::new(Asked::default()));
         let (server, trace, lacks) = (self.clone(), asked.clone(), lacks.cloned());
-        let answered = move |sql: &str, _: &[_], _: usize| {
+        let answered = move |sql: &str, _: &[_], limits: &[usize]| {
             let mut trace = trace.lock().unwrap();
-            let fits = |(parts, _): &&Answer| parts.iter().all(|part| sql.contains(part));
-            // An answer without parts is for what no other one fits.
-            let (named, other): (Vec<_>, Vec<_>) = server.answers.iter().partition(|(parts, _)| !parts.is_empty());
-            let named = named.into_iter().find(fits).map(|answer| server.in_turn(answer, &trace.sent));
+            let (proof, results) = server.results(sql, limits.len(), &trace.sent);
             trace.sent.push(sql.to_owned());
-            let proof = if named.is_none() { server.proofs.iter().find(fits) } else { None };
-            let answer = named.or(proof).or_else(|| other.first().copied());
-            let (_, rows) = answer.unwrap_or_else(|| panic!("the recording has no answer for:\n{sql}"));
-            let withheld = lacks.as_ref().and_then(|lacks| lacks.answer(sql, proof.is_some(), rows));
+            let withheld = lacks.as_ref().and_then(|lacks| lacks.answer(sql, proof, &results));
             trace.withheld |= withheld.is_some();
-            (withheld.unwrap_or_else(|| Ok(rows.clone())), None)
+            (withheld.unwrap_or(Ok(results)), None)
         };
-        (scripted::scan_provider("fixture.invalid", 1433, Arc::new(answered)).unwrap(), asked)
+        (scripted::batch_provider("fixture.invalid", 1433, Arc::new(answered)).unwrap(), asked)
+    }
+
+    /// The first answer that fits, or as many of them as a batch has results. The proofs come after what the read recorded,
+    /// and an answer without parts is for what no other one fits. It also says whether the statement only proves the owner.
+    fn results(&self, sql: &str, count: usize, sent: &[String]) -> (bool, Vec<Vec<Rec>>) {
+        let fits = |(parts, _): &&Answer| !parts.is_empty() && parts.iter().all(|part| sql.contains(part));
+        let mut named = Vec::<&Answer>::new();
+        for answer in self.answers.iter().filter(fits) {
+            if !named.iter().any(|(parts, _)| *parts == answer.0) {
+                named.push(self.in_turn(answer, sent));
+            }
+        }
+        let named = named.into_iter().map(|answer| (false, answer));
+        let proofs = self.proofs.iter().filter(fits).map(|answer| (true, answer));
+        let other = self.answers.iter().filter(|(parts, _)| parts.is_empty()).map(|answer| (false, answer));
+        let found: Vec<_> = named.chain(proofs).chain(other).take(count).collect();
+        assert_eq!(found.len(), count, "the recording has no answer for:\n{sql}");
+        (found.iter().all(|(proof, _)| *proof), found.into_iter().map(|(_, (_, rows))| rows.clone()).collect())
     }
 
     /// Of the answers with the same parts, the first statement gets the first one, and the last one stays.
@@ -259,11 +299,20 @@ impl Recorded {
 }
 
 fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, CollectionSubject)> {
-    let on = |products: &[Product]| products.iter().map(|&product| (product, CollectionSubject::Database)).collect();
+    // Only a server without a database of its own is asked as an instance. The statements are the same for both.
+    let of_database = read.subjects.contains(&RecipeSubject::Database);
+    let subject = if of_database { CollectionSubject::Database } else { instance_subject() };
+    let on = |products: &[Product]| products.iter().map(|&product| (product, subject.clone())).collect();
     let mut servers: Vec<_> = match read.sql.admission {
         Admission::Endpoint(_) => on(&[Product::SqlServer]),
         Admission::Azure(_) => on(&[Product::AzureDatabase]),
-        Admission::EndpointOrAzure(_) => on(&[Product::SqlServer, Product::AzureDatabase]),
+        Admission::EndpointOrAzure(_) => on(&[
+            Product::SqlServer,
+            Product::AzureDatabase,
+            Product::Hyperscale,
+            Product::HyperscaleWithoutPageReads,
+            Product::HiddenTier,
+        ]),
         Admission::State(owners) => owners.iter().flat_map(|owner| of_owner(*owner)).collect(),
     };
     // A pool can want another right for the same read than a database of its own.
@@ -315,6 +364,13 @@ pub(in crate::telemetry) fn pool_subject() -> CollectionSubject {
     shared(SharedResourceKind::Pool, server, NativeIdentity::new("fixture-pool"))
 }
 
+/// The database, and what some reads ask with it.
+fn database(edition: i64) -> Rec {
+    let database = local(edition, AT);
+    let allowed = ["page_info_available", "page_permission", "task_space_permission"].map(|name| (name, Val::Int(1)));
+    Rec::new(database.columns().map(|(name, value)| (name, value.clone())).chain(allowed))
+}
+
 /// What proves the server, the database or the pool, its clock and the load. Every read asks for them in the same way,
 /// and all at one time.
 fn proofs(product: Product) -> Vec<Answer> {
@@ -324,7 +380,7 @@ fn proofs(product: Product) -> Vec<Answer> {
     vec![
         (&[AUTHORITY_CHECKS[0]], at_the_proof(&server)),
         (&[AUTHORITY_CHECKS[1]], vec![epoch(100)]),
-        (&["AS catalog_database_id,sd.name AS catalog_database_name"], at_the_proof(&local(product.edition(), AT))),
+        (&["AS catalog_database_id,sd.name AS catalog_database_name"], at_the_proof(&database(product.edition()))),
         (&["sys.dm_db_resource_stats"], vec![pressure(false)]),
         (&["sys.dm_elastic_pool_resource_stats"], vec![crate::resources::pool::test_support::pressure(AT)]),
         (&["scheduler_population_rows"], at_the_proof(&instance_pressure_row())),
@@ -341,16 +397,30 @@ fn proofs(product: Product) -> Vec<Answer> {
 
 /// A recorded row as this server has it: with the number of its database, its own release and its clock.
 fn on(product: Product, row: &Rec) -> Rec {
-    let here: Vec<_> = row.columns().map(|(name, value)| (name, value_on(product, name, value))).collect();
+    let mut here: Vec<_> = row.columns().map(|(name, value)| (name, value_on(product, name, value))).collect();
+    let has = |column: &str| row.columns().any(|(name, _)| name == column);
+    // Every row about a request says which server and database it's from.
+    if has("database_wide") {
+        if !has(PAGE_SERVERS) {
+            here.push((PAGE_SERVERS, Val::Int(product.page_server_reads())));
+        }
+        if product.edition() != 5 {
+            here.retain(|(name, _)| *name != "replica_id");
+            here.push(("replica_id", Val::Null));
+        }
+    }
     Rec::new(here)
 }
+
+const PAGE_SERVERS: &str = "request_page_server_read_capability";
 
 fn value_on(product: Product, column: &str, recorded: &Val) -> Val {
     match column {
         "edition" | "engine_edition" => Val::Int(product.edition()),
         "major" if matches!(recorded, Val::Int(_)) => Val::Int(product.major()),
         "major" => Val::Text(product.major().to_string()),
-        "observed_at" => Val::Text(AT.into()),
+        "observed_at" | "profiles_observed_from" => Val::Text(AT.into()),
+        PAGE_SERVERS => Val::Int(product.page_server_reads()),
         // The rows of the catalog come from a database with another number.
         "database_id" if *recorded == Val::Int(5) => Val::Int(RECORDED_DATABASE),
         _ => recorded.clone(),
