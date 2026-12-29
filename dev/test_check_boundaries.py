@@ -204,6 +204,17 @@ class InFolder(unittest.TestCase):
         return path
 
 
+def of_package(check, folder, source, **modules):
+    """What the check says of a package that has only this code, in its `lib.rs` and in these modules."""
+    with tempfile.TemporaryDirectory() as temporary:
+        package = (root := Path(temporary)) / "crates" / folder
+        (package / "src").mkdir(parents=True)
+        (package / "Cargo.toml").write_text(f'[package]\nname = "{package.name}"\n')
+        for name, body in {"lib": source, **modules}.items():
+            (package / f"src/{name}.rs").write_text(body)
+        return check(root, BOUNDARIES.RustSources(root))
+
+
 class BrowserCatalogTests(unittest.TestCase):
     def test_new_raw_readers_and_aliases_are_rejected(self):
         examples = (
@@ -1707,23 +1718,19 @@ class FinalArchitectureTests(unittest.TestCase):
                 BOUNDARIES.verify_warehouse_compositions(self.guard)
 
 
-class PlanManifestBoundaryTests(unittest.TestCase):
+class PlanManifestBoundaryTests(InFolder):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        (self.root / "Cargo.toml").write_text(
+        super().setUp()
+        self.write("Cargo.toml", (
             '[workspace.dependencies]\nbridge = { package = "culprit-core", path = "crates/culprit-core" }\n'
             'serde = "1"\nserde_json = "1"\n'
-        )
+        ))
         for package in BOUNDARIES.PLAN_DIRECT:
-            path = self.root / "crates" / package / "Cargo.toml"
-            path.parent.mkdir(parents=True)
             original = (BOUNDARIES.ROOT / "crates/culprit-wasm/Cargo.toml").read_text() if package == "culprit-wasm" else (
                 '[package]\nname = "culprit-plans"\n[dependencies]\n'
                 'culprit-model = { path = "../culprit-model", default-features = false }\n'
             )
-            path.write_text(original)
+            self.write(f"crates/{package}/Cargo.toml", original)
 
     def test_portable_graph_rejects_any_workspace_edge_except_model_even_in_target_dev_or_build(self):
         path = self.root / "crates/culprit-plans/Cargo.toml"
@@ -1834,13 +1841,7 @@ class PlanManifestBoundaryTests(unittest.TestCase):
 
 class ReaderScopeTests(unittest.TestCase):
     def verify(self, crate, source):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            file = root / "crates" / crate / "src/lib.rs"
-            file.parent.mkdir(parents=True)
-            (root / "crates" / crate / "Cargo.toml").write_text(f'[package]\nname = "{crate}"\n')
-            file.write_text(source)
-            BOUNDARIES.verify_reader_scopes(root, BOUNDARIES.RustSources(root))
+        of_package(BOUNDARIES.verify_reader_scopes, crate, source)
 
     def test_only_a_surface_writes_for_a_reader(self):
         for source in (
@@ -1861,13 +1862,7 @@ class ReaderScopeTests(unittest.TestCase):
 
 class OriginalDigestTests(unittest.TestCase):
     def verify(self, source):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            file = root / "crates/culprit-protocol/src/lib.rs"
-            file.parent.mkdir(parents=True)
-            (root / "crates/culprit-protocol/Cargo.toml").write_text('[package]\nname = "culprit-protocol"\n')
-            file.write_text(source)
-            return BOUNDARIES.verify_original_digests(root, BOUNDARIES.RustSources(root))
+        return of_package(BOUNDARIES.verify_original_digests, "culprit-protocol", source)
 
     def test_a_written_digest_has_the_type_that_withholds_itself_or_a_reason(self):
         for field in ("pub row_sha256: String", "pub text_md5: Option<String>", "plan_fingerprint: culprit_model::Digest",
@@ -1888,12 +1883,7 @@ class OriginalDigestTests(unittest.TestCase):
 
 class QualifierTests(unittest.TestCase):
     def verify(self, source):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "crates/engines/mssql/knowledge/src").mkdir(parents=True)
-            (root / "crates/engines/mssql/knowledge/Cargo.toml").write_text('[package]\nname = "tested"\n')
-            (root / "crates/engines/mssql/knowledge/src/lib.rs").write_text(source)
-            return BOUNDARIES.verify_qualifiers(root, BOUNDARIES.RustSources(root))
+        return of_package(BOUNDARIES.verify_qualifiers, "engines/mssql/knowledge", source)
 
     def test_a_qualifier_never_holds_the_hash_of_a_value(self):
         for made in ('name.qualified("value_hash", key)', "name.qualified(VALUE_HASH, key)",
@@ -1911,12 +1901,7 @@ class QualifierTests(unittest.TestCase):
 
 class HandleTests(unittest.TestCase):
     def verify(self, source, package="engines/mssql/knowledge"):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "crates" / package / "src").mkdir(parents=True)
-            (root / "crates" / package / "Cargo.toml").write_text('[package]\nname = "tested"\n')
-            (root / "crates" / package / "src/lib.rs").write_text(source)
-            BOUNDARIES.verify_handles(root, BOUNDARIES.RustSources(root))
+        of_package(BOUNDARIES.verify_handles, package, source)
 
     def test_a_handle_is_written_only_with_its_own_type(self):
         for field in ("pub sql_handle: String", "plan_handle: Option<String>", "pub last_handle: &'a str"):
@@ -1931,15 +1916,9 @@ class HandleTests(unittest.TestCase):
 
 class ShownNameTests(unittest.TestCase):
     def verify(self, made):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            source = root / "crates/culprit-protocol/src"
-            source.mkdir(parents=True)
-            (source.parent / "Cargo.toml").write_text('[package]\nname = "culprit-protocol"\n')
-            (source / "lib.rs").write_text("mod custody;")
-            (source / "custody.rs").write_text(f"fn key(&self) -> Result<String> {{ if x {{ return Err(e); }} {made} }}\n"
-                                               "fn proof(&self) -> Result<OriginalDigest> { capture_digest(self) }")
-            return BOUNDARIES.verify_shown_names(root, BOUNDARIES.RustSources(root))
+        custody = (f"fn key(&self) -> Result<String> {{ if x {{ return Err(e); }} {made} }}\n"
+                   "fn proof(&self) -> Result<OriginalDigest> { capture_digest(self) }")
+        return of_package(BOUNDARIES.verify_shown_names, "culprit-protocol", "mod custody;", custody=custody)
 
     def test_a_name_never_covers_a_digest(self):
         gone = self.verify("capture_id(self)")
@@ -1951,16 +1930,8 @@ class ShownNameTests(unittest.TestCase):
 
 
 class VerdictOwnerTests(unittest.TestCase):
-    def verify(self, crate, source, path="src/lib.rs"):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            file = root / "crates" / crate / path
-            file.parent.mkdir(parents=True)
-            (root / "crates" / crate / "Cargo.toml").write_text(f'[package]\nname = "{crate}"\n')
-            if path != "src/lib.rs":
-                (root / "crates" / crate / "src/lib.rs").write_text(f"mod {file.stem};")
-            file.write_text(source)
-            BOUNDARIES.verify_verdict_owner(root, BOUNDARIES.RustSources(root))
+    def verify(self, crate, source, **modules):
+        of_package(BOUNDARIES.verify_verdict_owner, crate, source, **modules)
 
     def test_only_the_checks_decide_how_much_is_known(self):
         made = "fn f() { let v = CaseVerdict { status, headline, confidence, impact }; }"
@@ -1999,23 +1970,18 @@ class VerdictOwnerTests(unittest.TestCase):
                  "fn f(judged: Judged) -> DerivedCase { DerivedCase::new(judged.verdict, vec![], judged.participants) }"
         self.verify("culprit-core", passed)
         taken = "pub struct CaseVerdict { pub status: u8 }\nfn f(v: CaseVerdict) { let CaseVerdict { status } = v; }"
-        self.verify("culprit-protocol", taken, "src/derived_diagnosis.rs")
+        self.verify("culprit-protocol", "mod derived_diagnosis;", derived_diagnosis=taken)
+        made = "fn f() -> CaseVerdict { CaseVerdict { status: 1 } }"
         with self.assertRaisesRegex(RuntimeError, "only culprit-checks"):
-            self.verify("culprit-protocol", "fn f() -> CaseVerdict { CaseVerdict { status: 1 } }", "src/derived_diagnosis.rs")
+            self.verify("culprit-protocol", "mod derived_diagnosis;", derived_diagnosis=made)
 
 
 class EngineOwnerBoundaryTests(unittest.TestCase):
     def assert_handwritten_implementation_refused(self, source):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            crate = root / "crates/culprit-example"
-            (crate / "src").mkdir(parents=True)
-            (crate / "Cargo.toml").write_text('[package]\nname = "culprit-example"\n')
-            (crate / "src/lib.rs").write_text(source)
-            with self.assertRaisesRegex(RuntimeError, r"handwritten EngineOwners implementation for Example"):
-                BOUNDARIES.verify_engine_owner_implementations(root, BOUNDARIES.RustSources(root))
-            (crate / "src/lib.rs").write_text("#[derive(culprit_core::EngineOwners)]\nstruct Example;")
-            BOUNDARIES.verify_engine_owner_implementations(root, BOUNDARIES.RustSources(root))
+        check = BOUNDARIES.verify_engine_owner_implementations
+        with self.assertRaisesRegex(RuntimeError, r"handwritten EngineOwners implementation for Example"):
+            of_package(check, "culprit-example", source)
+        of_package(check, "culprit-example", "#[derive(culprit_core::EngineOwners)]\nstruct Example;")
 
     def test_only_plan_values_can_start_an_independent_owner_scope(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -2081,11 +2047,9 @@ class EngineOwnerBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_owner_derive_target(root)
 
 
-class WasmDistributionBoundaryTests(unittest.TestCase):
+class WasmDistributionBoundaryTests(InFolder):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        super().setUp()
         self.package = self.root / "packages/culprit-wasm"
         self.output = self.package / "pkg"
         (self.output / "native").mkdir(parents=True)
@@ -4596,11 +4560,9 @@ class ArchitectureCeilingTests(InFolder):
         self.assertIn("culprit-cli: 0 direct concrete store", output.getvalue())
 
 
-class ProfileLiteralTests(unittest.TestCase):
+class ProfileLiteralTests(InFolder):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        super().setUp()
         self.src = self.root / "crates/culprit-model/src"
         self.write("lib.rs", "pub mod profile; pub mod products; pub mod engines; pub mod dialect; pub struct Snapshot;")
         self.write("dialect.rs", "pub mod grammar;")
@@ -4640,10 +4602,7 @@ class ProfileLiteralTests(unittest.TestCase):
         """
 
     def write(self, relative, body):
-        path = self.src / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body)
-        return path
+        return super().write(self.src / relative, body)
 
     def check(self, rule):
         rust = BOUNDARIES.RustSources(self.root)
@@ -5171,7 +5130,7 @@ class NativeSpecBoundaryTests(InFolder):
                 BOUNDARIES.verify_ceilings(self.root)
 
 
-class TestWorkspaceBoundaries(unittest.TestCase):
+class TestWorkspaceBoundaries(InFolder):
     def test_refuses_a_default_opener_and_a_raw_cli_launch(self):
         examples = [
             ("crates/fixture/src/lib.rs", "#[test] fn sample() { Workspace::open(roster); }"),
@@ -5179,40 +5138,32 @@ class TestWorkspaceBoundaries(unittest.TestCase):
             ("crates/fixture/tests/all.rs", 'fn sample() { Command::new("./target/debug/culprit"); }'),
             ("crates/culprit-cli/src/main.rs", "#[test] fn sample() { entrypoint(cli, roster); }"),
         ]
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name, body in examples:
-                with self.subTest(name=name, body=body):
-                    source = root / name
-                    source.parent.mkdir(parents=True, exist_ok=True)
-                    source.write_text(body)
-                    with self.assertRaisesRegex(RuntimeError, "isolated test workspace launcher"):
-                        BOUNDARIES.verify_test_workspaces(BOUNDARIES.RustSources(root))
-                    source.unlink()
+        for name, body in examples:
+            with self.subTest(name=name, body=body):
+                source = self.write(name, body)
+                with self.assertRaisesRegex(RuntimeError, "isolated test workspace launcher"):
+                    BOUNDARIES.verify_test_workspaces(BOUNDARIES.RustSources(self.root))
+                source.unlink()
 
 
-class SemanticBoundaryTests(unittest.TestCase):
+class SemanticBoundaryTests(InFolder):
     def test_a_file_that_no_package_compiles_is_refused(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            for path, text in {
-                "crates/one/Cargo.toml": '[package]\nname = "one"\nautotests = false\n[[test]]\nname = "all"\npath = "tests/all.rs"\n',
-                "crates/one/src/lib.rs": '#[cfg(test)]\nmod tests;\n#[path = "../../../tests/support/shared.rs"]\nmod shared;\n',
-                "crates/one/src/tests.rs": "", "crates/one/tests/all.rs": "mod listed;\n", "crates/one/tests/listed.rs": "",
-                "app/src-tauri/Cargo.toml": '[package]\nname = "app"\n', "app/src-tauri/src/main.rs": "",
-                "tests/support/shared.rs": "",
-            }.items():
-                (root / path).parent.mkdir(parents=True, exist_ok=True)
-                (root / path).write_text(text)
-            BOUNDARIES.verify_every_rust_file_is_compiled(root, BOUNDARIES.RustSources(root))
-            for path in ("crates/one/tests/forgotten.rs", "crates/one/src/moved/rows.rs", "crates/gone/src/tests.rs",
-                         "app/src-tauri/src/old.rs", "tests/support/unused.rs"):
-                stray = root / path
-                stray.parent.mkdir(parents=True, exist_ok=True)
-                stray.write_text("#[test] fn checks_something() {}")
-                with self.assertRaisesRegex(RuntimeError, f"{path}: no package compiles this file"):
-                    BOUNDARIES.verify_every_rust_file_is_compiled(root, BOUNDARIES.RustSources(root))
-                stray.unlink()
+        root = self.root.resolve()
+        for path, text in {
+            "crates/one/Cargo.toml": '[package]\nname = "one"\nautotests = false\n[[test]]\nname = "all"\npath = "tests/all.rs"\n',
+            "crates/one/src/lib.rs": '#[cfg(test)]\nmod tests;\n#[path = "../../../tests/support/shared.rs"]\nmod shared;\n',
+            "crates/one/src/tests.rs": "", "crates/one/tests/all.rs": "mod listed;\n", "crates/one/tests/listed.rs": "",
+            "app/src-tauri/Cargo.toml": '[package]\nname = "app"\n', "app/src-tauri/src/main.rs": "",
+            "tests/support/shared.rs": "",
+        }.items():
+            self.write(path, text)
+        BOUNDARIES.verify_every_rust_file_is_compiled(root, BOUNDARIES.RustSources(root))
+        for path in ("crates/one/tests/forgotten.rs", "crates/one/src/moved/rows.rs", "crates/gone/src/tests.rs",
+                     "app/src-tauri/src/old.rs", "tests/support/unused.rs"):
+            stray = self.write(path, "#[test] fn checks_something() {}")
+            with self.assertRaisesRegex(RuntimeError, f"{path}: no package compiles this file"):
+                BOUNDARIES.verify_every_rust_file_is_compiled(root, BOUNDARIES.RustSources(root))
+            stray.unlink()
 
     def test_presentation_code_and_native_dependencies_cannot_return_to_front_doors(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -5262,18 +5213,15 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_front_door_ownership(root)
 
     def test_portable_plan_rules_take_product_policy_from_the_admitted_owner(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            plans = root / "crates/culprit-plans"
-            (plans / "src").mkdir(parents=True)
-            (plans / "Cargo.toml").write_text('[package]\nname = "culprit-plans"\n')
-            source = plans / "src/lib.rs"
-            source.write_text('/// Timescale documentation.\n#[cfg(test)] mod test { const KIND: &str = "timescale-chunk"; }\n')
+        root = self.root
+        plans = self.write("crates/culprit-plans/Cargo.toml", '[package]\nname = "culprit-plans"\n').parent
+        source = self.write("crates/culprit-plans/src/lib.rs",
+                            '/// Timescale documentation.\n#[cfg(test)] mod test { const KIND: &str = "timescale-chunk"; }\n')
+        BOUNDARIES.verify_generic_package_names(root, BOUNDARIES.RustSources(root), plans, "portable plan code")
+        with source.open("a") as out:
+            out.write('pub fn target(kind: &str) -> bool { kind == "timescale-chunk" }\n')
+        with self.assertRaisesRegex(RuntimeError, "portable plan code names native engine or product"):
             BOUNDARIES.verify_generic_package_names(root, BOUNDARIES.RustSources(root), plans, "portable plan code")
-            with source.open("a") as out:
-                out.write('pub fn target(kind: &str) -> bool { kind == "timescale-chunk" }\n')
-            with self.assertRaisesRegex(RuntimeError, "portable plan code names native engine or product"):
-                BOUNDARIES.verify_generic_package_names(root, BOUNDARIES.RustSources(root), plans, "portable plan code")
 
     def test_collection_contracts_have_one_production_owner(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -5772,18 +5720,9 @@ class SemanticBoundaryTests(unittest.TestCase):
         self.assertEqual(clean.index("e == Engine::Mssql"), body.index("e == Engine::Mssql"))
 
     def test_url_before_forbidden_code_does_not_hide_the_violation(self):
-        examples = (
-            ("app/src/views/Live.tsx",
-             "const url = 'https://example.test/a'; return engine === 'postgres';", "engine === switch"),
-        )
-        for file, line, expected in examples:
-            with self.subTest(file=file), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                path = root / file
-                path.parent.mkdir(parents=True)
-                path.write_text(line)
-                with self.assertRaisesRegex(RuntimeError, expected):
-                    BOUNDARIES.verify_semantic_boundaries(root)
+        self.write("app/src/views/Live.tsx", "const url = 'https://example.test/a'; return engine === 'postgres';")
+        with self.assertRaisesRegex(RuntimeError, "engine === switch"):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
 
     def test_native_variants_must_stay_with_their_own_engine_in_each_capture_consumer(self):
         for crate in ("culprit-evidence", "culprit-collector", "culprit-synthesis", "culprit-warehouse",
