@@ -135,7 +135,7 @@ pub fn recorded_meaning<'a>(
     let beside = others.into_iter().filter_map(|(place, other)| Some((place, context_label(point, other)?)));
     Some(RecordedMeaning {
         title: incident.title(),
-        mechanism: shared_message(point.summary_message()),
+        mechanism: Some(shared_message(point.summary_message())),
         action: incident.followup(),
         verify: shared_message(verification(point)),
         beside: beside.take(MAX_CONTEXT_REFERENCES).collect(),

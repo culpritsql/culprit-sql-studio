@@ -1,16 +1,6 @@
 //! What YugabyteDB is asked about a case, and which of its reads no case asks for.
 use crate::diagnostic_incident::YugabyteDiagnosticIncident;
-use culprit_protocol::{
-    asks,
-    recipes::{Asks, Questions, SharedTrigger},
-};
-
-asks!(YugabyteDiagnosticIncident {
-    YsqlStorageWait => Asks::OwnReport,
-    TserverMemoryLimit => Asks::OwnReport,
-    TempFileLimit => Asks::OwnReport,
-    YsqlTermination => Asks::OwnReport,
-});
+use culprit_protocol::recipes::{Asks, Questions, SharedTrigger};
 
 /// What a host registers for YugabyteDB.
 pub const QUESTIONS: Questions = Questions {

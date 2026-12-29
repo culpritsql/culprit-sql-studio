@@ -1,11 +1,23 @@
 //! The current history length and the configured purge-lag target are gauges from the same server read.
-use crate::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS};
+use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident,
+    incidents::MysqlIncidentFamily,
+    operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS},
+};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::{Counter, NativeIdentity, parse_utc_instant, valid_digest};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity};
+use culprit_protocol::{
+    CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -49,6 +61,39 @@ pub struct InnodbPurgeBacklog {
     pub after: InnodbPurgeReading,
 }
 
+impl DeclaredCase for InnodbPurgeBacklog {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Decided("the limit that the server is configured with"),
+        responsible: crate::who::OLD_VERSIONS,
+        // The old versions stay on the disk.
+        over: IncidentRecovery::Compared(AfterRestart::GoesOn),
+        shown_by: |crossing| crossing.exceeded_limit().then(Extent::default),
+        words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::verification },
+    }];
+}
+
+impl IncidentCase for InnodbPurgeBacklog {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        MysqlIncidentFamily::GlobalStatus
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        &self.after.reference.native_key == identity
+    }
+
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![&self.after.member])
+    }
+}
+
 impl InnodbPurgeBacklog {
     pub fn exceeded_limit(&self) -> bool {
         let (before, after) = (&self.before, &self.after);
@@ -77,15 +122,15 @@ impl InnodbPurgeBacklog {
         of_this_server.then_some(now.history_length <= now.limit)
     }
 
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         message!("incident.innodb.purge.action")
     }
 
-    pub fn verification(&self) -> Message {
+    fn verification(&self) -> Message {
         message!("incident.innodb.purge.verify")
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         message!(
             "incident.innodb.purge.backlog",
             before = MessageValue::Digits(self.before.history_length.to_string()),

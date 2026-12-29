@@ -1,6 +1,8 @@
 //! Continuity and regression thresholds for one native statement digest lifetime.
+use crate::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlIncidentFamily};
 use culprit_check_kit::{
-    incident_limit::Extent,
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
     work_comparison::{MIN_RECENT_RUNS, got_slower},
 };
 use culprit_model::{Counter, NativeQueryIdentity, ObservationBounds, StateSourceCoverage, UtcInstant};
@@ -8,7 +10,11 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeRecordIdentity,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
@@ -119,12 +125,53 @@ impl DigestWork {
     }
 }
 
+impl DeclaredCase for MysqlDigestRegression {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::SLOWER,
+        responsible: culprit_check_kit::who::MEASURED_STATEMENT,
+        // A statement can stay slow.
+        over: IncidentRecovery::Compared(AfterRestart::GoesOn),
+        shown_by: |regression| regression.windows().map(|_| regression.more_time()),
+        words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::verification },
+    }];
+}
+
+impl IncidentCase for MysqlDigestRegression {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        MysqlIncidentFamily::Digests
+    }
+
+    /// One row has the counters of many statements, and the next read can have this one in another row.
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        identity.is_operational_from(MYSQL_DIGEST_SOURCE)
+    }
+
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        &self.end.reference.native_key == identity
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![&self.digest.query_id, self.schema().unwrap_or_default()])
+    }
+
+    fn statement(&self) -> Option<&NativeQueryIdentity> {
+        Some(&self.digest)
+    }
+
+    fn recorded_details(&self) -> Vec<Message> {
+        self.work_beside_the_time()
+    }
+}
+
 impl MysqlDigestRegression {
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         message!("incident.mysql.digest.action")
     }
 
-    pub fn verification(&self) -> Message {
+    fn verification(&self) -> Message {
         message!("incident.mysql.digest.verify")
     }
 
@@ -159,7 +206,7 @@ impl MysqlDigestRegression {
     }
 
     /// How much more time the later runs took than as many of the earlier ones.
-    pub fn more_time(&self) -> Extent {
+    fn more_time(&self) -> Extent {
         let Some((baseline, recent)) = self.windows() else { return Extent::default() };
         let usual = baseline.elapsed_ps as f64 / baseline.executions as f64 * recent.executions as f64;
         let more = Duration::from_secs_f64((recent.elapsed_ps as f64 - usual).max(0.0) / 1e12);
@@ -167,7 +214,7 @@ impl MysqlDigestRegression {
         window.map_or_else(|_| Extent::default(), |window| Extent::more_in_an_hour(more, window))
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         let Some((baseline, recent)) = self.windows() else { return Message::paragraph(Vec::new()) };
         let before = baseline.mean_time();
         let after = recent.mean_time();
@@ -179,7 +226,7 @@ impl MysqlDigestRegression {
         }
     }
 
-    pub fn recorded_details(&self) -> Vec<Message> {
+    fn work_beside_the_time(&self) -> Vec<Message> {
         let Some((base, recent)) = self.windows() else { return vec![] };
         let mut details = vec![message!(
             "incident.mysql.digest.windows",

@@ -6,9 +6,12 @@ use crate::{
     dataset::IncidentFamily as Family,
     diagnostic_signal::original::MssqlOriginalCondition,
     facts::MssqlFact,
+    native_failures::extended_events::LoggedEvent,
     operations::transactions::cleared_boundary,
     own_scans::{ScanRow, ScanSource},
-    request_work::compiler::focus::CompilerEvidence,
+    recorded_troubles::{self, RecordedCase},
+    request_work::{compiler::focus::CompilerEvidence, task_space::HeldTemporarySpace},
+    resources::schedulers::WorkerQueue,
 };
 use culprit_check_kit::{
     incident_limit::{LoggedFailure, is_empty_queue},
@@ -26,6 +29,15 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
+
+/// What a row shows by itself, in a capture of this family.
+fn shown_alone<Request, Read, Row>(
+    family: Family,
+    fact: &MssqlFact<Request, Read, Row>,
+) -> Option<MssqlOriginalCondition> {
+    let (condition, _) = MssqlOriginalCondition::shown_by(fact)?;
+    (condition.family() == Some(family)).then_some(condition)
+}
 
 impl ConditionFamily for Family {
     fn qualify(
@@ -63,31 +75,31 @@ where
     ) -> Option<MssqlOriginalCondition> {
         match family {
             Family::WorkerQueues => {
-                let waiting = <Self as OwnIncidents<Source, Row>>::extent(read, row)?.count?;
-                (waiting > 0).then_some(MssqlOriginalCondition::WorkerQueue)
+                let waiting = <Self as OwnIncidents<Source, Row>>::extent(read, row)
+                    .and_then(|waiting| (WorkerQueue::KIND.shown_by)(&waiting));
+                waiting.map(|_| MssqlOriginalCondition::WorkerQueue).or_else(|| shown_alone(family, row.own?))
             }
             Family::TaskSpace => {
                 let MssqlFact::TaskSpace(task) = row.own? else { return None };
                 let (request, statement) = task.retaining_task_request::<Session, Lock>(&crate::ID)?;
-                Some(MssqlOriginalCondition::TemporarySpace {
+                Some(MssqlOriginalCondition::TemporarySpace(HeldTemporarySpace {
                     request: request.clone(),
                     statement_identity: statement.clone(),
-                })
+                }))
             }
-            Family::MemoryFailures | Family::Cleanup => {
-                row.own?.original_resource_condition().filter(|condition| condition.family() == Some(family))
-            }
+            Family::MemoryFailures | Family::Cleanup => shown_alone(family, row.own?),
         }
     }
 
-    /// A held cleanup and a queue of workers have the same words on every engine.
     fn meaning(
-        _: Family,
-        _: &IncidentRead<'_, Self, Source>,
-        _: &[Option<RowView<'_, Self, Row>>],
-        _: usize,
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
+        place: usize,
     ) -> Result<Option<RecordedMeaning>> {
-        Ok(None)
+        let row = rows.get(place).and_then(Option::as_ref);
+        let shown = row.and_then(|row| <Self as OwnConditions<Source, Row>>::condition(family, read, row));
+        Ok(shown.and_then(|condition| condition.meaning()))
     }
 
     /// A session whose generation the server didn't confirm says nothing about who holds the space.
@@ -111,10 +123,13 @@ where
         Ok(requests().filter(|(_, request)| refused.contains(&request.key.session)).map(|(place, _)| place).collect())
     }
 
-    /// The task is still there and holds none of the space any more. All other rows only say what they find.
+    /// The task is still there and holds none of the space any more.
     fn is_over(family: Family, _: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> bool {
-        let Some(MssqlFact::TaskSpace(task)) = row.own else { return false };
-        family == Family::TaskSpace && task.retained_bytes() == Some(0)
+        match (family, row.own) {
+            (Family::TaskSpace, Some(MssqlFact::TaskSpace(task))) => task.retained_bytes() == Some(0),
+            (_, Some(fact)) => MssqlOriginalCondition::is_over_in(family, fact),
+            (_, None) => false,
+        }
     }
 
     /// One row says who holds the cleanup back. The queue of a server can lie in many rows.
@@ -143,27 +158,17 @@ where
     }
 
     fn failure(failed: LoggedFailure) -> Option<MssqlOriginalCondition> {
+        (LoggedEvent::KIND.shown_by)(&failed)?;
         let LoggedFailure { error, only_at, .. } = failed;
-        Some(MssqlOriginalCondition::ExtendedEvent { error, only_at })
+        Some(MssqlOriginalCondition::ExtendedEvent(LoggedEvent { error, only_at }))
     }
 
-    #[deny(clippy::wildcard_enum_match_arm)]
     fn moment(condition: &MssqlOriginalCondition, row: &RowView<'_, Self, Row>) -> Option<Moment> {
-        match condition {
-            MssqlOriginalCondition::ExtendedEvent { .. } => <Self as OwnConditions<Source, Row>>::logged_at(row),
-            MssqlOriginalCondition::OutOfMemory => {
-                let MssqlFact::MssqlOutOfMemory(event) = row.own? else { return None };
-                Some(Moment::on_the_servers_clock(Some(&event.event_time_without_offset)))
-            }
-            MssqlOriginalCondition::WorkerQueue
-            | MssqlOriginalCondition::CleanupBoundary { .. }
-            | MssqlOriginalCondition::TemporarySpace { .. } => None,
-        }
+        condition.moment_in(row.own?)
     }
 
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment> {
-        let MssqlFact::MssqlExtendedEvent(event) = row.own? else { return None };
-        Some(crate::native_failures::extended_events::moment(event))
+        recorded_troubles::logged_at(row.own?)
     }
 
     fn execution_lookup(

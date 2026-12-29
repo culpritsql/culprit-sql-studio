@@ -18,7 +18,7 @@ pub const INCIDENT: SharedIncident = SharedIncident {
     limit: IncidentLimit::Once("the server ended the work of one of them"),
     responsible: who::DEADLOCK,
     // The log says when it was, and not whether there will be another one. The report lists all of them.
-    over: IncidentRecovery::Moment(OldMoment::ShownElsewhere),
+    over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(())),
     name: "deadlock",
 };
 

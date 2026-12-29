@@ -351,7 +351,7 @@ mod tests {
             assert_eq!(*place, 5);
             assert!(label.contains(explanation), "{label}");
             assert!(label.contains("13 times"), "{label}");
-            let mechanism = original.mechanism.render();
+            let mechanism = original.mechanism.unwrap().render();
             for name in ["private-node", "shop.orders", "private-replica"] {
                 assert!(mechanism.contains(name), "{mechanism}");
             }

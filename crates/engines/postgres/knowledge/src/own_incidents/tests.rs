@@ -139,7 +139,7 @@ fn an_archive_failure_must_belong_to_the_recorded_counter_identity() {
         point: Point::Counters(&counters),
     };
     assert!(matches!(Facts::incident(Family::Archiver, &read, &record.row()),
-        Some(PostgresDiagnosticIncident::ArchiveFailure {wal: file, ..}) if file == wal));
+        Some(PostgresDiagnosticIncident::ArchiveFailure(failure)) if failure.wal == wal));
     record.header.key =
         NativeIdentity::new(ARCHIVER_SOURCE).qualified("postmaster_started_at", "2025-01-01T00:00:00Z").key().unwrap();
     assert!(Facts::incident(Family::Archiver, &read, &record.row()).is_none());

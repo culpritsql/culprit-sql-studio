@@ -1,10 +1,20 @@
 //! A retained WAL loss needs the actual slot name, native verdict and observation time.
+use crate::{diagnostic_incident::PostgresDiagnosticIncident, incident_history::PostgresIncidentFamily};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::{
     MeasurementScope, NativeIdentity, ObservationBounds,
     i18n::{Message, MessageValue},
     ids::valid_evidence_key as valid_key,
     message,
     replication::NativeReplicationSample,
+};
+use culprit_protocol::{
+    NativeRecordIdentity,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
 };
 
 pub(super) fn recorded_name<'a>(
@@ -45,6 +55,43 @@ pub fn slot_is_usable(source: &str, sample: &NativeReplicationSample) -> bool {
         && matches!(property("wal_status"), Some("reserved" | "extended" | "unreserved"))
 }
 
+impl DeclaredCase for PostgresSlotLoss {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Once("the replica has to be built again"),
+        responsible: crate::who::LOST_SLOT,
+        over: IncidentRecovery::Listed(AfterRestart::GoesOn),
+        shown_by: |loss| loss.names_its_slot().then(Extent::default),
+        words: CaseWords {
+            title: Self::title,
+            next_step: |_| message!("incident.native.slot.next"),
+            verify: |_| message!("incident.native.slot.verify"),
+        },
+    }];
+}
+
+impl IncidentCase for PostgresSlotLoss {
+    type Incident = PostgresDiagnosticIncident;
+
+    fn family(&self) -> PostgresIncidentFamily {
+        PostgresIncidentFamily::Slots
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        matches!(identity, NativeRecordIdentity::Replication { source, key }
+            if source == super::slot_source() && self.identity().key().as_ref().ok() == Some(key))
+    }
+
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![&self.slot])
+    }
+}
+
 impl PostgresSlotLoss {
     pub fn from_record(source: &str, sample: &NativeReplicationSample, bounds: &ObservationBounds) -> Option<Self> {
         let data = &sample.measurements;
@@ -66,7 +113,7 @@ impl PostgresSlotLoss {
             && property("name") == Some(slot)
             && property("wal_status") == Some("lost")
             && bounds.contains(property("observed_at")?)
-            && loss.is_valid()
+            && loss.names_its_slot()
             && loss.identity() == data.identity)
             .then_some(loss)
     }
@@ -79,24 +126,15 @@ impl PostgresSlotLoss {
         }
     }
 
-    pub fn accepts_identity(&self, identity: &culprit_protocol::NativeRecordIdentity) -> bool {
-        matches!(identity, culprit_protocol::NativeRecordIdentity::Replication { source, key }
-            if source == super::slot_source() && self.identity().key().as_ref().ok() == Some(key))
-    }
-
-    pub fn is_valid(&self) -> bool {
+    fn names_its_slot(&self) -> bool {
         valid_key(&self.slot) && self.reason.as_deref().is_none_or(valid_key)
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         match self.reason.as_deref().map(MessageValue::state_word) {
             Some(reason) => message!("incident.native.slot.reason", slot = self.slot.as_str(), reason = reason),
             None => message!("incident.native.slot.lost", slot = self.slot.as_str()),
         }
-    }
-
-    pub fn guidance() -> Message {
-        message!("incident.native.slot.next")
     }
 }
 

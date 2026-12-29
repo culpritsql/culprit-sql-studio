@@ -1,14 +1,12 @@
 //! Capture authority and presentation for retained PostgreSQL incidents.
-use culprit_model::{
-    i18n::{Message, MessageValue},
-    message,
-};
+use culprit_model::{i18n::Message, message};
 
 use crate::paged_capture::PageRead;
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_protocol::{CollectionTarget, SourcePartition, own_incidents::IncidentFamily};
 
 pub mod counter_events;
+pub mod last_numbers;
 
 #[derive(
     serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners,
@@ -99,18 +97,6 @@ pub fn transaction_metadata(overflowed: Option<u32>) -> Vec<Message> {
         return vec![message!("view.transaction_metadata.limit.unavailable")];
     };
     vec![message!("view.transaction_metadata.answer", count = count), message!("view.transaction_metadata.limit.cause")]
-}
-
-pub fn sequence_capacity_title(name: &str, remaining_steps: Option<std::num::NonZeroU16>) -> Message {
-    match remaining_steps {
-        None => message!("incident.native.sequence.boundary", name = name),
-        Some(steps) => message!(
-            "incident.native.sequence.near_boundary",
-            name = name,
-            n = steps.get(),
-            count = MessageValue::Digits(steps.to_string())
-        ),
-    }
 }
 
 #[cfg(test)]

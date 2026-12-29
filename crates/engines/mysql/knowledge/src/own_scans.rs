@@ -8,7 +8,7 @@ use crate::{
     group_replication::{
         MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupReplicationPoint,
     },
-    incidents::group_recovered,
+    incidents::group_member,
     operations::{
         FILES, GLOBAL_STATUS, INNODB_HISTORY_LENGTH, INNODB_METRICS, METADATA_LOCKS, TABLE_IO, TRANSACTIONS, WAITS,
     },
@@ -203,7 +203,7 @@ where
     let is_small = lasting.as_ref().is_some_and(Lasting::is_too_small);
     let mut parts = judged::<_, _, Row>(capture, MYSQL_GROUP_MEMBERS_SOURCE, now.len(), lasting)?;
     // How many there are is what the rows of a small group show.
-    let shows = |member| is_small || !group_recovered(member);
+    let shows = |member| is_small || !group_member::recovered(member);
     parts.about_the_server.extend(members.iter().filter(|(_, member)| shows(member)).map(|(position, _)| *position));
     Ok(parts)
 }

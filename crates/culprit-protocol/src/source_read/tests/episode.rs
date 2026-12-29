@@ -218,7 +218,7 @@ impl RevisionSignal for Signal {
     }
     fn old_moment(&self) -> Option<OldMoment> {
         match self {
-            Self::Moment => Some(OldMoment::ShownElsewhere),
+            Self::Moment => Some(OldMoment::ShownElsewhere(())),
             Self::LostMoment => Some(OldMoment::OnlyInAnIncident),
             Self::Waits | Self::OneCapture | Self::Listed | Self::Compared => None,
         }

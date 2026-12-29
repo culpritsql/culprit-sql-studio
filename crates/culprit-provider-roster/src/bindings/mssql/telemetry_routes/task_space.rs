@@ -4,6 +4,7 @@ use culprit_core::telemetry::EngineCondition;
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::activity::reads::held::fixture::details;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
+use culprit_mssql::operations::transactions::CleanupBoundary;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
@@ -217,10 +218,9 @@ async fn question_request(writable: bool) -> CollectionRequest {
         target: description.target.clone(),
         question: SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
         prerequisite: match DiagnosticOriginalCondition::from_record(&description, &row.record).unwrap() {
-            DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::CleanupBoundary {
-                session,
-                transaction,
-            })) => SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary { session, transaction }),
+            DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::CleanupBoundary(
+                CleanupBoundary { session, transaction },
+            ))) => SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary { session, transaction }),
             _ => panic!("expected cleanup boundary condition"),
         },
     };

@@ -889,7 +889,7 @@ fn recorded(original: &NativeProjection<'_>, position: usize) -> Result<Explanat
     });
     Ok(Explanation {
         victim_summary: Some(meaning.title),
-        claims: vec![(DerivedClaimKind::Observed, meaning.mechanism)],
+        claims: meaning.mechanism.map(|said| (DerivedClaimKind::Observed, said)).into_iter().collect(),
         action: Some(meaning.action),
         verify: Some(meaning.verify),
         context_evidence: beside.collect::<Result<_>>()?,

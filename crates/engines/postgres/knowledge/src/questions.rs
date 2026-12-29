@@ -9,17 +9,6 @@ asks!(PostgresDiagnosticSignal {
     TransactionMetadataWait => Asks::Reads(&["postgres.transaction-metadata"]),
 });
 
-asks!(PostgresDiagnosticIncident {
-    SlotLost => Asks::OwnReport,
-    PostgresCleanupHorizon => Asks::OwnReport,
-    PostgresReplicationErrors => Asks::OwnReport,
-    SequenceBoundary => Asks::OwnReport,
-    ChecksumFailure => Asks::OwnReport,
-    ArchiveFailure => Asks::OwnReport,
-    TimescaleMaterializationLate => Asks::OwnReport,
-    TimescaleJobFailed => Asks::OwnReport,
-});
-
 /// What a host registers for PostgreSQL.
 pub const QUESTIONS: Questions = Questions {
     shared: |trigger| match trigger {

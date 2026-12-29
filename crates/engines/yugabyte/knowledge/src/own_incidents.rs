@@ -3,7 +3,8 @@
 use crate::{
     diagnostic_incident::{YugabyteDiagnosticIncident, YugabyteIncidentFamily as Family},
     evidence::{
-        YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact, incidents::node_below_hard_limit,
+        YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, YugabyteFact, ended_query,
+        incidents::{FullNode, node_at_hard_limit, node_below_hard_limit},
     },
     storage_wait::{YSQL_ASH_SOURCE, YsqlStorageWaitEvidence},
 };
@@ -11,10 +12,10 @@ use culprit_check_kit::{
     incident_limit::Extent,
     own_incidents::{CaptureContext, IncidentRead, IncidentRow, OwnIncidents, Recorded},
 };
-use culprit_model::{ObservationBounds, UtcInstant, i18n::Message};
+use culprit_model::{ObservationBounds, i18n::Message};
 use culprit_protocol::{
     DatasetFields,
-    diagnostic_revision::{Moment, WorkRow},
+    diagnostic_revision::WorkRow,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
 };
 use std::convert::Infallible;
@@ -66,7 +67,8 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
                 if point.key().ok()? != sample.key {
                     return None;
                 }
-                YugabyteDiagnosticIncident::from_memory(point, &snapshot.observed_from, &snapshot.observed_until)
+                let node = node_at_hard_limit(point, &snapshot.observed_from, &snapshot.observed_until)?.into();
+                Some(YugabyteDiagnosticIncident::TserverMemoryLimit(FullNode { node }))
             }
             YB_TERMINATED_QUERIES_SOURCE => {
                 let Some(YugabyteFact::Termination(point)) = row.own else { return None };
@@ -74,13 +76,7 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
                     return None;
                 }
                 let (target, partition) = read.source.target_partition();
-                YugabyteDiagnosticIncident::from_termination(
-                    point,
-                    target,
-                    partition,
-                    read.source.source_name(),
-                    &snapshot.observed_until,
-                )
+                ended_query::incident(point, target, partition, read.source.source_name(), &snapshot.observed_until)
             }
             _ => None,
         }
@@ -102,22 +98,12 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
         None
     }
 
-    #[deny(clippy::wildcard_enum_match_arm)]
-    fn moment(
-        incident: &YugabyteDiagnosticIncident,
+    fn dated_row<'a>(
         _: &IncidentRead<'_, Self, Source>,
-        row: &IncidentRow<'_, Self, Row>,
-    ) -> Option<Moment> {
-        match incident {
-            YugabyteDiagnosticIncident::YsqlTermination { ended_at, .. } => Some(Moment::at(ended_at)),
-            YugabyteDiagnosticIncident::TempFileLimit { .. } => {
-                let IncidentRow::Operational(row) = row else { return None };
-                let Some(YugabyteFact::Termination(point)) = row.own else { return None };
-                Some(Moment::at(&UtcInstant::parse(&point.ended_at).ok()?))
-            }
-            YugabyteDiagnosticIncident::YsqlStorageWait { .. }
-            | YugabyteDiagnosticIncident::TserverMemoryLimit { .. } => None,
-        }
+        row: &IncidentRow<'a, Self, Row>,
+    ) -> Option<&'a YsqlTerminationObservation> {
+        let IncidentRow::Operational(row) = row else { return None };
+        if let Some(YugabyteFact::Termination(ended)) = row.own { Some(ended) } else { None }
     }
 
     /// A node that measured its memory below the limit. Samples and records of ended queries say only that something

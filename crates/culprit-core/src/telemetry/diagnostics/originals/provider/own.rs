@@ -228,7 +228,7 @@ where
         record: &TelemetryRecord,
     ) -> Option<Moment> {
         let incident = Option::<&Incident<Own>>::from(incident)?;
-        Own::moment(incident, &read_of(source)?, &Self::row(record)?)
+        incident.moment(Own::dated_row(&read_of(source)?, &Self::row(record)?))
     }
 
     fn work(

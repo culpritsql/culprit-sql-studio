@@ -1,6 +1,7 @@
 //! The incidents that MySQL's and MariaDB's own captures hold.
 
 use crate::{
+    auto_increment::LastNumbers,
     capture_dataset::MysqlCaptureDataset,
     diagnostic_incident::MysqlDiagnosticIncident,
     facts::MysqlFact,
@@ -21,10 +22,10 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DatasetFields, NativeReadContext,
-    diagnostic_revision::{Moment, WorkRow},
+    diagnostic_revision::WorkRow,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
 };
-use std::num::NonZeroU16;
+use std::{convert::Infallible, num::NonZeroU16};
 
 type Read<'a, Observed, Of, Focus, Source> = IncidentRead<'a, MysqlFact<Observed, Of, Focus>, Source>;
 
@@ -97,7 +98,7 @@ where
                 channel_failure_from_sample(source, point).map(MysqlDiagnosticIncident::ChannelStopped)
             }
             (Family::ThreadPool, IncidentRow::Operational(row)) => {
-                MysqlDiagnosticIncident::from_thread_group(&thread_group(read, row)?)
+                thread_group(read, row)?.stalled_group().map(MysqlDiagnosticIncident::ThreadPoolGroupStalled)
             }
             (Family::Allocators, IncidentRow::Operational(row)) => {
                 let Some(SharedBody::Catalog(point)) = row.row.shared_body() else { return None };
@@ -105,14 +106,13 @@ where
                 let sample = row.row.sample();
                 let sequence = recorded_allocator(&target.database()?.database, sample.source, point)?;
                 let steps = capacity_steps(sample.key, point, &sequence)?;
-                Some(MysqlDiagnosticIncident::AutoIncrementBoundary {
+                let remaining_steps = NonZeroU16::new(steps);
+                Some(MysqlDiagnosticIncident::AutoIncrementBoundary(LastNumbers {
                     column: sequence.name,
-                    remaining_steps: NonZeroU16::new(steps),
-                })
+                    remaining_steps,
+                }))
             }
-            (Family::Galera | Family::Group, IncidentRow::Operational(row)) => {
-                member(read, row)?.failure().map(MysqlDiagnosticIncident::from_failure)
-            }
+            (Family::Galera | Family::Group, IncidentRow::Operational(row)) => member(read, row)?.failure(),
             // Status counters and statements say something only over several captures.
             (Family::GlobalStatus | Family::Digests, _) => None,
             (Family::Channels | Family::ThreadPool | Family::Allocators | Family::Galera | Family::Group, _) => None,
@@ -135,12 +135,7 @@ where
         None
     }
 
-    /// It finds only what lasts. What happened once is in the server's log.
-    fn moment(
-        _: &MysqlDiagnosticIncident,
-        _: &IncidentRead<'_, Self, Source>,
-        _: &IncidentRow<'_, Self, Row>,
-    ) -> Option<Moment> {
+    fn dated_row<'a>(_: &IncidentRead<'_, Self, Source>, _: &IncidentRow<'a, Self, Row>) -> Option<&'a Infallible> {
         None
     }
 

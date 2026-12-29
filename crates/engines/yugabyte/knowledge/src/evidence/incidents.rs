@@ -1,8 +1,19 @@
+use crate::diagnostic_incident::{YugabyteDiagnosticIncident, YugabyteIncidentFamily};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::{
-    MeasurementScope, NativeIdentity, ObservationBounds,
+    MeasurementScope, NativeIdentity, ObservationBounds, message,
     native_counters::{CounterNature, CounterUnit, NativeCounterSet},
 };
-use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
+use culprit_protocol::{
+    CollectionTarget, NativeRecordIdentity, SourcePartition,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use super::YB_SERVERS_METRICS_SOURCE;
 
@@ -15,6 +26,50 @@ pub fn incident_measurement(
         && *partition == SourcePartition::Target
         && super::ysql_operational_node(source).is_some())
     .then_some(MeasurementScope::Node)
+}
+
+/// A tablet server has no memory left.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = culprit_yugabyte_portable::ID)]
+pub struct FullNode {
+    pub node: String,
+}
+
+impl DeclaredCase for FullNode {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Once("the node refuses requests to keep its memory"),
+        responsible: crate::who::MEMORY_LIMIT,
+        // YSQL can be started again by itself, and the tablet server goes on with its memory.
+        over: IncidentRecovery::Listed(AfterRestart::GoesOn),
+        shown_by: |case| crate::statements::node_member(&case.node).map(|_| Extent::default()),
+        words: CaseWords {
+            title: |case| message!("incident.native.tserver.limit", node = &case.node),
+            next_step: |_| message!("incident.native.tserver.next"),
+            verify: |_| message!("incident.native.tserver.verify"),
+        },
+    }];
+}
+
+impl IncidentCase for FullNode {
+    type Incident = YugabyteDiagnosticIncident;
+
+    fn family(&self) -> YugabyteIncidentFamily {
+        YugabyteIncidentFamily::Operational
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        identity.is_operational_from(YB_SERVERS_METRICS_SOURCE)
+    }
+
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity) && has_metrics_of(&self.node, identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
 }
 
 /// A peer returned by the YSQL connection has its own node and read clocks.
@@ -38,7 +93,7 @@ fn metrics_of(node: &str) -> NativeIdentity {
 }
 
 /// Whether it is the row with the metrics of this node.
-pub fn has_metrics_of(node: &str, row: &NativeRecordIdentity) -> bool {
+fn has_metrics_of(node: &str, row: &NativeRecordIdentity) -> bool {
     matches!(row, NativeRecordIdentity::Operational { key, .. } if metrics_of(node).key().as_ref().ok() == Some(key))
 }
 

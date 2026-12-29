@@ -648,7 +648,7 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
     let point = &captured.rows[0];
     assert_eq!(point.incident(), Some(ClickHouseIncident::PartsLimit));
     let meaning = crate::health::original::recorded_meaning(point, []).unwrap();
-    let summary = meaning.mechanism.render();
+    let summary = meaning.mechanism.unwrap().render();
     assert!(summary.contains("TOO_MANY_PARTS"));
     assert!(summary.contains(&culprit_model::format::duration(2000.0)), "{summary}");
     for name in ["failed-insert", owner.node.as_str(), owner.database.as_str()] {

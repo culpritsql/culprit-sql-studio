@@ -1,15 +1,22 @@
 //! A growing InnoDB wait counter proves an instance experienced waits during the sampled interval.
+use crate::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlIncidentFamily, operations::INNODB_METRICS};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::{Counter, NativeIdentity, parse_utc_instant, valid_digest};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity};
+use culprit_protocol::{
+    CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity,
+    diagnostic_revision::{IncidentRecovery, OldMoment},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
-
-use crate::operations::INNODB_METRICS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
@@ -41,14 +48,14 @@ impl InnodbWait {
         }
     }
 
-    pub fn verification(self) -> Message {
+    fn verification(self) -> Message {
         match self {
             Self::LockTimeout => message!("incident.innodb.wait.lock_timeout.verify"),
             Self::RedoLogBuffer | Self::FreeBufferPage => message!("incident.innodb.wait.verify"),
         }
     }
 
-    pub fn guidance(self) -> Message {
+    fn guidance(self) -> Message {
         match self {
             Self::RedoLogBuffer => message!("incident.innodb.wait.redo.action"),
             Self::FreeBufferPage => message!("incident.innodb.wait.free_page.action"),
@@ -102,6 +109,43 @@ pub struct InnodbWaitInterval {
     pub before: InnodbWaitReading,
     pub after: InnodbWaitReading,
 }
+impl DeclaredCase for InnodbWaitInterval {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::COUNTER,
+        responsible: crate::who::STORAGE_ENGINE_WAITS,
+        // The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
+        over: IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
+        shown_by: |interval| interval.increase().map(Extent::times),
+        words: CaseWords {
+            title: Self::title,
+            next_step: |interval| interval.wait.guidance(),
+            verify: |interval| interval.wait.verification(),
+        },
+    }];
+}
+
+impl IncidentCase for InnodbWaitInterval {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        MysqlIncidentFamily::GlobalStatus
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        &self.after.reference.native_key == identity
+    }
+
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![self.wait.metric(), &self.member])
+    }
+}
+
 impl InnodbWaitInterval {
     fn owner(&self) -> InnodbWaitEpoch {
         InnodbWaitEpoch {
@@ -127,7 +171,7 @@ impl InnodbWaitInterval {
         self.after.endpoint().increase_from(&self.before.endpoint(), INNODB_METRICS)
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         let Some(n) = self.increase() else { return Message::paragraph(Vec::new()) };
         let count = MessageValue::Digits(n.to_string());
         match self.wait {

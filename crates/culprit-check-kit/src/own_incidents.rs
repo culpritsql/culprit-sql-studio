@@ -8,7 +8,7 @@ use culprit_model::{Result, i18n::Message, replication::NativeReplicationSample}
 use culprit_protocol::{
     DatasetFields, DiagnosticEvidenceRef,
     derived_diagnosis::explanation::IncidentExplanation,
-    diagnostic_revision::{Moment, NativeIncident, WorkRow},
+    diagnostic_revision::{NativeIncident, WorkRow},
     own_incidents::OwnIncident,
     own_rows::{FactOwner, OwnRows, RowView},
 };
@@ -93,12 +93,11 @@ pub trait OwnIncidents<Source, Row>: OwnRows<Source, Row> {
         row: &IncidentRow<'_, Self, Row>,
     ) -> Option<bool>;
 
-    /// When the row says that it happened. `None` for everything that lasts.
-    fn moment(
-        incident: &Self::Incident,
+    /// What the row says of the time of an incident, if its case doesn't keep that. `None` for every other row.
+    fn dated_row<'a>(
         read: &IncidentRead<'_, Self, Source>,
-        row: &IncidentRow<'_, Self, Row>,
-    ) -> Option<Moment>;
+        row: &IncidentRow<'a, Self, Row>,
+    ) -> Option<&'a <Self::Incident as OwnIncident>::DatedRow>;
 
     /// What the row says about work that starts again and again, such as a job, and the work itself as `happens_to` of its
     /// failures names it. `None` for a run that failed, which is an incident, and for every other row.

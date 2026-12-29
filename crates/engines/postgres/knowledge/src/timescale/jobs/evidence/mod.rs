@@ -15,6 +15,7 @@ use ts_rs::TS;
 mod continuous_aggregates;
 pub mod decode;
 mod freshness;
+pub mod incidents;
 mod original;
 mod points;
 pub use continuous_aggregates::{

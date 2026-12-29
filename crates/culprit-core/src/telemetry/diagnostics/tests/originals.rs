@@ -17,19 +17,35 @@ use culprit_clickhouse_knowledge::{
 use culprit_model::{
     EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, identity::DatabaseIdentity,
 };
+use culprit_mssql::agent_jobs::incidents::FailedRun;
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
+use culprit_mssql::native_failures::extended_events::LoggedEvent;
+use culprit_mssql::replication::suspended::SuspendedCopy;
 use culprit_mysql_knowledge::own_conditions::MysqlOriginalCondition;
-use culprit_mysql_knowledge::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlChannelFailure};
+use culprit_mysql_knowledge::{
+    auto_increment, diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlChannelFailure,
+    thread_pool::StalledGroup,
+};
 use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES};
 use culprit_postgres_knowledge::own_conditions::PostgresOriginalCondition;
 use culprit_postgres_knowledge::{
-    diagnostic_incident::PostgresDiagnosticIncident, replication::slot::PostgresSlotLoss,
+    diagnostic_incident::PostgresDiagnosticIncident,
+    incident_history::{
+        counter_events::{ArchiveFailure, ChecksumFailure},
+        last_numbers,
+    },
+    replication::slot::PostgresSlotLoss,
+    timescale::jobs::evidence::incidents::FailedJob,
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticInputIneligibility, SourcePartition, TelemetryRange, batch_id,
     collector_fleet::DiagnosticAnalysisIssue,
+};
+use culprit_yugabyte_knowledge::evidence::{
+    ended_query::{EndedProcess, TooLargeFiles},
+    incidents::FullNode,
 };
 
 fn database_queue(
@@ -302,10 +318,10 @@ fn only_an_incident_that_should_carry_a_report_is_unresolved_without_one() {
         }
     }
     let provider = DiagnosticOriginalCondition::Provider {
-        incident: ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
+        incident: ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed(FailedRun {
             job: "aa100000-0000-0000-0000-000000000001".into(),
             run: "431".into(),
-        })),
+        }))),
     };
     assert_eq!(provider.settled_analysis(true), (DiagnosticAnalysisStatus::Analyzed, None));
     assert_eq!(
@@ -328,7 +344,10 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
     let own = |incident| DiagnosticOriginalCondition::Provider { incident: ProviderIncident::Engine(incident) };
     let mssql = |condition| DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(condition));
     let event = |error: &str, only_at: Option<&str>| {
-        mssql(MssqlOriginalCondition::ExtendedEvent { error: error.into(), only_at: only_at.map(Into::into) })
+        mssql(MssqlOriginalCondition::ExtendedEvent(LoggedEvent {
+            error: error.into(),
+            only_at: only_at.map(Into::into),
+        }))
     };
     let failure = |only_at: Option<&str>| {
         DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(PostgresOriginalCondition::Failure {
@@ -356,49 +375,51 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
         ("the report about deadlocks", DiagnosticOriginalCondition::DeadlockEvent),
         (
             "the report about jobs",
-            own(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
+            own(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed(FailedRun {
                 job: "aa100000-0000-0000-0000-000000000001".into(),
                 run: "431".into(),
-            })),
+            }))),
         ),
         (
             "the report about jobs",
-            own(EngineIncident::Postgres(PostgresDiagnosticIncident::TimescaleJobFailed {
+            own(EngineIncident::Postgres(PostgresDiagnosticIncident::TimescaleJobFailed(FailedJob {
                 job: "1001".into(),
                 started_at: at(),
                 finished_at: at(),
                 sql_state: None,
                 extension: digest("extension"),
                 native_run_id: None,
-            })),
+            }))),
         ),
         (
             "the finding about damaged pages",
-            own(EngineIncident::Postgres(PostgresDiagnosticIncident::ChecksumFailure { at: at() })),
+            own(EngineIncident::Postgres(PostgresDiagnosticIncident::ChecksumFailure(ChecksumFailure { at: at() }))),
         ),
         (
             "the report about queries that the server ended",
-            own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::YsqlTermination {
+            own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::YsqlTermination(EndedProcess {
                 node: "a".into(),
                 reason: TerminationReason::Sigsegv,
                 ended_at: at(),
-            })),
+            }))),
         ),
         (
             "the report about queries that the server ended",
-            own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TempFileLimit { node: "a".into() })),
+            own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TempFileLimit(TooLargeFiles {
+                node: "a".into(),
+            }))),
         ),
     ];
     for (shown_by, condition) in moments {
         let old = condition.recovery_policy().old_moment();
-        assert_eq!(old, Some(OldMoment::ShownElsewhere), "{shown_by}: {condition:?}");
+        assert_eq!(old, Some(OldMoment::ShownElsewhere(())), "{shown_by}: {condition:?}");
     }
 
     let moment = mssql(MssqlOriginalCondition::OutOfMemory).recovery_policy();
     assert_eq!(moment.after_restart(), None, "it was over before");
     let over = [
         mssql(MssqlOriginalCondition::WorkerQueue),
-        own(EngineIncident::Mysql(MysqlDiagnosticIncident::ThreadPoolGroupStalled { group: 1 })),
+        own(EngineIncident::Mysql(MysqlDiagnosticIncident::ThreadPoolGroupStalled(StalledGroup { group: 1 }))),
         DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
             ClickHouseOriginalCondition { incident: ClickHouseIncident::ReadWriteLockWait, subject: None },
         ))),
@@ -407,30 +428,30 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
         DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
             ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, subject: Some("a".repeat(64)) },
         ))),
-        own(EngineIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended {
+        own(EngineIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended(SuspendedCopy {
             group: "orders".into(),
             database: "shop".into(),
             replica: "second".into(),
             reason: None,
-        })),
-        own(EngineIncident::Mysql(MysqlDiagnosticIncident::AutoIncrementBoundary {
+        }))),
+        own(EngineIncident::Mysql(MysqlDiagnosticIncident::AutoIncrementBoundary(auto_increment::LastNumbers {
             column: "shop.orders.id".into(),
             remaining_steps: None,
-        })),
+        }))),
         own(EngineIncident::Postgres(PostgresDiagnosticIncident::SlotLost(PostgresSlotLoss {
             slot: "ledger".into(),
             reason: None,
             backend_start: None,
         }))),
-        own(EngineIncident::Postgres(PostgresDiagnosticIncident::SequenceBoundary {
+        own(EngineIncident::Postgres(PostgresDiagnosticIncident::SequenceBoundary(last_numbers::LastNumbers {
             sequence: "public.orders_id_seq".into(),
             remaining_steps: None,
-        })),
-        own(EngineIncident::Postgres(PostgresDiagnosticIncident::ArchiveFailure {
+        }))),
+        own(EngineIncident::Postgres(PostgresDiagnosticIncident::ArchiveFailure(ArchiveFailure {
             at: at(),
             wal: "000000010000000000000034".into(),
-        })),
-        own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TserverMemoryLimit { node: "a".into() })),
+        }))),
+        own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TserverMemoryLimit(FullNode { node: "a".into() }))),
     ];
     let over = over.map(|condition| (condition, AfterRestart::Over));
     for (condition, expected) in over.into_iter().chain(goes_on.map(|condition| (condition, AfterRestart::GoesOn))) {
@@ -503,10 +524,10 @@ fn accepts_native_row(incident: ProviderIncident, native_key: NativeRecordIdenti
 fn a_job_failure_cannot_borrow_a_different_run_from_the_same_history() {
     let run_matches = |run: &str, row: &str| {
         accepts_native_row(
-            ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
+            ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed(FailedRun {
                 job: "aa100000-0000-0000-0000-000000000001".into(),
                 run: run.into(),
-            })),
+            }))),
             NativeRecordIdentity::Operational {
                 source: culprit_mssql::agent_jobs::HISTORY.into(),
                 key: culprit_model::plan::digest(row.as_bytes()),
@@ -560,12 +581,9 @@ fn suspended_movement_requires_its_exact_group_database_and_replica() {
     let replica = "cc300000-0000-0000-0000-000000000003";
     let matches = |a, b, c| {
         accepts_native_row(
-            ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended {
-                group: group.into(),
-                database: database.into(),
-                replica: replica.into(),
-                reason: None,
-            })),
+            ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended(
+                SuspendedCopy { group: group.into(), database: database.into(), replica: replica.into(), reason: None },
+            ))),
             NativeRecordIdentity::Replication {
                 source: culprit_mssql::replication::samples::AVAILABILITY_STATE_SOURCE.into(),
                 key: format!("ag:{a}:{b}:{c}"),

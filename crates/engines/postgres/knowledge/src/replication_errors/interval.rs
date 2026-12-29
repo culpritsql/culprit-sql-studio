@@ -1,4 +1,9 @@
 //! A PostgreSQL error reading and pure interval calculations over two source reads.
+use crate::{diagnostic_incident::PostgresDiagnosticIncident, incident_history::PostgresIncidentFamily};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -6,7 +11,11 @@ use culprit_model::{
 use std::collections::BTreeMap;
 
 use culprit_model::{Counter, ObservationBounds, ids::valid_evidence_key, valid_digest};
-use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef};
+use culprit_protocol::{
+    CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity,
+    diagnostic_revision::{IncidentRecovery, OldMoment},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -42,16 +51,53 @@ pub struct PostgresErrorInterval {
     pub after: PostgresErrorReading,
 }
 
+impl DeclaredCase for PostgresErrorInterval {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::COUNTER,
+        responsible: crate::who::REPLICATION_ERRORS,
+        // The server only counts the errors, so they happened between two reads. Nothing else tells of them.
+        over: IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
+        shown_by: |interval| interval.increase().map(Extent::times),
+        words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::guidance },
+    }];
+}
+
+impl IncidentCase for PostgresErrorInterval {
+    type Incident = PostgresDiagnosticIncident;
+
+    fn family(&self) -> PostgresIncidentFamily {
+        PostgresIncidentFamily::Database
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        &self.after.reference.native_key == identity
+    }
+
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![self.error.native_source(), self.error.native_counter(), &self.member, &self.subject])
+    }
+
+    fn recorded_details(&self) -> Vec<Message> {
+        self.conflict_details()
+    }
+}
+
 impl PostgresErrorInterval {
     pub fn increase(&self) -> Option<u64> {
         increase(self.error, &self.member, &self.subject, &self.reset_at, &self.before, &self.after)
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         title(self.error, &self.subject, self.increase())
     }
 
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         guidance(self.error, &self.before.observed_at, &self.after.observed_at)
     }
 

@@ -1,10 +1,30 @@
 //! Integer allocation capacity shared by scan, retained catalog and incident interpretation.
 
-use culprit_model::resources::SequenceCapacity;
+use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident,
+    incidents::{ALLOCATOR_SOURCE, MysqlIncidentFamily},
+};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
+use culprit_model::{
+    ids::valid_evidence_key as valid_key,
+    resources::{LowSequenceHeadroom, SequenceCapacity},
+};
+use culprit_protocol::{
+    NativeRecordIdentity,
+    derived_diagnosis::responsibility::Responsibility,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
+use serde::{Deserialize, Serialize};
+use std::num::NonZeroU16;
+use ts_rs::TS;
 
 /// Exact integer bounds `(min, max)` for MySQL/MariaDB `AUTO_INCREMENT` integer column types.
 pub fn integer_bounds(column_type: &str) -> Option<(&'static str, &'static str)> {
@@ -47,15 +67,70 @@ pub fn capacity(
     })
 }
 
-pub fn title(name: &str, remaining_steps: Option<std::num::NonZeroU16>) -> Message {
-    match remaining_steps {
-        None => message!("incident.native.auto.boundary", name = name),
-        Some(steps) => message!(
-            "incident.native.auto.near_boundary",
-            name = name,
-            n = steps.get(),
-            count = MessageValue::Digits(steps.to_string())
-        ),
+/// A column has nearly no numbers left for new rows.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct LastNumbers {
+    pub column: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remaining_steps: Option<NonZeroU16>,
+}
+
+impl DeclaredCase for LastNumbers {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Decided("the last tenth of the numbers"),
+        // The column is what has to change.
+        responsible: Responsibility::ItsSubject,
+        over: IncidentRecovery::Listed(AfterRestart::GoesOn),
+        shown_by: |case| {
+            let are_the_last = valid_key(&case.column) && LowSequenceHeadroom::accepts_steps(case.remaining_steps);
+            are_the_last.then(Extent::default)
+        },
+        words: CaseWords {
+            title: Self::title,
+            next_step: |_| message!("incident.native.sequence.next"),
+            verify: |_| message!("incident.native.sequence.verify"),
+        },
+    }];
+}
+
+impl IncidentCase for LastNumbers {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        MysqlIncidentFamily::Allocators
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        identity.is_operational_from(ALLOCATOR_SOURCE)
+    }
+
+    /// It doesn't say enough to name its row.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    /// What a column has left changes with each row that is inserted.
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![&self.column])
+    }
+}
+
+impl LastNumbers {
+    fn title(&self) -> Message {
+        let name = self.column.as_str();
+        match self.remaining_steps {
+            None => message!("incident.native.auto.boundary", name = name),
+            Some(steps) => message!(
+                "incident.native.auto.near_boundary",
+                name = name,
+                n = steps.get(),
+                count = MessageValue::Digits(steps.to_string())
+            ),
+        }
     }
 }
 

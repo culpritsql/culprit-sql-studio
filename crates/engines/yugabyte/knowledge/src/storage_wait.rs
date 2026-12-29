@@ -1,12 +1,22 @@
 //! Positive request-level evidence from original local active-session-history samples.
-use culprit_check_kit::incident_limit::Extent;
+use crate::diagnostic_incident::{YugabyteDiagnosticIncident, YugabyteIncidentFamily};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::{
     MeasurementScope, NativeIdentity, ObservationBounds, UtcInstant, native_counters::NativeCounterSet,
 };
 use culprit_model::{i18n::Message, message};
-use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition, blocking::SampledWait};
+use culprit_protocol::{
+    CollectionTarget, NativeRecordIdentity, SourcePartition,
+    blocking::SampledWait,
+    collector_fleet::BLOCKED_AFTER_MS,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 use ts_rs::TS;
 pub const YSQL_ASH_SOURCE: &str = "yb_active_session_history";
 const MIN_SAMPLE_SPAN_SECONDS: i64 = 5;
@@ -56,6 +66,42 @@ pub struct YsqlStorageRequest {
     pub operation: YsqlStorageOperation,
 }
 
+impl DeclaredCase for YsqlStorageRequest {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Lasts(Duration::from_millis(BLOCKED_AFTER_MS as u64)),
+        responsible: crate::who::STORAGE_WAIT,
+        over: IncidentRecovery::Listed(AfterRestart::Over),
+        // How long it waited is in the samples of its row, and `OwnIncidents::extent` reads them.
+        shown_by: |request| request.is_valid().then(Extent::default),
+        words: CaseWords {
+            title: Self::title,
+            next_step: |_| message!("incident.ysql.storage.action"),
+            verify: |_| message!("incident.ysql.storage.verify"),
+        },
+    }];
+}
+
+impl IncidentCase for YsqlStorageRequest {
+    type Incident = YugabyteDiagnosticIncident;
+
+    fn family(&self) -> YugabyteIncidentFamily {
+        YugabyteIncidentFamily::Operational
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        identity.is_operational_from(YSQL_ASH_SOURCE)
+    }
+
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity) && self.names(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+}
+
 impl YsqlStorageRequest {
     pub fn is_valid(&self) -> bool {
         crate::statements::node_member(&self.node).is_some()
@@ -75,11 +121,11 @@ impl YsqlStorageRequest {
     }
 
     /// Whether it is the row of this request.
-    pub fn names(&self, row: &NativeRecordIdentity) -> bool {
+    fn names(&self, row: &NativeRecordIdentity) -> bool {
         matches!(row, NativeRecordIdentity::Operational { key, .. } if self.identity().key().as_ref().ok() == Some(key))
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         match self.operation {
             YsqlStorageOperation::Read => {
                 message!("incident.ysql.storage.read", query = &self.query_id, node = &self.node)

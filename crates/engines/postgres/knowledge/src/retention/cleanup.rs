@@ -4,7 +4,15 @@ use super::{
     CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, RetentionSnapshot,
     RetentionSourceCoverage, every_distance_known, oldest_retention_holders, read,
 };
-use crate::facts::{PostgresFact, rows::OwnRow};
+use crate::{
+    diagnostic_incident::PostgresDiagnosticIncident,
+    facts::{PostgresFact, rows::OwnRow},
+    incident_history::PostgresIncidentFamily,
+};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::{
     ObservationBounds, Result, StateSourceCoverage,
     coverage::read_outcome,
@@ -13,8 +21,9 @@ use culprit_model::{
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, CLEANUP_SLOT_ATTENTION_XIDS, CleanupHolder},
 };
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, DatasetFields, SourcePartition, StateSnapshotDescription,
-    diagnostic_revision::AfterRestart,
+    CollectionStop, CollectionTarget, DatasetFields, NativeRecordIdentity, SourcePartition, StateSnapshotDescription,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +40,53 @@ pub struct PostgresCleanupPin {
     pub native_xid: String,
 }
 
+/// A session and its transaction end with the server. A slot and a prepared transaction are saved.
+const fn held(over: AfterRestart, shown_by: fn(&PostgresCleanupPin) -> Option<Extent>) -> CaseKind<PostgresCleanupPin> {
+    CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Decided("how long and how far it holds cleanup back"),
+        responsible: crate::who::OLD_ROWS,
+        over: IncidentRecovery::Listed(over),
+        shown_by,
+        words: CaseWords {
+            title: PostgresCleanupPin::title,
+            next_step: PostgresCleanupPin::guidance,
+            verify: |_| message!("incident.pg_cleanup.verify"),
+        },
+    }
+}
+
+impl DeclaredCase for PostgresCleanupPin {
+    const KINDS: &'static [CaseKind<Self>] = &[
+        held(AfterRestart::Over, |pin| (pin.is_valid() && pin.holder == CleanupHolder::Session).then(Extent::default)),
+        held(AfterRestart::GoesOn, |pin| {
+            (pin.is_valid() && pin.holder != CleanupHolder::Session).then(Extent::default)
+        }),
+    ];
+}
+
+impl IncidentCase for PostgresCleanupPin {
+    type Incident = PostgresDiagnosticIncident;
+
+    fn family(&self) -> PostgresIncidentFamily {
+        PostgresIncidentFamily::Cleanup
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        identity.is_operational_from(self.native_source())
+    }
+
+    /// It doesn't say enough to name its row.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    /// The oldest transaction that a holder still needs changes while the trouble goes on.
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![self.native_source(), &self.name])
+    }
+}
+
 impl PostgresCleanupPin {
     pub fn native_source(&self) -> &'static str {
         read::native_source(self.holder)
@@ -44,15 +100,7 @@ impl PostgresCleanupPin {
             && self.native_xid.parse::<u32>().is_ok_and(|x| x >= 3 && x.to_string() == self.native_xid)
     }
 
-    /// A session and its transaction end with the server. A slot and a prepared transaction are saved.
-    pub fn after_restart(&self) -> AfterRestart {
-        match self.holder {
-            CleanupHolder::Session => AfterRestart::Over,
-            CleanupHolder::ReplicationSlot | CleanupHolder::PreparedTransaction => AfterRestart::GoesOn,
-        }
-    }
-
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         let owner = match self.holder {
             CleanupHolder::Session => message!("incident.pg_cleanup.session", name = &self.name),
             CleanupHolder::PreparedTransaction => message!("incident.pg_cleanup.prepared", name = &self.name),
@@ -65,7 +113,7 @@ impl PostgresCleanupPin {
             _ => message!("incident.pg_cleanup.data", owner = owner, xid = &self.native_xid),
         }
     }
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         match self.holder {
             CleanupHolder::Session => message!("incident.pg_cleanup.session.next"),
             CleanupHolder::PreparedTransaction => {

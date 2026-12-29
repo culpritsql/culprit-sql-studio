@@ -1,4 +1,5 @@
 use super::*;
+use culprit_check_kit::declared_incident::{IncidentCase, KnownCase};
 use culprit_model::Counter;
 use culprit_mysql_knowledge::own_histories::MysqlChange;
 use culprit_mysql_knowledge::{

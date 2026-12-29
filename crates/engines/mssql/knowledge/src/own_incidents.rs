@@ -2,11 +2,12 @@
 //! Agent job.
 
 use crate::{
-    agent_jobs::{AgentObservation, incidents::AgentOriginal},
+    agent_jobs::{AgentObservation, MssqlAgentHistory, incidents::AgentOriginal},
     diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily as Family},
     facts::MssqlFact,
     own_scans::{ScanRow, ScanSource},
     read_sources::resources::SCHEDULERS,
+    replication::suspended::SuspendedCopy,
     request_work::compiler::focus::CompilerEvidence,
     resources::schedulers::waiting_for_a_worker,
 };
@@ -19,7 +20,7 @@ use culprit_model::i18n::Message;
 use culprit_protocol::{
     DatasetFields,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
-    diagnostic_revision::{Moment, WorkRow},
+    diagnostic_revision::WorkRow,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
     scheduler::SchedulerOriginal,
 };
@@ -60,10 +61,11 @@ where
     ) -> Option<MssqlDiagnosticIncident> {
         match (family, row) {
             (Family::AvailabilityGroups, IncidentRow::Replica { source, sample: ReplicaSample::Own(own) }) => {
-                MssqlDiagnosticIncident::from_movement(own.replication_row()?, source)
+                SuspendedCopy::from_sample(own.replication_row()?, source)
+                    .map(MssqlDiagnosticIncident::MovementSuspended)
             }
             (Family::AgentJobs, IncidentRow::Operational(row)) => {
-                Some(MssqlDiagnosticIncident::from_run(&agent_jobs(read)?.failed_run(row.row)?))
+                Some(MssqlDiagnosticIncident::AgentJobFailed(agent_jobs(read)?.failed_run(row.row)?.into()))
             }
             (Family::AvailabilityGroups | Family::AgentJobs, _) => None,
         }
@@ -85,15 +87,12 @@ where
         None
     }
 
-    fn moment(
-        incident: &MssqlDiagnosticIncident,
+    fn dated_row<'a>(
         read: &IncidentRead<'_, Self, Source>,
-        row: &IncidentRow<'_, Self, Row>,
-    ) -> Option<Moment> {
-        let (MssqlDiagnosticIncident::AgentJobFailed { .. }, IncidentRow::Operational(row)) = (incident, row) else {
-            return None;
-        };
-        agent_jobs(read)?.failed_run(row.row)?.moment()
+        row: &IncidentRow<'a, Self, Row>,
+    ) -> Option<&'a MssqlAgentHistory> {
+        let IncidentRow::Operational(row) = row else { return None };
+        agent_jobs(read)?.failed_run(row.row)
     }
 
     fn work(

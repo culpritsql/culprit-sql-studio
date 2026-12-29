@@ -1,5 +1,13 @@
 //! Continuity and meaning of the server status counters that describe admission refusals.
-use crate::operations::{complete_counter_source, status_spec};
+use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident,
+    incidents::MysqlIncidentFamily,
+    operations::{complete_counter_source, status_spec},
+};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, Result,
     native_counters::{MeasurementValue, NativeCounterSet},
@@ -9,7 +17,11 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription};
+use culprit_protocol::{
+    CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription,
+    diagnostic_revision::{IncidentRecovery, OldMoment},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -69,12 +81,45 @@ pub struct MysqlConnectionRefusalInterval {
     pub seconds_since_flush: MysqlStatusReading,
 }
 
+impl DeclaredCase for MysqlConnectionRefusalInterval {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::COUNTER,
+        responsible: crate::who::REFUSED_CONNECTIONS,
+        // The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
+        over: IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
+        shown_by: |interval| interval.increase().map(Extent::times),
+        words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::verification },
+    }];
+}
+
+impl IncidentCase for MysqlConnectionRefusalInterval {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        MysqlIncidentFamily::GlobalStatus
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        &self.after.reference.native_key == identity
+    }
+
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![&self.member])
+    }
+}
+
 impl MysqlConnectionRefusalInterval {
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         message!("incident.mysql.connection_refusals.action")
     }
 
-    pub fn verification(&self) -> Message {
+    fn verification(&self) -> Message {
         message!("incident.mysql.connection_refusals.verify")
     }
 
@@ -107,7 +152,7 @@ impl MysqlConnectionRefusalInterval {
                 .is_some_and(|(member, value)| member == self.member && value == self.after.value)
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         let Some(n) = self.increase() else { return Message::paragraph(Vec::new()) };
         message!(
             "incident.mysql.connection_refusals",

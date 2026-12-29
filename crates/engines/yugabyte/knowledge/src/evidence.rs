@@ -14,6 +14,7 @@ use culprit_yugabyte_portable::reports::{
     MemoryLimit, NodeResource, NodeResources, ProcessMemory, QueryTermination, TerminationHistory, TerminationReason,
 };
 
+pub mod ended_query;
 pub mod incidents;
 pub mod rows;
 pub mod scan;

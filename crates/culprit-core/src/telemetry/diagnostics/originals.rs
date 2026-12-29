@@ -341,14 +341,15 @@ impl DiagnosticOriginalCondition {
         source: &CollectionDescription,
         record: &TelemetryRecord,
     ) -> Option<Moment> {
-        match (self, record) {
-            (Self::DeadlockEvent, TelemetryRecord::Deadlock(event)) => {
+        match self {
+            Self::Provider { incident } => incident.moment(source, record),
+            Self::Engine(condition) => conditions::moment(condition, source, record.operational()?),
+            Self::RepeatedFailure { .. } => conditions::logged_at(source, record.operational()?),
+            Self::DeadlockEvent => {
+                let TelemetryRecord::Deadlock(event) = record else { return None };
                 Some(Moment::at(&UtcInstant::parse(&event.at).ok()?))
             }
-            (Self::Engine(condition), TelemetryRecord::Operational(row)) => conditions::moment(condition, source, row),
-            (Self::RepeatedFailure { .. }, TelemetryRecord::Operational(row)) => conditions::logged_at(source, row),
-            (Self::Provider { incident }, record) => incident.moment(source, record),
-            _ => None,
+            Self::HeavyStatement { .. } => None,
         }
     }
 
@@ -360,7 +361,7 @@ impl DiagnosticOriginalCondition {
             Self::HeavyStatement { opened } => HourIncident::of(opened).declared().over,
             Self::DeadlockEvent => deadlocks::incident::INCIDENT.over,
             // The log says when each of them was, and not whether there will be another one. The report lists all of them.
-            Self::RepeatedFailure { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere),
+            Self::RepeatedFailure { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere(())),
         }
     }
     /// This classification is shared by the observer and authenticated journal validation.

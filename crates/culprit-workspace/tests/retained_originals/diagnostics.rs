@@ -8,6 +8,7 @@ use culprit_model::plan::digest;
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
+use culprit_mssql::native_failures::extended_events::LoggedEvent;
 use culprit_mysql_knowledge::own_conditions::MysqlOriginalCondition;
 use culprit_postgres_knowledge::own_conditions::PostgresOriginalCondition;
 use culprit_protocol::CollectionTarget;
@@ -118,10 +119,9 @@ fn original_failure_points_keep_their_owner_and_the_owners_incident_verdict_on_r
         ),
         (
             DiagnosticOriginalCase::MssqlExtendedEvent,
-            DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::ExtendedEvent {
-                error: "701".into(),
-                only_at: None,
-            })),
+            DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::ExtendedEvent(
+                LoggedEvent { error: "701".into(), only_at: None },
+            ))),
         ),
     ]
     .map(|(case, expected)| (diagnostic_original_evidence(case), expected));

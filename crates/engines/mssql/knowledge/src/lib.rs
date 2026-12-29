@@ -90,6 +90,7 @@ pub mod query_store;
 mod questions;
 pub mod read_contract;
 pub mod read_sources;
+pub mod recorded_troubles;
 pub mod redact;
 pub mod replica;
 pub mod replication;

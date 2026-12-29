@@ -1,7 +1,7 @@
 //! Name the queries that YugabyteDB ended itself: their process crashed or was killed, or they wrote too many temporary
 //! files.
 
-use crate::{YugabyteCheck, diagnostic_incident::next_step, scan_sources::TERMINATIONS};
+use crate::{YugabyteCheck, evidence::ended_query::next_step, scan_sources::TERMINATIONS};
 use culprit_check_kit::{
     Applicability, CheckDecl, CheckText, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording,
     Words, WorstCases, evidence::requirements::Requirement, workload_finding::number,

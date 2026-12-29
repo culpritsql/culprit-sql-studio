@@ -1,25 +1,6 @@
 //! What MySQL and MariaDB are asked about a case, and which of their reads no case asks for.
 use crate::diagnostic_incident::MysqlDiagnosticIncident;
-use culprit_protocol::{
-    asks,
-    recipes::{Asks, Questions, SharedTrigger},
-};
-
-asks!(MysqlDiagnosticIncident {
-    ChannelStopped => Asks::OwnReport,
-    MysqlDigestRegression => Asks::OwnReport,
-    ConnectionRefusals => Asks::OwnReport,
-    InnodbPurgeBacklog => Asks::OwnReport,
-    InnodbWaits => Asks::OwnReport,
-    ReplicationMemberChange => Asks::OwnReport,
-    AutoIncrementBoundary => Asks::OwnReport,
-    ThreadPoolGroupStalled => Asks::OwnReport,
-    GaleraNonPrimary => Asks::OwnReport,
-    GaleraDisconnected => Asks::OwnReport,
-    GroupMemberUnreachable => Asks::OwnReport,
-    GroupMemberError => Asks::OwnReport,
-    GroupMemberGone => Asks::Reads(&["mysql.group-member-log"]),
-});
+use culprit_protocol::recipes::{Asks, Questions, SharedTrigger};
 
 /// What a host registers for MySQL and MariaDB.
 pub const QUESTIONS: Questions = Questions {

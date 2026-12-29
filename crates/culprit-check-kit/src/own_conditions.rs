@@ -30,7 +30,8 @@ pub enum ConditionTitle {
 /// What an engine says about a trouble in one of its rows, for the history of a case.
 pub struct RecordedMeaning {
     pub title: Message,
-    pub mechanism: Message,
+    /// What the row says besides its title. `None` if the title says it all.
+    pub mechanism: Option<Message>,
     pub action: Message,
     pub verify: Message,
     /// Other rows of the same capture that belong to it, by their places, and what each one adds.

@@ -1,10 +1,11 @@
 use super::*;
 use crate::{
+    evidence::ended_query::{EndedProcess, TooLargeFiles},
     evidence::rows::FactIn,
     operational_fixture::{FROM, NODE, OTHER, Row, UNTIL, source},
     storage_wait::{YsqlStorageOperation, YsqlStorageRequest},
 };
-use culprit_model::StateSourceCoverage;
+use culprit_model::{StateSourceCoverage, UtcInstant};
 use culprit_protocol::{
     diagnostic_revision::NativeIncident,
     own_rows::{Lends, test_support::SavedRead},
@@ -59,14 +60,13 @@ fn a_local_termination_is_grouped_by_cause_and_needs_its_original_key() {
             assert!(Fact::incident(Family::Operational, read, view).is_none())
         });
     }
-    let ended = |node: &str, reason| YugabyteDiagnosticIncident::YsqlTermination {
-        node: node.into(),
-        reason,
-        ended_at: UtcInstant::parse(FROM).unwrap(),
+    let ended = |node: &str, reason| {
+        let ended_at = UtcInstant::parse(FROM).unwrap();
+        YugabyteDiagnosticIncident::YsqlTermination(EndedProcess { node: node.into(), reason, ended_at })
     };
     assert!(!ended(NODE, Other).is_valid());
     assert!(!ended("missing", Sigkill).is_valid());
-    assert!(!YugabyteDiagnosticIncident::TempFileLimit { node: "missing".into() }.is_valid());
+    assert!(!YugabyteDiagnosticIncident::TempFileLimit(TooLargeFiles { node: "missing".into() }).is_valid());
 }
 
 #[test]

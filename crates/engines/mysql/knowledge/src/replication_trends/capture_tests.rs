@@ -291,7 +291,7 @@ fn a_row_counts_under_its_own_key_and_its_counters_only_for_the_server_that_was_
 /// The incident about a member remembers how many the group had, so that a new member in its place can end it.
 #[test]
 fn a_failed_member_knows_how_many_the_group_had() {
-    use crate::{diagnostic_incident::MysqlDiagnosticIncident as Incident, group_replication::MysqlGroupMember};
+    use crate::group_replication::MysqlGroupMember;
     use culprit_protocol::diagnostic_revision::NativeIncident;
 
     let failed = MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
@@ -310,7 +310,7 @@ fn a_failed_member_knows_how_many_the_group_had() {
         saved.read.snapshot.sources[0] = listed;
         let (scope, context) = saved.bound().unwrap();
         let member = scope.group(&context, &failed, failed.source(), &failed.key().unwrap()).unwrap();
-        Incident::from_failure(member.failure().unwrap())
+        member.failure().unwrap()
     };
     let list = |members| StateSourceCoverage::observed(MYSQL_GROUP_MEMBERS_SOURCE.into(), members, true);
     let of_three = incident(list(3));

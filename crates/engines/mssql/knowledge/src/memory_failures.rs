@@ -3,13 +3,21 @@ pub mod reads;
 use crate::{
     ID,
     authority::native_datetime,
+    dataset::IncidentFamily,
+    facts::MssqlFact,
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
+    recorded_troubles::{RecordedAt, RecordedCase, RecordedKind, RecordedWords, ShownByRow},
 };
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit};
 use culprit_model::{
     EngineId, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind,
     ids::valid_evidence_key, measurement::MeasurementScope,
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{
+    CollectionStop,
+    diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -143,6 +151,47 @@ pub struct MssqlOutOfMemoryObservation {
     pub top_memory_clerks: Option<MemoryFailureJsonDocument>,
     pub top_resource_pools: Option<MemoryFailureJsonDocument>,
     pub possible_leaked_memory_clerks: Option<MemoryFailureJsonDocument>,
+}
+
+/// The server ran out of memory.
+pub struct OutOfMemory;
+
+impl RecordedCase for OutOfMemory {
+    type Seen = MssqlOutOfMemoryObservation;
+    const KIND: RecordedKind<Self> = RecordedKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Once("the server ran out of memory"),
+        responsible: crate::who::OUT_OF_MEMORY,
+        // The server keeps a record of the event alone, and the report lists what it keeps.
+        over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(RecordedAt::InItsRow(|event| {
+            Moment::on_the_servers_clock(Some(&event.event_time_without_offset))
+        }))),
+        shown_by: |_| Some(Extent::default()),
+        words: RecordedWords::ItsReport { title: None },
+    };
+    const FAMILY: Option<IncidentFamily> = Some(IncidentFamily::MemoryFailures);
+
+    fn is_valid(&self) -> bool {
+        true
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(Vec::new())
+    }
+}
+
+impl ShownByRow for OutOfMemory {
+    fn row<Request, Source, Row>(fact: &MssqlFact<Request, Source, Row>) -> Option<&MssqlOutOfMemoryObservation> {
+        if let MssqlFact::MssqlOutOfMemory(event) = fact { Some(event) } else { None }
+    }
+
+    fn kept(_: &MssqlOutOfMemoryObservation) -> Option<Self> {
+        Some(Self)
+    }
+
+    fn is_over(_: &MssqlOutOfMemoryObservation) -> bool {
+        false
+    }
 }
 
 impl MssqlOutOfMemoryObservation {

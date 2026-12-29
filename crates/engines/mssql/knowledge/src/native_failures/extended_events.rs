@@ -1,7 +1,11 @@
 //! SQL Server's rows from Extended Events. A shared copy keeps the client and loses the values of the statement.
 
+use crate::{
+    dataset::IncidentFamily,
+    recorded_troubles::{RecordedAt, RecordedCase, RecordedKind, RecordedWords},
+};
 use culprit_check_kit::{
-    incident_limit::{FailureWeight, LoggedFailure, RepeatedFailure},
+    incident_limit::{Extent, FailureWeight, IncidentLimit, LoggedFailure, RepeatedFailure},
     sections::failures::{LockFailure, RecordedFailure},
 };
 #[cfg(test)]
@@ -9,9 +13,16 @@ use culprit_model::SharedResourceIdentity;
 use culprit_model::{
     DatabaseIdentity, Result, UtcInstant,
     coverage::{StateSourceCoverage, UnreadLog},
+    ids::valid_evidence_key,
 };
 pub use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
-use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition, diagnostic_revision::Moment};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
+    diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
+    recipes::Asks,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub const MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE: &str = "mssql-system-health-events";
 pub const MSSQL_DATABASE_EVENTS_SOURCE: &str = "mssql-database-events";
@@ -71,6 +82,40 @@ pub fn incident_weight(row: &MssqlExtendedEventObservation) -> Option<FailureWei
         (_, 21..) => once("the database or its data may be damaged", number),
         _ => return None,
     })
+}
+
+/// An event that is a trouble even once. One that has to repeat is grouped by its error and its statement.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct LoggedEvent {
+    /// The number of the error.
+    pub error: String,
+    /// The mark of its moment, only if each one is a trouble of its own, as a deadlock is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub only_at: Option<String>,
+}
+
+impl RecordedCase for LoggedEvent {
+    type Seen = LoggedFailure;
+    const KIND: RecordedKind<Self> = RecordedKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Once("only events that count once become this condition"),
+        responsible: crate::who::RECORDED_EVENT,
+        over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(RecordedAt::Logged)),
+        shown_by: |_| Some(Extent::times(1)),
+        words: RecordedWords::ItsReport { title: None },
+    };
+    const FAMILY: Option<IncidentFamily> = None;
+
+    fn is_valid(&self) -> bool {
+        valid_evidence_key(&self.error) && self.only_at.as_deref().is_none_or(valid_evidence_key)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some([self.error.as_str()].into_iter().chain(self.only_at.as_deref()).collect())
+    }
 }
 
 fn once(why: &'static str, number: u32) -> FailureWeight {

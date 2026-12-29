@@ -1,0 +1,113 @@
+//! A database of an availability group whose copy no longer gets the changes, because somebody or the server suspended it.
+use super::samples::{AvailabilityMovement, AvailabilityReplicaSample, Sample};
+use crate::diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
+use culprit_protocol::{
+    NativeRecordIdentity,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct SuspendedCopy {
+    pub group: String,
+    pub database: String,
+    pub replica: String,
+    pub reason: Option<String>,
+}
+
+impl DeclaredCase for SuspendedCopy {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Once("the copy no longer protects the database"),
+        responsible: crate::who::SUSPENDED_MOVEMENT,
+        // Only a person resumes it.
+        over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
+        shown_by: |case| {
+            let names_its_copy = AvailabilityReplicaSample::valid_replica(&case.group, &case.database, &case.replica)
+                && case.reason.as_deref().is_none_or(culprit_model::ids::valid_evidence_key);
+            names_its_copy.then(Extent::default)
+        },
+        words: CaseWords {
+            title: Self::title,
+            next_step: |_| message!("incident.native.ag.next"),
+            verify: |_| message!("incident.native.ag.verify"),
+        },
+    }];
+}
+
+impl IncidentCase for SuspendedCopy {
+    type Incident = MssqlDiagnosticIncident;
+
+    fn family(&self) -> MssqlIncidentFamily {
+        MssqlIncidentFamily::AvailabilityGroups
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        AvailabilityReplicaSample::matches_replica(&self.group, &self.database, &self.replica, identity)
+    }
+
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+
+    fn unlisted(&self) -> Vec<Message> {
+        vec![message!("incident.native.ag.left_out")]
+    }
+}
+
+impl SuspendedCopy {
+    pub fn from_sample(sample: Sample<'_>, source: &str) -> Option<Self> {
+        let AvailabilityMovement::Suspended { group, database, replica, reason } =
+            sample.availability_movement(source)?
+        else {
+            return None;
+        };
+        Some(Self {
+            group: group.into(),
+            database: database.into(),
+            replica: replica.into(),
+            reason: reason.map(str::to_owned),
+        })
+    }
+
+    fn title(&self) -> Message {
+        match self.reason.as_deref().map(MessageValue::state_word) {
+            Some(reason) => message!("incident.native.ag.reason", replica = &self.replica, reason = reason),
+            None => message!("incident.native.ag.suspended", replica = &self.replica),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shared_copy_shows_why_a_later_sql_server_suspended_a_database() {
+        let shown = |reason: &str| {
+            let [group, database, replica] = ["orders", "shop", "secondary"].map(str::to_owned);
+            let title = SuspendedCopy { group, database, replica, reason: Some(reason.into()) }.title();
+            title.shared(culprit_mssql_portable::PROFILE.grammar()).unwrap().render()
+        };
+        assert!(shown("SUSPEND_FROM_USER").contains("SUSPEND_FROM_USER"));
+        assert!(shown("SUSPEND_FROM_SEEDING").contains("SUSPEND_FROM_SEEDING"));
+        assert!(!shown("no row for 'alice'").contains("alice"));
+    }
+}

@@ -1,17 +1,30 @@
 //! First-party diagnostics from authenticated native replication and allocator observations.
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::i18n::MessageValue;
 use culprit_model::{i18n::Message, message};
 use std::collections::BTreeMap;
 
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_model::{NativeIdentity, ids::valid_evidence_key as valid_key, resources::SequenceCapacity};
-use culprit_protocol::{CollectionTarget, SourcePartition, own_incidents::IncidentFamily};
+use culprit_protocol::{
+    CollectionTarget, NativeRecordIdentity, SourcePartition,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    own_incidents::{IncidentDetail, IncidentFamily},
+    recipes::Asks,
+};
 
 use crate::{
-    galera::{MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE, MariadbGaleraPoint},
-    group_replication::{GroupMemberName, MYSQL_GROUP_REPLICATION_SOURCE, MysqlGroupMember},
+    diagnostic_incident::MysqlDiagnosticIncident,
+    galera::{MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE},
+    group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
     replication_trends::{ChannelMeasurements, ChannelUnit, channel_name, owns_channel_capture},
 };
+
+pub mod galera;
+pub mod group_member;
 
 pub const SOURCE_PREFIX: &str = "mysql-";
 pub const ALLOCATOR_CAPTURE: &str = "mysql-information_schema.tables";
@@ -132,16 +145,31 @@ pub fn channel_is_running(data: &impl ChannelMeasurements) -> bool {
     crate::replication_trends::running_channel(data).is_some()
 }
 
-impl MysqlChannelFailure {
-    pub fn is_valid(&self) -> bool {
-        (self.channel.is_empty() || valid_key(&self.channel))
-            && (self.receiver.is_some() || self.applier.is_some())
-            && self.receiver != Some(0)
-            && self.applier != Some(0)
+impl DeclaredCase for MysqlChannelFailure {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Once("the replica gets no more changes"),
+        responsible: crate::who::CHANNEL,
+        // The server is started again, but the source of a channel is as it was.
+        over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
+        shown_by: |failure| failure.names_an_error().then(Extent::default),
+        words: CaseWords {
+            title: Self::title,
+            next_step: Self::next_step,
+            verify: |_| message!("incident.native.channel.verify"),
+        },
+    }];
+}
+
+impl IncidentCase for MysqlChannelFailure {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        MysqlIncidentFamily::Channels
     }
 
-    pub fn accepts_identity(&self, identity: &culprit_protocol::NativeRecordIdentity) -> bool {
-        let culprit_protocol::NativeRecordIdentity::Replication { source, key } = identity else { return false };
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        let NativeRecordIdentity::Replication { source, key } = identity else { return false };
         source == crate::replication_trends::CHANNEL_SOURCE
             && crate::replication_trends::channel_identity(&self.channel)
                 .and_then(|identity| identity.key().ok())
@@ -149,8 +177,27 @@ impl MysqlChannelFailure {
                 == Some(key)
     }
 
-    pub fn purged_gtid_subject(&self) -> Option<MysqlPurgedGtids<'_>> {
-        MysqlPurgedGtids::for_receiver(&self.channel, self.receiver)
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+
+    fn explained_by(&self, MysqlVerdict::SourcePurgedGtids: &MysqlVerdict) -> Option<IncidentDetail> {
+        let purged = MysqlPurgedGtids::for_receiver(&self.channel, self.receiver)?;
+        Some(IncidentDetail { explanation: purged.explanation(), investigation: Some(purged.investigation()) })
+    }
+}
+
+impl MysqlChannelFailure {
+    fn names_an_error(&self) -> bool {
+        (self.channel.is_empty() || valid_key(&self.channel))
+            && (self.receiver.is_some() || self.applier.is_some())
+            && self.receiver != Some(0)
+            && self.applier != Some(0)
     }
 }
 
@@ -159,7 +206,7 @@ pub(crate) fn channel_label(channel: &str) -> MessageValue {
 }
 
 impl MysqlChannelFailure {
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         let name = channel_label(&self.channel);
         match (self.receiver, self.applier) {
             (Some(r), Some(a)) => {
@@ -188,7 +235,7 @@ impl MysqlChannelFailure {
         }
     }
 
-    pub fn guidance(&self) -> Message {
+    fn next_step(&self) -> Message {
         match (self.receiver, self.applier) {
             (_, Some(1062)) => message!("incident.native.channel.duplicate"),
             (_, Some(1032)) => message!("incident.native.channel.missing"),
@@ -251,92 +298,6 @@ pub fn channel_running_from_sample(source: &str, point: &culprit_model::replicat
     source == crate::replication_trends::CHANNEL_SOURCE && channel_is_running(&point.measurements)
 }
 
-#[derive(Clone, Copy)]
-pub enum GaleraFailure {
-    NonPrimary,
-    Disconnected,
-}
-
-impl GaleraFailure {
-    pub fn title(self) -> Message {
-        match self {
-            Self::NonPrimary => message!("incident.native.galera.non_primary"),
-            Self::Disconnected => message!("incident.native.galera.disconnected"),
-        }
-    }
-
-    pub fn guidance() -> Message {
-        message!("incident.native.galera.next")
-    }
-
-    pub fn verification() -> Message {
-        message!("incident.native.galera.verify")
-    }
-}
-
-pub fn galera_failure(point: &MariadbGaleraPoint) -> Option<GaleraFailure> {
-    let status = point.component_status.as_deref()?;
-    if status.eq_ignore_ascii_case("non-primary") {
-        Some(GaleraFailure::NonPrimary)
-    } else if status.eq_ignore_ascii_case("disconnected") && point.connected == Some(false) {
-        Some(GaleraFailure::Disconnected)
-    } else {
-        None
-    }
-}
-
-pub fn galera_recovered(point: &MariadbGaleraPoint) -> bool {
-    point.ready == Some(true)
-        && point.connected == Some(true)
-        && point.component_status.as_deref().is_some_and(|state| state.eq_ignore_ascii_case("Primary"))
-}
-
-#[derive(Clone, Copy)]
-pub enum GroupMemberFailure {
-    Error,
-    Unreachable,
-}
-
-impl GroupMemberFailure {
-    pub fn title(self, member: &GroupMemberName) -> Message {
-        match self {
-            Self::Error => message!("incident.native.group.error", member = member.shown()),
-            Self::Unreachable => message!("incident.native.group.unreachable", member = member.shown()),
-        }
-    }
-
-    pub fn guidance(self) -> Message {
-        match self {
-            Self::Error => message!("incident.native.group.next"),
-            Self::Unreachable => message!("incident.native.group.reachability"),
-        }
-    }
-
-    pub fn verification() -> Message {
-        message!("incident.native.group.verify")
-    }
-}
-
-/// A group takes out a member that it can't reach for a few seconds, and then no server lists it. A server that left
-/// its group itself doesn't list the others any more.
-pub fn member_left_out(member: &GroupMemberName, members: Option<u32>) -> Vec<Message> {
-    let whole =
-        |members| message!("incident.mysql.group.whole_again", members = MessageValue::Count(f64::from(members)));
-    [message!("incident.mysql.group.left_out", member = member.shown())].into_iter().chain(members.map(whole)).collect()
-}
-
-pub fn group_failure(member: &MysqlGroupMember) -> Option<GroupMemberFailure> {
-    match member.state.as_str() {
-        "ERROR" => Some(GroupMemberFailure::Error),
-        "UNREACHABLE" => Some(GroupMemberFailure::Unreachable),
-        _ => None,
-    }
-}
-
-pub fn group_recovered(member: &MysqlGroupMember) -> bool {
-    member.state == "ONLINE"
-}
-
 /// Qualify the original native catalog row before interpreting its allocator gauge.
 pub fn recorded_allocator(
     database: &str,
@@ -373,10 +334,6 @@ fn allocator_capacity(
         current.to_string(),
         step.to_string(),
     )
-}
-
-pub fn channel_failure_verification() -> Message {
-    message!("incident.native.channel.verify")
 }
 
 #[cfg(test)]

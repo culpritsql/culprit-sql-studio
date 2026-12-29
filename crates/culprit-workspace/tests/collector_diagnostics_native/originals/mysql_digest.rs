@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::mysql_digest::MYSQL_DIGEST_FIXTURE_BIRTH as BIRTH;
 use crate::capture_fixtures::mysql_digest::MYSQL_DIGEST_FIXTURE_ID as DIGEST;
 use crate::capture_fixtures::mysql_digest::mysql_digest_sample;
+use culprit_check_kit::declared_incident::{IncidentCase, KnownCase};
 use culprit_core::telemetry::DiagnosticEpisode;
 use culprit_model::MeasurementScope;
 use culprit_model::coverage::StateSourceCoverage;

@@ -53,7 +53,7 @@ impl KnownCondition for MysqlOriginalCondition {
 
     /// One entry of the log is the whole trouble, and nothing else says whether it goes on. The report lists the entries.
     fn recovery_policy(&self) -> IncidentRecovery {
-        IncidentRecovery::Moment(OldMoment::ShownElsewhere)
+        IncidentRecovery::Moment(OldMoment::ShownElsewhere(()))
     }
 
     fn fits_measurement(&self, _: MeasurementScope) -> bool {

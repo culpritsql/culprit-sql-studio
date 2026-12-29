@@ -1,10 +1,23 @@
 //! Native group gauges and configuration for MariaDB's fixed-size worker pool.
-use crate::{invalid, reads::NativeEvidenceRow};
+use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlIncidentFamily, invalid, reads::NativeEvidenceRow,
+};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
+use culprit_model::message;
 use culprit_model::{
     MeasurementScope, NativeIdentity, Result, StateSourceCoverage,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
 };
-use culprit_model::{i18n::Message, message};
+use culprit_protocol::{
+    NativeRecordIdentity,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub const MARIADB_THREAD_POOL_GROUPS: &str = "information_schema.thread_pool_groups";
 pub const MAX_GROUPS: u32 = 128;
@@ -81,6 +94,10 @@ impl MariadbThreadGroup {
 
     pub fn stalled_with_waiters(&self) -> bool {
         self.stalled && self.queued > 0
+    }
+
+    pub fn stalled_group(&self) -> Option<StalledGroup> {
+        (self.is_valid() && self.stalled_with_waiters()).then_some(StalledGroup { group: self.group })
     }
 
     pub fn accepting_work(&self) -> bool {
@@ -160,16 +177,50 @@ fn stalled(value: u64) -> Option<bool> {
     }
 }
 
-pub fn stalled_title(group: u32) -> Message {
-    message!("incident.mariadb.thread_pool.stalled", group = group.to_string())
+/// Requests wait in a group of the thread pool, and none of its threads takes them.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct StalledGroup {
+    pub group: u32,
 }
 
-pub fn stalled_guidance() -> Message {
-    message!("incident.mariadb.thread_pool.action")
+impl DeclaredCase for StalledGroup {
+    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        asks: Asks::OwnReport,
+        // The server calls a group stalled only after a while, so one look is enough to see that they wait.
+        limit: IncidentLimit::CROWD,
+        responsible: crate::who::THREAD_POOL,
+        over: IncidentRecovery::CompleteScope(AfterRestart::Over),
+        // How many wait is in the row of the group, and `OwnIncidents::extent` reads it.
+        shown_by: |_| Some(Extent::default()),
+        words: CaseWords {
+            title: |case| message!("incident.mariadb.thread_pool.stalled", group = case.group.to_string()),
+            next_step: |_| message!("incident.mariadb.thread_pool.action"),
+            verify: |_| message!("incident.mariadb.thread_pool.verify"),
+        },
+    }];
 }
 
-pub fn stalled_verification() -> Message {
-    message!("incident.mariadb.thread_pool.verify")
+impl IncidentCase for StalledGroup {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        MysqlIncidentFamily::ThreadPool
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        identity.is_operational_from(MARIADB_THREAD_POOL_GROUPS)
+    }
+
+    /// It doesn't say enough to name its row.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
 }
 
 #[cfg(test)]

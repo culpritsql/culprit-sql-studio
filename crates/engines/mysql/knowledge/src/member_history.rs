@@ -1,16 +1,26 @@
 //! Exact native member histories for MySQL Group Replication and MariaDB Galera.
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+};
 use culprit_model::{Counter, ObservationBounds, ids::valid_evidence_key as valid_key};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeRecordIdentity,
+    diagnostic_revision::{IncidentRecovery, OldMoment},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident,
     galera::{MARIADB_GALERA_SOURCE, MariadbGaleraPoint},
     group_replication::{MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupStatistics, mysql_group_point_key},
+    incidents::MysqlIncidentFamily,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -211,6 +221,67 @@ pub struct ReplicationMemberInterval {
     pub after: ReplicationMemberReading,
 }
 
+// The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
+const ONLY_COUNTED: IncidentRecovery<HappenedAt<ReplicationMemberInterval>> =
+    IncidentRecovery::Moment(OldMoment::OnlyInAnIncident);
+const WORDS: CaseWords<ReplicationMemberInterval> = CaseWords {
+    title: ReplicationMemberInterval::title,
+    next_step: ReplicationMemberInterval::guidance,
+    verify: ReplicationMemberInterval::verification,
+};
+
+impl DeclaredCase for ReplicationMemberInterval {
+    const KINDS: &'static [CaseKind<Self>] = &[
+        CaseKind {
+            asks: Asks::OwnReport,
+            limit: IncidentLimit::COUNTER,
+            responsible: crate::who::MEMBER_CHANGE,
+            over: ONLY_COUNTED,
+            shown_by: |interval| interval.conflicts().map(Extent::times),
+            words: WORDS,
+        },
+        CaseKind {
+            asks: Asks::OwnReport,
+            limit: IncidentLimit::Decided("the cluster stopped writes for a part of the time"),
+            responsible: crate::who::MEMBER_CHANGE,
+            over: ONLY_COUNTED,
+            shown_by: |interval| {
+                let paused = matches!(interval.increase()?, MemberImpact::FlowControl { .. });
+                paused.then(Extent::default)
+            },
+            words: WORDS,
+        },
+    ];
+}
+
+impl IncidentCase for ReplicationMemberInterval {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        match self.after.member {
+            ReplicationMemberIdentity::Galera { .. } => MysqlIncidentFamily::Galera,
+            ReplicationMemberIdentity::MysqlGroup { .. } => MysqlIncidentFamily::Group,
+        }
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        &self.after.reference.native_key == identity
+    }
+
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![self.condition.name(), self.after.member.name()])
+    }
+
+    fn recorded_details(&self) -> Vec<Message> {
+        self.share_of_the_transactions()
+    }
+}
+
 impl ReplicationMemberInterval {
     pub fn between(
         condition: ReplicationMemberCondition,
@@ -250,7 +321,7 @@ impl ReplicationMemberInterval {
     }
 
     /// Transactions of this member that lost against another one's.
-    pub fn conflicts(&self) -> Option<u64> {
+    fn conflicts(&self) -> Option<u64> {
         match self.increase()? {
             MemberImpact::Galera { certification, aborts, .. } => Some(certification.saturating_add(aborts)),
             MemberImpact::Group { count, .. } => Some(count),
@@ -264,21 +335,21 @@ impl ReplicationMemberInterval {
 }
 
 impl ReplicationMemberInterval {
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         match self.condition {
             ReplicationMemberCondition::WriteConflicts => message!("incident.group.writes.action"),
             ReplicationMemberCondition::FlowControl => message!("incident.galera.flow.action"),
         }
     }
 
-    pub fn verification(&self) -> Message {
+    fn verification(&self) -> Message {
         match self.condition {
             ReplicationMemberCondition::WriteConflicts => message!("incident.group.writes.verify"),
             ReplicationMemberCondition::FlowControl => message!("incident.galera.flow.verify"),
         }
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         let (from, until) = (&self.before.observed_from, &self.after.observed_until);
         match self.increase() {
             Some(MemberImpact::Galera { node, certification: n, .. }) if n > 0 => {
@@ -323,7 +394,7 @@ impl ReplicationMemberInterval {
         }
     }
 
-    pub fn recorded_details(&self) -> Vec<Message> {
+    fn share_of_the_transactions(&self) -> Vec<Message> {
         match self.increase() {
             Some(MemberImpact::Galera { certification, aborts, .. }) if certification > 0 && aborts > 0 => {
                 vec![message!(

@@ -4,8 +4,12 @@ use super::{CurrentExecutionPrerequisite, MssqlPrerequisite, MssqlQuestion, Name
 use crate::{
     diagnostic_report::MssqlDiagnosticReport,
     diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
-    operations::{compiler_receipts::CompilationAdmissionReport, transactions::MssqlCleanupTransaction},
+    operations::{
+        compiler_receipts::CompilationAdmissionReport,
+        transactions::{CleanupBoundary, MssqlCleanupTransaction},
+    },
     query_store::{failure::QueryHistoryFailure, identity::same_query_incarnation},
+    request_work::task_space::HeldTemporarySpace,
 };
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity};
 use culprit_protocol::{
@@ -81,11 +85,11 @@ impl<'a> ReadTrigger<'a> {
 
     pub fn from_original(condition: &'a MssqlOriginalCondition) -> Option<Self> {
         match condition {
-            MssqlOriginalCondition::CleanupBoundary { session, transaction } => {
+            MssqlOriginalCondition::CleanupBoundary(CleanupBoundary { session, transaction }) => {
                 Some(Self::Cleanup { session, transaction })
             }
             MssqlOriginalCondition::WorkerQueue => Some(Self::WorkerQueue),
-            MssqlOriginalCondition::TemporarySpace { request, statement_identity } => {
+            MssqlOriginalCondition::TemporarySpace(HeldTemporarySpace { request, statement_identity }) => {
                 Some(Self::Allocation { request, statement: statement_identity })
             }
             _ => None,

@@ -3,7 +3,7 @@ use crate::timescale::jobs::{
     acquisition::JobValue,
     evidence::{
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleMaterialization,
-        TimescaleMaterializationObjective,
+        TimescaleMaterializationObjective, incidents::LateMaterialization,
     },
     test_support::{add_aggregate, captured},
 };
@@ -80,7 +80,7 @@ async fn late_materialization_needs_the_same_view_and_objective_and_stops_at_the
     let incident = |name: &str, max_lag_minutes| {
         let mut label = view.view.clone();
         label.name = name.to_owned();
-        PostgresDiagnosticIncident::TimescaleMaterializationLate { view: label, max_lag_minutes }
+        PostgresDiagnosticIncident::TimescaleMaterializationLate(LateMaterialization { view: label, max_lag_minutes })
     };
     let expected = incident("daily", 10);
     assert_eq!(Facts::incident(Family::TimescaleJobs, &read, &late.row()).as_ref(), Some(&expected));

@@ -2,15 +2,24 @@
 //! cached objects and earlier statements in the same batch. They are not footprint, spill time or allocator proof.
 use super::participant::{RequestCapture, RequestObservation};
 use crate::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
-use crate::row::valid_counter;
+use crate::{
+    dataset::IncidentFamily,
+    recorded_troubles::{RecordedCase, RecordedKind, RecordedWords},
+    row::valid_counter,
+};
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit};
 use culprit_model::{
-    ActivityScopeBasis, Counter, NativeIdentity, Result,
+    ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, Result,
     dialect::GrammarProfile,
     ids::valid_evidence_key as valid_key,
     plan::digest,
     time::{ObservationBounds, canonical_time},
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{
+    CollectionStop,
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -115,6 +124,44 @@ pub struct TaskSpaceObservation<Request> {
     pub after_check: Option<TaskRequestCheck>,
     pub statement_identity: Option<NativeIdentity>,
     pub plan_identity: Option<NativeIdentity>,
+}
+
+/// A request holds much of the space for temporary data. It can't say which of its statements took it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct HeldTemporarySpace {
+    pub request: ActivityKey,
+    pub statement_identity: NativeIdentity,
+}
+
+impl RecordedCase for HeldTemporarySpace {
+    /// The bytes that a task still holds, if the server measured them.
+    type Seen = Option<u64>;
+    const KIND: RecordedKind<Self> = RecordedKind {
+        asks: Asks::Reads(&["mssql.statement-definitions"]),
+        limit: IncidentLimit::TEMPORARY_SPACE,
+        responsible: crate::who::TEMPORARY_SPACE,
+        // The request's pages in tempdb end with the process.
+        over: IncidentRecovery::Listed(AfterRestart::Over),
+        shown_by: |held| held.map(|bytes| Extent::of_bytes(Some(bytes))),
+        words: RecordedWords::ItsReport { title: None },
+    };
+    const FAMILY: Option<IncidentFamily> = Some(IncidentFamily::TaskSpace);
+
+    fn is_valid(&self) -> bool {
+        self.request.is_valid() && self.request.request.is_some() && self.statement_identity.is_valid()
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+}
+
+impl HeldTemporarySpace {
+    pub(crate) fn extent(held: Option<u64>) -> Extent {
+        (Self::KIND.shown_by)(&held).unwrap_or_default()
+    }
 }
 
 pub type NativeTaskSpace = TaskSpaceObservation<crate::activity::MssqlActivityPoint>;

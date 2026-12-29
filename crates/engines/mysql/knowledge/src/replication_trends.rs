@@ -16,12 +16,12 @@ use culprit_protocol::{
 };
 
 use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident,
     galera::{MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{
-        GroupMemberName, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
-        MysqlGroupStatistics,
+        MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
     },
-    incidents::{self, GaleraFailure, GroupMemberFailure},
+    incidents,
     member_history::{self, ReplicationMemberReading},
     member_loss::ListedMember,
 };
@@ -211,7 +211,7 @@ fn gauges(
 }
 
 pub(crate) fn galera_member(point: &MariadbGaleraPoint) -> Option<(&str, &str)> {
-    if !crate::incidents::galera_recovered(point) || point.local_state.as_deref() != Some("4") {
+    if !crate::incidents::galera::recovered(point) || point.local_state.as_deref() != Some("4") {
         return None;
     }
     let node = point.node_uuid.as_deref()?;
@@ -239,16 +239,6 @@ enum ReplicationMemberPoint<'a> {
         members: Option<u32>,
     },
     Galera(&'a MariadbGaleraPoint),
-}
-
-pub enum ReplicationMemberFailure {
-    /// `members` is how many the whole list has, with this one. `None` if the read doesn't have all of it.
-    Group {
-        member: GroupMemberName,
-        failure: GroupMemberFailure,
-        members: Option<u32>,
-    },
-    Galera(GaleraFailure),
 }
 
 impl ReplicationCaptureScope<'_> {
@@ -390,21 +380,15 @@ impl<'a> RecordedReplicationMember<'a> {
         self.canonical_key.then(row)
     }
 
-    pub fn failure(&self) -> Option<ReplicationMemberFailure> {
+    pub fn failure(&self) -> Option<MysqlDiagnosticIncident> {
         if !self.canonical_key {
             return None;
         }
         match self.point {
             ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), members, .. } => {
-                Some(ReplicationMemberFailure::Group {
-                    member: member.name(),
-                    failure: incidents::group_failure(member)?,
-                    members,
-                })
+                incidents::group_member::failure(member, members)
             }
-            ReplicationMemberPoint::Galera(point) => {
-                incidents::galera_failure(point).map(ReplicationMemberFailure::Galera)
-            }
+            ReplicationMemberPoint::Galera(point) => incidents::galera::failure(point),
             ReplicationMemberPoint::Group { .. } => None,
         }
     }
@@ -413,11 +397,11 @@ impl<'a> RecordedReplicationMember<'a> {
     pub fn healthy(&self) -> Option<incidents::MysqlIncidentFamily> {
         match self.point {
             ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), .. }
-                if incidents::group_recovered(member) =>
+                if incidents::group_member::recovered(member) =>
             {
                 Some(incidents::MysqlIncidentFamily::Group)
             }
-            ReplicationMemberPoint::Galera(point) if incidents::galera_recovered(point) => {
+            ReplicationMemberPoint::Galera(point) if incidents::galera::recovered(point) => {
                 Some(incidents::MysqlIncidentFamily::Galera)
             }
             _ => None,

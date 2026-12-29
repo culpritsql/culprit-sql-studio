@@ -1,12 +1,28 @@
 //! SQL Server's oldest qualifying cleanup holder is one current statistic, not a history of all transactions.
-use crate::facts::snapshot::{OwnRow, SnapshotSample, original_rows};
-use culprit_check_kit::own_cleanup::OwnCleanup as _;
+use crate::{
+    dataset::IncidentFamily,
+    facts::{
+        MssqlFact,
+        snapshot::{OwnRow, SnapshotSample, original_rows},
+    },
+    recorded_troubles::{RecordedCase, RecordedKind, RecordedWords, ShownByRow},
+};
+use culprit_check_kit::{
+    incident_limit::{Extent, IncidentLimit},
+    own_cleanup::OwnCleanup as _,
+};
 use culprit_model::{
     ClientName, Counter, EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
+    message,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, OpenTransaction, TransactionActivity},
 };
+use culprit_protocol::{
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -78,6 +94,56 @@ impl MssqlCleanupHorizon {
                 .oldest_unattributed_versioning
                 .as_ref()
                 .is_none_or(|row| row.is_valid() && row.row_version_participant && !row.has_database_evidence())
+    }
+}
+
+/// An old transaction holds back the cleanup of row versions and of the log.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct CleanupBoundary {
+    pub session: NativeActivityIdentity,
+    pub transaction: NativeActivityIdentity,
+}
+
+impl RecordedCase for CleanupBoundary {
+    type Seen = MssqlCleanupHorizon;
+    const KIND: RecordedKind<Self> = RecordedKind {
+        asks: Asks::Reads(&["mssql.task-space"]),
+        limit: IncidentLimit::HOLDS_CLEANUP_BACK,
+        responsible: crate::who::VERSIONS,
+        // The transaction ends with the process.
+        over: IncidentRecovery::CompleteScope(AfterRestart::Over),
+        shown_by: |horizon| {
+            let age = horizon.oldest_confirmed.as_ref()?.age_seconds;
+            Some(Extent::lasting(age.map(|age| Duration::from_secs(age.get()))))
+        },
+        words: RecordedWords::ItsReport { title: Some(|| message!("view.tempdb_question.question")) },
+    };
+    const FAMILY: Option<IncidentFamily> = Some(IncidentFamily::Cleanup);
+
+    fn is_valid(&self) -> bool {
+        self.session.is_valid() && self.transaction.is_valid()
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+}
+
+impl ShownByRow for CleanupBoundary {
+    fn row<Request, Source, Row>(fact: &MssqlFact<Request, Source, Row>) -> Option<&MssqlCleanupHorizon> {
+        if let MssqlFact::MssqlCleanupHorizon(horizon) = fact { Some(horizon) } else { None }
+    }
+
+    fn kept(horizon: &MssqlCleanupHorizon) -> Option<Self> {
+        let oldest = horizon.oldest_confirmed.as_deref()?;
+        Some(Self { session: oldest.session.clone(), transaction: oldest.transaction.clone() })
+    }
+
+    /// A row alone can't tell. See `cleared_boundary`.
+    fn is_over(_: &MssqlCleanupHorizon) -> bool {
+        false
     }
 }
 

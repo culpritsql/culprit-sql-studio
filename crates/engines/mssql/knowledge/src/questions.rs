@@ -25,19 +25,6 @@ asks!(MssqlDiagnosticSignal {
     WorkerStarvation => Asks::Reads(&["mssql.worker-starvation", "mssql.blocking"]),
 });
 
-asks!(MssqlOriginalCondition {
-    OutOfMemory => Asks::OwnReport,
-    WorkerQueue => Asks::Reads(&["mssql.worker-starvation"]),
-    ExtendedEvent => Asks::OwnReport,
-    CleanupBoundary => Asks::Reads(&["mssql.task-space"]),
-    TemporarySpace => Asks::Reads(&["mssql.statement-definitions"]),
-});
-
-asks!(MssqlDiagnosticIncident {
-    MovementSuspended => Asks::OwnReport,
-    AgentJobFailed => Asks::OwnReport,
-});
-
 const NOT_MEASURED: &str =
     "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.";
 

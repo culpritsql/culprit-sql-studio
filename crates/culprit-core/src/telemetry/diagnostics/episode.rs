@@ -75,7 +75,7 @@ impl RevisionSignal for DiagnosticSignal {
     fn failed_run(&self) -> Option<&'static str> {
         let Self::OriginalObservation { condition, .. } = self else { return None };
         match condition.recovery_policy() {
-            IncidentRecovery::FailedRun { listed_in } => Some(listed_in),
+            IncidentRecovery::FailedRun { listed_in, .. } => Some(listed_in),
             _ => None,
         }
     }
