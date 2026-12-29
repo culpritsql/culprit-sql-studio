@@ -73,6 +73,14 @@ class Server:
                             min_duration_ms=1000, pressure_events=",".join(minima),
                             pressure_minima=",".join(map(str, minima.values())))
 
+    def requests(self, since, events):
+        """Every request since then with its counters, for the message of a check that misses one."""
+        counters = ", ".join(f"ProfileEvents['{event}'] AS {event}" for event in events)
+        return self.rows("SELECT query_id, type, exception_code, query_start_time_microseconds AS started, query_duration_ms, "
+                         f"databases, {counters} FROM system.query_log WHERE type != 'QueryStart' AND is_initial_query "
+                         "AND query_start_time_microseconds >= {since:DateTime64(6, 'UTC')} AND NOT startsWith(query, '/* culprit */') "
+                         "ORDER BY started", param_since=since)
+
 
 @contextmanager
 def server(image, http, *, cpus="2", settings_xml=""):
@@ -288,6 +296,7 @@ def verify_execution_spills(db):
                             "max_bytes_before_external_set=2097152,max_bytes_ratio_before_external_set=0")
     if left_out_on_23(db, "the spill of a join, because this release doesn't count what a join writes to disk"):
         del workloads["join"]
+    since = db.utc_now()
     # One after the other. At the same time, the row of the join was missing once in fifteen runs.
     for label, (_, query, tuning) in workloads.items():
         db.run(f"{query} SETTINGS {tuning},max_threads=1 FORMAT Null",
@@ -296,7 +305,8 @@ def verify_execution_spills(db):
     rows = db.pressure_rows(db.since, {event: threshold for event, _, _ in workloads.values()})
     by_execution = {(row["request"]["query_id"], row["event"]): row for row in rows}
     for label, (event, _, _) in workloads.items():
-        row = by_execution[(f"observed-{label}-spill", event)]
+        row = by_execution.get((f"observed-{label}-spill", event))
+        assert row, (label, event, rows, db.requests(since, [event for event, _, _ in workloads.values()]))
         request = row["request"]
         assert request["database"] == "orders" and int(request["started_us"]) < int(request["ended_us"]), row
         assert int(row["value"]) >= threshold, row
@@ -378,7 +388,9 @@ def verify_cpu_slot_contention(db):
             client.result()
     rows = db.pressure_rows(since, {"ConcurrencyControlWaitMicroseconds": 1_000_000})
     matched = {row["request"]["query_id"]: int(row["value"]) for row in rows}
-    assert matched.keys() == identifiers and min(matched.values()) >= 1_000_000, rows
+    assert matched.keys() == identifiers and min(matched.values()) >= 1_000_000, (
+        rows, db.requests(since, ["ConcurrencyControlWaitMicroseconds", "ConcurrencyControlPreemptions", "OSCPUWaitMicroseconds",
+                                  "OSCPUVirtualTimeMicroseconds"]))
     print(f"Native CPU-slot wait in microseconds: {matched}", flush=True)
 
 
@@ -438,7 +450,8 @@ def verify_packed_part_spill(db):
            "WHERE (SELECT sleep(1.2) FROM orders.spill_input LIMIT 1)=0 SETTINGS max_threads=1", database="orders", query_id="packed-part-insert")
     event = "ExternalPackedPartWriterCompressedBytes"
     rows = db.pressure_rows(since, {event: 64 << 20})
-    spill = next(row for row in rows if row["request"]["query_id"] == "packed-part-insert")
+    spill = next((row for row in rows if row["request"]["query_id"] == "packed-part-insert"), None)
+    assert spill, (rows, db.requests(since, [event]))
     assert spill["event"] == event and spill["request"]["database"] == "orders" and int(spill["value"]) >= 64 << 20
     print(f"Native packed-part temporary writes in bytes: {spill['value']}", flush=True)
 
@@ -479,7 +492,8 @@ def verify_memory_overcommit_wait(db):
         for query in (picked, holder):
             assert "QUERY_WAS_CANCELLED" in query.result(), query.result()
     rows = db.pressure_rows(since, {"MemoryOvercommitWaitTimeMicroseconds": 1_000_000})
-    wait = next(row for row in rows if row["request"]["query_id"] == "overcommit-waiter")
+    wait = next((row for row in rows if row["request"]["query_id"] == "overcommit-waiter"), None)
+    assert wait, (rows, db.requests(since, ["MemoryOvercommitWaitTimeMicroseconds"]))
     assert wait["request"]["database"] == "orders" and int(wait["value"]) >= 1_000_000, wait
     print(f"Native overcommit wait in microseconds: {wait['value']}", flush=True)
 
@@ -579,7 +593,7 @@ def verify_table_lock_contention(db):
     rows = db.pressure_rows(since, dict.fromkeys(expected.values(), 1000))
     observed = {row["request"]["query_id"]: int(row["value"]) for row in rows
                 if row["request"]["database"] == "orders" and expected.get(row["request"]["query_id"]) == row["event"]}
-    assert observed.keys() == expected.keys() and min(observed.values()) >= 1000, observed
+    assert observed.keys() == expected.keys() and min(observed.values()) >= 1000, (rows, db.requests(since, expected.values()))
     print(f"Native table lock waits in milliseconds: {observed}", flush=True)
 
 

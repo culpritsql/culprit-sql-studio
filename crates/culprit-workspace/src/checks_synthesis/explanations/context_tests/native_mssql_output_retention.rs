@@ -277,7 +277,7 @@ pub(super) fn lock_wait(
         .episodes
         .into_iter()
         .find(|ep| matches!(&ep.signal, DiagnosticSignal::LockWait { key, .. } if key.session == *waiter))
-        .unwrap();
+        .unwrap_or_else(|| panic!("no case of the waiter. The poll has {}", shown(basis, waiter)));
     let is_waiter = |row: &TelemetryRecord| matches!(row, TelemetryRecord::Activity(obs) if obs.key.session == *waiter);
     let at = basis.records.iter().position(|row| is_waiter(&row.record)).unwrap();
     let TelemetryRecord::Activity(observation) = &basis.records[at].record else { panic!() };
@@ -288,6 +288,17 @@ pub(super) fn lock_wait(
     };
     let DiagnosticFocus::Blocking { focus, .. } = *planned else { panic!() };
     Ok((episode, *focus))
+}
+
+/// What a poll says of one session, for the message of a test that expected something else.
+fn shown(poll: &Captured, session: &NativeActivityIdentity) -> String {
+    let rows = poll.records.iter().filter_map(|row| match &row.record {
+        TelemetryRecord::Activity(row) if row.key.session == *session => Some(row),
+        _ => None,
+    });
+    let rows = rows.map(|row| (&row.scope, &row.state, row.elapsed_ms, &row.wait, &row.request_counters));
+    let context = poll.activity_context().map(|context| (context.observed_from, context.observed_until));
+    format!("{:?}, read in {context:?}", rows.collect::<Vec<_>>())
 }
 
 fn output_episode<'a>(
@@ -307,7 +318,12 @@ fn client_wait(
 ) -> Result<(DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope)> {
     let source = basis.source()?;
     let update = observed(basis, Some(before), policy)?;
-    let episode = output_episode(&update.checkpoint, output).cloned().unwrap();
+    let still =
+        |checkpoint: &DiagnosticCheckpoint| checkpoint.watch.as_ref().map(|watch| format!("{:?}", watch.short.still));
+    let episode = output_episode(&update.checkpoint, output).cloned().unwrap_or_else(|| {
+        let (first, now) = (still(before), still(&update.checkpoint));
+        panic!("no case of the client that has stopped. The poll has {}\nThe first remembered {first:?}\nThis one remembers {now:?}", shown(basis, output))
+    });
     let is_output = |row: &TelemetryRecord| matches!(row, TelemetryRecord::Activity(obs) if obs.key.session == *output);
     let at = basis.records.iter().position(|row| is_output(&row.record)).unwrap();
     let question = SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention);

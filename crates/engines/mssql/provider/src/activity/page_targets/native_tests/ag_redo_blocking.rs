@@ -30,6 +30,16 @@ struct PausedSecondaryReader {
     task: Option<JoinHandle<Result<u32>>>,
 }
 
+impl PausedSecondaryReader {
+    /// Lets the reader go on, and returns what it gets until its end.
+    async fn finish(&mut self) -> Result<u32> {
+        if let Some(release) = self.release.take() {
+            let _ = release.send(());
+        }
+        self.task.take().unwrap().await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?
+    }
+}
+
 pub struct AgRedoBlockingFixture {
     secondary: OwnedSourceFixture,
     primary_port: u16,
@@ -232,20 +242,31 @@ impl AgRedoBlockingFixture {
         loop {
             owned_case::require_active(cancellation)?;
             let mut q = tiberius::Query::new(
-                "SELECT /* culprit fixture */ COUNT_BIG(*) AS ready \
-                 FROM sys.dm_exec_requests \
-                 WHERE session_id=@P1 AND database_id=DB_ID() \
-                   AND wait_type=N'ASYNC_NETWORK_IO' AND total_elapsed_time>=1200",
+                "SELECT /* culprit fixture */ CONCAT(status,', waits for ',wait_type,', runs for ',total_elapsed_time,' ms') AS seen, \
+                   CONVERT(bigint,CASE WHEN wait_type=N'ASYNC_NETWORK_IO' AND total_elapsed_time>=1200 THEN 1 ELSE 0 END) AS ready \
+                 FROM sys.dm_exec_requests WHERE session_id=@P1 AND database_id=DB_ID()",
             );
             q.bind(spid);
             let rows = q.query(&mut elapsed_probe).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
-            let rec = crate::value::from_tds(&rows[0][0]);
-            if integer(&rec, "ready")? >= 1 {
+            let request = rows[0].first().map(crate::value::from_tds);
+            let is_paused = match &request {
+                Some(request) => integer(request, "ready")? == 1,
+                None => false,
+            };
+            if is_paused {
                 break;
             }
             if tokio::time::Instant::now() >= elapsed_deadline {
                 let _ = owned_case::retire(elapsed_probe).await;
-                return Err(invalid("secondary reader request did not reach >= 1200 ms elapsed within bound"));
+                let seen = request.map_or(Ok("it has none".into()), |request| text(&request, "seen"))?;
+                let rows = match &mut self.paused {
+                    Some(reader) => reader.finish().await,
+                    None => Err(invalid("secondary reader was not started")),
+                };
+                return Err(invalid(&format!(
+                    "the secondary reader has no request that waits for its client and is 1,200 ms old: {seen}. \
+                     When it read on, it got {rows:?}"
+                )));
             }
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
@@ -302,11 +323,7 @@ impl AgRedoBlockingFixture {
     ) -> Result<u32> {
         owned_case::require_active(cancellation)?;
         let mut paused = self.paused.take().ok_or_else(|| invalid("secondary reader was not started"))?;
-        if let Some(release) = paused.release.take() {
-            let _ = release.send(());
-        }
-        let drained =
-            paused.task.take().unwrap().await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())??;
+        let drained = paused.finish().await?;
 
         let spid: i32 = reader_id.id.parse().map_err(|_| invalid_data())?;
         let raw_login_time = paused.raw_login_time;

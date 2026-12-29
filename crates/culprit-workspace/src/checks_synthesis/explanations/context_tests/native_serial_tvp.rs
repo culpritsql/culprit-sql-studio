@@ -11,13 +11,15 @@ use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity,
     derived_diagnosis::DerivedAttributionStatus,
     error::Result,
-    error_detail::{CollectionStop, DeliveryProblem},
+    error_detail::CollectionStop,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     t,
 };
 use culprit_model::{limits::OperationGuard, plan::facts::RelationalInputKind};
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_mssql_provider::native_test_support::{self, APPLICATION, INPUT_ROWS, SerialInputFixture, SourceEndpoint};
+use culprit_mssql_provider::native_test_support::{
+    self, APPLICATION, INPUT_ROWS, SerialInputFixture, SourceEndpoint, unexpected,
+};
 use culprit_native_collector::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     outbox::CompletedCaptureBudget,
@@ -159,15 +161,15 @@ async fn capture(
     let captured = Box::new(
         Box::pin(captures.capture("owned-serial-tvp-fixture", request, cancellation, move |_| factory)).await?,
     );
-    let metrics = captured.manifest.read_metrics.as_ref().ok_or_else(invalid)?;
+    let metrics = captured.manifest.read_metrics.as_ref().ok_or_else(|| unexpected())?;
     if metrics.templates.iter().any(|template| template.failures != 0) {
-        return Err(invalid());
+        return Err(unexpected());
     }
     Ok(captured)
 }
 fn request_focus(capture: &Captured, session: &NativeActivityIdentity) -> Result<ActivityRequestFocus> {
     let source = capture.source()?;
-    let native = source.observation.activity().ok_or_else(invalid)?;
+    let native = source.observation.activity().ok_or_else(|| unexpected())?;
     capture.activity_context().inspect_err(|_| {
         eprintln!("owned serial TVP participant: native Activity context unavailable");
     })?;
@@ -200,14 +202,14 @@ fn request_focus(capture: &Captured, session: &NativeActivityIdentity) -> Result
             "native_epoch_present":native.epoch.is_some(),
         })
     );
-    let [(position, row)] = matches.as_slice() else { return Err(invalid()) };
+    let [(position, row)] = matches.as_slice() else { return Err(unexpected()) };
     if row.client.as_ref().and_then(|client| client.application.as_deref()) != Some(APPLICATION) {
-        return Err(invalid());
+        return Err(unexpected());
     }
     let focus =
-        ActivityRequestFocus::from_original(source, row, &capture.reference(*position)?)?.map_err(|_| invalid())?;
+        ActivityRequestFocus::from_original(source, row, &capture.reference(*position)?)?.map_err(|_| unexpected())?;
     if !focus.is_current_request_work_focus() {
-        return Err(invalid());
+        return Err(unexpected());
     }
     Ok(focus)
 }
@@ -220,7 +222,7 @@ fn activity_episode(capture: &Captured, identity: &NativeActivityIdentity) -> Re
         .zip(&references)
         .map(|(row, reference)| match &row.record {
             TelemetryRecord::Activity(observation) => Ok(DiagnosticActivityRow { reference, observation }),
-            _ => Err(invalid()),
+            _ => Err(unexpected()),
         })
         .collect::<Result<Vec<_>>>()?;
     // Explicit fixture policy; the elapsed value still comes from the genuine native request, never from sleep.
@@ -236,9 +238,17 @@ fn activity_episode(capture: &Captured, identity: &NativeActivityIdentity) -> Re
         matches!(&episode.signal,
         DiagnosticSignal::Activity{key,condition:ActivityCondition::LongRunning,..} if key.session==*identity)
     });
-    let episode = episodes.next().ok_or_else(invalid)?;
+    let episode = episodes.next().ok_or_else(|| {
+        let rows = capture.records.iter().filter_map(|row| match &row.record {
+            TelemetryRecord::Activity(row) if row.key.session == *identity => Some(row),
+            _ => None,
+        });
+        let rows = rows.map(|row| (&row.scope, &row.state, row.elapsed_ms, &row.wait)).collect::<Vec<_>>();
+        eprintln!("owned serial TVP: no case of a long run in {rows:?}");
+        unexpected()
+    })?;
     if episodes.next().is_some() {
-        return Err(invalid());
+        return Err(unexpected());
     }
     Ok(Box::new(episode))
 }
@@ -246,7 +256,14 @@ fn question(
     mut episode: Box<DiagnosticEpisode>,
     work: &Captured,
 ) -> Result<(Box<DiagnosticEpisode>, Box<SourceReadFocus>)> {
-    let [row] = work.records.as_slice() else { return Err(invalid()) };
+    let [row] = work.records.as_slice() else {
+        eprintln!(
+            "owned serial TVP: the question about the request got {} rows: {:?}",
+            work.records.len(),
+            work.records
+        );
+        return Err(unexpected());
+    };
     let reference = work.reference(0)?;
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: reference.clone() });
@@ -257,7 +274,7 @@ fn question(
         &reference,
         row,
     )?
-    .ok_or_else(invalid)?;
+    .ok_or_else(|| unexpected())?;
     Ok((episode, Box::new(focus)))
 }
 fn profile_answer(
@@ -265,9 +282,12 @@ fn profile_answer(
     captured: &Captured,
     focus: &SourceReadFocus,
 ) -> Result<CurrentExecutionProfileAnswer> {
-    let original =
-        basis.records.iter().find(|row| row.record.native_identity() == focus.basis.native_key).ok_or_else(invalid)?;
-    let [row] = captured.records.as_slice() else { return Err(invalid()) };
+    let original = basis
+        .records
+        .iter()
+        .find(|row| row.record.native_identity() == focus.basis.native_key)
+        .ok_or_else(|| unexpected())?;
+    let [row] = captured.records.as_slice() else { return Err(unexpected()) };
     let reference = captured.reference(0)?;
     let SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) = focus.answer_from_originals(
         basis.source()?,
@@ -282,7 +302,7 @@ fn profile_answer(
     Ok(*answer)
 }
 fn require_serial_tvp(capture: &Captured, answer: &CurrentExecutionProfileAnswer) -> Result<()> {
-    let [row] = capture.records.as_slice() else { return Err(invalid()) };
+    let [row] = capture.records.as_slice() else { return Err(unexpected()) };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -291,7 +311,7 @@ fn require_serial_tvp(capture: &Captured, answer: &CurrentExecutionProfileAnswer
         ..
     }) = &row.record
     else {
-        return Err(invalid());
+        return Err(unexpected());
     };
     if answer.binding != FocusedRequestBinding::Matched
         || answer.membership != FocusedRequestMembership::Observed
@@ -306,7 +326,7 @@ fn require_serial_tvp(capture: &Captured, answer: &CurrentExecutionProfileAnswer
             .as_ref()
             .is_none_or(|inputs| inputs.proof.is_none() || inputs.module_parameters.is_none())
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     let nodes = answer
         .evidence
@@ -320,7 +340,7 @@ fn require_serial_tvp(capture: &Captured, answer: &CurrentExecutionProfileAnswer
         })
         .collect::<Vec<_>>();
     if nodes.is_empty() || !nodes.iter().any(|node| matches!(&node.input_rows,Some(ExecutionInputRows::SerialScan{returned,..}) if returned.get()==INPUT_ROWS)) {
-        return Err(invalid());
+        return Err(unexpected());
     }
     Ok(())
 }
@@ -330,7 +350,7 @@ fn require_ended(capture: &Captured, answer: &CurrentExecutionProfileAnswer) -> 
         || answer.evidence.relational_inputs.is_some()
         || capture.manifest.source_queries > 16
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     Ok(())
 }
@@ -371,7 +391,7 @@ async fn gold(
                 )))),
             },
         )?;
-    let revision = DiagnosticRevision::between(None, recorded, input.recorded_at())?.ok_or_else(invalid)?;
+    let revision = DiagnosticRevision::between(None, recorded, input.recorded_at())?.ok_or_else(|| unexpected())?;
     let history = history_revision(revision, sequence).await;
     let history_original = history.verified_original()?;
     let native = input.captures().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
@@ -391,27 +411,27 @@ fn verify_gold(
     answer: &CurrentExecutionProfileAnswer,
 ) -> Result<()> {
     result.validate()?;
-    let [incident] = result.incidents.as_slice() else { return Err(invalid()) };
+    let [incident] = result.incidents.as_slice() else { return Err(unexpected()) };
     if !names_the_gate(incident, basis)
         || !incident.blames_no_statement()
         || incident.claimed().is_empty()
         || incident.developer_action.is_empty()
         || incident.verification.is_empty()
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     let profiled = profile.reference(0)?;
     let affected = incident.with(Role::Affected);
     let is_it = |entry: &&&DerivedParticipant| entry.actor == Some(DerivedActor::Activity(focus.original.key.clone()));
-    let selected = affected.iter().find(is_it).ok_or_else(invalid)?;
+    let selected = affected.iter().find(is_it).ok_or_else(|| unexpected())?;
     if !selected.statements.iter().any(|known| known.statement().sql.is_available())
         || !selected.receipts().any(|receipt| *receipt == profiled)
         || !selected.sightings.iter().any(|seen| seen.evidence.capture == basis.manifest.capture)
         || selected.client.as_ref().and_then(|client| client.application.as_deref()) != Some(APPLICATION)
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
-    let [row] = profile.records.as_slice() else { return Err(invalid()) };
+    let [row] = profile.records.as_slice() else { return Err(unexpected()) };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -420,7 +440,7 @@ fn verify_gold(
         ..
     }) = &row.record
     else {
-        return Err(invalid());
+        return Err(unexpected());
     };
     let report = answer.explain(point)?;
     if report.mechanisms.iter().any(|line| !incident.claimed().contains(line))
@@ -428,12 +448,12 @@ fn verify_gold(
         || !incident.verification.contains(report.verify.as_str())
         || !incident.entry.reasons.iter().any(|reason| reason == &t!("view.execution_profile.input.causality"))
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     let roundtrip: DerivedDiagnosis =
-        serde_json::from_slice(&serde_json::to_vec(result).map_err(|_| invalid())?).map_err(|_| invalid())?;
+        serde_json::from_slice(&serde_json::to_vec(result).map_err(|_| unexpected())?).map_err(|_| unexpected())?;
     if &roundtrip != result {
-        return Err(invalid());
+        return Err(unexpected());
     }
     Ok(())
 }
@@ -447,7 +467,7 @@ fn names_the_gate(incident: &DerivedIncident, basis: &Captured) -> bool {
 }
 fn verify_ended_gold(result: &DerivedDiagnosis, basis: &Captured, positive: &Captured) -> Result<()> {
     result.validate()?;
-    let [incident] = result.incidents.as_slice() else { return Err(invalid()) };
+    let [incident] = result.incidents.as_slice() else { return Err(unexpected()) };
     if incident.entry.lifecycle == DiagnosticLifecycle::Resolved
         || !names_the_gate(incident, basis)
         || incident
@@ -458,15 +478,12 @@ fn verify_ended_gold(result: &DerivedDiagnosis, basis: &Captured, positive: &Cap
             .flat_map(DerivedParticipant::receipts)
             .any(|receipt| *receipt == positive.reference(0).unwrap())
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     Ok(())
 }
 fn require_active(cancellation: &CancellationToken) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
-}
-fn invalid() -> culprit_model::error::Error {
-    DeliveryProblem::Integrity.error()
 }
 #[test]
 fn actual_serial_tvp_proof_future_type_and_output_stay_bounded_without_polling_native_work() {

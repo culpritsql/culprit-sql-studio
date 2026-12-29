@@ -2,7 +2,7 @@
 //! Actual source, final witness, lease, canonical bytes and close ownership remain with production collection.
 
 use crate::collector::{
-    capture::{SourceFactory, collect},
+    capture::{CaptureResult, SourceFactory, collect_diagnosed},
     outbox::{CaptureRoute, Outbox},
 };
 use culprit_admission::SourceGate;
@@ -96,10 +96,17 @@ impl OwnedCaptures {
             let identity = lease.identity().clone();
             let output = lease.directory().to_owned();
             let factory = factory(&identity);
-            let manifest =
-                collect(&self.gate, &factory, request, &output, identity.clone(), cancellation, Some(&mut lease))
-                    .await
-                    .inspect_err(|error| report_failure("capture", error))?;
+            let captured = collect_diagnosed(
+                &self.gate,
+                &factory,
+                request,
+                &output,
+                identity.clone(),
+                cancellation,
+                Some(&mut lease),
+            );
+            let CaptureResult { manifest, diagnostic } =
+                captured.await.inspect_err(|error| report_failure("capture", error))?;
             if manifest.capture != identity || identity.revision.is_none() {
                 return Err(invalid("native parent did not retain its actual durable lease"));
             }
@@ -108,7 +115,7 @@ impl OwnedCaptures {
                 // artifact/status before returning; cancellation never becomes a complete or quiescent parent.
                 incomplete(&manifest);
                 lease.finish().await?;
-                return Err(stop.error());
+                return Err(diagnostic.into_iter().fold(stop.error(), culprit_model::Error::with_diagnostic));
             }
             let metrics = manifest.read_metrics.as_ref().ok_or_else(|| invalid("native source accounting absent"))?;
             if !metrics.is_valid()
@@ -254,6 +261,8 @@ fn incomplete(manifest: &CollectionManifest) {
             "reference_integrity_complete":manifest.references.integrity_complete,
             "read_metrics_valid":manifest.read_metrics.as_ref().map(ReadWorkMetrics::is_valid),
             "native_work_unconfirmed":manifest.read_metrics.as_ref().map(ReadWorkMetrics::has_unconfirmed_work),
+            "high_loads":manifest.read_metrics.as_ref().map(|metrics|&metrics.measured_loads.high),
+            "stopped_read":manifest.stopped_read,
             "read_templates":manifest.read_metrics.as_ref().map(|metrics|metrics.templates.iter().map(|metric|serde_json::json!({
                 "template_id":metric.template_id,"completed_tasks":metric.completed_tasks,
                 "failures":metric.failures,"rows_decoded":metric.rows_decoded,

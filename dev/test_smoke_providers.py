@@ -199,6 +199,7 @@ class DisposableOwnership(unittest.TestCase):
             environment = run_tests.call_args.args[3]
             with socket.create_connection(("127.0.0.1", int(environment["CULPRIT_SMOKE_RESTART"])), timeout=10) as runner:
                 answers.append(runner.makefile().read())
+            return True
 
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests", side_effect=live_test) as run_tests:
@@ -282,6 +283,21 @@ class DisposableOwnership(unittest.TestCase):
                     sleep.assert_not_called()
                 database.sql.assert_not_called()
                 self.assertEqual(database.commands.run.call_args_list[-1].args[0], ["docker", "logs", "--tail", "60", database.name])
+
+    def test_a_server_that_stopped_ends_its_tests_and_shows_its_log(self):
+        for state, passed in [("exited", False), ("running", False), ("exited", True)]:
+            with self.subTest(state=state, passed=passed), patch.object(smoke, "run_tests", return_value=passed) as run:
+                database = self.database()
+                database.port = "55439"
+                database.commands.run.side_effect = lambda args, **_: (0, f"{database.owner}\t{state}\t139\n")
+                tests = [(smoke.WORKSPACE, "first::"), (smoke.WORKSPACE, "second::")]
+                if state == "exited" and not passed:
+                    with self.assertRaisesRegex(RuntimeError, r"stopped during the tests \(exited, exit 139\)"):
+                        database.verify(tests)
+                    self.assertEqual(database.commands.run.call_args_list[-1].args[0], ["docker", "logs", "--tail", "60", database.name])
+                else:
+                    database.verify(tests)
+                self.assertEqual(run.call_count, 1 if state == "exited" and not passed else 2)
 
     def test_foreign_readiness_owner_stops_without_sql_or_reading_its_logs(self):
         database = self.database()
