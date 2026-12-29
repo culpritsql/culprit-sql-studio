@@ -251,6 +251,15 @@ impl NativeIncident for YugabyteDiagnosticIncident {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::test_support::saved_incidents;
+
+    #[test]
+    fn every_incident_keeps_its_saved_form() {
+        saved_incidents::<YugabyteDiagnosticIncident>(
+            YugabyteDiagnosticIncident::ASKS,
+            include_str!("diagnostic_incident/saved.jsonl"),
+        );
+    }
 
     #[test]
     fn the_next_crash_on_a_node_is_the_same_trouble_and_a_full_node_lasts() {

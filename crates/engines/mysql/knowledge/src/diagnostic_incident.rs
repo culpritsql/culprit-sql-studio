@@ -395,3 +395,17 @@ impl NativeIncident for MysqlDiagnosticIncident {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::test_support::saved_incidents;
+
+    #[test]
+    fn every_incident_keeps_its_saved_form() {
+        saved_incidents::<MysqlDiagnosticIncident>(
+            MysqlDiagnosticIncident::ASKS,
+            include_str!("diagnostic_incident/saved.jsonl"),
+        );
+    }
+}

@@ -330,7 +330,15 @@ impl NativeIncident for PostgresDiagnosticIncident {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_check_kit::test_support::unsorted_in;
+    use culprit_check_kit::test_support::{saved_incidents, unsorted_in};
+
+    #[test]
+    fn every_incident_keeps_its_saved_form() {
+        saved_incidents::<PostgresDiagnosticIncident>(
+            PostgresDiagnosticIncident::ASKS,
+            include_str!("diagnostic_incident/saved.jsonl"),
+        );
+    }
 
     #[test]
     fn a_masked_title_names_the_file_that_was_not_archived() {
