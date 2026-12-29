@@ -3,7 +3,7 @@
 
 use super::shard::{self, Reads, Samples, Shard, free_address, get, schedule};
 use super::*;
-use culprit_collector::clock;
+use culprit_collector::{clock, delivery::operation::MAX_BACKOFF_MS};
 use culprit_core::evidence::settled_diagnostic_parent;
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_protocol::DiagnosticLifecycle;
@@ -22,6 +22,9 @@ const POLL_SECONDS: u32 = 60;
 const RECOVERY_CHECK: Duration = Duration::from_secs(5);
 /// Three or four samples of each database.
 const A_WHILE: Duration = Duration::from_secs(200);
+/// The first upload can have begun its longest rest just before the archive came back. Two polls later everything that
+/// waited behind it is there too.
+const ALL_ARCHIVED: Duration = Duration::from_secs(MAX_BACKOFF_MS as u64 / 1_000 + 2 * POLL_SECONDS as u64);
 
 impl Shard<Samples> {
     /// As on a volume from before that diagnosis. Its samples are all there.
@@ -56,7 +59,7 @@ impl Shard<Samples> {
         taken.values().flatten().all(|(at, id)| *at >= cutoff || diagnosed.contains(id.as_str()))
     }
 
-    /// Catch up within the original recovery window, with one poll interval for the last upload.
+    /// The history is back within a while, and the archive has every diagnosis after the longest rest of an upload.
     async fn recover_diagnoses(&self) -> Instant {
         let resumed = Instant::now();
         self.archive.answers(true);
@@ -75,7 +78,7 @@ impl Shard<Samples> {
 
         // Freeze the set of samples. New polls continue while the archive catches up.
         let cutoff = Instant::now();
-        let remaining = (A_WHILE + Duration::from_secs(POLL_SECONDS.into())).saturating_sub(resumed.elapsed());
+        let remaining = ALL_ARCHIVED.saturating_sub(resumed.elapsed());
         let archived = async || self.archive_has_diagnoses_before(cutoff).await;
         shard::until(&self.config, "a committed diagnosis for each sample", (remaining, RECOVERY_CHECK), archived)
             .await;

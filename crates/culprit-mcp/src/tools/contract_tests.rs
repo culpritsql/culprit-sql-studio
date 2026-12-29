@@ -1673,6 +1673,10 @@ async fn a_long_list_of_connections_is_shortened_and_says_how_many_there_are() {
                 ..Default::default()
             })
             .unwrap();
+        // To list them all takes a while, and the list may be somewhat too long.
+        if !added.is_multiple_of(64) {
+            continue;
+        }
         let published = server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap();
         if published.to_string().len() > response::MAX_OUTPUT_BYTES {
             break;

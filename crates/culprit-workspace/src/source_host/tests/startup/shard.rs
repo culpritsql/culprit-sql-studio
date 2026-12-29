@@ -6,6 +6,7 @@ use super::*;
 use chrono::{DateTime, Utc};
 use culprit_collector::clock;
 use culprit_core::evidence::{NativeRange, RangeManifest, settled_diagnostic_parent};
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::fixture::recorded::{read_originals, replica_activity_original};
 use culprit_evidence::analytical::write_store::DeliveryAttempt;
 use culprit_evidence::delivery::object_store::transport::{
@@ -20,7 +21,10 @@ use culprit_evidence::delivery::{
 };
 use culprit_model::{
     Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::StateSourceCoverage,
+    native_counters::NativeCounterSample,
 };
+use culprit_mssql::plan_cache::summary::PlanCacheSummary;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::delivery::file_sink::FileTelemetrySink;
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
@@ -384,8 +388,32 @@ type Recorded = (CollectionDescription, Vec<TelemetryRecord>);
 
 /// What a read that found nothing names as its source. An analysis refuses a cleanup read with one that SQL Server doesn't
 /// declare for it.
-fn empty_source(dataset: SnapshotDataset) -> &'static str {
-    if dataset == SnapshotDataset::Cleanup { culprit_mssql::sources::OPEN_TRANSACTIONS.name } else { "fixture" }
+/// The source and the rows of a read that nobody has recorded. It finds nothing, but SQL Server always counts its plans.
+fn unrecorded(dataset: SnapshotDataset) -> (&'static str, Vec<TelemetryRecord>) {
+    match dataset {
+        SnapshotDataset::Cleanup => (culprit_mssql::sources::OPEN_TRANSACTIONS.name, vec![]),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PlanCacheSummary)) => {
+            let source = culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id;
+            let healthy = PlanCacheSummary {
+                total_plans: 400,
+                total_bytes: 64 << 20,
+                adhoc_lookup_one_entries: 20,
+                adhoc_lookup_one_bytes: 1 << 20,
+                prepared_lookup_one_entries: 10,
+                prepared_lookup_one_bytes: 1 << 20,
+            };
+            let row = |sample: NativeCounterSample| {
+                let key = sample.key.clone();
+                TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    source,
+                    &key,
+                    culprit_core::ObservationBody::CounterSample(sample),
+                ))
+            };
+            (source, healthy.counters().map(row).into())
+        }
+        _ => ("fixture", vec![]),
+    }
 }
 
 /// SQL Server says whose transactions a cleanup read is about. The recorded activity is from a copy of another database.
@@ -514,12 +542,14 @@ impl Reads {
                 match self.snapshots.iter().find(|(known, _)| known == dataset) {
                     Some((_, recorded)) => (source, rows) = recorded.clone(),
                     None => {
+                        let (found_in, found) = unrecorded(*dataset);
+                        rows = found;
                         let snapshot = StateSnapshotDescription {
                             dataset: *dataset,
                             observed_from: at(1),
                             observed_until: at(0),
-                            records: 0,
-                            sources: vec![StateSourceCoverage::collected(empty_source(*dataset).into(), 0)],
+                            records: rows.len() as u32,
+                            sources: vec![StateSourceCoverage::collected(found_in.into(), rows.len() as u32)],
                         };
                         source.observation = if *dataset == SnapshotDataset::Cleanup {
                             source.partition = one_instance();

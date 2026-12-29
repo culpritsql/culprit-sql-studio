@@ -589,50 +589,56 @@ fn longest_gap(mut starts: Vec<Duration>) -> Duration {
     starts.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap()
 }
 
+/// From 100 ms on, the polls of a single pool leave no opening. From 500 ms on, those of three pools don't either.
 #[test]
 fn query_history_and_the_other_reads_each_have_a_turn_every_ten_minutes_behind_polls() {
-    // From 100 ms on, the polls of a single pool leave no opening. From 500 ms on, those of three pools don't either.
-    for (pools, load, poll_cpu_ms) in
-        [(1, 1, 40), (1, 3, 40), (1, 1, 100), (1, 1, 500), (3, 1, 40), (3, 3, 40), (3, 1, 500)]
-    {
-        let mut fleet = busy_shard();
-        if pools == 1 {
-            fleet.targets.iter_mut().for_each(|target| target.admission_group = "west".into());
+    let cases = [(1, 1, 40), (1, 3, 40), (1, 1, 100), (1, 1, 500), (3, 1, 40), (3, 3, 40), (3, 1, 500)];
+    // Each plays twelve hours of its own, so they need no turns.
+    std::thread::scope(|scope| {
+        for (pools, load, poll_cpu_ms) in cases {
+            scope.spawn(move || everything_has_a_turn(pools, load, poll_cpu_ms));
         }
-        let case = format!("{pools} pools, {load} times the load, polls of {poll_cpu_ms} ms");
-        let mut turns = BTreeMap::<_, Vec<Duration>>::new();
-        for ((id, schedule), times) in busy_hours(&fleet, load, poll_cpu_ms) {
-            let kind = match schedule.as_str() {
-                "live" | "deadlocks" => {
-                    let gap = longest_gap(times);
-                    assert!(gap <= seconds(75), "{case}: {gap:?} without {schedule} of {id}");
-                    continue;
-                }
-                "history" => "query history",
-                _ => "another read",
-            };
-            // Nobody sees the costliest queries of an hour before its first read. Polls of 500 ms leave a single pool
-            // one turn for query history every ten minutes, so the last of its five databases waits most of an hour.
-            if schedule == "history" && (pools, poll_cpu_ms) != (1, 500) {
-                for hour in times.chunk_by(|left, right| left.as_secs() / 3600 == right.as_secs() / 3600) {
-                    assert!(hour[0].as_secs() % 3600 <= 420, "{case}: {hour:?} of {id}");
-                }
+    });
+}
+
+fn everything_has_a_turn(pools: usize, load: usize, poll_cpu_ms: u64) {
+    let mut fleet = busy_shard();
+    if pools == 1 {
+        fleet.targets.iter_mut().for_each(|target| target.admission_group = "west".into());
+    }
+    let case = format!("{pools} pools, {load} times the load, polls of {poll_cpu_ms} ms");
+    let mut turns = BTreeMap::<_, Vec<Duration>>::new();
+    for ((id, schedule), times) in busy_hours(&fleet, load, poll_cpu_ms) {
+        let kind = match schedule.as_str() {
+            "live" | "deadlocks" => {
+                let gap = longest_gap(times);
+                assert!(gap <= seconds(75), "{case}: {gap:?} without {schedule} of {id}");
+                continue;
             }
-            // The polls of three pools have to stay close together, or there is no time for the rest of an hour.
-            if schedule == "history" && pools == 3 && poll_cpu_ms == 40 {
-                for hour in times.chunk_by(|left, right| left.as_secs() / 3600 == right.as_secs() / 3600) {
-                    assert!(hour.len() >= if load == 1 { 20 } else { 7 }, "{case}: {hour:?} of {id}");
-                    assert!(hour[6].as_secs() % 3600 <= 1_000, "{case}: {hour:?} of {id}");
-                }
+            "history" => "query history",
+            _ => "another read",
+        };
+        // Nobody sees the costliest queries of an hour before its first read. Polls of 500 ms leave a single pool
+        // one turn for query history every ten minutes, so the last of its five databases waits most of an hour.
+        if schedule == "history" && (pools, poll_cpu_ms) != (1, 500) {
+            for hour in times.chunk_by(|left, right| left.as_secs() / 3600 == right.as_secs() / 3600) {
+                assert!(hour[0].as_secs() % 3600 <= 420, "{case}: {hour:?} of {id}");
             }
-            let target = fleet.targets.iter().find(|target| target.id == id).unwrap();
-            turns.entry((target.admission_group.clone(), kind)).or_default().extend(times);
         }
-        assert_eq!(turns.len(), 2 * pools, "{case}: a pool never read {turns:?}");
-        for ((pool, kind), times) in turns {
-            let gap = longest_gap(times);
-            // Such a read waits until each poll that is due has had its turn since the last one.
-            assert!(gap <= seconds(690), "{case}: {gap:?} without {kind} in {pool}");
+        // The polls of three pools have to stay close together, or there is no time for the rest of an hour.
+        if schedule == "history" && pools == 3 && poll_cpu_ms == 40 {
+            for hour in times.chunk_by(|left, right| left.as_secs() / 3600 == right.as_secs() / 3600) {
+                assert!(hour.len() >= if load == 1 { 20 } else { 7 }, "{case}: {hour:?} of {id}");
+                assert!(hour[6].as_secs() % 3600 <= 1_000, "{case}: {hour:?} of {id}");
+            }
         }
+        let target = fleet.targets.iter().find(|target| target.id == id).unwrap();
+        turns.entry((target.admission_group.clone(), kind)).or_default().extend(times);
+    }
+    assert_eq!(turns.len(), 2 * pools, "{case}: a pool never read {turns:?}");
+    for ((pool, kind), times) in turns {
+        let gap = longest_gap(times);
+        // Such a read waits until each poll that is due has had its turn since the last one.
+        assert!(gap <= seconds(690), "{case}: {gap:?} without {kind} in {pool}");
     }
 }

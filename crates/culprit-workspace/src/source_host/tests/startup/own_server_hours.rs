@@ -103,7 +103,7 @@ async fn with(hours: RecordedHours) -> Collector {
     let mut server = Server::new(SHOP, vec![]);
     server.edition = ENTERPRISE;
     server.hours = Some(hours);
-    Collector::with(vec![(server, "west")], None).await
+    Collector::new(vec![server]).await.polling_every(600)
 }
 
 fn last_seen(incident: &Row) -> DateTime<Utc> {

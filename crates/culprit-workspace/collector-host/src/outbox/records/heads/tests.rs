@@ -3,7 +3,7 @@ use crate::outbox::{
     fixture::FixtureCaptures,
     records::registration::MAX_SYNTHESIS_RETAINED_VERSIONS,
     repository::{CaptureJournal, encode},
-    room::Kept,
+    room::{Contents, Kept},
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_protocol::{CapturedRange, OutboxCaptureState, SourceWorkState, TelemetryRange};
@@ -96,7 +96,13 @@ impl Queue {
     }
 
     fn room(&self) -> QueueRoom {
-        self.journal.with_conn(|conn| QueueRoom::read(conn, self.journal.limits(), 1, Kept::default())).unwrap()
+        let contents = self.journal.contents(1).unwrap();
+        assert_eq!(
+            contents,
+            self.journal.with_conn(|conn| Contents::count(conn, 1)).unwrap(),
+            "it was counted before a write"
+        );
+        QueueRoom::of(contents, self.journal.limits(), Kept::default())
     }
 
     /// One turn of the worker that empties the queue, up to the point where the archive has to answer.
@@ -244,6 +250,19 @@ fn two_days(databases: usize) -> usize {
     let dropped = queue.journal.status(1, None).unwrap().dropped_context;
     assert_eq!(dropped.values().sum::<u32>() as usize, without_texts, "nothing else is missing");
     without_texts
+}
+
+#[test]
+fn the_room_is_counted_again_after_any_other_connection_has_written() {
+    let mut queue = Queue::new(OutboxLimits::default());
+    let id = queue.retain("orders", TEXTS, KIB, 0);
+    let before = queue.journal.contents(1).unwrap();
+    queue.room();
+    let other = rusqlite::Connection::open(queue._root.path().join("journal.sqlite3")).unwrap();
+    let added = other.execute("UPDATE captures SET charged_bytes=charged_bytes+1 WHERE observation_id=?1", [&id]);
+    assert_eq!(added.unwrap(), 1);
+    assert_ne!(queue.journal.contents(1).unwrap(), before);
+    queue.room();
 }
 
 #[test]

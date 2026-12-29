@@ -633,6 +633,15 @@ impl Collector {
         Self::reading(&databases, installed(&servers), servers, batching).await
     }
 
+    /// For a test in which hours have to pass and no poll sees anything. The standard policy polls every minute.
+    pub(super) fn polling_every(mut self, seconds: u32) -> Self {
+        let polls = ScheduledCollection::Activity { policy: ActivityPolicy::default() };
+        // Questions about what a poll saw get no more than its budget, so it is the usual one.
+        let polls = FleetSchedule { budget: CollectionBudget::default(), ..schedule("mssql.activity", seconds, polls) };
+        self.config.inventory.targets.iter_mut().for_each(|target| target.schedules.push(polls.clone()));
+        self
+    }
+
     /// The same collector with the driver of a real SQL Server. Nothing here says what the server answers.
     #[cfg(feature = "mssql-native-tests")]
     pub(super) async fn of_a_real_server(database: &str, connection: ConnectionSpec) -> Self {

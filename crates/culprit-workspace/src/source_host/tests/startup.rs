@@ -338,7 +338,7 @@ async fn a_start_takes_the_configured_limits_unless_the_queue_holds_more() {
     assert_eq!(saved().await, OutboxLimits::default().max_captures);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_read_from_before_a_restart_holds_its_server_until_it_is_acknowledged() {
     let root = tempfile::tempdir().unwrap();
     let mut config = external_config(root.path());

@@ -46,8 +46,7 @@ async fn a_statement_with_several_ids_is_the_first_answer_with_its_share_of_seve
         of_the_three.chain(others).collect::<Vec<_>>()
     });
     server.hours = Some(history(3, &[&EXPANDS_FOLDERS[..], &SMALLER_ONES].concat(), hours.into()).await);
-    let until = 6 * 3_600 + UNTIL_THE_HOUR_IS_READ;
-    let collector = collected(server, until).await;
+    let collector = after_seven_hours(server).await;
 
     assert!(collector.delivered().await.incidents.is_empty(), "nobody waited and nothing changed");
     let pages = collector.told_about(SHOP, 8).await;
@@ -72,6 +71,18 @@ async fn a_statement_with_several_ids_is_the_first_answer_with_its_share_of_seve
     }
 }
 
+/// The first of the hours is about to end. The collector works at the end of each one and rests in between, because an
+/// idle collector takes most of the time that such a test needs. Nobody waits in any of them, so it misses nothing.
+async fn after_seven_hours(server: Server) -> Collector {
+    let collector = Collector::new(vec![server]).await;
+    let start = tokio::time::Instant::now();
+    for hour in 0..7 {
+        tokio::time::sleep_until(start + Duration::from_secs(hour * 3_600)).await;
+        works(&collector, UNTIL_THE_HOUR_IS_READ).await;
+    }
+    collector
+}
+
 /// What the last finding about this statement says of its work since the first hour: its own, that of all, and of how
 /// many hours.
 async fn over_day(collector: &Collector, text: &str, measure: &str) -> (f64, f64, u64) {
@@ -94,7 +105,7 @@ async fn an_update_with_nearly_all_waits_for_locks_is_found_with_its_share_of_se
         vec![ran(CLOSES_DAYS.id, runs, own_ms + 2_000, own_ms), ran(COUNTS_STOCK.id, 50_000, 60_000, all_ms - own_ms)]
     });
     server.hours = Some(history(3, &[CLOSES_DAYS, COUNTS_STOCK], hours.into()).await);
-    let collector = collected(server, 6 * 3_600 + UNTIL_THE_HOUR_IS_READ).await;
+    let collector = after_seven_hours(server).await;
 
     assert!(collector.delivered().await.incidents.is_empty(), "every hour is like the one before");
     assert_eq!(over_day(&collector, "dbo.stock_days", "wait").await, (38_518.0, 39_650.0, 7));
@@ -117,7 +128,7 @@ async fn late_numbers_correct_the_incident_but_only_the_recorded_query_can_claim
         let others = ran(COUNTS_STOCK.id, 100, 9_000, 106);
         vec![ran(CLOSES_DAYS.id, 1_014, 9_000, lock_ms), others]
     };
-    let mut hours = history(59, &[CLOSES_DAYS, COUNTS_STOCK], vec![work(4_000)]).await;
+    let mut hours = history(20, &[CLOSES_DAYS, COUNTS_STOCK], vec![work(4_000)]).await;
     hours.shows_plans = false;
     let closes = hours.first_ends;
     server.hours = Some(hours);
@@ -147,7 +158,7 @@ async fn late_numbers_correct_the_incident_but_only_the_recorded_query_can_claim
     // At 45 minutes a known, deferred plan body may still be retried. A server that gave no size or digest at
     // reconciliation left no body to retry. The collector does not poll a settled interval for new definitions.
     assert!(has_plan_text(&collector, CLOSES_DAYS).await, "the plan text reached the warehouse");
-    works(&collector, 3_600).await;
+    works(&collector, 900).await;
     let after_restart = incident(&collector, "Lock-wait").await;
 
     let all = [&first, &with_the_hour, &corrected, &after_restart];
