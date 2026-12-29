@@ -1,6 +1,9 @@
 use super::*;
 use crate::query_family::recorded::TEXT_RULES;
-use culprit_model::{NativeQueryIdentity, UtcInstant, WaitClass, workload::family::StatementId};
+use culprit_model::{
+    NativeQueryIdentity, UtcInstant, WaitClass,
+    workload::{family::StatementId, share::WorkMeasure},
+};
 use culprit_protocol::diagnostic_revision::{EndedStatement, StatementPause};
 
 fn work(measure: HeavyMeasure, own: u32, whole: u32, highest_before: u32) -> HeavyWork {
@@ -202,7 +205,15 @@ fn an_incident_is_about_one_kind_of_trouble() {
 fn every_measure_belongs_to_one_kind_or_no_incident_tells_of_it() {
     // It's in the run time already, or it doesn't say what the statement waited for.
     let left_out = [WaitClass::Cpu, WaitClass::Other].map(|class| HeavyMeasure::Wait { class });
-    for measure in HeavyMeasure::all() {
+    // It has the name of the work that it is, so a new one is tried without a list of them.
+    let named = |work: WorkMeasure| {
+        let measure = serde_json::from_value::<HeavyMeasure>(serde_json::to_value(work).unwrap()).ok()?;
+        assert_eq!(measure.work(), Some(work));
+        Some(measure)
+    };
+    let all: Vec<_> = WorkMeasure::all().filter_map(named).chain([HeavyMeasure::FailedRuns]).collect();
+    assert!(all.contains(&HeavyMeasure::Elapsed), "{all:?}");
+    for measure in all {
         let expected = usize::from(!left_out.contains(&measure));
         assert_eq!(measures().filter(|one| *one == measure).count(), expected, "{measure:?}");
         assert_eq!(is_valid(&opened(vec![work(measure, 900, 1_000, 60)])), expected == 1, "{measure:?}");

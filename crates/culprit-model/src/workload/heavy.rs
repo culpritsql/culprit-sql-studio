@@ -28,19 +28,6 @@ pub enum HeavyMeasure {
 }
 
 impl HeavyMeasure {
-    /// Every one, each after the one before it.
-    pub fn all() -> impl Iterator<Item = Self> {
-        let wait = |place: usize| WaitClass::ALL.get(place).map(|&class| Self::Wait { class });
-        std::iter::successors(Some(Self::Elapsed), move |before| match before {
-            Self::Elapsed => wait(0),
-            Self::Wait { class } => {
-                let place = WaitClass::ALL.iter().position(|one| one == class)?;
-                wait(place + 1).or(Some(Self::FailedRuns))
-            }
-            Self::FailedRuns => None,
-        })
-    }
-
     /// `None` if it's no work.
     pub fn work(self) -> Option<WorkMeasure> {
         match self {
