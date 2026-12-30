@@ -399,7 +399,7 @@ FIRSTS = 5
 STATISTICS_DUE = """SET NOCOUNT ON; DECLARE @k int = 0, @sql nvarchar(max);
 WHILE @k < 1500 BEGIN SET @k += 1; SET @sql = CONCAT(N'CREATE TABLE app.passing_', @k, N'(id int PRIMARY KEY, a int NOT NULL DEFAULT 1, b int NOT NULL DEFAULT 2, c int UNIQUE);
  DROP TABLE app.passing_', @k, N';'); EXEC (@sql); END;"""
-STATES = ("calm", "statistics_due", "no_free_workers", "blocked_300", "blocked_600", "blocked_1000", "cpu_60", "cpu_85", "cpu_100", "query_memory_full", "log_full")
+STATES = ("calm", "statistics_due", "no_free_workers", "blocked_300", "blocked_600", "blocked_1000", "blocked_1200", "cpu_60", "cpu_85", "cpu_100", "query_memory_full", "log_full")
 
 
 @contextmanager
@@ -745,6 +745,26 @@ def needless_waits(result):
     return found
 
 
+# What a list of sessions stops at, and the program that holds the first lock in every state with a queue.
+MOST_SESSIONS, HEAD = 1000, "measured blocker"
+
+
+def without_the_head(result):
+    """The lists of sessions that lost whoever stands in front of a chain, or that don't say how many sessions they leave out. An incident
+    would then name somebody who only waits too."""
+    found = set()
+    for size, measured in result["sizes"].items():
+        for read, stages in measured["reads"].items():
+            for state, stage in stages.items():
+                if not (state.startswith("blocked_") and int(state.split("_")[1]) > MOST_SESSIONS):
+                    continue
+                for answer in stage["answers"]:
+                    shown, of = answer.get("cut_off") or (None, None)
+                    if "cut_off" in answer and (HEAD not in answer["chains_begin_with"] or shown != MOST_SESSIONS or of <= MOST_SESSIONS):
+                        found.add(f"{read} at the size {size} with {state}: {shown} of {of} sessions, begins with {', '.join(answer['chains_begin_with']) or 'nobody'}")
+    return sorted(found)
+
+
 def told(stage):
     """One read in one state: how often it was asked and had no answer, its first run, and the lowest and the worst of the others."""
     asked = [answer for answer in stage["answers"] if "not_asked" not in answer]
@@ -1032,6 +1052,8 @@ def main():
         problems.append(f"nothing was recorded for {', '.join(without_answer)}, because not each run that got past its check had an answer, or none got past it")
     if needless := needless_waits(result):
         problems.append(f"{', '.join(needless)} waited behind others for query memory and never reserved any: its approval should say so")
+    if lost := without_the_head(result):
+        problems.append("a list of sessions lost the head of a chain, or doesn't say how many it leaves out:\n  " + "\n  ".join(lost))
     if problems:
         sys.exit("\n".join(problems))
 

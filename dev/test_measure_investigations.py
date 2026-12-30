@@ -266,6 +266,25 @@ class NeedlessWaits(unittest.TestCase):
             self.assertEqual(self.found(metric, []), [])
 
 
+class LongChains(unittest.TestCase):
+    """More sessions wait than a list has places. An incident without the one in front blames somebody who only waits."""
+
+    def lost(self, answer, state="blocked_1200"):
+        return costs.without_the_head({"sizes": {"small": {"reads": {"sessions": {state: {"answers": [{"cut_off": None, "chains_begin_with": []} | answer]}}}}}})
+
+    def test_the_head_stays_and_the_missing_are_counted(self):
+        self.assertEqual(self.lost({"cut_off": [1000, 1260], "chains_begin_with": ["measured blocker"]}), [])
+        for wrong in ({"cut_off": [1000, 1260], "chains_begin_with": ["measured waiter"]}, {"chains_begin_with": ["measured blocker"]},
+                      {"cut_off": [500, 1260], "chains_begin_with": ["measured blocker"]}):
+            self.assertEqual(len(self.lost(wrong)), 1, wrong)
+        self.assertEqual(len(self.lost({}, "blocked_1200_past_the_check")), 1)
+
+    def test_a_shorter_queue_and_a_read_that_lists_nobody_say_nothing(self):
+        self.assertEqual(self.lost({}, "blocked_1000"), [])
+        put_off = {"answers": [{"error": {"message": "stopped"}}]}
+        self.assertEqual(costs.without_the_head({"sizes": {"small": {"reads": {"other": {"blocked_1200": put_off}}}}}), [])
+
+
 class LoadTexts(unittest.TestCase):
     """The load program replaces `@n` and `@i`. A server refuses what is left of a text that declares one of them, and then there is no load."""
 
