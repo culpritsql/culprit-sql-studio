@@ -83,6 +83,9 @@ async fn a_report_says_whose_log_limit_was_reached_and_asks_the_components_only_
         ("POOL_LOG_RATE_GOVERNOR", "its resource pool had reached the limit for writing log", true, false),
         ("INSTANCE_LOG_RATE_GOVERNOR", "the server had reached its limit for writing log", true, false),
         ("HADR_THROTTLE_LOG_RATE_GOVERNOR", "doesn't say which limit that was", false, false),
+        ("HADR_THROTTLE_LOG_RATE_SEND_RECV_QUEUE_SIZE", "a replica of the database didn't keep up", false, false),
+        ("HADR_THROTTLE_LOG_RATE_MISMATCHED_SLO", "a smaller compute size than the primary", false, false),
+        ("HADR_THROTTLE_LOG_RATE_LOG_SIZE", "so that the log doesn't run out of space", false, false),
     ] {
         let poll = throttled_write(native).await;
         let poll = poll.verified_original().unwrap();

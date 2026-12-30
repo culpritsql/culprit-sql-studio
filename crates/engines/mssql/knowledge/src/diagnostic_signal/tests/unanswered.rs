@@ -51,6 +51,9 @@ fn a_wait_with_a_signal_of_its_own_says_what_the_request_waited_for() {
         ("RESOURCE_SEMAPHORE_QUERY_COMPILE", "the memory to compile its query", "parameters"),
         ("THREADPOOL", "a free worker thread (THREADPOOL)", "many threads"),
         ("LOG_RATE_GOVERNOR", "how fast the database may write its log", "smaller batches"),
+        ("HADR_THROTTLE_LOG_RATE_SEND_RECV_QUEUE_SIZE", "a replica of the database didn't keep up", "smaller batches"),
+        ("HADR_THROTTLE_LOG_RATE_MISMATCHED_SLO", "a smaller compute size than the primary", "same compute size"),
+        ("HADR_THROTTLE_LOG_RATE_LOG_SIZE", "so that the log doesn't run out of space", "log_reuse_wait_desc"),
     ] {
         for (elapsed, timed) in [(Some(2_000), true), (None, false)] {
             let waiter = waits(native, elapsed);

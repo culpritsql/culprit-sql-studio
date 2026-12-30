@@ -120,7 +120,7 @@ pub const WORKER_STARVATION: SignalKind<Signal> = SignalKind {
     },
 };
 
-/// Whose limit on the log a request ran into. Those who share the limit can have used it up too.
+/// Whose limit on the log a request ran into, or why SQL Server lowered it. Those who share the limit can have used it up too.
 /// https://learn.microsoft.com/azure/azure-sql/database/resource-limits-logical-server#transaction-log-rate-governance
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(rename_all = "kebab-case")]
@@ -130,6 +130,12 @@ pub enum LogWriteLimit {
     Database,
     Pool,
     Server,
+    /// A copy of the database that takes over after a failure doesn't keep up.
+    Replica,
+    /// The copy in another region has less compute than the primary.
+    GeoSecondary,
+    /// Without the limit, the log could run out of space.
+    LogSpace,
     /// The name of the wait doesn't say it, and Microsoft doesn't either.
     NotSaid,
 }
@@ -140,6 +146,9 @@ impl LogWriteLimit {
             Some("LOG_RATE_GOVERNOR") => Self::Database,
             Some("POOL_LOG_RATE_GOVERNOR") => Self::Pool,
             Some("INSTANCE_LOG_RATE_GOVERNOR") => Self::Server,
+            Some("HADR_THROTTLE_LOG_RATE_SEND_RECV_QUEUE_SIZE") => Self::Replica,
+            Some("HADR_THROTTLE_LOG_RATE_MISMATCHED_SLO") => Self::GeoSecondary,
+            Some("HADR_THROTTLE_LOG_RATE_LOG_SIZE") => Self::LogSpace,
             Some(native) if matches!(mechanism(native), Some(WaitMechanism::LogRateGovernance(_))) => Self::Database,
             _ => Self::NotSaid,
         }
@@ -150,6 +159,9 @@ impl LogWriteLimit {
             Self::Database => key!("incident.unanswered.mssql.log_rate"),
             Self::Pool => key!("incident.unanswered.mssql.log_rate_of_pool"),
             Self::Server => key!("incident.unanswered.mssql.log_rate_of_server"),
+            Self::Replica => key!("incident.unanswered.mssql.log_rate_of_replica"),
+            Self::GeoSecondary => key!("incident.unanswered.mssql.log_rate_of_geo_secondary"),
+            Self::LogSpace => key!("incident.unanswered.mssql.log_rate_of_log_space"),
             Self::NotSaid => key!("incident.unanswered.mssql.log_rate_not_said"),
         }
     }
@@ -157,7 +169,9 @@ impl LogWriteLimit {
     fn action(self) -> Message {
         match self {
             Self::Pool | Self::Server => message!("incident.unanswered.mssql.action.shared_log_rate"),
-            Self::Database | Self::NotSaid => message!("incident.unanswered.mssql.action.log_rate"),
+            Self::GeoSecondary => message!("incident.unanswered.mssql.action.geo_secondary"),
+            Self::LogSpace => message!("incident.unanswered.mssql.action.log_space"),
+            Self::Database | Self::Replica | Self::NotSaid => message!("incident.unanswered.mssql.action.log_rate"),
         }
     }
 }

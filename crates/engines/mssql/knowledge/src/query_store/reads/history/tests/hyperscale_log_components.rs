@@ -10,6 +10,9 @@ fn every_wait_for_the_log_rate_opens_the_incident_and_no_other_wait() {
         "POOL_LOG_RATE_GOVERNOR",
         "INSTANCE_LOG_RATE_GOVERNOR",
         "HADR_THROTTLE_LOG_RATE_GOVERNOR",
+        "HADR_THROTTLE_LOG_RATE_SEND_RECV_QUEUE_SIZE",
+        "HADR_THROTTLE_LOG_RATE_MISMATCHED_SLO",
+        "HADR_THROTTLE_LOG_RATE_LOG_SIZE",
         "LOG_RATE_GOVERNOR_FUTURE",
         "RBIO_RG_STORAGE",
         "RBIO_RG_REPLICA",
@@ -22,14 +25,7 @@ fn every_wait_for_the_log_rate_opens_the_incident_and_no_other_wait() {
         assert_eq!(activity_wait_class(wait), Some(ActivityWaitClass::LogRateGovernance), "{wait}");
         assert_eq!(native_class(wait), Some(WaitClass::LogGovernance), "{wait}");
     }
-    // Query Store counts the last two among the waits for replication.
-    for wait in [
-        "WRITELOG",
-        "PAGEIOLATCH_SH",
-        "RBIO_RG_UNKNOWN",
-        "HADR_THROTTLE_LOG_RATE_SEND_RECV_QUEUE_SIZE",
-        "HADR_THROTTLE_LOG_RATE_MISMATCHED_SLO",
-    ] {
+    for wait in ["WRITELOG", "PAGEIOLATCH_SH", "RBIO_RG_UNKNOWN", "HADR_SYNC_COMMIT", "HADR_DATABASE_FLOW_CONTROL"] {
         assert_eq!(activity_wait_class(wait), None, "{wait}");
         assert_ne!(native_class(wait), Some(WaitClass::LogGovernance), "{wait}");
     }
