@@ -179,7 +179,14 @@ fn keeps_its_promises(
             filled.insert(place);
         }
     }
-    let mut shown = fact.clone();
+    // The decoder can have masked a text already. So each mask gets one that nobody has masked.
+    let mut raw = saved;
+    for place in fact.masked_places() {
+        if let Some(text) = raw.pointer_mut(&format!("/data/{place}/text")) {
+            *text = format!("N'{CUSTOMER_VALUE}'").into();
+        }
+    }
+    let mut shown: MssqlFact = serde_json::from_value(raw).unwrap();
     let grammar = culprit_mssql_portable::PROFILE.grammar();
     if is_a_definition {
         shown.redact_definition(grammar).unwrap()
