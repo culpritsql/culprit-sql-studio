@@ -163,6 +163,7 @@ mod tests {
             };
             FamilyMember {
                 object: Some(longest("object", at)),
+                object_lookup: None,
                 plans: (0..4).map(plan).collect(),
                 periods: hours.clone(),
                 query,

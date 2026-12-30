@@ -270,6 +270,7 @@ impl ScanFixture {
         let member = |(id, work): &(&str, RecordedWork)| FamilyMember {
             query: NativeQueryIdentity { query_id: (*id).into(), qualifiers: BTreeMap::new() },
             object: None,
+            object_lookup: None,
             plans: Vec::new(),
             periods: vec![recorded_hour(work.clone())],
         };

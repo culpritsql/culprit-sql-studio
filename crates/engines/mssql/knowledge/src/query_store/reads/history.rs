@@ -12,12 +12,15 @@ use super::{catalog_sql as sql, intervals, layout::NativeLayout, page_server::Av
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::database_identity::acquisition::DatabaseAcquisition;
 use crate::local_source::Detail;
+use crate::query_store::definitions::{LOOKUP_RIGHT, OBJECT_LOOKUP, OBJECT_NAME};
 use crate::query_store::fragment::QueryStoreFragment;
 use crate::query_store::history::{HistoryMetadata, HistoryPage, HistoryRecheck, HistoryRow, ObservedGroups};
 use crate::query_store::{QUERY_STORE, QueryStoreReadMode};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{
+    Cost, DeclaredRecipe, Hidden, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+};
 use crate::resources::{instance::pressure::instance_pressure_sql, reads::sql as resources};
 use crate::rights;
 use crate::row::{NativeRow, invalid_data as malformed};
@@ -40,13 +43,17 @@ pub struct QueryHistory;
 impl DeclaredRecipe for QueryHistory {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.query-history"),
-        version: 11,
+        version: 12,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: &[],
-        rights: rights::STATE_AND_DEFINITION,
-        without_rights: WithoutRights::ObjectsHidden,
-        parts: &[],
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[PartWithRights {
+            rights: rights::DEFINITION,
+            hides: &[Hidden::Column(OBJECT_NAME)],
+            lacks: &[Lacking::Field(OBJECT_NAME), Lacking::Field(OBJECT_LOOKUP), Lacking::Field(LOOKUP_RIGHT)],
+        }],
         limit: CaptureLimit::Inclusive(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,

@@ -31,6 +31,7 @@ pub(in crate::ledger) fn ranked(from: &str, until: &str, omitted: Option<Omitted
     let member = |id: &str, work| FamilyMember {
         query: NativeQueryIdentity { query_id: id.into(), qualifiers: BTreeMap::new() },
         object: None,
+        object_lookup: None,
         plans: vec![],
         periods: vec![period(from, until, work)],
     };

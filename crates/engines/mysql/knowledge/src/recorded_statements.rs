@@ -27,6 +27,7 @@ impl RecordedStatements for DigestStatements {
             text,
             told_apart_by: BTreeMap::new(),
             object: None,
+            object_lookup: None,
             level: CallLevel::NotRecorded,
         })
     }

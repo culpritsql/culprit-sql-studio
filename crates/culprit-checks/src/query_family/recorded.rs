@@ -149,6 +149,7 @@ fn family(
             .map(|record| FamilyMember {
                 query: record.query.query.clone(),
                 object: record.identity.object.map(str::to_owned),
+                object_lookup: record.identity.object_lookup.clone(),
                 plans: record.query.plans.iter().map(|plan| (*plan).clone()).collect(),
                 periods: vec![RecordedPeriod::one(interval.clone(), record.query.work.clone())],
             })

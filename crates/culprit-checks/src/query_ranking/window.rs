@@ -93,6 +93,9 @@ fn add_member(known: &mut FamilyMember, later: FamilyMember) {
     known.periods.extend(later.periods);
     if later.object.is_some() {
         known.object = later.object;
+        known.object_lookup = None;
+    } else if known.object.is_none() {
+        known.object_lookup = later.object_lookup.or(known.object_lookup.take());
     }
     for plan in later.plans {
         if !known.plans.contains(&plan) {

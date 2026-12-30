@@ -2976,6 +2976,7 @@
   "check.work_comparison.workers": "Requested workers that did not launch per call",
   "check.work_share.caveat.hash_only": "These queries have the same hash, but it isn't known whether they have the same text and mean the same tables. They can be different statements.",
   "check.work_share.caveat.one_of_several": "There can be more than one statement with this hash, and this hour doesn't say which of them these queries are. So they count for none of them.",
+  "check.work_share.caveat.unnamed_object": "Query {id} is in a procedure or another module whose name wasn't read.",
   "check.work_share.differs": "{what, select, batch {the batch that sends it} object {the procedure that has it} parameters {the declared parameters} settings {the connection settings} user {the user} other {whether another statement calls it}}",
   "check.work_share.failed.before": "In the hours before, at most {highest} of its runs failed in one hour. Culprit read {read} of these hours.",
   "check.work_share.failed.finished": "When this hour was over, {failed} of its {runs} runs had failed ({share}).",

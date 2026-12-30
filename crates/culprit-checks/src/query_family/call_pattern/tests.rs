@@ -44,6 +44,7 @@ fn statement(calls: &[f64]) -> StatementFamily {
             .map(|(at, &calls)| FamilyMember {
                 query: query(at),
                 object: None,
+                object_lookup: None,
                 plans: vec![],
                 periods: vec![period(calls)],
             })

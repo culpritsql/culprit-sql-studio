@@ -1,11 +1,13 @@
 //! What Query Store answers, for each column that a statement can have and each number of definitions.
 use crate::{
     query_store::{
+        definitions::OBJECT_NAME,
         intervals,
         reads::{
             catalog_sql,
             fixture::history::{
-                definition_row, identified_runtime, identified_wait, lengths, options, plan_definition, replica_row,
+                definition_row, extend, identified_runtime, identified_wait, lengths, options, plan_definition,
+                replica_row,
             },
         },
     },
@@ -91,6 +93,7 @@ impl Store {
                 ("plan_id", Val::Int(plan)),
                 ("definition_plan_id", Val::Int(plan)),
                 ("query_id", Val::Int(plan)),
+                ("object_id", Val::Int(PROCEDURE)),
                 ("replica_group_id", group),
                 ("page_server_read_availability", Val::Int(self.page_servers)),
                 ("first_execution_at", at(0)),
@@ -105,6 +108,9 @@ type Pages = [&'static [&'static str]; 2];
 const RUNTIME: Pages = [&["FROM culprit_runtime r"], &["FROM culprit_runtime r", "r.plan_id>=@P3"]];
 const WAITS: Pages = [&["FROM culprit_waits r"], &["FROM culprit_waits r", "r.plan_id>=@P3"]];
 
+/// All queries belong to it. A login without the definitions sees this number and not the name.
+const PROCEDURE: i64 = 245_575_913;
+
 fn definitions(ids: &[i64]) -> Answers {
     let of = |row: NativeRow, own: &[&'static str]| -> Vec<_> {
         ids.iter().map(|&id| replace(&row, &own.iter().map(|&name| (name, Val::Int(id))).collect::<Vec<_>>())).collect()
@@ -114,8 +120,10 @@ fn definitions(ids: &[i64]) -> Answers {
         "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"{sql}\"/></Statements></Batch></BatchSequence></ShowPlanXML>"
     );
     let bytes = Val::Int(xml.encode_utf16().count() as i64 * 2);
-    let plan = replace(&plan_definition(), &[("source_bytes", bytes), ("payload", Val::Text(xml))]);
-    let queries = of(definition_row(&sql), &["id", "query_id"]);
+    let procedure = ("object_id", Val::Int(PROCEDURE));
+    let plan = replace(&plan_definition(), &[procedure.clone(), ("source_bytes", bytes), ("payload", Val::Text(xml))]);
+    let in_it = [procedure, (OBJECT_NAME, Val::Text("dbo.add_order".into()))];
+    let queries = of(extend(&definition_row(&sql), &in_it), &["id", "query_id"]);
     let plans = of(plan, &["id", "query_id", "plan_id", "definition_plan_id"]);
     vec![
         (&["ids.id, DATALENGTH(t.query_sql_text)"], queries.iter().map(lengths).collect()),

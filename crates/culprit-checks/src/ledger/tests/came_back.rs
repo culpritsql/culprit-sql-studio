@@ -153,7 +153,7 @@ impl Replayed {
 
 fn statement_with(period: RecordedPeriod) -> StatementFamily {
     let query = NativeQueryIdentity { query_id: "42".into(), qualifiers: BTreeMap::new() };
-    let member = FamilyMember { query, object: None, plans: vec![], periods: vec![period] };
+    let member = FamilyMember { query, object: None, object_lookup: None, plans: vec![], periods: vec![period] };
     StatementFamily {
         id: with_text("SELECT 1"),
         basis: FamilyBasis::VerifiedDefinition,

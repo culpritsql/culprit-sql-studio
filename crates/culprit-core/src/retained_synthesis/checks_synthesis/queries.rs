@@ -254,6 +254,7 @@ mod tests {
                 text: query.text,
                 told_apart_by: Default::default(),
                 object: None,
+                object_lookup: None,
                 level: CallLevel::NotRecorded,
             })
         }

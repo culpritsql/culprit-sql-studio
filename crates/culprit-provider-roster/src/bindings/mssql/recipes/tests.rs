@@ -40,7 +40,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.suspect-pages", 5),
             ("mssql.agent-jobs", 2),
             ("mssql.hyperscale-log-components", 5),
-            ("mssql.query-history", 11),
+            ("mssql.query-history", 12),
             ("mssql.resource-history", 4),
             ("mssql.managed-instance-resource-history", 2),
             ("mssql.pool-resource-history", 2),

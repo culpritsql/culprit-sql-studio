@@ -15,6 +15,7 @@ use crate::{
     NativeValue, TelemetryInterval,
     identity::{NativePlanIdentity, NativeQueryIdentity},
     native_counters::MAX_EXACT_COUNT,
+    request_code::NameLookup,
     valid_digest,
 };
 use serde::{Deserialize, Serialize};
@@ -280,6 +281,8 @@ pub struct FamilyMember {
     pub query: NativeQueryIdentity,
     /// The procedure, function or trigger that has it.
     pub object: Option<String>,
+    /// How to see the name of the object, if the login of the reader may not.
+    pub object_lookup: Option<NameLookup>,
     pub plans: Vec<NativePlanIdentity>,
     pub periods: Vec<RecordedPeriod>,
 }

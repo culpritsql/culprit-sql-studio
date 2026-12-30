@@ -1,5 +1,6 @@
 use super::*;
 use crate::query_ranking::{recognize_statements, tests::OneQueryPerStatement};
+use culprit_model::request_code::NameLookup;
 use culprit_model::{
     NativeQueryIdentity, NativeValue, WaitClass,
     workload::{
@@ -208,6 +209,26 @@ fn a_procedure_that_only_ran_in_another_hour_is_still_another_procedure() {
     let differs = |ranked: RankedStatements| ranked.statements[0].differs_in.contains(&FamilyDifference::Object);
     assert!(differs(window(vec![inside(4, "1", "app.one"), inside(5, "2", "app.other")])));
     assert!(!differs(window(vec![inside(4, "1", "app.one"), inside(5, "2", "app.one")])));
+}
+
+/// The login can get the right between two hours, or the object can be gone in the later one.
+#[test]
+fn a_name_from_one_hour_makes_the_lookup_of_another_hour_needless() {
+    let lookup = || NameLookup { command: "NAME OF 1".into(), permission: "SEE NAMES".into() };
+    let with = |at, object: Option<&str>, lookup: Option<NameLookup>| {
+        let mut ranked = hour(at, &[query("1", FILL, 1.0, 10.0)]);
+        let member = &mut ranked.statements[0].members[0];
+        (member.object, member.object_lookup) = (object.map(Into::into), lookup);
+        ranked
+    };
+    let both = |one, other| {
+        let member = window(vec![one, other]).statements.remove(0).members.remove(0);
+        (member.object, member.object_lookup)
+    };
+    let named = (Some("app.one".to_owned()), None);
+    assert_eq!(both(with(4, None, Some(lookup())), with(5, Some("app.one"), None)), named);
+    assert_eq!(both(with(4, Some("app.one"), None), with(5, None, Some(lookup()))), named);
+    assert_eq!(both(with(4, None, Some(lookup())), with(5, None, None)), (None, Some(lookup())));
 }
 
 #[test]

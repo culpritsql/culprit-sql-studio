@@ -2,6 +2,7 @@
 use culprit_model::{
     NativeIdentity, NativePlanIdentity, NativeQueryIdentity, NativeValue, UtcInstant,
     derived_diagnosis::DerivedPlanLink,
+    request_code::NameLookup,
     workload::family::{FamilyDifference, RecordedQuery},
 };
 use culprit_protocol::CountedSource;
@@ -73,6 +74,8 @@ pub struct StatementIdentity<'q> {
     pub told_apart_by: BTreeMap<FamilyDifference, &'q str>,
     /// The procedure, function or trigger that has the statement.
     pub object: Option<&'q str>,
+    /// How to see its name, if the login of the reader may not.
+    pub object_lookup: Option<NameLookup>,
     pub level: CallLevel,
 }
 

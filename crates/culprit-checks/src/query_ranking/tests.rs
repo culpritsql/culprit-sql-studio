@@ -22,6 +22,7 @@ impl RecordedStatements for OneQueryPerStatement {
             text: query.text,
             told_apart_by: BTreeMap::new(),
             object: None,
+            object_lookup: None,
             level: if query.context.contains_key("called") { CallLevel::Nested } else { CallLevel::TopLevel },
         })
     }

@@ -45,6 +45,7 @@ fn hours(hours: &[(u32, f64, f64, f64)]) -> RankedStatements {
         members: vec![FamilyMember {
             query: NativeQueryIdentity { query_id: "7".into(), qualifiers: BTreeMap::new() },
             object: None,
+            object_lookup: None,
             plans: vec![],
             periods: hours.iter().map(|&(hour, calls, own, _)| period(hour, calls, own)).collect(),
         }],

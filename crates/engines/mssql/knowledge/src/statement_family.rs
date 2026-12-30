@@ -2,7 +2,7 @@
 //! handles say about a statement.
 
 use crate::query_store::{
-    definitions::{BATCH_HANDLE, OBJECT_NAME, STATEMENT_HANDLE},
+    definitions::{BATCH_HANDLE, LOOKUP_RIGHT, OBJECT_LOOKUP, OBJECT_NAME, STATEMENT_HANDLE},
     matching,
 };
 use culprit_check_kit::{
@@ -17,6 +17,7 @@ use culprit_model::{
     NativePlanIdentity, NativeValue,
     workload::family::{FamilyDifference, RecordedQuery},
 };
+use culprit_protocol::activity::NameLookup;
 
 pub const POLICY: FamilyPolicy =
     FamilyPolicy { sample_split: |text| Some(sample_split(text)), statement_body, parameterize_database };
@@ -50,6 +51,9 @@ impl RecordedStatements for QueryStoreStatements {
             .filter_map(|(difference, value)| Some((difference, value?)))
             .collect(),
             object: known(OBJECT_NAME),
+            object_lookup: known(OBJECT_LOOKUP)
+                .zip(known(LOOKUP_RIGHT))
+                .map(|(command, right)| NameLookup { command: command.into(), permission: right.into() }),
             // Query Store doesn't say which statement called this one.
             level: CallLevel::NotRecorded,
         })
@@ -201,6 +205,20 @@ mod tests {
             ];
             assert_eq!(identity.told_apart_by, BTreeMap::from(differences));
             assert_eq!((identity.object, identity.level), (Some("sales.add_order"), CallLevel::NotRecorded));
+        });
+    }
+
+    #[test]
+    fn a_hidden_name_says_which_right_shows_it() {
+        let context = [("object_lookup", "SELECT OBJECT_NAME(12)"), ("object_lookup_right", "VIEW DEFINITION")];
+        identify(&QUERY, &context, None, |identity| {
+            let identity = identity.unwrap();
+            let lookup = identity.object_lookup.unwrap();
+            assert_eq!((lookup.command.as_str(), lookup.permission.as_str()), (context[0].1, context[1].1));
+            assert_eq!(identity.object, None);
+        });
+        identify(&QUERY, &[("object_name", "sales.add_order")], None, |identity| {
+            assert!(identity.unwrap().object_lookup.is_none());
         });
     }
 

@@ -224,6 +224,7 @@ fn read_of(
         members: vec![FamilyMember {
             query: NativeQueryIdentity { query_id: "42".into(), qualifiers: BTreeMap::new() },
             object: None,
+            object_lookup: None,
             plans: vec![],
             periods: vec![RecordedPeriod::one(interval.clone(), of(1_000_000.0))],
         }],

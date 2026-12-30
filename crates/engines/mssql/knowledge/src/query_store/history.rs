@@ -76,16 +76,16 @@ pub struct HistorySettings {
     pub actual_state: String,
     pub read_only_reason: Option<u64>,
     pub wait_capture: WaitCaptureState,
+    /// Whether the login may see the names of all procedures. Query Store itself has only their numbers.
+    pub object_names: bool,
 }
 
 impl HistorySettings {
     pub fn decode(row: &NativeRow) -> Result<Self> {
-        if optional_boolean(row, "metadata_visibility")? != Some(true) {
-            return Err(crate::catalog::visibility::unavailable());
-        }
         let layout = NativeLayout::decode(row)?;
         Ok(Self {
             layout,
+            object_names: optional_boolean(row, "metadata_visibility")? == Some(true),
             actual_state: text(row, "actual_state_desc")?,
             read_only_reason: optional_code(row, "readonly_reason")?,
             capture_mode: text(row, "query_capture_mode_desc")?,
@@ -124,6 +124,7 @@ impl HistorySettings {
             ("actual_state".into(), self.actual_state.clone()),
             ("local_capture_permitted".into(), self.layout.mode.accepts_local_capture().to_string()),
             ("variant_families".into(), self.layout.variants.native_property().into()),
+            ("object_names_visible".into(), self.object_names.to_string()),
             (PageServerReadAvailability::PROPERTY.into(), self.layout.page_server_reads.native_property().into()),
         ]
         .into()
@@ -223,6 +224,7 @@ mod tests {
                 actual_state: "READ_WRITE".into(),
                 read_only_reason: Some(0),
                 wait_capture: WaitCaptureState::Enabled,
+                object_names: true,
             },
             population_catalog: None,
             replica_group_ids,

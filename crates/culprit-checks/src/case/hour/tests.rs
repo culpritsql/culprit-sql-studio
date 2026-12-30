@@ -70,6 +70,7 @@ fn hour(when: [&str; 2], statements: &[(&str, WaitClass, f64)]) -> RankedStateme
         members: vec![FamilyMember {
             query: query(id),
             object: None,
+            object_lookup: None,
             plans: Vec::new(),
             periods: vec![period(when, work(*class, *ms))],
         }],

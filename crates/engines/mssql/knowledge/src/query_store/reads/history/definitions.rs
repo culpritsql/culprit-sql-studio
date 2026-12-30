@@ -3,16 +3,16 @@ mod headers;
 mod priority;
 mod versions;
 use crate::query_store::definitions::{
-    BATCH_HANDLE, CompiledWith, OBJECT_NAME, ReferencedPlan, STATEMENT_HANDLE, StoredDefinition, StoredPlan,
-    StoredQuery,
+    BATCH_HANDLE, CompiledWith, LOOKUP_RIGHT, OBJECT_LOOKUP, OBJECT_NAME, ReferencedPlan, STATEMENT_HANDLE,
+    StoredDefinition, StoredPlan, StoredQuery,
 };
 use crate::query_store::fragment::QueryStoreFragment;
-use crate::query_store::history::{HistoryPage, HistoryRow};
+use crate::query_store::history::{HistoryPage, HistoryRow, HistorySettings};
 use crate::query_store::identity::{plan_identity, query_identity};
 use crate::query_store::reads::catalog_sql::definitions::MAX_DEFINITION_IDS;
 use crate::query_store::reads::definitions::{Kind, PayloadRead, read_payload};
-use crate::query_store::reads::layout::NativeLayout;
 use crate::query_store::reads::payload::{Payload, PayloadText};
+use crate::request_work::own_object_lookup;
 use crate::row::NativeRow;
 use crate::row::{integer, invalid_data as malformed, text};
 use crate::session::{ReadError, SqlServerSession};
@@ -146,7 +146,6 @@ impl Definitions {
         token: Option<&str>,
     ) -> std::result::Result<HistoryPage, ReadError> {
         let interval = &description.history.interval.native_id;
-        let layout = description.history.settings.layout;
         if !self.frozen {
             self.frozen = true;
             if let Some(versions) = &mut self.versions {
@@ -186,7 +185,7 @@ impl Definitions {
             }
         };
         let batch = self.batch.as_ref().ok_or_else(malformed)?;
-        let records = self.export(session, batch, start, &ids[offset..], layout, space).await?;
+        let records = self.export(session, batch, start, &ids[offset..], &description.history.settings, space).await?;
         let next = offset + records.len();
         let next_cursor =
             if next < ids.len() || (stream == TelemetryStream::PlanDefinitions && !self.missing.is_empty()) {
@@ -208,10 +207,9 @@ impl Definitions {
         batch: &Probe,
         start: usize,
         ids: &[i64],
-        layout: NativeLayout,
+        settings: &HistorySettings,
         mut space: PageSpace,
     ) -> std::result::Result<Vec<HistoryRow>, ReadError> {
-        let variant_families = layout.variants == crate::query_store::reads::variants_sql::Availability::Readable;
         let mut records = Vec::new();
         loop {
             let at = start + records.len();
@@ -233,7 +231,7 @@ impl Definitions {
                     selected,
                     kind(batch.stream)?,
                     PayloadRead::Inline(space.limit),
-                    Some(layout),
+                    Some(settings.layout),
                 )
                 .await?;
                 &payloads
@@ -246,7 +244,7 @@ impl Definitions {
                     None if optional_size(row)? != *expected => {
                         return Err(ReadError::Stopped(CollectionStop::SourceChanged));
                     }
-                    None => self.decode((row, id), batch.stream, space.limit, variant_families, grammar)?,
+                    None => self.decode((row, id), batch.stream, space.limit, settings, grammar)?,
                 };
                 definitions.push(definition);
             }
@@ -283,7 +281,7 @@ impl Definitions {
         (row, &id): (&NativeRow, &i64),
         stream: TelemetryStream,
         limit: usize,
-        variant_families: bool,
+        settings: &HistorySettings,
         grammar: &GrammarProfile,
     ) -> Result<StoredDefinition> {
         let bytes = optional_size(row)?;
@@ -296,13 +294,13 @@ impl Definitions {
                 let native = native_payload(row, bytes, limit);
                 let provenance = crate::statement_origin::read_in(row, native.as_deref().ok(), grammar);
                 let variant_family =
-                    if variant_families { crate::query_store::reads::variants_sql::decode(row)? } else { None };
+                    if reads_variants(settings) { crate::query_store::reads::variants_sql::decode(row)? } else { None };
                 Ok(StoredDefinition::Query(StoredQuery {
                     variant_family,
                     origin: provenance.origin,
                     monitoring_template_id: provenance.template_id,
                     identity,
-                    context: compilation_context(row),
+                    context: compilation_context(row, settings.object_names),
                     context_available: row.str("observed_context_settings_id").is_some(),
                     source_text_bytes: bytes,
                     sql: payload(native, stream, grammar),
@@ -329,9 +327,13 @@ impl Definitions {
     }
 }
 
+fn reads_variants(settings: &HistorySettings) -> bool {
+    settings.layout.variants == crate::query_store::reads::variants_sql::Availability::Readable
+}
+
 /// What Query Store recorded with the compiled statement. A column without a value is left out: a statement without a
 /// batch handle uses no temporary table and no table variable.
-fn compilation_context(row: &NativeRow) -> BTreeMap<String, NativeValue> {
+fn compilation_context(row: &NativeRow, object_names: bool) -> BTreeMap<String, NativeValue> {
     let handles =
         [STATEMENT_HANDLE, BATCH_HANDLE].map(|name| (name, row.str(name).map(|value| Handle::from(value).into())));
     let settings = [
@@ -347,8 +349,12 @@ fn compilation_context(row: &NativeRow) -> BTreeMap<String, NativeValue> {
         "default_schema_id",
     ];
     let settings = settings.map(|name| (name, row.str(name).map(NativeValue::from)));
-    let known = handles.into_iter().chain(settings).filter_map(|(name, value)| Some((name.into(), value?)));
-    known.collect()
+    // Ad hoc statements have the object 0.
+    let object = row.str("object_id").filter(|id| *id != "0" && row.str(OBJECT_NAME).is_none() && !object_names);
+    let (command, right) = object.map(own_object_lookup).map(|lookup| (lookup.command, lookup.permission)).unzip();
+    let lookup = [(OBJECT_LOOKUP, command), (LOOKUP_RIGHT, right)].map(|(name, value)| (name, value.map(Into::into)));
+    let known = handles.into_iter().chain(settings).chain(lookup);
+    known.filter_map(|(name, value)| Some((name.into(), value?))).collect()
 }
 
 fn kind(stream: TelemetryStream) -> Result<Kind> {
@@ -468,13 +474,29 @@ mod tests {
         let handle = |name, digits| (name, NativeValue::from(Handle::from(digits)));
         let (batch, object) = (handle("batch_sql_handle", "0200CD"), ("object_name", "sales.add_order".into()));
         let shared = [handle("statement_sql_handle", "0900AB"), ("language_id", "0".into())];
-        let without = |name| compilation_context(&replace(&row, &[(name, Val::Null)]));
+        let without = |name| compilation_context(&replace(&row, &[(name, Val::Null)]), true);
         assert_eq!(
-            compilation_context(&row),
+            compilation_context(&row, true),
             expected(&[shared[0].clone(), batch.clone(), object.clone(), shared[1].clone()])
         );
         assert_eq!(without(BATCH_HANDLE), expected(&[shared[0].clone(), object, shared[1].clone()]));
         assert_eq!(without(OBJECT_NAME), expected(&[shared[0].clone(), batch, shared[1].clone()]));
+    }
+
+    #[test]
+    fn a_procedure_whose_name_the_login_may_not_see_keeps_its_number_and_the_command_for_its_name() {
+        let named = |object: i64, name: Val, visible| {
+            let row = NativeRow::of(&[("object_id", Val::Int(object)), (OBJECT_NAME, name)]);
+            compilation_context(&row, visible)
+        };
+        let told = |field: &str, value: &str| BTreeMap::from([(field.to_owned(), NativeValue::from(value))]);
+        let mut lookup = told("object_lookup", "SELECT OBJECT_NAME(12)");
+        lookup.extend(told("object_lookup_right", "VIEW DEFINITION"));
+        assert_eq!(named(12, Val::Null, false), lookup);
+        assert_eq!(named(12, Val::Null, true), BTreeMap::new(), "the object is gone");
+        assert_eq!(named(0, Val::Null, false), BTreeMap::new(), "an ad hoc statement has none");
+        // A login may see some of the names without the right to see all.
+        assert_eq!(named(12, Val::Text("sales.add_order".into()), false), told("object_name", "sales.add_order"));
     }
 
     #[test]

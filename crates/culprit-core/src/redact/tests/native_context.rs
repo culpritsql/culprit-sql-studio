@@ -213,6 +213,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         members: vec![FamilyMember {
             query: query.native_identity.clone().unwrap(),
             object: None,
+            object_lookup: None,
             plans: vec![native_plan.clone()],
             periods: vec![hour.clone()],
         }],

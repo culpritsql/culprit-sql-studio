@@ -27,7 +27,7 @@ const GUARDED: [(&str, usize); 9] = [
     ("request_work/lock_proof/sql.rs", 2),
     ("statement_texts/participants.rs", 1),
     // Commands that the answer shows to a person. Culprit doesn't send them.
-    ("request_work/identity.rs", 1),
+    ("request_work/identity.rs", 2),
     ("activity/reads/held/blocking/locked_objects.rs", 1),
 ];
 

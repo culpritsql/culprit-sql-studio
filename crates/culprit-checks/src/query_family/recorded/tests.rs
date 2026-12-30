@@ -1,5 +1,6 @@
 use super::*;
 use culprit_check_kit::recorded_statement::{FoundQueries, RecordedName, RecordedPlan, SeenRunning};
+use culprit_model::request_code::NameLookup;
 use culprit_model::{
     NativePlanIdentity, NativeQueryIdentity, NativeValue, plan::DefinitionPayload, workload::family::RecordedWork,
 };
@@ -32,6 +33,8 @@ impl RecordedStatements for MadeUpEngine {
             text: query.text,
             told_apart_by: differences.into_iter().filter_map(|(kind, name)| Some((kind, recorded(name)?))).collect(),
             object: recorded("routine"),
+            object_lookup: recorded("shown by")
+                .map(|command| NameLookup { command: command.into(), permission: "SEE NAMES".into() }),
             level: match recorded("called by") {
                 None => CallLevel::NotRecorded,
                 Some("nobody") => CallLevel::TopLevel,
@@ -165,8 +168,13 @@ fn each_procedure_that_has_the_statement_is_named() {
     let families = found(&[
         query("1", FILL, &[("routine", "app.open_folder")]).ran(1.0, 2.0),
         query("2", FILL, &[("routine", "app.move_folder")]),
-        query("3", FILL, &[]).ran(1.0, 0.5),
+        query("3", FILL, &[("shown by", "NAME OF 3")]).ran(1.0, 0.5),
     ]);
+    let lookups: Vec<_> = families[0].members.iter().map(|member| member.object_lookup.as_ref()).collect();
+    assert_eq!(
+        lookups,
+        [None, None, Some(&NameLookup { command: "NAME OF 3".into(), permission: "SEE NAMES".into() })]
+    );
     let objects: Vec<_> = families[0].members.iter().map(|member| member.object.as_deref()).collect();
     assert_eq!(objects, [Some("app.open_folder"), Some("app.move_folder"), None]);
     assert_eq!(families[0].differs_in, [FamilyDifference::Object].into());

@@ -86,6 +86,11 @@ pub fn name_lookup(command: String) -> NameLookup {
     NameLookup { command, permission: "VIEW DEFINITION".into() }
 }
 
+/// For an object of the database that the reader is connected to.
+pub(crate) fn own_object_lookup(object: impl Display) -> NameLookup {
+    name_lookup(format!("SELECT OBJECT_NAME({object})"))
+}
+
 pub fn object_lookup(object: impl Display, database: impl Display) -> NameLookup {
     name_lookup(format!("SELECT OBJECT_NAME({object}, {database})"))
 }

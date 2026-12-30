@@ -19,6 +19,7 @@ pub fn identify<'q>(
         text,
         told_apart_by: qualifier("userid").map(|user| (FamilyDifference::User, user)).into_iter().collect(),
         object: None,
+        object_lookup: None,
         level: match qualifier("toplevel") {
             Some("true") => CallLevel::TopLevel,
             Some("false") => CallLevel::Nested,

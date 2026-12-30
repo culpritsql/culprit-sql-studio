@@ -45,6 +45,7 @@ fn family(seen: &Seen, interval: &TelemetryInterval) -> StatementFamily {
     let member = FamilyMember {
         query: NativeQueryIdentity { query_id: seen.query.into(), qualifiers: BTreeMap::new() },
         object: None,
+        object_lookup: None,
         plans: vec![],
         periods: vec![RecordedPeriod::one(interval.clone(), work(10.0))],
     };
