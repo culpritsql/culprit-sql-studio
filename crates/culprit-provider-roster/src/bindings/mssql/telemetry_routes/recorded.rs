@@ -9,7 +9,7 @@ use asked::request;
 use culprit_core::facts::EngineFact;
 use culprit_model::{Error, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
 use culprit_mssql::{
-    reads::{CUSTOMER_VALUE, PagedRead, PointRead, ReadVisitor, SelectedRead, Tried},
+    reads::{CUSTOMER_VALUE, PagedRead, PointRead, RECORDED_DATABASE, ReadVisitor, SelectedRead, Tried},
     session::stops_remaining_reads,
 };
 use culprit_mssql_provider::{
@@ -134,6 +134,7 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
     for (read, servers) in recorded() {
         let id = read.id;
         let declared = read.sql.templates(&request(read, &servers[0]).await.budget).unwrap();
+        let declared: Vec<_> = declared.iter().map(|sql| as_declared(sql)).collect();
         let (mut sent, mut filled, mut masked) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let all: BTreeSet<_> = read.sources.iter().copied().collect();
         let mut reported = BTreeSet::new();
@@ -144,7 +145,8 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             let (capture, records) = played.answer.unwrap_or_else(|error| panic!("{on}: {error:?}"));
             let sources: BTreeSet<_> = sources(&capture).into_iter().map(|(source, _)| source.to_owned()).collect();
             // Each server has its own source for a history. A snapshot says also what it didn't get.
-            if capture.observation.samples().is_none() && !sources.iter().map(String::as_str).eq(all.iter().copied()) {
+            let names_all = capture.observation.samples().is_none() && id != REPORTS_BY_PLATFORM;
+            if names_all && !sources.iter().map(String::as_str).eq(all.iter().copied()) {
                 wrong.push(format!("{on} reports {sources:?}"));
             }
             reported.extend(sources);
@@ -153,6 +155,7 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             for lacks in server.rights(read).iter().filter(|lacks| matches!(lacks.needed, Needed::ByParts(_))) {
                 asked.extend(play(read, &request, (server, opened_by), Some(lacks)).await.asked.sent);
             }
+            let asked: Vec<_> = asked.iter().map(|sql| as_declared(sql)).collect();
             for statement in asked.iter().filter(|statement| !declared.contains(statement)) {
                 wrong.push(format!("{on} gets a statement that isn't declared:\n{statement}"));
             }
@@ -201,6 +204,22 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// Its snapshot names only the sources of its own platform, so its servers report them together.
+const REPORTS_BY_PLATFORM: &str = "mssql.replication";
+
+/// Some statements compare the number of their database before they read. The declaration has them for the first one, and
+/// then the mark with the hash of their text is another one too.
+fn as_declared(sql: &str) -> String {
+    const OF_THE_FIRST: &str = "database_id<>1 THROW";
+    let sql = sql.replace(&format!("database_id<>{RECORDED_DATABASE} THROW"), OF_THE_FIRST);
+    if !sql.contains(OF_THE_FIRST) {
+        return sql;
+    }
+    let mut parts = sql.split("/* culprit:template:");
+    let beginning = parts.next().unwrap_or_default().to_owned();
+    parts.fold(beginning, |text, part| text + part.split_once(" */").map_or(part, |(_, rest)| rest))
 }
 
 struct Row<'a> {
@@ -391,7 +410,12 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                     Err(_) => {}
                     Ok((capture, _)) => {
                         let sources: Vec<_> = sources(&capture).into_iter().filter_map(|(_, source)| source).collect();
-                        let gaps = sources.iter().filter(|source| !source.complete_scope);
+                        // Some sources never claim to be complete. They only have to name the right if it costs something.
+                        let before = self::sources(&whole.0);
+                        let is_the_same = |gap: &StateSourceCoverage| {
+                            before.iter().filter_map(|(_, source)| *source).any(|source| source == gap)
+                        };
+                        let gaps = sources.iter().filter(|source| !source.complete_scope && !is_the_same(source));
                         let gaps: Vec<_> = gaps.map(|source| source.missing_right.as_ref()).collect();
                         let named = |right: &Option<&MissingRight>| matches!(right, Some(MissingRight::Named { rights }) if has(rights, &lacks));
                         if gaps.is_empty() || !gaps.iter().all(named) {

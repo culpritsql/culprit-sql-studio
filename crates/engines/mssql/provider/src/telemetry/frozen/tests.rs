@@ -2,15 +2,13 @@
 use super::*;
 use crate::{
     activity::ActivityApproval,
-    resources::test_support::{FakeRead, replace, traced::ReadTrace},
+    resources::test_support::{FakeRead, traced::ReadTrace},
     telemetry::held::tests::Captured,
-    value::Val,
 };
 use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::{
     agent_jobs::reads::inventory::AgentJobsRequest,
     query_store::snapshot::QueryPlanPoint,
-    replication::reads::capture::ReplicationRequest,
     resources::reads::history::pool::settings::capture::PoolSettingsRequest,
     safety::{Admission, Owner},
 };
@@ -162,27 +160,4 @@ pub(in crate::telemetry) async fn agent_jobs(read: &CaptureRead) -> Vec<Captured
         ("Azure SQL Database", CollectionSubject::Database, azure()),
     ];
     servers(read, AgentJobsRequest, scripts, |frame| frame.sources.iter().map(|row| row.source.clone()).collect()).await
-}
-
-pub(in crate::telemetry) async fn replication(read: &CaptureRead) -> Vec<Captured> {
-    use crate::telemetry::replication::tests::{approved, azure_replies, older_replies, replies};
-    let sources = |frame: &Frame<ReplicationRequest>| frame.sources.iter().map(|row| row.source.clone()).collect();
-    let database = CollectionSubject::Database;
-    // The number of an Azure database is part of what it is sent, and the row declares it for the first one.
-    let mut azure = azure_replies();
-    for row in azure.iter_mut().flatten().flatten() {
-        let numbers = ["selected_database_id", "catalog_database_id", "database_id"];
-        let numbers = numbers.into_iter().filter(|name| row.str(name).is_some()).map(|name| (name, Val::Int(1)));
-        *row = replace(row, &numbers.collect::<Vec<_>>());
-    }
-    let scripts = vec![
-        ("a server", database.clone(), replies(3)),
-        ("a server without the newer columns", database.clone(), older_replies()),
-        ("a managed instance", database.clone(), replies(8)),
-        ("Azure SQL Database", database.clone(), azure),
-    ];
-    let mut captures = servers(read, ReplicationRequest, scripts, sources).await;
-    let approved = ("an approved server".to_owned(), approved().await);
-    captures.push(capture_from(read, ReplicationRequest, &database, approved, sources).await);
-    captures
 }

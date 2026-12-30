@@ -15,6 +15,7 @@ pub mod fixture;
 pub mod hyperscale;
 pub mod native;
 pub mod selection;
+pub use capture::Replication;
 pub use fields::{availability_replica, geo_link};
 pub use selection::read_selected;
 

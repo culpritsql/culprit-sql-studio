@@ -111,13 +111,13 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         | Reader::Processors
         | Reader::Settings
         | Reader::QueryHistory
+        | Reader::Replication
         | Reader::ReadableSecondaryRecovery
         | Reader::RequestMemory
         | Reader::ResourceHistory
         | Reader::TaskSpace
         | Reader::WorkerStarvation => unreachable!("the Provider Roster plays what it recorded"),
         Reader::AgentJobs => frozen::agent_jobs(read).await,
-        Reader::Replication => frozen::replication(read).await,
         Reader::Cache(kind) => streamed::cache(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,
         Reader::Operational => frozen::operational::operational(read).await,
@@ -134,9 +134,6 @@ fn same_sources(reported: &[String], declared: &[&str]) -> bool {
     reported == declared
 }
 
-/// A replication frame names only the sources of its own platform, so its servers report them together.
-const REPORTS_BY_PLATFORM: &str = "mssql.replication";
-
 #[tokio::test]
 async fn a_declared_recipe_sends_and_reports_only_what_its_row_says() {
     let mut wrong = Vec::new();
@@ -149,16 +146,8 @@ async fn a_declared_recipe_sends_and_reports_only_what_its_row_says() {
             wrong.push(format!("{} can't be read", read.id));
             continue;
         };
-        if read.id == REPORTS_BY_PLATFORM {
-            let mut together = captures.iter().flat_map(|capture| capture.sources.clone()).collect::<Vec<_>>();
-            together.sort_unstable();
-            together.dedup();
-            if !same_sources(&together, read.sources) {
-                wrong.push(format!("{} reports {together:?} of all its servers", read.id));
-            }
-        }
         for Captured { server, statements, sources } in captures {
-            if read.id != REPORTS_BY_PLATFORM && !same_sources(&sources, read.sources) {
+            if !same_sources(&sources, read.sources) {
                 wrong.push(format!("{} reports {sources:?} of {server}", read.id));
             }
             for statement in statements {

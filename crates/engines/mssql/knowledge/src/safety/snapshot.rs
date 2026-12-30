@@ -1,6 +1,5 @@
 //! Native telemetry statements, including the read variants chosen by capability discovery.
 use crate::operations::reads::{Kind, cleanup, log, queues};
-use crate::replication::AvailabilityColumns;
 use crate::resources::{
     performance::{CounterRead, counter_query},
     reads::{memory_clerks, processors, schedulers, sql, storage_io, tempdb_metadata_memory as tempdb},
@@ -71,35 +70,4 @@ pub(crate) fn shared_operational() -> Vec<String> {
     ];
     statements.extend(schedulers::templates());
     statements
-}
-
-/// What the newest server says about its availability groups.
-pub(crate) const ALL_AVAILABILITY_COLUMNS: AvailabilityColumns = AvailabilityColumns {
-    lag: true,
-    primary_role: true,
-    distributed: true,
-    basic: true,
-    dtc: true,
-    database_failover: true,
-    cluster: true,
-    required_secondaries: true,
-    sequence: true,
-    seeding: true,
-    read_write_routing: true,
-};
-
-pub(crate) fn replication() -> Vec<String> {
-    use crate::replication::{
-        GEO, LAYOUT, availability_sql, hyperscale_sql,
-        reads::{authority, azure_state, hyperscale, native::guarded_sql},
-    };
-    under_load(vec![
-        guarded_sql(LAYOUT),
-        guarded_sql(GEO),
-        guarded_sql(&availability_sql(AvailabilityColumns::default())),
-        guarded_sql(&availability_sql(ALL_AVAILABILITY_COLUMNS)),
-        guarded_sql(&authority::layout_sql()),
-        guarded_sql(&azure_state::sql(1)),
-        guarded_sql(&hyperscale_sql(hyperscale::MAX_TOPOLOGY_ROWS + 1, 1)),
-    ])
 }

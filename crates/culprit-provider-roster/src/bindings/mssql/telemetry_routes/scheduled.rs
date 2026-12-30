@@ -3,7 +3,6 @@
 //! every server collects nothing at all, and a test that opens the reader without a profile can't see that.
 
 use super::*;
-use crate::mssql::activity_routes::replication;
 use culprit_core::telemetry::TelemetryCollection;
 use culprit_model::{Result, SharedResourceKind, error_detail::CollectionStop};
 use culprit_mssql_provider::{
@@ -18,12 +17,6 @@ use culprit_protocol::{RecipePurpose, SourceDomain, recipes::RecipeSubject};
 use futures_util::FutureExt;
 use state::{fixtures, operational, settings_and_points as points};
 use std::panic::AssertUnwindSafe;
-
-/// An approved capture first looks at the load. The scripts of the ordinary captures don't answer that.
-fn under_load(mut replies: Replies, position: usize, load: NativeRow) -> Replies {
-    replies.insert(position, Ok(vec![load]));
-    replies
-}
 
 /// Nobody approves a read on the oldest server without a person who asks for it.
 pub(super) fn is_approved(server: &Recorded) -> bool {
@@ -40,9 +33,6 @@ fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
         "mssql.shared-operational" => vec![operational::shared_operational_replies(instance_metadata())],
         "mssql.pool-operational" => {
             return vec![pool_operational_fixture(22, SourceShutdown::Quiescent).unwrap().2];
-        }
-        "mssql.replication" => {
-            vec![replication::without_replicas(5), under_load(replication::without_replicas(3), 3, instance_pressure())]
         }
         id => {
             let read = DECLARED.iter().find(|read| read.id == id).unwrap();

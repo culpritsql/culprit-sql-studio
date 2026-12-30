@@ -1,14 +1,98 @@
 //! Keep each replication frame and its optional Azure witness under one original owner.
+use super::{authority, azure_state, hyperscale, native::guarded_sql};
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::local_source::Detail;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::replication::ReplicationFrame;
+use crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
+use crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE;
+use crate::replication::{AvailabilityColumns, GEO, LAYOUT, availability_sql, hyperscale_sql};
+use crate::rights;
+use crate::safety::{Admission, DeclaredSql, snapshot::under_load};
 use crate::session::FrozenRequest;
 use crate::session::Opening;
+use crate::sources;
 use crate::{
     local_source::Context,
     row::invalid_data,
     session::{ReadError, SqlServerSession},
 };
 use culprit_model::{Result, error::ReadStep, time::ObservationBounds};
-use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_protocol::{CollectionBudget, CollectionStop, DatasetFields, RecipePurpose, recipes::RecipeSubject};
+
+/// How far the copies of a database are behind, and whether they are still in step.
+pub struct Replication;
+
+impl DeclaredRecipe for Replication {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.replication"),
+        version: 4,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::AsForEveryEngine,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(under_load(statements())),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        super::fixture::recorded()
+    }
+}
+
+/// Each platform has its own sources, and a capture names only those.
+impl OwnRead for Replication {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Replication);
+    const SOURCES: &'static [&'static str] = &[
+        sources::AVAILABILITY_GROUP_STATE.name,
+        sources::GEO_REPLICATION_LINKS.name,
+        MSSQL_HYPERSCALE_REPLICAS_SOURCE,
+        MSSQL_AZURE_REPLICA_STATE_SOURCE,
+    ];
+    const READER: Reader = Reader::Replication;
+}
+
+/// What the newest server says about its availability groups.
+pub(crate) const ALL_AVAILABILITY_COLUMNS: AvailabilityColumns = AvailabilityColumns {
+    lag: true,
+    primary_role: true,
+    distributed: true,
+    basic: true,
+    dtc: true,
+    database_failover: true,
+    cluster: true,
+    required_secondaries: true,
+    sequence: true,
+    seeding: true,
+    read_write_routing: true,
+};
+
+/// Two of them carry the number of the database. Here it's the first one.
+fn statements() -> Vec<String> {
+    [
+        LAYOUT.to_owned(),
+        GEO.to_owned(),
+        availability_sql(AvailabilityColumns::default()),
+        availability_sql(ALL_AVAILABILITY_COLUMNS),
+        authority::layout_sql(),
+        azure_state::sql(1),
+        hyperscale_sql(hyperscale::MAX_TOPOLOGY_ROWS + 1, 1),
+    ]
+    .iter()
+    .map(|sql| guarded_sql(sql))
+    .collect()
+}
 
 // Worst-case MI: 3 initial + 1 pressure + 2 AG + 1 geo + 3 frame recheck + 3 final.
 // Azure HS: 2 initial + 1 pressure + 1 geo + 1 layout + 1 topology + 1 frame + 1 final + 1 topology final = 9 (+1 local-state data query when that native layout is available).

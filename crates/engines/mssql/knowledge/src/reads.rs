@@ -167,6 +167,7 @@ macro_rules! every_read {
                 crate::query_store::reads::history::QueryHistory => ;
                 crate::catalog::reads::settings::Settings => ;
                 crate::operations::reads::cleanup::Cleanup => ;
+                crate::replication::reads::Replication => ;
                 crate::resources::reads::history::pool::settings::PoolSettings => ;
                 crate::native_failures::reads::NativeFailures
                     => MssqlExtendedEvent(culprit_mssql_portable::plan::MssqlExtendedEventObservation);

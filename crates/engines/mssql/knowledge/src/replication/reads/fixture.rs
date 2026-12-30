@@ -1,3 +1,4 @@
+use crate::reads::{Answers, WITHOUT_RIGHT};
 use crate::replication::reads::{native, selection};
 use crate::replication::samples::OwnedSample;
 use crate::row::{NativeRow, Val, replace};
@@ -157,4 +158,25 @@ pub fn geo() -> NativeRow {
         ("last_replication_at", Val::Text("2020-01-01T01:00:00+01:00".into())),
         ("last_commit_at", Val::Text("2020-01-01T01:00:00.1234567+01:00".into())),
     ])
+}
+
+/// A server with every column, and one from before the columns that only newer versions have. On Azure both are the same.
+pub fn recorded() -> Vec<Answers> {
+    use super::{authority, azure_state, selection::fixture::topology};
+    const AT: &str = "2020-01-01T06:00:00Z";
+    let newest = layout(Val::Int(1), 1);
+    let columns = newest.columns().filter(|(name, _)| name.ends_with("_column")).map(|(name, _)| (name, Val::Int(0)));
+    let oldest = replace(&newest, &columns.collect::<Vec<_>>());
+    let of = |layout| -> Answers {
+        vec![
+            (&["AS hadr_enabled"], vec![layout]),
+            (&["FROM sys.dm_hadr_database_replica_states"], vec![primary(), availability()]),
+            (&["FROM sys.dm_geo_replication_link_status"], vec![geo()]),
+            (&["AS supported_columns"], vec![authority::fixture::metadata(AT, true)]),
+            (&["FROM sys.dm_hs_database_replicas"], vec![topology(1)]),
+            (&["FROM sys.dm_database_replica_states"], vec![azure_state::fixture::row()]),
+            (&[WITHOUT_RIGHT, native::AVAILABILITY_ERROR], vec![unavailable(300)]),
+        ]
+    };
+    vec![of(newest), of(oldest)]
 }

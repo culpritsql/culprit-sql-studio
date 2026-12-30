@@ -17,7 +17,6 @@ use crate::query_store::reads::compilation;
 use crate::query_store::reads::tuning;
 use crate::read_sources;
 use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
-use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
 use crate::resources::hyperscale_log_components;
 use crate::rights;
 use crate::safety::streams;
@@ -371,30 +370,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::agent_jobs()),
         },
         reader: Reader::AgentJobs,
-    },
-    CaptureRead {
-        id: "mssql.replication",
-        version: 4,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Dataset(DatasetFields::Replication),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[
-            sources::AVAILABILITY_GROUP_STATE.name,
-            sources::GEO_REPLICATION_LINKS.name,
-            MSSQL_HYPERSCALE_REPLICAS_SOURCE,
-            MSSQL_AZURE_REPLICA_STATE_SOURCE,
-        ],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(crate::replication::reads::capture::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(snapshot::replication()),
-        },
-        reader: Reader::Replication,
     },
     CaptureRead {
         id: "mssql.cached-runtime",

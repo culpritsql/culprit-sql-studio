@@ -10,10 +10,14 @@ use crate::{
     reads::{
         Cost, DeclaredRecipe, NestedTexts, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
     },
-    replication::{LAYOUT, availability_sql_for_scope, reads::native::guarded_sql, recovery::MssqlRecoveryEndpoint},
+    replication::{
+        LAYOUT, availability_sql_for_scope,
+        reads::{capture::ALL_AVAILABILITY_COLUMNS, native::guarded_sql},
+        recovery::MssqlRecoveryEndpoint,
+    },
     request_work::execution_profile::ExecutionFocusRedaction,
     rights,
-    safety::{Admission, DeclaredSql, snapshot::ALL_AVAILABILITY_COLUMNS},
+    safety::{Admission, DeclaredSql},
 };
 use culprit_model::{MeasurementScope, Result};
 use culprit_protocol::{
