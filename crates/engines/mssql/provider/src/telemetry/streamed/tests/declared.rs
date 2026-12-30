@@ -65,26 +65,19 @@ pub(super) fn in_this_database(row: &Rec) -> Rec {
 pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> Vec<Captured> {
     use crate::telemetry::streamed::cache_script as rows;
     let named = in_this_database(&rows::frame(kind.dataset(), Some(true)));
-    let row = match kind {
-        // The answer to a question about single statements names a statement only by its place.
-        CacheRead::StatementDefinitions => in_this_database(&rows::statement_plan()),
-        _ => named.clone(),
-    };
     let statement = rows::statement_context(named.clone());
     let mut captured = Vec::new();
     for &server in Server::admitted_by(read.sql.admission) {
         let context = owner(server).await;
         let focus = || CacheFocus {
-            selected: match kind {
-                CacheRead::StatementDefinitions => CacheSelection::Statements(vec![(&statement).into()]),
-                _ => CacheSelection::Plan(Box::new(statement.clone())),
-            },
+            selected: CacheSelection::Plan(Box::new(statement.clone())),
             owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap(),
         };
         let selections: &[bool] = match kind {
             CacheRead::RetainedPlans => &[false, true],
-            CacheRead::StatementDefinitions => &[true],
-            CacheRead::Definitions => unreachable!("the Provider Roster plays what it recorded"),
+            CacheRead::Definitions | CacheRead::StatementDefinitions => {
+                unreachable!("the Provider Roster plays what it recorded")
+            }
         };
         for &selected in selections {
             let mut answers = admitted();
@@ -92,7 +85,7 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
                 (&["@plans xml"], vec![rows::binding_row(named.clone())]),
                 (&["AS last_actual"], vec![rows::feature(1, 1)]),
                 (&["LAST_QUERY_PLAN_STATS"], vec![Rec::of(&[("value", Val::Int(1))])]),
-                (&[], vec![row.clone()]),
+                (&[], vec![named.clone()]),
             ]);
             let request = CacheRequest { read: kind, focus: selected.then(&focus) };
             captured.push(play(read, request, server.answering(answers), kind.source()).await);

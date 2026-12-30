@@ -123,7 +123,6 @@ where
             | Self::MssqlTuningRecommendation(_)
             | Self::MssqlTuningForcedPlan(_)
             | Self::MssqlTuningQueryHint(_)
-            | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)

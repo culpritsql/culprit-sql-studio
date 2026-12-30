@@ -6,7 +6,7 @@
 use crate::agent_jobs::{AgentObservation, AgentRowRef, MssqlAgentJobsMetadata, MssqlAgentJobsSnapshot};
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
 use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
-use crate::plan_cache::definitions::{MssqlRetainedPlanDefinition, MssqlStatementPlan};
+use crate::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use crate::plan_cache::grants::StatementGrantSnapshot;
 use crate::plan_cache::memory::CacheEntryMemoryFocus;
 use crate::plan_cache::runtime::read::CachedRuntimeRead;
@@ -154,7 +154,6 @@ macro_rules! declare_facts {
             MssqlTuningRecommendation(Box<NativeTuningRecommendation>),
             MssqlTuningForcedPlan(Box<NativeForcedPlan>),
             MssqlTuningQueryHint(Box<NativeQueryHint>),
-            MssqlStatementPlan(Box<MssqlStatementPlan>),
             MssqlRetainedPlan(Box<MssqlRetainedPlanDefinition>),
             AvailabilityGroup(Box<AvailabilityReplicaSample>),
             GeoLink(Box<GeoReplicationSample>),
@@ -392,10 +391,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         match self {
             facts_of_reads!() => {}
             Self::MssqlQueryCompilation(compilation) => fields.add(Sql, "statement", &compilation.statement),
-            Self::MssqlStatementPlan(named) => {
-                fields.add(Sql, "statement/payload", &named.statement.payload);
-                fields.add(Plan, "plan/payload", &named.plan.payload);
-            }
             Self::MssqlRetainedPlan(retained) => {
                 fields.add(Sql, "statement/payload", &retained.statement.payload);
                 fields.add(Plan, "batch_plan/payload", &retained.batch_plan.payload);
@@ -531,7 +526,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlTuningRecommendation(_)
             | Self::MssqlTuningForcedPlan(_)
             | Self::MssqlTuningQueryHint(_)
-            | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)
@@ -616,7 +610,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlTuningRecommendation(_)
             | Self::MssqlTuningForcedPlan(_)
             | Self::MssqlTuningQueryHint(_)
-            | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)
@@ -670,7 +663,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlTuningRecommendation(recommendation) => recommendation.redact_for_grammar(grammar),
             Self::MssqlTuningQueryHint(hint) => hint.redact_for_grammar(grammar),
             // The archive takes definitions as records of their own, which `redact_definition` masks.
-            Self::MssqlStatementPlan(_) | Self::MssqlRetainedPlan(_) => {}
+            Self::MssqlRetainedPlan(_) => {}
             // Whole reads belong to a scan. The archive takes their rows one by one.
             Self::ManagedInstanceResources(_)
             | Self::PoolSettings(_)
@@ -1035,7 +1028,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::MssqlTuningRecommendation(_)
             | Self::MssqlTuningForcedPlan(_)
             | Self::MssqlTuningQueryHint(_)
-            | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)

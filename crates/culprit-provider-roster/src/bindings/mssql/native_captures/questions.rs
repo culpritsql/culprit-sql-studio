@@ -20,7 +20,10 @@ use culprit_mssql::{
     source_read::{
         MssqlQuestion,
         current_work::CurrentWorkSelection,
-        named_statement::fixture::{asked_after_answer, held_by},
+        named_statement::{
+            NamedStatement,
+            fixture::{asked_after_answer, held_by},
+        },
     },
 };
 use culprit_protocol::{NativeReadContext, SourcePartition, activity::AskedChain, secondary_recovery::SecondaryReader};
@@ -353,19 +356,31 @@ async fn cache_entry(captures: &mut OwnedCaptures) -> Result<CollectionSelection
 }
 
 /// As many statements as one question names. The script chose those with the largest plans, and whose they are changes
-/// nothing for the server.
+/// nothing for the server. Without a choice it's about the statement at which the poll saw a request.
 fn statement_question(activity: &Captured, named: &Value) -> Result<CollectionSelection> {
-    let chosen = named["statements"].clone();
-    let chosen: Vec<CachedStatementLocator> = serde_json::from_value(chosen).map_err(|_| missing("no statement"))?;
-    let statements = chosen.into_iter().map(|locator| held_by("1", locator)).collect();
+    let (basis, prerequisite) = match &named["statements"] {
+        Value::Null => {
+            let request = running(activity)?;
+            let statement = NamedStatement::of_request(&request).ok_or_else(|| missing("the poll names no plan"))?;
+            let basis = request.parent.clone();
+            let (request, statement) = (Box::new(request), Box::new(statement));
+            (basis, MssqlPrerequisite::ObservedEndedRequest { request, statement })
+        }
+        chosen => {
+            let chosen: Vec<CachedStatementLocator> =
+                serde_json::from_value(chosen.clone()).map_err(|_| missing("no statement"))?;
+            let statements = chosen.into_iter().map(|locator| held_by("1", locator)).collect();
+            (activity.reference(0)?, asked_after_answer(statements))
+        }
+    };
     // A capture of the plan cache doesn't say whether the database is writable, and a question has to know that. The poll does.
     let (question, context) =
         (SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions), activity.activity_context()?);
     let focus = SourceReadFocus {
-        basis: Box::new(activity.reference(0)?),
+        basis: Box::new(basis),
         target: context.target.clone(),
         question,
-        prerequisite: SourceReadPrerequisite::Mssql(asked_after_answer(statements)),
+        prerequisite: SourceReadPrerequisite::Mssql(prerequisite),
     };
     let execution = SourceReadExecutionScope::from_context(question, &context)?;
     Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })

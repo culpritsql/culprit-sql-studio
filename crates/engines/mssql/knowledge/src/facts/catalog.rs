@@ -46,7 +46,6 @@ impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<Request
         }
         match self {
             Self::MssqlRetainedPlan(definition) => definition.context.identity.row_name().map(RowName::into_text),
-            Self::MssqlStatementPlan(named) => named.key(),
             _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
@@ -56,7 +55,6 @@ impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<Request
         }
         match self {
             Self::MssqlRetainedPlan(definition) => definition.is_valid(),
-            Self::MssqlStatementPlan(named) => named.is_valid(),
             _ => false,
         }
     }
@@ -69,7 +67,6 @@ impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<Request
         }
         match self {
             Self::MssqlRetainedPlan(definition) => definition.redact(),
-            Self::MssqlStatementPlan(named) => named.redact(),
             _ => return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
         Ok(())

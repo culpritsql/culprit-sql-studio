@@ -3,12 +3,12 @@
 //! The provider's budget and SQL templates and Workspace's registration come from the row, so no other list names the
 //! recipe. The rows have no names of their own, so none can be written and left out.
 use super::limits;
-use super::uses::Most::{AtMost, StatedNone};
+use super::uses::Most::StatedNone;
 use super::{CaptureLimit, Uses};
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_source::Detail;
-use crate::plan_cache::reads::capture::{retained_definitions, statement_plans};
+use crate::plan_cache::reads::capture::retained_definitions;
 use crate::plan_capture::cache::{CacheRead, RETAINED_PLANS_SOURCE};
 use crate::query_store::reads::compilation;
 use crate::query_store::reads::tuning;
@@ -19,7 +19,6 @@ use crate::safety::streams;
 use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
-use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
 use crate::sources::{self, ARCHIVE, SCAN_SOURCES};
 use culprit_model::error::DeclaredRight;
 use culprit_protocol::DatasetFields::{self, Native};
@@ -243,31 +242,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(tuning::native::templates()),
         },
         reader: Reader::QueryPlan,
-    },
-    CaptureRead {
-        id: "mssql.statement-definitions",
-        version: 1,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Question(MssqlQuestion::StatementDefinitions),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[STATEMENT_DEFINITIONS_SOURCE],
-        rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Inclusive(statement_plans::budget),
-        uses: Uses {
-            workers: AtMost(1),
-            data_reads: AtMost(159),
-            log_writes: AtMost(0),
-            memory_grants: AtMost(0),
-            at_high_cpu: None,
-        },
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, budget| streams::statement_definitions(budget),
-        },
-        reader: Reader::Cache(CacheRead::StatementDefinitions),
     },
     CaptureRead {
         id: "mssql.retained-plans",

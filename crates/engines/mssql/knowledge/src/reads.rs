@@ -186,6 +186,8 @@ macro_rules! every_read {
                 crate::native_failures::reads::NativeFailures
                     => MssqlExtendedEvent(culprit_mssql_portable::plan::MssqlExtendedEventObservation);
                 crate::native_failures::reads::DatabaseNativeFailures => ;
+                crate::plan_cache::reads::capture::statement_plans::StatementPlans
+                    => MssqlStatementPlan(crate::plan_cache::definitions::MssqlStatementPlan);
             }
         }
     };
@@ -369,10 +371,11 @@ macro_rules! declare_reads {
                 }
             }
 
-            /// What the archive takes the row as, if its read alone fills a dataset.
+            /// What the archive takes the row as. `None` if its read fills no dataset.
             pub(crate) fn read_stream(&self) -> Option<TelemetryStream> {
                 match self {
                     $($(Self::$own_fact(_) => Some(<$own_read as FillsDataset>::CAPTURES.streams[0]),)*)*
+                    $($(Self::$shared_fact(_) => stream_of(<$shared_read as OwnRead>::SELECTS),)*)*
                     _ => self.declared_read().map(DeclaredRead::stream),
                 }
             }
@@ -527,8 +530,7 @@ impl DeclaredRead {
 
     /// What the archive takes its rows as.
     pub(crate) fn stream(self) -> TelemetryStream {
-        let dataset = self.dataset();
-        dataset.common_streams().unwrap_or_else(|own| <MssqlFact<(), (), ()> as OwnDatasets>::streams(own))[0]
+        first_stream(self.dataset())
     }
 
     /// What the coverage and the rows of the read are called.
@@ -540,6 +542,20 @@ impl DeclaredRead {
     pub fn capture(self) -> &'static str {
         self.saved().capture
     }
+}
+
+fn first_stream(dataset: DatasetFields<MssqlDataset>) -> TelemetryStream {
+    dataset.common_streams().unwrap_or_else(|own| <MssqlFact<(), (), ()> as OwnDatasets>::streams(own))[0]
+}
+
+/// The same for what a request selects, if that is a dataset.
+fn stream_of(selects: Selects) -> Option<TelemetryStream> {
+    let dataset = match selects {
+        Selects::Dataset(dataset) | Selects::Source(dataset, _) => dataset,
+        Selects::Question(question) => crate::source_read::definition(question).dataset,
+        _ => return None,
+    };
+    Some(first_stream(dataset))
 }
 
 /// The sources of the table that the archive has no place for, after those that no read of the table has.

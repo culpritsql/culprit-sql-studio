@@ -1,4 +1,7 @@
-use crate::activity::reads::{held::fixture::metadata as metadata_of_session, roster::fixture::poll};
+use crate::activity::reads::{
+    held::fixture::{metadata as metadata_of_session, with_session},
+    roster::fixture::poll,
+};
 use crate::instance::fixture::{epoch, metadata};
 use crate::local_source::Context;
 use crate::reads::{Answers, CUSTOMER_VALUE};
@@ -119,6 +122,16 @@ pub fn origin_on(owner: &Context, statement: Option<&NativeIdentity>) -> NativeR
 
 /// A poll that sees the request which these fixtures select.
 pub fn running(role: &str) -> Answers {
+    poll(vec![request(role)])
+}
+
+/// The same request after so long that the poll keeps the name of its plan.
+pub fn running_for_long(role: &str) -> Answers {
+    let seen = with_session(&request(role), "running");
+    poll(vec![replace(&seen, &[("request_plan_handle", Val::Text("CCDD".into()))])])
+}
+
+fn request(role: &str) -> NativeRow {
     let request = [
         ("session_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
         ("request_generation", Val::Text("2020-01-01T05:59:00.0030000".into())),
@@ -127,7 +140,7 @@ pub fn running(role: &str) -> Answers {
         ("blocking_session_id", Val::Int(0)),
         ("updateability", Val::Text(role.into())),
     ];
-    poll(vec![replace(&metadata_of_session(42), &request)])
+    replace(&metadata_of_session(42), &request)
 }
 
 /// The same cache row with another statement and plan.

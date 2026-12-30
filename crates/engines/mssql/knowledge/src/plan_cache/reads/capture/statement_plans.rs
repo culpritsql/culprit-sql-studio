@@ -1,6 +1,8 @@
 //! The statements that a question names, all of them with one query. One whose plan is gone is an answer too.
 use super::CacheRecipe;
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::capture_room::{CaptureRoom, PageRoom};
+use crate::local_source::Detail;
 use crate::plan_cache::reads::{
     cached_definitions::{Limits, listed},
     statement_plans,
@@ -9,11 +11,19 @@ use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::plan_cache::runtime::CachedStatementLocator;
 use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::rights;
 use crate::row::{NativeRow, RowError, invalid_data};
+use crate::safety::{Admission, DeclaredSql, streams};
 use crate::session::{SqlServerSession, StreamQuery};
-use crate::source_read::statement_definitions::{MAX_SELECTED_STATEMENTS, admits_selection};
+use crate::source_read::{
+    MssqlQuestion,
+    statement_definitions::{MAX_SELECTED_STATEMENTS, STATEMENT_DEFINITIONS_SOURCE, admits_selection},
+};
 use culprit_model::{Result, serialization::json_size};
-use culprit_protocol::CollectionBudget;
+use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject};
 
 /// Three questions about the server before and after, two checks of its load, this one, and the session's own settings.
 const MAX_QUERIES: u32 = 10;
@@ -21,6 +31,44 @@ const MAX_STATEMENT_MS: u32 = 1_000;
 const MAX_TOTAL_MS: u32 = 5_000;
 
 pub struct StatementPlans;
+
+impl DeclaredRecipe for StatementPlans {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.statement-definitions"),
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::SERVER_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(budget),
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(159),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(0),
+            at_high_cpu: None,
+        }),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, budget| streams::statement_definitions(budget),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        statement_plans::fixture::recordings()
+    }
+}
+
+impl OwnRead for StatementPlans {
+    const SELECTS: Selects = Selects::Question(MssqlQuestion::StatementDefinitions);
+    const SOURCES: &'static [&'static str] = &[STATEMENT_DEFINITIONS_SOURCE];
+    const READER: Reader = Reader::Cache(CacheRead::StatementDefinitions);
+}
 
 pub fn budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
