@@ -120,7 +120,7 @@ fn each_reason_has_a_word_of_its_own_and_none_of_them_makes_the_collector_unread
 
     // What a server refuses is told in its own words, also after a timeout in between.
     let health = two_pools();
-    let refusal = SourceRefusal::ReadOnly;
+    let refusal = SourceRefusal::switched_off("performance_schema");
     let error = refusal.clone().into_error();
     poll(&health, stopped(CollectionStop::SourceUnavailable), |event| event.diagnostic = error.diagnostic().cloned());
     poll(&health, stopped(CollectionStop::TimedOut), |_| {});
@@ -172,7 +172,10 @@ fn a_read_that_its_server_doesnt_have_is_no_problem_however_long_nobody_asks_aga
     assert!(of_the_read("refused").is_empty() && reply.contains("culprit_collector_monitoring_gaps 0\n"));
 
     // After another start the server has it, and refuses it. From then on it counts again.
-    answered(SourceRefusal::ReadOnly, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
+    answered(
+        SourceRefusal::switched_off("performance_schema"),
+        CollectionStatus::Incomplete(CollectionStop::SourceUnavailable),
+    );
     pass(&health, 16);
     attempt(&health, "catalog", CollectionStatus::Complete, None);
     assert_eq!(lines(&health).len(), 1);

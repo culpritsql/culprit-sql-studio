@@ -759,7 +759,6 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     "unapproved-release": { kind: "unapproved-release", found: "PostgreSQL 11.2", approved: ["PostgreSQL 13+"] },
     "missing-right": { kind: "missing-right", rights: ["pg_read_all_stats"] },
     "switched-off": { kind: "switched-off", setting: "track_activities", switch_on: null },
-    "read-only": { kind: "read-only" },
     "not-offered": { kind: "not-offered" },
     "hidden-server": { kind: "hidden-server", answer: { missing: "ReplicaID", product: "Hyperscale" } },
   } satisfies Record<SourceRefusal["kind"], SourceRefusal>;
@@ -807,7 +806,7 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     "another-holder-possible": { kind: "another-holder-possible" },
     "no-current-statement": { kind: "no-current-statement" },
     indistinguishable: { kind: "indistinguishable" },
-    refused: { kind: "refused", refusal: refusals["read-only"] },
+    refused: { kind: "refused", refusal: refusals["not-offered"] },
     "queued-behind-another": { kind: "queued-behind-another" },
     "start-not-shown": { kind: "start-not-shown" },
     "inside-another-statement": { kind: "inside-another-statement" },

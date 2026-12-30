@@ -256,7 +256,7 @@ fn a_reason_that_nobody_asks_ends_with_the_question_and_that_is_news() {
     assert!(told.general(Admitted));
     assert_eq!((told.now.analysis, &told.now.issue), (Status::Collecting, &None));
 
-    let refused = Refused { issue: Issue::Refused { refusal: SourceRefusal::ReadOnly } };
+    let refused = Refused { issue: Issue::Refused { refusal: SourceRefusal::NotOffered } };
     assert!(told.general(refused.clone()));
     assert!(!told.general(Admitted));
     assert!(!told.general(refused), "the server said the same again");

@@ -97,8 +97,6 @@ pub enum SourceRefusal {
         /// `None` if the name of the setting is enough to go on.
         switch_on: Option<SwitchOn>,
     },
-    /// The read is approved on writable servers only.
-    ReadOnly,
     /// This product or edition doesn't have what the read asks for, as the read declares. That's no problem of the server or
     /// of its login, and only another server can change it.
     NotOffered,
@@ -166,7 +164,6 @@ impl SourceRefusal {
             Self::UnapprovedRelease { approved, .. } => ("unapproved-release", approved.join(", ")),
             Self::MissingRight { rights } => ("missing-right", rights.join(", ")),
             Self::SwitchedOff { setting, .. } => ("switched-off", setting.clone()),
-            Self::ReadOnly => ("read-only", String::new()),
             Self::NotOffered => ("not-offered", String::new()),
             Self::HiddenServer { answer } => ("hidden-server", answer.missing.clone()),
         }
@@ -189,7 +186,6 @@ impl SourceRefusal {
             }
             Self::UnapprovedRelease { .. }
             | Self::MissingRight { .. }
-            | Self::ReadOnly
             | Self::NotOffered
             | Self::HiddenServer { .. } => true,
         }
@@ -210,7 +206,6 @@ impl SourceRefusal {
                     crate::message!("collection.read_refused.switched_off", setting = setting.as_str())
                 })
             }
-            Self::ReadOnly => crate::message!("collection.read_refused.read_only"),
             Self::NotOffered => crate::message!("collection.read_refused.not_offered"),
             Self::HiddenServer { answer } => answer.message(),
         }
@@ -224,7 +219,6 @@ impl SourceRefusal {
             }
             Self::UnapprovedRelease { .. }
             | Self::SwitchedOff { .. }
-            | Self::ReadOnly
             | Self::NotOffered
             | Self::HiddenServer { .. } => Error::new(ErrorCode::Unsupported, self.message()),
         };

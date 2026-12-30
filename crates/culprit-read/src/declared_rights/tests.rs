@@ -29,7 +29,7 @@ fn a_declared_right_explains_only_a_refusal_that_nobody_has_explained() {
     let other = FailureClass::Database { kind: DatabaseFailure::Other, code: None };
     for error in [
         known.into_error(),
-        SourceRefusal::ReadOnly.into_error(),
+        SourceRefusal::NotOffered.into_error(),
         Error::database(ErrorCode::Timeout, DatabaseFailure::Timeout, None),
         Error::new(ErrorCode::PermissionDenied, "a setting forbids it").with_class(other),
         Error::new(ErrorCode::PermissionDenied, "stopped").with_detail(culprit_model::ErrorDetail::ConnectionSecurity),

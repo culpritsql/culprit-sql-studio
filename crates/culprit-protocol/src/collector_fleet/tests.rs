@@ -54,7 +54,7 @@ fn only_a_refused_login_lacks_permission() {
     for other in [
         stopped(ErrorCode::AuthFailed),
         refused(SourceRefusal::switched_off("performance_schema")),
-        refused(SourceRefusal::ReadOnly),
+        refused(SourceRefusal::NotOffered),
         DiagnosticAnalysisIssue::Unsupported,
     ] {
         assert!(!other.lacks_permission(), "{other:?}");

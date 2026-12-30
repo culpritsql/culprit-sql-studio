@@ -24,7 +24,7 @@ fn a_release_from_the_server_stays_one_short_line() {
 }
 
 #[test]
-fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_server() {
+fn a_missing_right_a_setting_and_another_product_rest_one_read_and_not_its_server() {
     for (refusal, code, sentence) in [
         (
             SourceRefusal::missing_right(&[DeclaredRight::everywhere("PROCESS")]),
@@ -35,11 +35,6 @@ fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_se
             SourceRefusal::switched_off("performance_schema"),
             ErrorCode::Unsupported,
             "This read needs performance_schema to be switched on, and that isn't so on this server.",
-        ),
-        (
-            SourceRefusal::ReadOnly,
-            ErrorCode::Unsupported,
-            "Culprit doesn't make this read by itself on a read-only server. It is approved for writable ones.",
         ),
         (
             SourceRefusal::NotOffered,
@@ -85,7 +80,7 @@ fn a_right_with_another_name_on_each_platform_is_told_with_these_platforms() {
 fn a_text_that_no_engine_wrote_for_a_setting_is_not_shown() {
     let plain = SourceRefusal::switched_off("lock_history");
     assert!(plain.is_worded());
-    for words in ["collection.nobody_wrote_this", "collection.read_refused.read_only"] {
+    for words in ["collection.nobody_wrote_this", "collection.read_refused.not_offered"] {
         let switch_on = serde_json::json!({"words": words, "at_once": "SET GLOBAL x = 1;", "configuration": "x=1"});
         let saved = serde_json::json!({"kind": "switched-off", "setting": "lock_history", "switch_on": switch_on});
         let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
@@ -99,7 +94,7 @@ fn a_text_that_no_engine_wrote_for_a_setting_is_not_shown() {
 fn only_what_a_server_does_not_have_counts_as_not_offered() {
     let not_offered = |error: crate::Error| error.diagnostic().unwrap().is_not_offered();
     assert!(not_offered(SourceRefusal::NotOffered.into_error()));
-    assert!(!not_offered(SourceRefusal::ReadOnly.into_error()));
+    assert!(!not_offered(SourceRefusal::switched_off("lock_history").into_error()));
     assert!(!not_offered(SourceRefusal::unapproved_release("MySQL 9", &["MySQL 8.4"]).into_error()));
     assert!(!not_offered(crate::locate_error!(CollectionStop::InvalidPage.error())), "it refused nothing");
 }

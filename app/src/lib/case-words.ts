@@ -509,8 +509,6 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
       const { words, at_once, configuration } = refusal.switch_on;
       return t(words, { setting, configuration: name(configuration), ...(at_once === null ? {} : { at_once: name(at_once) }) });
     }
-    case "read-only":
-      return t("collection.read_refused.read_only");
     case "not-offered":
       return t("collection.read_refused.not_offered");
     case "hidden-server":

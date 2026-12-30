@@ -1464,8 +1464,8 @@ Each read declares the right that its login needs, by the name that the server h
 the server refuses the read, the gap, the investigation and the incident name that right. Culprit never grants it. A
 refusal that no right of the read explains, for example a login without access to the database, keeps its own reason.
 `culprit_collector_schedule_refused{…,reason,needs}` is 1 for a schedule until the server answers it. `reason` is
-`missing-right`, `unapproved-release`, `switched-off` or `read-only`, and `needs` names the right, the approved
-releases or the setting.
+`missing-right`, `unapproved-release` or `switched-off`, and `needs` names the right, the approved releases or the
+setting.
 
 Two reads exist on Azure SQL Database only: the resource history and the deadlock history of one database. An address
 doesn't say which product answers, because each can have a name of your own. So both ask the server for its edition first,
@@ -1785,8 +1785,8 @@ zero query count alone cannot establish that proof.
 
 When the source refuses an investigation because the login lacks a right or because a setting is off, the collector
 doesn't send that investigation to the same connection again for an hour. When the server doesn't support the
-investigation, isn't one that it is approved for or is read-only, the wait is 24 hours. Until then each incident records
-the reason without asking the server.
+investigation or isn't one that it is approved for, the wait is 24 hours. Until then each incident records the reason
+without asking the server.
 
 After the wait the collector asks once more, also for an incident that is still going on. So a right that you grant, or a
 setting that you switch on, shows its effect within about an hour, and you don't have to restart anything. This attempt

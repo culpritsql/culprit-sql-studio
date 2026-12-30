@@ -22,4 +22,4 @@ setting: string,
 /**
  * `None` if the name of the setting is enough to go on.
  */
-switch_on: SwitchOn | null, } | { "kind": "read-only" } | { "kind": "not-offered" } | { "kind": "hidden-server", answer: UnplacedAnswer, };
+switch_on: SwitchOn | null, } | { "kind": "not-offered" } | { "kind": "hidden-server", answer: UnplacedAnswer, };

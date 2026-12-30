@@ -854,7 +854,7 @@ fn a_missing_proof_has_a_reason_that_can_be_stored() {
     assert!(refused(SourceRefusal::missing_right(&[])).is_err());
     assert!(refused(SourceRefusal::switched_off("lock_history")).is_ok());
     assert!(refused(SourceRefusal::switched_off("")).is_err());
-    assert!(refused(SourceRefusal::ReadOnly).is_ok());
+    assert!(refused(SourceRefusal::NotOffered).is_ok());
 }
 
 #[test]
