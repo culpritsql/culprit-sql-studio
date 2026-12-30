@@ -1280,7 +1280,7 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
                         )
                     )
             })
-            .flat_map(|recipe| recipe.subjects.iter().map(|subject| (recipe.id.clone(), *subject)))
+            .flat_map(|recipe| recipe.subjects.iter().map(move |subject| (recipe, *subject)))
             .collect();
         if expected.is_empty() {
             continue;
@@ -1291,19 +1291,29 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
         let preview = Enrollment::preview(&workspace, &config).unwrap();
         for (recipe, subject) in expected {
             let target = format!("target-{}", subjects.iter().position(|known| *known == subject).unwrap());
-            let schedule = preview.automatic.iter().find(|entry| entry.target == target && entry.recipe_id == recipe);
+            let schedule =
+                preview.automatic.iter().find(|entry| entry.target == target && entry.recipe_id == recipe.id);
             let period = schedule.map(|entry| entry.every_seconds);
-            let wanted = match recipe.as_str() {
+            let wanted = match recipe.id.as_str() {
                 "clickhouse.activity" => clickhouse_poll_seconds(&recipes),
                 _ => MIN_ACTIVITY_POLL_SECONDS,
             };
             polls += 1;
             if period != Some(wanted) {
-                wrong.push(format!("{engine}: {recipe} every {period:?} seconds instead of {wanted}"));
+                let CollectionBudget { max_queries, statement_timeout_ms, total_timeout_ms, .. } = recipe.budget;
+                wrong.push(format!(
+                    "{engine}: {} runs every {period:?} seconds instead of {wanted}. It may send {max_queries} statements, \
+                     each for {statement_timeout_ms} ms and all for {total_timeout_ms} ms",
+                    recipe.id
+                ));
             }
         }
     }
-    assert!(wrong.is_empty(), "polls with the wrong period: {wrong:#?}");
+    assert!(
+        wrong.is_empty(),
+        "A poll that may send too many statements or take too long counts as background work (`ScheduleClass::for_read`). It then \
+         waits for minutes, and other reads go first. Make it smaller: {wrong:#?}"
+    );
     assert!(polls > 0);
 }
 
