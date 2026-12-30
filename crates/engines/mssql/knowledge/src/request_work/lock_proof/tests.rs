@@ -8,6 +8,13 @@ use serde_json::{Value, json};
 
 const LOGIN: &str = "2026-12-25T14:05:09.9100000";
 
+/// Without this SQL Server expects thousands of heads and waits for query memory to sort them. That was measured, and no
+/// test without a server can see it.
+#[test]
+fn sql_server_knows_that_the_list_of_heads_is_short() {
+    assert!(sql::query().contains(&format!("INSERT @head SELECT TOP({MAX_LOCK_HEADS}) n.value(")));
+}
+
 const FROM_LOCKS: LockTaker = LockTaker::CurrentStatement(ShownBy::Locks);
 const FROM_TRANSACTION: LockTaker = LockTaker::CurrentStatement(ShownBy::Transaction);
 

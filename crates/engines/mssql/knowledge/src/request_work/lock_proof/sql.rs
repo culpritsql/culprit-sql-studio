@@ -1,9 +1,11 @@
 //! One look at the current request of each head, its transaction and its locks on the resource that others wait for.
+use super::MAX_LOCK_HEADS;
 use crate::activity::locks::list::if_short_enough;
 use crate::activity::reads::visibility::{MISSING_RIGHT_ERRORS, SERVER_STATE};
 
 pub fn query() -> String {
     TEMPLATE
+        .replace("{MOST}", &MAX_LOCK_HEADS.to_string())
         .replace("{LISTED}", &if_short_enough(LISTED))
         .replace("{SERVER_STATE}", SERVER_STATE)
         .replace("{MISSING_RIGHT_ERRORS}", MISSING_RIGHT_ERRORS)
@@ -44,6 +46,10 @@ const LISTED: &str =
 // the catalog. Triggers, functions and natively compiled code aren't there under the handle of a plan. In an elastic pool
 // the view belongs to the whole server, and most logins are refused.
 //
+// SQL Server doesn't know how few heads the XML has. It priced the list at 1,189 and wanted 2 MB of query memory to sort
+// it by its key. So in a memory incident this would have waited behind the victims. With TOP it expects no more than
+// one read asks about.
+//
 // Both catalog views run READ UNCOMMITTED, like every read. They then don't wait for somebody who alters the procedure.
 const TEMPLATE: &str = r#"
 DECLARE /* culprit */ @heads xml=CONVERT(xml,@P1),@most bigint=@P2,@held bigint,@clr int,@list varchar(10)='unknown';
@@ -51,7 +57,7 @@ DECLARE @head table(session_id smallint PRIMARY KEY,ordinal int,login_time datet
  transaction_id bigint,handle varbinary(64),begins int,ends int,module_database int,module_id int,
  kind nvarchar(60),database_id int,entity_id bigint,partition_id int,description nvarchar(256),
  wait_type nvarchar(60),waits_for nvarchar(256),last_started datetime2(7));
-INSERT @head SELECT n.value('@session[1]','smallint'),n.value('@ordinal[1]','int'),
+INSERT @head SELECT TOP({MOST}) n.value('@session[1]','smallint'),n.value('@ordinal[1]','int'),
  CONVERT(datetime2(7),n.value('@login[1]','varchar(40)'),126),n.value('@request[1]','int'),
  n.value('@transaction[1]','bigint'),CONVERT(varbinary(64),n.value('@handle[1]','varchar(128)'),2),
  n.value('@begin[1]','int'),n.value('@end[1]','int'),n.value('@module_database[1]','int'),n.value('@module[1]','int'),
