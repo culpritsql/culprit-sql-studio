@@ -183,7 +183,9 @@ pub const SERVER_SERVICES: &[DeclaredRight] =
     &[SERVICES_SINCE_2022[0], DeclaredRight::on_platforms("VIEW SERVER STATE", &[BEFORE_2022, MANAGED_INSTANCE])];
 pub const SERVICES_SINCE_2022: &[DeclaredRight] =
     &[DeclaredRight::on_platforms("VIEW SERVER SECURITY STATE", &[SINCE_2022])];
-/// Azure SQL Database has no jobs of its own. The read says so for the one database that it has identified.
+/// Who may select from these tables sees the jobs of everybody. The roles of Agent, such as `SQLAgentReaderRole`, open only
+/// its procedures and `sysjobs_view`. Azure SQL Database has no jobs of its own. The read says so for the one database that
+/// it has identified.
 pub const AGENT_JOBS: &[DeclaredRight] = rights!(
     [boxed_2022 older_or_managed]
         " + SELECT ON msdb.dbo.sysjobs + sysjobsteps + sysjobhistory + sysjobactivity + syssessions",

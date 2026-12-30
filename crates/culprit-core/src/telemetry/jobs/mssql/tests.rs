@@ -272,7 +272,9 @@ fn incomplete_archive_bodies_preserve_original_source_population_and_never_becom
     assert!(read.observations.is_empty());
     let mut changed = original.clone();
     changed.metadata.visibility = MssqlAgentVisibility::ExplicitSelect;
-    assert!(!changed.is_valid_read(true), "owner-limited data cannot claim whole-instance completeness");
+    assert!(changed.is_valid_read(true), "a login that may select from the tables has every row of them");
+    changed.metadata.recheck = MssqlAgentMetadataRecheck::Changed;
+    assert!(!changed.is_valid_read(true), "a login whose rights changed while it read can't claim every row");
     for coverage in &mut changed.sources {
         if coverage.state == SourceState::Collected || coverage.state == SourceState::Empty {
             *coverage = StateSourceCoverage::observed(coverage.source.clone(), coverage.records, false);

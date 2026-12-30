@@ -1,6 +1,6 @@
 //! A failed or cancelled observation retires its previous epoch proof.
 use super::{ReadSubject, bounded_budget, capture, layout, sql, unsupported};
-use crate::agent_jobs::{SOURCES, capture::AgentInventory};
+use crate::agent_jobs::{CONTEXT, SOURCES, capture::AgentInventory};
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
@@ -31,7 +31,7 @@ impl DeclaredRecipe for AgentJobs {
             rights: rights::SERVICES_SINCE_2022,
             hides: &[],
             // The scope says which of the tables and views the login may not read.
-            lacks: &[Lacking::Field("services"), Lacking::Field("access")],
+            lacks: &[Lacking::Field("services"), Lacking::Field("access"), Lacking::RowsOf(CONTEXT)],
         }],
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),

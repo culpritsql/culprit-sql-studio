@@ -4,7 +4,6 @@ use crate::agent_jobs::capture::AgentInventory;
 use crate::agent_jobs::{
     AgentAuthority, AgentRow, MAX_SERVICES as MAX_MSSQL_AGENT_SERVICES, MssqlAgentAccess, MssqlAgentCapability,
     MssqlAgentContext, MssqlAgentContextBound, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject,
-    MssqlAgentVisibility,
 };
 use crate::declared_read::ReadRoute;
 use crate::read_contract;
@@ -285,13 +284,12 @@ async fn read_family<R: SqlServerSession>(
         });
     match result {
         Ok((limited, values)) => {
-            let complete =
-                metadata.visibility == MssqlAgentVisibility::Sysadmin && !limited && family != Family::History;
-            let coverage = StateSourceCoverage::observed(family.source().into(), values.len() as u32, complete);
             // Every job is there, but nobody knows which of them run now.
             let without_activity = (family == Family::Jobs)
                 .then(|| denied(metadata, [MssqlAgentObject::Activity, MssqlAgentObject::Sessions]))
                 .flatten();
+            let complete = !limited && family != Family::History && without_activity.is_none();
+            let coverage = StateSourceCoverage::observed(family.source().into(), values.len() as u32, complete);
             Ok((coverage.with_failure(without_activity), values))
         }
         Err(error) if terminal(&error) => Err(error),
@@ -353,8 +351,7 @@ fn context_coverage(
         let failure = failure.unwrap_or_else(|| ErrorCode::Unsupported.into());
         return StateSourceCoverage::unavailable(agent_jobs::CONTEXT.into(), failure, None);
     }
-    let complete = metadata.visibility == MssqlAgentVisibility::Sysadmin
-        && metadata.available(MssqlAgentObject::Sessions)
+    let complete = metadata.available(MssqlAgentObject::Sessions)
         && metadata.available(MssqlAgentObject::Services)
         && before.point().zip(after.point()).is_some_and(|(before, after)| {
             !before.services_limited

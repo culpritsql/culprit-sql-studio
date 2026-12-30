@@ -1,12 +1,13 @@
 use crate::agent_jobs::reads::fixture::{context_row, layout_rows, replies};
 use crate::agent_jobs::reads::{bounded_budget, layout};
+use crate::agent_jobs::report::present_report;
 use crate::agent_jobs::{MssqlAgentAccess, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility};
 use crate::rights::SERVER_SERVICES;
 use crate::row::{NativeRow, Val, integer, replace};
 use crate::scan::areas::jobs::collect_from;
 use crate::session::SqlServerSession;
 use crate::session::scripted::FakeRead;
-use culprit_model::SourceState;
+use culprit_model::{SourceState, t};
 use culprit_protocol::CollectionBudget;
 
 fn native_layout(sysadmin: i64, server_permission: Val) -> Vec<NativeRow> {
@@ -143,6 +144,46 @@ async fn msdb_objects_still_require_both_native_table_select_and_database_access
                 assert_eq!(io.queries(), 1);
             }
         }
+    }
+}
+
+/// Agent hides the jobs of others in its procedures and in `sysjobs_view`. The read asks the tables, and those show every
+/// row to a login that may select from them.
+#[tokio::test]
+async fn a_login_that_may_read_the_tables_has_every_job_like_an_administrator() {
+    for sysadmin in [0, 1] {
+        let mut inputs = replies();
+        for layout in [3, 9] {
+            inputs[layout] = Ok(native_layout(sysadmin, Val::Int(1)));
+        }
+        let mut io = FakeRead::new(inputs);
+        let budget = bounded_budget(&CollectionBudget::upper_limits());
+        let (read, _) = collect_from(&mut io, &budget, "fixture.invalid", 1433).await;
+        let read = read.unwrap();
+        for source in &read.sources {
+            let whole = source.source != crate::sources::AGENT_HISTORY.name;
+            assert_eq!(source.complete_scope, whole, "sysadmin {sysadmin}, {}", source.source);
+        }
+        let limits = present_report(&read.metadata, 5, true, false, vec![]).limitations;
+        assert!(
+            !limits.contains(&t!("view.mssql_agent_jobs.limit.visibility").into()),
+            "sysadmin {sysadmin}: {limits:?}"
+        );
+    }
+}
+
+/// Without one of the tables nobody knows which jobs, steps or failures there are.
+#[tokio::test]
+async fn a_report_without_one_of_the_tables_says_that_missing_rows_prove_nothing() {
+    for (kind, hidden) in [(0, true), (1, true), (2, true), (3, false), (4, false)] {
+        let row = |row: &NativeRow| match integer(row, "kind").unwrap() {
+            of if of == kind => replace(row, &[("object_select", Val::Int(0))]),
+            _ => row.clone(),
+        };
+        let rows = native_layout(0, Val::Int(1)).iter().map(row).collect();
+        let metadata = layout::read(&mut FakeRead::new(vec![Ok(rows)]), 3, 16).await.unwrap();
+        let limits = present_report(&metadata, 5, true, false, vec![]).limitations;
+        assert_eq!(limits.contains(&t!("view.mssql_agent_jobs.limit.visibility").into()), hidden, "table {kind}");
     }
 }
 

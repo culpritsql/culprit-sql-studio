@@ -2431,6 +2431,8 @@ It reads job/step definitions, retained outcomes, current Agent activity and ser
 13 queries, one second per statement and five seconds overall. Azure SQL Database reports this source unavailable
 without querying `msdb`. Commands, raw history messages, credentials and proxy configuration are omitted. Historical
 step numbers and names remain historical; current definitions cannot identify the command used by an earlier run.
+A login that may select from `sysjobs`, `sysjobsteps`, `sysjobhistory`, `sysjobactivity` and `syssessions` in `msdb`
+sees the jobs of everybody and needs no role of SQL Server Agent.
 Permission gaps, partial history and native local times remain explicit. This is metadata collection: Culprit does
 not start jobs. Its recipe remains cost-unqualified until the applicable native profile is measured.
 
