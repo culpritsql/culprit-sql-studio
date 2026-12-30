@@ -21,10 +21,13 @@ const THE_ROSTER: First = First::All(
 );
 /// The event sessions of the server, and the one of a database.
 pub(crate) const FAILURES: &[Opener] = &[
-    Opener::Read("mssql.native-failures", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+    Opener::Read(
+        "mssql.native-failures",
+        First::All("The files are read from their end, and a list that is cut says since when it is complete."),
+    ),
     Opener::Read(
         "mssql.database-native-failures",
-        First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+        First::All("The newest ones that fit are kept, and a list that is cut says since when it is complete."),
     ),
 ];
 const QUERY_HISTORY: &[Opener] = &[Opener::Read(
@@ -57,11 +60,11 @@ pub const QUESTIONS: Questions = Questions {
             opened_by: &[
                 Opener::Read(
                     "mssql.deadlock-history",
-                    First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+                    First::All("The memory of the session is read as a whole. If it is too large, the time is a gap."),
                 ),
                 Opener::Read(
                     "mssql.system-health-deadlocks",
-                    First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+                    First::All("A read without room for all of them ends early, and the next one goes on from there."),
                 ),
             ],
             asks: Asks::OwnReport,
