@@ -6,4 +6,8 @@ export type MssqlWorkloadGroupTempdbObservation = { group_id: string, pool_id: s
 /**
  * None is unavailable catalog evidence. Some with both native NULLs means no stored group limits.
  */
-stored_limits: MssqlStoredTempdbDataLimits | null, };
+stored_limits: MssqlStoredTempdbDataLimits | null, 
+/**
+ * The right that shows these limits, if the login doesn't have it.
+ */
+limits_need: string | null, };
