@@ -19,6 +19,17 @@ use culprit_yugabyte_portable::reports::TerminationReason;
 
 type Fact = FactIn<Row>;
 
+/// A schedule takes only reads with an approval, and each of them records its server.
+#[test]
+fn a_capture_that_names_its_server_can_open_the_same_incidents() {
+    let source = source(vec![]);
+    for recorded in [Recorded::Nothing, Recorded::Acquisition] {
+        let read = IncidentRead { source: &source, dataset: DatasetFields::Operational, recorded };
+        let families = <Fact as OwnIncidents<SavedRead<Infallible>, Row>>::families(&read);
+        assert_eq!(families, [Family::Operational]);
+    }
+}
+
 fn observe(row: &Row, check: impl FnOnce(&IncidentRead<'_, Fact, SavedRead<Infallible>>, &IncidentRow<'_, Fact, Row>)) {
     let source = source(vec![StateSourceCoverage::collected(row.source.as_str().into(), 1)]);
     let read = IncidentRead { source: &source, dataset: DatasetFields::Operational, recorded: Recorded::Nothing };

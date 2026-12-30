@@ -74,9 +74,12 @@ where
 
     fn families(read: &IncidentRead<'_, Self, Source>) -> &'static [Family] {
         match (&read.recorded, &read.dataset) {
-            (Recorded::Nothing, DatasetFields::Cleanup) => &[Family::Cleanup],
-            (Recorded::Nothing, DatasetFields::Sequences) => &[Family::Sequences],
-            (Recorded::Nothing, DatasetFields::Operational) => &[Family::Database, Family::Archiver],
+            // A read with an approval also records which server answered. That changes nothing about its rows.
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Cleanup) => &[Family::Cleanup],
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Sequences) => &[Family::Sequences],
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Operational) => {
+                &[Family::Database, Family::Archiver]
+            }
             (Recorded::Acquisition, DatasetFields::Replication) => &[Family::Slots],
             (Recorded::Scope(_), _) if jobs(read).is_some() => &[Family::TimescaleJobs],
             _ => &[],

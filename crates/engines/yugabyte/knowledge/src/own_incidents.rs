@@ -44,7 +44,8 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
 
     fn families(read: &IncidentRead<'_, Self, Source>) -> &'static [Family] {
         match (&read.recorded, &read.dataset) {
-            (Recorded::Nothing, DatasetFields::Operational) => &[Family::Operational],
+            // A read with an approval also records which server answered. That changes nothing about its rows.
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Operational) => &[Family::Operational],
             _ => &[],
         }
     }

@@ -145,6 +145,22 @@ fn an_archive_failure_must_belong_to_the_recorded_counter_identity() {
     assert!(Facts::incident(Family::Archiver, &read, &record.row()).is_none());
 }
 
+/// A schedule takes only reads with an approval, and each of them records its server.
+#[test]
+fn a_capture_that_names_its_server_can_open_the_same_incidents() {
+    for (dataset, families) in [
+        (DatasetFields::Cleanup, &[Family::Cleanup][..]),
+        (DatasetFields::Sequences, &[Family::Sequences]),
+        (DatasetFields::Operational, &[Family::Database, Family::Archiver]),
+    ] {
+        let source = snapshot(dataset.clone(), "any");
+        for recorded in [Recorded::Nothing, Recorded::Acquisition] {
+            let read = IncidentRead { source: &source, dataset: dataset.clone(), recorded };
+            assert_eq!(<Facts as OwnIncidents<Source, Record>>::families(&read), families, "{dataset:?}");
+        }
+    }
+}
+
 #[test]
 fn an_incomplete_cleanup_roster_cannot_fall_back_to_individual_rows() {
     let source = snapshot(DatasetFields::Cleanup, "pg_stat_activity");
