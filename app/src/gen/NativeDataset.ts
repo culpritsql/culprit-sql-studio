@@ -2,5 +2,6 @@
 import type { MssqlDataset } from "./MssqlDataset";
 import type { MysqlDataset } from "./MysqlDataset";
 import type { PostgresDataset } from "./PostgresDataset";
+import type { SqliteDataset } from "./SqliteDataset";
 
-export type NativeDataset = { "mssql": MssqlDataset } | { "postgres": PostgresDataset } | { "mysql": MysqlDataset };
+export type NativeDataset = { "mssql": MssqlDataset } | { "postgres": PostgresDataset } | { "mysql": MysqlDataset } | { "sqlite": SqliteDataset };

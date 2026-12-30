@@ -10,7 +10,7 @@ use culprit_model::{
 use culprit_protocol::{own_rows::FactOwner, saved_catalog::CatalogRead};
 
 use crate::{
-    catalog::{ObjectKind, SequenceRow, Stat1Row},
+    catalog::{ObjectKind, Stat1Row, sequences::SequenceRow},
     invalid, label,
     reads::{FileDataset, Read},
     retained_catalog::RecordedRow,

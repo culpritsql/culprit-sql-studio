@@ -70,6 +70,9 @@ fn bind_row(row: SelectedRow) -> Result<TelemetryRecord> {
             counters.key()?,
             ObservationBody::CounterSet(counters),
         )),
+        SelectedRow::Own { source, key, fact } => {
+            TelemetryRecord::Operational(Observation::engine_sample(source, key, fact.into()))
+        }
         SelectedRow::Catalog(evidence) => TelemetryRecord::from_catalog(reads::SCHEMA_SOURCE, evidence)?,
     })
 }

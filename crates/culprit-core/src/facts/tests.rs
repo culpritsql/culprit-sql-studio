@@ -245,7 +245,7 @@ fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_hea
     let EngineFact::Sqlite(own) = &fact else { panic!("the fact is not SQLite's: {fact:?}") };
     assert_eq!(own.file_health().unwrap().wal_bytes, Some(0.0));
     assert_eq!(fact.singleton_envelope(), Some(("wal_file", culprit_model::MeasurementScope::Database)));
-    assert!(fact.sample_payload().is_none());
+    // SQLite's datasets have rows, and the health of a file isn't one of them.
     assert!(!Observation::engine_sample("wal_file", "health", fact.clone()).is_valid_sample());
     let source = SourceObservation::Snapshot {
         snapshot: StateSnapshotDescription {

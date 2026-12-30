@@ -16,7 +16,7 @@ use crate::{
     SqliteCheck,
     evidence::SqliteFact,
     invalid,
-    reads::{FILE_SOURCE, WAL_SOURCE},
+    reads::{FILE_SOURCE, Read, SqliteDataset, WAL_SOURCE},
     selected::retained_wal,
 };
 
@@ -26,7 +26,12 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
     type Recorded = Infallible;
     type Catalog = Self;
 
-    fn use_in_scan(source: SavedSource<Infallible>) -> ScanAnswer<Self, Source, Row> {
+    fn use_in_scan(source: SavedSource<SqliteDataset>) -> ScanAnswer<Self, Source, Row> {
+        if let SavedSource::Snapshot(dataset) = &source
+            && let Some(read_by) = Read::from_snapshot(dataset).and_then(|read| read.read_by)
+        {
+            return read_by().map(|none| match none {});
+        }
         match source {
             SavedSource::QueryHistory
             | SavedSource::ResourceHistory
@@ -34,9 +39,7 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
             | SavedSource::Activity => ScanUse::NotCollected,
             SavedSource::Snapshot(dataset) => match dataset {
                 Operational => ScanUse::Read(ScanRead::Rows(file_health)),
-                Settings | Tables | Indexes | Columns | Statistics | ForeignKeys | Triggers | Sequences => {
-                    ScanUse::Shared
-                }
+                Settings | Tables | Indexes | Columns | Statistics | ForeignKeys | Triggers => ScanUse::Shared,
                 Objects => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
                 StatementCounters
                 | StatementDefinitions
@@ -50,16 +53,17 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
                 | MaintenanceProgress
                 | Partitions
                 | RetainedPlans => ScanUse::NotCollected,
-                Native(dataset) => match dataset {},
+                // The table has answered for these.
+                Sequences | Native(_) => ScanUse::NotCollected,
             },
         }
     }
 
-    fn use_for_a_server(_: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
+    fn use_for_a_server(_: SavedSource<SqliteDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
         None
     }
 
-    fn supplies(source: SavedSource<Infallible>) -> &'static [DeclaredSource] {
+    fn supplies(source: SavedSource<SqliteDataset>) -> &'static [DeclaredSource] {
         match source {
             SavedSource::Snapshot(Operational) => &[WAL_SOURCE],
             _ => &[],
@@ -74,7 +78,7 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
         None
     }
 
-    fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {
+    fn rows(source: SavedSource<SqliteDataset>, _: CaptureSubject) -> RowsBySource {
         match source {
             SavedSource::Snapshot(Operational) => rows_by_source([FILE_SOURCE], &[(FILE_SOURCE, WAL)]),
             _ => RowsBySource::new(),
@@ -83,7 +87,7 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
 
     /// The host sums up its captures with those of the other engines.
     fn shown_as_recorded(
-        _: DatasetFields<Infallible>,
+        _: DatasetFields<SqliteDataset>,
         _: &SavedCapture<'_, Self, Source, Row>,
     ) -> Result<Option<Vec<Self>>> {
         Ok(None)

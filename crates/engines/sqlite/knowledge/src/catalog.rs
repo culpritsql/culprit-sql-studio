@@ -9,6 +9,8 @@ use crate::{
     session::{NativeRow, Session},
 };
 
+pub mod sequences;
+
 pub const EDITOR_COLUMNS: &str =
     "/* culprit */ SELECT 'main', m.name, CASE m.type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END, p.name, p.type
                FROM main.sqlite_schema m
@@ -58,7 +60,6 @@ pub const FOREIGN_KEYS: &str = "/* culprit */ SELECT id,seq,\"table\",\"from\",\
 pub const STATISTICS: &str = "/* culprit */ SELECT tbl,idx,stat FROM main.sqlite_stat1";
 
 pub const SCHEMA_CONTAINS: &str = "/* culprit */ SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?1";
-pub const SEQUENCES: &str = "/* culprit */ SELECT name,seq FROM main.sqlite_sequence";
 pub const TRIGGERS: &str =
     "/* culprit */ SELECT name, tbl_name, sql FROM main.sqlite_schema WHERE type = 'trigger' ORDER BY tbl_name, name";
 
@@ -229,15 +230,6 @@ pub fn statistics_estimates(stat: &str) -> Result<Vec<Counter>> {
         return Err(invalid());
     }
     Ok(numbers)
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct SequenceRow {
-    pub table: String,
-    /// The stored high-water rowid, not the next value.
-    pub last_rowid: Counter,
 }
 
 pub(crate) fn optional(row: &NativeRow, index: usize) -> Result<Option<&str>> {

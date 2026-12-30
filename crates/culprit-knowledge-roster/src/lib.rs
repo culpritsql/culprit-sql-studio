@@ -311,6 +311,8 @@ macro_rules! ask_engines {
             $($union)+::Yugabyte($fact) => $answer,
             #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
+            #[cfg(feature = "sqlite")]
+            $($union)+::Sqlite($fact) => $answer,
             #[cfg(feature = "clickhouse")]
             $($union)+::Clickhouse($fact) => $answer,
             _ => $none,
@@ -1337,49 +1339,51 @@ macro_rules! engine_datasets {
             Postgres($crate::postgres::source_question::PostgresDataset),
             #[cfg(feature = "mysql")]
             Mysql($crate::mysql::capture_dataset::MysqlCaptureDataset),
+            #[cfg(feature = "sqlite")]
+            Sqlite($crate::sqlite::reads::SqliteDataset),
         }
 
         impl $union {
             fn owner(&self) -> Option<::culprit_model::EngineId> {
-                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => Some($crate::mssql::ID), #[cfg(feature = "postgres")] Self::Postgres(_) => Some($crate::postgres::ID), #[cfg(feature = "mysql")] Self::Mysql(_) => Some($crate::mysql::ID), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => Some($crate::mssql::ID), #[cfg(feature = "postgres")] Self::Postgres(_) => Some($crate::postgres::ID), #[cfg(feature = "mysql")] Self::Mysql(_) => Some($crate::mysql::ID), #[cfg(feature = "sqlite")] Self::Sqlite(_) => Some($crate::sqlite::ID), }
             }
 
             $vis fn admits_incident_original(self) -> bool {
-                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), #[cfg(feature = "sqlite")] Self::Sqlite(own) => <$crate::sqlite::evidence::SqliteFact as ::culprit_protocol::own_datasets::OwnDatasets>::admits_incident_original(own), }
             }
 
             $vis fn names_spilled_statements(self) -> bool {
-                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), #[cfg(feature = "sqlite")] Self::Sqlite(own) => <$crate::sqlite::evidence::SqliteFact as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), }
             }
 
             $vis fn holds_cached_statements(self) -> bool {
-                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), #[cfg(feature = "sqlite")] Self::Sqlite(own) => <$crate::sqlite::evidence::SqliteFact as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), }
             }
 
             $vis fn place_fits(self, source: &impl ::culprit_protocol::source_observation::CollectionSource, read: ::culprit_protocol::own_datasets::ReadHeader<'_, Self>) -> Option<bool> {
-                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), #[cfg(feature = "sqlite")] Self::Sqlite(own) => <$crate::sqlite::evidence::SqliteFact as ::culprit_protocol::own_datasets::OwnDatasets>::place_fits(own, source, read), }
             }
         }
 
         impl ::culprit_protocol::NativeDatasetRules for $union {
             fn validate_plain_subject(self, subject: &::culprit_protocol::CollectionSubject) -> ::culprit_model::Result<()> {
-                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), #[cfg(feature = "sqlite")] Self::Sqlite(own) => <$crate::sqlite::evidence::SqliteFact as ::culprit_protocol::own_datasets::OwnDatasets>::validate_plain_subject(own, subject), }
             }
 
             fn streams(self) -> &'static [::culprit_protocol::TelemetryStream] {
-                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), #[cfg(feature = "sqlite")] Self::Sqlite(own) => <$crate::sqlite::evidence::SqliteFact as ::culprit_protocol::own_datasets::OwnDatasets>::streams(own), }
             }
 
             fn permits_plain_capture(self) -> bool {
-                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), #[cfg(feature = "sqlite")] Self::Sqlite(own) => <$crate::sqlite::evidence::SqliteFact as ::culprit_protocol::own_datasets::OwnDatasets>::permits_plain_capture(own), }
             }
 
             fn retained_point_family(self) -> Option<::culprit_protocol::RetainedPointFamily> {
-                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), #[cfg(feature = "sqlite")] Self::Sqlite(own) => <$crate::sqlite::evidence::SqliteFact as ::culprit_protocol::own_datasets::OwnDatasets>::retained_point_family(own), }
             }
 
             fn repeats_every(self) -> Option<u32> {
-                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::repeats_every(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::repeats_every(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::repeats_every(own), }
+                match self { #[cfg(feature = "mssql")] Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::repeats_every(own), #[cfg(feature = "postgres")] Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::repeats_every(own), #[cfg(feature = "mysql")] Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::repeats_every(own), #[cfg(feature = "sqlite")] Self::Sqlite(own) => <$crate::sqlite::evidence::SqliteFact as ::culprit_protocol::own_datasets::OwnDatasets>::repeats_every(own), }
             }
         }
 
@@ -1404,6 +1408,13 @@ macro_rules! engine_datasets {
             }
         }
 
+        #[cfg(feature = "sqlite")]
+        impl From<$crate::sqlite::reads::SqliteDataset> for $union {
+            fn from(own: $crate::sqlite::reads::SqliteDataset) -> Self {
+                Self::Sqlite(own)
+            }
+        }
+
         #[cfg(feature = "mssql")]
         impl From<$union> for Option<$crate::mssql::dataset::MssqlDataset> {
             fn from(any: $union) -> Self {
@@ -1425,6 +1436,14 @@ macro_rules! engine_datasets {
             fn from(any: $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have datasets")]
                 match any { $union::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        #[cfg(feature = "sqlite")]
+        impl From<$union> for Option<$crate::sqlite::reads::SqliteDataset> {
+            fn from(any: $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have datasets")]
+                match any { $union::Sqlite(own) => Some(own), _ => None }
             }
         }
 
@@ -1896,7 +1915,7 @@ macro_rules! engine_captures {
                 #[cfg(feature = "sqlite")]
                 ($crate::sqlite::ID, Box::new($place {
                     fact: |fact: &$facts| match fact { $facts::Sqlite(own) => Some(own), _ => None },
-                    dataset: |_| None::<::std::convert::Infallible>,
+                    dataset: |asked: $datasets| match asked { $datasets::Sqlite(own) => Some(own), _ => None },
                     question: |_| None::<::std::convert::Infallible>,
                 })),
                 #[cfg(feature = "clickhouse")]

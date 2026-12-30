@@ -290,7 +290,7 @@ mod tests {
         let (base, facts) = read.unwrap().into_parts();
         let keys = facts.into_iter().find_map(|fact| match fact {
             SqliteFact::BrokenForeignKeys(broken) => Some(broken.keys),
-            SqliteFact::FileHealth(_) => None,
+            _ => None,
         });
         (base, keys.unwrap_or_default())
     }

@@ -22,3 +22,7 @@ ts-rs.workspace = true
 culprit-sqlite-portable = { path = "../portable", default-features = false, features = ["plan-codecs"] }
 culprit-check-kit = { workspace = true, features = ["test-support"] }
 culprit-protocol = { workspace = true, features = ["native-test-support"] }
+
+[features]
+# What the tests of other packages need from this one.
+native-test-support = ["culprit-protocol/native-test-support"]

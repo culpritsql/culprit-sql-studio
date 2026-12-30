@@ -14,12 +14,11 @@ use culprit_protocol::{
 };
 
 use crate::{
-    catalog::{
-        self, SEQUENCES, SequenceRow, Stat1Row, column_row, field, foreign_key_row, index_row, schema_row, value,
-    },
+    catalog::{self, Stat1Row, column_row, foreign_key_row, index_row, schema_row, value},
+    evidence::SqliteFact,
     file::{CLOCK_SQL, FileHealth, FilePragma, JournalMode, PragmaRow, PragmaValue},
     invalid,
-    reads::{self, DeclaredRead, FILE_SOURCE, FileDataset, FileScope, ReadRows, SEQUENCE_SOURCE, STAT_SOURCE},
+    reads::{self, DeclaredRead, FILE_SOURCE, FileDataset, FileScope, Listed, ReadRows, SEQUENCE_SOURCE, STAT_SOURCE},
     scan::{self, scalar},
     session::{NativeRow, Session},
 };
@@ -39,11 +38,20 @@ pub struct Selection {
 
 pub enum SelectedRow {
     Setting(PragmaRow),
-    Counters { source: &'static str, counters: Box<NativeCounterSet> },
+    Counters {
+        source: &'static str,
+        counters: Box<NativeCounterSet>,
+    },
     Catalog(CatalogEvidence),
+    /// A row of a dataset that only SQLite has.
+    Own {
+        source: &'static str,
+        key: String,
+        fact: SqliteFact,
+    },
 }
 
-fn gauge(name: &str, count: Counter, unit: CounterUnit, source: &str, field: &str) -> NativeCounterSample {
+pub(crate) fn gauge(name: &str, count: Counter, unit: CounterUnit, source: &str, field: &str) -> NativeCounterSample {
     NativeCounterSample::gauge(name, count.get(), unit, MeasurementScope::Database, source, field)
 }
 
@@ -195,6 +203,9 @@ impl reads::Read {
         wal_bytes: impl FnOnce() -> Result<Counter>,
     ) -> Result<Selection> {
         budget.validate()?;
+        if let Some(captured) = self.dataset.captured(reader, database, budget) {
+            return captured.map(|captured| captured.selection(self, database));
+        }
         let from = UtcInstant::parse(&scalar(reader, CLOCK_SQL)?)?;
         let mut rows = Vec::new();
         let sampled = match self.dataset {
@@ -207,33 +218,61 @@ impl reads::Read {
                 ReadRows::Operational(Some(vec![health(&settings(reader)?, wal_bytes, &mut rows)?]))
             }
             FileDataset::Statistics => ReadRows::Statistics(statistics(reader, &mut rows)?),
-            FileDataset::Sequences => ReadRows::Sequences(sequences(reader, &mut rows)?),
             FileDataset::Tables
             | FileDataset::Indexes
             | FileDataset::Columns
             | FileDataset::ForeignKeys
             | FileDataset::Objects
             | FileDataset::Triggers => schema(reader, self, budget, &mut rows)?,
+            _ => return Err(invalid()),
         };
         let until = UtcInstant::parse(&scalar(reader, CLOCK_SQL)?)?;
         let applicable =
             sampled.validate(&FileObservation { database, start: from.as_str(), until: until.as_str(), budget })?;
-        let source = self.source;
-        let scope = if applicable {
-            culprit_protocol::SnapshotScope::complete(source)
-        } else {
-            culprit_protocol::SnapshotScope::NotApplicable { source: source.into() }
-        };
-        Ok(Selection {
-            header: SelectedHeader { database: database.clone(), read: self, observed_from: from },
-            until,
-            rows,
-            scope,
-        })
+        Ok(Captured { from, until, rows: applicable.then_some(rows) }.selection(self, database))
     }
 }
 
-fn counter(source: &'static str, identity: NativeIdentity, gauges: Vec<NativeCounterSample>) -> SelectedRow {
+/// What one read found, and when the file's clock says that it began and ended.
+pub(crate) struct Captured {
+    from: UtcInstant,
+    until: UtcInstant,
+    /// `None` if the file has no such source.
+    rows: Option<Vec<SelectedRow>>,
+}
+
+impl Captured {
+    fn selection(self, read: &'static reads::Read, database: &DatabaseIdentity) -> Selection {
+        let source = read.source;
+        let scope = match self.rows {
+            Some(_) => culprit_protocol::SnapshotScope::complete(source),
+            None => culprit_protocol::SnapshotScope::NotApplicable { source: source.into() },
+        };
+        Selection {
+            header: SelectedHeader { database: database.clone(), read, observed_from: self.from },
+            until: self.until,
+            rows: self.rows.unwrap_or_default(),
+            scope,
+        }
+    }
+}
+
+/// Every row is judged before one of them is published.
+pub(crate) fn captured<Read: Listed>(
+    file: &mut impl Session,
+    database: &DatabaseIdentity,
+    budget: &CollectionBudget,
+) -> Result<Captured> {
+    let from = UtcInstant::parse(&scalar(file, CLOCK_SQL)?)?;
+    let rows = <Read as Listed>::rows(file)?;
+    let until = UtcInstant::parse(&scalar(file, CLOCK_SQL)?)?;
+    let observation = FileObservation { database, start: from.as_str(), until: until.as_str(), budget };
+    let rows = observation.validate::<Read>(rows)?;
+    let rows = rows.map(|rows| rows.into_iter().map(Read::publish).collect::<Result<_>>()).transpose()?;
+    Ok(Captured { from, until, rows })
+}
+
+pub(crate) fn counter(source: &'static str, identity: NativeIdentity, gauges: Vec<NativeCounterSample>) -> SelectedRow {
     SelectedRow::Counters { source, counters: Box::new(counter_set(identity, gauges)) }
 }
 
@@ -269,7 +308,9 @@ pub(crate) struct FileObservation<'a> {
 }
 
 impl FileObservation<'_> {
-    pub(crate) fn validate<E: DeclaredRead>(&self, rows: Option<Vec<E::Row>>) -> Result<()> {
+    /// The same rows, once they are known to be whole.
+    pub(crate) fn validate<E: DeclaredRead>(&self, rows: Option<Vec<E::Row>>) -> Result<Option<Vec<E::Row>>> {
+        let is_applicable = rows.is_some();
         let source = E::READ.source_id()?;
         let observed_from = UtcInstant::parse(self.start)?;
         let observed_until = UtcInstant::parse(self.until)?;
@@ -307,7 +348,8 @@ impl FileObservation<'_> {
                 .collect(),
             read_complete: true,
         };
-        E::validate(&read, self.budget)
+        E::validate(&read, self.budget)?;
+        Ok(is_applicable.then(|| read.rows.into_iter().map(|sample| sample.row).collect()))
     }
 }
 
@@ -505,23 +547,6 @@ fn statistics(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<O
             .collect();
         out.push(counter(STAT_SOURCE, NativeIdentity::new(&id), counters));
         rows.push(stats);
-    }
-    Ok(Some(rows))
-}
-fn sequences(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<Option<Vec<SequenceRow>>> {
-    if !catalog::exists(reader, SEQUENCE_SOURCE)? {
-        return Ok(None);
-    }
-    let mut rows = Vec::new();
-    for row in reader.query(SEQUENCES, &[])? {
-        let name = value(&row, 0)?;
-        let last = field::<u64>(&row, 1)?;
-        rows.push(SequenceRow { table: name.into(), last_rowid: Counter::new(last) });
-        out.push(counter(
-            SEQUENCE_SOURCE,
-            NativeIdentity::new(name),
-            vec![gauge("last-rowid", Counter::new(last), CounterUnit::Count, SEQUENCE_SOURCE, "seq")],
-        ));
     }
     Ok(Some(rows))
 }

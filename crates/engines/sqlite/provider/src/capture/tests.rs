@@ -6,16 +6,15 @@ use std::collections::BTreeSet;
 
 #[tokio::test]
 async fn every_capture_sends_exactly_the_statements_of_its_row() {
+    /// For the reads that have no type of their own yet, and so no example.
+    const ITEMS: &str = "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, parent INTEGER REFERENCES items(id));
+         CREATE INDEX by_parent ON items(parent); INSERT INTO items DEFAULT VALUES; ANALYZE;";
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("declared.sqlite");
-    let file = rusqlite::Connection::open(&path).unwrap();
-    file.execute_batch(
-        "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, parent INTEGER REFERENCES items(id));
-         CREATE INDEX by_parent ON items(parent); INSERT INTO items DEFAULT VALUES; ANALYZE;",
-    )
-    .unwrap();
-    drop(file);
     for read in READS {
+        let path = directory.path().join(format!("{}.sqlite", read.id));
+        let file = rusqlite::Connection::open(&path).unwrap();
+        file.execute_batch(read.dataset.example().unwrap_or(ITEMS)).unwrap();
+        drop(file);
         let mut capture = CaptureReader::new(FileReader::new(path.clone()), read, &Default::default()).unwrap();
         assert_eq!(capture.describe().await.unwrap().read.id, read.id);
         let sent: BTreeSet<_> =

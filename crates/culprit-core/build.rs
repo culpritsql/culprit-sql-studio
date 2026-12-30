@@ -40,7 +40,7 @@ fn main() {
     capability("engine_answers", "request_signals", MSSQL || POSTGRES);
     capability("engine_answers", "request_work", MSSQL || POSTGRES || MYSQL || CLICKHOUSE);
     capability("engine_answers", "retries", YUGABYTE);
-    capability("engine_answers", "samples", MSSQL || POSTGRES || YUGABYTE || MYSQL || CLICKHOUSE);
+    capability("engine_answers", "samples", MSSQL || POSTGRES || YUGABYTE || MYSQL || SQLITE || CLICKHOUSE);
     capability("engine_answers", "scopes", MSSQL || POSTGRES || MYSQL || CLICKHOUSE);
     capability("engine_answers", "selections", MSSQL || CLICKHOUSE);
     capability("engine_answers", "session_work", MSSQL);
@@ -52,7 +52,7 @@ fn main() {
 
     capability("engine_owns", "conditions", MSSQL || POSTGRES || MYSQL || CLICKHOUSE);
     capability("engine_owns", "counted", POSTGRES || YUGABYTE || MYSQL);
-    capability("engine_owns", "datasets", MSSQL || POSTGRES || MYSQL);
+    capability("engine_owns", "datasets", MSSQL || POSTGRES || MYSQL || SQLITE);
     capability("engine_owns", "focus", MSSQL);
     capability("engine_owns", "histories", POSTGRES || MYSQL);
     capability("engine_owns", "incidents", MSSQL || POSTGRES || YUGABYTE || MYSQL);

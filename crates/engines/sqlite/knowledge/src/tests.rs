@@ -13,7 +13,7 @@ use crate::{
     ID, catalog, checks,
     evidence::SqliteFact,
     file::{self, FileHealth, FilePragma, JournalMode, PragmaValue},
-    reads::{self, DeclaredRead, FileDataset, FileScope, Read},
+    reads::{self, DeclaredRead, FileDataset, FileScope, Read, SqliteDataset},
 };
 
 mod reports;
@@ -48,7 +48,18 @@ fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
         reads::SOURCES.iter().map(|source| source.name).collect::<Vec<_>>(),
         ["catalog", "statistics", "sizes", "settings", "query log", "wal_file", "foreign-key-check"]
     );
-    type Selection = culprit_protocol::collection_selection::CollectionSelection<(), (), FileScope, (), ()>;
+    /// A host has the datasets of other engines too.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum HostDataset {
+        Sqlite(SqliteDataset),
+        AnotherEngine,
+    }
+    impl From<SqliteDataset> for HostDataset {
+        fn from(own: SqliteDataset) -> Self {
+            Self::Sqlite(own)
+        }
+    }
+    type Selection = culprit_protocol::collection_selection::CollectionSelection<HostDataset, (), FileScope, (), ()>;
     let subject = CollectionSubject::Database;
     for read in reads::READS {
         assert_eq!(read.dataset.read().id, read.id);
@@ -59,7 +70,7 @@ fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
         Selection::plain_snapshot(DatasetFields::StatementCounters),
         Selection::plain_snapshot(DatasetFields::Replication),
         Selection::plain_snapshot(DatasetFields::Jobs),
-        Selection::plain_snapshot(DatasetFields::Native(())),
+        Selection::plain_snapshot(DatasetFields::Native(HostDataset::AnotherEngine)),
         Selection::source_snapshot(DatasetFields::Settings, reads::FILE_SOURCE),
         Selection::ResourceHistory { from: AT.into(), until: "2026-03-01T10:00:01Z".into() },
     ] {

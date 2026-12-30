@@ -14,7 +14,10 @@ fn descriptor(read: &Read) -> RecipeDescriptor {
         selector: RecipeSelector::Collection(TelemetryCollection::Snapshot(read.dataset.recorded())),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::upper_limits(),
-        admission: RecipeAdmission::Unqualified,
+        admission: match read.approval.servers() {
+            Some(none) => match none {},
+            None => RecipeAdmission::Unqualified,
+        },
         keeps_seconds: None,
         uses: None,
     }
