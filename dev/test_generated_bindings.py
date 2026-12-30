@@ -128,6 +128,9 @@ class BindingFixture(unittest.TestCase):
         (self.stages["yugabyte"] / "YugabyteRow.ts").unlink()
         with self.assertRaisesRegex(ValueError, "missing owned bindings: YugabyteRow.ts"):
             bindings.staged_bindings(self.stages, owners)
+        self.emit("yugabyte", bindings.ROWS_OF_READS, b'["YugabyteRow.ts"]')
+        with self.assertRaisesRegex(ValueError, "yugabyte: the table of reads exports these, .*: YugabyteRow.ts"):
+            bindings.take_rows_of_reads(self.stages, owners)
 
     def test_a_merged_export_cannot_publish_two_declarations(self):
         self.emit("model", "Finding.ts", b"export type Finding = string;\nexport type Shadow = number;\n")

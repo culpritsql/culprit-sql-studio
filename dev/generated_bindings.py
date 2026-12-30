@@ -464,15 +464,14 @@ def binding_owners():
             ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
-            EndedRun FinishedRuns LastRun MemoryRequests MssqlStatementPlan NamedStatement StatementShare TemporaryShare
-            PageDamage SuspectPage SuspectPageRow SuspectPagesScope MssqlTableIndexOperation
+            EndedRun MemoryRequests NamedStatement StatementShare TemporaryShare
+            PageDamage SuspectPage SuspectPageRow SuspectPagesScope
             MssqlRecoveryEndpoint MssqlRedoRequest
-
-            RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
-            ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
-            TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
-            MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait RequestWorkers WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
-            CompilerWaiterObservation MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition MssqlConditionFamily
+            RetainedPlanProvenance
+            RequestMemorySnapshot
+            TaskRequestContext TaskSpaceSnapshot
+            RequestWorkers WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
+            MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition MssqlConditionFamily
             ContentionBaseline EscalationBaseline MssqlSnapshotFacts
             CachedRuntimeRead CachedRuntimeReadOrigin
             StatementGrantSnapshot
@@ -481,63 +480,40 @@ def binding_owners():
             MssqlDiagnosticFocus
             RecordedChangeCaptureHistories
             CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead StorageSample StoragePoint
-            MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageReadOnce PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
-            MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
-            MssqlPageWritePlanProof PageWaitWriterCandidate PageWaitWriterObservation
-            CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint MssqlSelectedWorkers OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
+            PageWaitSnapshot
+            CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlParallelExchangeWait OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
             CompilationBaseline CompilationCounterPoint CompilationAdmissionReport PageWaitWriterRequest
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
-            MssqlCurrentPlanUnavailable MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
-            MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
+            ReportedMssqlAgentStep MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             AgentHistoryIdentity AgentActiveIdentity AgentActiveTime AgentHistoryTime AgentExecutionDiagnostics AgentRunIdentity AgentRunTime AgentRunDiagnostics
-            CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
-            CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
-            CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
+            CompileHistory
+            CacheEntryMemoryFocus
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
             MssqlDatabaseFile StorageFileSizeBasis
             MssqlOperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
-            NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
             MssqlDataset MssqlFact MssqlReport MssqlReportKind
             PageTaskHolderFocus PageWaitWriterFocus
             BlockingStatements ActivityCompilationAdmissionFocusResult ActivityRequestMemoryFocusResult ActivityWaitFocusResult
             ChangeCaptureReports
-
-            MssqlCdcData MssqlCdcError MssqlCdcObservation MssqlCdcPermission MssqlCdcScanSession
-            MssqlCdcStatus MssqlChangeFeedAvailability MssqlChangeFeedData MssqlChangeFeedError MssqlChangeFeedObservation
-            MssqlChangeFeedScanSession MssqlCleanupHorizon MssqlCleanupTransaction MssqlFullTextPopulation
-            MssqlPersistentVersionStore MssqlTableMemory MssqlVersionCleanupSweep
-
+            MssqlCleanupHorizon MssqlCleanupTransaction
+            MssqlPersistentVersionStore MssqlVersionCleanupSweep
             QueueKind QueueSample
-
             MssqlReport MssqlReportKind
-            MssqlRequestExecution MssqlSessionTransaction MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlSettingsFormat
-            MssqlActivityLock MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
-            DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
-            MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn
-            MssqlFullTextChangeTracking MssqlFullTextIndex MssqlIndexConfiguration MssqlIndexSnapshot
-            MssqlIndexedViewCatalog MssqlPartitionBoundary MssqlPartitionCompression MssqlStatisticsSnapshot
-            MssqlStoredIndexOptions MssqlTableFullText MssqlTableSizeSource MssqlTableSnapshot MssqlTableStorageConfiguration
-            MssqlTableTemporalConfiguration
-            MssqlBackupHistoryObservation
-
-
-            MssqlColumnstoreRowgroup
-            MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
+            MssqlIndexedViewCatalog
+            MemoryFailureSnapshot
             CurrentExecutionProfileAnswer CurrentExecutionProfileReport OutputGrantRetentionAnswer WorkerStarvationAnswer
             RelationalInputAnswer RelationalInputGap RelationalInputSelection
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
             RecentCompilation RecentCompilationsAnswer LogRateAnswer LogRateLimit
-            CachedStatementLocator SelectedStatement StatementDefinitionsAnswer
+            SelectedStatement StatementDefinitionsAnswer
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateLimits ConfiguredLogRateRead
-            HyperscaleLogComponent
-
             MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
             MssqlManagedInstanceResourceSample MssqlReplicationScope
             AvailabilityGroupContext AvailabilityReplicaContext AvailabilityReplicaSample GeoReplicationSample
@@ -583,7 +559,10 @@ def take_rows_of_reads(stages, ownership):
     for owner, directory in stages.items():
         listed = directory / ROWS_OF_READS
         if listed.is_file():
-            owned[owner] = ownership[owner] | frozenset(json.loads(listed.read_text()))
+            rows = frozenset(json.loads(listed.read_text()))
+            if twice := rows & ownership[owner]:
+                raise ValueError(f"{owner}: the table of reads exports these, take them out of the list: {', '.join(sorted(twice))}")
+            owned[owner] = ownership[owner] | rows
             listed.unlink()
     return owned
 
