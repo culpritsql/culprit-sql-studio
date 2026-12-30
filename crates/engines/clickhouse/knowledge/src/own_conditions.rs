@@ -11,12 +11,14 @@ use crate::{
 };
 use culprit_check_kit::{
     incident_limit::{DeclaredTrouble, LoggedFailure},
+    named_parts::named_by,
     own_conditions::{ConditionFamily, ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::{IncidentRead, Recorded},
 };
 use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     CollectionDescriptionFields, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
+    derived_diagnosis::responsibility::NamedPart,
     diagnostic_revision::Moment,
     own_rows::{OwnRows, RowSource, RowView, StoredRow},
 };
@@ -172,6 +174,11 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
     /// Its log is a table, and a failure in it is a row like any other.
     fn failure(_: LoggedFailure) -> Option<ClickhouseCondition> {
         None
+    }
+
+    fn names(condition: &ClickhouseCondition, row: &RowView<'_, Self, Row>) -> Vec<NamedPart> {
+        let ClickhouseCondition::Recorded(condition) = condition;
+        observation(row).map(|point| named_by(condition.incident.declared().names, point)).unwrap_or_default()
     }
 
     fn moment(_: &ClickhouseCondition, _: &RowView<'_, Self, Row>) -> Option<Moment> {

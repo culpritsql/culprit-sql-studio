@@ -8,13 +8,17 @@ use crate::{
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
     recorded_troubles::{RecordedAt, RecordedCase, RecordedKind, RecordedWords, ShownByRow},
 };
-use culprit_check_kit::incident_limit::{Extent, IncidentLimit};
+use culprit_check_kit::{
+    incident_limit::{Extent, IncidentLimit},
+    named_parts::NamesPart,
+};
 use culprit_model::{
     EngineId, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind,
-    ids::valid_evidence_key, measurement::MeasurementScope,
+    derived_diagnosis::DerivedPartKind, ids::valid_evidence_key, measurement::MeasurementScope,
 };
 use culprit_protocol::{
     CollectionStop,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
     recipes::{Asks, First, Opener},
 };
@@ -168,6 +172,11 @@ impl RecordedCase for OutOfMemory {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the server ran out of memory"),
         responsible: crate::who::OUT_OF_MEMORY,
+        names: &[NamesPart {
+            kind: DerivedPartKind::ServiceLimit,
+            shown_by: PartEvidence::EngineReported,
+            name: MssqlOutOfMemoryObservation::limit,
+        }],
         // The server keeps a record of the event alone, and the report lists what it keeps.
         over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(RecordedAt::InItsRow(|event| {
             Moment::on_the_servers_clock(Some(&event.event_time_without_offset))
@@ -201,6 +210,17 @@ impl ShownByRow for OutOfMemory {
 }
 
 impl MssqlOutOfMemoryObservation {
+    /// All the memory that the server may have, if it gives that as the cause. The other causes are a leak, others on the
+    /// same machine, or one pool, and the row has no number for a pool.
+    /// https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-os-out-of-memory-events
+    fn limit(&self) -> Option<PartName> {
+        const MEMORY_LOW: u8 = 2;
+        let [target, used] = [self.committed_memory_target_mb, self.committed_memory_mb];
+        (self.oom_cause == MEMORY_LOW && target > 0 && used > 0).then(|| {
+            PartName::new("committed_memory_target_mb").at(format!("{target} MB")).reached(format!("{used} MB"))
+        })
+    }
+
     pub(crate) fn redact_for_sharing(&mut self) {
         self.oom_cause_desc = culprit_model::REDACTED_PLACEHOLDER.into();
         self.oom_factor_desc = culprit_model::REDACTED_PLACEHOLDER.into();

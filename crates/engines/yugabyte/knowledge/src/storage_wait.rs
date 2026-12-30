@@ -72,6 +72,7 @@ impl DeclaredCase for YsqlStorageRequest {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Lasts(Duration::from_millis(BLOCKED_AFTER_MS as u64)),
         responsible: crate::who::STORAGE_WAIT,
+        names: &[],
         over: IncidentRecovery::Listed(AfterRestart::Over),
         // How long it waited is in the samples of its row, and `OwnIncidents::extent` reads them.
         shown_by: |request| request.is_valid().then(Extent::default),

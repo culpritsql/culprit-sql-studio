@@ -4,7 +4,7 @@ use crate::{
     diagnostic_incident::{YugabyteDiagnosticIncident, YugabyteIncidentFamily as Family},
     evidence::{
         YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, YugabyteFact, ended_query,
-        incidents::{FullNode, node_at_hard_limit, node_below_hard_limit},
+        incidents::{node_at_hard_limit, node_below_hard_limit},
     },
     storage_wait::{YSQL_ASH_SOURCE, YsqlStorageWaitEvidence},
 };
@@ -68,8 +68,8 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
                 if point.key().ok()? != sample.key {
                     return None;
                 }
-                let node = node_at_hard_limit(point, &snapshot.observed_from, &snapshot.observed_until)?.into();
-                Some(YugabyteDiagnosticIncident::TserverMemoryLimit(FullNode { node }))
+                let full = node_at_hard_limit(point, &snapshot.observed_from, &snapshot.observed_until)?;
+                Some(YugabyteDiagnosticIncident::TserverMemoryLimit(full))
             }
             YB_TERMINATED_QUERIES_SOURCE => {
                 let Some(YugabyteFact::Termination(point)) = row.own else { return None };

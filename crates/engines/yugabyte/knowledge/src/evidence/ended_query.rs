@@ -4,14 +4,17 @@ use crate::diagnostic_incident::{YugabyteDiagnosticIncident, YugabyteIncidentFam
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::NamesPart,
 };
 use culprit_model::{
     UtcInstant,
+    derived_diagnosis::DerivedPartKind,
     i18n::{Message, MessageValue},
     message,
 };
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
     recipes::{Asks, First, Opener},
 };
@@ -34,7 +37,13 @@ impl DeclaredCase for TooLargeFiles {
         opened_by: ENDED_QUERIES,
         asks: Asks::OwnReport,
         limit: IncidentLimit::SAME_EVENT,
-        responsible: crate::who::ENDED_QUERY,
+        responsible: crate::who::TEMPORARY_FILES,
+        // The server writes the reason in words, and only this setting makes it end a query for it.
+        names: &[NamesPart {
+            kind: DerivedPartKind::Setting,
+            shown_by: PartEvidence::EngineReported,
+            name: |_| Some(PartName::new("temp_file_limit")),
+        }],
         // The report lists the last queries that the server ended. They are one trouble of their node, so only the row
         // has the time of each.
         over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(HappenedAt::OnItsRow(
@@ -87,6 +96,7 @@ impl DeclaredCase for EndedProcess {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("a process of the server was killed or crashed"),
         responsible: crate::who::ENDED_QUERY,
+        names: &[],
         // The report lists it too.
         over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(HappenedAt::Kept(|case| Moment::at(&case.ended_at)))),
         shown_by: |case| {

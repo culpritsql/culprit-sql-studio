@@ -38,6 +38,7 @@ impl DeclaredCase for Tank {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the tank is empty"),
         responsible: Responsibility::ItsSubject,
+        names: &[],
         over: IncidentRecovery::Listed(AfterRestart::Over),
         shown_by: |tank| (tank.litres == 0).then(Extent::default),
         words: CaseWords {
@@ -48,6 +49,7 @@ impl DeclaredCase for Tank {
     };
     const OTHERS: &'static [OtherTrouble<Self>] = &[OtherTrouble {
         limit: IncidentLimit::Decided("the tank runs over"),
+        responsible: Responsibility::ItsSubject,
         over: IncidentRecovery::Listed(AfterRestart::GoesOn),
         shown_by: |tank| tank.litres.checked_sub(11).map(|over| Extent::times(over + 1)),
     }];

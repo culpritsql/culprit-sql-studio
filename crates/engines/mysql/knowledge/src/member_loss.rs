@@ -151,6 +151,7 @@ impl DeclaredCase for GroupMemberLoss {
         asks: Asks::Reads(&["mysql.group-member-log"]),
         limit: IncidentLimit::Decided("two lists lack it that are farther apart than a restart takes"),
         responsible: crate::who::MEMBER_GONE,
+        names: &[],
         // The server is started again, but the other members are as they were.
         over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
         shown_by: |loss| loss.is_valid().then(Extent::default),

@@ -8,43 +8,32 @@ use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsi
 
 /// A node is short of something.
 pub const NODE_LOAD: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
+    unknown: || message!("who.clickhouse.node"),
+};
+
+/// A node uses all that its control group gives it.
+pub const NODE_LIMIT: Responsibility = Responsibility::OneOf {
     who: &[
+        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
         Suspect::Statement(StatementEvidence::MeasuredWork),
         Suspect::Session(Role::Contributor),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
     ],
     unknown: || message!("who.clickhouse.node"),
 };
 
 /// A table has too many parts, or its merges don't keep up.
 pub const PARTS: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
-        Suspect::Session(Role::Contributor),
-    ],
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
     unknown: || message!("who.clickhouse.parts"),
 };
 
 /// A disk is nearly full.
-pub const DISK: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
-    ],
-    unknown: || message!("who.clickhouse.disk"),
-};
+pub const DISK: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.disk") };
 
 /// A query ended with an error.
 pub const FAILED_QUERY: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
-        Suspect::Session(Role::Contributor),
-    ],
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
     unknown: || message!("who.clickhouse.failed"),
 };
 
@@ -54,16 +43,20 @@ pub const WAITING_QUERY: Responsibility = Responsibility::OneOf {
         Suspect::Statement(StatementEvidence::StatementReservation),
         Suspect::Session(Role::Holder),
         Suspect::Session(Role::Contributor),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
     ],
     unknown: || message!("who.clickhouse.waiting"),
 };
 
 /// A replica or a distributed table doesn't keep up.
 pub const REPLICATION: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
+    unknown: || message!("who.clickhouse.replication"),
+};
+
+/// The server can't change the rows of a table as somebody asked it to.
+pub const MUTATION: Responsibility = Responsibility::OneOf {
     who: &[
         Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-        Suspect::Statement(StatementEvidence::MeasuredWork),
         Suspect::Session(Role::Contributor),
     ],
     unknown: || message!("who.clickhouse.replication"),
@@ -74,11 +67,6 @@ pub const CLUSTER: Responsibility = Responsibility::Nobody { reason: || message!
 
 /// Everything that ClickHouse reported about its own health. Each condition declares the same for itself.
 pub const HEALTH: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Session(Role::Contributor),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
-    ],
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
     unknown: || message!("who.clickhouse.health"),
 };

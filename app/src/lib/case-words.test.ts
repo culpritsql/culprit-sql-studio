@@ -271,6 +271,7 @@ test("caseInShort, claimWords and confidenceWords cover every claim kind, confid
     identity: null,
     object: index % 2 === 0 ? "dbo.orders" : null,
     value: index % 2 === 1 ? "4096" : null,
+    reached: kind === "service-limit" ? "4097" : null,
     proof,
     evidence: [],
   }));
@@ -278,6 +279,7 @@ test("caseInShort, claimWords and confidenceWords cover every claim kind, confid
     const rendered = partWords(part, incidentCase.participants);
     expectResolvedWords(rendered, `part:${part.kind}`);
     expect(rendered).toContain(`part-${part.kind}`);
+    if (part.reached) expect(rendered).toContain(part.reached);
   }
 
   const summary = caseInShort({

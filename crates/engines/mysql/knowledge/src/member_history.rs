@@ -230,13 +230,15 @@ impl DeclaredCase for ReplicationMemberInterval {
         opened_by: &[crate::questions::GROUP_REPLICATION, crate::questions::GALERA],
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,
-        responsible: crate::who::MEMBER_CHANGE,
+        responsible: crate::who::WRITE_CONFLICTS,
+        names: &[],
         over: ONLY_COUNTED,
         shown_by: |interval| interval.conflicts().map(Extent::times),
         words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::verification },
     };
     const OTHERS: &'static [OtherTrouble<Self>] = &[OtherTrouble {
         limit: IncidentLimit::Decided("the cluster stopped writes for a part of the time"),
+        responsible: crate::who::FLOW_CONTROL,
         over: ONLY_COUNTED,
         shown_by: |interval| {
             let paused = matches!(interval.increase()?, MemberImpact::FlowControl { .. });

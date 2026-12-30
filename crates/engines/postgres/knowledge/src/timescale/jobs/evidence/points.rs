@@ -27,6 +27,19 @@ pub struct TimescaleJobProcedure {
     pub name: String,
 }
 impl TimescaleJobProcedure {
+    pub fn qualified(&self) -> String {
+        format!("{}.{}", self.schema, self.name)
+    }
+
+    /// The procedure of a policy that brings a continuous aggregate up to date.
+    pub fn is_refresh(&self) -> bool {
+        self.is_of_the_extension() && self.name == "policy_refresh_continuous_aggregate"
+    }
+
+    pub fn is_of_the_extension(&self) -> bool {
+        matches!(self.schema.as_str(), "_timescaledb_functions" | "_timescaledb_internal")
+    }
+
     fn is_valid(&self) -> bool {
         label(&self.schema, MAX_TIMESCALE_JOB_LABEL_BYTES) && label(&self.name, MAX_TIMESCALE_JOB_LABEL_BYTES)
     }

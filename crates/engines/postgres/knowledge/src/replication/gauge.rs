@@ -71,7 +71,7 @@ impl ReplicationMeasurement for PostgresReplicationGauge {
     /// Who or what can hold up the replica, and what shows that.
     fn responsible(self) -> Responsibility {
         match self {
-            Self::RetainedWal => crate::who::LOST_SLOT,
+            Self::RetainedWal => crate::who::SLOT_BEHIND,
             Self::SenderReplayBytes => culprit_check_kit::who::REPLICA,
         }
     }

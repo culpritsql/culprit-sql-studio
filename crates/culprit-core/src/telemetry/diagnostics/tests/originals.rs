@@ -311,12 +311,12 @@ fn only_an_incident_that_should_carry_a_report_is_unresolved_without_one() {
             assert_eq!(condition.settled_analysis(reported), recorded, "{condition:?}");
         }
     }
-    let provider = DiagnosticOriginalCondition::Provider {
-        incident: ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed(FailedRun {
-            job: "aa100000-0000-0000-0000-000000000001".into(),
-            run: "431".into(),
-        }))),
-    };
+    let provider =
+        DiagnosticOriginalCondition::Provider {
+            incident: ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed(
+                FailedRun { job: "aa100000-0000-0000-0000-000000000001".into(), run: "431".into(), name: None },
+            ))),
+        };
     assert_eq!(provider.settled_analysis(true), (DiagnosticAnalysisStatus::Analyzed, None));
     assert_eq!(
         provider.settled_analysis(false),
@@ -372,12 +372,14 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
             own(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed(FailedRun {
                 job: "aa100000-0000-0000-0000-000000000001".into(),
                 run: "431".into(),
+                name: None,
             }))),
         ),
         (
             "the report about jobs",
             own(EngineIncident::Postgres(PostgresDiagnosticIncident::TimescaleJobFailed(FailedJob {
                 job: "1001".into(),
+                procedure: None,
                 started_at: at(),
                 finished_at: at(),
                 sql_state: None,
@@ -445,7 +447,11 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
             at: at(),
             wal: "000000010000000000000034".into(),
         }))),
-        own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TserverMemoryLimit(FullNode { node: "a".into() }))),
+        own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TserverMemoryLimit(FullNode {
+            node: "a".into(),
+            used: culprit_model::Counter::new(100),
+            limit: culprit_model::Counter::new(100),
+        }))),
     ];
     let over = over.map(|condition| (condition, AfterRestart::Over));
     for (condition, expected) in over.into_iter().chain(goes_on.map(|condition| (condition, AfterRestart::GoesOn))) {
@@ -521,6 +527,7 @@ fn a_job_failure_cannot_borrow_a_different_run_from_the_same_history() {
             ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed(FailedRun {
                 job: "aa100000-0000-0000-0000-000000000001".into(),
                 run: run.into(),
+                name: None,
             }))),
             NativeRecordIdentity::Operational {
                 source: culprit_mssql::agent_jobs::HISTORY.into(),
@@ -629,7 +636,7 @@ fn native_incidents_cannot_borrow_a_different_familys_fields() {
         serde_json::json!({"kind":"channel-stopped","channel":"","receiver":1236,"applier":null}),
         serde_json::json!({"kind":"movement-suspended","group":"g","database":"d","replica":"r","reason":null}),
         serde_json::json!({"kind":"agent-job-failed","job":"aa100000-0000-0000-0000-000000000001","run":"431"}),
-        serde_json::json!({"kind":"tserver-memory-limit","node":"yb-1"}),
+        serde_json::json!({"kind":"tserver-memory-limit","node":"yb-1","used":"4310695936","limit":"4294967296"}),
         serde_json::json!({"kind":"thread-pool-group-stalled","group":1}),
     ] {
         let incident: ProviderIncident = serde_json::from_value(value.clone()).unwrap();

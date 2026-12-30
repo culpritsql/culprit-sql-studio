@@ -304,6 +304,7 @@ async fn each_row_that_shows_a_trouble_opens_an_incident_that_says_who_is_respon
         let nobody = match kind.declared().responsible {
             Responsibility::OneOf { unknown, .. } => Some(unknown()),
             Responsibility::Nobody { reason } => Some(reason()),
+            Responsibility::Unnamed { missing } => Some(missing()),
             Responsibility::ItsSubject => None,
         };
         let nobody = nobody.map(|nobody| nobody.render());

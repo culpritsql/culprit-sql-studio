@@ -731,7 +731,8 @@ fn what_is_responsible_without_being_a_statement_is_named_with_its_proof() {
     let kinds = all_differ(kinds.map(|kind| Message::from(text(&part(kind, DerivedPartProof::EngineReported)))));
     assert!(kinds.iter().all(|text| text.contains("nightly")));
     let limit = part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit).at("100").unwrap();
-    assert!(text(&limit).contains("It was 100 at that time."), "{}", text(&limit));
+    let limit = limit.reached("104").unwrap();
+    assert!(text(&limit).contains("It was 100 at that time. 104 of it was in use."), "{}", text(&limit));
     assert!(text(&limit).ends_with("it had reached what it allows."), "{}", text(&limit));
     let job = DerivedPartProof::RanAsParticipant { participant: "61".into(), when: vec![DerivedWhen::look(AT)] };
     let job = part(DerivedPartKind::Job, job).on("sales.orders").unwrap();

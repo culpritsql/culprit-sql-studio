@@ -42,6 +42,7 @@ const TRANSACTION_METADATA_WAIT: SignalKind<PostgresDiagnosticSignal> = SignalKi
     // PostgreSQL doesn't measure this wait. So several sessions, or a second poll, have to show that it lasts.
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: crate::who::METADATA,
+    names: &[],
     // A request waits, and no request survives the server's processes.
     over: IncidentRecovery::CompleteScope(AfterRestart::Over),
     shown_by: |wait| {

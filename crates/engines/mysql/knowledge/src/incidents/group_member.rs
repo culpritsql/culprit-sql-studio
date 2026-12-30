@@ -90,6 +90,7 @@ impl DeclaredCase for MemberUnreachable {
         asks: Asks::OwnReport,
         limit: ONE_LESS,
         responsible: crate::who::CLUSTER,
+        names: &[],
         over: IncidentRecovery::CompleteScope(RESTARTED),
         shown_by: Self::seen,
         words: CaseWords {
@@ -106,6 +107,7 @@ impl DeclaredCase for MemberError {
         asks: Asks::OwnReport,
         limit: ONE_LESS,
         responsible: crate::who::CLUSTER,
+        names: &[],
         over: IncidentRecovery::CompleteScope(RESTARTED),
         shown_by: Self::seen,
         words: CaseWords {

@@ -3,9 +3,11 @@ use crate::{diagnostic_incident::PostgresDiagnosticIncident, incident_history::P
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::NamesPart,
 };
 use culprit_model::{
     MeasurementScope, NativeIdentity, ObservationBounds,
+    derived_diagnosis::DerivedPartKind,
     i18n::{Message, MessageValue},
     ids::valid_evidence_key as valid_key,
     message,
@@ -13,6 +15,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     NativeRecordIdentity,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::{Asks, First, Opener},
 };
@@ -64,6 +67,11 @@ impl DeclaredCase for PostgresSlotLoss {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the replica has to be built again"),
         responsible: crate::who::LOST_SLOT,
+        names: &[NamesPart {
+            kind: DerivedPartKind::Setting,
+            shown_by: PartEvidence::EngineReported,
+            name: |loss| loss.gave_it_up().map(|setting| PartName::new(setting).on(&loss.slot)),
+        }],
         over: IncidentRecovery::Listed(AfterRestart::GoesOn),
         shown_by: |loss| loss.names_its_slot().then(Extent::default),
         words: CaseWords {
@@ -127,6 +135,17 @@ impl PostgresSlotLoss {
         match &self.backend_start {
             Some(start) => identity.qualified("backend_start", start.as_str()),
             None => identity,
+        }
+    }
+
+    /// The setting because of which the server gave up the slot. Removed rows have none, because the primary removes them
+    /// for more than one reason. https://www.postgresql.org/docs/18/view-pg-replication-slots.html
+    fn gave_it_up(&self) -> Option<&'static str> {
+        match self.reason.as_deref()? {
+            "wal_removed" => Some("max_slot_wal_keep_size"),
+            "idle_timeout" => Some("idle_replication_slot_timeout"),
+            "wal_level_insufficient" => Some("wal_level"),
+            _ => None,
         }
     }
 

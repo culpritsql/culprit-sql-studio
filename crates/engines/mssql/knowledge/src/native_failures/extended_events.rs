@@ -104,6 +104,7 @@ impl RecordedCase for LoggedEvent {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("only events that count once become this condition"),
         responsible: crate::who::RECORDED_EVENT,
+        names: &[],
         over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(RecordedAt::Logged)),
         shown_by: |_| Some(Extent::times(1)),
         words: RecordedWords::ItsReport { title: None },

@@ -20,6 +20,7 @@ pub const PAGE_WAIT: SignalKind<Signal> = SignalKind {
     ]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: crate::who::PAGE,
+    names: &[],
     over: NO_REQUEST_SURVIVES,
     shown_by: |wait| {
         matches!(wait, SeenWait::For(WaitResourceKind::MemoryPage | WaitResourceKind::PageIo)).then(Extent::default)
@@ -39,6 +40,7 @@ pub const PAGE_TASK_WAIT: SignalKind<Signal> = SignalKind {
     asks: Asks::Reads(&["mssql.focused-page-task-holders"]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: crate::who::PAGE,
+    names: &[],
     over: NO_REQUEST_SURVIVES,
     shown_by: |wait| matches!(wait, SeenWait::For(WaitResourceKind::MemoryPage)).then(Extent::default),
     words: SignalWords {

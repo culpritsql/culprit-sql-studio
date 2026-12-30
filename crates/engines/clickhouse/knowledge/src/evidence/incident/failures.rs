@@ -20,6 +20,8 @@ const fn failure(
         asks: RECORDED_EXECUTION,
         limit,
         responsible,
+        // The error says which limit it was, and neither its value nor how much was in use.
+        names: &[],
         over: IncidentRecovery::Listed(after_restart),
         shown_by,
         words: InClickHouse { title, next_step, severity: Severity::Medium, of_the_node: false, by_the_query: false },

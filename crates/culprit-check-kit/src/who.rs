@@ -96,7 +96,6 @@ pub const MEASURED_STATEMENT: Responsibility = Responsibility::OneOf {
 /// doesn't explain it either.
 pub const STOPPED_STATEMENT: Responsibility = Responsibility::OneOf {
     who: &[
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Session(Role::HeadBlocker),
         Suspect::Session(Role::LastKnownBlocker),
         Suspect::Session(Role::Holder),
@@ -118,9 +117,8 @@ pub const SAMPLED_STATEMENT: Responsibility = Responsibility::OneOf {
 
 /// A statement failed. If its error says that it didn't get a lock, whoever held the lock is responsible.
 pub const FAILED_STATEMENT: Responsibility = Responsibility::OneOf {
-    who: &or_had_the_lock::<3, 9>([
+    who: &or_had_the_lock::<2, 8>([
         Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Session(Role::Contributor),
     ]),
     unknown: || message!("view.case.who.failed_statement"),
@@ -128,39 +126,24 @@ pub const FAILED_STATEMENT: Responsibility = Responsibility::OneOf {
 
 /// Somebody opens connections all the time.
 pub const CONNECTIONS: Responsibility = Responsibility::OneOf {
-    who: &[Suspect::Session(Role::Contributor), Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck)],
+    who: &[Suspect::Session(Role::Contributor)],
     unknown: || message!("view.case.who.connections"),
 };
 
 /// An old transaction keeps the server from removing old rows.
 pub const CLEANUP: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Session(Role::Holder),
-        Suspect::Statement(StatementEvidence::StatementTransaction),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-    ],
+    who: &[Suspect::Session(Role::Holder), Suspect::Statement(StatementEvidence::StatementTransaction)],
     unknown: || message!("view.case.who.cleanup"),
 };
 
 /// A replica is behind.
 pub const REPLICA: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
-        Suspect::Session(Role::Contributor),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-    ],
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
     unknown: || message!("view.case.who.replica"),
 };
 
 /// The storage answers slowly.
-pub const STORAGE: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
-    ],
-    unknown: || message!("view.case.who.storage"),
-};
+pub const STORAGE: Responsibility = Responsibility::Unnamed { missing: || message!("view.case.who.storage") };
 
 /// There are no workers left.
 pub const WORKERS: Responsibility = Responsibility::OneOf {
@@ -168,8 +151,17 @@ pub const WORKERS: Responsibility = Responsibility::OneOf {
         Suspect::Statement(StatementEvidence::StatementReservation),
         Suspect::Session(Role::Holder),
         Suspect::Session(Role::Contributor),
+    ],
+    unknown: || message!("view.case.who.workers"),
+};
+
+/// The same, seen by a check that also reads the setting for their number.
+pub const WORKER_SETTING: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::StatementReservation),
+        Suspect::Session(Role::Holder),
+        Suspect::Session(Role::Contributor),
         Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
     ],
     unknown: || message!("view.case.who.workers"),
 };

@@ -42,6 +42,7 @@ impl DeclaredCase for LastNumbers {
         limit: IncidentLimit::Decided("the last tenth of the numbers"),
         // The sequence is what has to change.
         responsible: Responsibility::ItsSubject,
+        names: &[],
         over: IncidentRecovery::Listed(AfterRestart::GoesOn),
         shown_by: |case| {
             let are_the_last = valid_key(&case.sequence) && LowSequenceHeadroom::accepts_steps(case.remaining_steps);

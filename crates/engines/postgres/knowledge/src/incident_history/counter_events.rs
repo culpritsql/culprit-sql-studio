@@ -6,11 +6,15 @@ use crate::operational::{ARCHIVER_SOURCE, SESSIONS_SOURCE};
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::NamesPart,
 };
 use culprit_model::catalog::NativeCatalogCounters;
-use culprit_model::{i18n::MessageValue, ids::valid_evidence_key as valid_key, message};
+use culprit_model::{
+    derived_diagnosis::DerivedPartKind, i18n::MessageValue, ids::valid_evidence_key as valid_key, message,
+};
 use culprit_protocol::{
     NativeRecordIdentity,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{AfterRestart, IncidentRecovery, Moment, OldMoment},
     recipes::{Asks, First, Opener},
 };
@@ -43,6 +47,7 @@ impl DeclaredCase for ChecksumFailure {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the data may be damaged"),
         responsible: crate::who::DAMAGED_DATA,
+        names: &[],
         // Damaged pages stay a finding for as long as the server counts them.
         over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(HappenedAt::Kept(|case| Moment::at(&case.at)))),
         shown_by: |_| Some(Extent::default()),
@@ -92,6 +97,12 @@ impl DeclaredCase for ArchiveFailure {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("without its archive the server fills its disk"),
         responsible: crate::who::ARCHIVING,
+        // The name of the process in `pg_stat_activity`. `pg_stat_archiver` says that it failed, and on which file.
+        names: &[NamesPart {
+            kind: DerivedPartKind::Maintenance,
+            shown_by: PartEvidence::EngineReported,
+            name: |case| Some(PartName::new("archiver").on(&case.wal)),
+        }],
         over: IncidentRecovery::Listed(AfterRestart::GoesOn),
         shown_by: |case| valid_key(&case.wal).then(Extent::default),
         words: CaseWords {

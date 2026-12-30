@@ -65,6 +65,7 @@ mod tests {
         let recorded = |job: &str, run: &str, sql_state: &str| {
             PostgresDiagnosticIncident::TimescaleJobFailed(FailedJob {
                 job: job.into(),
+                procedure: None,
                 native_run_id: Some(run.into()),
                 started_at: UtcInstant::parse("2026-03-05T00:00:00Z").unwrap(),
                 finished_at: UtcInstant::parse("2026-03-05T00:01:00Z").unwrap(),

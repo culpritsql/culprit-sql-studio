@@ -2,13 +2,17 @@ use crate::diagnostic_incident::{YugabyteDiagnosticIncident, YugabyteIncidentFam
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::NamesPart,
 };
 use culprit_model::{
-    MeasurementScope, NativeIdentity, ObservationBounds, message,
+    Counter, MeasurementScope, NativeIdentity, ObservationBounds,
+    derived_diagnosis::DerivedPartKind,
+    format, message,
     native_counters::{CounterNature, CounterUnit, NativeCounterSet},
 };
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::{Asks, First, Opener},
 };
@@ -34,6 +38,9 @@ pub fn incident_measurement(
 #[engine_owners(api = culprit_model, fixed = culprit_yugabyte_portable::ID)]
 pub struct FullNode {
     pub node: String,
+    /// The bytes that it had taken and those that it may take.
+    pub used: Counter,
+    pub limit: Counter,
 }
 
 impl DeclaredCase for FullNode {
@@ -45,9 +52,21 @@ impl DeclaredCase for FullNode {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the node refuses requests to keep its memory"),
         responsible: crate::who::MEMORY_LIMIT,
+        // The metric is the hard limit of the root of all memory of the tablet server.
+        names: &[NamesPart {
+            kind: DerivedPartKind::ServiceLimit,
+            shown_by: PartEvidence::ReachedLimit,
+            name: |case| {
+                let [limit, used] = [case.limit, case.used].map(|bytes| format::bytes(bytes.get() as f64));
+                Some(PartName::new("tserver_root_memory_limit").at(limit).reached(used))
+            },
+        }],
         // YSQL can be started again by itself, and the tablet server goes on with its memory.
         over: IncidentRecovery::Listed(AfterRestart::GoesOn),
-        shown_by: |case| crate::statements::node_member(&case.node).map(|_| Extent::default()),
+        shown_by: |case| {
+            let is_full = case.limit.get() > 0 && case.used >= case.limit;
+            (is_full && crate::statements::node_member(&case.node).is_some()).then(Extent::default)
+        },
         words: CaseWords {
             title: |case| message!("incident.native.tserver.limit", node = &case.node),
             next_step: |_| message!("incident.native.tserver.next"),
@@ -71,19 +90,16 @@ impl IncidentCase for FullNode {
         self.accepts_identity(identity) && has_metrics_of(&self.node, identity)
     }
 
+    /// It uses more and less while it is full.
     fn happens_to(&self) -> Option<Vec<&str>> {
-        None
+        Some(vec![&self.node])
     }
 }
 
 /// A peer returned by the YSQL connection has its own node and read clocks.
-pub fn node_at_hard_limit<'a>(
-    counters: &'a NativeCounterSet,
-    captured_from: &str,
-    captured_until: &str,
-) -> Option<&'a str> {
+pub fn node_at_hard_limit(counters: &NativeCounterSet, captured_from: &str, captured_until: &str) -> Option<FullNode> {
     let (node, used, limit) = node_memory(counters, captured_from, captured_until)?;
-    (used >= limit).then_some(node)
+    (used >= limit).then(|| FullNode { node: node.into(), used: Counter::new(used), limit: Counter::new(limit) })
 }
 
 /// Whether the node measured its memory again and is below its limit.
@@ -147,7 +163,11 @@ mod tests {
             (Some(1), Some(1), Some(NODE)),
         ] {
             let sample = gauges(NODE, used, limit);
-            assert_eq!(node_at_hard_limit(&sample, FROM, UNTIL), expected);
+            let full = node_at_hard_limit(&sample, FROM, UNTIL);
+            assert_eq!(
+                full.map(|full| (full.node, full.used.get(), full.limit.get())),
+                expected.map(|node: &str| { (node.to_owned(), used.unwrap(), limit.unwrap()) })
+            );
         }
         let mut sample = gauges(NODE, Some(1), Some(1));
         assert_eq!(node_at_hard_limit(&sample, FROM, FROM), None);

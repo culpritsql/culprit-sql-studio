@@ -791,6 +791,7 @@ pub fn responsible_part(part: &ResponsiblePart, case: &DerivedParticipants) -> V
         DerivedPartKind::ServiceLimit => message!("view.case.part.service_limit", name = name),
     }];
     words.extend(part.value().map(|value| message!("view.case.part.value", value = MessageValue::name(value))));
+    words.extend(part.used().map(|used| message!("view.case.part.used", used = MessageValue::name(used))));
     words.extend(part.object().map(|object| message!("view.case.part.object", object = MessageValue::name(object))));
     words.push(match part.proof() {
         DerivedPartProof::EngineReported => message!("view.case.part.engine_reported"),

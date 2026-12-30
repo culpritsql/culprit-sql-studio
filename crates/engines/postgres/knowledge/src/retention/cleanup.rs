@@ -53,6 +53,7 @@ impl DeclaredCase for PostgresCleanupPin {
         asks: Asks::OwnReport,
         limit: TOO_LONG,
         responsible: crate::who::OLD_ROWS,
+        names: &[],
         // A session and its transaction end with the server.
         over: IncidentRecovery::Listed(AfterRestart::Over),
         shown_by: |pin| (pin.is_valid() && pin.holder == CleanupHolder::Session).then(Extent::default),
@@ -64,6 +65,7 @@ impl DeclaredCase for PostgresCleanupPin {
     };
     const OTHERS: &'static [OtherTrouble<Self>] = &[OtherTrouble {
         limit: TOO_LONG,
+        responsible: crate::who::OLD_ROWS,
         // A slot and a prepared transaction are saved.
         over: IncidentRecovery::Listed(AfterRestart::GoesOn),
         shown_by: |pin| (pin.is_valid() && pin.holder != CleanupHolder::Session).then(Extent::default),

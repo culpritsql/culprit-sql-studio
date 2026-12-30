@@ -72,11 +72,18 @@ where
     }
 
     fn incidents_of_all(
-        _: Family,
-        _: &IncidentRead<'_, Self, Source>,
-        _: &[Option<RowView<'_, Self, Row>>],
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
     ) -> Option<Vec<(usize, MssqlDiagnosticIncident)>> {
-        None
+        match family {
+            Family::AvailabilityGroups => None,
+            Family::AgentJobs => {
+                let rows = rows.iter().enumerate().filter_map(|(place, row)| Some((place, row.as_ref()?.row)));
+                let failed = agent_jobs(read)?.failed_runs(rows).into_iter();
+                Some(failed.map(|(place, run)| (place, MssqlDiagnosticIncident::AgentJobFailed(run))).collect())
+            }
+        }
     }
 
     fn still_says(

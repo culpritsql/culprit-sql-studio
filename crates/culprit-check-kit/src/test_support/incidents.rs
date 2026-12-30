@@ -9,7 +9,7 @@ use crate::{
 use culprit_model::i18n::Message;
 use culprit_protocol::{
     NativeRecordIdentity,
-    derived_diagnosis::responsibility::Responsibility,
+    derived_diagnosis::responsibility::{NamedPart, PartEvidence, Responsibility, Suspect},
     diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
     own_histories::OwnHistories,
     recipes::{OwnCase, Trigger},
@@ -29,10 +29,11 @@ where
     Incident: KnownIncident + Serialize + DeserializeOwned,
 {
     let all = saved(kinds, lines, |one: &Incident| (one.is_valid(), one.trigger()));
-    let mut titles = Titles::default();
+    let (mut titles, mut parts) = (Titles::default(), Parts::default());
     for one in &all {
         let kind = one.trigger().name();
         says_what_it_must(kind, one.incident_limit(), &one.responsible());
+        parts.named(kind, &one.responsible(), one.names());
         titles.add(kind, &one.title());
         says_something(kind, &one.guidance());
         says_something(kind, &one.verification());
@@ -40,6 +41,7 @@ where
         assert_eq!(between_reads(one).is_some(), has_no_time, "{kind} was between two reads, or says when it was");
         opens_only_from_a_row_that_it_keeps(kind, one);
     }
+    parts.are_all_named();
     all
 }
 
@@ -90,10 +92,15 @@ where
     Signal: OwnSignal + Serialize + DeserializeOwned,
 {
     let all = saved(kinds, lines, |one: &Signal| (one.is_valid(), one.declared().trigger));
-    for declared in all.iter().map(|one| one.declared()) {
-        says_what_it_must(declared.trigger.name(), declared.limit, &declared.responsible);
-        assert!(!is_only_in_an_incident(declared.over), "one poll shows a {}", declared.trigger.name());
+    let mut parts = Parts::default();
+    for one in &all {
+        let declared = one.declared();
+        let kind = declared.trigger.name();
+        says_what_it_must(kind, declared.limit, &declared.responsible);
+        parts.named(kind, &declared.responsible, Vec::new());
+        assert!(!is_only_in_an_incident(declared.over), "one poll shows a {kind}");
     }
+    parts.are_all_named();
     all
 }
 
@@ -110,13 +117,16 @@ struct ShownCase<Case, Dataset, Row> {
     rows: Vec<Row>,
 }
 
+/// What a row shows: the case, how far it goes, and the parts that the row names as responsible for it.
+pub type Shown<Condition> = (Condition, Extent, Vec<NamedPart>);
+
 /// The lines of [`saved_incidents`] for what a server's own records show, each with rows. `shown_by` finds the case in a
 /// row, as a capture of that dataset does. `others` are the kinds that no row shows by itself. Every kind opens from its
 /// limit on.
 pub fn saved_conditions<Condition, Dataset, Row>(
     kinds: &[OwnCase],
     lines: &str,
-    shown_by: impl Fn(Option<Dataset>, &Row) -> Option<(Condition, Extent)>,
+    shown_by: impl Fn(Option<Dataset>, &Row) -> Option<Shown<Condition>>,
     others: &[(&'static str, Extent)],
 ) where
     Condition: KnownCondition + Serialize + DeserializeOwned + PartialEq + Debug,
@@ -126,7 +136,7 @@ pub fn saved_conditions<Condition, Dataset, Row>(
     let all = saved(kinds, lines, |one: &ShownCase<Condition, Dataset, Row>| {
         (one.saved.is_valid(), one.saved.declared().trigger)
     });
-    let (mut titles, mut shown) = (Titles::default(), Vec::new());
+    let (mut titles, mut parts, mut shown) = (Titles::default(), Parts::default(), Vec::new());
     for ShownCase { saved, dataset, rows } in &all {
         let declared = saved.declared();
         let kind = declared.trigger.name();
@@ -136,13 +146,17 @@ pub fn saved_conditions<Condition, Dataset, Row>(
             titles.add(kind, &title);
         }
         for row in rows {
-            let (case, extent) = shown_by(*dataset, row).unwrap_or_else(|| panic!("a row of {kind} shows nothing"));
+            let (case, extent, named) =
+                shown_by(*dataset, row).unwrap_or_else(|| panic!("a row of {kind} shows nothing"));
             assert_eq!(&case, saved, "what a row of {kind} shows");
+            parts.named(kind, &declared.responsible, named);
             shown.push((kind, declared.limit, extent));
         }
+        parts.named(kind, &declared.responsible, Vec::new());
         let others = others.iter().filter(|(other, _)| *other == kind);
         shown.extend(others.map(|(_, extent)| (kind, declared.limit, extent.clone())));
     }
+    parts.are_all_named();
     opens_from_its_limit_on(kinds, shown);
 }
 
@@ -162,6 +176,32 @@ impl<'a> Titles<'a> {
     }
 }
 
+/// The jobs, limits, settings and maintenance that each kind declares, and those that its examples name. A part that no
+/// example names is a promise that no report keeps, and one that nobody declared would be dropped without a word.
+#[derive(Default)]
+struct Parts<'a>(BTreeMap<&'a str, [Vec<Suspect>; 2]>);
+
+impl<'a> Parts<'a> {
+    fn named(&mut self, kind: &'a str, responsible: &Responsibility, names: Vec<NamedPart>) {
+        let [declared, named] = self.0.entry(kind).or_default();
+        declared.extend(responsible.parts());
+        for part in names {
+            assert!(responsible.expects(part.suspect()), "{kind} names a part that it doesn't declare: {part:?}");
+            named.push(part.suspect());
+        }
+    }
+
+    fn are_all_named(self) {
+        for (kind, [declared, named]) in self.0 {
+            // Whoever works for a job or for maintenance is a session, and the polls find it.
+            let by_a_row = |part: &&Suspect| !matches!(part, Suspect::Part(_, PartEvidence::RanAsParticipant));
+            for part in declared.iter().filter(by_a_row) {
+                assert!(named.contains(part), "{kind} declares {part:?}, and no example of it can name it");
+            }
+        }
+    }
+}
+
 fn says_something(kind: &str, message: &Message) -> String {
     let said = message.render();
     assert!(!said.trim().is_empty(), "{kind} has an empty text");
@@ -169,7 +209,7 @@ fn says_something(kind: &str, message: &Message) -> String {
 }
 
 /// Every kind has a limit that something can stay below, or says why one is enough. And it names who can be responsible,
-/// or says that nobody is.
+/// or says that nobody is, or what is missing to name somebody.
 #[track_caller]
 pub fn says_what_it_must(kind: &str, limit: IncidentLimit, responsible: &Responsibility) {
     match around(limit) {
@@ -183,6 +223,9 @@ pub fn says_what_it_must(kind: &str, limit: IncidentLimit, responsible: &Respons
         Responsibility::OneOf { who, unknown } => {
             assert!(!who.is_empty(), "{kind} names nobody");
             says_something(kind, &unknown());
+        }
+        Responsibility::Unnamed { missing } => {
+            says_something(kind, &missing());
         }
         Responsibility::ItsSubject => {}
         Responsibility::Nobody { reason } => {

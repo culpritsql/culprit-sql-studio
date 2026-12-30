@@ -67,6 +67,7 @@ impl DeclaredCase for InnodbPurgeBacklog {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the limit that the server is configured with"),
         responsible: crate::who::OLD_VERSIONS,
+        names: &[],
         // The old versions stay on the disk.
         over: IncidentRecovery::Compared(AfterRestart::GoesOn),
         shown_by: |crossing| crossing.exceeded_limit().then(Extent::default),

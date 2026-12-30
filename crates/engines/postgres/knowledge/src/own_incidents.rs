@@ -134,8 +134,13 @@ where
         read: &IncidentRead<'_, Self, Source>,
         rows: &[Option<RowView<'_, Self, Row>>],
     ) -> Option<Vec<(usize, PostgresDiagnosticIncident)>> {
-        if family != Family::Cleanup {
-            return None;
+        match family {
+            Family::Cleanup => {}
+            Family::TimescaleJobs => {
+                let rows = rows.iter().enumerate().filter_map(|(place, row)| Some((place, row.as_ref()?.row)));
+                return Some(jobs(read)?.incidents(rows));
+            }
+            Family::Database | Family::Sequences | Family::Archiver | Family::Slots => return None,
         }
         let holders = || rows.iter().map(|row| cleanup_row(row.as_ref()?));
         // Without the whole roster nobody is the oldest.

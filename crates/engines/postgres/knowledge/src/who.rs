@@ -14,32 +14,25 @@ pub const METADATA: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.postgres.metadata"),
 };
 
-/// A replication slot was removed or fell too far behind.
+/// The server gave up a replication slot.
 pub const LOST_SLOT: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
-        Suspect::Session(Role::Contributor),
-    ],
+    who: &[Suspect::Part(DerivedPartKind::Setting, PartEvidence::EngineReported), Suspect::Session(Role::Contributor)],
     unknown: || message!("who.postgres.slot"),
 };
 
+/// The consumer of a replication slot is far behind, and the server still keeps everything for it.
+pub const SLOT_BEHIND: Responsibility =
+    Responsibility::OneOf { who: &[Suspect::Session(Role::Contributor)], unknown: || message!("who.postgres.slot") };
+
 /// Something keeps old rows.
 pub const OLD_ROWS: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::StatementTransaction),
-        Suspect::Session(Role::Holder),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-    ],
+    who: &[Suspect::Statement(StatementEvidence::StatementTransaction), Suspect::Session(Role::Holder)],
     unknown: || message!("who.postgres.old_rows"),
 };
 
 /// A subscription counts errors.
 pub const REPLICATION_ERRORS: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-        Suspect::Session(Role::Contributor),
-    ],
+    who: &[Suspect::Session(Role::Contributor)],
     unknown: || message!("who.postgres.replication"),
 };
 
@@ -48,19 +41,13 @@ pub const DAMAGED_DATA: Responsibility = Responsibility::Nobody { reason: || mes
 
 /// A log file couldn't be archived.
 pub const ARCHIVING: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-    ],
+    who: &[Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported)],
     unknown: || message!("who.postgres.archiving"),
 };
 
 /// A continuous aggregate is behind.
 pub const LATE_REFRESH: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Part(DerivedPartKind::Job, PartEvidence::EngineReported),
-        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
-    ],
+    who: &[Suspect::Part(DerivedPartKind::Job, PartEvidence::EngineReported)],
     unknown: || message!("who.postgres.refresh"),
 };
 

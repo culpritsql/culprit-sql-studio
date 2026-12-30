@@ -1,9 +1,13 @@
 //! A shared-node warning requires five adjacent, closed native minutes from the current server lifetime.
 use super::*;
 use crate::who;
-use culprit_check_kit::incident_limit::{Extent, IncidentLimit};
-use culprit_model::{Severity, message};
+use culprit_check_kit::{
+    incident_limit::{Extent, IncidentLimit},
+    named_parts::NamesPart,
+};
+use culprit_model::{Severity, derived_diagnosis::DerivedPartKind, message};
 use culprit_protocol::{
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::Asks,
 };
@@ -59,11 +63,21 @@ impl ClickHousePressureMetric {
 
 pub(super) const SUSTAINED: IncidentLimit = IncidentLimit::Decided("the node is under pressure for minutes in a row");
 
+const LIMIT: &[NamesPart<ClickHouseObservation>] = &[NamesPart {
+    kind: DerivedPartKind::ServiceLimit,
+    shown_by: PartEvidence::ReachedLimit,
+    name: |row| {
+        let ClickHouseObservation::NodePressure(row) = row else { return None };
+        row.limit()
+    },
+}];
+
 pub const SUSTAINED_CPU: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
-    responsible: who::NODE_LOAD,
+    responsible: who::NODE_LIMIT,
+    names: LIMIT,
     over: IncidentRecovery::Listed(AfterRestart::Over),
     shown_by: |row| shows(row, ClickHousePressureMetric::QuotaCpu),
     words: InClickHouse {
@@ -79,7 +93,8 @@ pub const LOW_MEMORY_HEADROOM: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
-    responsible: who::NODE_LOAD,
+    responsible: who::NODE_LIMIT,
+    names: LIMIT,
     over: IncidentRecovery::Listed(AfterRestart::Over),
     shown_by: |row| shows(row, ClickHousePressureMetric::MemoryHeadroom),
     words: InClickHouse {
@@ -96,6 +111,7 @@ pub const GROWING_MERGE_QUEUE: ClickHouseKind = ClickHouseKind {
     asks: Asks::OwnReport,
     limit: SUSTAINED,
     responsible: who::PARTS,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| shows(row, ClickHousePressureMetric::ReplicatedMergeQueue),
     words: InClickHouse {
@@ -164,6 +180,20 @@ impl ClickHouseNodePressure {
             })
             .collect()
     }
+    /// What the control group of the node allows, under the name that the server gives it in its log of metrics, and the
+    /// share of it that was in use in each of the minutes.
+    fn limit(&self) -> Option<PartName> {
+        let least = |values: [f64; MINUTES]| values.into_iter().fold(f64::INFINITY, f64::min);
+        let (name, used) = match self.metric {
+            ClickHousePressureMetric::QuotaCpu => ("CGroupMaxCPU", least(self.values)),
+            ClickHousePressureMetric::MemoryHeadroom => {
+                ("CGroupMemoryTotal", least(self.values.map(|headroom| 1. - headroom)))
+            }
+            ClickHousePressureMetric::ReplicatedMergeQueue => return None,
+        };
+        Some(PartName::new(name).reached(format!("{:.0}%", used * 100.)))
+    }
+
     pub(crate) fn fits_capture(&self, observed_from: &str) -> bool {
         culprit_model::parse_utc_instant(observed_from).is_ok_and(|at| {
             Some(at.timestamp().div_euclid(60) * 60) == self.first_minute.checked_add(MINUTES as i64 * 60)

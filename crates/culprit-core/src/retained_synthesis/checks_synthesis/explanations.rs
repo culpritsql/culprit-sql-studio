@@ -13,6 +13,7 @@ use culprit_protocol::DeadlockEvent;
 
 pub(crate) mod job_history;
 mod machines;
+mod named_parts;
 use super::IncidentReferences;
 use super::queries;
 use super::{
@@ -354,6 +355,7 @@ impl<'a> IncidentExplanations<'a> {
                 }
             }
         }
+        answer.add(CasePart::Opening, self.named_parts(episode))?;
         let definitions = episode.report.as_ref().map(|report| self.definitions(report)).transpose();
         let definitions = answer.part(CasePart::StatementText, definitions)?.flatten().flatten();
         let report = self.select_report(episode, definitions).and_then(|selected| {

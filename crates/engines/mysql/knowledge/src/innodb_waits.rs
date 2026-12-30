@@ -3,14 +3,17 @@ use crate::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlIncide
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::NamesPart,
 };
 use culprit_model::{Counter, NativeIdentity, parse_utc_instant, valid_digest};
 use culprit_model::{
+    derived_diagnosis::DerivedPartKind,
     i18n::{Message, MessageValue},
     message,
 };
 use culprit_protocol::{
     CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{IncidentRecovery, OldMoment},
     recipes::Asks,
 };
@@ -115,6 +118,15 @@ impl DeclaredCase for InnodbWaitInterval {
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,
         responsible: crate::who::STORAGE_ENGINE_WAITS,
+        // The server counts a wait for the log buffer because that was too small. A free page or a lock can be missing for
+        // other reasons. https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html
+        names: &[NamesPart {
+            kind: DerivedPartKind::Setting,
+            shown_by: PartEvidence::EngineReported,
+            name: |interval| {
+                (interval.wait == InnodbWait::RedoLogBuffer).then(|| PartName::new("innodb_log_buffer_size"))
+            },
+        }],
         // The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
         over: IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
         shown_by: |interval| interval.increase().map(Extent::times),

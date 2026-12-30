@@ -35,6 +35,7 @@ pub const GLOBAL_WORKER_QUEUE_DELAY: ClickHouseKind = ClickHouseKind {
     asks: Asks::OwnReport,
     limit: SUSTAINED,
     responsible: who::NODE_LOAD,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::Over),
     shown_by: |row| {
         matches!(row, ClickHouseObservation::WorkerPoolWindow(row) if row.sustained()).then(|| Extent::times(1))

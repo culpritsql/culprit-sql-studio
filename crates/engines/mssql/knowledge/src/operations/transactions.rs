@@ -116,6 +116,7 @@ impl RecordedCase for CleanupBoundary {
         asks: Asks::Reads(&["mssql.task-space"]),
         limit: IncidentLimit::HOLDS_CLEANUP_BACK,
         responsible: crate::who::VERSIONS,
+        names: &[],
         // The transaction ends with the process.
         over: IncidentRecovery::CompleteScope(AfterRestart::Over),
         shown_by: |horizon| {

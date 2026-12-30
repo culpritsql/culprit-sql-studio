@@ -34,7 +34,7 @@ pub enum SeenWait {
 }
 
 /// One kind of signal, declared beside its rule like every other incident of an engine. How long it has lasted is not in
-/// the wait, so the rule leaves the extent empty, and the polls measure it.
+/// the wait, so the rule leaves the extent empty, and the polls measure it. A wait doesn't name a part either.
 pub type SignalKind<Signal> = DeclaredIncident<SeenWait, SignalWords<Signal>, Infallible>;
 
 /// What an engine says only about a signal.

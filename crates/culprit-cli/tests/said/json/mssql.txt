@@ -148,6 +148,7 @@ findings[].facts.case.participants.parts[].kind = "setting"
 findings[].facts.case.participants.parts[].name = "LAST_QUERY_PLAN_STATS"
 findings[].facts.case.participants.parts[].object = null
 findings[].facts.case.participants.parts[].proof.kind = "found-by-check"
+findings[].facts.case.participants.parts[].reached = null
 findings[].facts.case.participants.parts[].value = null
 findings[].facts.case.participants.shared_waits = []  (all 27)
 findings[].facts.case.participants.shortens_texts = false  (all 27)

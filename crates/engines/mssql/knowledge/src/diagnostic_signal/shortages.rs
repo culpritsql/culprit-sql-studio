@@ -57,6 +57,7 @@ pub const REQUEST_MEMORY: SignalKind<Signal> = SignalKind {
     asks: Asks::Reads(&["mssql.focused-request-memory", "mssql.statement-definitions"]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: crate::who::MEMORY,
+    names: &[],
     over: NO_REQUEST_SURVIVES,
     shown_by: |wait| matches!(wait, SeenWait::Of(ActivityWaitClass::ExecutionGrant, _)).then(Extent::default),
     words: SignalWords {
@@ -80,6 +81,7 @@ pub const COMPILATION_ADMISSION: SignalKind<Signal> = SignalKind {
     ]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: crate::who::COMPILING,
+    names: &[],
     over: NO_REQUEST_SURVIVES,
     shown_by: |wait| matches!(wait, SeenWait::Of(ActivityWaitClass::CompilationAdmission, _)).then(Extent::default),
     words: SignalWords {
@@ -100,6 +102,7 @@ pub const WORKER_STARVATION: SignalKind<Signal> = SignalKind {
     asks: Asks::Reads(&["mssql.worker-starvation", "mssql.blocking"]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: culprit_check_kit::who::WORKERS,
+    names: &[],
     over: NO_REQUEST_SURVIVES,
     shown_by: |wait| {
         matches!(wait, SeenWait::Of(ActivityWaitClass::WorkerQueue, ActivityScopeBasis::RequestDatabase))
@@ -165,6 +168,8 @@ pub const LOG_RATE_GOVERNANCE: SignalKind<Signal> = SignalKind {
     asks: Asks::Reads(&["mssql.blocking", "mssql.hyperscale-log-components"]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: crate::who::LOG_RATE,
+    // Neither the wait nor any other column of a request says how much the service allows.
+    names: &[],
     over: NO_REQUEST_SURVIVES,
     shown_by: |wait| {
         matches!(wait, SeenWait::Of(ActivityWaitClass::LogRateGovernance, ActivityScopeBasis::RequestDatabase))

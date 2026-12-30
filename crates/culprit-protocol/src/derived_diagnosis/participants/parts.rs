@@ -24,6 +24,8 @@ pub struct ResponsiblePart {
     object: Option<String>,
     /// What a setting or a limit was at that time.
     value: Option<String>,
+    /// How much of it was in use then.
+    reached: Option<String>,
     proof: DerivedPartProof,
     evidence: Vec<DiagnosticEvidenceRef>,
 }
@@ -36,6 +38,7 @@ struct ResponsiblePartWire {
     identity: Option<NativeIdentity>,
     object: Option<String>,
     value: Option<String>,
+    reached: Option<String>,
     proof: DerivedPartProof,
     evidence: Vec<DiagnosticEvidenceRef>,
 }
@@ -59,8 +62,8 @@ pub enum DerivedPartProof {
 impl TryFrom<ResponsiblePartWire> for ResponsiblePart {
     type Error = culprit_model::Error;
     fn try_from(wire: ResponsiblePartWire) -> Result<Self> {
-        let ResponsiblePartWire { kind, name, identity, object, value, proof, evidence } = wire;
-        Self { kind, name, identity, object, value, proof, evidence }.checked()
+        let ResponsiblePartWire { kind, name, identity, object, value, reached, proof, evidence } = wire;
+        Self { kind, name, identity, object, value, reached, proof, evidence }.checked()
     }
 }
 
@@ -71,7 +74,8 @@ impl ResponsiblePart {
         proof: DerivedPartProof,
         evidence: Vec<DiagnosticEvidenceRef>,
     ) -> Result<Self> {
-        Self { kind, name: name.into(), identity: None, object: None, value: None, proof, evidence }.checked()
+        Self { kind, name: name.into(), identity: None, object: None, value: None, reached: None, proof, evidence }
+            .checked()
     }
 
     /// The same part, with what else its proof says by now.
@@ -91,15 +95,19 @@ impl ResponsiblePart {
         Self { value: Some(value.into()), ..self }.checked()
     }
 
+    pub fn reached(self, used: impl Into<String>) -> Result<Self> {
+        Self { reached: Some(used.into()), ..self }.checked()
+    }
+
     /// The value of a setting or a limit is shown like its name, without a password that somebody put into it.
     pub(super) fn redact(&mut self, grammar: &GrammarProfile) {
-        let Self { kind, name, identity, object, value, proof, evidence } = self;
+        let Self { kind, name, identity, object, value, reached, proof, evidence } = self;
         public((kind, identity, evidence));
         match proof {
             DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {}
             DerivedPartProof::RanAsParticipant { participant, when } => public((participant, when)),
         }
-        hide_secrets(std::iter::once(name).chain(value));
+        hide_secrets(std::iter::once(name).chain(value).chain(reached));
         keep_name(object, grammar);
     }
 
@@ -118,6 +126,9 @@ impl ResponsiblePart {
     pub fn value(&self) -> Option<&str> {
         self.value.as_deref()
     }
+    pub fn used(&self) -> Option<&str> {
+        self.reached.as_deref()
+    }
     pub fn proof(&self) -> &DerivedPartProof {
         &self.proof
     }
@@ -129,8 +140,8 @@ impl ResponsiblePart {
         let limited = matches!(self.kind, DerivedPartKind::Setting | DerivedPartKind::ServiceLimit);
         let valid = bounded(&self.name)
             && self.identity.as_ref().is_none_or(NativeIdentity::is_valid)
-            && [&self.object, &self.value].into_iter().flatten().all(|value| bounded(value))
-            && (limited || self.proof != DerivedPartProof::ReachedLimit)
+            && [&self.object, &self.value, &self.reached].into_iter().flatten().all(|value| bounded(value))
+            && (limited || (self.proof != DerivedPartProof::ReachedLimit && self.reached.is_none()))
             && match &self.proof {
                 DerivedPartProof::RanAsParticipant { when, .. } => {
                     !when.is_empty() && when.iter().all(DerivedWhen::is_valid)

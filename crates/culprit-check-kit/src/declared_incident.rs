@@ -7,11 +7,14 @@
 //! What a case keeps of such an incident is an [`IncidentCase`], also beside the rule. [`own_incidents!`] makes the
 //! engine's list of them.
 
-use crate::incident_limit::{Extent, IncidentLimit};
+use crate::{
+    incident_limit::{Extent, IncidentLimit},
+    named_parts::{NamesPart, named_by},
+};
 use culprit_model::{NativeQueryIdentity, i18n::Message};
 use culprit_protocol::{
     NativeRecordIdentity,
-    derived_diagnosis::responsibility::Responsibility,
+    derived_diagnosis::responsibility::{NamedPart, Responsibility},
     diagnostic_revision::{IncidentRecovery, Moment},
     own_incidents::{IncidentDetail, OwnIncident},
     recipes::{Asks, CaseReads, Opener},
@@ -20,7 +23,7 @@ use std::marker::PhantomData;
 
 /// Everything that its engine says about one kind of incident. `Seen` is what the rule looks at. `When` is how the time of
 /// a kind that was over at once is found, and `Infallible` where nothing would look for it.
-pub struct DeclaredIncident<Seen: ?Sized, Words, When> {
+pub struct DeclaredIncident<Seen: ?Sized + 'static, Words, When> {
     /// What can show it first. A read says which rows it brings if there are more than it may bring.
     pub opened_by: &'static [Opener],
     /// What the collector asks the server about such a case.
@@ -29,6 +32,8 @@ pub struct DeclaredIncident<Seen: ?Sized, Words, When> {
     pub limit: IncidentLimit,
     /// Who or what can be responsible for it and what shows that, or why nobody can say it.
     pub responsible: Responsibility,
+    /// How it names each part that `responsible` has. Empty if that has none.
+    pub names: &'static [NamesPart<Seen>],
     /// How a later read shows that it's over, and what a restart of the server does to it.
     pub over: IncidentRecovery<When>,
     /// The rule: whether this shows the trouble, and how far it goes. A trouble that nothing here measures has an empty
@@ -37,7 +42,7 @@ pub struct DeclaredIncident<Seen: ?Sized, Words, When> {
     pub words: Words,
 }
 
-impl<Seen: ?Sized, Words, When> DeclaredIncident<Seen, Words, When> {
+impl<Seen: ?Sized + 'static, Words, When> DeclaredIncident<Seen, Words, When> {
     /// What this kind has to do with the reads of its engine.
     pub const fn reads(&self) -> CaseReads {
         CaseReads { opened_by: self.opened_by, asks: self.asks }
@@ -107,6 +112,7 @@ pub trait IncidentCase {
 /// Another trouble that the record of a case can show, and what is different about it.
 pub struct OtherTrouble<Case: IncidentCase + ?Sized> {
     pub limit: IncidentLimit,
+    pub responsible: Responsibility,
     pub over: IncidentRecovery<HappenedAt<Case>>,
     pub shown_by: fn(&Case) -> Option<Extent>,
 }
@@ -175,6 +181,7 @@ pub trait KnownCase: IncidentCase {
     fn asks(&self) -> Asks;
     fn limit(&self) -> IncidentLimit;
     fn responsible(&self) -> Responsibility;
+    fn names(&self) -> Vec<NamedPart>;
     fn over(&self) -> IncidentRecovery;
     fn moment(&self, row: Option<&DatedRowOf<Self>>) -> Option<Moment>;
     fn title(&self) -> Message;
@@ -200,7 +207,11 @@ impl<Case: DeclaredCase> KnownCase for Case {
     }
 
     fn responsible(&self) -> Responsibility {
-        Self::KIND.responsible
+        self.other().map_or(Self::KIND.responsible, |other| other.responsible)
+    }
+
+    fn names(&self) -> Vec<NamedPart> {
+        named_by(Self::KIND.names, self)
     }
 
     fn over(&self) -> IncidentRecovery {
@@ -340,6 +351,10 @@ macro_rules! own_incidents {
 
             fn responsible(&self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility {
                 self.known().1.responsible()
+            }
+
+            fn names(&self) -> Vec<::culprit_protocol::derived_diagnosis::responsibility::NamedPart> {
+                self.known().1.names()
             }
 
             fn trigger(&self) -> ::culprit_protocol::recipes::Trigger {

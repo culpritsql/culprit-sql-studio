@@ -177,6 +177,7 @@ impl DeclaredCase for StalledGroup {
         // The server calls a group stalled only after a while, so one look is enough to see that they wait.
         limit: IncidentLimit::CROWD,
         responsible: crate::who::THREAD_POOL,
+        names: &[],
         over: IncidentRecovery::Listed(AfterRestart::Over),
         // How many wait is in the row of the group, and `OwnIncidents::extent` reads it.
         shown_by: |_| Some(Extent::default()),

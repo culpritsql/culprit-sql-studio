@@ -23,7 +23,10 @@ use culprit_protocol::diagnostic_revision::{
     IncidentRecovery, Moment, NativeIncident, OriginalAcquisition, RecoveryInventory, RevisionEpisode, WorkRow,
     episode_id,
 };
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue,
+    derived_diagnosis::responsibility::NamedPart,
+};
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
 mod classifier;
@@ -317,6 +320,17 @@ impl DiagnosticOriginalCondition {
                 one == another && self.declared().trigger.name() == other.declared().trigger.name()
             }
             _ => self == other,
+        }
+    }
+
+    /// The jobs, limits, settings and maintenance that the incident or the row that opened it names as responsible.
+    pub(crate) fn names(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Vec<NamedPart> {
+        match self {
+            Self::Provider { incident } => incident.native().names(),
+            Self::Engine(condition) => {
+                record.operational().map(|row| conditions::names(condition, source, row)).unwrap_or_default()
+            }
+            Self::DeadlockEvent | Self::RepeatedFailure { .. } | Self::HeavyStatement { .. } => Vec::new(),
         }
     }
 

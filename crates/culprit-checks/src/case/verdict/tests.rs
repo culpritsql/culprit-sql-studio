@@ -518,7 +518,7 @@ fn what_nobody_declared_confirms_nothing() {
     assert!(matches!(proven, Statement::Previous { .. }), "what it ran is still shown");
     let mut limit = case([affected("75")]);
     limit.blame(part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit)).unwrap();
-    assert_eq!(limit.clone().judge(who::STORAGE).verdict.status, Status::PartConfirmed);
+    assert_eq!(limit.clone().judge(ANYBODY).verdict.status, Status::PartConfirmed);
     let judged = limit.judge(ONLY_WORK);
     assert_eq!((judged.verdict.status, judged.participants.parts.len()), (Status::Unestablished, 0));
 }

@@ -1,5 +1,5 @@
 {"kind":"ysql-storage-wait","request":{"node":"11111111111111111111111111111111","database_oid":16384,"query_id":"-42","request_id":"12345678-1111-2222-3333-444444444444","operation":"write"}}
-{"kind":"tserver-memory-limit","node":"11111111111111111111111111111111"}
+{"kind":"tserver-memory-limit","node":"11111111111111111111111111111111","used":"4310695936","limit":"4294967296"}
 {"kind":"temp-file-limit","node":"11111111111111111111111111111111"}
 {"kind":"ysql-termination","node":"11111111111111111111111111111111","reason":"sigkill","ended_at":"2026-01-02T03:04:00Z"}
 {"kind":"ysql-termination","node":"11111111111111111111111111111111","reason":"sigsegv","ended_at":"2026-01-02T03:04:00Z"}

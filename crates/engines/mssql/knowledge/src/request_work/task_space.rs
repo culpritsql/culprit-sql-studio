@@ -146,6 +146,7 @@ impl RecordedCase for HeldTemporarySpace {
         asks: Asks::Reads(&["mssql.statement-definitions"]),
         limit: IncidentLimit::TEMPORARY_SPACE,
         responsible: crate::who::TEMPORARY_SPACE,
+        names: &[],
         // The request's pages in tempdb end with the process.
         over: IncidentRecovery::Listed(AfterRestart::Over),
         shown_by: |held| held.map(|bytes| Extent::of_bytes(Some(bytes))),

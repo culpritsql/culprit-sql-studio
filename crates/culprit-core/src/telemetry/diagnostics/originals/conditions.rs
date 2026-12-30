@@ -14,7 +14,10 @@ use culprit_check_kit::{incident_limit::LoggedFailure, own_conditions::RecordedM
 use culprit_model::{EngineId, MeasurementScope, Result};
 #[cfg(engine_owns = "conditions")]
 use culprit_protocol::own_rows::{Lends, RowView};
-use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, diagnostic_revision::Moment};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticInputIneligibility, derived_diagnosis::responsibility::NamedPart,
+    diagnostic_revision::Moment,
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::LazyLock};
 use ts_rs::TS;
@@ -66,6 +69,7 @@ trait ConditionRules: Send + Sync {
     ) -> Option<&'a str>;
     fn is_over(&self, family: EngineConditionSource, source: &CollectionDescription, row: &Observation) -> bool;
     fn failure(&self, failed: LoggedFailure) -> Option<EngineCondition>;
+    fn names(&self, condition: &EngineCondition, row: &Observation) -> Vec<NamedPart>;
     fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment>;
     fn logged_at(&self, row: &Observation) -> Option<Moment>;
     fn execution_lookup(
@@ -176,6 +180,11 @@ where
         Own::failure(failed).map(EngineCondition::from)
     }
 
+    fn names(&self, condition: &EngineCondition, row: &Observation) -> Vec<NamedPart> {
+        let condition = Option::<&Own::Condition>::from(condition);
+        condition.map(|condition| Own::names(condition, &view_of(row))).unwrap_or_default()
+    }
+
     fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment> {
         Own::moment(Option::<&Own::Condition>::from(condition)?, &view_of(row))
     }
@@ -229,6 +238,11 @@ pub(crate) fn recorded_meaning(
 /// What an entry of a server's log is that counts even once.
 pub(crate) fn logged_failure(engine: &EngineId, failed: LoggedFailure) -> Option<EngineCondition> {
     rules_of(engine)?.failure(failed)
+}
+
+/// The jobs, limits, settings and maintenance that the row names as responsible for the condition.
+pub(super) fn names(condition: &EngineCondition, source: &CollectionDescription, row: &Observation) -> Vec<NamedPart> {
+    rules_of(&source.target.engine()).map(|rules| rules.names(condition, row)).unwrap_or_default()
 }
 
 /// When the row says that the condition happened. `None` for everything that lasts.

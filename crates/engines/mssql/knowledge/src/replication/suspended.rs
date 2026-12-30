@@ -4,13 +4,16 @@ use crate::diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily};
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::NamesPart,
 };
 use culprit_model::{
+    derived_diagnosis::DerivedPartKind,
     i18n::{Message, MessageValue},
     message,
 };
 use culprit_protocol::{
     NativeRecordIdentity,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::{Asks, First, Opener},
 };
@@ -36,6 +39,15 @@ impl DeclaredCase for SuspendedCopy {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the copy no longer protects the database"),
         responsible: crate::who::SUSPENDED_MOVEMENT,
+        names: &[NamesPart {
+            kind: DerivedPartKind::Maintenance,
+            shown_by: PartEvidence::EngineReported,
+            name: |case| {
+                // In every other case the server did it.
+                let reason = case.reason.as_deref().filter(|reason| *reason != "SUSPEND_FROM_USER")?;
+                Some(PartName::new(reason).on(&case.database))
+            },
+        }],
         // Only a person resumes it.
         over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
         shown_by: |case| {

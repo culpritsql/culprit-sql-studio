@@ -57,6 +57,7 @@ impl DeclaredCase for PostgresErrorInterval {
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,
         responsible: crate::who::REPLICATION_ERRORS,
+        names: &[],
         // The server only counts the errors, so they happened between two reads. Nothing else tells of them.
         over: IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
         shown_by: |interval| interval.increase().map(Extent::times),

@@ -6,11 +6,7 @@ use culprit_model::{
 use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, StatementEvidence, Suspect};
 /// A request waits for DocDB.
 pub const STORAGE_WAIT: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
-        Suspect::Session(Role::Contributor),
-    ],
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
     unknown: || message!("who.yugabyte.storage"),
 };
 
@@ -24,10 +20,13 @@ pub const MEMORY_LIMIT: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.yugabyte.memory"),
 };
 
-/// A statement was ended.
-pub const ENDED_QUERY: Responsibility = Responsibility::OneOf {
+/// A statement was ended. It's the one that had the trouble.
+pub const ENDED_QUERY: Responsibility = Responsibility::Unnamed { missing: || message!("who.yugabyte.ended") };
+
+/// Statements were ended because of the size of their temporary files.
+pub const TEMPORARY_FILES: Responsibility = Responsibility::OneOf {
     who: &[
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
+        Suspect::Part(DerivedPartKind::Setting, PartEvidence::EngineReported),
         Suspect::Statement(StatementEvidence::MeasuredWork),
     ],
     unknown: || message!("who.yugabyte.ended"),

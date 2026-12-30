@@ -40,10 +40,9 @@ fn a_failed_insert_names_its_own_family_as_context_and_only_a_healthy_row_clears
 #[test]
 fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
     let shown_by = |_: Option<()>, row: &ClickHouseObservation| {
-        Some((
-            ClickhouseCondition::Recorded(ClickHouseOriginalCondition::from_observation(row)?),
-            row.incident_extent(),
-        ))
+        let condition = ClickHouseOriginalCondition::from_observation(row)?;
+        let names = named_by(condition.incident.declared().names, row);
+        Some((ClickhouseCondition::Recorded(condition), row.incident_extent(), names))
     };
     saved_conditions(ClickHouseIncident::CASES, include_str!("saved.jsonl"), shown_by, &[]);
 }

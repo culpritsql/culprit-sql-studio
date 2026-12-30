@@ -7,6 +7,7 @@ use crate::{
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::NamesPart,
 };
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, Result,
@@ -14,11 +15,13 @@ use culprit_model::{
     parse_utc_instant, valid_digest,
 };
 use culprit_model::{
+    derived_diagnosis::DerivedPartKind,
     i18n::{Message, MessageValue},
     message,
 };
 use culprit_protocol::{
     CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{IncidentRecovery, OldMoment},
     recipes::Asks,
 };
@@ -87,6 +90,13 @@ impl DeclaredCase for MysqlConnectionRefusalInterval {
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,
         responsible: crate::who::REFUSED_CONNECTIONS,
+        // The server counts only those here that it refused because of this setting.
+        // https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html
+        names: &[NamesPart {
+            kind: DerivedPartKind::Setting,
+            shown_by: PartEvidence::EngineReported,
+            name: |_| Some(PartName::new("max_connections")),
+        }],
         // The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
         over: IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
         shown_by: |interval| interval.increase().map(Extent::times),

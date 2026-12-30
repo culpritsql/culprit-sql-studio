@@ -151,6 +151,7 @@ impl DeclaredCase for MysqlChannelFailure {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the replica gets no more changes"),
         responsible: crate::who::CHANNEL,
+        names: &[],
         // The server is started again, but the source of a channel is as it was.
         over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
         shown_by: |failure| failure.names_an_error().then(Extent::default),

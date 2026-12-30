@@ -114,7 +114,10 @@ fn reasons(case: &Case, status: Status, waits: &Waits, rule: Responsibility) -> 
         (Status::Unestablished, _) if ends.iter().any(|end| is_unnamed(end.entry)) => {
             vec![message!("view.case.who.unnamed_prepared")]
         }
-        (Status::Unestablished, Responsibility::OneOf { unknown, .. }) => {
+        (
+            Status::Unestablished,
+            Responsibility::OneOf { unknown, .. } | Responsibility::Unnamed { missing: unknown },
+        ) => {
             vec![words::status(status), why_nobody_is_named(&case.participants).map_or_else(unknown, |(_, why)| why)]
         }
         (Status::Unestablished, Responsibility::Nobody { reason }) => vec![reason()],

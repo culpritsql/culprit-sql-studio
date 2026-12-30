@@ -683,8 +683,11 @@ fn joined_part(known: &ResponsiblePart, later: &ResponsiblePart) -> Result<Respo
     if let Some(object) = object {
         part = part.on(object)?;
     }
-    match value {
-        Some(value) => part.at(value),
+    if let Some(value) = value {
+        part = part.at(value)?;
+    }
+    match known.used().or(later.used()) {
+        Some(used) => part.reached(used),
         None => Ok(part),
     }
 }

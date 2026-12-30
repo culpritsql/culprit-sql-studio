@@ -21,7 +21,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::WorkerPressure,
         Category::Configuration,
-        culprit_check_kit::who::WORKERS,
+        culprit_check_kit::who::WORKER_SETTING,
         &[Requirement::RoomForRequests],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.worker_pressure.info.title"),

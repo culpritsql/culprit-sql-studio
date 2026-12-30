@@ -57,6 +57,10 @@ mod tests {
     };
     use culprit_yugabyte_portable::reports::TerminationReason;
 
+    fn full_node(node: &str) -> FullNode {
+        FullNode { node: node.into(), used: culprit_model::Counter::new(100), limit: culprit_model::Counter::new(100) }
+    }
+
     #[test]
     fn the_next_crash_on_a_node_is_the_same_trouble_and_a_full_node_lasts() {
         let ended = |node: &str, reason, at: &str| {
@@ -76,13 +80,13 @@ mod tests {
         let too_large = |node: &str| YugabyteDiagnosticIncident::TempFileLimit(TooLargeFiles { node: node.into() });
         assert_eq!(too_large("a").recovery_policy(), IncidentRecovery::Moment(OldMoment::ShownElsewhere(())));
         assert_ne!(too_large("a").happens_to(), too_large("b").happens_to());
-        let full = YugabyteDiagnosticIncident::TserverMemoryLimit(FullNode { node: "a".into() });
+        let full = YugabyteDiagnosticIncident::TserverMemoryLimit(full_node("a"));
         assert_eq!(full.recovery_policy(), IncidentRecovery::Listed(AfterRestart::GoesOn));
     }
 
     #[test]
     fn a_full_node_opens_an_incident_only_with_its_own_metrics() {
-        let full = YugabyteDiagnosticIncident::TserverMemoryLimit(FullNode { node: "a".into() });
+        let full = YugabyteDiagnosticIncident::TserverMemoryLimit(full_node("a"));
         let metrics = |source: &str, node: &str| NativeRecordIdentity::Operational {
             source: source.into(),
             key: culprit_model::NativeIdentity::new(node).qualified("node", node).key().unwrap(),

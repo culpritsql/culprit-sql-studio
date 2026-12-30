@@ -9,6 +9,7 @@ use culprit_check_kit::{
 use culprit_model::{MeasurementScope, Result, ids::valid_evidence_key};
 use culprit_protocol::{
     CollectionTarget,
+    derived_diagnosis::responsibility::NamedPart,
     diagnostic_revision::Moment,
     own_rows::{OwnRows, RowView},
 };
@@ -127,6 +128,11 @@ where
 
     fn moment(_: &PostgresOriginalCondition, row: &RowView<'_, Self, Row>) -> Option<Moment> {
         <Self as OwnConditions<Source, Row>>::logged_at(row)
+    }
+
+    /// An entry of the log says it as a failure.
+    fn names(_: &PostgresOriginalCondition, _: &RowView<'_, Self, Row>) -> Vec<NamedPart> {
+        Vec::new()
     }
 
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment> {

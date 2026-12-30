@@ -11,7 +11,6 @@ pub const MEMORY: Responsibility = Responsibility::OneOf {
         Suspect::Statement(StatementEvidence::StatementReservation),
         Suspect::Session(Role::Holder),
         Suspect::Session(Role::Contributor),
-        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
     ],
     unknown: || message!("who.mssql.memory"),
 };
@@ -28,12 +27,7 @@ pub const COMPILING: Responsibility = Responsibility::OneOf {
 
 /// The service slows down writes to the log.
 pub const LOG_RATE: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Session(Role::Contributor),
-    ],
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
     unknown: || message!("who.mssql.log_rate"),
 };
 
@@ -42,7 +36,6 @@ pub const PAGE: Responsibility = Responsibility::OneOf {
     who: &[
         Suspect::Statement(StatementEvidence::RunningTask),
         Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
         Suspect::Session(Role::Holder),
     ],
     unknown: || message!("who.mssql.page"),
@@ -53,7 +46,6 @@ pub const OUT_OF_MEMORY: Responsibility = Responsibility::OneOf {
     who: &[
         Suspect::Statement(StatementEvidence::StatementReservation),
         Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
         Suspect::Session(Role::Contributor),
     ],
     unknown: || message!("who.mssql.out_of_memory"),
@@ -61,11 +53,7 @@ pub const OUT_OF_MEMORY: Responsibility = Responsibility::OneOf {
 
 /// An event session recorded a failure. If the statement didn't get a lock, whoever held that lock is responsible.
 pub const RECORDED_EVENT: Responsibility = Responsibility::OneOf {
-    who: &or_had_the_lock::<3, 9>([
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
-        Suspect::Session(Role::IntermediateBlocker),
-        Suspect::Session(Role::Contributor),
-    ]),
+    who: &or_had_the_lock::<2, 8>([Suspect::Session(Role::IntermediateBlocker), Suspect::Session(Role::Contributor)]),
     unknown: || message!("who.mssql.event"),
 };
 
@@ -84,7 +72,6 @@ pub const TEMPORARY_SPACE: Responsibility = Responsibility::OneOf {
 /// A replica no longer gets data.
 pub const SUSPENDED_MOVEMENT: Responsibility = Responsibility::OneOf {
     who: &[
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
         Suspect::Session(Role::Contributor),
     ],

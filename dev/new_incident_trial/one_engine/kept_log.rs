@@ -8,9 +8,11 @@ use crate::{
 use culprit_check_kit::{
     declared_incident::CaseWords,
     incident_limit::{Extent, IncidentLimit},
+    named_parts::Names,
 };
-use culprit_model::{Counter, message};
+use culprit_model::{Counter, derived_diagnosis::DerivedPartKind, message};
 use culprit_protocol::{
+    derived_diagnosis::responsibility::{PartEvidence, PartName, Responsibility, Suspect},
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::{Asks, First, Opener},
 };
@@ -24,7 +26,15 @@ impl RecordedCase for KeptLog {
         asks: Asks::OwnReport,
         // A log waits for its next backup all the time. Chosen, not measured.
         limit: IncidentLimit::Bytes(100 << 30),
-        responsible: crate::who::LOG_REUSE,
+        responsible: Responsibility::OneOf {
+            who: &[Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported)],
+            unknown: || message!("who.mssql.log_reuse"),
+        },
+        names: &[Names::Part {
+            kind: DerivedPartKind::Maintenance,
+            shown_by: PartEvidence::EngineReported,
+            name: |log| log.reuse_wait.as_deref().map(PartName::new),
+        }],
         over: IncidentRecovery::Listed(AfterRestart::GoesOn),
         shown_by: |log| {
             let kept = is_the_log(log) && log.reuse_wait.as_deref().is_some_and(|reason| reason != "NOTHING");

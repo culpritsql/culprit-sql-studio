@@ -432,7 +432,7 @@ def binding_owners():
             PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
             PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
             PostgresSubtransactionCache PostgresTransactionMetadata
-            TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics TimescaleRunIdentity TimescaleRunDiagnostics
+            TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics TimescaleRefreshJob TimescaleRunIdentity TimescaleRunDiagnostics
             TransactionMetadataAnswer TransactionMetadataReport
             PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresOriginalCondition PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
             PostgresPrerequisite PostgresAnswer TransactionMetadataContinuation

@@ -1,16 +1,21 @@
 //! SQL Agent retains separate history rows for a job outcome and each executed step.
-use super::{AgentObservation, AgentRowRef, AgentSampleRef, JOBS, MssqlAgentHistory, MssqlAgentJobsMetadata};
+use super::{
+    AgentObservation, AgentRowRef, AgentSampleRef, JOBS, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobsMetadata,
+};
 use crate::diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily};
 use chrono::{NaiveDateTime, TimeDelta};
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::NamesPart,
 };
 use culprit_model::{
-    JobExecutionStatus, MeasurementScope, ObservationBounds, SharedResourceKind, i18n::MessageValue, message,
+    JobExecutionStatus, MeasurementScope, NativeIdentity, ObservationBounds, SharedResourceKind,
+    derived_diagnosis::DerivedPartKind, i18n::MessageValue, message,
 };
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{GoodRun, IncidentRecovery, Moment, WorkRow},
     recipes::{Asks, First, Opener},
     scheduler::SchedulerOriginal,
@@ -34,6 +39,10 @@ pub fn measurement(target: &CollectionTarget, partition: &SourcePartition, sourc
 pub struct FailedRun {
     pub job: String,
     pub run: String,
+    /// The history names a job only by its number. `None` if the list of the jobs doesn't have it any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
 }
 
 impl DeclaredCase for FailedRun {
@@ -42,11 +51,16 @@ impl DeclaredCase for FailedRun {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the job's own retries are over"),
         responsible: crate::who::AGENT_JOB,
+        names: &[NamesPart {
+            kind: DerivedPartKind::Job,
+            shown_by: PartEvidence::EngineReported,
+            name: |case| Some(PartName::new(case.shown_name()).identified(NativeIdentity::new(&case.job))),
+        }],
         over: IncidentRecovery::FailedRun { listed_in: JOBS, ended: HappenedAt::OnItsRow(MssqlAgentHistory::moment) },
         shown_by: |case| MssqlAgentHistory::valid_run(&case.job, &case.run).then(Extent::default),
         words: CaseWords {
             title: |case| {
-                message!("incident.native.agent.failure", job = &case.job, run = MessageValue::name(&case.run))
+                message!("incident.native.agent.failure", job = case.shown_name(), run = MessageValue::name(&case.run))
             },
             next_step: |_| message!("incident.native.agent.next"),
             verify: |_| message!("incident.native.job.verify"),
@@ -77,7 +91,13 @@ impl IncidentCase for FailedRun {
 
 impl From<&MssqlAgentHistory> for FailedRun {
     fn from(run: &MssqlAgentHistory) -> Self {
-        Self { job: run.job_id.clone(), run: run.instance_id.clone() }
+        Self { job: run.job_id.clone(), run: run.instance_id.clone(), name: None }
+    }
+}
+
+impl FailedRun {
+    fn shown_name(&self) -> &str {
+        self.name.as_ref().unwrap_or(&self.job)
     }
 }
 
@@ -124,13 +144,32 @@ impl AgentOriginal<'_> {
         self.run_that_ended(row, JobExecutionStatus::Failed)
     }
 
+    /// The runs that these rows show together, each with the place of its row. Only the list of the jobs has their names.
+    pub fn failed_runs<'row, Row: AgentObservation + 'row>(
+        &self,
+        rows: impl Iterator<Item = (usize, &'row Row)> + Clone,
+    ) -> Vec<(usize, FailedRun)> {
+        let listed = rows.clone().filter_map(|(_, row)| self.listed(row)).map(|job| (&job.job_id, &job.name));
+        let names: BTreeMap<_, _> = listed.collect();
+        let failed = |(place, row)| {
+            let run = FailedRun::from(self.failed_run(row)?);
+            let name = names.get(&run.job).map(|name| name.to_string());
+            Some((place, FailedRun { name, ..run }))
+        };
+        rows.filter_map(failed).collect()
+    }
+
+    fn listed<'row>(&self, row: &'row impl AgentObservation) -> Option<&'row MssqlAgentJob> {
+        let sample = self.accepted(row)?;
+        let AgentRowRef::Job(job) = sample.row else { return None };
+        job.key().is_ok_and(|key| key == sample.key).then_some(job)
+    }
+
     /// The list of the jobs has each of them, and the history has every run with its outcome. A step that went well says
     /// nothing about the job either.
     pub fn work<'row>(&self, row: &'row impl AgentObservation) -> Option<(&'row str, WorkRow)> {
-        let sample = self.accepted(row)?;
-        if let AgentRowRef::Job(job) = sample.row {
-            let is_its_row = job.key().is_ok_and(|key| key == sample.key);
-            return is_its_row.then_some((&job.job_id, WorkRow { is_listed: true, went_well: None }));
+        if let Some(job) = self.listed(row) {
+            return Some((&job.job_id, WorkRow { is_listed: true, went_well: None }));
         }
         let run = self.run_that_ended(row, JobExecutionStatus::Succeeded)?;
         Some((&run.job_id, WorkRow { is_listed: false, went_well: Some(GoodRun::Listed(run.moment()?)) }))
@@ -194,21 +233,42 @@ mod tests {
 
     const AT: &str = "2026-12-30T08:00:00Z";
 
-    struct Row {
-        key: String,
-        run: MssqlAgentHistory,
+    enum Row {
+        Run(MssqlAgentHistory, String),
+        Job(MssqlAgentJob, String),
     }
 
     impl AgentObservation for Row {
         fn agent_sample(&self) -> Option<AgentSampleRef<'_>> {
-            Some(AgentSampleRef { source: HISTORY, key: &self.key, row: AgentRowRef::History(&self.run) })
+            Some(match self {
+                Self::Run(run, key) => AgentSampleRef { source: HISTORY, key, row: AgentRowRef::History(run) },
+                Self::Job(job, key) => AgentSampleRef { source: JOBS, key, row: AgentRowRef::Job(job) },
+            })
         }
     }
 
-    fn row(step_id: &str, run_status: i32) -> Row {
-        let run = MssqlAgentHistory {
+    const JOB: &str = "aa100000-0000-0000-0000-000000000001";
+
+    fn listed(job_id: &str, name: &str) -> Row {
+        let job = MssqlAgentJob {
             observed_at: UtcInstant::parse(AT).unwrap(),
-            job_id: "aa100000-0000-0000-0000-000000000001".into(),
+            job_id: job_id.into(),
+            name: name.into(),
+            enabled: true,
+            start_step_id: "1".into(),
+            version_number: "1".into(),
+            created_without_offset: None,
+            modified_without_offset: None,
+            activity: None,
+        };
+        let key = job.key().unwrap();
+        Row::Job(job, key)
+    }
+
+    fn history(step_id: &str, run_status: i32) -> MssqlAgentHistory {
+        MssqlAgentHistory {
+            observed_at: UtcInstant::parse(AT).unwrap(),
+            job_id: JOB.into(),
             instance_id: "41".into(),
             record_before: None,
             step_id: step_id.into(),
@@ -221,8 +281,30 @@ mod tests {
             sql_severity: "0".into(),
             retries_attempted: "0".into(),
             reported_server: None,
+        }
+    }
+
+    fn row(step_id: &str, run_status: i32) -> Row {
+        let run = history(step_id, run_status);
+        let key = run.key().unwrap();
+        Row::Run(run, key)
+    }
+
+    #[test]
+    fn a_failed_run_has_the_name_that_the_list_of_the_jobs_gives_its_job() {
+        let metadata = metadata(8);
+        let original = AgentOriginal { metadata: &metadata, bounds: ObservationBounds::new(AT, AT).unwrap() };
+        let named = |jobs: &[Row]| {
+            let run = row("0", 0);
+            let rows = std::iter::once(&run).chain(jobs).enumerate();
+            let mut failed = original.failed_runs(rows);
+            assert_eq!(failed.len(), 1);
+            failed.remove(0).1.name
         };
-        Row { key: run.key().unwrap(), run }
+        let another = "aa100000-0000-0000-0000-000000000002";
+        let jobs = [listed(another, "Hourly load"), listed(JOB, "Nightly load")];
+        assert_eq!(named(&jobs).as_deref(), Some("Nightly load"));
+        assert_eq!(named(&jobs[..1]), None, "somebody deleted the job");
     }
 
     #[test]
@@ -248,7 +330,7 @@ mod tests {
             run_time: start.into(),
             run_duration: seconds.into(),
             reported_server: Some("SQL01".into()),
-            ..row(step_id, 0).run
+            ..history(step_id, 0)
         };
         let run = MssqlAgentHistory { record_before: Some("12".into()), ..record("0", "14", "235955", "8") };
         let other_job = "56644321-0000-4000-8000-000000000001".into();
@@ -304,7 +386,7 @@ mod tests {
 
     #[test]
     fn the_record_before_another_has_a_smaller_number() {
-        let run = |before: Option<&str>| MssqlAgentHistory { record_before: before.map(Into::into), ..row("0", 0).run };
+        let run = |before: Option<&str>| MssqlAgentHistory { record_before: before.map(Into::into), ..history("0", 0) };
         assert_eq!(run(None).instance_id, "41");
         assert!([None, Some("1"), Some("40")].iter().all(|before| run(*before).is_valid()));
         for before in ["41", "42", "0", "-1", "040", "none"] {

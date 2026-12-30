@@ -3,7 +3,7 @@ use crate::{
     backend_activity::BackendPoint,
     operational::{ARCHIVER_SOURCE, CounterReadContext, decode_values},
     replication::slot_source,
-    timescale::jobs::evidence::{TimescaleContinuousAggregate, TimescaleJobPoint},
+    timescale::jobs::evidence::{TimescaleContinuousAggregate, TimescaleJobPoint, TimescaleJobState},
 };
 use culprit_model::{
     DatabaseIdentity, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage,
@@ -39,6 +39,7 @@ fn snapshot(dataset: DatasetFields<PostgresDataset>, name: &str) -> Source {
 enum Point<'a> {
     Counters(&'a NativeCounterSet),
     Aggregate(&'a TimescaleContinuousAggregate),
+    Job(&'a TimescaleJobState),
 }
 
 struct Record<'a> {
@@ -62,15 +63,19 @@ impl StoredRow for Record<'_> {
     fn shared_body(&self) -> Option<SharedBody<'_>> {
         match self.point {
             Point::Counters(point) => Some(SharedBody::Counters(point)),
-            Point::Aggregate(_) => None,
+            Point::Aggregate(_) | Point::Job(_) => None,
         }
     }
 }
 
 impl SchedulerRow for Record<'_> {
     fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)> {
-        let Point::Aggregate(point) = self.point else { return None };
-        Some((self.header.source.as_str(), &self.header.key, TimescaleJobPoint::Aggregate(point)))
+        let point = match self.point {
+            Point::Counters(_) => return None,
+            Point::Aggregate(point) => TimescaleJobPoint::Aggregate(point),
+            Point::Job(point) => TimescaleJobPoint::State(point),
+        };
+        Some((self.header.source.as_str(), &self.header.key, point))
     }
 }
 

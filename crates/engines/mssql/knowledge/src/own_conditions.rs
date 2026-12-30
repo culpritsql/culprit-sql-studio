@@ -22,6 +22,7 @@ use culprit_model::{MeasurementScope, Result};
 use culprit_protocol::{
     CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
     activity::{ActivityFocusSource, ActivityIndex, ActivityLock, RequestPoint, RequestSession},
+    derived_diagnosis::responsibility::NamedPart,
     diagnostic_revision::Moment,
     own_rows::{RowSource, RowView, StoredRow},
 };
@@ -165,6 +166,10 @@ where
 
     fn moment(condition: &MssqlOriginalCondition, row: &RowView<'_, Self, Row>) -> Option<Moment> {
         condition.moment_in(row.own?)
+    }
+
+    fn names(condition: &MssqlOriginalCondition, row: &RowView<'_, Self, Row>) -> Vec<NamedPart> {
+        row.own.map(|fact| condition.names_in(fact)).unwrap_or_default()
     }
 
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment> {

@@ -121,6 +121,7 @@ impl RecordedCase for WorkerQueue {
         asks: Asks::Reads(&["mssql.worker-starvation"]),
         limit: IncidentLimit::Wait(WaitLimit::WAIT),
         responsible: culprit_check_kit::who::WORKERS,
+        names: &[],
         // The queue ends with the process.
         over: IncidentRecovery::CompleteScope(AfterRestart::Over),
         shown_by: |waiting| (waiting.count? > 0).then(|| waiting.clone()),

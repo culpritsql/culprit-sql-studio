@@ -28,6 +28,7 @@ impl DeclaredCase for NonPrimary {
         asks: Asks::OwnReport,
         limit: NO_QUERIES,
         responsible: crate::who::CLUSTER,
+        names: &[],
         over: IncidentRecovery::CompleteScope(RESTARTED),
         shown_by: |_| Some(Extent::default()),
         words: CaseWords {
@@ -47,6 +48,7 @@ impl DeclaredCase for Disconnected {
         asks: Asks::OwnReport,
         limit: NO_QUERIES,
         responsible: crate::who::CLUSTER,
+        names: &[],
         over: IncidentRecovery::CompleteScope(RESTARTED),
         shown_by: |_| Some(Extent::default()),
         words: CaseWords {

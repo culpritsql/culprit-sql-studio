@@ -133,6 +133,7 @@ impl DeclaredCase for MysqlDigestRegression {
         asks: Asks::OwnReport,
         limit: IncidentLimit::SLOWER,
         responsible: culprit_check_kit::who::MEASURED_STATEMENT,
+        names: &[],
         // A statement can stay slow.
         over: IncidentRecovery::Compared(AfterRestart::GoesOn),
         shown_by: |regression| regression.windows().map(|_| regression.more_time()),

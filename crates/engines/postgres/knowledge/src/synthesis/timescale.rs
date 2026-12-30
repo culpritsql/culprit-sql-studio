@@ -84,10 +84,8 @@ impl CaptureContext for TimescalePolicyCatalog<'_> {
         let current = self.definitions.get(run.job).and_then(Option::as_ref);
         let current_advice = if let Some(definition) = current {
             definition.attach(out, reference(definition.position)?);
-            if is_refresh(&definition.state.procedure)
-                && let Some(view) = &definition.state.hypertable
-                && let Some(Some(aggregate)) = self.aggregates.get(&(view.schema.as_str(), view.name.as_str()))
-            {
+            let of_this_job = |aggregate: &&Aggregate<'_>| aggregate.point.is_refreshed_by(definition.state);
+            if let Some(aggregate) = self.aggregates.values().flatten().find(of_this_job) {
                 aggregate.attach_pending(out, reference)?;
             }
             policy(&definition.state.procedure)
@@ -138,14 +136,14 @@ impl Definition<'_> {
                 "incident.timescale.policy.current_table",
                 job = &state.job_id,
                 at = MessageValue::Timestamp(state.observed_at.clone()),
-                name = qualified(&state.procedure),
-                table = qualified(table)
+                name = state.procedure.qualified(),
+                table = table.qualified()
             ),
             None => message!(
                 "incident.timescale.policy.current",
                 job = &state.job_id,
                 at = MessageValue::Timestamp(state.observed_at.clone()),
-                name = qualified(&state.procedure)
+                name = state.procedure.qualified()
             ),
         };
         out.claim(DerivedClaimKind::Observed, detail);
@@ -158,7 +156,7 @@ impl Definition<'_> {
 }
 
 fn reported_procedure(reported: &TimescaleReportedJobProcedure) -> Message {
-    let name = qualified(&reported.label);
+    let name = reported.label.qualified();
     match reported.origin {
         TimescaleJobProcedureOrigin::Stored => message!("incident.timescale.policy.stored", name = name),
         TimescaleJobProcedureOrigin::StoredOrCurrent => message!("incident.timescale.policy.coalesced", name = name),
@@ -166,20 +164,8 @@ fn reported_procedure(reported: &TimescaleReportedJobProcedure) -> Message {
     }
 }
 
-fn qualified(procedure: &TimescaleJobProcedure) -> String {
-    format!("{}.{}", procedure.schema, procedure.name)
-}
-
-fn is_refresh(procedure: &TimescaleJobProcedure) -> bool {
-    extension_policy(procedure) && procedure.name == "policy_refresh_continuous_aggregate"
-}
-
-fn extension_policy(procedure: &TimescaleJobProcedure) -> bool {
-    matches!(procedure.schema.as_str(), "_timescaledb_functions" | "_timescaledb_internal")
-}
-
 fn policy(procedure: &TimescaleJobProcedure) -> Option<Message> {
-    if !extension_policy(procedure) {
+    if !procedure.is_of_the_extension() {
         return None;
     }
     Some(match procedure.name.as_str() {
@@ -195,7 +181,7 @@ fn policy(procedure: &TimescaleJobProcedure) -> Option<Message> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_refresh, policy, qualified};
+    use super::policy;
     use crate::timescale::jobs::evidence::TimescaleJobProcedure;
 
     #[test]
@@ -204,13 +190,13 @@ mod tests {
             schema: "_timescaledb_internal".into(),
             name: "policy_refresh_continuous_aggregate".into(),
         };
-        assert_eq!(qualified(&refresh), "_timescaledb_internal.policy_refresh_continuous_aggregate");
-        assert!(is_refresh(&refresh));
+        assert_eq!(refresh.qualified(), "_timescaledb_internal.policy_refresh_continuous_aggregate");
+        assert!(refresh.is_refresh());
         assert!(policy(&refresh).is_some());
 
         let user_proc =
             TimescaleJobProcedure { schema: "app".into(), name: "policy_refresh_continuous_aggregate".into() };
-        assert!(!is_refresh(&user_proc));
+        assert!(!user_proc.is_refresh());
         assert!(policy(&user_proc).is_none());
     }
 }

@@ -187,6 +187,10 @@ macro_rules! recorded_troubles {
             ),
             "no single row shows this kind, so none has its time",
         );)+
+        $(const _: () = assert!(
+            <$($case)? $($empty)? as $crate::recorded_troubles::RecordedCase>::KIND.names.is_empty(),
+            "no single row shows this kind, so none can name a part",
+        );)+
 
         impl $name {
             /// What opens a case of each kind, and what the collector asks about it.
@@ -228,6 +232,23 @@ macro_rules! recorded_troubles {
                 $crate::recorded_troubles::all_over([
                     $($crate::recorded_troubles::is_over_by::<$($row_case)? $($row_empty)?, _, _, _>(family, fact)),+
                 ])
+            }
+
+            /// The parts that the row names as responsible for this trouble.
+            pub fn names_in<Request, Source, Row>(
+                &self,
+                fact: &$crate::facts::MssqlFact<Request, Source, Row>,
+            ) -> Vec<::culprit_protocol::derived_diagnosis::responsibility::NamedPart> {
+                use $crate::recorded_troubles::{RecordedCase, ShownByRow};
+                match self {
+                    $(Self::$variant { .. } => Vec::new(),)+
+                    $(Self::$row { .. } => {
+                        let names = <$($row_case)? $($row_empty)? as RecordedCase>::KIND.names;
+                        <$($row_case)? $($row_empty)? as ShownByRow>::row(fact)
+                            .map(|seen| ::culprit_check_kit::named_parts::named_by(names, seen))
+                            .unwrap_or_default()
+                    }),+
+                }
             }
 
             /// When the row says that this trouble happened.

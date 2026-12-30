@@ -2,8 +2,10 @@
 //! distributed query that got slower.
 use super::*;
 use crate::{evidence::async_failures::AsyncInsertStatus, questions::RECORDED_EXECUTION, who};
-use culprit_check_kit::incident_limit::IncidentLimit;
+use culprit_check_kit::{incident_limit::IncidentLimit, named_parts::NamesPart};
+use culprit_model::derived_diagnosis::DerivedPartKind;
 use culprit_protocol::{
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::Asks,
 };
@@ -20,7 +22,15 @@ pub const MUTATION_FAILURE: ClickHouseKind = ClickHouseKind {
     asks: Asks::OwnReport,
     // The server tries it again by itself.
     limit: IncidentLimit::STILL_FAILS,
-    responsible: who::REPLICATION,
+    responsible: who::MUTATION,
+    names: &[NamesPart {
+        kind: DerivedPartKind::Maintenance,
+        shown_by: PartEvidence::EngineReported,
+        name: |row| {
+            let ClickHouseObservation::Mutation(row) = row else { return None };
+            Some(PartName::new(&row.mutation_id).on(format!("{}.{}", row.database, row.table)))
+        },
+    }],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         let ClickHouseObservation::Mutation(row) = row else { return None };
@@ -42,6 +52,7 @@ pub const REPLICA_SESSION_EXPIRED: ClickHouseKind = ClickHouseKind {
     // After a restart of Keeper, a replica needs a moment for its new session.
     limit: IncidentLimit::STILL_FAILS,
     responsible: who::CLUSTER,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::Over),
     shown_by: |row| replica(row, |row| row.is_session_expired == 1),
     words: InClickHouse {
@@ -59,6 +70,7 @@ pub const REPLICA_READ_ONLY: ClickHouseKind = ClickHouseKind {
     // After a restart of Keeper, a replica needs a moment for its new session.
     limit: IncidentLimit::STILL_FAILS,
     responsible: who::CLUSTER,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| replica(row, |row| row.is_session_expired != 1 && row.is_readonly == 1),
     words: InClickHouse {
@@ -75,6 +87,7 @@ pub const REPLICA_DELAY: ClickHouseKind = ClickHouseKind {
     asks: Asks::OwnReport,
     limit: IncidentLimit::Decided("the replica is behind by its own limit"),
     responsible: who::REPLICATION,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         // One that takes no writes is of a kind that comes before this one.
@@ -103,6 +116,7 @@ pub const REPLICATION_RETRY: ClickHouseKind = ClickHouseKind {
     // The server tries it again by itself.
     limit: IncidentLimit::STILL_FAILS,
     responsible: who::REPLICATION,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         let ClickHouseObservation::ReplicationTask(row) = row else { return None };
@@ -123,6 +137,7 @@ pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
     asks: Asks::OwnReport,
     limit: IncidentLimit::Once("rows don't reach the other nodes"),
     responsible: who::REPLICATION,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         let ClickHouseObservation::DistributedQueue(row) = row else { return None };
@@ -145,6 +160,7 @@ pub const ASYNC_INSERT_FAILURE: ClickHouseKind = ClickHouseKind {
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
     responsible: who::FAILED_QUERY,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         let ClickHouseObservation::AsyncInsert(row) = row else { return None };
@@ -165,6 +181,7 @@ pub const MATERIALIZED_VIEW_FAILURE: ClickHouseKind = ClickHouseKind {
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
     responsible: who::FAILED_QUERY,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         let ClickHouseObservation::ViewEvent(row) = row else { return None };
@@ -184,6 +201,7 @@ pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
     responsible: culprit_check_kit::who::MEASURED_STATEMENT,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         let ClickHouseObservation::ViewEvent(row) = row else { return None };
@@ -203,6 +221,7 @@ pub const DISTRIBUTED_QUERY_REGRESSION: ClickHouseKind = ClickHouseKind {
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SLOWER,
     responsible: culprit_check_kit::who::MEASURED_STATEMENT,
+    names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         let ClickHouseObservation::DistributedRegression(row) = row else { return None };

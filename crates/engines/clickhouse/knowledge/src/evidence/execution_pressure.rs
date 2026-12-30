@@ -71,6 +71,7 @@ const fn execution(
         asks: RECORDED_EXECUTION,
         limit: IncidentLimit::SAME_EVENT,
         responsible,
+        names: &[],
         over: IncidentRecovery::Listed(after_restart),
         shown_by,
         words: InClickHouse { title, next_step, severity: Severity::Medium, of_the_node: false, by_the_query },

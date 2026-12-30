@@ -52,7 +52,7 @@ mod tests {
     };
 
     fn failed(job: &str, run: &str) -> MssqlDiagnosticIncident {
-        MssqlDiagnosticIncident::AgentJobFailed(FailedRun { job: job.into(), run: run.into() })
+        MssqlDiagnosticIncident::AgentJobFailed(FailedRun { job: job.into(), run: run.into(), name: None })
     }
 
     #[test]

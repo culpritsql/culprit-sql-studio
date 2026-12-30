@@ -42,6 +42,7 @@ pub mod index_findings;
 pub mod index_remedy;
 pub mod lock_advice;
 pub mod maintenance;
+pub mod named_parts;
 pub mod outlook;
 pub mod own_catalog;
 pub mod own_checks;
