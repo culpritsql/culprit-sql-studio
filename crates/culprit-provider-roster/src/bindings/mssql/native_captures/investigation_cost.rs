@@ -169,6 +169,10 @@ async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'
             value["stopped"] = json!(stopped);
             value["sources"] = json!(description.observation.snapshot().map(|snapshot| &snapshot.sources));
             value["activity"] = json!(description.observation.activity().map(|activity| &activity.coverage));
+            // Without a row, or with fewer of them, these say why.
+            value["chain"] = json!(description.observation.focused_blocking_result().map(
+                |(_, found)| json!({"request": found.binding, "at_the_end": found.request_end, "missing": found.chain.missing}),
+            ));
         }
         Err(error) => {
             let pressure = error.diagnostic().and_then(|diagnostic| diagnostic.pressure.clone());
