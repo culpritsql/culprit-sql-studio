@@ -125,7 +125,7 @@ impl RecordedCase for WorkerQueue {
         // The queue ends with the process.
         over: IncidentRecovery::CompleteScope(AfterRestart::Over),
         shown_by: |waiting| (waiting.count? > 0).then(|| waiting.clone()),
-        words: RecordedWords::ItsReport { title: Some(|| message!("view.worker_starvation.question")) },
+        words: RecordedWords::ItsReport { title: |_| message!("view.worker_starvation.question") },
     };
     const FAMILY: Option<IncidentFamily> = Some(IncidentFamily::WorkerQueues);
 

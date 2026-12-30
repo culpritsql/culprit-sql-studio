@@ -12,10 +12,10 @@ use crate::{
 use culprit_check_kit::{
     incident_limit::{DeclaredTrouble, LoggedFailure},
     named_parts::named_by,
-    own_conditions::{ConditionFamily, ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
+    own_conditions::{ConditionFamily, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::{IncidentRead, Recorded},
 };
-use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, locate_error};
+use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, i18n::Message, locate_error};
 use culprit_protocol::{
     CollectionDescriptionFields, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
     derived_diagnosis::responsibility::Named,
@@ -70,9 +70,9 @@ impl KnownCondition for ClickhouseCondition {
         condition.declared()
     }
 
-    fn title(&self) -> ConditionTitle {
+    fn title(&self) -> Message {
         let Self::Recorded(condition) = self;
-        ConditionTitle::Own(condition.investigation_label())
+        condition.investigation_label()
     }
 
     fn group_namespace(&self) -> Option<&'static str> {

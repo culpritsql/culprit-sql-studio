@@ -320,6 +320,7 @@ keys = [
   "view.dashboard.storage.file.log",
   "view.jobs.execution.event.active_detail",
   "view.jobs.execution.event.active_title",
+  "view.memory_failures.incident",
   "view.memory_failures.invalid_capture",
   "view.memory_failures.limit.attribution",
   "view.memory_failures.limit.clock",

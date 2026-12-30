@@ -9,7 +9,7 @@ use crate::{dataset::IncidentFamily, facts::MssqlFact};
 use culprit_check_kit::{
     declared_incident::{CaseWords, DeclaredIncident},
     incident_limit::{DeclaredTrouble, Extent},
-    own_conditions::{ConditionTitle, RecordedMeaning},
+    own_conditions::RecordedMeaning,
 };
 use culprit_model::i18n::Message;
 use culprit_protocol::{diagnostic_revision::Moment, recipes::Trigger};
@@ -18,8 +18,8 @@ use culprit_protocol::{diagnostic_revision::Moment, recipes::Trigger};
 pub enum RecordedWords<Case> {
     /// The report about the same rows explains it.
     ItsReport {
-        /// What the case is called. `None` for the words that every engine shares.
-        title: Option<fn() -> Message>,
+        /// What the case is called.
+        title: fn(&Case) -> Message,
     },
     Own(CaseWords<Case>),
 }
@@ -111,7 +111,7 @@ pub trait KnownRecord {
     fn is_valid(&self) -> bool;
     fn happens_to(&self) -> Option<Vec<&str>>;
     fn group_namespace(&self) -> Option<&'static str>;
-    fn title(&self) -> ConditionTitle;
+    fn title(&self) -> Message;
     /// `None` if a report explains it.
     fn meaning(&self) -> Option<RecordedMeaning>;
 }
@@ -142,11 +142,10 @@ impl<Case: RecordedCase> KnownRecord for Case {
         RecordedCase::group_namespace(self)
     }
 
-    fn title(&self) -> ConditionTitle {
+    fn title(&self) -> Message {
         match Self::KIND.words {
-            RecordedWords::ItsReport { title: None } => ConditionTitle::Other,
-            RecordedWords::ItsReport { title: Some(title) } => ConditionTitle::Own(title()),
-            RecordedWords::Own(words) => ConditionTitle::Own((words.title)(self)),
+            RecordedWords::ItsReport { title } => title(self),
+            RecordedWords::Own(words) => (words.title)(self),
         }
     }
 

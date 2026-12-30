@@ -152,7 +152,7 @@ impl RecordedCase for CleanupBoundary {
             let age = horizon.oldest_confirmed.as_ref()?.age_seconds;
             Some(Extent::lasting(age.map(|age| Duration::from_secs(age.get()))))
         },
-        words: RecordedWords::ItsReport { title: Some(|| message!("view.tempdb_question.question")) },
+        words: RecordedWords::ItsReport { title: |_| message!("view.tempdb_question.question") },
     };
     const FAMILY: Option<IncidentFamily> = Some(IncidentFamily::Cleanup);
 

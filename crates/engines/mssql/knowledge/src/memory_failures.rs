@@ -182,7 +182,7 @@ impl RecordedCase for OutOfMemory {
             Moment::on_the_servers_clock(Some(&event.event_time_without_offset))
         }))),
         shown_by: |_| Some(Extent::default()),
-        words: RecordedWords::ItsReport { title: None },
+        words: RecordedWords::ItsReport { title: |_| culprit_model::message!("view.memory_failures.incident") },
     };
     const FAMILY: Option<IncidentFamily> = Some(IncidentFamily::MemoryFailures);
 

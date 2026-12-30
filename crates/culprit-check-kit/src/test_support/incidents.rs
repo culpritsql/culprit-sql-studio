@@ -2,7 +2,7 @@
 //! tested by being in it.
 use crate::{
     incident_limit::{CountedFailures, Extent, IncidentLimit},
-    own_conditions::{ConditionTitle, KnownCondition},
+    own_conditions::KnownCondition,
     own_incidents::KnownIncident,
     own_signals::OwnSignal,
     who::LOCK_HOLDER,
@@ -143,9 +143,7 @@ pub fn saved_conditions<Condition, Dataset, Row>(
         let kind = declared.trigger.name();
         says_what_it_must(kind, declared.limit, &declared.responsible);
         assert!(!is_only_in_an_incident(declared.over), "one read shows a {kind}");
-        if let ConditionTitle::Own(title) = saved.title() {
-            titles.add(kind, &title);
-        }
+        titles.add(kind, &saved.title());
         for row in rows {
             let (case, extent, named) =
                 shown_by(*dataset, row).unwrap_or_else(|| panic!("a row of {kind} shows nothing"));

@@ -150,7 +150,7 @@ impl RecordedCase for HeldTemporarySpace {
         // The request's pages in tempdb end with the process.
         over: IncidentRecovery::Listed(AfterRestart::Over),
         shown_by: |held| held.map(|bytes| Extent::of_bytes(Some(bytes))),
-        words: RecordedWords::ItsReport { title: None },
+        words: RecordedWords::ItsReport { title: |_| culprit_model::message!("view.task_space.incident") },
     };
     const FAMILY: Option<IncidentFamily> = Some(IncidentFamily::TaskSpace);
 

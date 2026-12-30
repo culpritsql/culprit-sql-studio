@@ -19,13 +19,6 @@ use culprit_protocol::{
 };
 use std::{collections::BTreeSet, convert::Infallible};
 
-/// What a case about a condition is called.
-pub enum ConditionTitle {
-    Own(Message),
-    /// The words that every engine shares for what has none of its own.
-    Other,
-}
-
 /// What an engine says about a trouble in one of its rows, for the history of a case.
 pub struct RecordedMeaning {
     pub title: Message,
@@ -41,7 +34,8 @@ pub struct RecordedMeaning {
 pub trait KnownCondition {
     fn is_valid(&self) -> bool;
     fn declared(&self) -> DeclaredTrouble;
-    fn title(&self) -> ConditionTitle;
+    /// What a case about it is called. It says what went wrong.
+    fn title(&self) -> Message;
     /// The rows of one read that show the same trouble together. `None` if each row is a trouble of its own.
     fn group_namespace(&self) -> Option<&'static str>;
     /// To what it happens, so that the next read of it shows the same trouble, whatever else has changed in it. `None` if

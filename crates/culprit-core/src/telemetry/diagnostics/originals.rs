@@ -6,17 +6,12 @@ use super::{
     TS, TelemetryRecord, invalid,
 };
 use culprit_check_kit::incident_limit::{DeclaredTrouble, IncidentLimit, RepeatedFailure};
-use culprit_check_kit::own_conditions::ConditionTitle;
 use culprit_checks::{
     deadlocks,
     work_share::incident::{self, HourIncident},
 };
 use culprit_model::{
-    Digest, UtcInstant,
-    i18n::{Message, MessageValue},
-    ids::valid_evidence_key,
-    message,
-    time::ObservationBounds,
+    Digest, UtcInstant, i18n::Message, ids::valid_evidence_key, time::ObservationBounds,
     workload::heavy::HeavyStatement,
 };
 use culprit_protocol::diagnostic_revision::{
@@ -183,12 +178,7 @@ impl DiagnosticOriginalCondition {
     pub fn investigation_label(&self) -> Message {
         match self {
             Self::Provider { incident } => incident.native().title(),
-            Self::Engine(condition) => match condition.known().title() {
-                ConditionTitle::Own(title) => title,
-                ConditionTitle::Other => {
-                    message!("view.incident_history.condition", kind = MessageValue::keyword("other"))
-                }
-            },
+            Self::Engine(condition) => condition.known().title(),
             Self::HeavyStatement { opened } => {
                 incident::title(opened).unwrap_or_else(|| HourIncident::of(opened).declared().title())
             }

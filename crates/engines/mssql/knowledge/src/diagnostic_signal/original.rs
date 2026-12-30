@@ -12,10 +12,10 @@ use crate::{
 };
 use culprit_check_kit::{
     incident_limit::{DeclaredTrouble, Extent, FailureWeight},
-    own_conditions::{ConditionTitle, KnownCondition, OwnCondition, RecordedMeaning},
+    own_conditions::{KnownCondition, OwnCondition, RecordedMeaning},
     sections::failures::RecordedFailure,
 };
-use culprit_model::MeasurementScope;
+use culprit_model::{MeasurementScope, i18n::Message};
 use culprit_protocol::own_failures::OwnFailures;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -54,7 +54,7 @@ impl KnownCondition for MssqlOriginalCondition {
         case.declared(name)
     }
 
-    fn title(&self) -> ConditionTitle {
+    fn title(&self) -> Message {
         self.known().1.title()
     }
 

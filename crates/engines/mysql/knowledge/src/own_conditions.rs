@@ -3,10 +3,10 @@
 use crate::facts::MysqlFact;
 use culprit_check_kit::{
     incident_limit::{DeclaredTrouble, LoggedFailure},
-    own_conditions::{ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
+    own_conditions::{KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::IncidentRead,
 };
-use culprit_model::{MeasurementScope, Result, UtcInstant, ids::valid_evidence_key};
+use culprit_model::{MeasurementScope, Result, UtcInstant, i18n::Message, ids::valid_evidence_key};
 use culprit_protocol::{
     CollectionTarget,
     derived_diagnosis::responsibility::Named,
@@ -39,8 +39,8 @@ impl KnownCondition for MysqlOriginalCondition {
         LoggedFailure::INCIDENT.trouble()
     }
 
-    fn title(&self) -> ConditionTitle {
-        ConditionTitle::Own(LoggedFailure::INCIDENT.title())
+    fn title(&self) -> Message {
+        LoggedFailure::INCIDENT.title()
     }
 
     fn group_namespace(&self) -> Option<&'static str> {

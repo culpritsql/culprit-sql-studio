@@ -107,7 +107,9 @@ impl RecordedCase for LoggedEvent {
         names: &[],
         over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(RecordedAt::Logged)),
         shown_by: |_| Some(Extent::times(1)),
-        words: RecordedWords::ItsReport { title: None },
+        words: RecordedWords::ItsReport {
+            title: |event| culprit_model::message!("native_logs.mssql.incident", error = event.error.as_str()),
+        },
     };
     const FAMILY: Option<IncidentFamily> = None;
 

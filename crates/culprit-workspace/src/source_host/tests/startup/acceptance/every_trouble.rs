@@ -12,7 +12,7 @@ use crate::source_host::tests::startup::{
     product_read::only_incident,
     scripted_server::{Answers, Reply, SLOW_MS, Script, text, with},
 };
-use culprit_check_kit::own_conditions::{ConditionTitle, KnownCondition};
+use culprit_check_kit::own_conditions::KnownCondition;
 use culprit_core::{Observation, facts::EngineFact};
 use culprit_mssql::{
     activity::reads::held::memory,
@@ -249,7 +249,7 @@ async fn each_trouble_that_shows_after_hours_opens_an_incident_that_says_who_is_
 #[tokio::test(start_paused = true)]
 async fn an_error_of_the_server_itself_opens_an_incident_with_its_statement() {
     let server = with_a_log(|_, _, now| ring_of(1, 701, now));
-    Caused { server, hours: 1, title: "Recorded source-observation group", who: suffered_and_nobody_is_known() }
+    Caused { server, hours: 1, title: "SQL Server logged error ", who: suffered_and_nobody_is_known() }
         .tells_its_incident()
         .await;
 }
@@ -298,9 +298,7 @@ async fn each_row_that_shows_a_trouble_opens_an_incident_that_says_who_is_respon
 
         let pages = collector.told_about(SHOP, 2).await;
         let (answer, case) = only_incident(&pages);
-        if let ConditionTitle::Own(title) = kind.title() {
-            assert!(answer.title.starts_with(&title.render()), "{}", list(&pages));
-        }
+        assert!(answer.title.starts_with(&kind.title().render()), "{}", list(&pages));
         let nobody = match kind.declared().responsible {
             Responsibility::OneOf { unknown, .. } => Some(unknown()),
             Responsibility::Nobody { reason } => Some(reason()),
