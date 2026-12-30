@@ -165,6 +165,26 @@ fn an_incident_asks_about_a_request_of_a_later_poll_that_shows_or_hides_the_star
     assert!(!shown.matches_request_source(&request(&scope("one", None), 5)), "no poll of it said that it's hidden");
 }
 
+/// The poll of a whole server names no database. After a restart the question belongs to the run that showed the request.
+#[test]
+fn a_question_about_a_request_of_a_server_goes_to_the_run_that_showed_it() {
+    let server = |run: &str| {
+        let database = scope("one", Some(run));
+        let resource = SharedResourceIdentity {
+            kind: SharedResourceKind::Instance,
+            ..database.partition.member().unwrap().clone()
+        };
+        let partition = SourcePartition::InstanceLocal { member: Some(resource.clone()), epoch: Some(run.into()) };
+        DiagnosticScope { target: CollectionTarget::Shared(resource), partition, ..database }
+    };
+    let (opened, restarted) = (server("run"), server("next run"));
+    assert!(opened.is_valid() && restarted.is_valid());
+    // An answer about a hidden start says nothing about a poll that shows it.
+    for hidden in [None, Some(&answer())] {
+        assert_eq!(opened.in_the_run_of(&request(&restarted, 6), hidden), restarted);
+    }
+}
+
 #[test]
 fn only_the_same_copy_goes_on_with_it_and_only_if_one_of_the_two_hides_its_start() {
     let first = opened_in(hidden(Some(1)));
