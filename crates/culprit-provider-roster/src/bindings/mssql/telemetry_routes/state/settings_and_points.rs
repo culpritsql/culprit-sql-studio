@@ -155,7 +155,7 @@ fn azure_operational_replies() -> Replies {
     ]
 }
 
-pub(in super::super) fn plan_cache_replies() -> Replies {
+fn plan_cache_replies() -> Replies {
     vec![
         Ok(vec![edition(5)]),
         Ok(vec![azure_identity()]),
