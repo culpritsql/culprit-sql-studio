@@ -2,7 +2,8 @@
 use crate::{
     diagnostic_incident::MysqlDiagnosticIncident, read_request::ReadDeclaration, reads::capture::recipes::DECLARED,
 };
-use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SentByRead, SharedTrigger};
+use culprit_model::Result;
+use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SharedTrigger};
 
 /// The kinds of sessions, and in each of them the oldest first.
 const POLL: &[Opener] = &[Opener::Read("mysql.activity", First::Sorted("kind=4 OR place>50,kind,place"))];
@@ -75,8 +76,8 @@ pub const QUESTIONS: Questions = Questions {
             ],
         ),
     ],
-    sent: || {
-        let sent = |read: &ReadDeclaration| Ok(SentByRead { id: read.id, statements: read.every_statement()? });
-        DECLARED.iter().map(sent).collect()
+    statements: |recipe| {
+        let read = DECLARED.iter().filter(|read| read.id == recipe);
+        Ok(read.map(ReadDeclaration::every_statement).collect::<Result<Vec<_>>>()?.concat())
     },
 };

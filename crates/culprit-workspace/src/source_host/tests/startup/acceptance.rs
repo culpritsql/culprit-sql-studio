@@ -2,7 +2,9 @@
 //! collector, the archive, the tables of the warehouse and the product's own read. A test reads the answer that a person
 //! gets, never a value on the way there.
 
-use super::product_read::{answers, list, only_case, only_incident, opened_finding, printed, role, sql, waited};
+use super::product_read::{
+    all_said, answers, list, only_case, only_incident, opened_finding, printed, role, sql, waited,
+};
 use super::scripted_chain::{Chain, Holder, Member, PROCEDURE, Played, PlayedOn, Sent, State};
 use super::scripted_deadlock::{Party, ScriptedDeadlock};
 use super::scripted_server::{AZURE, Collector, ENTERPRISE, Owner, Row, Server, Wait, claims, parsed, string};
@@ -21,7 +23,7 @@ use culprit_mssql_provider::native_test_support::scripted::{
     recorded_hours::{Query, Work},
 };
 use culprit_protocol::{
-    CollectionStatus, DiagnosisRefusal,
+    DiagnosisRefusal,
     derived_diagnosis::{
         DerivedAnswerKind, DerivedIncident, ListedStatements, RankedAnswer, participants::DerivedParticipantStatement,
     },
@@ -56,15 +58,34 @@ const SMALLER_ONES: [Query; 4] = [
 ];
 const ROW: &str = "KEY: 7:72057594047234048 (8194443284a0)";
 
-#[derive(Default)]
-struct Log(Samples);
+struct Log(Samples, IsSample);
+/// Whether this read shows that the collector watches a database or a server.
+type IsSample = fn(&str) -> bool;
+
+fn is_a_poll(read: &str) -> bool {
+    ["mssql.activity", "mssql.instance-activity"].contains(&read)
+}
+
+impl Default for Log {
+    fn default() -> Self {
+        Self(Samples::default(), is_a_poll)
+    }
+}
+
+impl Log {
+    /// The test says at its end which reads weren't complete.
+    fn with_all_incomplete(is_sample: IsSample) -> Self {
+        Self(Samples::with_all_incomplete(), is_sample)
+    }
+}
 
 impl ServiceReporter for Log {
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
-        if event.schedule == "mssql.activity" {
+        // A read that this kind of server doesn't have is complete too, and has saved nothing.
+        if self.1(&event.schedule) && event.capture.is_some() {
             return self.0.collection(event);
         }
-        assert_eq!(event.status, CollectionStatus::Complete, "{}: {:?}", event.schedule, event.diagnostic);
+        self.0.is_complete(event);
         Ok(())
     }
     fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
@@ -82,6 +103,9 @@ impl Accepted for Log {
     fn accepted(&self, database: &str) -> usize {
         self.0.accepted(database)
     }
+    fn incomplete(&self) -> Vec<String> {
+        self.0.incomplete()
+    }
 }
 
 /// The collector works for this long, and then everything arrives.
@@ -93,19 +117,26 @@ async fn collected(server: Server, seconds: u64) -> Collector {
 
 /// One start of the service. Another one after it is a restart.
 async fn works(collector: &Collector, seconds: u64) {
-    let log = Log::default();
+    works_with(collector, seconds, &Log::default()).await;
+}
+
+async fn works_with(collector: &Collector, seconds: u64, log: &Log) {
     let time = tokio::time::sleep(Duration::from_secs(seconds));
-    shard::during(&collector.runtime, &collector.config, &log, time).await;
-    shard::everything_is_delivered(&collector.runtime, &collector.config, &log).await;
+    shard::during(&collector.runtime, &collector.config, log, time).await;
+    shard::everything_is_delivered(&collector.runtime, &collector.config, log).await;
 }
 
 /// The first of so many hours is about to end. The collector works at the end of each one and rests in between, because an
 /// idle collector takes most of the time that such a test needs. Nobody waits in any of them, so it misses nothing.
 async fn works_at_the_end_of(collector: &Collector, hours: u64) {
+    works_at_the_end_with(collector, hours, &Log::default()).await;
+}
+
+async fn works_at_the_end_with(collector: &Collector, hours: u64, log: &Log) {
     let start = tokio::time::Instant::now();
     for hour in 0..hours {
         tokio::time::sleep_until(start + Duration::from_secs(hour * 3_600)).await;
-        works(collector, UNTIL_THE_HOUR_IS_READ).await;
+        works_with(collector, UNTIL_THE_HOUR_IS_READ, log).await;
     }
 }
 

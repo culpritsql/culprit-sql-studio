@@ -159,7 +159,7 @@ impl YsqlStorageWaitEvidence {
     }
 
     pub fn extent(&self) -> Extent {
-        Extent { sampled: vec![self.sampled_wait()], ..Extent::lasting(self.lasts()) }
+        Extent { sampled: self.sampled_wait(), ..Extent::lasting(self.lasts()) }
     }
 
     /// From the first sample that shows the request in this wait to the last one.
@@ -173,7 +173,7 @@ impl YsqlStorageWaitEvidence {
     fn sampled_wait(&self) -> Option<SampledWait> {
         let [from, _, until] = self.samples.each_ref().map(|at| UtcInstant::parse(at).ok());
         Some(SampledWait {
-            session: self.process.map(|process| crate::activity::session_id(&self.request.node, process)),
+            session: crate::activity::session_id(&self.request.node, self.process?),
             from: from?,
             until: until?,
             can_be_unnamed: self.request.operation == YsqlStorageOperation::Write,
@@ -447,17 +447,17 @@ mod tests {
                 clock,
                 &point,
             );
-            evidence.unwrap().extent().sampled.into_iter().next().unwrap()
+            evidence.unwrap().extent().sampled
         };
         let ours = Some(4711);
         let wait = read("TableWrite", [ours; 3]).unwrap();
-        assert_eq!(wait.session, Some(format!("{NODE}/4711")));
+        assert_eq!(wait.session, format!("{NODE}/4711"));
         assert_eq!((wait.from.as_str(), wait.until.as_str()), (TICKS[0], TICKS[2]));
         assert!(wait.can_be_unnamed, "a write of a single row has no transaction");
         assert!(!read("TableRead", [ours; 3]).unwrap().can_be_unnamed);
-        assert_eq!(read("TableWrite", [ours, Some(4712), ours]).unwrap().session, None, "two processes ran it");
-        assert_eq!(read("TableWrite", [ours, None, ours]).unwrap().session, None, "one sample doesn't say it");
-        assert_eq!(read("TableWrite", [None; 3]).unwrap().session, None, "an older server doesn't say it");
+        assert_eq!(read("TableWrite", [ours, Some(4712), ours]), None, "two processes ran it");
+        assert_eq!(read("TableWrite", [ours, None, ours]), None, "one sample doesn't say it");
+        assert_eq!(read("TableWrite", [None; 3]), None, "an older server doesn't say it");
     }
 
     #[test]

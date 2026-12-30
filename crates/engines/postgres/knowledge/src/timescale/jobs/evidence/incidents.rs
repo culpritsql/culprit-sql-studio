@@ -127,7 +127,10 @@ impl DeclaredCase for FailedJob {
                 "postgres.timescale-jobs",
                 First::Sorted("CASE WHEN s.last_run_status='Failed' THEN s.last_run_started_at END DESC NULLS LAST"),
             ),
-            Opener::Read("postgres.timescale-jobs", First::Sorted("is_the_last_failure DESC,failed DESC")),
+            Opener::Read(
+                "postgres.timescale-jobs",
+                First::Sorted("((r.succeeded IS FALSE) AND r.start_time=f.last_failure) DESC"),
+            ),
         ],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("a job that failed did none of its work"),

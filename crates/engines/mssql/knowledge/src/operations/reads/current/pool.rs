@@ -126,13 +126,13 @@ async fn read_family(
                 return Err(CollectionStop::SourceUnavailable.error());
             }
             let (_, members) = owner.scope.observed().ok_or_else(invalid_data)?;
-            let has_all = members
+            let complete_scope = members
                 .iter()
                 .all(|member| files.iter().any(|file| file.native_database_id == member.database_id.to_string()));
             Ok(Some(OperationalBatch::new(
                 family.source().name,
                 crate::operations::current::OperationalPopulation::Files(files),
-                point::unless(has_all, WhyPartial::LeftOut),
+                complete_scope,
             )))
         }
         point::Family::MemoryClerks

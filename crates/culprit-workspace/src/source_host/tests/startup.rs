@@ -39,6 +39,8 @@ mod own_server_hours;
 mod parallel_tasks;
 #[cfg(all(feature = "mssql-native-tests", debug_assertions))]
 mod real_trouble;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod recorded_reads;
 mod returning_history;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod scripted_chain;

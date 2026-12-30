@@ -1228,8 +1228,7 @@ public-view reader and pure explanation as scan diagnostics. Installed view/colu
 owner visibility, logging and selected run-window limitations survive both stores. State totals remain distinct
 from individual retained runs. Missing history never establishes that no job failed, and a recorded running state
 does not identify the process or query responsible. Current job labels cannot establish historical ownership.
-The collector reads the jobs by itself on the releases that the read is [approved for](#configure-and-validate). Read
-[Timescale job coverage](providers/timescale.md#background-jobs) for what the login has to see.
+Read [Timescale job coverage](providers/timescale.md#background-jobs) before scheduling this unqualified source.
 
 The shared job execution projection distinguishes run summaries, steps, retries, error records and last-start
 markers. It feeds scan history, the timeline, archived analysis and automatic `CulpritChangesV1` output. A native
@@ -1367,8 +1366,8 @@ another release is refused, and the refusal names these:
 |---|---|---|---|---|---|
 | `postgres.readable-secondary-recovery` | no | no | no | no | yes |
 | `postgres.transaction-metadata` | no | no | yes | yes | yes |
-| `postgres.timescale-jobs` | yes | yes | yes | yes | yes |
 | `postgres.activity` | yes | yes | yes | yes | yes |
+| `postgres.maintenance-progress` | yes | yes | yes | yes | yes |
 | `postgres.current-request-work` | yes | yes | yes | yes | yes |
 | `postgres.blocking` | yes | yes | yes | yes | yes |
 | `postgres.statement-counters` | yes | yes | yes | yes | yes |
@@ -1391,18 +1390,12 @@ and a read that the server had to answer from its disk counts too:
 | Read | Processor time | Time in all |
 |---|---|---|
 | `postgres.sequences` | 1.9 s | 4 s |
-| `postgres.timescale-jobs` | 0.8 s | 0.9 s |
 | `postgres.cleanup` | 0.05 s | 0.3 s |
 | `postgres.replication` | 0.05 s | 0.2 s |
 | `postgres.operational` | 0.05 s | 0.2 s |
 | `postgres.instance-operational` | 0.05 s | 0.2 s |
 
 Only `postgres.sequences` needs that much because of the tables, and the collector reads it once an hour.
-`postgres.timescale-jobs` was measured with TimescaleDB 2.19.3 on PostgreSQL 14, 2.28.3 on 15, 2.32.3 on 16 and 18, and
-2.31.0 on 17. The most is PostgreSQL 14 with 300,000 finished runs. With as many, the other releases took 0.5 to 0.65 s,
-and with 10,000 runs of 50 jobs all of them took 0.15 s or less. The collector reads the jobs every five minutes, so even
-the most is 0.3% of one processor core. A longer period would save little and show a failed job later. On a server without
-TimescaleDB it sends only seven short statements and says that there are no jobs to read.
 
 `postgres.statement-counters` needs version 1.9, 1.10, 1.11 or 1.12 of `pg_stat_statements` with all of its columns.
 PostgreSQL 14 to 18 bring one of these, and an upgraded server that still has an older one of them is read as well.
@@ -1438,10 +1431,6 @@ primary cluster may be written to, and one of a read replica cluster may not. Th
 so its capture says that this isn't known. On a node with two processors a poll took 0.3 to 0.75 seconds of CPU. Most
 of it is the new session, for which YugabyteDB fetches its catalog from the master. A node without a free processor
 doesn't always answer within the second that a statement may take, and then the poll fails and the next one asks again.
-
-YugabyteDB takes waiting requests out of its lock view for a moment, up to 0.8 seconds, about 30 and 60 seconds after their
-wait began. If somebody who waited in the last poll is missing there and their session still waits for the storage, Culprit
-asks the view once more after 1.5 seconds. So such a moment doesn't end an incident.
 
 Each node counts its own statements, so `yugabyte.statement-counters` is about the node that answered. Its tables and
 indexes are those of the whole database, and only how often an index was read is about that node. Such a read costs 0.3 to 0.6 seconds of CPU, and most of that is the new session.
@@ -1920,10 +1909,9 @@ databases refused everything, a query history had its turn after 958 seconds at 
 509. A server that is only busy is far from that.
 
 SQL Server can also refuse a login or a statement because the database, or its elastic pool, is at its limit: errors
-10928, 10929, 10936, 40501 and 49918 to 49920. That names no load, so the whole admission group waits, whatever its
-reads use. If an activity poll was refused like that, the other activity polls of the group wait for the next try as
-well, until one is answered. Error 40613 is about one database that isn't available, so it counts as an ordinary
-failure.
+10928, 10929, 40501 and 49918 to 49920. That names no load, so the whole admission group waits, whatever its reads use.
+If an activity poll was refused like that, the other activity polls of the group wait for the next try as well, until
+one is answered. Error 40613 is about one database that isn't available, so it counts as an ordinary failure.
 
 SQL Server lets small, cheap statements take their memory from a queue of their own. A statement that asks for more, or
 that the optimizer prices higher, waits in the other queue, together with the requests of a memory incident, and reaches
@@ -3924,7 +3912,6 @@ collector unready. A database that lacks several things is there once, with the 
 | Missing | Named after | Meaning |
 |---|---|---|
 | `everything` | 15 minutes, or longer if its reads are less frequent | Nothing was read from the database. |
-| `diagnoses` | Three polls in a row | The polls are answered, but nothing of the last ones could be used. So the open incidents of this database stand still, and no new one opens. The text says since when. The first poll that can be used again ends this. |
 | `incidents` | The silence that the schedule allows | The read that looks for incidents hasn't shown anything, although it was tried. The other reads may all be complete. A database that is held has the reason of its group instead. |
 | `sources` | The silence that the schedule allows | The complete reads have had nothing from these sources, because the server has more for them than one statement may go over, or answers too slowly. The other sources are there. ClickHouse's logs ask for a shorter time first, see [how much of a log one statement goes over](providers/clickhouse.md#limits-and-evidence). |
 
@@ -3939,9 +3926,6 @@ These are the reasons, and the last column says what makes the collector unready
 | `denied`, `unreachable`, `unavailable`, `late`, `failed` | The last read met this. With `unavailable` the server answers, but says that this database can't be used now. | `every-read-failing`, if no database can be read |
 | `no-connection` | The server didn't accept a connection within the time limit of a login: it can't be reached, or it is too busy or too full. The text says when the collector last tried. | `every-read-failing`, if no database can be read |
 | `too-much`, `too-slow` | The server has more for this than one statement may go over, or answers it too slowly. | `every-read-failing`, if no database can be read |
-| `rule`, `damaged` | Each poll breaks a rule of Culprit, or its capture is damaged. The text names the rule, so please report it. | Never |
-| `clock` | The server's clock went back. The incidents go on once it has caught up. | Never |
-| `history` | The archive lacks earlier samples that the polls continue. | Never |
 | `held` | An earlier read may still run on the server. | `group-needs-operator` or `every-group-held` |
 | `changed` | The connection leads to another database than before. | `database-changed` |
 | `unusable` | The saved connection has to be corrected. | Never |

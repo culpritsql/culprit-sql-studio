@@ -22,7 +22,6 @@ use crate::row::NativeRow;
 use crate::row::{decode_row, integer, invalid_data, optional_code, optional_count, optional_number_id, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::coverage::{SourcePart, WhyPartial};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
@@ -179,9 +178,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let coverage = if unavailable {
             StateSourceCoverage::unavailable(SOURCE.into(), ErrorCode::Unsupported, None)
         } else {
-            let is_gone = observations.is_empty().then_some(SourcePart::Because(WhyPartial::RequestsGone));
-            StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, true)
-                .with_part(is_gone)
+            StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, !observations.is_empty())
                 .with_unread_counts(self.unread_of_record())
         };
         let outcome = FocusedRequestOutcome { binding, membership };

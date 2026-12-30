@@ -1,7 +1,7 @@
 //! The operational state that a collector reads by itself: of a database, of the server that it's on, and of an elastic
 //! pool. All three fill the same dataset, and each one asks for what belongs to its own subject.
 use super::pool;
-use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::operations::reads::{Kind, cleanup, log, queues};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
@@ -100,17 +100,6 @@ fn database_statements() -> Vec<String> {
     statements
 }
 
-/// A collector asks this every five minutes. The first time, SQL Server compiles the statements and reads its views from disk,
-/// and that took up to 418 ms of processor time on a test server. After that it was 339 ms at most, and 63 in the middle. So
-/// the read needs at most 0.14 % of one core. It wrote to the log of the database once, with cold caches.
-const USES_OF_A_SERVER: Uses = Uses {
-    workers: AtMost(1),
-    data_reads: AtMost(474),
-    log_writes: AtMost(242),
-    memory_grants: AtMost(0),
-    at_high_cpu: None,
-};
-
 /// The memory, the processors and tempdb of a server, which all of its databases share.
 pub struct InstanceOperational;
 
@@ -139,8 +128,8 @@ impl DeclaredRecipe for InstanceOperational {
                 lacks: &[Lacking::RowsOf(sources::LOG_CAPACITY.name)],
             },
         ],
-        limit: CaptureLimit::Inclusive(server_budget),
-        cost: Cost::Measured(USES_OF_A_SERVER),
+        limit: CaptureLimit::Inclusive(bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
         builtin_safety: true,
         measured_profile: true,
@@ -254,9 +243,4 @@ fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
         total_timeout_ms: requested.total_timeout_ms.min(15_000),
         ..requested.clone()
     }
-}
-
-/// The counters of 64 groups and 64 pools with long names have some 400 KiB.
-fn server_budget(requested: &CollectionBudget) -> CollectionBudget {
-    CollectionBudget { page_bytes: requested.page_bytes.min(512 * 1024), ..bounded_budget(requested) }
 }

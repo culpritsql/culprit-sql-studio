@@ -115,11 +115,6 @@ impl<R> JobReader<R> {
             freshness: FreshnessObjectives::default(),
         }
     }
-
-    pub fn approved_for(mut self, profile: NativeProfileGuard, releases: Releases) -> Self {
-        (self.profile, self.approved) = (Some(profile), Some(releases));
-        self
-    }
 }
 #[cfg(any(test, feature = "native-test-support"))]
 pub async fn collect_fixture<R: NativeRead>(

@@ -1,0 +1,298 @@
+//! The troubles that a report of SQL Server shows by itself. Each server is healthy at first, or as bad as it can be
+//! without an incident, and healthy again in the end.
+use super::*;
+use crate::source_host::tests::startup::{
+    recorded_reads::{cell, moved},
+    scripted_server::{Reports, native},
+};
+use chrono::TimeDelta;
+use culprit_collector_host::fleet::enrollment::STANDARD_PERIOD_SECONDS;
+use culprit_mssql::{
+    activity::reads::held::{fixture::details, page_targets::fixture::participant, tempdb::fixture as tasks},
+    memory_failures,
+    operations::reads::open_transactions,
+    platform::ENGINE_EDITION_MANAGED_INSTANCE,
+    row::replace,
+};
+use culprit_read::scripted_trouble::{Moment, Stage};
+
+/// Each of the three parts of a trouble has at least one report.
+const EACH: Duration = Duration::from_secs(STANDARD_PERIOD_SECONDS as u64);
+
+struct Reported {
+    kind: &'static str,
+    server: Server,
+    /// The rows of the healthy server in the answer to one statement, and what they are at this moment.
+    shows: fn(&str, Vec<NativeRow>, Moment) -> Vec<NativeRow>,
+    title: &'static str,
+    who: &'static str,
+    /// So many reports show it before it's over.
+    lasts: u32,
+}
+
+/// One test for each kind. So each is right or wrong by itself, and they run beside each other. A new kind needs one entry
+/// here and nothing else.
+macro_rules! each_alone {
+    [$(($test:ident, $reported:expr)),+ $(,)?] => {
+        $(
+            #[tokio::test(start_paused = true)]
+            async fn $test() {
+                $reported.reaches_a_person().await;
+            }
+        )+
+
+        const ALL: &[fn() -> Reported] = &[$(|| $reported),+];
+    };
+}
+
+each_alone![
+    // Only Azure keeps a list of these events. It has the time of each on the server's own clock, and it keeps them.
+    (out_of_memory, {
+        let mut server = Server::new(SHOP, vec![]);
+        server.edition = ENGINE_EDITION_MANAGED_INSTANCE;
+        Reported {
+            kind: "OutOfMemory",
+            server: server.watched_as_a_whole(),
+            shows: |sql, rows, at| {
+                if !sql.contains(memory_failures::NATIVE_OBJECT) || at.stage() == Stage::BelowTheLimit {
+                    return rows;
+                }
+                let failed = (at.lasts_from + TimeDelta::hours(2)).format("%Y-%m-%dT%H:%M:%S%.3f").to_string();
+                let changes = [
+                    ("event_time", text(failed)),
+                    ("oom_cause", Val::Int(2)),
+                    ("oom_cause_desc", text("MEMORY_LOW")),
+                    ("committed_memory_target_mb", Val::Int(8_192)),
+                    ("committed_memory_mb", Val::Int(8_190)),
+                ];
+                vec![replace(&memory_failures::reads::fixture::row(), &changes)]
+            },
+            title: "SQL Server ran out of memory",
+            who: "A limit of the service is responsible: committed_memory_target_mb. It was 8192 MB at that time. 8190 MB of \
+                  it was in use.",
+            lasts: 1,
+        }
+    }),
+    // The copy of this server stops, and the one of the other server goes on.
+    (suspended_movement, {
+        let mut server = Server::new(SHOP, vec![]);
+        server.edition = ENTERPRISE;
+        Reported {
+            kind: "MovementSuspended",
+            server,
+            shows: |_, rows, at| {
+                let stopped = [
+                    ("is_suspended", Val::Int(1)),
+                    ("suspend_reason", Val::Int(2)),
+                    ("native_suspend_reason", text("SUSPEND_FROM_REDO")),
+                ];
+                let is_it = |row: &NativeRow| {
+                    at.stage() == Stage::Lasts
+                        && cell(row, "is_suspended").is_some()
+                        && cell(row, "is_local") == Some(&Val::Int(1))
+                };
+                rows.into_iter().map(|row| if is_it(&row) { replace(&row, &stopped) } else { row }).collect()
+            },
+            title: "Data movement is suspended on local availability replica",
+            who: "Maintenance is responsible: SUSPEND_FROM_REDO",
+            lasts: 1,
+        }
+    }),
+    (cleanup_boundary, a_transaction_stays_open()),
+    (cleanup_boundary_on_azure, on_azure(a_transaction_stays_open())),
+    // It ran an hour ago, then it fails once, and its next run goes well again.
+    (agent_job_failed, {
+        let mut server = Server::new(SHOP, vec![]);
+        server.edition = ENTERPRISE;
+        Reported {
+            kind: "AgentJobFailed",
+            server,
+            shows: |sql, rows, at| {
+                if sql.contains("h.run_status,h.run_date") {
+                    return its_runs(&rows[0], at);
+                }
+                let is_a_job = |row: &NativeRow| cell(row, "start_step_id").is_some();
+                rows.into_iter()
+                    .map(|row| if is_a_job(&row) { replace(&row, &[("name", text(JOB))]) } else { row })
+                    .collect()
+            },
+            title: "SQL Server Agent job nightly-report failed in history record 1004.",
+            who: "Job nightly-report is responsible.",
+            lasts: 1,
+        }
+    }),
+];
+
+/// Whether a read that shows this kind is approved. The others wait for that, and `WITHOUT_A_PROOF` has them.
+fn can_be_seen(kind: &str) -> bool {
+    let declared = registry::declared(&MSSQL).unwrap();
+    let questions = registry::registration(MSSQL).unwrap().questions();
+    let shows = questions.opening_reads();
+    let is_shown_by = |read: &str| shows.get(read).is_some_and(|kinds| kinds.contains(kind));
+    let mut reads = declared.recipes.iter().filter(|recipe| is_shown_by(&recipe.id));
+    reads.any(|recipe| !matches!(recipe.admission, RecipeAdmission::Unqualified))
+}
+
+/// Some have a proof for each platform.
+pub(super) fn kinds() -> BTreeSet<&'static str> {
+    ALL.iter().map(|reported| reported().kind).filter(|kind| can_be_seen(kind)).collect()
+}
+
+const HOLDS_CLEANUP: &str =
+    "Tempdb question: which native contributors are visible alongside this recorded cleanup boundary?";
+const TASK_SPACE: &str = "mssql.task-space";
+const FILLS_TEMPDB: &str = "SELECT value FROM dbo.orders WHERE id=42";
+
+/// Session 42 has begun a transaction half an hour ago, and still hasn't ended it.
+fn a_transaction_stays_open() -> Reported {
+    Reported {
+        kind: "CleanupBoundary",
+        server: with_an_open_transaction(),
+        shows: open_for_half_an_hour,
+        title: HOLDS_CLEANUP,
+        who: "Session 42 keeps the server from cleaning up.",
+        lasts: 1,
+    }
+}
+
+/// There the database is a copy of its own on a node, and what the request holds belongs to that copy.
+fn on_azure(mut reported: Reported) -> Reported {
+    reported.server.edition = AZURE;
+    reported
+}
+
+/// The collector asks what else this session has in tempdb. Its task has almost a gibibyte.
+fn with_an_open_transaction() -> Server {
+    let mut server = Server::new(SHOP, vec![]);
+    server.edition = ENTERPRISE;
+    let script = |asks, answers| Script { recipe: TASK_SPACE, asks, answers };
+    server.scripts = vec![
+        script(
+            |_, sql| sql.contains("sys.dm_db_task_space_usage"),
+            |server, _, now| vec![Ok(vec![its_task(server, now, (1 << 30) / 8_192 - 1)])],
+        ),
+        script(
+            |before, sql| is_of_the_tasks(before) && sql.contains("AS checked_session_id"),
+            |server, _, now| vec![Ok(vec![participant(0, &its_task(server, now, 0))])],
+        ),
+        script(
+            |before, sql| is_of_the_tasks(before) && sql.contains("sys.dm_exec_sql_text("),
+            |_, _, _| vec![Ok(vec![details(0, FILLS_TEMPDB)])],
+        ),
+    ];
+    server
+}
+
+fn open_for_half_an_hour(sql: &str, rows: Vec<NativeRow>, at: Moment) -> Vec<NativeRow> {
+    if sql != open_transactions::OLDEST {
+        return rows;
+    }
+    if at.stage() == Stage::Over {
+        return vec![];
+    }
+    let began = native(at.lasts_from - TimeDelta::minutes(30));
+    let own = [("transaction_generation", text(began)), ("program_name", text("nightly-report"))];
+    vec![replace(&open_transactions::fixture::row(), &own)]
+}
+
+/// Whether the read of the tasks has sent this statement.
+fn is_of_the_tasks(sql: &str) -> bool {
+    ["sys.dm_db_task_space_usage", "AS checked_session_id", "sys.dm_exec_sql_text("]
+        .iter()
+        .any(|part| sql.contains(part))
+}
+
+/// The only task of session 42 has so many pages of tempdb.
+fn its_task(server: &Server, now: DateTime<Utc>, pages: i64) -> NativeRow {
+    let of_tempdb = [
+        ("user_allocated_pages", Val::Int(pages)),
+        ("internal_allocated_pages", Val::Int(0)),
+        ("internal_deallocated_pages", Val::Int(0)),
+    ];
+    // The checks after it compare with what the server says about the session.
+    server.row(&moved(&replace(&tasks::task(0), &of_tempdb), now), now)
+}
+
+const JOB: &str = "nightly-report";
+
+/// The records of its runs in the order of the statement: its last failure with the step before it, how it ended last, and
+/// then the newest ones. Each run has a record of its only step and then one of its own, on the server's local clock.
+fn its_runs(recorded: &NativeRow, at: Moment) -> Vec<NativeRow> {
+    let runs = [
+        (at.lasts_from - TimeDelta::hours(1), true),
+        (at.lasts_from + TimeDelta::seconds(10), false),
+        (at.over_from + TimeDelta::seconds(10), true),
+    ];
+    let ran: Vec<_> = (1_i64..).zip(runs).filter(|(_, (began, _))| *began <= at.now).collect();
+    let all = Val::Int(2 * ran.len() as i64);
+    let place = |number: i64, went_well: bool, is_the_run: bool| match (went_well, is_the_run) {
+        (false, _) => 0,
+        (true, true) if number == ran.last().unwrap().0 => 1,
+        _ => 3,
+    };
+    let of_a_run = |&(number, (began, went_well)): &(i64, (DateTime<Utc>, bool))| {
+        [false, true].map(|is_the_run| {
+            let id = 1_000 + 2 * number - i64::from(!is_the_run);
+            let clock = |form: &str| {
+                let local = native(began).parse::<chrono::NaiveDateTime>().unwrap();
+                Val::Int(local.format(form).to_string().parse().unwrap())
+            };
+            // Only the record of the step has the error of its statement.
+            let (message, severity) = if went_well || is_the_run { (0, 0) } else { (208, 16) };
+            let changes = [
+                ("instance_id", Val::Int(id)),
+                ("record_before", if id > 1_001 { Val::Int(id - 1) } else { Val::Null }),
+                ("all_rows", all.clone()),
+                ("step_id", Val::Int(i64::from(!is_the_run))),
+                ("step_name", text(if is_the_run { "(Job outcome)" } else { "write the report" })),
+                ("run_status", Val::Int(went_well.into())),
+                ("run_date", clock("%Y%m%d")),
+                ("run_time", clock("%H%M%S")),
+                ("run_duration", Val::Int(3)),
+                ("sql_message_id", Val::Int(message)),
+                ("sql_severity", Val::Int(severity)),
+                ("server", text("db-1")),
+            ];
+            ((place(number, went_well, is_the_run), -id), replace(recorded, &changes))
+        })
+    };
+    let mut records: Vec<_> = ran.iter().flat_map(of_a_run).collect();
+    records.sort_by_key(|(order, _)| *order);
+    records.into_iter().map(|(_, row)| row).collect()
+}
+
+impl Reported {
+    async fn reaches_a_person(self) {
+        let Self { kind, mut server, shows, title, who, lasts } = self;
+        if !can_be_seen(kind) {
+            let waits = WITHOUT_A_PROOF.iter().any(|(engine, _, kinds)| *engine == MSSQL && kinds.contains(&kind));
+            assert!(waits, "nobody can see {kind}, and nobody says why");
+            return;
+        }
+        let start = clock::now();
+        let at = move |now| Moment { now, lasts_from: start + EACH, over_from: start + EACH * (1 + lasts) };
+        let reports: Reports = Box::new(move |sql, rows, now| shows(sql, rows, at(now)));
+        server.reports = Some(reports);
+        let collector = Collector::new(vec![server.on_the_standard_schedule()]).await;
+        collector.has_the_schedule_of_a_user();
+        // The poll of a whole server isn't on the schedule yet, but these reports are.
+        let log = Log::with_all_incomplete(|_| true);
+        works_with(&collector, (EACH * (2 + lasts)).as_secs(), &log).await;
+
+        let pages = collector.told_about(SHOP, 5).await;
+        let mut problems = log.0.all_incomplete();
+        problems.extend(what_is_wrong(&pages, title, &[who.into()]));
+        let incidents = answers(&pages).into_iter().filter(|answer| answer.kind == DerivedAnswerKind::Incident);
+        problems.extend(
+            incidents
+                .filter(|told| !told.title.starts_with(title))
+                .map(|told| format!("it also opened {}", told.title)),
+        );
+        if let Some(answer) = answers(&pages).into_iter().find(|answer| answer.title.starts_with(title))
+            && answer.seen_from.datetime() < start + EACH
+        {
+            problems.push("it opened before its limit was passed".into());
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n\n"));
+    }
+}

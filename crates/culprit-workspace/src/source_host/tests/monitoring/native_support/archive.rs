@@ -89,7 +89,7 @@ impl NativeArchive {
 
     /// Every page about the last hour of this connection, in order, as the product reads them.
     pub async fn told_about(&self, connection: &str) -> Vec<WarehouseWindowReport> {
-        product_read::told_about(&self.store, self.objects.clone(), connection, 1).await
+        product_read::told_about(&product_read::reader(&self.store, self.objects.clone()).await, connection, 1).await
     }
     pub fn operation(&self) -> OperationHandle {
         self.operation.clone()

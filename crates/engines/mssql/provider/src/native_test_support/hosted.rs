@@ -6,7 +6,7 @@ use crate::{
     conn::{SessionKind, map_error, query_one},
     test_support::{OwnedSourceFixture, batch, connect},
 };
-use culprit_mssql_knowledge::{row::NativeRow, sql_parameter::SqlParameter};
+use culprit_mssql_knowledge::row::NativeRow;
 
 /// One statement through the collector's own reader, which writes its session down first.
 pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::Result<()> {
@@ -30,37 +30,28 @@ pub async fn ask(
     culprit_protocol::confirm_shutdown(reader.close().await, result.map_err(crate::read::ReadError::into_error))
 }
 
-/// What the server has against the text of a statement, without running it. It names only the first fault.
+/// What the server has against the text of a statement, without running it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
-    pub number: i64,
+    pub is_syntax: bool,
     pub message: String,
 }
 
-/// The types that the parameters of a statement have on their way to the server, as a list of declarations.
-pub fn declared_types(parameters: &[SqlParameter]) -> String {
-    let types = parameters.iter().map(|parameter| match parameter {
-        SqlParameter::Integer(_) | SqlParameter::NullInteger => "bigint",
-        SqlParameter::Text(_) | SqlParameter::NullText => "nvarchar(4000)",
-        SqlParameter::Binary8(_) => "varbinary(8000)",
-    });
-    types.zip(1..).map(|(kind, number)| format!("@P{number} {kind}")).collect::<Vec<_>>().join(",")
-}
-
-/// Whether the server can read this text with parameters of these types.
-pub async fn refused_text(
-    provider: &crate::MssqlProvider,
-    sql: &str,
-    types: &str,
-) -> culprit_model::Result<Option<Refused>> {
-    const SQL: &str = "SELECT TOP (1) /* culprit */ CONVERT(bigint,error_number) AS number,error_message AS message \
+/// Whether the server can read this text. It takes any value for its parameters.
+pub async fn refused_text(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::Result<Option<Refused>> {
+    const SQL: &str = "SELECT TOP (1) /* culprit */ CONVERT(int,error_type) AS error_type,\
+                       CONCAT(error_number,N': ',error_message) AS message \
                        FROM sys.dm_exec_describe_first_result_set(@P1,@P2,0) WHERE error_number IS NOT NULL";
+    const SYNTAX: i64 = 2;
+    let names = (1..100).map(|number| format!("@P{number}")).filter(|name| sql.contains(name.as_str()));
+    let types = names.map(|name| format!("{name} nvarchar(4000)")).collect::<Vec<_>>().join(",");
     let mut reader = patient_reader(provider);
-    let parameters = [sql, types].map(|text| SqlParameter::Text(text.to_owned()));
+    let parameters = [sql.to_owned(), types].map(culprit_mssql_knowledge::sql_parameter::SqlParameter::Text);
     let result = reader.query(SQL, parameters.into(), 1).await.map_err(crate::read::ReadError::into_error);
     let rows = culprit_protocol::confirm_shutdown(reader.close().await, result)?;
     let refused = |row: &NativeRow| {
-        Ok(Refused { number: crate::read::integer(row, "number")?, message: crate::read::text(row, "message")? })
+        let is_syntax = crate::read::integer(row, "error_type")? == SYNTAX;
+        Ok(Refused { is_syntax, message: crate::read::text(row, "message")? })
     };
     rows.first().map(refused).transpose()
 }

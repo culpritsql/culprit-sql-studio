@@ -2,7 +2,7 @@
 use super::*;
 use crate::instance;
 use crate::resources::performance::{
-    MAX_GOVERNED_PLACES, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
+    MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
     MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, MssqlResourceGovernorCounterKind, MssqlResourceGovernorCounterSet,
     PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
     PerformanceCounterProfile,
@@ -18,42 +18,34 @@ use std::collections::BTreeMap;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 
-/// `sets` is how many counter sets the caller has room for. The server's own takes one of them, and the groups and the
-/// pools get half of the others each. So neither takes the places of the others, and no row of them is lost by chance.
 async fn counter_rows(
     reader: &mut impl SqlServerSession,
     selection: CounterRead,
-    sets: usize,
+    limit: usize,
 ) -> Result<Vec<NativeRow>> {
-    let Some(governed) = sets.checked_sub(1) else {
-        return Err(CollectionStop::RowLimit.error());
-    };
-    let places = (governed / 2).min(MAX_GOVERNED_PLACES);
-    let limit = MAX_COUNTERS + PROFILE.governed_rows(places);
-    let parameters = [limit + 1, places].map(|number| crate::sql_parameter::SqlParameter::Integer(number as i64));
-    let rows =
-        reader.query(&counter_query(selection), parameters.into(), limit + 1).await.map_err(ReadError::into_error)?;
+    let lookahead = limit + 1;
+    let parameters = vec![crate::sql_parameter::SqlParameter::Integer(lookahead as i64)];
+    let rows = reader.query(&counter_query(selection), parameters, lookahead).await.map_err(ReadError::into_error)?;
     if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
     Ok(rows)
 }
 
-/// Every row says how many groups and pools have no place.
-fn left_out(rows: &[NativeRow]) -> Result<u64> {
-    rows.first().map_or(Ok(0), |row| crate::row::code(row, "rg_left_out"))
-}
-
 pub async fn read<R: SqlServerSession>(
     reader: &mut R,
-    sets: usize,
+    limit: usize,
     expected: &instance::Context,
 ) -> Result<PerformanceRead> {
+    let limit = limit.min(MAX_COUNTERS);
+    if limit == 0 {
+        return Err(CollectionStop::RowLimit.error());
+    }
     let profile = &PROFILE;
-    let rows = counter_rows(reader, CounterRead::Instance, sets).await?;
+    let rows = counter_rows(reader, CounterRead::Instance, limit).await?;
     let (owner, at) = observed(&rows, expected)?;
     let (standard, governed) = partition(&rows, profile)?;
-    let mut read = decode(&standard, MAX_COUNTERS, Population::InstanceInvestigation)?;
+    let mut read = decode(&standard, limit, Population::InstanceInvestigation)?;
     let epoch = owner.capture_epoch()?;
     let mut sets = group(&governed, Observer::Instance { owner: &owner, epoch: &epoch }, &at, profile)?;
     read.resource_governor_complete = !sets.is_empty();
@@ -70,8 +62,6 @@ pub async fn read<R: SqlServerSession>(
     profile.validate(&read.sample)?;
     read.native_rows = rows.len();
     read.resource_governor = sets.into_values().collect();
-    read.resource_governor_left_out = left_out(&rows)?;
-    read.resource_governor_complete &= read.resource_governor_left_out == 0;
     Ok(read)
 }
 
@@ -160,10 +150,14 @@ fn group(
 
 pub async fn read_pool<R: SqlServerSession>(
     reader: &mut R,
-    sets: usize,
+    limit: usize,
     expected: &crate::resources::reads::history::pool::native::Context,
 ) -> Result<PerformanceRead> {
-    let rows = counter_rows(reader, CounterRead::Pool, sets).await?;
+    let limit = limit.min(MAX_COUNTERS);
+    if limit == 0 {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    let rows = counter_rows(reader, CounterRead::Pool, limit).await?;
     let profile = &PROFILE;
     let mut at = None;
     for row in &rows {
@@ -178,7 +172,7 @@ pub async fn read_pool<R: SqlServerSession>(
     }
     let at = at.ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     let (standard, governed) = partition(&rows, profile)?;
-    let mut read = decode(&standard, MAX_COUNTERS, Population::InstanceInvestigation)?;
+    let mut read = decode(&standard, limit, Population::InstanceInvestigation)?;
     let mut sets = group(&governed, Observer::Pool(expected), &at, profile)?;
     read.resource_governor_complete = !sets.is_empty();
     for sample in sets.values_mut() {
@@ -193,8 +187,6 @@ pub async fn read_pool<R: SqlServerSession>(
     profile.validate(&read.sample)?;
     read.native_rows = rows.len();
     read.resource_governor = sets.into_values().collect();
-    read.resource_governor_left_out = left_out(&rows)?;
-    read.resource_governor_complete &= read.resource_governor_left_out == 0;
     Ok(read)
 }
 

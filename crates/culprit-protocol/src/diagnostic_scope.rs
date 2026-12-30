@@ -3,7 +3,7 @@ use crate::{
     ActivityPopulation, CollectionTarget, DiagnosticScopeKey, SourcePartition, TelemetryRange, capture_digest,
     invalid_page, valid_key,
 };
-use culprit_model::{MeasurementScope, Result, derived_diagnosis::CollectedQueryPopulation, time::ObservationBounds};
+use culprit_model::{Result, derived_diagnosis::CollectedQueryPopulation, time::ObservationBounds};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -86,49 +86,6 @@ pub struct DiagnosticScope<Source> {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub only_writer: bool,
-}
-/// What the poll that opened an incident found out besides who its scope is. It isn't in the key, and two incidents of one
-/// scope can differ in it. One opened before a failover and the other one after it, for example.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct SeenAtOpening {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    only_writer: bool,
-}
-
-impl SeenAtOpening {
-    pub fn is_nothing(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
-impl<Source> DiagnosticScope<Source> {
-    /// Who this is. A new field has to be decided here: what only one poll found out isn't part of it.
-    fn who(
-        &self,
-    ) -> (&CollectionTarget, &SourcePartition, &str, &DiagnosticPopulation<Source>, MeasurementScope, &Option<String>)
-    {
-        let Self { target, partition, source, population, measurement_scope, native_epoch, only_writer: _ } = self;
-        (target, partition, source, population, *measurement_scope, native_epoch)
-    }
-
-    /// Who this is, and what else its poll found out.
-    pub fn apart(&self) -> (Self, SeenAtOpening)
-    where
-        Source: Clone,
-    {
-        let seen = SeenAtOpening { only_writer: self.only_writer };
-        (self.with_seen(SeenAtOpening::default()), seen)
-    }
-
-    /// The scope of the incident whose poll found this out.
-    pub fn with_seen(&self, seen: SeenAtOpening) -> Self
-    where
-        Source: Clone,
-    {
-        let SeenAtOpening { only_writer } = seen;
-        Self { only_writer, ..self.clone() }
-    }
 }
 impl<Source> DiagnosticScope<Source> {
     /// Whether one incident can name captures with these two scope IDs. As with one ID, this alone proves nothing about a
@@ -321,15 +278,12 @@ impl<Source: DiagnosticSource> DiagnosticScopeKey for DiagnosticScope<Source> {
     fn scope_key(&self) -> Result<String> {
         self.key()
     }
-    fn names_the_same(&self, other: &Self) -> bool {
-        self.who() == other.who()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource};
-    use crate::{DiagnosticScopeKey, SourcePartition, TelemetryRange};
+    use crate::{SourcePartition, TelemetryRange};
     use culprit_model::{
         DatabaseIdentity, EngineId, MeasurementScope, NativeIdentity, TelemetryInterval,
         derived_diagnosis::CollectedQueryPopulation,
@@ -382,27 +336,6 @@ mod tests {
         assert!(is_valid(CollectedQueryPopulation::Population { identity: identity("primary") }));
         assert!(!is_valid(CollectedQueryPopulation::Population { identity: identity("") }));
         assert!(!is_valid(CollectedQueryPopulation::Unknown));
-    }
-
-    #[test]
-    fn what_a_poll_found_out_is_told_apart_from_who_the_scope_is() {
-        let plain = database_scope();
-        let writer = DiagnosticScope { only_writer: true, ..plain.clone() };
-        for scope in [&plain, &writer] {
-            assert!(plain.names_the_same(scope));
-            assert_eq!(plain.key().unwrap(), scope.key().unwrap());
-            let (who, seen) = scope.apart();
-            assert_eq!(who, plain);
-            assert_eq!(who.with_seen(seen), *scope);
-        }
-        assert!(plain.apart().1.is_nothing());
-        for other in [
-            DiagnosticScope { native_epoch: Some("second".into()), ..plain.clone() },
-            DiagnosticScope { source: "another".into(), ..plain.clone() },
-        ] {
-            assert!(!plain.names_the_same(&other));
-            assert_ne!(plain.key().unwrap(), other.key().unwrap());
-        }
     }
 
     /// The receipts of an hour are the same, whatever they're used for.

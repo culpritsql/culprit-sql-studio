@@ -39,6 +39,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const HOST: &str = "fixture.invalid";
 pub const PORT: u16 = 1433;
+/// The time on the clock of each of them.
+pub const RECORDED_AT: &str = AT;
 
 /// A server of each product that a read can admit. Its other editions answer like the first one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

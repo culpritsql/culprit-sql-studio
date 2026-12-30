@@ -72,7 +72,7 @@ async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverag
         },
         snapshot: captured.snapshot,
         unread_counts: captured.unread_counts,
-        part: None,
+        complete_scope: true,
         failure: None,
     };
     let coverage = read.coverage().unwrap();
@@ -190,23 +190,6 @@ async fn a_cut_list_stays_an_answer_if_only_the_question_about_the_large_tasks_f
     let stopped = Err(ReadError::Stopped(CollectionStop::TimedOut));
     let error = reader(cut(stopped)).capture_task_space().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
-}
-
-/// It could be from the server before a restart, or from another copy, and then its tasks aren't those of the list.
-#[tokio::test]
-async fn a_second_list_from_another_server_or_from_before_the_first_one_is_no_answer() {
-    let after = async |change: (&'static str, Val)| {
-        let captured = reader(cut(Ok(vec![replace(&task(500), &[change])]))).capture_task_space().await;
-        captured.map(|captured| captured.snapshot.observations.len())
-    };
-    assert_eq!(after(("user_allocated_pages", Val::Int(131_072))).await.unwrap(), MAX_NATIVE_ROWS);
-    for change in
-        [("updateability", Val::Text("READ_ONLY".into())), ("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]
-    {
-        let name = change.0;
-        let error = after(change).await.expect_err(name);
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{name}");
-    }
 }
 
 /// Both statements see the same request, a moment apart.

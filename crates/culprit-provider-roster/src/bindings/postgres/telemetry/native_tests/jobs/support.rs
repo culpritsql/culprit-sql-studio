@@ -193,16 +193,6 @@ pub(super) fn coverage<'a>(
     snapshot.sources.iter().find(|entry| entry.source == source).expect("original native source coverage")
 }
 
-/// What was tried here is what a schedule sends: this version of the read, approved for the release of the fixture.
-pub(super) fn assert_approved() {
-    const RECIPE: &str = "postgres.timescale-jobs";
-    let recipe = crate::postgres::recipes::declarations().into_iter().find(|recipe| recipe.id == RECIPE).unwrap();
-    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!("nobody has approved {RECIPE}") };
-    let approval = (policy.id.as_str(), policy.version, policy.recipe_version);
-    assert_eq!(approval, ("postgres.timescale-jobs.native-safety", 3, 6));
-    crate::postgres::builtin_safety::verify_native(&policy, 170_011).unwrap();
-}
-
 /// The owner of the database sees the runs of every job.
 pub(super) fn assert_every_run_is_shown(snapshot: &TimescaleJobsSnapshot<culprit_core::Observation>) {
     let runs = coverage(snapshot, TIMESCALE_JOB_RUNS_SOURCE);

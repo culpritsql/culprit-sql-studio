@@ -137,14 +137,9 @@ pub struct Questions {
     pub own: &'static [&'static [OwnCase]],
     /// Reads for an investigation that no case asks for, by the reason.
     pub unasked: &'static [(&'static str, &'static [&'static str])],
-    /// Every read of the engine. It shows whether a read does what an [`Opener`] says about it.
-    pub sent: fn() -> Result<Vec<SentByRead>>,
-}
-
-/// Everything that the read with this recipe ID can send, for each version of its server that the engine knows.
-pub struct SentByRead {
-    pub id: &'static str,
-    pub statements: Vec<String>,
+    /// Everything that the read with this recipe ID can send, for each version of its server that the engine knows. It
+    /// shows whether the read does what an [`Opener`] says about it.
+    pub statements: fn(recipe: &str) -> Result<Vec<String>>,
 }
 
 /// A read as its engine registers it.
@@ -164,7 +159,7 @@ impl Questions {
         },
         own: &[],
         unasked: &[],
-        sent: || Ok(vec![]),
+        statements: |_| Ok(vec![]),
     };
 
     pub fn of(&self, trigger: Trigger) -> Asks {

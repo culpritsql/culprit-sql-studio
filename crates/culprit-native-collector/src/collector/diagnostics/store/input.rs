@@ -3,8 +3,8 @@ use crate::collector::{
     delivery::recovery::too_large,
     diagnostics::Inputs,
     outbox::{
-        ChosenInput, LostDiagnosis, PassedOver, SelectedInput, UnusableAnswer, completed_capture::CompletedCapture,
-        is_missing, queue_room,
+        ChosenInput, PassedOver, SelectedInput, UnusableAnswer, completed_capture::CompletedCapture, is_missing,
+        queue_room,
     },
     synthesis::SynthesisCapture,
 };
@@ -48,7 +48,6 @@ pub(in crate::collector::diagnostics) struct QuarantinedInput {
     pub(in crate::collector::diagnostics) connection: String,
     pub(in crate::collector::diagnostics) target: CollectionTarget,
     pub(in crate::collector::diagnostics) rule: Option<String>,
-    pub(in crate::collector::diagnostics) is_poll: bool,
 }
 
 /// One fully authenticated local/restored body. A selected batch keeps it only while checking that capture.
@@ -145,21 +144,12 @@ impl CaptureStore {
             Err(error) if is_missing(&error) => error,
             input => return input.map(Some),
         };
-        let Some(QuarantinedInput { connection, target, rule, is_poll }) = self.quarantined_input(id)? else {
+        let Some(QuarantinedInput { connection, target, rule }) = self.quarantined_input(id)? else {
             return Err(error);
         };
         self.journal.with_tx(|tx| stored::discard(tx, id))?;
-        let refusal = DiagnosisRefusal::Quarantined { rule };
-        self.lost_diagnoses.push(LostDiagnosis { connection, target, refusal, is_poll });
+        self.lost_diagnoses.push((connection, target, DiagnosisRefusal::Quarantined { rule }));
         Ok(None)
-    }
-
-    /// The connection of this input if it was a poll. What can't be read says nothing about that, and most are polls.
-    pub(super) fn discard_input(&mut self, id: &str) -> Result<Option<String>> {
-        let is_poll = self.diagnostic_source(id).map_or(true, |source| source.is_poll());
-        let connection = self.journal.capture(id).ok().filter(|_| is_poll).map(|capture| capture.connection);
-        self.journal.with_tx(|tx| stored::discard(tx, id))?;
-        Ok(connection)
     }
 
     /// What is wrong with this answer, if nobody can use it. One in quarantine whose diagnosis was made before was used.
@@ -186,9 +176,8 @@ impl CaptureStore {
             .journal
             .with_conn(|conn| stored::contents(conn, id))?
             .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
-        let source: CollectionDescription = decode(&input.source)?;
-        let (connection, is_poll) = (input.connection, source.is_poll());
-        Ok(Some(QuarantinedInput { connection, target: source.target, rule, is_poll }))
+        let target = decode::<CollectionDescription>(&input.source)?.target;
+        Ok(Some(QuarantinedInput { connection: input.connection, target, rule }))
     }
 
     /// The next one of a target that isn't waiting, with the position of the last one passed over. A target keeps its

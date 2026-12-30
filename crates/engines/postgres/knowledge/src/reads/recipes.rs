@@ -172,12 +172,9 @@ const CLEANUP: CollectionBudget =
 recipes! {
     "postgres.readable-secondary-recovery", 2, Investigation, Database, [Route::ReadableSecondaryRecovery], measured::ONLY_18, native::readable_secondary_recovery::acquire::LIMIT, ALL_STATS, statements::recovery;
     "postgres.transaction-metadata", 5, Investigation, Database, [Route::TransactionMetadata], measured::SINCE_16, native::transaction_metadata::LIMIT, ALL_STATS, statements::transactions;
-    // The standard period of five minutes finds a failed job soon, and the most that the read took is 0.3% of one core then.
-    "postgres.timescale-jobs", 6, Baseline, Database, [Route::Jobs], measured::EVERY, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;
+    "postgres.timescale-jobs", 6, Baseline, Database, [Route::Jobs], measured::NONE, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;
     "postgres.activity", 10, Baseline, Database, [Route::Activity], measured::EVERY, activity::LIMIT, ALL_STATS, statements::activity;
-    // A person asks for this read. No case asks for it yet, so an approval would do nothing, and nobody has measured its cost.
-    // It gets one with its numbers once a lock wait asks how far the CREATE INDEX or VACUUM is that it waits for.
-    "postgres.maintenance-progress", 2, Investigation, Database, [Route::MaintenanceProgress], measured::NONE, progress::LIMIT, ALL_STATS, statements::maintenance;
+    "postgres.maintenance-progress", 2, Investigation, Database, [Route::MaintenanceProgress], measured::EVERY, progress::LIMIT, ALL_STATS, statements::maintenance;
     "postgres.current-request-work", 2, Investigation, Database, [Route::CurrentRequestWork], measured::EVERY, progress::CURRENT_WORK_LIMIT, ALL_STATS, statements::current_work;
     "postgres.blocking", 9, Investigation, Database, [Route::Blocking], measured::EVERY, native::activity::blocking::capture::LIMIT, ALL_STATS, statements::blocking;
     "postgres.statement-counters", 5, Baseline, Database, [Route::Snapshot(Statements)], measured::EVERY, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;

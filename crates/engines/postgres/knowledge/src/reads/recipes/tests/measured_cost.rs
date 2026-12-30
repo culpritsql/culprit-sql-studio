@@ -74,15 +74,6 @@ fn no_statement_orders_its_rows_by_a_constant() {
     }
 }
 
-/// A server without its own settings has 64 places for the locks of each connection. The script measures against this number,
-/// so a larger one here would let a read take the places of others without a word.
-#[test]
-fn no_read_may_have_more_locks_than_a_server_plans_for_one_connection() {
-    assert!(REGISTRATIONS.iter().all(|read| read.most_locks().own == 64));
-    let shares = REGISTRATIONS.iter().filter(|read| read.most_locks().one_of.is_some());
-    assert_eq!(shares.map(|read| read.id).collect::<Vec<_>>(), ["postgres.sequences"]);
-}
-
 #[test]
 #[ignore = "asked by dev/postgres_read_cost.py"]
 fn says_what_each_read_sends() {

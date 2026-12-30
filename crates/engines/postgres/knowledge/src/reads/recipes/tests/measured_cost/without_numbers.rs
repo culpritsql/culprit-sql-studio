@@ -6,6 +6,7 @@ pub(super) const WITHOUT_NUMBERS: &[(&str, &[&str])] = &[(
     &[
         "postgres.readable-secondary-recovery",
         "postgres.transaction-metadata",
+        "postgres.maintenance-progress",
         "postgres.current-request-work",
         "postgres.blocking",
     ],

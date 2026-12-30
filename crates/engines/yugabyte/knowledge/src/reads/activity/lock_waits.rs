@@ -72,21 +72,6 @@ pub(super) struct LockWaits {
     pub too_many_locks: BTreeSet<String>,
 }
 
-impl LockWaits {
-    pub fn has_waits_for(&self, transaction: &str) -> bool {
-        self.waits.iter().any(|wait| wait.blocker == transaction)
-    }
-
-    /// Together with a view from a moment before. Each of the two can miss those that the other one has.
-    pub fn and_earlier(mut self, earlier: Self) -> Self {
-        let missing: Vec<_> = earlier.waits.into_iter().filter(|wait| !self.has_waits_for(&wait.blocker)).collect();
-        self.waits.extend(missing);
-        self.is_complete &= earlier.is_complete;
-        self.too_many_locks.extend(earlier.too_many_locks);
-        self
-    }
-}
-
 /// A session of this node that waited for a transaction when the history looked at it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Sample {

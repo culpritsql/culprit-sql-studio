@@ -22,7 +22,7 @@ use culprit_provider_roster::ProviderDeclaration;
 /// What the package of an engine's adapter says about itself.
 type Declare = fn() -> ProviderDeclaration;
 
-fn declared(engine: &EngineId) -> Option<ProviderDeclaration> {
+pub(crate) fn declared(engine: &EngineId) -> Option<ProviderDeclaration> {
     hosts::HOSTS.iter().map(|declare| declare()).find(|declaration| declaration.engine == *engine)
 }
 

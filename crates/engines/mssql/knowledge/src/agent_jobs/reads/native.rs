@@ -11,9 +11,8 @@ use crate::{AzureDatabaseAuthority, SqlServerVersion, agent_jobs, rights};
 use culprit_model::{Digest, SourceFailure, StateSourceCoverage, UtcInstant, coverage::SourcePart};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, Sample, SourcePartition,
-    list_parts::places_of_each, slow_source,
+    list_parts::places_of_each,
 };
-use std::time::Duration;
 
 #[derive(Clone, Copy)]
 pub enum ReadSubject<'a> {
@@ -101,26 +100,9 @@ pub async fn capture<R: SqlServerSession>(
     let final_context_rows =
         u32::from(metadata.available(MssqlAgentObject::Sessions) || metadata.available(MssqlAgentObject::Services));
     let room = budget.max_snapshot_rows.saturating_sub(rows.len() as u32).saturating_sub(final_context_rows);
-    // The history comes last, because it's the longest. The driver keeps its session after one statement that ran out of
-    // time, and none after two, and the questions at the end need it.
     let families = [Family::Jobs, Family::Steps, Family::History];
-    let time_limit = Duration::from_millis(budget.statement_timeout_ms.into());
-    let mut too_slow = false;
     for (family, places) in families.into_iter().zip(places_of_each(room, families.map(Family::limit))) {
-        if too_slow {
-            sources.push(slow_source::not_asked(family.source()));
-            continue;
-        }
-        let connection = io.connection_generation();
-        let (outcome, values) = match read_family(io, &metadata, family, context_before.point(), places).await {
-            Ok(read) => read,
-            Err(error) => {
-                let reason = crate::session::missing_reason(error.clone());
-                let goes_on = io.still_holds(connection);
-                too_slow = true;
-                (slow_source::gap(family.source(), &reason, time_limit, goes_on).ok_or(error)?, vec![])
-            }
-        };
+        let (outcome, values) = read_family(io, &metadata, family, context_before.point(), places).await?;
         if family == Family::History {
             metadata.history_limit = places.max(1);
         }

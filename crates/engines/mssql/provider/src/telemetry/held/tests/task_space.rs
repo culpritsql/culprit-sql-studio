@@ -175,7 +175,7 @@ async fn boxed_reader_reuses_the_shared_native_owner_without_global_database_aut
             matches!(&read.context.partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } if member.kind == SharedResourceKind::Instance)
         );
         assert!(read.context.target.database().unwrap().incarnation.is_none());
-        assert!(read.part.is_none() && read.failure.is_none());
+        assert!(read.complete_scope);
         assert_eq!(source.query_count(), 10);
         assert_eq!(read.snapshot.observations.len(), 2);
         assert!(source.verify().await.unwrap());
@@ -347,7 +347,7 @@ async fn cancelled_failed_and_stricter_caller_reads_keep_the_original_close_owne
     let read = capped.observe().await.unwrap();
     let [large] = &read.snapshot.observations[..] else { panic!("one row was asked for") };
     assert_eq!(large.task.execution_context_id, "1", "it holds much, and the list was cut before it");
-    assert!(!read.coverage().unwrap().complete_scope);
+    assert!(!read.complete_scope);
     assert!(capped.verify().await.unwrap());
     use culprit_mssql_knowledge::scan::areas::task_space::{BOXED_QUERIES, QUERIES_FOR_A_CUT_LIST};
     assert_eq!(capped.query_count(), BOXED_QUERIES + QUERIES_FOR_A_CUT_LIST);

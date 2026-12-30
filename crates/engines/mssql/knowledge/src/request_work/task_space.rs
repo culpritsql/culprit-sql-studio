@@ -177,8 +177,7 @@ pub struct TaskSpaceRead {
     pub context: culprit_protocol::NativeReadContext,
     pub snapshot: NativeTaskSpaceSnapshot,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
-    /// What the list lacks although no part of the read failed.
-    pub part: Option<culprit_model::coverage::SourcePart>,
+    pub complete_scope: bool,
     pub failure: Option<culprit_model::SourceFailure>,
 }
 
@@ -194,9 +193,8 @@ impl TaskSpaceRead {
             return Err(crate::row::invalid_data());
         }
         let count = u32::try_from(snapshot.observations.len()).map_err(|_| crate::row::invalid_data())?;
-        Ok(culprit_model::StateSourceCoverage::observed(source.into(), count, self.failure.is_none())
+        Ok(culprit_model::StateSourceCoverage::observed(source.into(), count, self.complete_scope)
             .with_unread_counts(self.unread_counts.clone())
-            .with_part(self.part.clone())
             .with_failure(self.failure.clone()))
     }
 }

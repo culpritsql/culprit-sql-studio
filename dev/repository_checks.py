@@ -29,7 +29,8 @@ SCRATCH = "SCRATCH"  # Stands for a folder outside the checkout.
 FIRST = "test_signature_probes.SignatureProbeTests"
 # The slowest come first here too.
 CHECKS = {
-    "forgotten steps of a new SQL Server read": (*PYTHON, "dev/captured_read_trial.py", SCRATCH),
+    "forgotten steps of a new SQL Server read":
+        (*PYTHON, "dev/shared_check_trial.py", SCRATCH, "--of", "captured_read_trial"),
     "forgotten steps of a new SQLite read":
         (*PYTHON, "dev/shared_check_trial.py", SCRATCH, "--of", "captured_read_trial/sqlite"),
     "forgotten steps of a new incident for one engine":

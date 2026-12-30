@@ -3,8 +3,6 @@ use super::{
     *,
 };
 use crate::collector::seen_waits;
-use culprit_collector::collection_files::Takes;
-use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
@@ -13,15 +11,13 @@ use culprit_model::{
     valid_digest,
 };
 use culprit_protocol::{
-    CollectionStatus, DiagnosticCaptureRef, DiagnosticLifecycle, OutboxCaptureState, RecordedHour, TelemetryStream,
-    blocking::ShortWait, collector_diagnostics::CheckedTransition, diagnostic_revision::RevisionEvidence,
-    own_focus::BuildsOn,
+    CollectionStatus, DiagnosticCaptureRef, DiagnosticLifecycle, OutboxCaptureState, RecordedHour, blocking::ShortWait,
+    collector_diagnostics::CheckedTransition, diagnostic_revision::RevisionEvidence, own_focus::BuildsOn,
 };
 mod originals;
 use crate::collector::{
     diagnostics::{broken_rule, unfollowed, with_less},
     ledger,
-    outbox::LostDiagnosis,
 };
 use culprit_checks::blocking::ended_runs;
 use culprit_core::collector_diagnostics::Diagnosis;
@@ -70,27 +66,6 @@ fn moved_history(current: &DiagnosticInput, input: &DiagnosticInput) -> Result<O
     } else {
         None
     })
-}
-
-/// Whether the files of this step will take every row. A row of `records` that they don't take costs only its incident.
-fn fits(
-    takes: &Takes<'_, BuiltinCaptureFiles>,
-    capture: &CaptureIdentity,
-    update: &DiagnosticUpdate,
-    records: &[TelemetryRecord],
-    parts: &[TelemetryRecord],
-) -> std::result::Result<(), Unfit> {
-    let refused = |stream, record| takes.row(capture, stream, record).err();
-    let steps = update.revisions.iter().zip(records).filter_map(|(revision, record)| {
-        let error = refused(TelemetryStream::OperationalSamples, record)?;
-        Some((revision.episode.id.clone(), StepRefused::Rule(error)))
-    });
-    let steps = steps.collect::<BTreeMap<_, _>>();
-    if !steps.is_empty() {
-        return Err(Unfit::Incidents(steps));
-    }
-    let broken = parts.iter().find_map(|part| refused(TelemetryStream::DiagnosticCheckpoints, part));
-    broken.map_or(Ok(()), |error| Err(Unfit::Diagnosis(error)))
 }
 
 impl Files {
@@ -283,7 +258,7 @@ impl Files {
                     .iter()
                     .map(|episode| &episode.scope)
                     .chain(update.revisions.iter().map(|revision| &revision.episode.scope))
-                    .map(|scope| Ok((scope.key()?, scope.apart().0)))
+                    .map(|scope| Ok((scope.key()?, scope.clone())))
                     .collect::<Result<_>>()?,
                 refusals: named_refusals(&diagnosis.refusals),
             }),
@@ -292,30 +267,7 @@ impl Files {
         let before = input.checkpoint.as_ref().and_then(|checkpoint| checkpoint.watch.as_ref());
         let ended: Vec<_> = update.checkpoint.watch.iter().flat_map(|after| ended_runs(before, after)).collect();
         let (database, limits) = (input.source.target.telemetry_id()?, self.journal.limits().clone());
-        let records = update
-            .revisions
-            .iter()
-            .map(|revision| {
-                TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    DIAGNOSTICS_SOURCE,
-                    revision.id.clone(),
-                    culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision.clone())),
-                ))
-            })
-            .collect::<Vec<_>>();
-        let parts = parts.into_iter().map(TelemetryRecord::DiagnosticCheckpoint).collect::<Vec<_>>();
-        let admission = self.capture_admission.clone();
-        let takes = match Takes::<BuiltinCaptureFiles>::header(&*admission, &request, &source, None) {
-            Err(error) => return Ok(Commit::Refused(Unfit::Diagnosis(error))),
-            Ok(takes) => takes,
-        };
-        let mut unfit = None;
-        let reserved = self.reserve_local_bound(&input.connection, &request, binding.as_ref(), |tx, identity| {
-            // The writer below refuses the same, but then the step is entered already and none can take its place.
-            if let Err(refused) = fits(&takes, identity, update, &records, &parts) {
-                unfit = Some(refused);
-                return Err(locate_error!(integrity()));
-            }
+        let reservation = self.reserve_local_bound(&input.connection, &request, binding.as_ref(), |tx, identity| {
             stored::enroll_step(
                 tx,
                 retry,
@@ -330,11 +282,7 @@ impl Files {
                 },
             )?;
             ledger::save_runs(tx, &database, ended.into_iter(), &limits)
-        });
-        if let Some(refused) = unfit {
-            return Ok(Commit::Refused(refused));
-        }
-        let reservation = reserved?;
+        })?;
         let identity = reservation.entry.identity.clone();
         let mut files = crate::collector::record_verification::create_bound(
             self.capture_admission.clone(),
@@ -345,8 +293,19 @@ impl Files {
             crate::collector::outbox::saved_binding::for_capture(&reservation.entry),
         )?;
         files.describe(source)?;
+        let records = update
+            .revisions
+            .iter()
+            .map(|revision| {
+                TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    DIAGNOSTICS_SOURCE,
+                    revision.id.clone(),
+                    culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision.clone())),
+                ))
+            })
+            .collect::<Vec<_>>();
         files.write_stream(0, &records)?;
-        files.write_stream(1, &parts)?;
+        files.write_stream(1, &parts.into_iter().map(TelemetryRecord::DiagnosticCheckpoint).collect::<Vec<_>>())?;
         files.confirm_source(SourceCompletion::Verified)?;
         let manifest = files.finish(0)?;
         if manifest.status != CollectionStatus::Complete {
@@ -355,8 +314,7 @@ impl Files {
         self.finish(reservation)?;
         let forgotten = update.forgotten_questions(input.checkpoint.as_ref()).into_iter().map(|(incident, kind)| {
             let refusal = DiagnosisRefusal::Forgotten { incident: incident.to_owned(), opened_by: kind.to_owned() };
-            let (connection, target) = (input.connection.clone(), input.source.target.clone());
-            LostDiagnosis { connection, target, refusal, is_poll: false }
+            (input.connection.clone(), input.source.target.clone(), refusal)
         });
         self.lost_diagnoses.extend(forgotten);
         Ok(Commit::Step(HistoryStep::Saved(identity)))

@@ -1,6 +1,5 @@
 //! Each scan sample retains the clock bounds of its own native read.
 use crate::operations::{persistent_versions::MssqlPersistentVersionStore, transactions::MssqlCleanupHorizon};
-use culprit_model::coverage::{SourcePart, WhyPartial};
 
 pub const CLEANUP_CAPTURE_SOURCE: &str = "mssql-cleanup";
 pub const CLEANUP_HORIZON_OBSERVATION_KEY: &str = "oldest-cleanup-transaction";
@@ -24,19 +23,11 @@ pub enum CleanupRow {
     Persistent(Box<MssqlPersistentVersionStore>),
 }
 impl CleanupRow {
-    /// A transaction whose database the server doesn't name can be the oldest one of this database.
-    pub fn part(&self) -> Option<SourcePart> {
+    pub fn complete_scope(&self, database_wide: bool) -> bool {
         match self {
-            Self::Horizon(sample) if sample.oldest_unattributed_versioning.is_some() => {
-                Some(SourcePart::Because(WhyPartial::UnknownDatabase))
-            }
-            Self::Horizon(_) | Self::Tempdb(_) | Self::Persistent(_) => None,
+            Self::Horizon(sample) => database_wide && sample.oldest_unattributed_versioning.is_none(),
+            Self::Tempdb(_) | Self::Persistent(_) => true,
         }
-    }
-
-    /// Without the right to see everybody's transactions, an older one of another login can be missing.
-    pub fn is_of_everybody(&self, database_wide: bool) -> bool {
-        database_wide || !matches!(self, Self::Horizon(_))
     }
 }
 

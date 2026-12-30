@@ -12,7 +12,7 @@ use crate::{
 use culprit_model::{Result, error::DeclaredRight};
 use culprit_protocol::{
     CatalogDefinitionKind as Kind, CollectionBudget, RecipePurpose,
-    recipes::{DeclaredReads, SentByRead, rights_among},
+    recipes::{DeclaredReads, rights_among},
 };
 
 #[cfg(test)]
@@ -134,12 +134,11 @@ impl Registration {
     }
 }
 
-pub(crate) fn sent() -> Result<Vec<SentByRead>> {
-    let sent = |read: &Registration| {
-        let releases = measured::NEWEST.iter().map(|release| read.statements(&example(release)));
-        Ok(SentByRead { id: read.id, statements: releases.collect::<Result<Vec<_>>>()?.concat() })
-    };
-    REGISTRATIONS.iter().map(sent).collect()
+/// Everything that the read with this ID can send.
+pub(crate) fn every_statement(recipe: &str) -> Result<Vec<String>> {
+    let read = REGISTRATIONS.iter().filter(|read| read.id == recipe);
+    let sent = read.flat_map(|read| measured::NEWEST.iter().map(|release| read.statements(&example(release))));
+    Ok(sent.collect::<Result<Vec<_>>>()?.concat())
 }
 
 macro_rules! reads {

@@ -238,7 +238,7 @@ impl NativeQueue<'_> {
         match self.outbox.finish_step(finished).await {
             Ok(DiagnosticTurn::Committed) => {}
             Err(error) if !is_its_own(&error) => return Err(error),
-            _ => self.outbox.discard_input(&observation, error).await?,
+            _ => self.outbox.discard_input(&observation).await?,
         }
         Ok(DiagnosticTurn::Resting)
     }

@@ -438,22 +438,12 @@ fn client_output_episode_uses_the_producer_source_owner() {
     }
 }
 
-/// The key, the scope and the statement have the form that the engine's own poll gives them, or it wouldn't find the
-/// request again.
 fn client_output_actor(engine: &EngineId, native_wait: &str) -> ActivityObservation {
     let mut row = actor();
     if *engine == culprit_portable_roster::engine_ids::POSTGRES {
-        let (connected, began) = ("2020-01-01T11:50:00.000001Z", "2020-01-01T11:55:00.000001Z");
-        row.key.session.generation = connected.into();
-        row.key.request = Some(NativeActivityIdentity { id: "statement".into(), generation: began.into() });
-        row.scope = ActivityScopeBasis::SessionDatabase;
-        let session = &row.key.session.id;
-        row.statement_identity =
-            Some(culprit_postgres_knowledge::family::activity::statement_identity(session, connected, began));
+        row.key.session.generation = "2020-01-01T11:50:00.000001Z".into();
     }
     if *engine == culprit_portable_roster::engine_ids::MSSQL {
-        let began = "2020-01-01T07:55:00.1533333";
-        row.key.request = Some(NativeActivityIdentity { id: "0".into(), generation: began.into() });
         row.statement_identity =
             culprit_mssql::request_work::mssql_request_statement_identity(&"A1".repeat(64), 0, -1, 7);
     }

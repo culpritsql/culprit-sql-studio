@@ -12,7 +12,6 @@ release, and `--record-only` does that later from an OUTPUT.json, on a machine w
 """
 
 import argparse
-from contextlib import ExitStack
 import csv
 import io
 import json
@@ -34,22 +33,11 @@ READER, DATABASE = "culprit_reader", "measured"
 LOG = "/tmp/measured-log"
 # A plan can be longer than the longest field that Python expects.
 csv.field_size_limit(1 << 30)
-# The reads that a schedule can send without the name of a session, a table or a statement. Those of TimescaleDB need its own image.
+# The reads that a schedule or an incident can send without the name of a session, a table or a statement. Those of TimescaleDB need
+# its own image.
 READS = ("postgres.activity", "postgres.statement-counters", "postgres.settings", "postgres.tables", "postgres.indexes", "postgres.operational",
          "postgres.instance-operational", "postgres.replication", "postgres.sequences", "postgres.cleanup")
 TIMESCALE = "postgres.timescale-jobs"
-# These need the name of a session, so the collector asks them about an open incident. The script makes the trouble. Each with the first
-# release that can answer it.
-BLOCKING, CURRENT_WORK = "postgres.blocking", "postgres.current-request-work"
-SUBTRANSACTIONS, RECOVERY = "postgres.transaction-metadata", "postgres.readable-secondary-recovery"
-QUESTIONS = {BLOCKING: 14, CURRENT_WORK: 14, SUBTRANSACTIONS: 16, RECOVERY: 15}
-# A request that runs this long opens an incident by itself. After the short time everybody sees who has a row and who waits for it.
-LONG_REQUEST_SECONDS, SHORT_WAIT_SECONDS = 310, 15
-# A trouble that lasts shows in the first look, or a minute later.
-CASE_POLLS = 2
-# So many parts of one transaction have changed a row each. The server keeps the numbers of 65,536 at hand, so whoever looks at these rows
-# waits for the others who look up a number as well.
-PARTS, WAIT_FOR_PARTS = 300000, 30
 
 
 def timescale_image():
@@ -68,11 +56,6 @@ SIZES = {
                   connections=1400, jobs=500, runs=100000, aggregates=80, memory_gb=8),
     "sequences": dict(tables=20000, shapes=0, databases=1, slots=0, senders=0, prepared=0, subscriptions=0, sessions=20, waiting=4,
                       connections=100, jobs=1, runs=10, aggregates=0, memory_gb=4),
-}
-# TimescaleDB keeps the successful runs only with `enable_job_execution_logging`. Such a server has more of them than the read looks at, and
-# here all that it looks at are from the time that it asks for.
-SIZES_OF_TIMESCALE = SIZES | {
-    "history": SIZES["small"] | dict(jobs=500, runs=300000, seconds_between_runs=0.25),
 }
 # More than the script sends. A server whose list is full throws out a twentieth of it.
 STATEMENTS_KEPT = 25000
@@ -106,17 +89,11 @@ def statements(source, least, costliest=None):
                     lambda records: sum(statement[0] == costliest for statement in listed(records)), even_if_cut=True)]
 
 
-def membership(release):
-    """The block of TimescaleDB's guide that makes the login a member. Before PostgreSQL 16 that can't come without the other rights of the role."""
-    return 1 if release >= 16 else 2
-
-
 def planted(size, release, stage):
     """What each read has to show in a stage, because this script put it there."""
     # A standby has the tables and sequences of its primary, and its own statistics, sessions and slots.
     standby, busy, tables = stage == "standby", stage in BUSY, size["tables"]
     slots, prepared = (0, 0) if standby else (size["slots"], size["prepared"])
-    asked = int(stage in ("open_case", "detail"))
     sessions = lambda waiting: lambda records: len({record["data"]["key"]["session"]["id"] for record in records if record["data"]["waiting_on_lock"] or not waiting})
     owned = lambda source, least, what, seen=None, **more: Planted(source, least, what, seen, optional_right=stage == WITHOUT_MEMBERSHIP, **more)
     return {
@@ -145,11 +122,6 @@ def planted(size, release, stage):
                                # nobody can know its value.
                                Planted("pg_sequences", int(stage not in CROWDED), "sequences near their end",
                                        read_cost.rows_with(None, f'(?=.*"app[.]{LAST_SEQUENCE}")(?=.*"current_value": "{LAST_VALUE}")'), even_if_cut=True)],
-        BLOCKING: [Planted("postgres-blocking", 2 * asked, "sessions of the chain", sessions(False), even_if_cut=True),
-                   Planted("postgres-blocking", asked, "session that waits", sessions(True), even_if_cut=True)],
-        CURRENT_WORK: [Planted("pg_stat_progress_copy", asked, "copy")],
-        SUBTRANSACTIONS: [Planted("postgres-transaction-metadata", asked, "session that looks up a part")],
-        RECOVERY: [Planted("the recovery of the standby", asked, "reading", len)],
         # Every other slot is logical, and only those hold back the cleanup.
         "postgres.cleanup": [Planted("pg_replication_slots", (slots + 1) // 2), Planted("pg_prepared_xacts", prepared)],
         TIMESCALE: [Planted("timescale-jobs", size["jobs"], "jobs"),
@@ -311,15 +283,6 @@ class Server(read_cost.Container):
             text = re.sub(theirs, ours, text)
         self.sql(text)
 
-    def reader_may_read(self, view, expected):
-        """A stage about a missing right says nothing if the login has the right in another way."""
-        may = self.sql(f"SELECT has_table_privilege('{READER}', '{view}', 'SELECT')") == "t"
-        if may != expected:
-            raise RuntimeError(f"The login may {'' if may else 'not '}read {view}, so this stage would measure something else.")
-
-    def major(self):
-        return int(self.sql("SHOW server_version_num")) // 10000
-
     def let_the_reader_in(self):
         """The login gets what the guide gives it, on the objects that are there. In the schema `public` it wouldn't need the right to use it."""
         self.as_the_guide_says(0)
@@ -363,33 +326,27 @@ SELECT count(nextval('app.{LAST_SEQUENCE}')) FROM generate_series(1, 100);""")
             self.sql(f"""SET pg_stat_statements.track = 'all'; DO $$ BEGIN FOR i IN 1..{size['tables']} LOOP
  EXECUTE format('{shape} /* {'x' * 700} */', i); IF i % 100 = 0 THEN COMMIT; END IF; END LOOP; END $$;""")
 
-    def as_owner(self, text):
-        self.sql(f"SET ROLE owner;\n{text}")
-
     def grow_jobs(self):
         """Jobs, continuous aggregates and a long history of runs. The history is written directly, because so many runs take days."""
         size = self.size
-        # The jobs belong to an ordinary role, like the database. TimescaleDB 2.32.2 and later run no job of a superuser in such a database.
-        # https://github.com/timescale/timescaledb/pull/11213
         self.sql(f"""CREATE EXTENSION IF NOT EXISTS timescaledb;
-CREATE ROLE owner LOGIN; ALTER DATABASE {DATABASE} OWNER TO owner; GRANT USAGE, CREATE ON SCHEMA app TO owner;""")
-        self.as_owner(f"""CREATE PROCEDURE app.job(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1';
+CREATE PROCEDURE app.job(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1';
 SELECT count(add_job('app.job', '1 day', initial_start => now() + interval '1 day')) FROM generate_series(1, {size['jobs']});
 CREATE TABLE app.metrics(at timestamptz NOT NULL, device int, value float8);
 SELECT create_hypertable('app.metrics', by_range('at', interval '1 day'));
 INSERT INTO app.metrics SELECT now() - make_interval(days => d), n, d FROM generate_series(1, 200) d, generate_series(1, 20) n;""")
         for i, name in enumerate([*(f"daily_{i}" for i in range(size["aggregates"])), *LATE_VIEWS]):
-            self.as_owner(f"CREATE MATERIALIZED VIEW app.{name} WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', at) AS day, device, "
+            self.sql(f"CREATE MATERIALIZED VIEW app.{name} WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', at) AS day, device, "
                      f"max(value) + {i} AS value FROM app.metrics GROUP BY 1, 2 WITH NO DATA;")
-        apart = size.get("seconds_between_runs", 1)
+        self.sql(f"CREATE ROLE owner; ALTER DATABASE {DATABASE} OWNER TO owner;")
         history = self.sql("SELECT oid::regclass FROM pg_class WHERE relname = 'bgw_job_stat_history' AND relkind = 'r'")
         self.sql(f"""WITH jobs AS (SELECT array_agg(job_id) AS ids FROM timescaledb_information.jobs WHERE job_id >= 1000)
 INSERT INTO {history} (job_id, pid, execution_start, execution_finish, succeeded, data)
-SELECT ids[1 + n % cardinality(ids)], 1, now() - make_interval(secs => {apart} * n), now() - make_interval(secs => {apart} * (n - 1)), n % 10 <> 0,
+SELECT ids[1 + n % cardinality(ids)], 1, now() - make_interval(secs => n), now() - make_interval(secs => n - 1), n % 10 <> 0,
        CASE WHEN n % 10 = 0 THEN jsonb_build_object('error_data', jsonb_build_object('sqlerrcode', '22012', 'message', 'measured')) ELSE '{{}}' END
-FROM jobs, generate_series({size['runs']}, 1, -1) n;""")
+FROM jobs, generate_series(1, {size['runs']}) n;""")
         # The last job fails for real. An answer that stops at its limit has to show it all the same.
-        self.as_owner("""CREATE PROCEDURE app.fails(job_id int, config jsonb) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'measured'; END $$;
+        self.sql("""CREATE PROCEDURE app.fails(job_id int, config jsonb) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'measured'; END $$;
 SELECT add_job('app.fails', '1 day', initial_start => now());""")
         self.wait_for(lambda: self.sql("""SELECT count(*) FROM timescaledb_information.jobs JOIN timescaledb_information.job_stats USING (job_id)
 WHERE proc_name = 'fails' AND last_run_status = 'Failed'""") == "1", "the failed job")
@@ -581,7 +538,6 @@ class Statement:
 
 # Its other statements are done, and it still has their locks.
 ASLEEP = "wait_event = 'PgSleep'"
-ASLEEP_SQL = "SELECT 1;\n\\sleep 86400 s"
 
 
 def memory_of(status, kind):
@@ -625,66 +581,6 @@ def workload(server):
     steady = Sessions(server, f"\\set n random(1, {min(size['tables'], 100)})\nSELECT customer FROM app.t_:n WHERE id = 1;\n"
                       "\\set h random(2, 64)\nUPDATE app.hot SET changes = changes + 1 WHERE id = :h;", 8, rate=400)
     return holder, waiting, steady
-
-
-def long_copy(server):
-    """It computes all the time. A statement that only sleeps is no long request."""
-    tables = ", ".join(f"app.t_{number} AS t{number}" for number in range(1, 13))
-    return Statement(server, f"COPY (SELECT t1.id FROM {tables}) TO '/dev/null';\n", holds="query LIKE 'COPY (SELECT t1.id%' AND state = 'active'")
-
-
-def many_parts(server, release):
-    """A transaction with more parts than the server keeps at hand, and sessions that have to look up for each row whose part changed it."""
-    if release >= 17:
-        # From 17 on it keeps more of them if it has more memory. This is what it has without that.
-        server.sql("ALTER SYSTEM SET subtransaction_buffers = 32;")
-        server.restart()
-        server.wait_until_ready()
-    server.sql(f"CREATE TABLE IF NOT EXISTS app.parts AS SELECT i AS id, 0 AS changes FROM generate_series(1, {PARTS}) i; "
-               "CREATE UNIQUE INDEX IF NOT EXISTS parts_id ON app.parts(id);")
-    changes = Statement(server, f"BEGIN; DO $$ BEGIN FOR i IN 1..{PARTS} LOOP BEGIN UPDATE app.parts SET changes = 1 WHERE id = i; "
-                        "EXCEPTION WHEN division_by_zero THEN RAISE; END; END LOOP; END $$; SELECT pg_sleep(86400);\n", holds=ASLEEP)
-    looks = Sessions(server, f"SELECT count(*) FROM generate_series(1, 10000) a, generate_series(1, 10000) b, LATERAL (SELECT changes FROM app.parts "
-                     f"WHERE id = (a * 7919 + b * 104729) % {PARTS} + 1 OFFSET 0) looked;", WAIT_FOR_PARTS)
-    return changes, looks
-
-
-def ask_about_cases(server, stage, reads, rounds, release):
-    """The collector asks these questions while the trouble goes on."""
-    def ask(read, on=server):
-        stage("open_case", [read], rounds, polls=CASE_POLLS, on=on)
-        if on is server:
-            server.details(True)
-            try:
-                with Watch(server):
-                    stage("detail", [read], 1, polls=CASE_POLLS)
-            finally:
-                server.details(False)
-
-    if SUBTRANSACTIONS in reads:
-        changes, looks = many_parts(server, release)
-        with changes:
-            # Only if a later transaction has ended does anybody have to look up the parts of this one.
-            server.sql("UPDATE app.hot SET changes = changes + 1 WHERE id = 64;")
-            with looks, Sessions(server, ASLEEP_SQL, server.size["sessions"]):
-                time.sleep(SHORT_WAIT_SECONDS)
-                ask(SUBTRANSACTIONS)
-    with ExitStack() as others:
-        others.enter_context(Sessions(server, ASLEEP_SQL, server.size["sessions"]))
-        long = {CURRENT_WORK: server} if CURRENT_WORK in reads else {}
-        if RECOVERY in reads:
-            long[RECOVERY] = others.enter_context(Standby(server))
-        for on in long.values():
-            others.enter_context(long_copy(on))
-        began = time.monotonic()
-        if BLOCKING in reads:
-            holder, waiting, _ = workload(server)
-            with holder, waiting:
-                time.sleep(SHORT_WAIT_SECONDS)
-                ask(BLOCKING)
-        for read, on in long.items():
-            time.sleep(max(0, began + LONG_REQUEST_SECONDS - time.monotonic()))
-            ask(read, on)
 
 
 def send_the_log(server):
@@ -749,9 +645,9 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
     now = time.time()
     window = [time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at)) for at in (now - 3600, now)]
 
-    def stage(name, some, times, on=server, polls=0):
+    def stage(name, some, times, on=server):
         there = planted(server.size | {"costliest": server.costliest}, release, name)
-        connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "case_polls": polls, "options": {
+        connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "options": {
             "sslmode": "disable",
             "culprit_aggregate_freshness": json.dumps([{"schema": "app", "view": view, "max_lag_minutes": 60} for view in LATE_VIEWS])}}
         for read, runs in read_cost.send(on, harness, connection, some, times, window, there).items():
@@ -766,24 +662,22 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
         if TIMESCALE in reads:
             stage(WITHOUT_MEMBERSHIP, [TIMESCALE], 1)
             # Only a member sees every run, and only then each of them has its cost.
-            server.as_the_guide_says(membership(release))
+            server.as_the_guide_says(1)
             server.sql(f"REVOKE SELECT ON {RUNS} FROM PUBLIC;")
             try:
-                # The rights of the role that it belongs to could still show it the history.
-                server.reader_may_read(RUNS, False)
                 stage(WITHOUT_HISTORY, [TIMESCALE], rounds)
             finally:
                 server.sql(f"GRANT SELECT ON {RUNS} TO PUBLIC;")
-            server.reader_may_read(RUNS, True)
         for read in reads:
             # After a restart the server has no page in its own memory. The machine's cache of its files stays.
             server.restart()
             server.wait_until_ready()
             stage("cold", [read], 1)
+        asleep = "SELECT 1;\n\\sleep 86400 s"
         if server.size.get("standby"):
-            with Standby(server) as standby, Sessions(standby, ASLEEP_SQL, server.size["sessions"]):
+            with Standby(server) as standby, Sessions(standby, asleep, server.size["sessions"]):
                 stage("standby", reads, rounds, on=standby)
-        with Sessions(server, ASLEEP_SQL, server.size["sessions"]):
+        with Sessions(server, asleep, server.size["sessions"]):
             stage("quiet", reads, rounds)
             send_the_log(server)
             holder, waiting, steady = workload(server)
@@ -804,25 +698,12 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
                 stage("waits_for_a_change", reads, 1)
         return {"cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took}
 
-    questions, reads = [read for read in reads if read in QUESTIONS], [read for read in reads if read not in QUESTIONS]
-    more = ordinary() if reads and not locks_only else {}
-    if questions and not locks_only:
-        ask_about_cases(server, stage, questions, rounds, release)
+    more = {} if locks_only else ordinary()
     # The last ones, because the server is never the same again after them, see `places_left`.
-    for name in CROWDED if reads else ():
+    for name in CROWDED:
         with Crowded(server, name):
             stage(name, reads, 3)
     return more | {"reads": found}
-
-
-def rehearse(image, reads, locks_only=False):
-    """All stages of a small server without a read. Every read has the same ones, so one of them is enough. Each question has its own."""
-    with Server(image, SIZES["small"] | {"standby": True}) as server:
-        server.grow()
-        server.nobody_costs_nothing()
-        release = server.major()
-        played = [read for read in reads if read not in QUESTIONS][:1] + [read for read in reads if QUESTIONS.get(read, 99) <= release]
-        measure(server, None, played, 1, release, {}, lambda *_: None, locks_only)
 
 
 def main():
@@ -831,36 +712,33 @@ def main():
     images = parser.add_mutually_exclusive_group()
     images.add_argument("--image", default=IMAGE)
     images.add_argument("--timescale", dest="image", action="store_const", const=timescale_image(), help="with TimescaleDB, and only its read")
-    parser.add_argument("--sizes", type=lambda text: text.split(","), help="only these. Without it, all that this server has")
+    parser.add_argument("--sizes", type=lambda text: text.split(","), default=list(SIZES))
     parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--reads", type=lambda text: text.split(","), help="only these. Without it, all that a schedule could send and all that an incident asks")
+    parser.add_argument("--reads", type=lambda text: text.split(","), help="only these. Without it, all that a schedule could send")
     parser.add_argument("--memory-gb", type=int, help="of the container at every size, instead of its own")
     parser.add_argument("--record", action="store_true", help="write the worst numbers to the file of this release")
     parser.add_argument("--record-only", action="store_true", help="do that with an OUTPUT.json that is there already")
     parser.add_argument("--locks-only", action="store_true", help="only the stages in which the server has few places for locks. They give no numbers to record")
     parser.add_argument("--harness", help="the built test program of culprit-workspace")
     chosen = parser.parse_args()
-    sizes = SIZES_OF_TIMESCALE if "timescale" in chosen.image else SIZES
-    chosen.sizes = chosen.sizes or list(sizes)
-    if unknown := set(chosen.sizes) - set(sizes):
+    if unknown := set(chosen.sizes) - set(SIZES):
         parser.error(f"no such size: {', '.join(sorted(unknown))}")
     if chosen.locks_only and (chosen.record or chosen.record_only or "timescale" in chosen.image):
         parser.error("--locks-only has nothing to record, and TimescaleDB's read needs the other stages before it")
     if chosen.record_only:
         result = json.loads(chosen.output.read_text())
     else:
-        reads = chosen.reads or [TIMESCALE] if "timescale" in chosen.image else chosen.reads or [*READS, *QUESTIONS]
+        reads = chosen.reads or [TIMESCALE] if "timescale" in chosen.image else chosen.reads or list(READS)
         read_cost.expect_something(reads, planted(SIZES["small"], 18, "quiet"))
-        harness = read_cost.rehearsed(chosen.harness, lambda: rehearse(chosen.image, reads, chosen.locks_only))
+        harness = chosen.harness or read_cost.harness()
         result = {"image": chosen.image, "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": False,
                   "budget": read_cost.BUDGET, "sizes": {}}
         for name in chosen.sizes:
-            size = sizes[name] | ({"memory_gb": chosen.memory_gb} if chosen.memory_gb else {})
+            size = SIZES[name] | ({"memory_gb": chosen.memory_gb} if chosen.memory_gb else {})
             started = time.monotonic()
             with Server(chosen.image, size) as server:
                 result["server"] = server.sql("SHOW server_version")
-                result["release"] = server.major()
-                reads = [read for read in reads if QUESTIONS.get(read, 0) <= result["release"]]
+                result["release"] = int(server.sql("SHOW server_version_num")) // 10000
                 result.setdefault("statements", read_cost.fingerprints(PACKAGE, result["release"], reads))
                 server.grow()
                 print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)

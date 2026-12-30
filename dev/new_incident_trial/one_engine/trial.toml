@@ -36,8 +36,7 @@ insert = """
         #[serde(rename = "mssql-kept-log")]
         KeptLog as crate::resources::space::kept_log::KeptLog,"""
 
-# What is saved of it, the dataset that shows it, a row that opens it and one just below its limit. A test shows the first
-# one to a running collector.
+# What is saved of it, the dataset that shows it, a row that opens it and one just below its limit.
 [[step]]
 name = "example"
 file = "crates/engines/mssql/knowledge/src/diagnostic_signal/original/saved.jsonl"
@@ -51,3 +50,30 @@ file = "crates/engines/mssql/locales/knowledge/en.json"
 "incident.mssql.kept_log.action" = "Find out what the log waits for. For LOG_BACKUP, look at the last log backups. For ACTIVE_TRANSACTION, end the oldest transaction or shorten it."
 "incident.mssql.kept_log.title" = "The log has grown large, because its space can't be used again"
 "incident.mssql.kept_log.verify" = "Check that less of the log is in use after that."
+
+# It happens once while the collector runs. The server says it, and not the declaration.
+[[step]]
+name = "proof"
+file = "crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/shown_by_a_report.rs"
+within = "each_alone!["
+after = "    (cleanup_boundary_on_azure, on_azure(a_transaction_stays_open())),"
+insert = """
+    (kept_log, {
+        let mut server = Server::new(SHOP, vec![]);
+        server.edition = ENTERPRISE;
+        Reported {
+            kind: "KeptLog",
+            server,
+            shows: |sql, rows, at| {
+                if !sql.contains("total_log_size_in_bytes AS total") || at.stage() == Stage::Over {
+                    return rows;
+                }
+                let used = (100 << 30) - i64::from(at.stage() == Stage::BelowTheLimit);
+                let log = [("total", Val::Int(200 << 30)), ("used", Val::Int(used)), ("reuse_wait", text("LOG_BACKUP"))];
+                rows.iter().map(|row| replace(row, &log)).collect()
+            },
+            title: "The log has grown large, because its space can't be used again",
+            who: "Maintenance is responsible: LOG_BACKUP",
+            lasts: 1,
+        }
+    }),"""

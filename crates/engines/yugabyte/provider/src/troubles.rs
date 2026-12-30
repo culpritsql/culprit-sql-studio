@@ -1,0 +1,560 @@
+//! The kinds of incidents that only YugabyteDB has, each with a node that has its trouble. A request that waits for its
+//! client is here too, because YSQL shows that wait in the way of PostgreSQL. A test of the whole collector causes them all.
+//!
+//! The columns are those that the statements name themselves. What stands in them is as the documentation has it, because
+//! no test here has a real cluster.
+//! https://docs.yugabyte.com/stable/launch-and-manage/monitor-and-alert/active-session-history-monitor/
+//! https://docs.yugabyte.com/stable/explore/observability/yb-pg-stat-get-queries/
+use culprit_pgwire::scripted_server::{Reply, Server};
+use culprit_protocol::CollectionSubject;
+use culprit_read::scripted_trouble::{Moment, Running, ServerTime, Stage, Trouble, UnknownStatements};
+use culprit_yugabyte_knowledge::{docdb, probe};
+use std::time::Duration;
+
+const SECOND: Duration = Duration::from_secs(1);
+const MINUTE: Duration = Duration::from_secs(60);
+const DATABASE: &str = "shop";
+const DATABASE_OID: &str = "16384";
+/// The release that the reads have numbers for.
+const VERSION: &str = "PostgreSQL 15.12-YB-2026.1.2.0-b0";
+const COMPATIBILITY: &str = "150012";
+const ORDERS_OF_A_CUSTOMER: &str = "6012345678901234567";
+const GIBIBYTE: u64 = 1 << 30;
+const HARD_LIMIT: u64 = 8 * GIBIBYTE;
+
+/// Name, value, unit and context of settings that nobody has changed. A node has more; these are the ones whose defaults are
+/// documented. https://www.postgresql.org/docs/15/runtime-config.html and
+/// https://docs.yugabyte.com/stable/reference/configuration/yb-tserver/
+const SETTINGS: &[(&str, &str, Option<&str>, &str)] = &[
+    ("default_statistics_target", "100", None, "user"),
+    ("idle_in_transaction_session_timeout", "0", Some("ms"), "user"),
+    ("lock_timeout", "0", Some("ms"), "user"),
+    ("max_connections", "300", None, "postmaster"),
+    ("pg_stat_statements.max", "5000", None, "postmaster"),
+    ("pg_stat_statements.track", "top", None, "superuser"),
+    ("pg_stat_statements.track_planning", "off", None, "superuser"),
+    ("plan_cache_mode", "auto", None, "user"),
+    ("statement_timeout", "0", Some("ms"), "user"),
+    ("track_activities", "on", None, "superuser"),
+    ("work_mem", "4096", Some("kB"), "user"),
+    ("yb_bnl_batch_size", "1024", None, "user"),
+    ("yb_fetch_row_limit", "1024", None, "user"),
+];
+
+/// A row as text, by column.
+type Fields = Vec<(&'static str, Option<String>)>;
+
+pub fn troubles() -> Vec<Trouble> {
+    vec![
+        Trouble {
+            shown_by: "yugabyte.activity",
+            title: "A request waited for its client to take the rows",
+            who: &[
+                "1 request with the application name orders waited because its client didn't take the rows. The connections \
+                 came from 10.0.0.7.",
+                "The server doesn't say whether the client took any rows between two polls.",
+            ],
+            // `pg_stat_activity` has it, and no read asks for the statement of one request yet.
+            left_out: Some("SELECT o.id FROM orders o WHERE o.customer_id"),
+            // Nobody may have seen it for a quarter of an hour.
+            stages: [6 * MINUTE, 6 * MINUTE, 21 * MINUTE],
+            ..trouble("ClientWait", "3d2d9e10555b4ae2a683a8402505e415", |node| {
+                // Every large result waits for its client. It counts once the request takes too long.
+                let over = node.at.stage() == Stage::Over;
+                let began = node.at.lasts_from - 5 * MINUTE;
+                node.sends_rows_since = Some(began).filter(|began| !over && *began <= node.at.now);
+            })
+        },
+        Trouble {
+            title: "Query 6012345678901234567 was repeatedly sampled waiting for a storage read on node \
+                    3d2d9e10555b4ae2a683a8402505e411.",
+            who: &["It doesn't say which other work kept the storage busy."],
+            ..trouble("YsqlStorageWait", "3d2d9e10555b4ae2a683a8402505e411", |node| {
+                // The limit is half a minute.
+                let one = |number, from, seconds| Request { number, from, waits: seconds * SECOND };
+                node.requests = vec![one(1, node.at.lasts_from - 9 * MINUTE, 29), one(2, node.at.lasts_from, 90)];
+            })
+        },
+        Trouble {
+            title: "Tracked memory on TServer 3d2d9e10555b4ae2a683a8402505e412 reached its configured hard limit.",
+            who: &["A limit of the service is responsible: tserver_root_memory_limit."],
+            ..trouble("TserverMemoryLimit", "3d2d9e10555b4ae2a683a8402505e412", |node| {
+                node.tracked = match node.at.stage() {
+                    Stage::BelowTheLimit => HARD_LIMIT - 1,
+                    Stage::Lasts => HARD_LIMIT,
+                    Stage::Over => HARD_LIMIT / 2,
+                };
+            })
+        },
+        Trouble {
+            title: "Queries on 3d2d9e10555b4ae2a683a8402505e413 exceeded the temporary-file limit several times.",
+            who: &["Setting temp_file_limit is responsible."],
+            // Five in one hour are too many, so the four before them have to be older than that.
+            stages: [90 * MINUTE; 3],
+            ..trouble("TempFileLimit", "3d2d9e10555b4ae2a683a8402505e413", |node| {
+                let times = |from: ServerTime, times: u32| (0..times).map(move |nth| from + nth * SECOND);
+                let before = times(node.at.lasts_from - 70 * MINUTE, 4);
+                let ended = before.chain(times(node.at.lasts_from, 5));
+                node.ended = ended.map(|at| (at, "temp-file-limit")).collect();
+            })
+        },
+        Trouble {
+            title: "A backend on 3d2d9e10555b4ae2a683a8402505e414 was killed by SIGKILL at",
+            who: &["YugabyteDB says which statement was ended and how."],
+            ..trouble("YsqlTermination", "3d2d9e10555b4ae2a683a8402505e414", |node| {
+                // One that ended for a reason of its own is nobody's trouble.
+                node.ended = vec![(node.at.lasts_from - 9 * MINUTE, "other"), (node.at.lasts_from, "sigkill")];
+            })
+        },
+    ]
+}
+
+/// `changes` makes a healthy node into the one with the trouble, at each look at it.
+fn trouble(kind: &'static str, node: &'static str, changes: fn(&mut Node)) -> Trouble {
+    Trouble {
+        kind,
+        shown_by: "yugabyte.operational",
+        subject: CollectionSubject::Database,
+        options: vec![("sslmode", "disable".into())],
+        title: "",
+        who: &[],
+        left_out: None,
+        asks: &[],
+        // One read in five minutes looks back so far.
+        stages: [15 * MINUTE; 3],
+        start: Box::new(move |clock| {
+            Box::pin(async move {
+                let unknown = UnknownStatements::default();
+                let refused = unknown.clone();
+                let server = Server::start_with_lists(move |sql, asked_about| {
+                    let mut node = Node::healthy(clock(), node);
+                    changes(&mut node);
+                    node.answers(sql, asked_about).unwrap_or_else(|| {
+                        refused.note(sql);
+                        Reply::Refuse("42601")
+                    })
+                });
+                let server = server.await;
+                Running { port: server.port, unknown, server: Box::new(server) }
+            })
+        }),
+    }
+}
+
+/// A request that waits for a table's rows.
+struct Request {
+    number: u32,
+    from: ServerTime,
+    waits: Duration,
+}
+
+/// Everything that the views of a node show at one moment. A trouble changes some of it.
+struct Node {
+    at: Moment,
+    id: &'static str,
+    requests: Vec<Request>,
+    /// The memory that the tablet server has counted, in bytes.
+    tracked: u64,
+    /// The queries that the server ended, each with the reason that the statement itself reads from the view.
+    ended: Vec<(ServerTime, &'static str)>,
+    /// When a request started whose client takes no rows. Every look at it finds the same wait.
+    sends_rows_since: Option<ServerTime>,
+}
+
+fn some(value: impl ToString) -> Option<String> {
+    Some(value.to_string())
+}
+
+impl Node {
+    fn healthy(at: Moment, id: &'static str) -> Self {
+        Self { at, id, requests: vec![], tracked: 3 * GIBIBYTE, ended: vec![], sends_rows_since: None }
+    }
+
+    /// The answer to one statement, which can name what it asks about. Each is known by a part that no other has.
+    fn answers(&self, sql: &str, asked_about: &[String]) -> Option<Reply> {
+        let has = |part: &str| sql.contains(part);
+        // Before the driver binds the list of a statement, it asks which columns there are.
+        let bound = |at: usize| asked_about.get(at).map_or("0", String::as_str);
+        let window = || (bound(0), bound(1));
+        let reply = if has("SET default_transaction_read_only = on") {
+            Reply::Empty
+        } else if has("pg_stat_get_activity(pg_catalog.pg_backend_pid())") {
+            // Behind a pooler, the process that answers isn't the one of the login. So the collector can't name it.
+            let (now, started) = (iso(self.at.now), iso(self.started()));
+            let backend = format!(r#"{{"pid":910001,"started":"{now}","server_started":"{started}"}}"#);
+            let session = format!(r#"{{"backend":{backend},"recorded_at":"{now}","server":null}}"#);
+            rows([vec![("session", some(session)), ("statement_timeout", some("0")), ("sending_timeout", some("0"))]])
+        } else if has(" AS rpc_metrics") {
+            rows([self.identity().into_iter().chain(instruments()).collect()])
+        } else if has(" AS all_stats, yb_get_local_tserver_uuid()::text AS node") {
+            rows([self.identity().into_iter().chain([("node", some(self.id)), ("backend", some(4_100))]).collect()])
+        } else if has(probe::LOCAL_NODE_SQL) {
+            rows([vec![("node", some(self.id))]])
+        } else if has(probe::BACKEND_PID_SQL) {
+            rows([vec![("backend", some(4_100))]])
+        } else if has(&docdb::clock_sql()) {
+            rows([vec![("at", some(iso(self.at.now)))]])
+        } else if has("FROM pg_catalog.yb_servers()") {
+            rows([vec![("node", some(self.id)), ("host", some("10.0.0.5"))]])
+        } else if has("FROM pg_catalog.pg_stat_database WHERE datid=") {
+            rows([vec![
+                ("id", some(DATABASE_OID)),
+                ("sessions", some(14)),
+                ("commits", some(91_204_331)),
+                ("rollbacks", some(1_204)),
+                ("deadlocks", some(0)),
+                ("conflicts", some(0)),
+                ("reset", None),
+            ]])
+        } else if has("FROM pg_catalog.yb_servers_metrics()") {
+            rows([self.resources()])
+        } else if has(" AS sampled_every") {
+            let (start, end) = window();
+            let bounds = vec![("start", epoch(start)), ("end", epoch(end))];
+            rows([bounds.into_iter().chain([("all_stats", some("t")), ("sampled_every", some(1_000))]).collect()])
+        } else if has("FROM pg_catalog.yb_active_session_history(") && has(" AS weight") {
+            let (start, end) = window();
+            self.samples(epoch(start)?.as_str(), epoch(end)?.as_str())
+        } else if has("FROM pg_catalog.yb_terminated_queries") {
+            let (start, end) = window();
+            self.terminations(epoch(start)?.as_str(), epoch(end)?.as_str())
+        } else if has(" AS allowed") {
+            let (start, end) = window();
+            rows([vec![("start", epoch(start)), ("end", epoch(end)), ("allowed", some("t"))]])
+        } else if has("rows_in_scope") {
+            rows([self.sends_rows_since.map_or_else(|| self.nobody(), |began| self.sends_rows(began))])
+        } else if has("pg_catalog.array_position($1::int8[],s.query_id) AS place") {
+            // The session shows its statement, and a poll asks for the text of one that it doesn't know.
+            let text = "SELECT o.id FROM orders o WHERE o.customer_id = 4711";
+            let is_shown = self.sends_rows_since.is_some() && asked_about.iter().any(|one| one == ORDERS_OF_A_CUSTOMER);
+            let shown = [
+                ("observed_at", some(iso(self.at.now))),
+                ("query_id", some(ORDERS_OF_A_CUSTOMER)),
+                ("user_id", some("16391")),
+                ("query", some(text)),
+                ("query_bytes", some(text.len())),
+                ("query_cut", some(false)),
+            ];
+            rows_or(&shown.each_ref().map(|(column, _)| *column), is_shown.then(|| shown.to_vec()))
+        } else if has(" AS too_many_locks") {
+            // Nobody waits for a lock. The statement got its three settings.
+            let nobody = [
+                "too_many_locks",
+                "waiter",
+                "tablet",
+                "blocker",
+                "kind",
+                "statements",
+                "longest_ms",
+                "shortest_ms",
+                "object",
+                "index",
+                "blocker_node",
+            ];
+            let seen = [("observed_at", some(iso(self.at.now))), ("settings", some(3)), ("transactions", some(0))];
+            rows([seen.into_iter().chain(nobody.map(|column| (column, None))).collect()])
+        } else if has(") AS trusted") {
+            rows([vec![("trusted", some("t"))]])
+        } else if has("SELECT attname::text AS attname") {
+            let columns = ["userid", "dbid", "queryid", "query", "calls", "rows", "total_exec_time", "toplevel"];
+            rows(columns.map(|column| vec![("attname", some(column))]))
+        } else if has("count(*)::text AS statements") {
+            let nothing = ["w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"].map(|sum| (sum, None));
+            rows([[("statements", some(0))].into_iter().chain(nothing).collect()])
+        } else if has("\"pg_stat_statements\"(") {
+            rows_or(&["queryid"], [])
+        } else if has("FROM pg_catalog.pg_settings WHERE name=ANY(") {
+            settings()
+        } else if [
+            "WHERE c.relkind IN ('r','p','m')",
+            " AS indexrelid FROM pg_catalog.pg_index x",
+            "FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i",
+        ]
+        .into_iter()
+        .any(has)
+        {
+            // It has no table yet.
+            rows_or(&["native_id"], [])
+        } else {
+            return None;
+        };
+        Some(reply)
+    }
+
+    /// Before anything else that a trouble shows.
+    fn started(&self) -> ServerTime {
+        self.at.lasts_from - Duration::from_secs(40 * 86_400)
+    }
+
+    fn identity(&self) -> Fields {
+        vec![
+            ("version", some(VERSION)),
+            ("compatibility", some(COMPATIBILITY)),
+            ("database", some(DATABASE)),
+            ("oid", some(DATABASE_OID)),
+            ("now", some(iso(self.at.now))),
+            ("started", some(iso(self.started()))),
+            ("role_oid", some("16390")),
+            ("all_stats", some("t")),
+        ]
+    }
+
+    /// `yb_servers_metrics` has every number as a text.
+    fn resources(&self) -> Fields {
+        vec![
+            ("uuid", some(self.id)),
+            ("status", some("OK")),
+            ("cpu_user", some("0.214000")),
+            ("cpu_system", some("0.031000")),
+            ("total", some(16 * GIBIBYTE)),
+            ("available", some(6 * GIBIBYTE)),
+            ("free", some(2 * GIBIBYTE)),
+            ("tracked", some(self.tracked)),
+            ("hard_limit", some(HARD_LIMIT)),
+            ("soft_limit", some(HARD_LIMIT / 100 * 85)),
+        ]
+    }
+
+    /// One look in a second at each request that waits, the newest first.
+    fn samples(&self, from: &str, until: &str) -> Reply {
+        const COLUMNS: [&str; 10] =
+            ["at", "query", "component", "kind", "event", "weight", "node", "root_request", "origin_node", "process"];
+        let mut shown = vec![];
+        for request in &self.requests {
+            for second in 0..=request.waits.as_secs() {
+                let at = request.from + Duration::from_secs(second);
+                if at <= self.at.now && (from..until).contains(&iso(at).as_str()) {
+                    shown.push((at, request.number));
+                }
+            }
+        }
+        shown.sort_by_key(|sample| std::cmp::Reverse(*sample));
+        let sample = |(at, number): (ServerTime, u32)| {
+            let values = [
+                some(iso(at)),
+                some(ORDERS_OF_A_CUSTOMER),
+                some("YSQL"),
+                some("RPCWait"),
+                some("TableRead"),
+                some("1"),
+                some(self.id),
+                some(format!("5b6f3c2e-8d14-4a57-9c1e-00000000000{number}")),
+                some(self.id),
+                some(4_710 + number),
+            ];
+            COLUMNS.into_iter().zip(values).collect::<Fields>()
+        };
+        rows_or(&COLUMNS, shown.into_iter().map(sample))
+    }
+
+    fn terminations(&self, from: &str, until: &str) -> Reply {
+        let is_shown =
+            |ended: &&(ServerTime, &str)| ended.0 <= self.at.now && (from..until).contains(&iso(ended.0).as_str());
+        let shown = self.ended.iter().rev().filter(is_shown).map(|(at, reason)| {
+            vec![
+                ("query", some(ORDERS_OF_A_CUSTOMER)),
+                ("node", some(self.id)),
+                ("started", some(iso(*at - 4 * SECOND))),
+                ("ended", some(iso(*at))),
+                ("reason", some(reason)),
+            ]
+        });
+        rows_or(&["query", "node", "started", "ended", "reason"], shown)
+    }
+
+    /// What a poll shows of the one request that runs. The names are those that YSQL has from PostgreSQL.
+    fn sends_rows(&self, began: ServerTime) -> Fields {
+        let elapsed = some((self.at.now - began).num_milliseconds());
+        let mut row = self.nobody();
+        let shown = [
+            ("pid", some(4_720)),
+            ("backend_start", some(iso(began - 5 * SECOND))),
+            ("query_start", some(iso(began))),
+            ("transaction_start", some(iso(began))),
+            ("database_oid", some(DATABASE_OID)),
+            ("database", some(DATABASE)),
+            ("backend_type", some("client backend")),
+            ("username", some("shop_app")),
+            ("application_name", some("orders")),
+            ("host", some("10.0.0.7")),
+            ("state", some("active")),
+            ("wait_event_type", some("Client")),
+            ("wait_event", some("ClientWrite")),
+            ("elapsed_ms", elapsed.clone()),
+            ("transaction_ms", elapsed.clone()),
+            ("idle_ms", elapsed),
+            ("query_id", some(ORDERS_OF_A_CUSTOMER)),
+            ("rows_in_scope", some(1)),
+            ("waiting_rows", some(1)),
+            ("running_rows", some(1)),
+        ];
+        for (column, value) in shown {
+            row.iter_mut().find(|(name, _)| *name == column).unwrap().1 = value;
+        }
+        row
+    }
+
+    /// The time of a poll stands in a row of its own if it finds nobody.
+    fn nobody(&self) -> Fields {
+        const EMPTY: [&str; 22] = [
+            "pid",
+            "backend_start",
+            "query_start",
+            "transaction_start",
+            "database_oid",
+            "database",
+            "backend_type",
+            "username",
+            "application_name",
+            "host",
+            "state",
+            "wait_event_type",
+            "wait_event",
+            "elapsed_ms",
+            "transaction_ms",
+            "idle_ms",
+            "query_id",
+            "transaction_id",
+            "last_statement",
+            "last_statement_bytes",
+            "last_statement_cut",
+            "lock_wait_ms",
+        ];
+        let counts = ["rows_in_scope", "lock_waiting_rows", "waiting_rows", "running_rows", "left_open_rows"];
+        let sums = counts.map(|sum| (sum, some(0)));
+        let locks = ["waited_lock", "possible_locks"].map(|column| (column, None));
+        let nobody = EMPTY.map(|column| (column, None));
+        [("observed_at", some(iso(self.at.now)))].into_iter().chain(nobody).chain(sums).chain(locks).collect()
+    }
+}
+
+/// A node of this release has every one of them, and only an administrator switches the views of a whole cluster on.
+fn instruments() -> impl Iterator<Item = (&'static str, Option<String>)> {
+    let shown = ["ash_request_ids", "ash_sessions", "metrics", "rpc_metrics"].map(|name| (name, some("t")));
+    let hidden = ["global_views", "statement_info", "cluster_statements"].map(|name| (name, some("f")));
+    shown.into_iter().chain(hidden).chain([("statement_schema", some("pg_catalog"))])
+}
+
+fn settings() -> Reply {
+    rows(SETTINGS.iter().map(|(name, value, unit, context)| {
+        vec![
+            ("name", some(name)),
+            ("setting", some(value)),
+            ("unit", unit.and_then(some)),
+            ("boot_value", some(value)),
+            ("reset_value", some(value)),
+            ("source", some("default")),
+            ("reset_source", None),
+            ("context", some(context)),
+            ("pending_restart", some("f")),
+        ]
+    }))
+}
+
+/// As the statements write a time: in UTC, with microseconds.
+fn iso(at: ServerTime) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
+}
+
+/// The same for a time that a statement got as seconds since 1970, as `to_timestamp` reads them.
+fn epoch(seconds: &str) -> Option<String> {
+    let microseconds = (seconds.parse::<f64>().ok()? * 1e6).round();
+    ServerTime::from_timestamp_micros(microseconds as i64).map(iso)
+}
+
+fn rows(rows: impl IntoIterator<Item = Fields>) -> Reply {
+    rows_or(&[], rows)
+}
+
+/// `empty` are the columns of an answer without a row.
+fn rows_or(empty: &[&'static str], rows: impl IntoIterator<Item = Fields>) -> Reply {
+    let mut names = empty.to_vec();
+    let mut values = vec![];
+    for row in rows {
+        names = row.iter().map(|(name, _)| *name).collect();
+        values.push(row.into_iter().map(|(_, value)| value).collect());
+    }
+    Reply::Rows(names, values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        YugabyteProvider,
+        approval::ReadApproval,
+        recipes::{REGISTRATIONS, Registration, Route},
+    };
+    use culprit_model::{Result, coverage::SourcePart};
+    use culprit_protocol::{
+        CollectionBudget, RecipePurpose, SnapshotScope, SourceShutdown, connection::ConnectionSpec,
+    };
+    use culprit_read::{NativeFrozenCapture as _, NativePagedCapture};
+    use std::{sync::Arc, time::SystemTime};
+
+    /// The test of the whole collector takes minutes, so a statement without an answer shows here first.
+    #[tokio::test]
+    async fn the_driver_gets_an_answer_from_each_node_to_every_read_that_a_schedule_can_have() {
+        let mut wrong = vec![];
+        for trouble in troubles() {
+            let lasts_from = ServerTime::from(SystemTime::now()) - 2 * MINUTE;
+            let over_from = lasts_from + 60 * MINUTE;
+            let clock = move || Moment { now: SystemTime::now().into(), lasts_from, over_from };
+            let running = (trouble.start)(Arc::new(clock)).await;
+            let provider = YugabyteProvider::new(&ConnectionSpec {
+                host: "127.0.0.1".into(),
+                port: Some(running.port),
+                user: Some("culprit".into()),
+                password: Some("made up".into()),
+                database: Some(DATABASE.into()),
+                options: trouble.options.into_iter().map(|(name, value)| (name.into(), value)).collect(),
+                ..Default::default()
+            });
+            let provider = provider.unwrap();
+            for declared in REGISTRATIONS.iter().filter(|read| read.purpose == RecipePurpose::Baseline) {
+                match read(&provider, declared).await {
+                    Ok(true) => {}
+                    other => wrong.push(format!("{} asks {}: {other:?}", trouble.kind, declared.id)),
+                }
+            }
+            wrong.extend(running.unknown.all().into_iter().map(|sql| format!("{}: no answer to {sql}", trouble.kind)));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Whether it has everything of one node.
+    async fn read(provider: &YugabyteProvider, declared: &Registration) -> Result<bool> {
+        let budget = CollectionBudget { page_rows: declared.limit.page_rows, ..declared.limit.clone() };
+        let approval = ReadApproval::default();
+        match declared.route {
+            Route::Activity => {
+                let mut poll = provider.read_activity(&budget, approval);
+                let verified = match poll.observe().await {
+                    Ok(frame) => poll.verify().await.map(|same| same && frame.snapshot.coverage.stopped.is_none()),
+                    Err(error) => Err(error),
+                };
+                let closed = poll.close().await;
+                verified.map(|is_whole| is_whole && closed == SourceShutdown::Quiescent)
+            }
+            Route::Operational => whole(provider.read_operational(&budget, approval)).await,
+            Route::Snapshot(pages) => whole(provider.read_page_stream(pages, &budget, approval)).await,
+            Route::MaintenanceProgress => panic!("no schedule has {}", declared.id),
+        }
+    }
+
+    async fn whole(mut capture: impl NativePagedCapture) -> Result<bool> {
+        let read = async {
+            capture.describe().await?;
+            capture.begin().await?;
+            while !capture.next_batch().await?.complete {}
+            let recheck = capture.recheck().await?;
+            let is_whole = |scope: &SnapshotScope| {
+                matches!(scope, SnapshotScope::Available { complete: true, part: None::<SourcePart>, .. })
+            };
+            Ok(recheck.unchanged && recheck.scopes.iter().all(is_whole))
+        };
+        let read = read.await;
+        let closed = capture.close().await;
+        read.map(|is_whole| is_whole && closed == SourceShutdown::Quiescent)
+    }
+}

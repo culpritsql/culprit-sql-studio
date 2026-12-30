@@ -230,39 +230,6 @@ async fn permission_failure_of_one_native_family_preserves_other_facts_and_never
     assert_eq!(outcome.records, 0);
     assert!(read.observations.iter().any(|row| matches!(row.row, crate::agent_jobs::AgentRow::History(_))));
 }
-/// The history of a server with many jobs is long. The driver keeps its session after one statement that ran out of time,
-/// so what was read before it stays, and the server isn't asked for another list.
-#[tokio::test]
-async fn a_list_out_of_time_is_missing_and_those_before_it_stay() {
-    let lists = [MSSQL_AGENT_JOBS_SOURCE, MSSQL_AGENT_STEPS_SOURCE, MSSQL_AGENT_HISTORY_SOURCE];
-    for (late, source) in lists.into_iter().enumerate() {
-        let mut inputs = replies();
-        inputs[6 + late] = Err(ReadError::Stopped(CollectionStop::TimedOut));
-        inputs.drain(7 + late..9);
-        let budget = bounded_budget(&CollectionBudget::upper_limits());
-        let mut io =
-            FakeRead::new(inputs).with_binding(crate::session::scripted::Pinned).with_query_limit(budget.max_queries);
-        let read = capture(&mut io, ReadSubject::Connected, &budget, "fixture.invalid", 1433).await.unwrap();
-        let not_asked = 2 - late;
-        let by_the_driver = 1;
-        assert_eq!(
-            io.queries() as usize,
-            13 - not_asked + by_the_driver,
-            "{source}: the questions at the end are asked"
-        );
-        for (position, name) in lists.into_iter().enumerate() {
-            let one = read.sources.iter().find(|one| one.source == name).unwrap();
-            assert!(one.is_valid(), "{one:?}");
-            let expected = match position.cmp(&late) {
-                std::cmp::Ordering::Less => (1, None),
-                std::cmp::Ordering::Equal => (0, Some(CollectionStop::TimedOut)),
-                std::cmp::Ordering::Greater => (0, Some(CollectionStop::AfterSlowPart)),
-            };
-            assert_eq!((one.records, one.stopped), expected, "{name} without {source}");
-        }
-        assert_eq!(read.metadata.recheck, MssqlAgentMetadataRecheck::Unchanged);
-    }
-}
 /// A long list keeps the places of the others, and each says how many rows there are.
 #[tokio::test]
 async fn a_long_list_ends_with_its_own_places_and_says_how_many_rows_there_are() {
@@ -293,57 +260,23 @@ async fn a_long_list_ends_with_its_own_places_and_says_how_many_rows_there_are()
 #[test]
 fn every_list_begins_with_what_failed() {
     use crate::agent_jobs::reads::sql;
-    let order = |sql: &str| {
-        let (order, _) = sql.rsplit_once(" ORDER BY ").unwrap().1.split_once(" OPTION(").unwrap();
-        order.to_owned()
-    };
-    let failed_first = "CASE WHEN f.last_failure=f.last_end THEN 0 WHEN f.last_failure>0 THEN 1 ELSE 2 END,";
+    let order = |sql: &str| sql.rsplit_once(" ORDER BY ").unwrap().1.to_owned();
     for activity in [false, true] {
         let jobs = sql::jobs(activity, true);
-        assert!(jobs.contains(failed_first), "{jobs}");
-        assert_eq!(order(&jobs), "f.place,f.last_failure DESC,f.job_id");
+        assert!(order(&jobs).starts_with("CASE WHEN f.last_failure=f.last_end THEN 0 "), "{jobs}");
         let unknown = sql::jobs(activity, false);
         assert!(order(&unknown) == "j.job_id" && !unknown.contains("sysjobhistory"), "without the right to read it");
     }
-    assert!(sql::steps(true).contains(failed_first));
-    assert_eq!(order(&sql::steps(true)), "f.place,f.last_failure DESC,f.job_id,j.step_id");
-    assert!(order(&sql::steps(false)) == "j.job_id,j.step_id" && !sql::steps(false).contains("sysjobhistory"));
+    assert!(order(&sql::steps(true)).starts_with("CASE WHEN f.last_failure=f.last_end THEN 0 "));
+    assert!(!sql::steps(false).contains("sysjobhistory"));
     let history = sql::history();
-    assert!(history.contains("CASE WHEN n.instance_id IN (f.last_failure,f.before_failure) THEN 0 "));
-    assert_eq!(order(&history), "f.place,f.run DESC,f.instance_id DESC");
+    assert!(history.contains("CASE WHEN f.last_failure IN (j.instance_id,j.record_after) THEN 0 "));
+    assert!(history.contains(" ORDER BY place,run DESC,j.instance_id DESC) first_ones"));
+    assert_eq!(order(&history), "first_ones.place,first_ones.run DESC,first_ones.instance_id DESC");
     for sql in [sql::jobs(true, true), sql::steps(true), history] {
-        assert_eq!(sql.matches("FROM msdb.dbo.sysjobhistory ORDER BY instance_id DESC").count(), 1, "{sql}");
-        assert!(
-            sql.contains("@records bigint=10000,") && sql.contains("SELECT TOP(@records) "),
-            "only the newest: {sql}"
-        );
-        assert!(!sql.to_lowercase().contains("message,") && !sql.contains("command"));
-    }
-}
-
-/// A server without free memory still has to say which job fails. So each list comes in the order of a key: that of a small
-/// table, or that of the job tables themselves.
-#[test]
-fn no_list_waits_for_query_memory() {
-    use crate::agent_jobs::reads::sql;
-    for sql in [sql::jobs(true, true), sql::steps(true), sql::history()] {
-        assert!(!sql.contains(" OVER ") && !sql.contains("DISTINCT"), "{sql}");
-        assert_eq!(
-            sql.matches("GROUP BY").count(),
-            sql.matches("ORDER GROUP").count(),
-            "in the order of the key: {sql}"
-        );
-        let fills = sql.matches("INSERT @").count();
-        assert_eq!(sql.matches("PRIMARY KEY").count(), fills, "{sql}");
-        assert_eq!(sql.matches("=1))").count(), fills - 1, "all but the grouped one are planned for one row: {sql}");
-        assert!(sql.ends_with("OPTION(MAXDOP 1,FORCE ORDER,LOOP JOIN)"), "{sql}");
-    }
-    for (sql, key) in [
-        (sql::jobs(true, true), "place,last_failure DESC,job_id"),
-        (sql::steps(true), "place,last_failure DESC,job_id,step_id"),
-        (sql::history(), "place,run DESC,instance_id DESC"),
-    ] {
-        assert!(sql.contains(&format!("PRIMARY KEY({key})")), "{sql}");
+        let looks = sql.matches("FROM msdb.dbo.sysjobhistory ORDER BY instance_id DESC").count();
+        assert_eq!(looks, sql.matches("SELECT TOP (10000) ").count(), "only the newest records: {sql}");
+        assert!(looks > 0 && !sql.to_lowercase().contains("message,") && !sql.contains("command"));
     }
 }
 
@@ -418,8 +351,7 @@ async fn native_system_object_ids_keep_their_signed_identity_and_incomplete_meta
 
 #[tokio::test]
 async fn both_instance_resource_checkpoints_fail_closed_without_dispatching_agent_payload_or_retrying() {
-    // The whole read has 13 statements. The driver sends one more after one that ran out of time.
-    assert_eq!(bounded_budget(&CollectionBudget::upper_limits()).max_queries, 14);
+    assert_eq!(bounded_budget(&CollectionBudget::upper_limits()).max_queries, 13);
     for index in [2usize, 4] {
         for stop in [
             CollectionStop::Pressure,

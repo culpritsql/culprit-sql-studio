@@ -23,7 +23,7 @@ use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::SqlServerSession;
 use crate::sources;
-use culprit_model::{ObservationBounds, SharedResourceKind, SourceFailure, StateSourceCoverage, locate_error};
+use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage, locate_error};
 use culprit_model::{Result, Source};
 use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
 use culprit_protocol::{
@@ -360,10 +360,7 @@ impl FrozenDeclaration for Capture {
             let source = family.source().name.to_owned();
             let coverage = match family.read(io).await {
                 Ok(Some(row)) => {
-                    let sees_everybody = row.is_of_everybody(context.database_wide);
-                    let coverage = StateSourceCoverage::observed(source, 1, sees_everybody)
-                        .with_part(row.part())
-                        .with_failure((!sees_everybody).then(|| SourceFailure::missing(family.source().needs)));
+                    let coverage = StateSourceCoverage::observed(source, 1, row.complete_scope(context.database_wide));
                     records.push(row);
                     coverage
                 }

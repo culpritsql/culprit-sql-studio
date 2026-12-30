@@ -10,6 +10,7 @@ use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{coverage::SourceState, error::ErrorCode};
+use culprit_mssql::agent_jobs::incidents::failed_agent_run_steps;
 use culprit_mssql::agent_jobs::{
     CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE, JOBS as MSSQL_AGENT_JOBS_SOURCE,
     STEPS as MSSQL_AGENT_STEPS_SOURCE,
@@ -321,6 +322,75 @@ fn only_a_failed_job_summary_opens_an_agent_incident() {
             expected,
             "step {step} status {status}"
         );
+    }
+}
+
+#[test]
+fn failed_steps_need_the_record_before_their_run_and_its_window_on_one_server() {
+    let read = read();
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
+        history,
+    ))) = &read.observations[1].body
+    else {
+        panic!()
+    };
+    let mut step = history.as_ref().clone();
+    step.instance_id = "12".into();
+    step.run_time = "235957".into();
+    step.run_duration = "4".into();
+    let mut summary = step.clone();
+    summary.step_id = "0".into();
+    summary.instance_id = "14".into();
+    summary.record_before = Some("12".into());
+    summary.run_time = "235955".into();
+    summary.run_duration = "8".into();
+    let mut concurrent = step.clone();
+    concurrent.job_id = "56644321-0000-4000-8000-000000000001".into();
+    concurrent.instance_id = "13".into();
+    let pairs = |step: &MssqlAgentHistory, other: &MssqlAgentHistory, summary: &MssqlAgentHistory| {
+        failed_agent_run_steps([(2, summary), (0, step), (1, other)])
+            .into_iter()
+            .map(|(summary, failed)| {
+                assert!(std::ptr::eq(failed.history, step));
+                (summary, failed.position)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pairs(&step, &concurrent, &summary), [(2, 0)]);
+    // The history leaves out records of other jobs. The server says which record of this job came before the run.
+    assert!(failed_agent_run_steps([(2, &summary), (0, &step)]).contains_key(&2));
+    assert!(failed_agent_run_steps([(2, &summary), (1, &concurrent)]).is_empty(), "the step isn't here");
+    for change in [
+        "foreign server",
+        "unknown server",
+        "after run",
+        "before run",
+        "retry",
+        "later success",
+        "duplicate row",
+        "another job",
+        "unknown record",
+    ] {
+        let mut altered = step.clone();
+        let mut middle = concurrent.clone();
+        let mut summary = summary.clone();
+        match change {
+            "foreign server" => altered.reported_server = Some("another server".into()),
+            "unknown server" => altered.reported_server = None,
+            "after run" => altered.run_duration = "12".into(),
+            "before run" => altered.run_time = "235950".into(),
+            "retry" => altered.run_status = 2,
+            "later success" => {
+                middle.job_id = step.job_id.clone();
+                middle.run_status = 1;
+                summary.record_before = Some(middle.instance_id.clone());
+            }
+            "another job" => summary.record_before = Some(middle.instance_id.clone()),
+            "unknown record" => summary.record_before = None,
+            "duplicate row" => middle.instance_id = step.instance_id.clone(),
+            _ => unreachable!(),
+        }
+        assert!(pairs(&altered, &middle, &summary).is_empty(), "{change}");
     }
 }
 

@@ -35,8 +35,6 @@ SIZES = {
     "cluster": dict(tables=100, shapes=3, sessions=20, waiting=4, ended=2, nodes=18, memory_gb=11),
 }
 STATEMENTS_KEPT = 20000
-# In this stage the storage is slow and nobody holds a row. So many sessions change one row each, and as many change several at once.
-SLOW, WRITERS = "slow_storage", 2
 
 
 def image():
@@ -48,21 +46,14 @@ def planted(size, stage, node="node"):
     """What each read has to show in a stage, because this script put it there."""
     # After a restart the node knows no statement and no ended query, and nobody else is connected.
     cold, busy, tables = stage == "cold", stage in BUSY, size["tables"]
-    slow_changes = lambda event: rows_with(None, rf'"storage-event": "{event}"')
     here = f"ysql-activity-{node}"
-    who = lambda records, does: len({record["data"]["key"]["session"]["id"] for record in records if does(record["data"])})
-    waits = lambda row: row.get("waiting_on_lock")
-    names_somebody = lambda row: waits(row) and (row.get("wait") or {}).get("owners")
+    known = lambda records: len({record["data"]["key"]["session"]["id"] for record in records})
     return {
-        "yugabyte.activity": [Planted(here, 0 if cold else size["sessions"] + busy * (size["waiting"] + 1), "sessions",
-                                      lambda records: who(records, bool)),
-                              # An incident opens from these, and it names the one who holds the row.
-                              Planted(here, busy * size["waiting"], "sessions that wait", lambda records: who(records, waits), even_if_cut=True),
-                              Planted(here, busy * size["waiting"], "sessions that name who holds the row", lambda records: who(records, names_somebody),
-                                      even_if_cut=True)],
+        "yugabyte.activity": [Planted(here, 0 if cold else size["sessions"] + busy * (size["waiting"] + 1), "sessions", known),
+                              Planted(here, busy * size["waiting"], "sessions that wait", rows_with(None, '"RPCWait"'), even_if_cut=True)],
         "yugabyte.statement-counters": postgres.statements("ysql-node-pg-stat-statements", 0 if cold else tables * size["shapes"],
                                                             None if cold else size.get("costliest")),
-        "yugabyte.settings": [Planted("pg_settings", 3, "settings", names(r'"(?:max_connections|work_mem|plan_cache_mode)"'))],
+        "yugabyte.settings": [Planted("pg_settings", 2, "settings", names(r'"(?:shared_buffers|max_connections)"'))],
         "yugabyte.tables": [Planted("pg_class", tables, "tables", names(r'"t_\d+"'))],
         "yugabyte.indexes": [Planted("pg_index", 2 * tables, "indexes", names(r'"t_\d+_(?:pkey|customer_state_idx)"'))],
         "yugabyte.operational": [
@@ -70,8 +61,6 @@ def planted(size, stage, node="node"):
             # Each of the waiting sessions waits for its row all the time, and the newest samples alone don't show for how long.
             Planted("yb_active_session_history", busy * size["waiting"], "long waits for storage", rows_with(None, "sampled-storage-request"),
                     even_if_cut=True),
-            Planted("yb_active_session_history", (stage == SLOW) * WRITERS, "slow changes of one row", slow_changes("TableWrite"), even_if_cut=True),
-            Planted("yb_active_session_history", (stage == SLOW) * WRITERS, "slow changes of many rows", slow_changes("StorageFlush"), even_if_cut=True),
             Planted("yb_terminated_queries", 0 if cold else size["ended"], "ended queries", rows_with(None, '"temp-file-limit"'))],
     }
 
@@ -125,33 +114,15 @@ class Server(postgres.Server):
         self.log, self.from_byte = self.sql("SELECT pg_current_logfile('csvlog')", database="yugabyte"), 0
         self.join_others()
 
-    def cluster(self):
-        """The name that the first node gave to its cluster. The master takes a node that doesn't know it for a read replica."""
-        groups = f"import json, urllib.request as web; print(*json.load(web.urlopen('http://{self.name}:7000/api/v1/tablet-servers')))"
-        return self.inside("python3", "-c", groups, check=True).stdout.strip()
-
     def join_others(self):
-        """Other nodes in the same container. They only store, because a node asks the others for their processor and memory without SQL.
-        Each has a rack of its own, so new tables stay on the first one."""
-        if self.size["nodes"] == 1:
-            return
-        cluster = self.cluster()
+        """Other nodes in the same container. They only store, because a node asks the others for their processor and memory without SQL."""
         for i in range(2, self.size["nodes"] + 1):
             address, folder = f"127.0.0.{i}", f"/tmp/node{i}"
             self.inside("sh", "-ec", f"mkdir -p {folder}; {HOME}/bin/yb-tserver --tserver_master_addrs={self.name}:7100 --fs_data_dirs={folder} "
                         f"--log_dir={folder} --rpc_bind_addresses={address}:9100 --server_broadcast_addresses={address}:9100 --webserver_interface={address} "
-                        f"--webserver_port=9000 --placement_uuid={cluster} --placement_zone=rack{i} --enable_ysql=false --start_cql_proxy=false "
-                        "--start_redis_proxy=false --memory_limit_hard_bytes=134217728 "
+                        "--webserver_port=9000 --enable_ysql=false --start_cql_proxy=false --start_redis_proxy=false --memory_limit_hard_bytes=134217728 "
                         f"> {folder}/said 2>&1 &", check=True)
-        self.wait_for_all_nodes()
-
-    def wait_for_all_nodes(self):
-        """A read replica never leads a tablet, so with one among them this isn't the cluster that the numbers are about."""
-        kinds = lambda: self.sql("SELECT node_type || ' ' || count(*) FROM yb_servers() GROUP BY node_type ORDER BY 1", database="yugabyte")
-        try:
-            self.wait_for(lambda: kinds() == f"primary {self.size['nodes']}", "all nodes")
-        except TimeoutError as error:
-            raise TimeoutError(f"{error}: the cluster has {kinds()}") from None
+        self.wait_for(lambda: self.sql("SELECT count(*) FROM yb_servers()", database="yugabyte") == str(self.size["nodes"]), "all nodes")
 
     def grow(self):
         """Bring the server to its size. One storage unit has all tables, or each of them would need two of its own."""
@@ -171,15 +142,6 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
         self.sql(f"""SET work_mem = '64kB'; SET temp_file_limit = 0; DO $$ BEGIN FOR i IN 1..{self.size['ended']} LOOP
  BEGIN PERFORM count(*) FROM (SELECT n FROM generate_series(1, 100000) n ORDER BY random()) s; RAISE 'the server did not end it';
  EXCEPTION WHEN configuration_limit_exceeded THEN NULL; END; END LOOP; END $$;""")
-
-    def waits(self):
-        """What the node itself says about its waits. Without it, nobody can tell a wrong plant from a read that misses something."""
-        return self.sql("""SELECT 'now: ' || concat_ws(' ', state, wait_event_type, wait_event) || ': ' || count(*) || ' sessions' FROM pg_stat_activity
- WHERE backend_type = 'client backend' GROUP BY state, wait_event_type, wait_event UNION ALL
-(SELECT 'in the last minute: ' || concat_ws(' ', wait_event_component, wait_event_type, wait_event) || ': ' || count(*) || ' requests, the longest for ' || max(lasted)
- FROM (SELECT wait_event_component, wait_event_type, wait_event, root_request_id, max(sample_time) - min(sample_time) AS lasted
-  FROM yb_active_session_history WHERE sample_time > now() - interval '1 minute' GROUP BY 1, 2, 3, 4) requests
- GROUP BY wait_event_component, wait_event_type, wait_event ORDER BY max(lasted) DESC LIMIT 12);""")
 
     def node(self):
         return self.sql("SELECT replace(yb_get_local_tserver_uuid()::text, '-', '')")
@@ -208,36 +170,6 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
             "storage_wait_ms": total("docdb_wait_time", "catalog_wait_time"), "writes_to_storage": total("docdb_write_rpcs")}
 
 
-class SlowStorage:
-    """The storage sleeps before it applies a change. Each session has rows of its own, so none of them waits for another one's transaction."""
-
-    # https://github.com/yugabyte/yugabyte-db/blob/2026.1/src/yb/tablet/tablet.cc (Tablet::ApplyRowOperations)
-    FLAG = "TEST_inject_sleep_before_applying_write_batch_ms"
-
-    def __init__(self, server):
-        change = "UPDATE app.hot SET changes = changes + 1 WHERE id"
-        self.server = server
-        self.sessions = (Sessions(server, f"\\set id 10 + :client_id\n{change} = :id;", WRITERS),
-                         Sessions(server, f"\\set id 20 + 10 * :client_id\n{change} BETWEEN :id AND :id + 9;", WRITERS))
-
-    def sleep(self, milliseconds):
-        self.server.inside(f"{HOME}/bin/yb-ts-cli", f"--server_address={self.server.name}:9100", "--force", "set_flag", self.FLAG, str(milliseconds), check=True)
-
-    def __enter__(self):
-        self.sleep(8000)
-        for some in self.sessions:
-            some.__enter__()
-        waited = """SELECT count(*) FROM (SELECT FROM yb_active_session_history WHERE wait_event_component = 'YSQL' AND wait_event_type = 'RPCWait'
- AND sample_time > now() - interval '4 minutes' GROUP BY root_request_id HAVING max(sample_time) - min(sample_time) >= interval '6 seconds') requests"""
-        self.server.wait_for(lambda: int(self.server.sql(waited)) >= 2 * WRITERS, "changes that wait for the storage")
-        return self
-
-    def __exit__(self, *_):
-        self.sleep(0)
-        for some in self.sessions:
-            some.__exit__()
-
-
 def change_of_a_table():
     """A migration that has changed a table and doesn't commit."""
     return "BEGIN; ALTER TABLE app.t_1 ADD COLUMN later int; SELECT pg_sleep(86400);\n"
@@ -253,12 +185,10 @@ def measure(server, harness, reads, rounds, keep):
         if name != "cold":
             server.end_queries()
         connection = {"engine": "yugabyte", "port": server.port, "database": postgres.DATABASE, "user": READER, "options": {"sslmode": "disable"}}
-        sent = read_cost.send(server, harness, connection, some, times, window, planted(server.size | {"costliest": server.costliest}, name, node))
-        for read, runs in sent.items():
+        for read, runs in read_cost.send(server, harness, connection, some, times, window, 
+                                          planted(server.size | {"costliest": server.costliest}, name, node)).items():
             found.setdefault(read, {})[name] = runs
             print(f"{read_cost.told(name, read, runs)}, {max(run['used'].get('node_cpu_ms') or 0 for run in runs)} ms on the node", flush=True)
-        if any(map(read_cost.why_not, sum(sent.values(), []))):
-            print(server.waits(), flush=True)
         keep(found)
 
     for read in reads:
@@ -292,20 +222,8 @@ def measure(server, harness, reads, rounds, keep):
                 server.details(False)
         with postgres.Statement(server, change_of_a_table(), holds=postgres.ASLEEP):
             stage("waits_for_a_change", reads, 1)
-        with SlowStorage(server):
-            stage(SLOW, reads, 1)
-            print(server.waits(), flush=True)
     return {"cpu_percent_without_reads": round(100 * usual / read_cost.PROCESSORS), "cpu_percent_beside": round(busy),
             "steady_statement_ms": workload_took, "reads": found}
-
-
-def rehearse(image, size, reads):
-    """All stages without a read. Every read has the same ones, so one of them is enough."""
-    with Server(image, SIZES[size]) as server:
-        server.grow()
-        server.nobody_costs_nothing()
-        measure(server, None, reads[:1], 1, lambda *_: None)
-        print(server.waits(), flush=True)
 
 
 def main():
@@ -325,9 +243,7 @@ def main():
         result = json.loads(chosen.output.read_text())
     else:
         read_cost.expect_something(chosen.reads, planted(SIZES["small"], "quiet"))
-        # Only one size has other nodes.
-        size = "cluster" if chosen.sizes == ["cluster"] else "small"
-        harness = read_cost.rehearsed(chosen.harness, lambda: rehearse(chosen.image, size, chosen.reads))
+        harness = chosen.harness or read_cost.harness()
         result = {"image": chosen.image, "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": False, "asked": sorted(chosen.reads),
                   "budget": read_cost.BUDGET, "sizes": {}}
         for name in chosen.sizes:

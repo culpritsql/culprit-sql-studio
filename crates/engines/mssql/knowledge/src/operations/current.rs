@@ -11,9 +11,7 @@ use crate::{
     },
 };
 use culprit_model::{
-    SourceFailure, StateSourceCoverage,
-    coverage::{SourcePart, UnreadCount},
-    native_counters::NativeCounterSet,
+    SourceFailure, StateSourceCoverage, coverage::UnreadCount, native_counters::NativeCounterSet,
     resources::FileIoCounters,
 };
 use culprit_protocol::NativeReadContext;
@@ -57,8 +55,7 @@ impl OperationalPopulation {
 pub struct OperationalBatch {
     pub source: &'static str,
     pub population: OperationalPopulation,
-    /// What the rows lack. A part that is missing always has a reason, here or as the failure.
-    pub part: Option<SourcePart>,
+    pub complete_scope: bool,
     pub failure: Option<SourceFailure>,
 }
 impl OperationalBatch {
@@ -115,14 +112,8 @@ impl OperationalBatch {
         }
         Ok(())
     }
-    pub fn new(source: &'static str, population: OperationalPopulation, part: Option<SourcePart>) -> Self {
-        Self { source, population, part, failure: None }
-    }
-    /// The server has `of` of them. Without more than this batch brings, no row is missing.
-    pub fn among(mut self, of: u64) -> Self {
-        let read = self.population.record_count() as u64;
-        self.part = (of > read).then_some(SourcePart::FirstRows { of: Some(of) }).or(self.part);
-        self
+    pub fn new(source: &'static str, population: OperationalPopulation, complete_scope: bool) -> Self {
+        Self { source, population, complete_scope, failure: None }
     }
 }
 const SHARED_OPERATIONAL_CAPTURE_SOURCE: &str = "shared-operational-state";

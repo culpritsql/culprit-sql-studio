@@ -299,8 +299,6 @@ pub fn qualify_history_reader(
 /// A diagnostic owner derives a stable identity from its authenticated native scope.
 pub trait DiagnosticScopeKey: PartialEq {
     fn scope_key(&self) -> Result<String>;
-    /// Whether both are the same owner. What a poll found out about it besides can differ all the same.
-    fn names_the_same(&self, other: &Self) -> bool;
 }
 
 /// Why the diagnosis of a sample has no findings, or not all of them. The sample itself stays in the archive.
@@ -507,8 +505,7 @@ pub struct DiagnosticCaptureDescription<Scope> {
     pub records: u32,
     pub checkpoint_records: u32,
     /// Private recovery bindings for every native scope referenced by this update, including older epochs.
-    /// Warehouse projections expose only these keys; exact native identities remain authenticated here. They only say who
-    /// it is. What the poll that opened an incident found out besides is in that incident, because several can have one key.
+    /// Warehouse projections expose only these keys; exact native identities remain authenticated here.
     pub scope_bindings: BTreeMap<String, Scope>,
     /// What this diagnosis is missing, as [`named_refusals`] shortens it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -517,8 +514,7 @@ pub struct DiagnosticCaptureDescription<Scope> {
 }
 impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
     pub fn accepts_scope(&self, scope: &Scope) -> bool {
-        let bound = scope.scope_key().ok().and_then(|key| self.scope_bindings.get(&key));
-        bound.is_some_and(|bound| bound.names_the_same(scope))
+        scope.scope_key().is_ok_and(|key| self.scope_bindings.get(&key) == Some(scope))
     }
     pub fn is_valid(&self) -> bool {
         self.controller_version > 0

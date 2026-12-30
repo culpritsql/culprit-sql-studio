@@ -10,7 +10,7 @@ pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('EngineEdition') AS int) 
  CAST(SERVERPROPERTY('ProductMajorVersion') AS int) AS major,
  CASE WHEN OBJECT_ID(N'sys.dm_tran_persistent_version_store_stats') IS NOT NULL THEN 1 ELSE 0 END AS native_view,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.databases')
- AND name=N'is_accelerated_database_recovery_on') THEN 1 ELSE 0 END AS adr_column OPTION(MAXDOP 1)"#;
+ AND name=N'is_accelerated_database_recovery_on') THEN 1 ELSE 0 END AS adr_column"#;
 pub fn adr_query() -> String {
     crate::database_identity::catalog::bind(&format!(
         "SELECT CAST(is_accelerated_database_recovery_on AS int) AS adr FROM sys.databases WHERE {} OPTION(MAXDOP 1)",

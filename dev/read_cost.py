@@ -131,17 +131,6 @@ def fingerprints(package, release, reads):
     return found
 
 
-def rehearsed(chosen, rehearse):
-    """The program that sends the reads, once a server has gone through all stages without it. Compiling it takes half an hour, and a
-    mistake in a stage shows before that. `chosen` is a program that is there already."""
-    if chosen:
-        return chosen
-    started = time.monotonic()
-    rehearse()
-    print(f"all stages work without a read: {time.monotonic() - started:.0f} s", flush=True)
-    return harness()
-
-
 def harness():
     """The test program that sends the reads. It sends them with the collector's approvals, so it needs the collector. It's optimized as
     the collector is, because a read waits between its statements as long as it took to read an answer."""
@@ -239,25 +228,12 @@ def each_alone(server, reads, ask):
 
 def send(server, harness, connection, reads, rounds, window, planted, each=None):
     """Send each read `rounds` times and return its runs: what it answered, and what the server counted for it. `planted` has for each
-    read what its answer has to show now. `each` gets the time when a run began and ended. Without a program, nothing is sent."""
+    read what its answer has to show now. `each` gets the time when a run began and ended."""
     expect_something(reads, planted)
-    if not harness:
-        server.start_counting()
-        return {}
     settings = {**connection, "rounds": rounds, "budget": BUDGET, "from": window[0], "until": window[1]}
     with tempfile.TemporaryDirectory() as folder:
         settings["records"] = str(Path(folder) / "records")
         return each_alone(server, reads, lambda read, finished: send_one(server, harness, {**settings, "reads": [read]}, finished, planted[read], each))
-
-
-def cost_of(server, answer):
-    """What the server counted for this answer. A read that is refused before it sends anything has no cost, and its own reason says more than that."""
-    try:
-        return server.counted()
-    except RuntimeError:
-        if not answer.get("error"):
-            raise
-        return {}
 
 
 def send_one(server, harness, settings, finished, planted, each):
@@ -290,7 +266,7 @@ def send_one(server, harness, settings, finished, planted, each):
                     records = [json.loads(line) for line in Path(settings["records"]).read_text().splitlines()] if not why_not(answer) else None
                     lost = [] if records is None else hidden(planted, answer, records)
                     seen = {} if records is None else {f"{one.what} of {one.source}": count for one, count in zip(planted, shown(planted, answer, records))}
-                    finished.append({**answer, "faults": lost, "seen": seen, "whole_server": asked["whole_server"], "used": cost_of(server, answer)})
+                    finished.append({**answer, "faults": lost, "seen": seen, "whole_server": asked["whole_server"], "used": server.counted()})
                     if each:
                         each(value["read"], began, ended)
                 process.stdin.write("\n")
@@ -320,10 +296,8 @@ def why_not(run):
     which the server hides something."""
     error = run.get("error")
     if isinstance(error, dict):
-        # The second sentence says what somebody can do, for example which right the login lacks. The line of code tells refusals with the
-        # same words apart.
-        refused_by = (error.get("diagnostic") or {}).get("locator")
-        error = " ".join(filter(None, (error.get("message"), error.get("hint"), refused_by and f"({refused_by})")))
+        # The second sentence says what somebody can do, for example which right the login lacks.
+        error = " ".join(filter(None, (error.get("message"), error.get("hint"))))
     return error or (str(run["stopped"]) if run.get("stopped") else None) or "; ".join(run.get("faults") or []) or None
 
 
@@ -353,7 +327,7 @@ def too_many_locks(read, runs, limits):
 
 
 # What happens in these stages is told apart and isn't a cost.
-BESIDE = ("waits_for_a_change", "locks_nearly_all_taken", "locks_fill_up", "slow_storage")
+BESIDE = ("waits_for_a_change", "locks_nearly_all_taken", "locks_fill_up")
 
 
 def worst(stages, cold=("cold",), details=("detail",), beside=BESIDE):

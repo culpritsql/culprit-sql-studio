@@ -11,12 +11,6 @@ mod common;
 mod detailed;
 mod locks;
 
-/// What the statement may answer with room for `MAX_COUNTERS` sets: one is the server's own, and 63 groups and 63 pools
-/// share the others. Another row says that there are more.
-fn most_rows() -> usize {
-    MAX_COUNTERS + PROFILE.governed_rows(63) + 1
-}
-
 fn workload(name: &str, code: i64, value: i64) -> NativeRow {
     replace(
         &base(),
@@ -57,7 +51,7 @@ async fn one_native_query_retains_current_group_pool_ids_and_counts_without_db_o
     ])]);
     let read = read(&mut reader, MAX_COUNTERS, &expected()).await.unwrap();
     assert_eq!(reader.calls.len(), 1);
-    assert_eq!(reader.calls[0].limit, most_rows());
+    assert_eq!(reader.calls[0].limit, MAX_COUNTERS + 1);
     assert_eq!(read.sample.counters.len(), 1);
     assert_eq!(read.native_rows, 6);
     assert_eq!(read.resource_governor.len(), 2);
@@ -145,7 +139,7 @@ async fn owner_clock_masked_id_native_name_duplicate_and_row_limit_refuse_withou
         ("masked", vec![base(), replace(&original, &[("rg_group_id", Val::Int(0))])], MAX_COUNTERS),
         ("name", vec![base(), replace(&original, &[("rg_name", Val::Text("other".into()))])], MAX_COUNTERS),
         ("duplicate", vec![base(), original.clone(), original.clone()], MAX_COUNTERS),
-        ("rows", vec![original; MAX_COUNTERS + 1], 1),
+        ("rows", vec![base(), original], 1),
     ] {
         let mut reader = FakeRead::new(vec![Ok(rows)]);
         assert!(read(&mut reader, limit, &expected()).await.is_err(), "{name}");

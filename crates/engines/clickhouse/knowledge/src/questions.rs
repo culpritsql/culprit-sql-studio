@@ -1,9 +1,6 @@
 //! What ClickHouse is asked about a case.
-use crate::{
-    evidence::ClickHouseIncident,
-    reads::{Recipe, recipes},
-};
-use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SentByRead, SharedTrigger};
+use crate::{evidence::ClickHouseIncident, reads::recipes};
+use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SharedTrigger};
 
 /// The log of finished queries has the statements behind it.
 pub(crate) const RECORDED_EXECUTION: Asks = Asks::Reads(&["clickhouse.recorded-execution"]);
@@ -49,8 +46,8 @@ pub const QUESTIONS: Questions = Questions {
     },
     own: &[ClickHouseIncident::CASES],
     unasked: &[],
-    sent: || {
-        let sent = |read: Recipe| SentByRead { id: read.id, statements: read.templates().map(str::to_owned).collect() };
-        Ok(recipes().map(sent).collect())
+    statements: |recipe| {
+        let read = recipes().filter(|read| read.id == recipe);
+        Ok(read.flat_map(|read| read.templates().map(str::to_owned).collect::<Vec<_>>()).collect())
     },
 };

@@ -15,12 +15,6 @@ impl super::MeteredQuery for Reader {
         self.calls.len() as u32
     }
 }
-impl super::NoticeRead for Reader {
-    /// It never warns.
-    fn notices(&self) -> u64 {
-        0
-    }
-}
 impl super::TimedQuery for Reader {
     /// Its answers come at once.
     fn shorten_statements(&mut self, _: std::time::Duration) {}

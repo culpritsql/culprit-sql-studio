@@ -238,17 +238,28 @@ pub(super) fn scripted_registration(
     answer: impl Fn(&str, &CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync + 'static,
 ) -> ProviderRegistration {
     let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
-    let (native, answer) = (native_state(&fixture), Arc::new(answer));
-    let factory = Arc::new(move |spec: &ConnectionSpec, _context| {
+    let policy = ProviderConstructionPolicy::DeferredNativeWork;
+    ProviderRegistration::new(
+        engine_ids::MSSQL,
+        scripted_factory(&fixture, answer),
+        policy,
+        vec![fixture.recipe.clone()],
+    )
+    .unwrap()
+    .with_builtin_safety(fixture.component, Arc::new(|_| Ok(false)))
+    .unwrap()
+}
+
+fn scripted_factory(
+    fixture: &QualificationFixture,
+    answer: impl Fn(&str, &CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync + 'static,
+) -> crate::ProviderFactory {
+    let (native, answer) = (native_state(fixture), Arc::new(answer));
+    Arc::new(move |spec: &ConnectionSpec, _context| {
         let (database, answer) = (spec.database.clone().unwrap(), answer.clone());
         let open = Arc::new(move |request: &CollectionRequest| answer(&database, request));
         Ok(Box::new(NativeProvider { open, native: native.clone(), when_busy: Mutex::default() }) as Box<dyn Provider>)
-    });
-    let policy = ProviderConstructionPolicy::DeferredNativeWork;
-    ProviderRegistration::new(engine_ids::MSSQL, factory, policy, vec![fixture.recipe.clone()])
-        .unwrap()
-        .with_builtin_safety(fixture.component, Arc::new(|_| Ok(false)))
-        .unwrap()
+    })
 }
 
 fn registration(
@@ -1349,8 +1360,7 @@ fn standard_builtin_pg_profile_selectors_enroll_every_approved_baseline_of_a_dat
             "postgres.sequences",
             "postgres.settings",
             "postgres.statement-counters",
-            "postgres.tables",
-            "postgres.timescale-jobs",
+            "postgres.tables"
         ]
     );
     assert!(

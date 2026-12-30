@@ -1,6 +1,5 @@
 """What Culprit's reads cost: the numbers of a server's own log and views, and the file that keeps them. Without a database or Docker."""
 
-import contextlib
 from contextlib import redirect_stdout
 import csv
 import io
@@ -10,7 +9,7 @@ import re
 import sys
 import tempfile
 import unittest
-from unittest.mock import MagicMock, create_autospec, patch
+from unittest.mock import patch
 
 import postgres_read_cost as postgres
 import read_cost
@@ -157,7 +156,7 @@ class YugabyteDB(unittest.TestCase):
 
     def test_every_read_has_something_to_show_at_every_size(self):
         for size in yugabyte.SIZES.values():
-            for stage in ("cold", "quiet", *yugabyte.BUSY, "waits_for_a_change", yugabyte.SLOW):
+            for stage in ("cold", "quiet", *yugabyte.BUSY, "waits_for_a_change"):
                 read_cost.expect_something(yugabyte.READS, yugabyte.planted(size, stage))
 
     def test_a_node_that_has_just_started_knows_no_statement_and_no_session(self):
@@ -167,54 +166,6 @@ class YugabyteDB(unittest.TestCase):
         self.assertEqual([cold[name] for name in own], [0] * 4)
         self.assertEqual([busy[name] for name in own], [1301, 300, 1, 2])
         self.assertEqual((cold["tables"], cold["nodes"], busy["sessions that wait"]), (100, 1, 200))
-
-    def test_only_a_session_that_waits_for_a_lock_counts_as_waiting_and_only_with_its_blocker_is_the_answer_whole(self):
-        row = lambda pid, waits, **wait: {"data": {"key": {"session": {"id": f"node:{pid}"}}, "waiting_on_lock": waits, "wait": {"native_type": "RPCWait: StorageFlush"} | wait}}
-        records = [row(1, None), row(2, False), row(3, True), row(4, True, owners=[{"session": "node:1"}])]
-        [there, waiting, named] = yugabyte.planted(yugabyte.SIZES["small"], "beside")["yugabyte.activity"]
-        self.assertEqual([one.seen(records) for one in (there, waiting, named)], [4, 2, 1])
-
-    def test_changes_that_the_storage_applies_late_are_told_apart_and_no_session_waits_for_another_one(self):
-        row = lambda event: {"data": {"identity": {"qualifiers": {"storage-event": event}}}}
-        [single, several] = [part for part in yugabyte.planted(yugabyte.SIZES["small"], yugabyte.SLOW)["yugabyte.operational"] if "slow" in (part.what or "")]
-        self.assertEqual([part.seen([row("TableWrite"), row("TableRead")]) for part in (single, several)], [1, 0])
-        self.assertEqual([part.least for part in (single, several)], [yugabyte.WRITERS] * 2)
-        server = yugabyte.Server("an-image", yugabyte.SIZES["small"])
-        with patch.object(server, "inside") as inside, patch.object(server, "sql", return_value="4"), patch.object(yugabyte.Sessions, "__enter__"), \
-                patch.object(yugabyte.Sessions, "__exit__"):
-            with yugabyte.SlowStorage(server) as slow:
-                scripts = [some.script for some in slow.sessions]
-        self.assertEqual([call.args[-1] for call in inside.call_args_list], ["8000", "0"], "the storage is quick again afterwards")
-        self.assertEqual(scripts, ["\\set id 10 + :client_id\nUPDATE app.hot SET changes = changes + 1 WHERE id = :id;",
-                                   "\\set id 20 + 10 * :client_id\nUPDATE app.hot SET changes = changes + 1 WHERE id BETWEEN :id AND :id + 9;"])
-
-    def stages(self, harness, runs=None):
-        """What each read answered in all stages of a played server, and what the script printed. `runs` is what a read answers in each."""
-        server = create_autospec(yugabyte.Server, instance=True, size=yugabyte.SIZES["small"], port=5433, costliest="7", usual_rate=0.1)
-        server.node.return_value, server.waits.return_value = "node", "what the node says about its waits"
-        server.processor_seconds.return_value, server.work.return_value, server.memory_used_mb.return_value = 1.0, (1, 1.0), 900
-        played = [patch.object(yugabyte, name, MagicMock()) for name in ("Sessions", "SlowStorage")]
-        played += [patch.object(yugabyte.postgres, "Statement", MagicMock()), patch.object(yugabyte.time, "sleep"),
-                   patch.object(yugabyte, "workload", return_value=(MagicMock(), MagicMock(), MagicMock()))]
-        if runs:
-            played.append(patch.object(read_cost, "send", side_effect=lambda server, harness, connection, reads, *_: {read: runs for read in reads}))
-        with contextlib.ExitStack() as stack, redirect_stdout(io.StringIO()) as said:
-            for one in played:
-                stack.enter_context(one)
-            return yugabyte.measure(server, harness, ["yugabyte.activity"], 1, lambda *_: None)["reads"], said.getvalue()
-
-    def test_a_rehearsal_goes_through_every_stage_without_a_read(self):
-        found, said = self.stages(None)
-        self.assertEqual(found, {})
-        self.assertEqual(said.count("what the node says about its waits"), 1, "only for the slow storage, which always shows them")
-
-    def test_a_read_that_misses_something_shows_what_the_node_says_about_its_waits(self):
-        good = {"rows": 1, "elapsed_ms": 2, "whole_server": False, "used": {"cpu_ms": 1}, "faults": [], "seen": {}}
-        stages = ["cold", "quiet", *yugabyte.BUSY, "waits_for_a_change", yugabyte.SLOW]
-        for run, times in ((good, 1), (good | {"faults": ["it shows no session"]}, len(stages) + 1)):
-            found, said = self.stages("program", [run])
-            self.assertEqual(sorted(found["yugabyte.activity"]), sorted(stages))
-            self.assertEqual(said.count("what the node says about its waits"), times)
 
     def test_one_size_has_more_sessions_than_an_answer_and_one_more_nodes_than_culprit_asks_one_by_one(self):
         self.assertGreater(yugabyte.SIZES["crowd"]["sessions"], 1000)
@@ -230,21 +181,10 @@ class YugabyteDB(unittest.TestCase):
 
     def test_each_other_node_has_an_address_of_its_own(self):
         server = yugabyte.Server("an-image", yugabyte.SIZES["cluster"])
-        with patch.object(server, "inside") as inside, patch.object(server, "wait_for"), patch.object(server, "cluster", return_value="its-cluster"):
+        with patch.object(server, "inside") as inside, patch.object(server, "wait_for"):
             server.join_others()
         scripts = [call.args[2] for call in inside.call_args_list]
         self.assertEqual(len({re.search(r"--rpc_bind_addresses=(\S+):9100", script)[1] for script in scripts}), 17)
-        self.assertEqual({re.search(r"--placement_uuid=(\S+)", script)[1] for script in scripts}, {"its-cluster"})
-
-    def test_a_cluster_with_a_read_replica_is_not_measured(self):
-        server = yugabyte.Server("an-image", yugabyte.SIZES["cluster"])
-        for kinds, good in (("primary 18", True), ("primary 1\nread_replica 17", False), ("primary 17", False)):
-            with patch.object(server, "sql", return_value=kinds), patch.object(yugabyte.read_cost, "STARTUP_TIMEOUT_SECONDS", -1):
-                if good:
-                    server.wait_for_all_nodes()
-                else:
-                    with self.assertRaisesRegex(TimeoutError, f"the cluster has {kinds}"):
-                        server.wait_for_all_nodes()
 
     def test_a_node_works_for_others_too_and_only_the_rest_is_the_read_s(self):
         server = yugabyte.Server("an-image", yugabyte.SIZES["small"])
@@ -267,7 +207,7 @@ if settings["reads"] == ["b"]:
 for round in range(settings["rounds"]):
     with open(settings["records"], "w") as records:
         print(json.dumps({{"stream": "operational-samples", "data": {{"source": "pg_class", "name": "t_1"}}}}), file=records)
-    for word, value in (("READY", {{"whole_server": False}}), ("COST", {{"answer": {answer}}})):
+    for word, value in (("READY", {{"whole_server": False}}), ("COST", {{"answer": {{"rows": 1, "elapsed_ms": 2}}}})):
         print(word, json.dumps({{"read": settings["reads"][0], "round": round, **value}}), flush=True)
         assert sys.stdin.readline() == "\\n"
 sys.exit({status} if settings["reads"] == ["a"] else 0)
@@ -309,7 +249,7 @@ class Sending(unittest.TestCase):
     # Nothing is known to be there.
     PLANTED = {read: [read_cost.Planted("pg_class", 0)] for read in ("a", "b", "c")}
 
-    def send(self, status, counted=lambda self: self.steps.append("end") or {"cpu_ms": 1}, planted=None, answer='{"rows": 1, "elapsed_ms": 2}'):
+    def send(self, status, counted=lambda self: self.steps.append("end") or {"cpu_ms": 1}, planted=None):
         class Server:
             reader_password, steps = "hidden", []
             start_counting = lambda self: self.steps.append("start")
@@ -317,7 +257,7 @@ class Sending(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             program = Path(folder) / "harness"
-            program.write_text(HARNESS.format(python=sys.executable, status=status, answer=answer))
+            program.write_text(HARNESS.format(python=sys.executable, status=status))
             program.chmod(0o700)
             Server.counted = counted
             with redirect_stdout(io.StringIO()) as said:
@@ -337,25 +277,6 @@ class Sending(unittest.TestCase):
     def test_a_read_of_which_nobody_says_what_it_has_to_show_isnt_sent(self):
         with self.assertRaisesRegex(RuntimeError, "what it put on the server for b, c"):
             self.send(0, planted={"a": self.PLANTED["a"], "b": []})
-
-    def test_a_mistake_in_a_stage_shows_before_the_program_is_compiled(self):
-        done = []
-        with patch.object(read_cost, "harness", lambda: done.append("compiled") or "program"), redirect_stdout(io.StringIO()):
-            self.assertEqual(read_cost.rehearsed(None, lambda: done.append("rehearsed")), "program")
-            self.assertEqual(done, ["rehearsed", "compiled"])
-            with self.assertRaises(ZeroDivisionError):
-                read_cost.rehearsed(None, lambda: 1 / 0)
-            self.assertEqual(read_cost.rehearsed("ready", lambda: 1 / 0), "ready")
-        self.assertEqual(done, ["rehearsed", "compiled"])
-
-    def test_a_rehearsal_sends_nothing_and_still_wants_to_know_what_is_there(self):
-        class Server:
-            start_counting = lambda self: done.append("start")
-        done = []
-        rehearse = lambda planted: read_cost.send(Server(), None, {}, ["a"], 1, ("from", "until"), planted)
-        self.assertEqual((rehearse(self.PLANTED), done), ({}, ["start"]))
-        with self.assertRaisesRegex(RuntimeError, "doesn't say what it put"):
-            rehearse({})
 
     def test_the_server_counts_from_just_before_a_run_until_just_after_it(self):
         runs, steps, said = self.send(0)
@@ -378,17 +299,6 @@ class Sending(unittest.TestCase):
         runs, _, _ = self.send(0, counted)
         self.assertEqual(list(map(read_cost.why_not, runs["a"])), [None, "run 1: a session of [redacted] is still open"])
         self.assertEqual(runs["c"], [self.GOOD] * 2)
-
-    def test_a_read_that_was_refused_before_it_sent_anything_says_why(self):
-        def counted(self):
-            raise RuntimeError("the server counted 0 statements")
-
-        refused = '{"error": {"message": "It is not valid.", "diagnostic": {"locator": "a_module:7"}}, "way": "approved"}'
-        runs, _, _ = self.send(0, counted, answer=refused)
-        self.assertEqual([read_cost.why_not(run) for run in runs["a"]], ["It is not valid. (a_module:7)"] * 2)
-        self.assertIn("a (approved)", read_cost.told("open_case", "a", runs["a"]))
-        runs, _, _ = self.send(0, counted)
-        self.assertEqual(read_cost.why_not(runs["a"][-1]), "run 0: the server counted 0 statements")
 
     def test_a_test_program_that_hangs_costs_only_its_own_read(self):
         with patch.object(read_cost, "STUCK_SECONDS", 0.2):
@@ -455,50 +365,10 @@ class PostgresLogin(unittest.TestCase):
             told = [line for line in read_cost.guide_sql(guide)[0].splitlines() if line.startswith("GRANT")]
             self.assertEqual(said.count("GRANT"), len(told) + 1, "only the schema is a right that the guide needn't name")
 
-    def test_the_membership_is_the_one_of_the_guide_for_the_release(self):
-        since_16 = "GRANT owner TO culprit_reader WITH INHERIT FALSE;\nGRANT owner TO culprit_reader WITH SET FALSE;"
-        for release in range(14, 19):
-            server = self.server("timescale/timescaledb")
-            server.as_the_guide_says(0)
-            server.as_the_guide_says(postgres.membership(release))
-            sent = "\n".join(line.strip() for line in server.said[1].splitlines() if not line.strip().startswith("--"))
-            self.assertEqual(sent.strip(), since_16 if release >= 16 else "GRANT owner TO culprit_reader;")
-            # What the guide writes for other releases can be a syntax error on this one.
-            for since, reach in re.findall(r"PostgreSQL (\d+) and (later|older)", "\n".join(server.said)):
-                self.assertTrue(release >= int(since) if reach == "later" else release <= int(since), f"{release} gets what is for {since} and {reach}")
-
-    def test_a_stage_without_a_right_ends_if_the_login_has_it_in_another_way(self):
+    def test_the_membership_is_the_one_of_the_guide(self):
         server = self.server("timescale/timescaledb")
-        for answer, expected, ends in (("f", False, False), ("t", False, True), ("t", True, False), ("f", True, True)):
-            server.sql = lambda _: answer
-            if ends:
-                with self.assertRaisesRegex(RuntimeError, "would measure something else"):
-                    server.reader_may_read(postgres.RUNS, expected)
-            else:
-                server.reader_may_read(postgres.RUNS, expected)
-
-    def test_the_jobs_belong_to_an_ordinary_role_that_may_run_them(self):
-        """A job of a superuser fails in the database of such a role, and one of a role without LOGIN never starts."""
-        server = self.server("timescale/timescaledb")
-        server.sql, server.wait_for = (lambda text: server.said.append(text) or "history"), lambda *_: None
-        server.grow_jobs()
-        self.assertRegex(server.said[0], f"CREATE ROLE owner LOGIN; ALTER DATABASE {postgres.DATABASE} OWNER TO owner;")
-        makes = [text for text in server.said if re.search(r"\b(?:add_job|create_hypertable)\(|timescaledb\.continuous", text)]
-        self.assertEqual(len(makes), 2 + postgres.SIZES["small"]["aggregates"] + len(postgres.LATE_VIEWS))
-        for text in makes:
-            self.assertTrue(text.startswith("SET ROLE owner;\n"), text)
-
-    def test_one_size_keeps_more_runs_than_the_read_looks_at_and_the_newest_of_them_have_the_highest_ids(self):
-        size, newest = postgres.SIZES_OF_TIMESCALE["history"], 100_000
-        self.assertGreater(size["runs"], newest)
-        self.assertLess(newest * size["seconds_between_runs"], 86_400, "all of them are from the day that the read asks for")
-        server = postgres.Server("timescale/timescaledb", size)
-        server.said = []
-        server.sql, server.wait_for = (lambda text: server.said.append(text) or "history"), lambda *_: None
-        server.grow_jobs()
-        [history] = [text for text in server.said if "INSERT INTO history" in text]
-        self.assertIn("secs => 0.25 * n)", history)
-        self.assertIn("generate_series(300000, 1, -1) n", history)
+        server.as_the_guide_says(1)
+        self.assertRegex(server.said[0], r"GRANT owner TO culprit_reader WITH INHERIT FALSE;\n.*GRANT owner TO culprit_reader WITH SET FALSE;")
 
     def test_a_guide_without_sql_is_a_mistake(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -507,18 +377,15 @@ class PostgresLogin(unittest.TestCase):
                 read_cost.guide_sql("any", Path(folder))
 
     def test_every_read_has_something_to_show_at_every_size(self):
-        for size in postgres.SIZES_OF_TIMESCALE.values():
+        for size in postgres.SIZES.values():
             for stage in ("cold", "standby", "quiet", *postgres.BUSY, *read_cost.BESIDE):
                 planted = postgres.planted(size, 14, stage)
-                read_cost.expect_something([*postgres.READS, *postgres.QUESTIONS, postgres.TIMESCALE], planted)
+                read_cost.expect_something([*postgres.READS, postgres.TIMESCALE], planted)
         without_membership, without_history, quiet = (
             next(one for one in postgres.planted(postgres.SIZES["medium"], 18, stage)[postgres.TIMESCALE] if one.what == "runs")
             for stage in (postgres.WITHOUT_MEMBERSHIP, postgres.WITHOUT_HISTORY, "quiet"))
         self.assertEqual((without_history.least, quiet.least), (1000, 10000), "the view for a login without the history has only the failures")
         self.assertEqual([one.optional_right for one in (without_membership, without_history, quiet)], [True, False, False])
-        for read in postgres.QUESTIONS:
-            least = lambda stage: [one.least for one in postgres.planted(size, 18, stage)[read]]
-            self.assertTrue(all(least("open_case")) and all(least("detail")) and not any(least("quiet")), f"{read} is only asked about an open case")
         new = {one.source for part in postgres.planted(size, 18, "quiet").values() for one in part}
         self.assertLessEqual({"pg_stat_io", "pg_stat_checkpointer", "pg_stat_subscription_stats"}, new)
         self.assertFalse({"pg_stat_io", "pg_stat_checkpointer", "pg_stat_subscription_stats"} & {one.source for part in planted.values() for one in part})

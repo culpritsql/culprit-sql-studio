@@ -36,7 +36,7 @@ pub use recurring::{
 };
 pub use seen::{MAX_SEEN_WAITS, SeenWait, SeenWaits, ShortWait};
 pub use shortage::LiveShortage;
-pub use spoken_for::{CaseLink, KnownBy, MAX_SPOKEN_FOR, SampledWait, SpokenFor};
+pub use spoken_for::{CaseLink, MAX_SPOKEN_FOR, SampledWait, SpokenFor};
 pub use waits::{SeenQueue, WaitHead, WaitNode, WaitPlace, WaitPosition};
 
 /// The authenticated owner and stream membership are established when the native frame is opened.

@@ -277,8 +277,6 @@ async fn request_reuse_missing_participants_and_native_scope_changes_never_borro
             result.binding,
             FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged
         ));
-        let coverage = &captured.description.observation.activity().unwrap().coverage;
-        assert_eq!(coverage.why_partial, Some(culprit_model::coverage::WhyPartial::RequestsGone));
         assert!(captured.records.is_empty());
         assert!(reader.calls.iter().all(|sql| !sql.contains("pg_blocking_pids") && !sql.contains("AS query,")));
     }

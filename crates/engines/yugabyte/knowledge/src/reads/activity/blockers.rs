@@ -11,7 +11,7 @@ use crate::{
 };
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
-    ActivityKey, Counter, ErrorCode, NativeActivityIdentity, Result, UtcInstant,
+    ActivityKey, Counter, ErrorCode, Result, UtcInstant,
     coverage::UnreadAnswer,
     derived_diagnosis::DerivedUnseen,
     error::{DeclaredRight, SourceRefusal},
@@ -25,7 +25,6 @@ use culprit_protocol::{
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
-    time::Duration,
 };
 
 /// After questions that ran out of time or that the login may not ask, and after a write that waited for nobody.
@@ -34,13 +33,6 @@ const RESTS: chrono::Duration = chrono::Duration::minutes(5);
 const LATE_ANSWERS: u32 = 2;
 /// The view and the history aren't read at the same moment. What lies further apart isn't about the same wait.
 const SAME_MOMENT: chrono::Duration = chrono::Duration::seconds(2);
-/// YugabyteDB takes somebody who waits out of its lock view while it checks again for whom. It does so after 30 seconds, and
-/// after 60 it starts the transaction anew. On YugabyteDB 2026.1.2 they were back after at most 0.77 seconds, in 9 gaps of 6
-/// kinds of statements that were looked at four times a second. A poll comes every 60 seconds, so the next one can fall into
-/// the next gap. This is about twice the longest one.
-const LONGER_THAN_A_GAP: Duration = Duration::from_millis(1_500);
-/// A poll that has taken longer than this has no time left to wait for the end of a gap.
-const QUICK: chrono::Duration = chrono::Duration::seconds(1);
 /// One request can't have more owners in a poll.
 const MAX_OWNERS: usize = 64;
 /// What a session shows that waits for an answer of the storage. A wait for a lock is one of these.
@@ -59,32 +51,9 @@ pub struct Polled {
 pub struct LastAnswer {
     /// Until an answer says so, each poll asks. A wait has to be seen to end, also one from before this start.
     nobody_waited: bool,
-    waited_for: Vec<WaitedFor>,
     /// Long writes without a transaction that waited for nobody.
     harmless: Vec<(ActivityKey, UtcInstant)>,
     failed: Option<Failed>,
-}
-
-/// A transaction for which others waited.
-#[derive(Clone, Debug, PartialEq)]
-struct WaitedFor {
-    transaction: String,
-    /// A session of this node had it open.
-    is_here: bool,
-    /// The sessions of this node that waited for it.
-    sessions: BTreeSet<NativeActivityIdentity>,
-    /// Somebody else waited too: on another node, or in a statement that has no name in the view.
-    and_others: bool,
-}
-
-impl WaitedFor {
-    /// Whether somebody can still wait for it, as far as the sessions of this node say. A session that waits for a lock
-    /// shows that it waits for an answer of the storage.
-    fn may_go_on(&self, rows: &[BackendPoint]) -> bool {
-        let is_open = || rows.iter().any(|row| transaction(row) == Some(&self.transaction));
-        let waits = |row: &BackendPoint| self.sessions.contains(&row.key.session) && waits_for_storage(row);
-        (!self.is_here || is_open()) && (self.and_others || rows.iter().any(waits))
-    }
 }
 
 /// The last question without an answer.
@@ -131,7 +100,6 @@ impl LastAnswer {
         let runs = |key: &ActivityKey| rows.iter().any(|row| row.key == *key);
         Self {
             nobody_waited: self.nobody_waited,
-            waited_for: self.waited_for.clone(),
             harmless: self.harmless.iter().filter(|(key, at)| is_fresh(at) && runs(key)).cloned().collect(),
             failed: self.failed.clone().filter(|failed| is_fresh(&failed.at)),
         }
@@ -145,20 +113,18 @@ impl LastAnswer {
 impl Polled {
     /// Asks the poll's last question. The poll is complete without the answer, so it only says it if there's none.
     /// Who waits for whom comes before the SQL of a statement, which the next poll can still ask for.
-    /// `pause` waits for so long, if the view has to be asked again.
-    pub async fn with_last_question<R: NoticeRead + TimedQuery, P: Future<Output = ()>>(
+    pub async fn with_last_question<R: NoticeRead + TimedQuery>(
         mut self,
         reader: &mut R,
         last: Option<&LastAnswer>,
         seen: Option<&dyn SeenStatements>,
-        pause: impl FnOnce(Duration) -> P,
     ) -> Result<(ActivityFrame<BackendPoint>, LastAnswer)> {
         let now = UtcInstant::parse(&self.frame.snapshot.at)?;
         let mut last = last.map(|last| last.at(&now, &self.frame.rows)).unwrap_or_default();
         let is_worth_asking = self.is_worth_asking(&last);
         let resting = last.failed.as_ref().filter(|failed| failed.rests()).map(Failed::resting);
         let unread = if is_worth_asking && resting.is_none() {
-            self.ask_for_blockers(reader, &mut last, now, pause).await
+            self.ask_for_blockers(reader, &mut last, now).await
         } else {
             if let Some(seen) = seen.filter(|_| statement_texts::sessions_name_statements(self.compatibility)) {
                 let grammar = culprit_yugabyte_portable::PROFILE.grammar();
@@ -172,18 +138,16 @@ impl Polled {
     }
 
     /// Why the answer is missing or isn't whole.
-    async fn ask_for_blockers<R: NoticeRead, P: Future<Output = ()>>(
+    async fn ask_for_blockers<R: NoticeRead>(
         &mut self,
         reader: &mut R,
         last: &mut LastAnswer,
         now: UtcInstant,
-        pause: impl FnOnce(Duration) -> P,
     ) -> Option<UnreadAnswer> {
-        let unread = match self.read(reader, &last.waited_for, pause).await {
+        let unread = match self.read(reader).await {
             Ok(answer) => {
-                self.attach(&answer, &last.waited_for);
-                last.nobody_waited = answer.locks.is_complete && answer.locks.waits.is_empty();
-                last.waited_for = self.waited_for(&answer.locks);
+                self.attach(&answer);
+                last.nobody_waited = answer.locks.waits.is_empty();
                 last.harmless.extend(self.harmless(last).map(|key| (key, now.clone())).collect::<Vec<_>>());
                 answer.unread
             }
@@ -223,49 +187,13 @@ impl Polled {
         asked.into_iter().take(MAX_ASKED).map(|(_, transaction)| transaction).collect()
     }
 
-    async fn read_view<R: NoticeRead>(&self, reader: &mut R) -> Result<LockWaits> {
+    async fn read<R: NoticeRead>(&self, reader: &mut R) -> Result<Answer> {
         let notices = reader.notices();
         let mut locks = read_lock_waits(reader, self.asked_by_name()).await?;
         if UtcInstant::parse(&locks.at)? < UtcInstant::parse(&self.frame.snapshot.observed_until)? {
             return Err(CollectionStop::SourceChanged.error());
         }
         locks.is_complete &= reader.notices() == notices;
-        Ok(locks)
-    }
-
-    /// Asks the view once more if somebody is missing in it who may still wait. Without that answer, nobody knows it.
-    async fn read_locks<R: NoticeRead, P: Future<Output = ()>>(
-        &self,
-        reader: &mut R,
-        waited_for: &[WaitedFor],
-        pause: impl FnOnce(Duration) -> P,
-    ) -> Result<(LockWaits, Option<UnreadAnswer>)> {
-        let locks = self.read_view(reader).await?;
-        let is_missing = |one: &WaitedFor| !locks.has_waits_for(&one.transaction) && one.may_go_on(&self.frame.rows);
-        if !locks.is_complete || !waited_for.iter().any(is_missing) {
-            return Ok((locks, None));
-        }
-        let [began, viewed] = [&self.frame.snapshot.observed_from, &locks.at].map(|at| UtcInstant::parse(at));
-        if viewed?.datetime() - began?.datetime() > QUICK {
-            return Ok((LockWaits { is_complete: false, ..locks }, None));
-        }
-        pause(LONGER_THAN_A_GAP).await;
-        Ok(match self.read_view(reader).await {
-            Ok(again) => (again.and_earlier(locks), None),
-            Err(error) => (LockWaits { is_complete: false, ..locks }, Some(UnreadAnswer::because_of(&error))),
-        })
-    }
-
-    async fn read<R: NoticeRead, P: Future<Output = ()>>(
-        &self,
-        reader: &mut R,
-        waited_for: &[WaitedFor],
-        pause: impl FnOnce(Duration) -> P,
-    ) -> Result<Answer> {
-        let (locks, unread) = self.read_locks(reader, waited_for, pause).await?;
-        if unread.is_some() {
-            return Ok(Answer { locks, samples: vec![], unread });
-        }
         let (samples, unread) = if self.needs_history(&locks) {
             match read_samples(reader).await {
                 Ok(Some(samples)) => (samples, None),
@@ -287,38 +215,7 @@ impl Polled {
         })
     }
 
-    /// For whom somebody waits now, for the next poll.
-    fn waited_for(&self, locks: &LockWaits) -> Vec<WaitedFor> {
-        let mut found = BTreeMap::<&String, WaitedFor>::new();
-        for wait in &locks.waits {
-            let one = found.entry(&wait.blocker).or_insert_with(|| WaitedFor {
-                transaction: wait.blocker.clone(),
-                is_here: self.of_transaction(&wait.blocker).is_some(),
-                sessions: BTreeSet::new(),
-                and_others: false,
-            });
-            match wait.waiter.as_ref().and_then(|waiter| self.of_transaction(waiter)) {
-                Some(row) => drop(one.sessions.insert(row.key.session.clone())),
-                None => one.and_others = true,
-            }
-        }
-        found.into_values().collect()
-    }
-
-    fn of_transaction(&self, name: &str) -> Option<&BackendPoint> {
-        self.frame.rows.iter().find(|row| transaction(row) == Some(name))
-    }
-
-    /// Those who waited before and can be one of the waiting transactions that no session shows. The server starts a
-    /// transaction anew after a minute, and then the view and the poll can know it by two names.
-    fn started_anew(&self, locks: &LockWaits, waited_for: &[WaitedFor]) -> BTreeSet<NativeActivityIdentity> {
-        let is_unknown = |wait: &&Wait| wait.waiter.as_ref().is_some_and(|name| self.of_transaction(name).is_none());
-        let behind: BTreeSet<_> = locks.waits.iter().filter(is_unknown).map(|wait| &wait.blocker).collect();
-        let theirs = waited_for.iter().filter(|one| behind.contains(&one.transaction));
-        theirs.flat_map(|one| &one.sessions).cloned().collect()
-    }
-
-    fn attach(&mut self, answer: &Answer, waited_for: &[WaitedFor]) {
+    fn attach(&mut self, answer: &Answer) {
         let sessions: BTreeMap<_, _> = self
             .frame
             .rows
@@ -333,12 +230,11 @@ impl Polled {
         let sees_everybody = self.frame.snapshot.coverage.fully_observed();
         let locks = &answer.locks;
         let counts = Counts::new(self, locks, &sessions);
-        let started_anew = self.started_anew(locks, waited_for);
         let said: Vec<_> = self.frame.rows.iter().map(|row| self.waiting(row, answer)).collect();
         for (row, waiting) in self.frame.rows.iter_mut().zip(said) {
             row.session_context.waiters = counts.of(row);
             let Some(Waiting { waits, mut status, elapsed_ms }) = waiting else {
-                if counts.is_free(row) && !(waits_for_storage(row) && started_anew.contains(&row.key.session)) {
+                if counts.is_free(row) {
                     row.blocking_status = ActivityBlockingStatus::Known;
                     row.waiting_on_lock = Some(false);
                 }

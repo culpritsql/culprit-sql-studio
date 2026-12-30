@@ -22,7 +22,6 @@ use crate::session::{
     source_failure,
 };
 use crate::subject::{self, observation::HeldSubject};
-use culprit_model::coverage::{SourcePart, WhyPartial};
 use culprit_model::time::canonical_time;
 use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage, UtcInstant, error::DeclaredRight};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext, slow_source};
@@ -152,7 +151,7 @@ impl Capture {
                     rows.push(OperationalBatch::new(
                         DATABASE_PROPERTIES_SOURCE,
                         OperationalPopulation::DatabaseProperties(Box::new(point)),
-                        None,
+                        true,
                     ))?
                 }
                 Err(error) => source_failure(DATABASE_PROPERTIES_SOURCE.into(), error, rights::OPEN.named)?,
@@ -217,18 +216,18 @@ impl Populations {
     /// slow once is only asked that.
     fn room(&self, family: point::Family) -> std::result::Result<usize, Box<StateSourceCoverage>> {
         self.has_room(family.source().name)?;
-        Ok(family.share(self.remaining).min(MAX_BUFFERED_FAMILY_ROWS))
+        Ok(self.remaining.min(MAX_BUFFERED_FAMILY_ROWS))
     }
     fn has_room(&self, source: &str) -> std::result::Result<(), Box<StateSourceCoverage>> {
         let left = Duration::from_millis(self.budget.total_timeout_ms.into()).saturating_sub(self.began.elapsed());
-        if self.too_slow || !leaves_time(&self.budget, left) {
-            return Err(slow_source::not_asked(source).into());
-        }
-        if self.remaining == 0 {
-            let stop = CollectionStop::RowLimit;
-            return Err(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)).into());
-        }
-        Ok(())
+        let stop = if self.too_slow || !leaves_time(&self.budget, left) {
+            CollectionStop::AfterSlowPart
+        } else if self.remaining == 0 {
+            CollectionStop::RowLimit
+        } else {
+            return Ok(());
+        };
+        Err(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)).into())
     }
     /// `goes_on` says whether the session is still the one that the statements of this source were sent to.
     fn record(
@@ -261,9 +260,8 @@ impl Populations {
         let count = batch.population.record_count();
         self.remaining = self.remaining.checked_sub(count).ok_or_else(|| CollectionStop::RowLimit.error())?;
         let coverage =
-            StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.failure.is_none())
+            StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.complete_scope)
                 .with_unread_counts(batch.population.unread_counts().to_vec())
-                .with_part(batch.part.clone())
                 .with_failure(batch.failure.clone());
         self.batches.push(batch);
         Ok(coverage)
@@ -317,7 +315,7 @@ impl FrozenDeclaration for Capture {
                     let batch = OperationalBatch::new(
                         CONFIGURED_LOG_RATES_SOURCE,
                         OperationalPopulation::ConfiguredLogRates(Box::new(point)),
-                        Some(SourcePart::Because(WhyPartial::UnknownServer)),
+                        false,
                     );
                     batch.validate()?;
                     rows.push(batch)?

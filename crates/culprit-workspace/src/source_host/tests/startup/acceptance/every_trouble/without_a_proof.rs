@@ -3,59 +3,47 @@
 use culprit_model::EngineId;
 use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, YUGABYTE};
 
+const NOBODY_ASKS: &str = "No standard schedule has the read that shows it, because nobody has approved its cost yet. The proof is written and \
+                           waits for that.";
+
 pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[
+    (MSSQL, NOBODY_ASKS, &["LoggedFailure", "ExtendedEvent", "AgentJobFailed"]),
     (
         MSSQL,
-        "`one_shortage.rs` shows that the collector asks about it while it lasts. Nobody has written the server's answer.",
-        &["RequestMemory", "WorkerStarvation"],
+        "Its read is only asked as a question about an old transaction, and Core looks for incidents only in the answers that \
+         nobody asked for. So it never opens.",
+        &["TemporarySpace"],
     ),
     (
         MSSQL,
-        "Nobody has written what the server answers to the read that shows it or that asks about it.",
-        &["LogRateGovernance", "WorkerQueue", "TemporarySpace", "OutOfMemory", "MovementSuspended", "AgentJobFailed"],
+        "The full queue that it is about stops the reads that would show it, because each needs a worker itself.",
+        &["WorkerQueue"],
     ),
-    (
-        POSTGRES,
-        "The scripted server speaks only as SQL Server does. The collector meets a real PostgreSQL only in the tests of locks.",
-        &[
-            "TransactionMetadataWait",
-            "SlotLost",
-            "PostgresCleanupHorizon",
-            "PostgresReplicationErrors",
-            "SequenceBoundary",
-            "ChecksumFailure",
-            "ArchiveFailure",
-            "TimescaleMaterializationLate",
-            "TimescaleJobFailed",
-        ],
-    ),
+    (POSTGRES, NOBODY_ASKS, &["TimescaleMaterializationLate", "TimescaleJobFailed"]),
     (
         MYSQL,
-        "The scripted server speaks only as SQL Server does. The collector meets a real MySQL only in the tests of locks.",
+        NOBODY_ASKS,
         &[
             "ChannelStopped",
             "MysqlDigestRegression",
             "ConnectionRefusals",
             "InnodbPurgeBacklog",
             "InnodbWaits",
-            "ReplicationMemberChange",
             "AutoIncrementBoundary",
             "ThreadPoolGroupStalled",
             "GaleraNonPrimary",
             "GaleraDisconnected",
-            "GroupMemberUnreachable",
-            "GroupMemberError",
-            "GroupMemberGone",
         ],
     ),
     (
-        YUGABYTE,
-        "The scripted server speaks only as SQL Server does. The collector meets a real YugabyteDB only in a test of a lock.",
-        &["YsqlStorageWait", "TserverMemoryLimit", "TempFileLimit", "YsqlTermination"],
+        MYSQL,
+        "The proof is written, and in a running collector its scripted server doesn't answer yet.",
+        &["GroupMemberUnreachable", "GroupMemberError", "GroupMemberGone", "ReplicationMemberChange"],
     ),
+    (YUGABYTE, NOBODY_ASKS, &["YsqlStorageWait", "TserverMemoryLimit", "TempFileLimit", "YsqlTermination"]),
     (
         CLICKHOUSE,
-        "The scripted server speaks only as SQL Server does, and no test lets the collector run with a real ClickHouse.",
+        "No scripted server speaks as ClickHouse does, and no test lets the collector run with a real one.",
         &[
             "SustainedCpu",
             "LowMemoryHeadroom",

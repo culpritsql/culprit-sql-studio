@@ -7,8 +7,7 @@ async fn a_source_that_returns_more_rows_than_it_was_asked_for_is_refused() {
     let rows = |count| (0..count).map(|id| replace(&row(), &[("memory_consumer_id", Val::Int(id))])).collect();
     let limit = 2; // The feature point and one consumer.
     let mut io = FakeRead::new(vec![Ok(vec![layout_row()]), Ok(rows(2))]);
-    let cut = read(&mut io, &native, limit).await.unwrap().unwrap();
-    assert_eq!(cut.part, Some(SourcePart::FirstRows { of: None }));
+    assert!(!read(&mut io, &native, limit).await.unwrap().unwrap().complete_scope);
     assert_eq!(io.calls[1].limit, 2);
 
     let mut io = FakeRead::new(vec![Ok(vec![layout_row()]), Ok(rows(3))]);

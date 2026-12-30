@@ -197,9 +197,9 @@ pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> Strin
         columns.join(",")
     )
 }
-/// TimescaleDB keeps the runs of a month, and 2.19 has no index on their time. So the read looks only through the newest
-/// ones by their number, which takes less than its second also if there are millions.
-/// https://github.com/timescale/timescaledb/blob/2.19.3/sql/pre_install/tables.sql (bgw_job_stat_history)
+/// TimescaleDB keeps the runs of a month, and has no index on their time. So the read looks only through the newest ones,
+/// which takes less than its second also if there are millions.
+/// https://github.com/timescale/timescaledb/blob/2.31.0/sql/pre_install/tables.sql (bgw_job_stat_history)
 pub const NEWEST_RUNS: u32 = 100_000;
 
 pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: &UtcInstant, limit: u32) -> String {
@@ -223,44 +223,37 @@ pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: 
     columns.push(format!(
         "(SELECT CASE WHEN pg_catalog.sum(o.runs)<{NEWEST_RUNS} THEN pg_catalog.sum(o.runs) END FROM of_job o)::text AS {ALL_ROWS}"
     ));
-    let columns = columns.join(",");
-    let name = format!("timescaledb_information.{}", view.native_name());
-    let window =
-        format!("r.start_time>='{}'::timestamptz AND r.start_time<='{}'::timestamptz", from.as_str(), until.as_str());
-    let of_job = |failed: &str, window: &str| {
-        format!(
-            "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at),\
-             of_job AS MATERIALIZED (SELECT r.job_id,pg_catalog.count(*) AS runs,\
-             pg_catalog.max(r.start_time) FILTER (WHERE {failed}) AS last_failure \
-             FROM {name} r WHERE {window} GROUP BY r.job_id)"
-        )
-    };
     // One job that fails all the time must not take the place of another one's failure.
-    match view {
-        // The view takes most of its columns out of a document. So the server opens those of the chosen runs only.
-        RunView::History => {
-            let failed = "(r.succeeded IS FALSE)";
-            let window =
-                format!("r.id>(SELECT n.id FROM {name} n ORDER BY n.id DESC LIMIT 1)-{NEWEST_RUNS} AND {window}");
-            let order = |run: &str| format!("is_the_last_failure DESC,failed DESC,{run}.start_time DESC,{run}.id DESC");
-            format!(
-                "{},chosen AS MATERIALIZED (SELECT r.id,r.start_time,{failed} AS failed,\
-                 COALESCE({failed} AND r.start_time=f.last_failure,false) AS is_the_last_failure \
-                 FROM {name} r LEFT JOIN of_job f ON f.job_id=r.job_id WHERE {window} ORDER BY {} LIMIT {limit}) \
-                 SELECT {columns} FROM {name} r JOIN chosen c ON c.id=r.id CROSS JOIN stamp \
-                 WHERE r.id=ANY(ARRAY(SELECT chosen.id FROM chosen)) ORDER BY {}",
-                of_job(failed, &window),
-                order("r"),
-                order("c"),
-            )
-        }
-        // It has only failures, and the server refuses an order by a constant.
-        RunView::Errors => format!(
-            "{} SELECT {columns} FROM {name} r LEFT JOIN of_job f ON f.job_id=r.job_id CROSS JOIN stamp WHERE {window} \
-             ORDER BY (r.start_time=f.last_failure) DESC,r.start_time DESC,r.job_id LIMIT {limit}",
-            of_job("true", &window)
+    // The other view has only failures, and the server refuses an order by a constant.
+    let (failed, order) = match view {
+        RunView::History => (
+            "(r.succeeded IS FALSE)",
+            "((r.succeeded IS FALSE) AND r.start_time=f.last_failure) DESC,(r.succeeded IS FALSE) DESC,r.start_time DESC,r.id DESC",
         ),
-    }
+        RunView::Errors => ("true", "(r.start_time=f.last_failure) DESC,r.start_time DESC,r.job_id"),
+    };
+    let name = format!("timescaledb_information.{}", view.native_name());
+    let newest = match view {
+        RunView::History => {
+            format!("r.id>(SELECT n.id FROM {name} n ORDER BY n.id DESC LIMIT 1)-{NEWEST_RUNS} AND ")
+        }
+        RunView::Errors => String::new(),
+    };
+    let view = format!("{name} r");
+    let window = format!(
+        "{newest}r.start_time>='{}'::timestamptz AND r.start_time<='{}'::timestamptz",
+        from.as_str(),
+        until.as_str()
+    );
+    format!(
+        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at),\
+         of_job AS MATERIALIZED (SELECT r.job_id,pg_catalog.count(*) AS runs,\
+         pg_catalog.max(r.start_time) FILTER (WHERE {failed}) AS last_failure \
+         FROM {view} WHERE {window} GROUP BY r.job_id) \
+         SELECT {} FROM {view} LEFT JOIN of_job f ON f.job_id=r.job_id CROSS JOIN stamp WHERE {window} \
+         ORDER BY {order} LIMIT {limit}",
+        columns.join(",")
+    )
 }
 
 /// The views with an objective come first, because only they can be late. $1 has their names, each as a JSON array of its

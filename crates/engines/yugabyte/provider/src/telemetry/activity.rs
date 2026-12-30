@@ -64,8 +64,7 @@ impl<R: NativeRead + NoticeRead + TimedQuery> NativeFrozenCapture for ActivityRe
         let poll = capture(&mut self.io, &self.host, self.port, &self.budget, self.approval.rules()).await?;
         let generation = self.io.connection_generation();
         let last = self.last.get();
-        let seen = self.seen.as_deref();
-        let (frame, answer) = poll.with_last_question(&mut self.io, last.as_deref(), seen, tokio::time::sleep).await?;
+        let (frame, answer) = poll.with_last_question(&mut self.io, last.as_deref(), self.seen.as_deref()).await?;
         self.last.set(Arc::new(answer));
         self.observed =
             Some(Observed { context: frame.context.clone(), generation, ended: self.io.connection_ended() });

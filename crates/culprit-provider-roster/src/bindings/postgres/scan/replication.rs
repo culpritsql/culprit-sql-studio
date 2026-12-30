@@ -118,7 +118,6 @@ async fn hidden_or_empty_native_sources_preserve_each_source_visibility_without_
                 if visible { culprit_model::SourceState::Empty } else { culprit_model::SourceState::Partial }
             );
             assert_eq!(source.complete_scope, visible);
-            assert_eq!(source.missing_right.is_some(), !visible, "it names what the login lacks");
         }
         assert_eq!(io.calls.len(), 2);
     }

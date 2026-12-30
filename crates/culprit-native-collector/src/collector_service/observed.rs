@@ -206,7 +206,6 @@ impl HealthSources {
         }
         health.outbox(&status)?;
         health.returning(self.outbox.returning().databases())?;
-        health.standstills(self.outbox.records().standstills())?;
         let unread = health.unread()?;
         if told.unread.as_ref() != Some(&unread) {
             self.outbox.records().unread(&unread).await?;

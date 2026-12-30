@@ -34,7 +34,6 @@ CREATE EXTENSION IF NOT EXISTS hypopg;
 
 - **Non-intrusive discovery**: Culprit inspects the existing `timescaledb` extension and its schema; if a view or size function is restricted, only that TimescaleDB capability is marked unavailable with a clear note. Culprit never installs extensions, alters compression/retention policies, or triggers background jobs.
 - **Sequences and column statistics**: PostgreSQL hides them without an error from a login that may not read the sequence or the table. Culprit says so and names the right. The [PostgreSQL guide](postgres.md#permissions-and-setup) has the two optional grants for that.
-- **Which runs are kept**: TimescaleDB always keeps the failed runs of a job, but the successful ones only if `timescaledb.enable_job_execution_logging` is on, and [it is off by default](https://github.com/timescale/timescaledb/blob/2.31.0/src/guc.c).
 - **Job history visibility**: TimescaleDB shows the runs of a job only to members of the role that owns the job or the database, and [leaves them out without an error](https://github.com/timescale/timescaledb/blob/2.31.0/sql/views.sql) for everybody else. `pg_monitor` and `pg_read_all_stats` don't change that. Culprit then says that runs are hidden and names what is missing. It still opens an incident when a job fails, because the list of the jobs has the last run of each of them.
 - **Optional membership**: To see every run and the error code of a failed one, make the login a member of the role that owns the jobs, or of the owner of the database. On PostgreSQL 16 and later the membership can come without any other right of that role. On older releases the login gets all rights of the role with it, so leave it out if it mustn't have them.
 
@@ -42,11 +41,6 @@ CREATE EXTENSION IF NOT EXISTS hypopg;
   -- PostgreSQL 16 and later: only a member, without the rights of the role
   GRANT job_owner TO culprit_reader WITH INHERIT FALSE;
   GRANT job_owner TO culprit_reader WITH SET FALSE;
-  ```
-
-  ```sql
-  -- PostgreSQL 15 and older: a member with all rights of the role
-  GRANT job_owner TO culprit_reader;
   ```
 
 ## Workload and plans
@@ -62,7 +56,7 @@ Live sessions, lock-wait graphs, 1 Hz session wait sampling, progress views and 
 
 ### Background jobs
 
-The collector reads the background jobs and the continuous aggregates every five minutes. A failed job and a [missed deadline](#monitor-a-materialization-deadline) open an incident. To see them once, ask for them during a scan (`culprit scan metrics --collect-native-failures`) or a targeted capture (`culprit collect once metrics --collection jobs`):
+Opt into TimescaleDB background-job and continuous-aggregate diagnostics during a scan (`culprit scan metrics --collect-native-failures`) or a targeted capture (`culprit collect once metrics --collection jobs`):
 
 | View / catalog | Captured facts and bounds |
 |---|---|
@@ -91,7 +85,7 @@ Pass it as a URL-encoded query parameter when saving the connection.
 culprit conn add metrics --url 'postgres://reader@timescale.example.com/metrics?culprit_aggregate_freshness=%5B%7B%22schema%22%3A%22public%22%2C%22view%22%3A%22hourly_readings%22%2C%22max_lag_minutes%22%3A120%7D%5D'
 ```
 
-The collector checks the deadline each time it reads the jobs. Each missed deadline opens an incident with the measured boundary and the database observation time. A later capture can verify recovery for the same view, materialization ID, extension installation, PostgreSQL process and configured deadline. Health shows the objective with the job evidence. Real-time views, missing watermarks and unsupported time axes leave the deadline unevaluated. Historical buckets can still have outstanding changes below a current watermark. [TimescaleDB watermark semantics](https://www.tigerdata.com/docs/build/tips-and-tricks/troubleshoot-continuous-aggregates)
+Schedule the jobs collection for that connection. Each missed deadline opens an incident with the measured boundary and the database observation time. A later capture can verify recovery for the same view, materialization ID, extension installation, PostgreSQL process and configured deadline. Health shows the objective with the job evidence. Real-time views, missing watermarks and unsupported time axes leave the deadline unevaluated. Historical buckets can still have outstanding changes below a current watermark. [TimescaleDB watermark semantics](https://www.tigerdata.com/docs/build/tips-and-tricks/troubleshoot-continuous-aggregates)
 
 ## Schema and indexes
 

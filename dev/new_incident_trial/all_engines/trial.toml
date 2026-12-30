@@ -123,8 +123,8 @@ within = "async fn caused(trigger: SharedTrigger) -> Caused {"
 after = "    match trigger {"
 insert = """
         SharedTrigger::LogHeavyStatement => Caused {
-            server: with_a_last_hour_of(Work { log_bytes: Some(5 << 30), ..ran(CLOSES_DAYS.id, 1_000, 1_000, 0) }).await,
-            hours: 4,
+            server: with_one_hour_of(Work { log_bytes: Some(5 << 30), ..ran(CLOSES_DAYS.id, 1_000, 1_000, 0) }).await,
+            lasts: Lasts::Hours(4),
             title: "One statement wrote 100% of the log in an hour",
             who: is_responsible(CLOSES_DAYS_MASKED),
         },"""

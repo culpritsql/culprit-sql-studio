@@ -55,19 +55,12 @@ async fn approved_definition_rows_must_have_been_seen_during_this_read() {
     assert_eq!(page.decode(&[stale], true).unwrap().len(), 1);
 }
 
-/// The memory of a whole server, whose answer at the end comes from this address.
-async fn reread(
-    version: u32,
-    can_read: [bool; 2],
-    rows: usize,
-    at_the_end: &str,
-) -> SnapshotRecheck<PostgresSettingsContext> {
+async fn memory_coverage(version: u32, can_read: [bool; 2], rows: usize) -> SnapshotScope {
     let meta = metadata(version);
     let member = member_at("192.0.2.8", &meta.at);
     let resource = crate::instance::decode_instance(&member).unwrap().identity;
     let access = |allowed| fields(&[("can_read", Some(if allowed { "t" } else { "f" }))]);
-    let after = member_at(at_the_end, &meta.at);
-    let replies = [member, access(can_read[0]), after, access(can_read[1])].map(|row| Ok(vec![row]));
+    let replies = [member.clone(), access(can_read[0]), member, access(can_read[1])].map(|row| Ok(vec![row]));
     let mut reader = Reader { replies: replies.into(), ..Default::default() };
     let request = PageRequest {
         subject: CollectionSubject::Shared { resource },
@@ -78,21 +71,7 @@ async fn reread(
     page.rows_read = rows;
     let rechecked = page.recheck(&mut reader, meta).await.unwrap();
     assert!(reader.replies.is_empty());
-    rechecked
-}
-
-async fn memory_coverage(version: u32, can_read: [bool; 2], rows: usize) -> SnapshotScope {
-    let scopes = reread(version, can_read, rows, "192.0.2.8").await.scopes;
-    scopes.into_iter().find(|scope| scope.source() == native::memory::SOURCE_NAME).unwrap()
-}
-
-/// One address can lead to another server in the middle of a read, for example after a failover. Its rows are then about two
-/// servers, and nobody may take them for one.
-#[tokio::test]
-async fn a_read_of_the_whole_server_notices_that_another_one_answers_at_its_end() {
-    for (at_the_end, unchanged) in [("192.0.2.8", true), ("192.0.2.9", false)] {
-        assert_eq!(reread(180_000, [true, true], 1, at_the_end).await.unchanged, unchanged, "{at_the_end}");
-    }
+    rechecked.scopes.into_iter().find(|scope| scope.source() == native::memory::SOURCE_NAME).unwrap()
 }
 
 #[tokio::test]

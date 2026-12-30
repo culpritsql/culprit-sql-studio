@@ -22,7 +22,7 @@ use ts_rs::TS;
 pub use crate::workload::SUMMARY as MYSQL_DIGEST_SOURCE;
 
 mod choice;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use choice::KINDS;
 pub use choice::{CountedDigests, DigestEntry, DigestList, DigestOverview, LIMITS, LeastWork};
 pub(crate) use choice::{TOOK, counting_since, took_until_the_last};

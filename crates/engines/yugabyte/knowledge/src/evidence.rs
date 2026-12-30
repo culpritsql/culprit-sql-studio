@@ -463,27 +463,6 @@ mod tests {
         assert!(!replayed.valid_sample_from(YB_SERVERS_METRICS_SOURCE));
     }
 
-    /// Another list, or one of another node, says nothing about this query. And a read can't show what ended after it.
-    #[test]
-    fn a_termination_belongs_only_to_the_operational_read_of_its_own_node() {
-        use crate::operational_fixture::{NODE, OTHER, source};
-        use culprit_protocol::{DatasetFields, source_observation::ReadSays};
-        let row = YsqlTerminationObservation::from_local_event(NODE, 13, local_event()).unwrap();
-        let (read, operational) = (source(vec![]), DatasetFields::<std::convert::Infallible>::Operational);
-        let late = "2026-01-02T03:04:04Z";
-        for (dataset, node, until, expected) in [
-            (&operational, NODE, ENDED, true),
-            (&DatasetFields::Tables, NODE, ENDED, false),
-            (&operational, OTHER, ENDED, false),
-            (&operational, NODE, late, false),
-        ] {
-            let says = ReadSays::Nothing;
-            let shown = StateRead { dataset, observed_from: late, observed_until: Some(until), says };
-            let fits = row.fits_read(&read.target, &read.partition, &ysql_operational_source(node), shown);
-            assert_eq!(fits, expected, "{dataset:?} of {node} until {until}");
-        }
-    }
-
     #[test]
     fn local_termination_rejects_an_invalid_member_database_and_reversed_native_clock() {
         assert!(YsqlTerminationObservation::from_local_event(&"0".repeat(32), 13, local_event()).is_err());

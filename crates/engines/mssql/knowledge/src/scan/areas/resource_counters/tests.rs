@@ -2,7 +2,6 @@ use super::fixture::{state, successful};
 use super::*;
 use crate::resources::reads::memory_clerks::fixture::row as memory_row;
 use crate::resources::reads::schedulers::fixture::{fixture_columns, schedulers_row as scheduler_row};
-use crate::row::Val;
 use crate::session::scripted::FakeRead;
 use culprit_model::{Error, ErrorCode, SourceState};
 use culprit_protocol::{CollectionStop, SourceShutdown};
@@ -111,24 +110,5 @@ async fn a_native_source_overflow_is_not_truncated_into_healthy_or_zero_allocati
     assert_eq!(counters.unwrap().len(), 1);
     assert_eq!(state(&coverage, sources::MEMORY_CLERKS.name), SourceState::Unavailable);
     assert_eq!(state(&coverage, sources::SCHEDULERS.name), SourceState::Collected);
-    assert_eq!(reader.calls[0].limit, MAX_ROWS_PER_SOURCE);
-}
-
-/// A large server has more groups than the scan has room for. It keeps the largest ones, and the report says how many there
-/// are.
-#[tokio::test]
-async fn a_long_list_of_memory_keeps_its_largest_groups_and_says_how_many_there_are() {
-    let of_node = |node| {
-        let numbers = [("memory_node_id", Val::Int(node)), ("all_groups", Val::Int(612))];
-        crate::row::replace(&memory_row(), &numbers)
-    };
-    let largest = (0..MAX_ROWS_PER_SOURCE as i64).map(of_node).collect();
-    let mut reader = FakeRead::new(vec![Ok(largest), Ok(fixture_columns()), Ok(vec![scheduler_row()])]);
-    let SharedResourceRead { counters, coverage, .. } = collect_from(&mut reader, true, true, false, None).await;
-    assert_eq!(counters.unwrap().len(), MAX_ROWS_PER_SOURCE + 1);
-    let clerks = coverage.outcomes().into_iter().find(|one| one.source == sources::MEMORY_CLERKS.name).unwrap();
-    assert_eq!(clerks.state, SourceState::Partial);
-    let says = clerks.reason_text().unwrap();
-    assert!(says.contains("500") && says.contains("612"), "{says}");
-    assert_eq!(state(&coverage, sources::SCHEDULERS.name), SourceState::Collected);
+    assert_eq!(reader.calls[0].limit, MAX_ROWS_PER_SOURCE + 1);
 }

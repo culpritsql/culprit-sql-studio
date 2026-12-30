@@ -12,6 +12,7 @@ use tokio::{
 
 const TEXT: u32 = 25;
 const TEXT_LIST: u32 = 1009;
+const NUMBER_LIST: u32 = 1016;
 const CANCEL_REQUEST: u32 = 80_877_102;
 const TLS_REQUEST: u32 = 80_877_103;
 
@@ -41,7 +42,8 @@ pub enum Reply {
     RefuseStops,
 }
 
-type Script = dyn Fn(&str) -> Reply + Send + Sync;
+/// A statement and the list that was bound to it.
+type Script = dyn Fn(&str, &[String]) -> Reply + Send + Sync;
 
 #[derive(Default)]
 struct State {
@@ -51,6 +53,7 @@ struct State {
     obstacle: Mutex<Option<Reply>>,
     stops: Mutex<Vec<&'static str>>,
     log: Mutex<Vec<String>>,
+    answered: Mutex<BTreeMap<String, Reply>>,
     changed: Notify,
 }
 
@@ -69,6 +72,11 @@ impl Drop for Server {
 impl Server {
     /// `script` decides each statement's reply from its text.
     pub async fn start(script: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Self {
+        Self::start_with_lists(move |sql, _| script(sql)).await
+    }
+
+    /// The same, and also from the names or numbers that the statement asks about.
+    pub async fn start_with_lists(script: impl Fn(&str, &[String]) -> Reply + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(State::default());
@@ -88,6 +96,11 @@ impl Server {
 
     pub fn log(&self) -> Vec<String> {
         self.state.log.lock().unwrap().clone()
+    }
+
+    /// Each statement with its last answer, except those that it refused.
+    pub fn answered(&self) -> BTreeMap<String, Reply> {
+        self.state.answered.lock().unwrap().clone()
     }
 
     async fn until(&self, reached: impl Fn(&State) -> bool) {
@@ -137,6 +150,36 @@ fn columns(names: &[&str]) -> Vec<u8> {
         body.extend([0; 2]);
     }
     body
+}
+
+/// What a Bind message has in its only parameter, a list in PostgreSQL's binary format.
+/// https://www.postgresql.org/docs/current/protocol-message-formats.html#PROTOCOL-MESSAGE-FORMATS-BIND
+fn bound_list(body: &[u8]) -> Vec<String> {
+    let number = |at: usize, bytes: usize| body[at..at + bytes].iter().fold(0, |n, byte| n << 8 | usize::from(*byte));
+    let mut names = body.iter().enumerate().filter_map(|(at, byte)| (*byte == 0).then_some(at));
+    let formats = names.nth(1).unwrap() + 1;
+    let parameters = formats + 2 + 2 * number(formats, 2);
+    if number(parameters, 2) == 0 {
+        return vec![];
+    }
+    // After the size of the list: how many dimensions it has, whether a value is missing, and the type of its values.
+    let list = parameters + 6;
+    let (dimensions, kind) = (number(list, 4), number(list + 8, 4));
+    let mut at = list + 12 + 8 * dimensions;
+    let count = if dimensions == 0 { 0 } else { number(list + 12, 4) };
+    let mut values = vec![];
+    for _ in 0..count {
+        let size = number(at, 4);
+        at += 4;
+        let value = &body[at..at + size];
+        values.push(if kind == TEXT as usize {
+            String::from_utf8_lossy(value).into_owned()
+        } else {
+            i64::from_be_bytes(value.try_into().unwrap()).to_string()
+        });
+        at += size;
+    }
+    values
 }
 
 impl Session {
@@ -194,7 +237,7 @@ impl Session {
         self.send(b'R', &0u32.to_be_bytes()).await?;
         self.send(b'K', &[self.id.to_be_bytes(), 7u32.to_be_bytes()].concat()).await?;
         self.ready().await?;
-        let mut prepared = String::new();
+        let (mut prepared, mut bound) = (String::new(), vec![]);
         loop {
             let tag = self.socket.read_u8().await?;
             let mut body = vec![0; self.socket.read_u32().await? as usize - 4];
@@ -202,7 +245,7 @@ impl Session {
             match tag {
                 b'X' => return Ok(()),
                 b'Q' => {
-                    self.answer(&text(&body), true).await?;
+                    self.answer(&text(&body), &[], true).await?;
                     self.ready().await?;
                 }
                 // Parsing and describing a statement doesn't run it.
@@ -212,19 +255,29 @@ impl Session {
                     self.send(b'1', &[]).await?;
                 }
                 b'D' => {
-                    // Culprit binds at most one parameter: a list of names.
-                    let parameters: &[u32] = if prepared.contains("$1") { &[TEXT_LIST] } else { &[] };
+                    // Culprit binds at most one parameter: a list of names or of numbers.
+                    let parameters: &[u32] =
+                        if ["$1::int8[]", "$1::bigint[]"].iter().any(|numbers| prepared.contains(numbers)) {
+                            &[NUMBER_LIST]
+                        } else if prepared.contains("$1") {
+                            &[TEXT_LIST]
+                        } else {
+                            &[]
+                        };
                     let mut body = (parameters.len() as u16).to_be_bytes().to_vec();
                     body.extend(parameters.iter().flat_map(|parameter| parameter.to_be_bytes()));
                     self.send(b't', &body).await?;
-                    let columns = match (self.script)(&prepared) {
+                    let columns = match (self.script)(&prepared, &[]) {
                         Reply::Rows(names, _) => columns(&names),
                         _ => columns(&["value"]),
                     };
                     self.send(b'T', &columns).await?;
                 }
-                b'B' => self.send(b'2', &[]).await?,
-                b'E' => self.answer(&prepared.clone(), false).await?,
+                b'B' => {
+                    bound = bound_list(&body);
+                    self.send(b'2', &[]).await?;
+                }
+                b'E' => self.answer(&prepared.clone(), &bound, false).await?,
                 b'C' => self.send(b'3', &[]).await?,
                 b'S' => self.ready().await?,
                 other => panic!("the scripted server doesn't know message {:?}", char::from(other)),
@@ -257,10 +310,14 @@ impl Session {
         Ok(())
     }
 
-    async fn answer(&mut self, sql: &str, described: bool) -> std::io::Result<()> {
+    async fn answer(&mut self, sql: &str, bound: &[String], described: bool) -> std::io::Result<()> {
         self.state.log.lock().unwrap().push(format!("{}: {sql}", self.id));
         let lost = || std::io::Error::from(std::io::ErrorKind::ConnectionAborted);
-        match (self.script)(sql) {
+        let reply = (self.script)(sql, bound);
+        if !matches!(reply, Reply::Refuse(_)) {
+            self.state.answered.lock().unwrap().insert(sql.to_owned(), reply.clone());
+        }
+        match reply {
             Reply::Row(name, value) => {
                 self.row(name, &value, described).await?;
                 self.send(b'C', b"SELECT 1\0").await

@@ -12,11 +12,7 @@ use crate::{
     operations::compiler_receipts::{CompilationAdmissionReport, CompilerInput, CompilerPoint},
     read_sources::query_store::COMPILATION_GATEWAYS,
 };
-use culprit_model::{
-    Result, SourceFailure,
-    coverage::{SourcePart, StateSourceCoverage, WhyPartial},
-    identity::FocusedRequestMembership,
-};
+use culprit_model::{Result, SourceFailure, coverage::StateSourceCoverage, identity::FocusedRequestMembership};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::{
     CollectionStop, CollectionSubject, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
@@ -88,10 +84,8 @@ impl CompilerRead {
     pub fn coverage(&self) -> Result<StateSourceCoverage> {
         let count = u32::try_from(self.gateways.len() + usize::from(self.waiter.is_some()))
             .map_err(|_| CollectionStop::InvalidPage.error())?;
-        let is_gone = self.membership != FocusedRequestMembership::Observed;
         let mut coverage =
-            StateSourceCoverage::observed(COMPILATION_GATEWAYS.id.into(), count, self.gateway_failure.is_none())
-                .with_part(is_gone.then_some(SourcePart::Because(WhyPartial::RequestsGone)));
+            StateSourceCoverage::observed(COMPILATION_GATEWAYS.id.into(), count, self.is_complete_scope());
         if let Some(error) = &self.gateway_failure {
             coverage = coverage.with_failure(Some(SourceFailure::of(error, crate::rights::STATE.named)));
             coverage.stopped = Some(CollectionStop::from_error(error));

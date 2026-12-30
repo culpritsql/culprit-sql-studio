@@ -11,6 +11,7 @@ pub(super) const NOTHING_YET: &str = "nothing yet";
 const NO_LOG: &str = "Culprit doesn't read the log of a YugabyteDB node.";
 
 pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
+    (POSTGRES, "postgres.timescale-jobs", NOT_MEASURED, &["TimescaleMaterializationLate", "TimescaleJobFailed"]),
     (POSTGRES, "the log file", "Only an operator knows where the files are.", &["LoggedFailure"]),
     (
         YUGABYTE,

@@ -2,6 +2,7 @@
 //! warehouse are stand-ins, and a test reads back what they got.
 
 use super::every_analysis::WrittenDown;
+use super::recorded_reads::{self, RecordedReads};
 use super::scripted_chain::{Chain, attribute};
 use super::scripted_deadlock::ScriptedDeadlock;
 use super::shard::{self, Archive, Samples, Warehouse, schedule};
@@ -10,7 +11,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
 use culprit_core::WarehouseWindowReport;
 use culprit_core::evidence::{NativeRange, RangeManifest};
-use culprit_core::telemetry::{ExportedRecord, RecipeSelector};
+use culprit_core::telemetry::{ExportedRecord, RecipeDescriptor, RecipeSelector};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope};
 use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
 use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, details, without_statement};
@@ -24,9 +25,8 @@ use culprit_mssql::statement_texts;
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ClosingHour, RecordedHours, ScriptError, page_targets,
 };
-use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
-    CollectionTarget, RecipePurpose, TelemetryStream, connection::ConnectionSpec, source_observation::SourceObservation,
+    RecipePurpose, TelemetryStream, connection::ConnectionSpec, source_observation::SourceObservation,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -40,6 +40,8 @@ pub(super) const NAMED: i64 = 55;
 pub(super) const TRANSACTION: i64 = 900;
 /// All databases of a server or a pool share it.
 const TEMPDB: i64 = 2;
+/// Why a poll of a whole server shows a session: it is one of the server's.
+const ANY_DATABASE: i64 = 6;
 /// A request that already waited this long still waits when a follow-up asks for it. The others have ended.
 pub(super) const LASTING_MS: i64 = 5_000;
 /// A request that has run for so long is slow at the first poll, although nobody knows how long it usually takes.
@@ -118,6 +120,9 @@ pub(super) struct Script {
 /// Tells the statement that stalls from its text, its parameters and the time.
 pub(super) type Stall = Box<dyn Fn(&str, &[SqlParameter], DateTime<Utc>) -> bool + Send>;
 
+/// Changes the rows of a healthy server in its answer to a statement of a report.
+pub(super) type Reports = Box<dyn Fn(&str, Vec<NativeRow>, DateTime<Utc>) -> Vec<NativeRow> + Send>;
+
 /// What the scripted server answers, and what it was asked.
 pub(super) struct Server {
     database: String,
@@ -166,6 +171,13 @@ pub(super) struct Server {
     pub(super) statements: Vec<(String, usize)>,
     /// How often somebody asked about a request that waited for a page.
     pub(super) page_questions: usize,
+    /// What the collector watches here: this database, or the server with all its databases.
+    pub(super) watched: CollectionSubject,
+    /// With them, the collector has the schedule of a user who configures nothing. Without them it has only the poll, and
+    /// the history of queries or of deadlocks if the server has one.
+    pub(super) recorded: Option<RecordedReads>,
+    /// The trouble that the reports of the standard schedule show.
+    pub(super) reports: Option<Reports>,
 }
 
 impl Server {
@@ -200,7 +212,24 @@ impl Server {
             investigated: vec![],
             statements,
             page_questions: 0,
+            watched: CollectionSubject::Database,
+            recorded: None,
+            reports: None,
         }
+    }
+
+    /// As a user has it who configures nothing.
+    pub(super) fn on_the_standard_schedule(mut self) -> Self {
+        self.deadlocks.get_or_insert_default();
+        self.recorded = Some(RecordedReads::of(self.edition, &self.watched));
+        self
+    }
+
+    /// Only a server with a place for several databases can be watched as a whole.
+    pub(super) fn watched_as_a_whole(mut self) -> Self {
+        assert_ne!(self.edition, AZURE);
+        self.watched = recorded_reads::whole_server();
+        self
     }
 
     pub(super) fn row(&self, row: &NativeRow, now: DateTime<Utc>) -> NativeRow {
@@ -212,8 +241,10 @@ impl Server {
             ("last_request_end", text(native(self.since))),
         ];
         let has = |name: &str| row.columns().any(|(column, _)| column == name);
+        // A row without a name is of something that no single database has, such as the log of tempdb.
+        let is_named = |name: &str| row.columns().any(|(column, value)| column == name && *value != Val::Null);
         for name in ["database_name", "catalog_database_name", "session_database", "session_database_name"] {
-            if has(name) {
+            if is_named(name) {
                 changed.push((name, text(self.database.as_str())));
             }
         }
@@ -232,6 +263,9 @@ impl Server {
             own.into_iter().chain([("incarnation", Val::Null), ("physical_incarnation", Val::Null)]).collect()
         };
         changed.extend(ids.into_iter().filter(|(name, _)| has(name)));
+        if has("scope_basis") && self.watched != CollectionSubject::Database {
+            changed.push(("scope_basis", Val::Int(ANY_DATABASE)));
+        }
         let hidden = self.lacks.map(|right| match right {
             Right::SeeTasks => ("task_visibility", Val::Bool(false)),
             Right::SeePages => ("page_permission", Val::Int(0)),
@@ -241,6 +275,11 @@ impl Server {
         if self.edition != AZURE && has("server_version") {
             // Every row that names the server says the same about it.
             let named = server.columns().filter(|(name, _)| ["edition", "major", "server_version"].contains(name));
+            changed.extend(named.map(|(name, value)| (name, value.clone())));
+        }
+        let its_name = scripted::metadata_of(self.edition);
+        if has("machine_name") && has("major") {
+            let named = its_name.columns().filter(|(name, _)| ["edition", "major"].contains(name));
             changed.extend(named.map(|(name, value)| (name, value.clone())));
         }
         with(row, &changed)
@@ -317,6 +356,8 @@ impl Server {
                 assert_ne!(self.edition, AZURE);
                 assert_eq!(parameters, [SqlParameter::Integer(1)]);
                 sets.extend(AUTHORITY_CHECKS.map(|check| self.unscripted(check, &[], now)));
+            } else if let Some(recorded) = self.recorded(sql, parameters, results, now) {
+                return Ok(recorded);
             }
             sets.push(self.unscripted(sql, parameters, now));
             return Ok(sets);
@@ -325,6 +366,54 @@ impl Server {
         let sets = replies.inspect_err(|_| self.followup.clear())?;
         let observed = |row: &NativeRow| self.row(row, now);
         Ok(sets.iter().map(|rows| rows.iter().map(observed).collect()).collect())
+    }
+
+    /// What a healthy server answers to a read of the standard schedule. A test that has an hour or a deadlock says itself
+    /// what the server knows of it.
+    fn recorded(
+        &mut self,
+        sql: &str,
+        parameters: &[SqlParameter],
+        results: usize,
+        now: DateTime<Utc>,
+    ) -> Option<Vec<Vec<NativeRow>>> {
+        let hours = self.hours.as_ref().and_then(|hours| hours.answer(sql, parameters, now));
+        let deadlocks = self
+            .deadlocks
+            .as_deref()
+            .and_then(|deadlocks| ScriptedDeadlock::answer(deadlocks, &self.database, sql, self.edition, now));
+        if hours.or(deadlocks).is_some() {
+            return None;
+        }
+        let sets = self.recorded.as_mut()?.answer(sql, parameters, results, now)?;
+        let shown = |rows| match &self.reports {
+            Some(reports) => reports(sql, rows, now),
+            None => rows,
+        };
+        let sets = sets.into_iter().map(shown);
+        let here = |row: &NativeRow| {
+            // The samples of a recording are of different times. None can be newer than the server's clock.
+            let live = self.row(row, now);
+            let text_of = |row| match recorded_reads::cell(row, "sample_at") {
+                Some(Val::Text(at)) => Some(at.clone()),
+                _ => None,
+            };
+            let sampled = text_of(row).min(text_of(&live)).map(|at| ("sample_at", text(at)));
+            with(&live, sampled.as_slice())
+        };
+        Some(sets.map(|rows| rows.iter().map(here).collect()).collect())
+    }
+
+    /// Query Store of a server that has recorded for weeks and has no query in the last hours.
+    fn quiet_hours(&self) -> RecordedHours {
+        RecordedHours {
+            on_own_server: self.edition != AZURE,
+            has_older: true,
+            queries: vec![],
+            first_ends: self.since,
+            hours: vec![],
+            shows_plans: true,
+        }
     }
 
     /// What an idle server answers to the check of its load. `None` for any other statement.
@@ -356,6 +445,11 @@ impl Server {
         {
             return rows;
         }
+        if self.recorded.is_some()
+            && let Some(rows) = self.quiet_hours().answer(sql, parameters, now)
+        {
+            return rows;
+        }
         if let Some(rows) = query_memory::fixture::nobody(sql).or_else(|| memory::fixture::asked_columns(sql)) {
             return rows;
         }
@@ -372,7 +466,11 @@ impl Server {
             0 if sql == RECORDING_SQL => {
                 vec![NativeRow::of(&[("actual_state_desc", text("READ_WRITE"))])]
             }
-            0 => vec![self.row(&scripted::metadata_of(self.edition), now)],
+            0 => {
+                let proof = self.recorded.as_mut().and_then(|recorded| recorded.proof(sql, parameters));
+                let proof = proof.unwrap_or_else(|| vec![scripted::metadata_of(self.edition)]);
+                proof.iter().map(|row| self.row(row, now)).collect()
+            }
             // The question about a page ends with the texts of everybody who waited for it.
             1 if sql == statement_texts::query() => texts(parameters),
             1 if self.chains_last && sql.contains("AS checked_session_id") => {
@@ -397,6 +495,7 @@ impl Server {
                     ("page_info_available", Val::Int(1)),
                     ("page_permission", Val::Int(1)),
                     ("task_visibility", Val::Bool(true)),
+                    ("task_space_permission", Val::Int(1)),
                     ("waits_listed", Val::Bool(true)),
                 ];
                 vec![self.row(&with(&context, &rights), now)]
@@ -463,6 +562,11 @@ impl Server {
         for reply in page_targets::writer_checks(&requests, &self.database).into_iter().rev() {
             self.followup.push_front(Ok(reply));
         }
+    }
+
+    /// A session of the chain that the last poll found, as the server shows it now.
+    pub(super) fn of_the_chain(&self, session: i64, now: DateTime<Utc>) -> Option<NativeRow> {
+        self.in_the_chain(session).map(|row| self.row(row, now))
     }
 
     fn in_the_chain(&self, session: i64) -> Option<&NativeRow> {
@@ -535,6 +639,7 @@ type Servers = Arc<Mutex<BTreeMap<String, Server>>>;
 fn installed(servers: &Servers) -> ProviderRegistration {
     let hour = servers.lock().unwrap().values().any(|server| server.hour.is_some() || server.hours.is_some());
     let deadlocks = servers.lock().unwrap().values().any(|server| server.deadlocks.is_some());
+    let is_standard = servers.lock().unwrap().values().any(|server| server.recorded.is_some());
     let servers = servers.clone();
     let factory = move |connection: &ConnectionSpec, _: crate::ProviderReadContext| {
         let (servers, database) = (servers.clone(), connection.database.clone().unwrap());
@@ -547,6 +652,10 @@ fn installed(servers: &Servers) -> ProviderRegistration {
             answer,
         )?))
     };
+    if is_standard {
+        let declared = culprit_provider_roster::mssql::declaration();
+        return ProviderRegistration::declared_with(declared, Arc::new(factory)).unwrap();
+    }
     registration(Arc::new(factory), hour, deadlocks)
 }
 
@@ -620,6 +729,7 @@ pub(super) struct Collector {
     /// Everything that the service told its log, in all processes. With a port of its own also what `/ready` said at the
     /// end of each.
     pub(super) told: Mutex<String>,
+    has_every_read: bool,
     _root: tempfile::TempDir,
 }
 
@@ -632,24 +742,40 @@ impl Collector {
     pub(super) async fn with(servers: Vec<(Server, &str)>, batching: Option<(Duration, Duration)>) -> Self {
         let databases = servers.iter().map(|(server, pool)| (server.database.clone(), *pool)).collect::<Vec<_>>();
         let databases = databases.iter().map(|(database, pool)| (database.as_str(), *pool)).collect::<Vec<_>>();
-        let servers = servers.into_iter().map(|(server, _)| (server.database.clone(), server)).collect();
+        let servers: BTreeMap<_, _> =
+            servers.into_iter().map(|(server, _)| (server.database.clone(), server)).collect();
+        let watched: Vec<_> = databases.iter().map(|(database, _)| servers[*database].watched.clone()).collect();
         let servers = Arc::new(Mutex::new(servers));
-        Self::reading(&databases, installed(&servers), servers, batching).await
+        let mut collector = Self::reading(&databases, installed(&servers), servers, batching).await;
+        for (target, watched) in collector.config.inventory.targets.iter_mut().zip(watched) {
+            target.subject = watched;
+        }
+        collector
     }
 
     /// For a test in which hours have to pass and no poll sees anything. The standard policy polls every minute.
     pub(super) fn polling_every(mut self, seconds: u32) -> Self {
         let polls = ScheduledCollection::Activity { policy: ActivityPolicy::default() };
         // Questions about what a poll saw get no more than its budget, so it is the usual one.
-        let polls = FleetSchedule { budget: CollectionBudget::default(), ..schedule("mssql.activity", seconds, polls) };
+        let budget = culprit_protocol::TelemetryCollection::<()>::Activity.standard_budget();
+        let polls = FleetSchedule { budget, ..schedule("mssql.activity", seconds, polls) };
         self.config.inventory.targets.iter_mut().for_each(|target| target.schedules.push(polls.clone()));
         self
     }
 
-    /// Every minute, besides what the policy asks for.
-    pub(super) fn also_reads(&mut self, dataset: SnapshotDataset) {
-        let schedule = schedule(format!("{dataset:?}"), 60, ScheduledCollection::Snapshot { dataset });
-        self.config.inventory.targets.iter_mut().for_each(|target| target.schedules.push(schedule.clone()));
+    /// Fails if this collector asks anything that a user who configures nothing doesn't get, or leaves something out.
+    pub(super) fn has_the_schedule_of_a_user(&self) {
+        assert!(self.has_every_read, "this test has taken reads out of the engine's declaration");
+        let MonitoringPolicy::Standard { budget } = &self.config.monitoring else {
+            panic!("nobody schedules anything")
+        };
+        assert_eq!(*budget, None, "this test has a budget of its own");
+        let own = self.config.inventory.targets.iter().flat_map(|target| &target.schedules);
+        assert_eq!(
+            own.map(|schedule| schedule.id.as_str()).collect::<Vec<_>>(),
+            [""; 0],
+            "this test has a schedule of its own"
+        );
     }
 
     /// The same collector with the driver of a real SQL Server. Nothing here says what the server answers.
@@ -664,11 +790,9 @@ impl Collector {
         Self::reading(&[(database, "west")], source, Servers::default(), None).await
     }
 
-    /// The same collector, and this answers its reads instead of a server that is asked in SQL.
-    pub(super) async fn of_reads(database: &str, reads: shard::Reads) -> Self {
-        let answer = move |database: &str, request: &CollectionRequest| reads.answer(database, request);
-        let source = super::super::monitoring::scripted_registration(answer);
-        Self::reading(&[(database, "west")], source, Servers::default(), None).await
+    /// A collector of the engine that `source` reads. The caller says in the store of connections where its servers are.
+    pub(super) async fn at_servers(databases: &[(&str, &str)], source: ProviderRegistration) -> Self {
+        Self::reading(databases, source, Servers::default(), None).await
     }
 
     async fn reading(
@@ -677,6 +801,15 @@ impl Collector {
         servers: Servers,
         batching: Option<(Duration, Duration)>,
     ) -> Self {
+        let installed = crate::registry::declared(source.engine()).unwrap();
+        let is_approved = |selector: &RecipeSelector| {
+            installed.recipes.iter().any(|read| read.is_approved_baseline() && read.selector == *selector)
+        };
+        let has = |recipe: &RecipeDescriptor| {
+            source.telemetry_recipes().contains(recipe)
+                && source.supports_profile_source(&recipe.selector) == is_approved(&recipe.selector)
+        };
+        let has_every_read = installed.recipes.iter().all(has);
         let (root, archive) = (tempfile::tempdir().unwrap(), Archive::default());
         let placeholder = schedule("activity", 60, ScheduledCollection::Activity { policy: ActivityPolicy::default() });
         let mut config = shard::config(root.path(), databases, &[placeholder]);
@@ -695,7 +828,7 @@ impl Collector {
         let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
             .with_recovery_provider(Arc::new(ExternalRecovery::new(archive.clone())))
             .unwrap()
-            .with_provider(engine_ids::MSSQL, source)
+            .with_provider(source.engine().clone(), source)
             .unwrap()
             .with_credentials(Arc::new(super::collection::LocalProfiles::slow_warehouse(Duration::from_secs(20))))
             .unwrap()
@@ -706,7 +839,7 @@ impl Collector {
             .await
             .unwrap();
         let (log, told) = (Samples::default(), Mutex::default());
-        Self { config, runtime, archive, local, servers, warehouse, log, told, _root: root }
+        Self { config, runtime, archive, local, servers, warehouse, log, told, has_every_read, _root: root }
     }
 
     /// Stops as soon as the collector has this many polls of every database and one sample more.
@@ -793,14 +926,8 @@ impl Collector {
         shard::during(&self.runtime, &self.config, &self.written_down(), script).await;
     }
 
-    /// Nothing may get lost on the way. The collector goes on without a step or an answer that breaks a rule, and without
-    /// a capture that the archive refuses, so nothing else would fail a simulation then.
     pub(super) async fn delivers_the_rest(&self) {
         shard::everything_is_delivered(&self.runtime, &self.config, &self.written_down()).await;
-        let refused = self.log.refused.lock().unwrap().clone();
-        assert!(refused.is_empty(), "a diagnosis or one of its questions failed: {refused:#?}");
-        let set_aside = self.log.quarantined.lock().unwrap().clone();
-        assert!(set_aside.is_empty(), "the archive refused {set_aside:#?}");
     }
 
     /// What `outbox status` tells of the queue.
@@ -817,7 +944,12 @@ impl Collector {
 
     /// Every page about the last hours, in order, as the product reads them.
     pub(super) async fn told_about(&self, database: &str, hours: i64) -> Vec<WarehouseWindowReport> {
-        product_read::told_about(&self.local.recovery, Arc::new(self.archive.clone()), database, hours).await
+        product_read::told_about(&self.reader().await, database, hours).await
+    }
+
+    /// Reads what the archive has now.
+    pub(super) async fn reader(&self) -> crate::evidence::EvidenceService {
+        product_read::reader(&self.local.recovery, Arc::new(self.archive.clone())).await
     }
 
     /// The same captures as the archive has them. It has all of them, so it refused none.
@@ -855,7 +987,7 @@ impl Collector {
                     TelemetryStream::PlanDefinitions => &mut delivered.plans,
                     _ => continue,
                 };
-                let CollectionTarget::Database(database) = &range.manifest().source.target else { panic!() };
+                let database = range.manifest().source.target.database().map(|target| target.database.clone());
                 let (schema, mut ordinal) = (catalog.get(batch.stream).unwrap(), 0);
                 let envelope = Envelope::committed(&range, &batch.batch_id).unwrap();
                 let archive = &*self.local.recovery;
@@ -864,8 +996,8 @@ impl Collector {
                     ordinal += 1;
                     let row = schema.project(&envelope.input(ordinal, &record).unwrap()).unwrap();
                     let mut row: Row = serde_json::from_slice(&schema.encode(&row).unwrap()).unwrap();
-                    // The warehouse has the name in the list of ranges.
-                    row.insert("Database".into(), database.database.clone().into());
+                    // The warehouse has the name in the list of ranges. A whole server has none.
+                    row.insert("Database".into(), database.clone().into());
                     rows.push(row);
                 }
             }

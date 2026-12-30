@@ -54,11 +54,9 @@ impl Questions {
     /// What the reads that open a case don't do as they say.
     pub fn lists_that_lose_trouble(&self) -> Result<Vec<String>> {
         let mut mistakes = Vec::new();
-        let reads = (self.sent)()?;
         for (opener, kind) in self.openers() {
             let Opener::Read(read, first) = opener else { continue };
-            let own = reads.iter().filter(|sent| sent.id == read);
-            let sent: Vec<_> = own.flat_map(|sent| &sent.statements).map(|sql| in_one_line(sql)).collect();
+            let sent: Vec<_> = (self.statements)(read)?.iter().map(|sql| in_one_line(sql)).collect();
             let does_so = match first {
                 First::Sorted(order) => {
                     let order = format!("ORDER BY {}", in_one_line(order));
@@ -88,7 +86,7 @@ impl Questions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recipes::asked::{Asks, CaseReads, SentByRead};
+    use crate::recipes::asked::{Asks, CaseReads};
 
     const fn by(opened_by: &'static [Opener]) -> CaseReads {
         CaseReads { opened_by, asks: Asks::OwnReport }
@@ -104,16 +102,12 @@ mod tests {
                     ("Rust", by(&[Opener::Read("ship.pumps", First::All("It has three pumps."))])),
                     ("Smoke", by(&[Opener::LogFile])),
                 ]],
-                sent: || {
-                    let sent = |id, statements: &[&str]| SentByRead {
-                        id,
-                        statements: statements.iter().map(ToString::to_string).collect(),
-                    };
-                    Ok(vec![
-                        sent("ship.leaks", &["SELECT name FROM ship LIMIT 1", $leaks]),
-                        sent("ship.doors", &[$doors]),
-                        sent("ship.pumps", &["SELECT * FROM pumps LIMIT 4"]),
-                    ])
+                statements: |read| {
+                    Ok(match read {
+                        "ship.leaks" => vec!["SELECT name FROM ship LIMIT 1".into(), $leaks.into()],
+                        "ship.doors" => vec![$doors.into()],
+                        _ => vec!["SELECT * FROM pumps LIMIT 4".into()],
+                    })
                 },
                 ..Questions::NONE
             };
@@ -137,8 +131,6 @@ mod tests {
         assert_eq!(all_doors, ["ship.doors: no statement does what is said about Night: Picked(\"WHERE is_open\")"]);
         let without = mistakes!("SELECT * FROM leaks LIMIT 5", DOORS);
         assert_eq!(without.len(), 2, "no order, and not the one that was named: {without:?}");
-        let by_the_other = mistakes!(DOORS, LEAKS);
-        assert_eq!(by_the_other.len(), 3, "what another read sends doesn't count: {by_the_other:?}");
         // Only a constant may hold what `by` makes.
         const ANYWHERE: Questions = Questions {
             own: &[&[("Iceberg", by(&[Opener::Read("ship.radar", First::Anywhere("Icebergs come by name."))]))]],

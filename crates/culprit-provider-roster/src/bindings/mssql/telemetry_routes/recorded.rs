@@ -147,20 +147,6 @@ pub(in crate::bindings::mssql) async fn statements_for(
     statements_of(DECLARED, major, columns).await
 }
 
-/// What every read sends to any server of a recording, in Azure or not.
-pub(in crate::bindings::mssql) async fn statements_for_everybody() -> Statements {
-    let mut statements = Statements::default();
-    for (read, servers) in recorded() {
-        for server in servers {
-            match caught(sent_to(read, &server)).await {
-                Ok(sent) => statements.add(read.id, sent),
-                Err(why) => statements.wrong.push(format!("{} on {:?}: {why}", read.id, server.product)),
-            }
-        }
-    }
-    statements
-}
-
 async fn statements_of(
     reads: &'static [CaptureRead],
     major: i64,

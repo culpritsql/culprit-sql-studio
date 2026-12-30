@@ -23,6 +23,8 @@ pub use culprit_yugabyte_knowledge::scan_sources as sources;
 mod telemetry;
 #[cfg(test)]
 mod tests;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod troubles;
 mod waits;
 mod wire;
 

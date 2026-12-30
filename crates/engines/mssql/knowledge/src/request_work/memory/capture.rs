@@ -1,6 +1,6 @@
 //! Original request coordinates and rows from the held execution-grant source.
 use super::{
-    NativeExecutionGrant, RequestGrantAssociation,
+    NativeExecutionGrant,
     choice::{Choice, RequestNumber},
     focused::ActivityRequestMemoryFocusResult,
 };
@@ -9,10 +9,7 @@ use crate::request_work::{
     asked_texts::{self, AskedTexts},
     participant::{MssqlRequestFocus, is_result_output},
 };
-use culprit_model::{
-    NativeIdentity, Result,
-    coverage::{SourcePart, WhyPartial},
-};
+use culprit_model::{NativeIdentity, Result, coverage::SourcePart};
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, AskedChain, RequestPoint, RequestSession,
@@ -59,7 +56,6 @@ impl GrantRead {
             records,
             self.complete_scope,
         )
-        .with_part(self.why_partial().map(SourcePart::Because))
         .with_part(part)
         .with_query_memory(unlisted)
         .with_unread_counts(self.unread_counts.clone()))
@@ -67,13 +63,6 @@ impl GrantRead {
 }
 
 impl GrantRead {
-    fn why_partial(&self) -> Option<WhyPartial> {
-        let is_checked =
-            |grant: &NativeExecutionGrant| grant.request_association == RequestGrantAssociation::GenerationChecked;
-        let why = if self.grants.iter().all(is_checked) { WhyPartial::UnknownServer } else { WhyPartial::RequestsGone };
-        (!self.complete_scope).then_some(why)
-    }
-
     /// A question is about the memory for which its request waits, so only those with the same one were left out of it.
     fn part(&self, records: u32) -> Option<SourcePart> {
         let choice = self.choice.as_ref()?;

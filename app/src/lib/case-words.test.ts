@@ -771,7 +771,7 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     "unapproved-release": { kind: "unapproved-release", found: "PostgreSQL 11.2", approved: ["PostgreSQL 13+"] },
     "missing-right": { kind: "missing-right", rights: ["pg_read_all_stats"] },
     "switched-off": { kind: "switched-off", setting: "track_activities", switch_on: null },
-    "not-offered": { kind: "not-offered", elsewhere: null },
+    "not-offered": { kind: "not-offered" },
     "hidden-server": { kind: "hidden-server", answer: { missing: "ReplicaID", product: "Hyperscale" } },
   } satisfies Record<SourceRefusal["kind"], SourceRefusal>;
 
@@ -779,10 +779,6 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     const rendered = gapWords({ reason: { kind: "refused", refusal }, when: [{ kind: "unknown" }] }, multiRole);
     expectResolvedWords(rendered, `refusal:${kind}`);
   }
-  const elsewhere: SourceRefusal = { kind: "not-offered", elsewhere: "provider.mssql.not_offered.waits" };
-  expect(gapWords({ reason: { kind: "refused", refusal: elsewhere }, when: [] }, singleRole)).toContain(
-    "Add the whole server as a target of the collector",
-  );
 
   const stops = {
     pending: "pending",

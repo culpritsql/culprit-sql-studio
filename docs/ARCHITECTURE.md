@@ -1242,10 +1242,8 @@ server of its release, and the whole read wherever no incident is needed to ask 
 [the live test](../crates/culprit-provider-roster/src/bindings/mssql/native_captures/every_read.rs) covers a new read
 without another line. If a server can't answer a statement, the test names the reason in a list of its own, and an entry
 that is no longer needed fails. No live job has what only Azure answers, so SQL Server 2025 also reads the text of every
-declared statement without running it. A mistake in one fails, and so does a name that this server doesn't know, unless the
-test lists it as one that only Azure has. The server can't check a text that fills a temp table in this way, so the test runs
-such a text. Each of these servers also runs the commands that a finding about a plan or a hint
-gives,
+declared statement without running it, and a mistake in one fails. Each of these servers also runs the commands that a
+finding about a plan or a hint gives,
 [exactly as they're written](../crates/engines/mssql/provider/src/query_store/native_tests/plan_commands.rs).
 
 The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case
@@ -2083,7 +2081,8 @@ was over at once, as a failed run, says with that how its time is found.
 An incident of one engine is a [`DeclaredIncident`](../crates/culprit-check-kit/src/declared_incident.rs):
 
 1. Put the declaration in a file of its own beside the row that shows the trouble, with what a case keeps of it. The read
-   in `opened_by` has to run by itself, as described below.
+   in `opened_by` has to run by itself, as described below. `responsible` says who can be to blame, and `names` how the row
+   names each of them. If the server never says it, the kind is `Unnamed` with what is missing.
 2. Add the module, and one line in the engine's list of kinds: `diagnostic_incident.rs` or `evidence/incident.rs`. On SQL
    Server, what a row of its operational reads shows goes into
    [`original.rs`](../crates/engines/mssql/knowledge/src/diagnostic_signal/original.rs).
@@ -2092,8 +2091,7 @@ An incident of one engine is a [`DeclaredIncident`](../crates/culprit-check-kit/
    needs no tests of its own for that.
 4. Write the English messages under a prefix that the engine owns in `dev/catalog-owners.toml`, such as `incident.mssql.`.
 5. Run `python3 -B dev/generated_bindings.py --write` and `python3 dev/catalog.py bundle --write`.
-6. Prove it, as described below. The row of step 3 is enough for a kind of SQL Server that its log space or its oldest
-   cleanup transaction shows.
+6. Prove it with what the server says, as described below. The row of step 3 only tries the declaration against itself.
 
 An incident of all engines is a [`SharedIncident`](../crates/culprit-check-kit/src/shared_incident.rs). One about the
 hours of a statement is an [`HourIncident`](../crates/culprit-checks/src/work_share/incident.rs). Name it in
@@ -2112,6 +2110,21 @@ answers a question counts too, if the case that asks it opens. The kinds whose r
 `not_scheduled.rs` with the reason, and `dev/budgets.toml` counts them too. The test believes the engine about which read
 shows a kind. It doesn't ask for each release of a server, so a read that is approved for one release counts.
 
+A kind of another engine than SQL Server is a [`Trouble`](../crates/culprit-read/src/scripted_trouble.rs) in the
+`troubles.rs` of the engine's provider, such as
+[PostgreSQL's](../crates/engines/postgres/provider/src/native_test_support/troubles.rs): what its server shows just below the
+limit, while the trouble lasts and after it, and what a person then reads. That server speaks the engine's own protocol, so
+the driver and the whole reader run. It refuses a statement that nobody has written an answer for, and the test names it.
+Take each answer from a real server. Where there is none, take it from the documentation of the database and name the page
+beside it. Then give the kind a line in
+[at_the_wire.rs](../crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/at_the_wire.rs), which
+makes a test of it. The kinds of SQL Server have their tests in `seen_by_a_poll.rs`, for a poll, and
+`shown_by_a_report.rs`, for a record of the server.
+
+Such a test has the schedule of a user who configures nothing. As long as the read has no approved cost, that schedule
+doesn't ask it. The read then stands in `NOT_APPROVED`, its tests end without a result, and its kinds count as unproven. A
+test fails when somebody approves the read and leaves it there.
+
 Some evidence is new to the collector and takes more than this:
 
 | New | What it takes besides |
@@ -2125,8 +2138,9 @@ Some evidence is new to the collector and takes more than this:
 The [trials](../dev/new_incident_trial) add one incident of each sort to a copy of the repository, count the edits and
 leave out each one once. Every pull request runs them without a compiler. That proves that each step still finds its place,
 that the count holds, and that a forgotten rebuild of the messages fails. At its end it names the steps that it didn't try.
-Only the full run compiles the addition, lets it open in a running collector, and proves that each of those steps fails when
-somebody forgets it. No pull request does that, so run it after a change to the form of a declaration or to a trial:
+CI's Lint compiles what all trials add at once, so a change to the form of a declaration that forgets a trial fails there.
+Only the full run lets the addition open in a running collector, and proves that each of those steps fails when somebody
+forgets it. No pull request does that, so run it after a change to a trial:
 `python3 -B dev/shared_check_trial.py <scratch folder> --of new_incident_trial/one_engine --build`, and the same for
 `all_engines`.
 

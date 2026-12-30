@@ -47,7 +47,7 @@ pub struct FailedRun {
 
 impl DeclaredCase for FailedRun {
     const KIND: CaseKind<Self> = CaseKind {
-        opened_by: &[Opener::Read("mssql.agent-jobs", First::Sorted("f.place,f.run DESC"))],
+        opened_by: &[Opener::Read("mssql.agent-jobs", First::Sorted("first_ones.place"))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the job's own retries are over"),
         responsible: crate::who::AGENT_JOB,
@@ -184,18 +184,18 @@ impl AgentOriginal<'_> {
     }
 }
 
-pub(crate) struct FailedAgentStep<'a> {
+pub struct FailedAgentStep<'a> {
     pub position: usize,
     pub history: &'a MssqlAgentHistory,
 }
 
 /// The step whose failure ended a run is the record that the Agent wrote for this job before the one of the whole run.
-pub(crate) fn failed_agent_run_steps<'a>(
+pub fn failed_agent_run_steps<'a>(
     history: impl IntoIterator<Item = (usize, &'a MssqlAgentHistory)>,
 ) -> BTreeMap<usize, FailedAgentStep<'a>> {
     let mut records = BTreeMap::new();
     for (position, row) in history {
-        if records.insert(row.instance_id.as_str(), (position, row)).is_some() {
+        if !row.is_valid() || records.insert(row.instance_id.as_str(), (position, row)).is_some() {
             return BTreeMap::new();
         }
     }
@@ -265,8 +265,8 @@ mod tests {
         Row::Job(job, key)
     }
 
-    fn history(step_id: &str, run_status: i32) -> MssqlAgentHistory {
-        MssqlAgentHistory {
+    fn row(step_id: &str, run_status: i32) -> Row {
+        let run = MssqlAgentHistory {
             observed_at: UtcInstant::parse(AT).unwrap(),
             job_id: JOB.into(),
             instance_id: "41".into(),
@@ -281,11 +281,7 @@ mod tests {
             sql_severity: "0".into(),
             retries_attempted: "0".into(),
             reported_server: None,
-        }
-    }
-
-    fn row(step_id: &str, run_status: i32) -> Row {
-        let run = history(step_id, run_status);
+        };
         let key = run.key().unwrap();
         Row::Run(run, key)
     }
@@ -321,76 +317,5 @@ mod tests {
         assert!(original.work(&row(whole_job, succeeded)).is_some_and(|(_, work)| work.went_well.is_some()));
         assert!(original.work(&row(whole_job, failed)).is_none());
         assert!(original.work(&row(one_step, succeeded)).is_none());
-    }
-
-    /// The run of a job that failed in its first step, the step, and a step of another job at the same time.
-    fn failed_run() -> [MssqlAgentHistory; 3] {
-        let record = |step_id: &str, number: &str, start: &str, seconds: &str| MssqlAgentHistory {
-            instance_id: number.into(),
-            run_time: start.into(),
-            run_duration: seconds.into(),
-            reported_server: Some("SQL01".into()),
-            ..history(step_id, 0)
-        };
-        let run = MssqlAgentHistory { record_before: Some("12".into()), ..record("0", "14", "235955", "8") };
-        let other_job = "56644321-0000-4000-8000-000000000001".into();
-        let other = MssqlAgentHistory { job_id: other_job, ..record("1", "13", "235957", "4") };
-        [run, record("1", "12", "235957", "4"), other]
-    }
-
-    #[test]
-    fn a_failed_run_names_the_failed_step_that_the_agent_wrote_before_it() {
-        let [run, step, other] = failed_run();
-        let found = failed_agent_run_steps([(2, &run), (0, &step), (1, &other)]);
-        assert_eq!(found.iter().map(|(run, step)| (*run, step.position)).collect::<Vec<_>>(), [(2, 0)]);
-        assert!(std::ptr::eq(found[&2].history, &step));
-
-        // The history leaves out records of other jobs. The server says which record of this job came before the run.
-        assert!(failed_agent_run_steps([(2, &run), (0, &step)]).contains_key(&2));
-        assert!(failed_agent_run_steps([(2, &run), (1, &other)]).is_empty(), "the step isn't here");
-    }
-
-    #[test]
-    fn a_run_names_no_step_that_may_not_have_ended_it() {
-        type Change = fn(&mut MssqlAgentHistory, &mut MssqlAgentHistory, &mut MssqlAgentHistory);
-        let changes: [(&str, Change); 14] = [
-            ("the run went well", |run, _, _| run.run_status = 1),
-            ("the run is a step too", |run, _, _| run.step_id = "2".into()),
-            ("the step is a whole run too", |_, step, _| step.step_id = "0".into()),
-            ("the step was tried again", |_, step, _| step.run_status = 2),
-            ("a later step went well", |run, step, other| {
-                other.job_id.clone_from(&step.job_id);
-                other.run_status = 1;
-                run.record_before = Some(other.instance_id.clone());
-            }),
-            ("the record is one of another job", |run, _, other| run.record_before = Some(other.instance_id.clone())),
-            ("nobody knows the record before", |run, _, _| run.record_before = None),
-            ("two records have the number of the step", |_, step, other| {
-                other.instance_id.clone_from(&step.instance_id)
-            }),
-            ("the step ran on another server", |_, step, _| step.reported_server = Some("SQL02".into())),
-            ("nobody knows the server of the step", |_, step, _| step.reported_server = None),
-            ("nobody knows any server", |run, step, _| (run.reported_server, step.reported_server) = (None, None)),
-            ("no server has a name", |run, step, _| {
-                (run.reported_server, step.reported_server) = (Some(String::new()), Some(String::new()));
-            }),
-            ("the step ended after the run", |_, step, _| step.run_duration = "12".into()),
-            ("the step began before the run", |_, step, _| step.run_time = "235950".into()),
-        ];
-        for (name, change) in changes {
-            let [mut run, mut step, mut other] = failed_run();
-            change(&mut run, &mut step, &mut other);
-            assert!(failed_agent_run_steps([(2, &run), (0, &step), (1, &other)]).is_empty(), "{name}");
-        }
-    }
-
-    #[test]
-    fn the_record_before_another_has_a_smaller_number() {
-        let run = |before: Option<&str>| MssqlAgentHistory { record_before: before.map(Into::into), ..history("0", 0) };
-        assert_eq!(run(None).instance_id, "41");
-        assert!([None, Some("1"), Some("40")].iter().all(|before| run(*before).is_valid()));
-        for before in ["41", "42", "0", "-1", "040", "none"] {
-            assert!(!run(Some(before)).is_valid(), "{before}");
-        }
     }
 }

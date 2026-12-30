@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use crate::retention::{MAX_TRANSACTION_METADATA_RETAINERS, RetentionObservation, RetentionSnapshot};
 use culprit_model::{
     ActivityKey, Counter, Error, MeasurementScope, ObservationBounds, Result, SourceState,
-    coverage::{SourcePart, WhyPartial},
     identity::BlockingRequestState,
     ids::valid_evidence_key,
     resources::{CleanupHolder, CleanupHorizon},
@@ -445,9 +444,8 @@ impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
         let mut coverage = culprit_model::StateSourceCoverage::observed(
             POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
             u32::from(point.is_some()),
-            true,
-        )
-        .with_part(point.and_then(Self::why_partial).map(SourcePart::Because));
+            point.is_none_or(Self::observation_is_complete),
+        );
         if point.is_some_and(|point| point.cache_limited || point.retainer_limited) {
             coverage.stopped = Some(CollectionStop::RowLimit);
         }
@@ -552,16 +550,6 @@ impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
     }
 
     /// Complete only within this documented selected profile, never a cluster-wide culprit census.
-    fn why_partial(&self) -> Option<WhyPartial> {
-        if self.observation_is_complete() {
-            None
-        } else if self.request_end == BlockingRequestState::SameStatement {
-            Some(WhyPartial::LeftOut)
-        } else {
-            Some(WhyPartial::RequestsGone)
-        }
-    }
-
     pub fn observation_is_complete(&self) -> bool {
         self.is_valid()
             && !self.cache_limited

@@ -115,9 +115,8 @@ pub struct Extent {
     pub failures: Option<CountedFailures>,
     pub lasts: Option<Duration>,
     pub bytes: Option<u64>,
-    /// One for each row that is a sample of a wait. A poll can have seen the same wait, and then its case can speak for
-    /// this one. It is `None` if the samples show that no poll can explain it.
-    pub sampled: Vec<Option<SampledWait>>,
+    /// The wait that its rows are samples of, if a poll can have seen the same one.
+    pub sampled: Option<SampledWait>,
 }
 
 impl Extent {
@@ -155,7 +154,7 @@ impl Extent {
             failures: self.failures.max(other.failures),
             lasts: self.lasts.max(other.lasts),
             bytes: sum(self.bytes, other.bytes),
-            sampled: [self.sampled, other.sampled].concat(),
+            sampled: self.sampled.or(other.sampled),
         }
     }
 }
@@ -484,21 +483,19 @@ mod tests {
         let second = Duration::from_secs(1);
         let at = |time| culprit_model::UtcInstant::parse(time).unwrap();
         let (from, until) = (at("2026-12-26T07:00:00Z"), at("2026-12-26T07:00:05Z"));
-        let wait = SampledWait { session: Some("60".into()), from, until, can_be_unnamed: false };
+        let sampled = Some(SampledWait { session: "60".into(), from, until, can_be_unnamed: false });
         let one = Extent {
             count: Some(3),
             lasts: Some(second),
             bytes: Some(10),
-            sampled: vec![Some(wait.clone())],
+            sampled: sampled.clone(),
             ..Extent::failed(40, 100)
         };
         let other = Extent { count: Some(2), lasts: Some(second * 2), bytes: None, ..Extent::failed(40, 100) };
         let failures = Some(CountedFailures { failed: 40, runs: 100 });
-        let both = Extent { count: Some(5), failures, lasts: Some(second * 2), bytes: Some(10), ..one.clone() };
-        assert_eq!((one.clone().and(other.clone()), other.clone().and(one.clone())), (both.clone(), both));
+        let both = Extent { count: Some(5), failures, lasts: Some(second * 2), bytes: Some(10), sampled };
+        assert_eq!((one.clone().and(other.clone()), other.and(one.clone())), (both.clone(), both));
         assert_eq!(one.clone().and(Extent::default()), one);
-        let without = Extent { sampled: vec![None], ..other };
-        assert_eq!(one.and(without).sampled, [Some(wait), None], "nobody forgets the row that no poll can explain");
     }
 
     #[test]

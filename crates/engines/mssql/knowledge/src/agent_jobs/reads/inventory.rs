@@ -20,7 +20,7 @@ pub struct AgentJobs;
 impl DeclaredRecipe for AgentJobs {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.agent-jobs"),
-        version: 4,
+        version: 3,
         purpose: RecipePurpose::Baseline,
         // The jobs belong to the instance. Azure SQL Database has none, and says so to whoever asks.
         subjects: &[RecipeSubject::DatabaseWhenAsked, RecipeSubject::Shared(SharedResourceKind::Instance)],
