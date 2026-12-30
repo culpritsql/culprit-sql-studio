@@ -18,7 +18,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStop,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -139,6 +139,10 @@ impl RecordedCase for HeldTemporarySpace {
     /// The bytes that a task still holds, if the server measured them.
     type Seen = Option<u64>;
     const KIND: RecordedKind<Self> = RecordedKind {
+        opened_by: &[Opener::Read(
+            "mssql.task-space",
+            First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+        )],
         asks: Asks::Reads(&["mssql.statement-definitions"]),
         limit: IncidentLimit::TEMPORARY_SPACE,
         responsible: crate::who::TEMPORARY_SPACE,

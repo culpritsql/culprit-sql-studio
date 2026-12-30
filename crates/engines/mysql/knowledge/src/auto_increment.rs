@@ -20,7 +20,7 @@ use culprit_protocol::{
     NativeRecordIdentity,
     derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU16;
@@ -92,6 +92,10 @@ pub struct LastNumbers {
 
 impl DeclaredCase for LastNumbers {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read(
+            "mysql.sequences",
+            First::Sorted("t.AUTO_INCREMENT/CASE WHEN c.COLUMN_TYPE LIKE 'tinyint%unsigned%' THEN 255E0"),
+        )],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the last tenth of the numbers"),
         // The column is what has to change.

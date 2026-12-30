@@ -13,7 +13,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeRecordIdentity,
     diagnostic_revision::{AfterRestart, IncidentRecovery, Moment},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 
 /// A view hasn't got the newest rows of its table for longer than its owner allows.
@@ -27,6 +27,10 @@ pub struct LateMaterialization {
 
 impl DeclaredCase for LateMaterialization {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read(
+            "postgres.timescale-jobs",
+            First::Sorted("pg_catalog.jsonb_build_array(c.view_schema,c.view_name)=ANY($1::text[]::jsonb[]) DESC"),
+        )],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the objective of the view itself"),
         responsible: crate::who::LATE_REFRESH,
@@ -83,6 +87,17 @@ pub struct FailedJob {
 
 impl DeclaredCase for FailedJob {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[
+            // The jobs say which one failed last. The runs also have the failures before a later success.
+            Opener::Read(
+                "postgres.timescale-jobs",
+                First::Sorted("CASE WHEN s.last_run_status='Failed' THEN s.last_run_started_at END DESC NULLS LAST"),
+            ),
+            Opener::Read(
+                "postgres.timescale-jobs",
+                First::Sorted("((r.succeeded IS FALSE) AND r.start_time=f.last_failure) DESC"),
+            ),
+        ],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("a job that failed did none of its work"),
         responsible: crate::who::BACKGROUND_JOB,

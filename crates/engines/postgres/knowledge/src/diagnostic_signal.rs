@@ -19,7 +19,7 @@ use culprit_protocol::{
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     diagnostic_scope::DiagnosticScope,
     own_focus::SeenByRead,
-    recipes::{Asks, OwnTrigger},
+    recipes::{Asks, OwnCase},
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -37,6 +37,7 @@ pub enum PostgresDiagnosticSignal {
 }
 
 const TRANSACTION_METADATA_WAIT: SignalKind<PostgresDiagnosticSignal> = SignalKind {
+    opened_by: crate::questions::POLL,
     asks: Asks::Reads(&["postgres.transaction-metadata"]),
     // PostgreSQL doesn't measure this wait. So several sessions, or a second poll, have to show that it lasts.
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
@@ -70,7 +71,7 @@ const TRANSACTION_METADATA_WAIT: SignalKind<PostgresDiagnosticSignal> = SignalKi
 
 impl PostgresDiagnosticSignal {
     /// What the collector asks about a case of each kind.
-    pub const ASKS: &'static [OwnTrigger] = &[("TransactionMetadataWait", TRANSACTION_METADATA_WAIT.asks)];
+    pub const CASES: &'static [OwnCase] = &[("TransactionMetadataWait", TRANSACTION_METADATA_WAIT.reads())];
 
     fn mechanism(&self) -> TransactionMetadataWait {
         let Self::TransactionMetadataWait { mechanism, .. } = self;
@@ -244,7 +245,7 @@ mod tests {
     #[test]
     fn every_signal_keeps_its_saved_form() {
         saved_signals::<PostgresDiagnosticSignal>(
-            PostgresDiagnosticSignal::ASKS,
+            PostgresDiagnosticSignal::CASES,
             include_str!("diagnostic_signal/saved.jsonl"),
         );
     }

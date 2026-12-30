@@ -8,7 +8,7 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::recipes::OwnTrigger;
+use culprit_protocol::recipes::{OwnCase, OwnTrigger};
 use std::convert::Infallible;
 
 mod failures;
@@ -43,8 +43,8 @@ macro_rules! clickhouse_incidents {
 
         impl ClickHouseIncident {
             pub const ALL: &'static [Self] = &[$(Self::$kind),+];
-            /// What the collector asks about a case of each kind.
-            pub const ASKS: &'static [OwnTrigger] = &[$((stringify!($kind), $declared.asks)),+];
+            /// What opens a case of each kind, and what the collector asks about it.
+            pub const CASES: &'static [OwnCase] = &[$((stringify!($kind), $declared.reads())),+];
 
             pub fn declared(self) -> &'static ClickHouseKind {
                 match self { $(Self::$kind => &$declared),+ }

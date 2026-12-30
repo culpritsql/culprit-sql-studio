@@ -83,6 +83,7 @@ pub struct MysqlConnectionRefusalInterval {
 
 impl DeclaredCase for MysqlConnectionRefusalInterval {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,
         responsible: crate::who::REFUSED_CONNECTIONS,

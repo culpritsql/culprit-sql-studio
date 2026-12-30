@@ -30,8 +30,11 @@ impl IncidentFamily for TankReads {
     }
 }
 
+const GAUGE: &[Opener] = &[Opener::Nothing { reason: "nobody reads the gauge" }];
+
 const fn level(over: AfterRestart, shown_by: fn(&Tank) -> Option<Extent>) -> CaseKind<Tank> {
     CaseKind {
+        opened_by: GAUGE,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the tank is empty or runs over"),
         responsible: Responsibility::ItsSubject,
@@ -77,7 +80,8 @@ fn a_case_is_of_the_first_kind_that_its_record_shows_and_invalid_if_it_shows_non
     let case = |litres| TankIncident::Level { tank: Box::new(Tank { litres }) };
     let empty = case(0);
     assert!(empty.is_valid());
-    assert_eq!(TankIncident::ASKS, &[(empty.trigger().name(), Asks::OwnReport)]);
+    let reads = CaseReads { opened_by: GAUGE, asks: Asks::OwnReport };
+    assert_eq!(TankIncident::CASES, &[(empty.trigger().name(), reads)]);
     assert_eq!(empty.recovery_policy(), IncidentRecovery::Listed(AfterRestart::Over));
 
     let runs_over = case(12);

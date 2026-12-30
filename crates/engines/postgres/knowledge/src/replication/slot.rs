@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeRecordIdentity,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 
 pub(super) fn recorded_name<'a>(
@@ -57,6 +57,10 @@ pub fn slot_is_usable(source: &str, sample: &NativeReplicationSample) -> bool {
 
 impl DeclaredCase for PostgresSlotLoss {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read(
+            "postgres.replication",
+            First::Sorted("native_source<>'pg_recovery',coalesce(native_values::jsonb->>'wal_status','')<>'lost'"),
+        )],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the replica has to be built again"),
         responsible: crate::who::LOST_SLOT,

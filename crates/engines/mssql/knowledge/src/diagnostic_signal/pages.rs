@@ -5,10 +5,14 @@ use culprit_check_kit::{
     own_signals::{GeneralQuestion, SeenWait, SignalKind, SignalName, SignalWords, Unanswered},
 };
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
-use culprit_protocol::{blocking::Contended, recipes::Asks};
+use culprit_protocol::{
+    blocking::Contended,
+    recipes::{Asks, First, Opener},
+};
 use std::borrow::Cow;
 
 pub const PAGE_WAIT: SignalKind<Signal> = SignalKind {
+    opened_by: crate::questions::POLLS,
     asks: Asks::Reads(&[
         "mssql.focused-page-wait",
         "mssql.focused-shared-tempdb-page-wait",
@@ -31,6 +35,10 @@ pub const PAGE_WAIT: SignalKind<Signal> = SignalKind {
 
 /// The poll saw the request. Which task waited for which page comes from the page of tasks.
 pub const PAGE_TASK_WAIT: SignalKind<Signal> = SignalKind {
+    opened_by: &[Opener::Read(
+        "mssql.page-wait-tasks",
+        First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+    )],
     asks: Asks::Reads(&["mssql.focused-page-task-holders"]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: crate::who::PAGE,

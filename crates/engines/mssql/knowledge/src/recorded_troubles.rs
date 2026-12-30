@@ -189,10 +189,10 @@ macro_rules! recorded_troubles {
         );)+
 
         impl $name {
-            /// What the collector asks about a case of each kind.
-            pub const ASKS: &'static [::culprit_protocol::recipes::OwnTrigger] = &[
-                $((stringify!($variant), <$($case)? $($empty)? as $crate::recorded_troubles::RecordedCase>::KIND.asks),)+
-                $((stringify!($row), <$($row_case)? $($row_empty)? as $crate::recorded_troubles::RecordedCase>::KIND.asks)),+
+            /// What opens a case of each kind, and what the collector asks about it.
+            pub const CASES: &'static [::culprit_protocol::recipes::OwnCase] = &[
+                $((stringify!($variant), <$($case)? $($empty)? as $crate::recorded_troubles::RecordedCase>::KIND.reads()),)+
+                $((stringify!($row), <$($row_case)? $($row_empty)? as $crate::recorded_troubles::RecordedCase>::KIND.reads())),+
             ];
 
             fn known(&self) -> (&'static str, &dyn $crate::recorded_troubles::KnownRecord) {

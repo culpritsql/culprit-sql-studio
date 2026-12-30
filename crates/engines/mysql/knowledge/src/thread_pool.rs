@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeRecordIdentity,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -169,6 +169,10 @@ pub struct StalledGroup {
 
 impl DeclaredCase for StalledGroup {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read(
+            "mariadb.thread-pool",
+            First::Sorted("IS_STALLED AND QUEUE_LENGTH > 0 DESC, QUEUE_LENGTH DESC"),
+        )],
         asks: Asks::OwnReport,
         // The server calls a group stalled only after a while, so one look is enough to see that they wait.
         limit: IncidentLimit::CROWD,

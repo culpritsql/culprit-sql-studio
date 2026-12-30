@@ -47,7 +47,6 @@ use culprit_protocol::{
         TransactionWaitOwner,
     },
     list_parts::Took,
-    recipes::Opener,
     request_work::RequestOrigin,
 };
 use std::{collections::BTreeSet, slice::from_ref, sync::Arc, time::Duration};
@@ -915,8 +914,7 @@ fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
 /// would never open by themselves, and nobody would notice.
 #[test]
 fn an_approved_read_that_opens_incidents_covers_every_release_that_has_what_it_asks_for() {
-    for (opener, kinds) in DECLARED_READS.questions.opened_by {
-        let Opener::Read(id, _) = opener else { continue };
+    for (id, kinds) in &DECLARED_READS.questions.opening_reads() {
         let read = DECLARED.iter().find(|read| read.id == *id).unwrap_or_else(|| panic!("nobody declares {id}"));
         for release in measured::EVERY.iter().filter(|_| read.is_guarded()) {
             let first = release.first_version();

@@ -12,10 +12,8 @@ fn unopened(engine: &culprit_model::EngineId) -> BTreeSet<(String, &'static str)
     let registration = || crate::registry::registration(engine.clone()).unwrap();
     let (questions, declared) = (registration().questions(), registration());
     let recipes = declared.telemetry_recipes();
-    let openers = questions.opened_by.iter().filter_map(|(opener, _)| match opener {
-        Opener::Read(id, _) => recipes.iter().find(|recipe| recipe.id == *id),
-        Opener::LogFile | Opener::Nothing { .. } => None,
-    });
+    let opening = questions.opening_reads();
+    let openers = recipes.iter().filter(|recipe| opening.contains_key(recipe.id.as_str()));
     let mut missing = BTreeSet::new();
     let subjects = distinct(openers.flat_map(|recipe| recipe.subjects.iter().copied()));
     for subject in subjects.into_iter().filter(|subject| *subject != RecipeSubject::DatabaseWhenAsked) {
@@ -49,7 +47,7 @@ fn every_kind_of_case_opens_with_the_standard_schedule_or_its_read_is_listed_wit
     let mut opened = 0;
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let Ok(registration) = crate::registry::registration(owner.id()) else { continue };
-        opened += registration.questions().opened_by.len();
+        opened += registration.questions().opening_reads().len();
         found.extend(unopened(&owner.id()).into_iter().map(|(read, kind)| (owner.id().to_string(), read, kind)));
     }
     assert!(opened > 0);

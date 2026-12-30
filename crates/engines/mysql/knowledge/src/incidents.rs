@@ -13,7 +13,7 @@ use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     own_incidents::{IncidentDetail, IncidentFamily},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 
 use crate::{
@@ -147,6 +147,7 @@ pub fn channel_is_running(data: &impl ChannelMeasurements) -> bool {
 
 impl DeclaredCase for MysqlChannelFailure {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read("mysql.replication", First::All("The server shows every channel that it has."))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the replica gets no more changes"),
         responsible: crate::who::CHANNEL,

@@ -16,6 +16,7 @@ const fn failure(
     next_step: fn() -> Message,
 ) -> ClickHouseKind {
     ClickHouseKind {
+        opened_by: crate::questions::OPERATIONAL,
         asks: RECORDED_EXECUTION,
         limit,
         responsible,

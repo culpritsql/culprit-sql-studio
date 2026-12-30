@@ -147,6 +147,7 @@ pub struct GroupMemberLoss {
 
 impl DeclaredCase for GroupMemberLoss {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[crate::questions::GROUP_REPLICATION],
         asks: Asks::Reads(&["mysql.group-member-log"]),
         limit: IncidentLimit::Decided("two lists lack it that are farther apart than a restart takes"),
         responsible: crate::who::MEMBER_GONE,

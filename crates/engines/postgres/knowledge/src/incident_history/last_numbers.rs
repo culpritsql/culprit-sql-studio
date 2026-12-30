@@ -15,7 +15,7 @@ use culprit_protocol::{
     NativeRecordIdentity,
     derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU16;
@@ -34,6 +34,10 @@ pub struct LastNumbers {
 
 impl DeclaredCase for LastNumbers {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read(
+            "postgres.sequences",
+            First::Sorted("listed.used / nullif(listed.max_value::numeric - listed.min_value::numeric, 0) DESC"),
+        )],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the last tenth of the numbers"),
         // The sequence is what has to change.

@@ -45,5 +45,5 @@ fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
             row.incident_extent(),
         ))
     };
-    saved_conditions(ClickHouseIncident::ASKS, include_str!("saved.jsonl"), shown_by, &[]);
+    saved_conditions(ClickHouseIncident::CASES, include_str!("saved.jsonl"), shown_by, &[]);
 }

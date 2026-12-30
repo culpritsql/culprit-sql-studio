@@ -12,7 +12,7 @@ use culprit_check_kit::{
 use culprit_model::{Counter, message};
 use culprit_protocol::{
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 
 pub struct KeptLog;
@@ -20,6 +20,7 @@ pub struct KeptLog;
 impl RecordedCase for KeptLog {
     type Seen = MssqlOperationalSpace;
     const KIND: RecordedKind<Self> = RecordedKind {
+        opened_by: &[Opener::Read("mssql.operational", First::All("One database has one log."))],
         asks: Asks::OwnReport,
         // A log waits for its next backup all the time. Chosen, not measured.
         limit: IncidentLimit::Bytes(100 << 30),

@@ -12,7 +12,7 @@ use culprit_protocol::{
     derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
     own_histories::OwnHistories,
-    recipes::{OwnTrigger, Trigger},
+    recipes::{OwnCase, Trigger},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -21,7 +21,7 @@ use std::{collections::BTreeMap, fmt::Debug, time::Duration};
 /// Reads what reports and open cases have, one line for each. Every kind has a line, and each line is written again as it
 /// was. `between_reads` says when a case was that only two reads show together, see [`between_two_reads`].
 pub fn saved_incidents<Incident>(
-    kinds: &[OwnTrigger],
+    kinds: &[OwnCase],
     lines: &str,
     between_reads: impl Fn(&Incident) -> Option<Moment>,
 ) -> Vec<Incident>
@@ -85,7 +85,7 @@ pub fn extents<Incident: KnownIncident>(
 }
 
 /// The lines of [`saved_incidents`] for what a poll or a later read shows of a request.
-pub fn saved_signals<Signal>(kinds: &[OwnTrigger], lines: &str) -> Vec<Signal>
+pub fn saved_signals<Signal>(kinds: &[OwnCase], lines: &str) -> Vec<Signal>
 where
     Signal: OwnSignal + Serialize + DeserializeOwned,
 {
@@ -114,7 +114,7 @@ struct ShownCase<Case, Dataset, Row> {
 /// row, as a capture of that dataset does. `others` are the kinds that no row shows by itself. Every kind opens from its
 /// limit on.
 pub fn saved_conditions<Condition, Dataset, Row>(
-    kinds: &[OwnTrigger],
+    kinds: &[OwnCase],
     lines: &str,
     shown_by: impl Fn(Option<Dataset>, &Row) -> Option<(Condition, Extent)>,
     others: &[(&'static str, Extent)],
@@ -213,7 +213,7 @@ fn around(limit: IncidentLimit) -> Result<[Extent; 2], &'static str> {
 /// asks for, and something has to stay just below it.
 #[track_caller]
 pub fn opens_from_its_limit_on<'a>(
-    kinds: &[OwnTrigger],
+    kinds: &[OwnCase],
     shown: impl IntoIterator<Item = (&'a str, IncidentLimit, Extent)>,
 ) {
     let mut sides = BTreeMap::<&str, [bool; 2]>::new();
@@ -252,7 +252,7 @@ fn a_quarter_more(extent: Extent) -> Extent {
     }
 }
 
-fn saved<One>(kinds: &[OwnTrigger], lines: &str, says: fn(&One) -> (bool, Trigger)) -> Vec<One>
+fn saved<One>(kinds: &[OwnCase], lines: &str, says: fn(&One) -> (bool, Trigger)) -> Vec<One>
 where
     One: Serialize + DeserializeOwned,
 {

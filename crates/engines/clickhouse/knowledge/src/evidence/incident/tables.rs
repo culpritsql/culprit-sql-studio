@@ -16,6 +16,7 @@ fn seconds(from: u64, until: u64) -> Option<Duration> {
 }
 
 pub const MUTATION_FAILURE: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     // The server tries it again by itself.
     limit: IncidentLimit::STILL_FAILS,
@@ -36,6 +37,7 @@ pub const MUTATION_FAILURE: ClickHouseKind = ClickHouseKind {
 };
 
 pub const REPLICA_SESSION_EXPIRED: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     // After a restart of Keeper, a replica needs a moment for its new session.
     limit: IncidentLimit::STILL_FAILS,
@@ -52,6 +54,7 @@ pub const REPLICA_SESSION_EXPIRED: ClickHouseKind = ClickHouseKind {
 };
 
 pub const REPLICA_READ_ONLY: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     // After a restart of Keeper, a replica needs a moment for its new session.
     limit: IncidentLimit::STILL_FAILS,
@@ -68,6 +71,7 @@ pub const REPLICA_READ_ONLY: ClickHouseKind = ClickHouseKind {
 };
 
 pub const REPLICA_DELAY: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::Decided("the replica is behind by its own limit"),
     responsible: who::REPLICATION,
@@ -94,6 +98,7 @@ fn replica(row: &ClickHouseObservation, is_in_trouble: fn(&ClickHouseReplica) ->
 }
 
 pub const REPLICATION_RETRY: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     // The server tries it again by itself.
     limit: IncidentLimit::STILL_FAILS,
@@ -114,6 +119,7 @@ pub const REPLICATION_RETRY: ClickHouseKind = ClickHouseKind {
 };
 
 pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::Once("rows don't reach the other nodes"),
     responsible: who::REPLICATION,
@@ -135,6 +141,7 @@ pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
 // can't be asked for.
 
 pub const ASYNC_INSERT_FAILURE: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
     responsible: who::FAILED_QUERY,
@@ -154,6 +161,7 @@ pub const ASYNC_INSERT_FAILURE: ClickHouseKind = ClickHouseKind {
 };
 
 pub const MATERIALIZED_VIEW_FAILURE: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
     responsible: who::FAILED_QUERY,
@@ -172,6 +180,7 @@ pub const MATERIALIZED_VIEW_FAILURE: ClickHouseKind = ClickHouseKind {
 };
 
 pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
     responsible: culprit_check_kit::who::MEASURED_STATEMENT,
@@ -190,6 +199,7 @@ pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
 };
 
 pub const DISTRIBUTED_QUERY_REGRESSION: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::OPERATIONAL,
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SLOWER,
     responsible: culprit_check_kit::who::MEASURED_STATEMENT,

@@ -7,7 +7,6 @@ guards = ["catalog ownership", "stale translations"]
 # What CI has besides, for `--build`. The tests of a running collector exist only with this feature.
 builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-checks", "-p", "culprit-core", "-p", "culprit-workspace", "--features", "culprit-workspace/adapter-conformance", "--lib", "--tests", "--no-deps", "--", "-D", "warnings"]
 builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
-builds.openers = ["cargo", "test", "--locked", "-p", "culprit-workspace", "--lib", "a_case_asks_for_every_investigation"]
 builds."running collector" = ["cargo", "test", "--locked", "--config", ".cargo/simulated-days.toml", "-p", "culprit-workspace", "--features", "culprit-workspace/adapter-conformance", "--lib", "every_trouble"]
 owner = "crates/culprit-checks/"
 # What exists when the work stops halfway: the incident with its rule and texts, and no engine that says what it asks.
@@ -42,63 +41,49 @@ insert = """
 [[step]]
 name = "clickhouse"
 file = "crates/engines/clickhouse/knowledge/src/questions.rs"
-after = "        SharedTrigger::HeavyStatement => Asks::OwnReport,"
-insert = '        SharedTrigger::LogHeavyStatement => Asks::Nothing { reason: "ClickHouse has no such log." },'
+after = "    shared: |trigger| match trigger {"
+insert = '''
+        SharedTrigger::LogHeavyStatement => CaseReads {
+            opened_by: &[Opener::Nothing { reason: "ClickHouse has no such log." }],
+            asks: Asks::Nothing { reason: "ClickHouse has no such log." },
+        },'''
 
 [[step]]
 name = "mssql"
 file = "crates/engines/mssql/knowledge/src/questions.rs"
-after = "        SharedTrigger::Deadlock | SharedTrigger::LoggedFailure | SharedTrigger::HeavyStatement => Asks::OwnReport,"
-insert = "        SharedTrigger::LogHeavyStatement => Asks::OwnReport,"
+after = "    shared: |trigger| match trigger {"
+insert = '''
+        SharedTrigger::LogHeavyStatement => CaseReads { opened_by: QUERY_HISTORY, asks: Asks::OwnReport },'''
 
 [[step]]
 name = "mysql"
 file = "crates/engines/mysql/knowledge/src/questions.rs"
-after = "        | SharedTrigger::FailingStatement => Asks::OwnReport,"
-insert = '        SharedTrigger::LogHeavyStatement => Asks::Nothing { reason: "MySQL has no such number for a statement." },'
+after = "    shared: |trigger| match trigger {"
+insert = '''
+        SharedTrigger::LogHeavyStatement => CaseReads {
+            opened_by: &[Opener::Nothing { reason: "MySQL has no such number for a statement." }],
+            asks: Asks::Nothing { reason: "MySQL has no such number for a statement." },
+        },'''
 
 [[step]]
 name = "postgres"
 file = "crates/engines/postgres/knowledge/src/questions.rs"
-after = "        SharedTrigger::Deadlock | SharedTrigger::LoggedFailure | SharedTrigger::HeavyStatement => Asks::OwnReport,"
-insert = "        SharedTrigger::LogHeavyStatement => Asks::OwnReport,"
+after = "    shared: |trigger| match trigger {"
+insert = '''
+        SharedTrigger::LogHeavyStatement => CaseReads {
+            opened_by: &[Opener::Read("postgres.statement-counters", First::Picked("WHERE s.dbid="))],
+            asks: Asks::OwnReport,
+        },'''
 
 [[step]]
 name = "yugabyte"
 file = "crates/engines/yugabyte/knowledge/src/questions.rs"
-after = "        SharedTrigger::LockWait | SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,"
-insert = '        SharedTrigger::LogHeavyStatement => Asks::Nothing { reason: "YugabyteDB has no such number for a statement." },'
-
-# The read that shows it on each engine. A test asks the standard schedule whether that read runs by itself.
-[[step]]
-name = "clickhouse-opener"
-file = "crates/engines/clickhouse/knowledge/src/questions.rs"
-after = '    opened_by: &['
-insert = '        (Opener::Nothing { reason: "ClickHouse has no such log." }, &["LogHeavyStatement"]),'
-
-[[step]]
-name = "mssql-opener"
-file = "crates/engines/mssql/knowledge/src/questions.rs"
-after = '    opened_by: &['
-insert = '        (Opener::Read("mssql.query-history", First::All("The trial cuts nothing.")), &["LogHeavyStatement"]),'
-
-[[step]]
-name = "mysql-opener"
-file = "crates/engines/mysql/knowledge/src/questions.rs"
-after = '    opened_by: &['
-insert = '        (Opener::Nothing { reason: "MySQL has no such number for a statement." }, &["LogHeavyStatement"]),'
-
-[[step]]
-name = "postgres-opener"
-file = "crates/engines/postgres/knowledge/src/questions.rs"
-after = '    opened_by: &['
-insert = '        (Opener::Read("postgres.statement-counters", First::All("The trial cuts nothing.")), &["LogHeavyStatement"]),'
-
-[[step]]
-name = "yugabyte-opener"
-file = "crates/engines/yugabyte/knowledge/src/questions.rs"
-after = '    opened_by: &['
-insert = '        (Opener::Nothing { reason: "YugabyteDB has no such number for a statement." }, &["LogHeavyStatement"]),'
+after = "    shared: |trigger| match trigger {"
+insert = '''
+        SharedTrigger::LogHeavyStatement => CaseReads {
+            opened_by: &[Opener::Nothing { reason: "YugabyteDB has no such number for a statement." }],
+            asks: Asks::Nothing { reason: "YugabyteDB has no such number for a statement." },
+        },'''
 
 [[step]]
 name = "incident"

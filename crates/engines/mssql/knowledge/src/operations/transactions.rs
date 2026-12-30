@@ -19,7 +19,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -109,6 +109,10 @@ pub struct CleanupBoundary {
 impl RecordedCase for CleanupBoundary {
     type Seen = MssqlCleanupHorizon;
     const KIND: RecordedKind<Self> = RecordedKind {
+        opened_by: &[Opener::Read(
+            "mssql.cleanup",
+            First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+        )],
         asks: Asks::Reads(&["mssql.task-space"]),
         limit: IncidentLimit::HOLDS_CLEANUP_BACK,
         responsible: crate::who::VERSIONS,

@@ -14,13 +14,15 @@ use culprit_protocol::{
     derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{IncidentRecovery, Moment},
     own_incidents::{IncidentDetail, OwnIncident},
-    recipes::Asks,
+    recipes::{Asks, CaseReads, Opener},
 };
 use std::marker::PhantomData;
 
 /// Everything that its engine says about one kind of incident. `Seen` is what the rule looks at. `When` is how the time of
 /// a kind that was over at once is found, and `Infallible` where nothing would look for it.
 pub struct DeclaredIncident<Seen: ?Sized, Words, When> {
+    /// What can show it first. A read says which rows it brings if there are more than it may bring.
+    pub opened_by: &'static [Opener],
     /// What the collector asks the server about such a case.
     pub asks: Asks,
     /// From when on it opens an incident.
@@ -33,6 +35,13 @@ pub struct DeclaredIncident<Seen: ?Sized, Words, When> {
     /// extent, and then only a limit that needs no measure lets it open.
     pub shown_by: fn(&Seen) -> Option<Extent>,
     pub words: Words,
+}
+
+impl<Seen: ?Sized, Words, When> DeclaredIncident<Seen, Words, When> {
+    /// What this kind has to do with the reads of its engine.
+    pub const fn reads(&self) -> CaseReads {
+        CaseReads { opened_by: self.opened_by, asks: self.asks }
+    }
 }
 
 /// What a case is called, and what to do about it.
@@ -98,7 +107,7 @@ pub trait IncidentCase {
 /// A case with the declaration of its kind.
 pub trait DeclaredCase: IncidentCase + Sized + 'static {
     /// Nearly always one. Where one record can show several troubles, the first one that it shows is its kind. All of them
-    /// ask the same, because the case has one name for what opened it.
+    /// have the same openers and ask the same, because the case has one name for what opened it.
     const KINDS: &'static [CaseKind<Self>];
 
     /// The kind of a record that shows nothing doesn't matter, because `is_valid` refuses it.
@@ -220,11 +229,11 @@ macro_rules! own_incidents {
         }
 
         impl $name {
-            /// What the collector asks about a case of each kind.
-            pub const ASKS: &'static [::culprit_protocol::recipes::OwnTrigger] = &[
+            /// What opens a case of each kind, and what the collector asks about it.
+            pub const CASES: &'static [::culprit_protocol::recipes::OwnCase] = &[
                 $((
                     stringify!($variant),
-                    <$($case)? $($boxed)? $($empty)? as $crate::declared_incident::DeclaredCase>::KINDS[0].asks,
+                    <$($case)? $($boxed)? $($empty)? as $crate::declared_incident::DeclaredCase>::KINDS[0].reads(),
                 )),+
             ];
 

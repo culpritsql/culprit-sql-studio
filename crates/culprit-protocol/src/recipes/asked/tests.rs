@@ -1,29 +1,28 @@
-use super::{Asks, First, Opener, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
+use super::{Asks, CaseReads, First, Opener, OwnCase, Questions, RegisteredRead, SharedTrigger, Trigger};
 use crate::RecipePurpose::{self, Baseline, Investigation};
 
-const RUST: OwnTrigger = ("Rust", Asks::Reads(&["ship.hull"]));
-const FLOOD: OwnTrigger = ("Flood", Asks::Reads(&["ship.pumps", "ship.hull"]));
-const NIGHT: OwnTrigger = ("Night", Asks::Nothing { reason: "nobody can see" });
-
 const ALL: First = First::All("The ship is small.");
+const LOG: Opener = Opener::Read("ship.log", ALL);
+const PUMPS: Opener = Opener::Read("ship.pumps", ALL);
+const NEVER: Opener = Opener::Nothing { reason: "it can't happen at sea" };
+
+const fn case(opened_by: &'static [Opener], asks: Asks) -> CaseReads {
+    CaseReads { opened_by, asks }
+}
+
+const RUST: OwnCase = ("Rust", case(&[PUMPS], Asks::Reads(&["ship.hull"])));
+const FLOOD: OwnCase = ("Flood", case(&[LOG], Asks::Reads(&["ship.pumps", "ship.hull"])));
+const NIGHT: OwnCase = ("Night", case(&[NEVER], Asks::Nothing { reason: "nobody can see" }));
 
 const GOOD: Questions = Questions {
     shared: |trigger| match trigger {
-        SharedTrigger::LockWait => Asks::Reads(&["ship.doors"]),
-        SharedTrigger::ClientWait => Asks::OtherCase(SharedTrigger::LockWait),
-        _ => Asks::OwnReport,
+        SharedTrigger::LockWait => case(&[LOG], Asks::Reads(&["ship.doors"])),
+        SharedTrigger::ClientWait => case(&[LOG], Asks::OtherCase(SharedTrigger::LockWait)),
+        SharedTrigger::LoggedFailure => case(&[Opener::LogFile], Asks::OwnReport),
+        _ => case(&[NEVER], Asks::OwnReport),
     },
     own: &[&[RUST, FLOOD, NIGHT]],
     unasked: &[("only the harbour asks", &["ship.papers"])],
-    opened_by: &[
-        (Opener::Read("ship.log", ALL), &["LockWait", "ClientWait", "Flood"]),
-        (Opener::Read("ship.pumps", ALL), &["Rust"]),
-        (Opener::LogFile, &["LoggedFailure"]),
-        (
-            Opener::Nothing { reason: "it can't happen at sea" },
-            &["LongRequest", "Deadlock", "HeavyStatement", "FailingStatement", "Night"],
-        ),
-    ],
     statements: |_| Ok(vec![]),
 };
 
@@ -40,9 +39,10 @@ fn ship() -> Vec<RegisteredRead<'static>> {
 
 #[test]
 fn a_trigger_says_what_it_asks() {
-    assert_eq!(GOOD.of(Trigger::Own(FLOOD)).reads(), ["ship.pumps", "ship.hull"]);
-    assert!(GOOD.of(Trigger::Own(NIGHT)).reads().is_empty());
-    let hull = GOOD.of(Trigger::Own(RUST));
+    let of = |(name, case): OwnCase| GOOD.of(Trigger::Own((name, case.asks)));
+    assert_eq!(of(FLOOD).reads(), ["ship.pumps", "ship.hull"]);
+    assert!(of(NIGHT).reads().is_empty());
+    let hull = of(RUST);
     assert!(hull.includes("ship.hull") && !hull.includes("ship.pumps"));
     assert_eq!(GOOD.of(Trigger::Shared(SharedTrigger::LockWait)).reads(), ["ship.doors"]);
     assert_eq!(GOOD.of(Trigger::Shared(SharedTrigger::Deadlock)), Asks::OwnReport);
@@ -66,8 +66,8 @@ fn whatever_the_declaration_forgets_is_named() {
     forgotten(|questions| questions.unasked = &[("sunk", &["ship.papers", "ship.anchor"])], "ship.anchor");
     let mut questions = GOOD;
     questions.shared = |trigger| match trigger {
-        SharedTrigger::LockWait => Asks::Reads(&["ship.doors"]),
-        _ => Asks::OtherCase(SharedTrigger::Deadlock),
+        SharedTrigger::LockWait => case(&[LOG], Asks::Reads(&["ship.doors"])),
+        _ => case(&[LOG], Asks::OtherCase(SharedTrigger::Deadlock)),
     };
     let mistakes = questions.mistakes(&ship());
     assert_eq!(mistakes.len(), SharedTrigger::ALL.len() - 1, "only a lock wait asks: {mistakes:?}");
@@ -88,37 +88,41 @@ fn a_new_read_has_to_be_asked_for_and_an_asked_one_approved() {
 
 #[test]
 fn every_kind_of_case_says_what_opens_it() {
-    let said = |opened_by| Questions { opened_by, ..GOOD }.mistakes(&ship());
-    let without_the_last: &'static [_] = GOOD.opened_by.split_last().unwrap().1;
-    let missing = said(without_the_last);
-    let forgotten = ["Deadlock", "FailingStatement", "HeavyStatement", "LongRequest", "Night"];
-    assert_eq!(missing, forgotten.map(|kind| format!("{kind}: nothing says what opens such a case")));
-    const NOTHING: (Opener, &[&str]) = (Opener::Nothing { reason: "calm" }, SharedTrigger::NAMES);
-    const WRONG: &[(Opener, &[&str])] = &[
-        NOTHING,
-        (Opener::Read("ship.radar", ALL), &["Rust", "Flood", "Night", "Iceberg"]),
-        (Opener::LogFile, &["Deadlock"]),
+    const RADAR: Opener = Opener::Read("ship.radar", ALL);
+    const WRONG: &[OwnCase] = &[
+        RUST,
+        FLOOD,
+        ("Fog", case(&[], Asks::OwnReport)),
+        ("Iceberg", case(&[RADAR, NEVER], Asks::OwnReport)),
+        ("Reef", case(&[RADAR, LOG], Asks::OwnReport)),
     ];
     assert_eq!(
-        said(WRONG),
+        Questions { own: &[WRONG], ..GOOD }.mistakes(&ship()),
         [
-            "Deadlock: a read opens it, and it is listed as never opened",
-            "Iceberg: the engine has no such kind of case",
+            "Fog: nothing says what opens such a case",
+            "Iceberg: a read opens it, and it also says that nothing does",
             "ship.radar: the engine registers no such read",
         ]
     );
 }
 
 #[test]
+fn a_read_names_every_kind_that_it_can_show_first() {
+    let shown = GOOD.opening_reads();
+    assert_eq!(shown.keys().copied().collect::<Vec<_>>(), ["ship.log", "ship.pumps"]);
+    assert_eq!(shown["ship.log"], ["ClientWait", "Flood", "LockWait"].into());
+}
+
+#[test]
 fn a_kind_opens_by_itself_if_a_scheduled_read_or_the_answer_to_an_open_case_shows_it() {
     let log = (Opener::LogFile, "LoggedFailure");
-    let rust = (Opener::Read("ship.pumps", ALL), "Rust");
+    let rust = (PUMPS, "Rust");
     assert_eq!(GOOD.unopened(|id| id == "ship.log", |_| true), [log]);
-    assert_eq!(GOOD.unopened(|id| id == "ship.log", |id| id != "ship.pumps"), [rust, log], "a flood gets no answer");
-    let of_the_log = ["LockWait", "ClientWait", "Flood"].map(|kind| (Opener::Read("ship.log", ALL), kind));
+    assert_eq!(GOOD.unopened(|id| id == "ship.log", |id| id != "ship.pumps"), [log, rust], "a flood gets no answer");
+    let of_the_log = ["LockWait", "ClientWait"].map(|kind| (LOG, kind));
     assert_eq!(
         GOOD.unopened(|_| false, |_| true),
-        [&of_the_log[..], &[rust, log]].concat(),
+        [&of_the_log[..], &[log, rust, (LOG, "Flood")]].concat(),
         "nobody asks without a case"
     );
 }

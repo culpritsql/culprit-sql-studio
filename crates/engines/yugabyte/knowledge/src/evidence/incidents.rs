@@ -10,7 +10,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -38,6 +38,10 @@ pub struct FullNode {
 
 impl DeclaredCase for FullNode {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read(
+            "yugabyte.operational",
+            First::Sorted("CASE WHEN (metrics->>'tserver_root_memory_consumption')"),
+        )],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the node refuses requests to keep its memory"),
         responsible: crate::who::MEMORY_LIMIT,

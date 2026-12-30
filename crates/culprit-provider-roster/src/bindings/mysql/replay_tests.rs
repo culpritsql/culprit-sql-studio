@@ -36,7 +36,7 @@ use culprit_native_collector::collector::analytical::test_support::native_captur
 use culprit_portable_roster::{builtin_roster, engine_ids};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, NativeReadContext, SnapshotRecheck, SnapshotRecord, SourcePartition,
-    SourceShutdown, list_parts::Took, read_metrics::ClientReadMetrics, recipes::Opener,
+    SourceShutdown, list_parts::Took, read_metrics::ClientReadMetrics,
 };
 use culprit_read::{
     FrozenSource, LastRead, NativeFrozenCapture, NativePagedCapture, ReadBatch, ReadMetricsRecorder, ReadProgress,
@@ -378,8 +378,7 @@ async fn opened(declared: &'static ReadDeclaration, host: Host) -> Result<BTreeS
 #[tokio::test]
 async fn every_trouble_of_a_server_opens_its_incident_and_none_opens_just_below_its_limit() {
     let mut wrong = vec![];
-    for (opener, kinds) in DECLARED_READS.questions.opened_by {
-        let Opener::Read(id, _) = opener else { continue };
+    for (id, kinds) in &DECLARED_READS.questions.opening_reads() {
         if ELSEWHERE.contains(id) {
             continue;
         }

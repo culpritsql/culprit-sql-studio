@@ -233,6 +233,7 @@ const WORDS: CaseWords<ReplicationMemberInterval> = CaseWords {
 impl DeclaredCase for ReplicationMemberInterval {
     const KINDS: &'static [CaseKind<Self>] = &[
         CaseKind {
+            opened_by: &[crate::questions::GROUP_REPLICATION, crate::questions::GALERA],
             asks: Asks::OwnReport,
             limit: IncidentLimit::COUNTER,
             responsible: crate::who::MEMBER_CHANGE,
@@ -241,6 +242,7 @@ impl DeclaredCase for ReplicationMemberInterval {
             words: WORDS,
         },
         CaseKind {
+            opened_by: &[crate::questions::GROUP_REPLICATION, crate::questions::GALERA],
             asks: Asks::OwnReport,
             limit: IncidentLimit::Decided("the cluster stopped writes for a part of the time"),
             responsible: crate::who::MEMBER_CHANGE,

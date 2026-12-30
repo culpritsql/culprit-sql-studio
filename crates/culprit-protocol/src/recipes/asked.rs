@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Names what can open a case on every engine, each of them once.
 macro_rules! shared_triggers {
     ($($(#[$doc:meta])+ $trigger:ident,)+) => {
-        /// What can open a case on every engine. What only one engine has says for itself what it asks.
+        /// What can open a case on every engine. What only one engine has says for itself what opens it and what it asks.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum SharedTrigger {
             $($(#[$doc])+ $trigger,)+
@@ -91,6 +91,17 @@ impl Asks {
 /// A trigger that only one engine has, by the name of its variant.
 pub type OwnTrigger = (&'static str, Asks);
 
+/// What a kind of case has to do with the reads of its engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaseReads {
+    /// What can show it first.
+    pub opened_by: &'static [Opener],
+    pub asks: Asks,
+}
+
+/// A kind of case that only one engine has, by the name of its trigger.
+pub type OwnCase = (&'static str, CaseReads);
+
 mod first_rows;
 pub use first_rows::First;
 
@@ -114,15 +125,13 @@ impl Opener {
 /// Which of an engine's reads a case asks for.
 #[derive(Clone, Copy)]
 pub struct Questions {
-    pub shared: fn(SharedTrigger) -> Asks,
+    pub shared: fn(SharedTrigger) -> CaseReads,
     /// One list for each type of trigger that only this engine has.
-    pub own: &'static [&'static [OwnTrigger]],
+    pub own: &'static [&'static [OwnCase]],
     /// Reads for an investigation that no case asks for, by the reason.
     pub unasked: &'static [(&'static str, &'static [&'static str])],
-    /// The kinds of cases by what opens them. Each kind is here, and more than once if several reads can show it.
-    pub opened_by: &'static [(Opener, &'static [&'static str])],
     /// Everything that the read with this recipe ID can send, for each version of its server that the engine knows. It
-    /// shows whether the read does what `opened_by` says about it.
+    /// shows whether the read does what an [`Opener`] says about it.
     pub statements: fn(recipe: &str) -> Result<Vec<String>>,
 }
 
@@ -137,28 +146,47 @@ pub struct RegisteredRead<'a> {
 impl Questions {
     /// Of a source that the collector doesn't investigate.
     pub const NONE: Self = Self {
-        shared: |_| Asks::Nothing { reason: "The collector investigates nothing in this source." },
+        shared: |_| CaseReads {
+            opened_by: &[Opener::Nothing { reason: "The collector looks for no trouble in this source." }],
+            asks: Asks::Nothing { reason: "The collector investigates nothing in this source." },
+        },
         own: &[],
         unasked: &[],
-        opened_by: &[(
-            Opener::Nothing { reason: "The collector looks for no trouble in this source." },
-            SharedTrigger::NAMES,
-        )],
         statements: |_| Ok(vec![]),
     };
 
     pub fn of(&self, trigger: Trigger) -> Asks {
         match trigger {
-            Trigger::Shared(shared) => (self.shared)(shared),
+            Trigger::Shared(shared) => (self.shared)(shared).asks,
             Trigger::Own((_, asks)) => asks,
         }
     }
 
+    /// Every kind of case that the engine can have.
+    fn cases(&self) -> impl Iterator<Item = OwnCase> {
+        let shared = SharedTrigger::ALL.iter().map(|trigger| (trigger.name(), (self.shared)(*trigger)));
+        shared.chain(self.own.iter().flat_map(|cases| cases.iter()).copied())
+    }
+
     /// Everything that a case can ask for.
     pub fn asked(&self) -> impl Iterator<Item = &'static str> {
-        let shared = SharedTrigger::ALL.iter().map(|trigger| (self.shared)(*trigger));
-        let own = self.own.iter().flat_map(|triggers| triggers.iter()).map(|(_, asks)| *asks);
-        shared.chain(own).flat_map(Asks::reads).copied()
+        self.cases().flat_map(|(_, case)| case.asks.reads()).copied()
+    }
+
+    /// Each opener together with the kind of case that says it.
+    fn openers(&self) -> impl Iterator<Item = (Opener, &'static str)> {
+        self.cases().flat_map(|(kind, case)| case.opened_by.iter().map(move |opener| (*opener, kind)))
+    }
+
+    /// The reads that can show a case first, each with the kinds that it shows.
+    pub fn opening_reads(&self) -> BTreeMap<&'static str, BTreeSet<&'static str>> {
+        let mut reads = BTreeMap::<_, BTreeSet<_>>::new();
+        for (opener, kind) in self.openers() {
+            if let Some(read) = opener.read() {
+                reads.entry(read).or_default().insert(kind);
+            }
+        }
+        reads
     }
 
     /// Each kind of case that an opener can't open, together with that opener. `is_scheduled` says whether the collector
@@ -169,13 +197,12 @@ impl Questions {
         is_scheduled: impl Fn(&str) -> bool,
         is_answered: impl Fn(&str) -> bool,
     ) -> Vec<(Opener, &'static str)> {
-        let mut read: BTreeSet<_> =
-            self.opened_by.iter().filter_map(|(opener, _)| opener.read()).filter(|read| is_scheduled(read)).collect();
+        let mut read: BTreeSet<_> = self.opening_reads().into_keys().filter(|read| is_scheduled(read)).collect();
         loop {
-            let opened = |opener: &Opener| opener.read().is_some_and(|id| read.contains(id));
-            let kinds = self.opened_by.iter().filter(|(opener, _)| opened(opener)).flat_map(|(_, kinds)| kinds.iter());
-            let answers: Vec<_> = kinds
-                .flat_map(|kind| self.asked_by(kind))
+            let is_read = |opener: &Opener| opener.read().is_some_and(|id| read.contains(id));
+            let opened = self.cases().filter(|(_, case)| case.opened_by.iter().any(is_read));
+            let answers: Vec<_> = opened
+                .flat_map(|(_, case)| case.asks.reads())
                 .copied()
                 .filter(|id| !read.contains(id) && is_answered(id))
                 .collect();
@@ -189,46 +216,27 @@ impl Questions {
             Opener::LogFile => true,
             Opener::Nothing { .. } => false,
         };
-        let missing = self.opened_by.iter().filter(|(opener, _)| is_missing(opener));
-        missing.flat_map(|(opener, kinds)| kinds.iter().map(|kind| (*opener, *kind))).collect()
+        self.openers().filter(|(opener, _)| is_missing(opener)).collect()
     }
 
     /// The reads that open a case which asks for this one.
     pub fn openers_of(&self, asked: &str) -> BTreeSet<&'static str> {
-        let asks = |kinds: &[&str]| kinds.iter().any(|kind| self.asked_by(kind).contains(&asked));
-        self.opened_by.iter().filter(|(_, kinds)| asks(kinds)).filter_map(|(opener, _)| opener.read()).collect()
+        let asking = self.cases().filter(|(_, case)| case.asks.includes(asked));
+        asking.flat_map(|(_, case)| case.opened_by).filter_map(|opener| opener.read()).collect()
     }
 
-    /// What a case of this kind asks for.
-    fn asked_by(&self, kind: &str) -> &'static [&'static str] {
-        let shared = SharedTrigger::ALL.iter().find(|trigger| trigger.name() == kind).map(|one| (self.shared)(*one));
-        let own = || self.own.iter().flat_map(|triggers| triggers.iter()).find(|(name, _)| *name == kind);
-        shared.or_else(|| own().map(|(_, asks)| *asks)).map_or(&[], Asks::reads)
-    }
-
-    /// What is wrong with the list of what opens each kind of case.
+    /// What is wrong with what is said to open each kind of case.
     fn mistaken_openers(&self, registered: &[RegisteredRead<'_>]) -> Vec<String> {
-        let own = self.own.iter().flat_map(|triggers| triggers.iter()).map(|(name, _)| *name);
-        let kinds: BTreeSet<_> = SharedTrigger::NAMES.iter().copied().chain(own).collect();
         let mut mistakes = Vec::new();
-        for kind in &kinds {
-            let openers: Vec<_> =
-                self.opened_by.iter().filter(|(_, opened)| opened.contains(kind)).map(|(opener, _)| opener).collect();
-            if openers.is_empty() {
+        for (kind, CaseReads { opened_by, .. }) in self.cases() {
+            if opened_by.is_empty() {
                 mistakes.push(format!("{kind}: nothing says what opens such a case"));
-            } else if openers.len() > 1 && openers.iter().any(|opener| matches!(opener, Opener::Nothing { .. })) {
-                mistakes.push(format!("{kind}: a read opens it, and it is listed as never opened"));
+            } else if opened_by.len() > 1 && opened_by.iter().any(|opener| matches!(opener, Opener::Nothing { .. })) {
+                mistakes.push(format!("{kind}: a read opens it, and it also says that nothing does"));
             }
         }
-        for (opener, opened) in self.opened_by {
-            for unknown in opened.iter().filter(|kind| !kinds.contains(**kind)) {
-                mistakes.push(format!("{unknown}: the engine has no such kind of case"));
-            }
-            if let Some(read) = opener.read()
-                && !registered.iter().any(|known| known.id == read)
-            {
-                mistakes.push(format!("{read}: the engine registers no such read"));
-            }
+        for read in self.opening_reads().keys().filter(|read| !registered.iter().any(|known| known.id == **read)) {
+            mistakes.push(format!("{read}: the engine registers no such read"));
         }
         mistakes
     }
@@ -259,8 +267,8 @@ impl Questions {
             }
         }
         for trigger in SharedTrigger::ALL {
-            if let Asks::OtherCase(other) = (self.shared)(*trigger)
-                && (self.shared)(other).reads().is_empty()
+            if let Asks::OtherCase(other) = (self.shared)(*trigger).asks
+                && (self.shared)(other).asks.reads().is_empty()
             {
                 mistakes.push(format!("{trigger:?}: the case that it leaves its questions to asks nothing"));
             }

@@ -12,7 +12,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
     diagnostic_revision::{GoodRun, IncidentRecovery, Moment, WorkRow},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
     scheduler::SchedulerOriginal,
 };
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,7 @@ pub struct FailedRun {
 
 impl DeclaredCase for FailedRun {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read("mssql.agent-jobs", First::Sorted("first_ones.place"))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the job's own retries are over"),
         responsible: crate::who::AGENT_JOB,

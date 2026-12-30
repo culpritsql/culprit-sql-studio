@@ -111,6 +111,7 @@ pub struct InnodbWaitInterval {
 }
 impl DeclaredCase for InnodbWaitInterval {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,
         responsible: crate::who::STORAGE_ENGINE_WAITS,

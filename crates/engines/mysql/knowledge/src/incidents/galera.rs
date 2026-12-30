@@ -24,6 +24,7 @@ pub struct NonPrimary;
 
 impl DeclaredCase for NonPrimary {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[crate::questions::GALERA],
         asks: Asks::OwnReport,
         limit: NO_QUERIES,
         responsible: crate::who::CLUSTER,
@@ -42,6 +43,7 @@ pub struct Disconnected;
 
 impl DeclaredCase for Disconnected {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[crate::questions::GALERA],
         asks: Asks::OwnReport,
         limit: NO_QUERIES,
         responsible: crate::who::CLUSTER,

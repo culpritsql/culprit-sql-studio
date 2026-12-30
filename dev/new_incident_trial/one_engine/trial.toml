@@ -8,7 +8,6 @@ guards = ["catalog ownership", "stale translations"]
 builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-mssql", "--lib", "--no-deps", "--", "-D", "warnings"]
 builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
 builds."test of every kind" = ["cargo", "test", "--locked", "-p", "culprit-mssql", "--lib", "every_trouble_in_a_row"]
-builds.openers = ["cargo", "test", "--locked", "-p", "culprit-workspace", "--lib", "a_case_asks_for_every_investigation"]
 builds."running collector" = ["cargo", "test", "--locked", "--config", ".cargo/simulated-days.toml", "-p", "culprit-workspace", "--features", "culprit-workspace/adapter-conformance", "--lib", "every_trouble"]
 owner = "crates/engines/mssql/"
 # What exists when the work stops halfway: the incident with its rule and texts, and no list that has it.
@@ -44,13 +43,6 @@ name = "example"
 file = "crates/engines/mssql/knowledge/src/diagnostic_signal/original/saved.jsonl"
 after = '{"saved":{"kind":"mssql-worker-queue"}}'
 insert = '{"saved":{"kind":"mssql-kept-log"},"dataset":"operational","rows":[{"kind":"operational-space","data":{"kind":"log","population":"database-transaction-log","observed_at":"2026-01-02T03:04:05Z","database":null,"scope":"database","native_name":null,"total_bytes":"214748364800","used_bytes":"107374182400","limit_bytes":null,"growth_enabled":true,"reuse_wait":"LOG_BACKUP","parts":[]}},{"kind":"operational-space","data":{"kind":"log","population":"database-transaction-log","observed_at":"2026-01-02T03:04:05Z","database":null,"scope":"database","native_name":null,"total_bytes":"214748364800","used_bytes":"107374182399","limit_bytes":null,"growth_enabled":true,"reuse_wait":"LOG_BACKUP","parts":[]}}]}'
-
-# The read that shows it. A test asks the standard schedule whether that read runs by itself.
-[[step]]
-name = "opener"
-file = "crates/engines/mssql/knowledge/src/questions.rs"
-after = '    opened_by: &['
-insert = '        (Opener::Read("mssql.operational", First::All("One database has one log.")), &["KeptLog"]),'
 
 [[step]]
 name = "english"

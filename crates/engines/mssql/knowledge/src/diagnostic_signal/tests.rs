@@ -421,7 +421,7 @@ fn a_signal_has_a_statement_or_its_code() {
 fn every_signal_keeps_its_saved_form_and_follows_its_own_first_question() {
     use crate::focused_recipe::rules;
     use culprit_protocol::collector_diagnostics::WholePoll;
-    for signal in saved_signals::<Signal>(Signal::ASKS, include_str!("saved.jsonl")) {
+    for signal in saved_signals::<Signal>(Signal::CASES, include_str!("saved.jsonl")) {
         let own = signal.primary_questions(None).first().map(|first| rules(*first).recipe.whole_poll);
         let fits = match signal.general_question() {
             GeneralQuestion::AboutTheRequestAndOthers => own == Some(Some(WholePoll::Latest)),
@@ -454,7 +454,7 @@ fn every_trouble_in_a_row_keeps_its_saved_form_and_opens_from_its_limit_on() {
         let condition = Fact::condition(<Fact as OwnConditions<_, Row>>::family(&read)?, &read, &row)?;
         Some((condition, Fact::extent(&read, &row).unwrap_or_else(|| fact.incident_extent())))
     };
-    saved_conditions(MssqlOriginalCondition::ASKS, include_str!("original/saved.jsonl"), shown_by, &others);
+    saved_conditions(MssqlOriginalCondition::CASES, include_str!("original/saved.jsonl"), shown_by, &others);
 }
 
 #[test]

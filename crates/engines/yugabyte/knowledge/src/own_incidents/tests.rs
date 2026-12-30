@@ -39,7 +39,7 @@ fn observe(row: &Row, check: impl FnOnce(&IncidentRead<'_, Fact, SavedRead<Infal
 
 #[test]
 fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
-    let kinds = YugabyteDiagnosticIncident::ASKS;
+    let kinds = YugabyteDiagnosticIncident::CASES;
     let lines = include_str!("../diagnostic_incident/saved.jsonl");
     let saved = saved_incidents::<YugabyteDiagnosticIncident>(kinds, lines, |_| None);
     // Their rows say how far these go, and not what a case keeps.

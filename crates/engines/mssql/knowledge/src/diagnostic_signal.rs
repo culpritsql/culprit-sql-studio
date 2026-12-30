@@ -13,7 +13,7 @@ use culprit_model::{ActivityKey, NativeIdentity, Result, i18n::Message, locate_e
 use culprit_protocol::activity::{ActivityLock, ActivityPoint, CodeIdentity, NativeSessionDetails};
 use culprit_protocol::diagnostic_scope::DiagnosticScope;
 use culprit_protocol::own_focus::SeenByRead;
-use culprit_protocol::recipes::OwnTrigger;
+use culprit_protocol::recipes::OwnCase;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -45,10 +45,10 @@ macro_rules! signals {
         }
 
         impl $name {
-            /// What the collector asks about a case of each kind.
-            pub const ASKS: &'static [OwnTrigger] = &[
-                $((stringify!($shortage), $shortage_kind.asks),)+
-                $((stringify!($own), $own_kind.asks)),+
+            /// What opens a case of each kind, and what the collector asks about it.
+            pub const CASES: &'static [OwnCase] = &[
+                $((stringify!($shortage), $shortage_kind.reads()),)+
+                $((stringify!($own), $own_kind.reads())),+
             ];
 
             /// The shortage in which this wait is. No wait is in two of them.

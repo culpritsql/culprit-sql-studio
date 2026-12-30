@@ -16,7 +16,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStop,
     diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use std::collections::BTreeSet;
@@ -159,6 +159,10 @@ pub struct OutOfMemory;
 impl RecordedCase for OutOfMemory {
     type Seen = MssqlOutOfMemoryObservation;
     const KIND: RecordedKind<Self> = RecordedKind {
+        opened_by: &[Opener::Read(
+            "mssql.memory-failures",
+            First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+        )],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the server ran out of memory"),
         responsible: crate::who::OUT_OF_MEMORY,

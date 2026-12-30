@@ -16,7 +16,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -110,6 +110,17 @@ impl RecordedCase for WorkerQueue {
     /// How many wait, which the queues of a server and the counters of a scheduler show in different ways.
     type Seen = Extent;
     const KIND: RecordedKind<Self> = RecordedKind {
+        opened_by: &[
+            Opener::Read("mssql.operational", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            Opener::Read(
+                "mssql.shared-operational",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            Opener::Read(
+                "mssql.pool-operational",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+        ],
         asks: Asks::Reads(&["mssql.worker-starvation"]),
         limit: IncidentLimit::Wait(WaitLimit::WAIT),
         responsible: culprit_check_kit::who::WORKERS,

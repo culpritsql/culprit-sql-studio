@@ -12,7 +12,7 @@ use culprit_model::{i18n::MessageValue, ids::valid_evidence_key as valid_key, me
 use culprit_protocol::{
     NativeRecordIdentity,
     diagnostic_revision::{AfterRestart, IncidentRecovery, Moment, OldMoment},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
@@ -39,6 +39,7 @@ pub struct ChecksumFailure {
 
 impl DeclaredCase for ChecksumFailure {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the data may be damaged"),
         responsible: crate::who::DAMAGED_DATA,
@@ -87,6 +88,7 @@ pub struct ArchiveFailure {
 
 impl DeclaredCase for ArchiveFailure {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read("postgres.instance-operational", First::All("The server has one archiver."))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("without its archive the server fills its disk"),
         responsible: crate::who::ARCHIVING,

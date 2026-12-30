@@ -63,6 +63,7 @@ pub struct InnodbPurgeBacklog {
 
 impl DeclaredCase for InnodbPurgeBacklog {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the limit that the server is configured with"),
         responsible: crate::who::OLD_VERSIONS,

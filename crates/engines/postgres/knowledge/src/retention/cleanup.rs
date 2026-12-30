@@ -23,7 +23,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DatasetFields, NativeRecordIdentity, SourcePartition, StateSnapshotDescription,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,6 +43,12 @@ pub struct PostgresCleanupPin {
 /// A session and its transaction end with the server. A slot and a prepared transaction are saved.
 const fn held(over: AfterRestart, shown_by: fn(&PostgresCleanupPin) -> Option<Extent>) -> CaseKind<PostgresCleanupPin> {
     CaseKind {
+        opened_by: &[Opener::Read(
+            "postgres.cleanup",
+            First::Sorted(
+                "native_source<>'cleanup-horizon-coverage',least(row_number() OVER (ORDER BY of_data DESC NULLS LAST),",
+            ),
+        )],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("how long and how far it holds cleanup back"),
         responsible: crate::who::OLD_ROWS,

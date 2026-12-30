@@ -86,6 +86,7 @@ failed_members!(
 
 impl DeclaredCase for MemberUnreachable {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[crate::questions::GROUP_REPLICATION],
         asks: Asks::OwnReport,
         limit: ONE_LESS,
         responsible: crate::who::CLUSTER,
@@ -101,6 +102,7 @@ impl DeclaredCase for MemberUnreachable {
 
 impl DeclaredCase for MemberError {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[crate::questions::GROUP_REPLICATION],
         asks: Asks::OwnReport,
         limit: ONE_LESS,
         responsible: crate::who::CLUSTER,

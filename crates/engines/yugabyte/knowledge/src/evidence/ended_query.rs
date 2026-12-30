@@ -13,7 +13,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
     diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use culprit_yugabyte_portable::reports::TerminationReason;
 use serde::{Deserialize, Serialize};
@@ -27,8 +27,11 @@ pub struct TooLargeFiles {
     pub node: String,
 }
 
+const ENDED_QUERIES: &[Opener] = &[Opener::Read("yugabyte.operational", First::Sorted("query_end_time DESC"))];
+
 impl DeclaredCase for TooLargeFiles {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: ENDED_QUERIES,
         asks: Asks::OwnReport,
         limit: IncidentLimit::SAME_EVENT,
         responsible: crate::who::ENDED_QUERY,
@@ -80,6 +83,7 @@ pub struct EndedProcess {
 
 impl DeclaredCase for EndedProcess {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: ENDED_QUERIES,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("a process of the server was killed or crashed"),
         responsible: crate::who::ENDED_QUERY,

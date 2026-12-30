@@ -9,10 +9,7 @@ use culprit_native_collector::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::{CaptureAdmission, SourceFactory},
 };
-use culprit_protocol::{
-    CollectionStatus,
-    recipes::{Opener, Questions},
-};
+use culprit_protocol::{CollectionStatus, recipes::Questions};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -55,7 +52,7 @@ pub(crate) fn is_searched_for_incidents(
     read: &str,
     captured: &Captured,
 ) -> Result<Option<bool>> {
-    if !questions.opened_by.iter().any(|(opener, _)| matches!(opener, Opener::Read(id, _) if *id == read)) {
+    if !questions.opening_reads().contains_key(read) {
         return Ok(None);
     }
     Ok(Some(diagnostic_original_source_kind(captured.source()?).is_some()))

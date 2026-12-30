@@ -12,7 +12,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeRecordIdentity,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -29,6 +29,10 @@ pub struct SuspendedCopy {
 
 impl DeclaredCase for SuspendedCopy {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read(
+            "mssql.replication",
+            First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+        )],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the copy no longer protects the database"),
         responsible: crate::who::SUSPENDED_MOVEMENT,

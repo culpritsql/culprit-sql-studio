@@ -1236,13 +1236,14 @@ get a gap that names it. If only a part of the answer needs a right, such as the
 that part under `parts`. Then the play also fails if anything else is missing without the right, or if the answer
 doesn't name it.
 
-The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case it
-lists the reads that it asks for, or says that the first report is the whole story, that another case asks, or why nobody
-asks. Some kinds exist on every engine, such as a lock wait. The others belong to one engine and say this in
-[their declaration](#adding-an-incident). A read for an investigation that no case asks for stands in a list of its own
-with the reason. [The rule](../crates/culprit-protocol/src/recipes/asked.rs) compares this with the registered
-recipes, and a test of the Workspace registry fails if a read is never asked for, or is asked for without an approval of
-its cost. The planner asks nothing that isn't declared for the trigger, so the list can't fall behind the collector.
+The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case
+it names the reads that show it first and lists those that it asks for, or says that the first report is the whole
+story, that another case asks, or why nobody asks. Some kinds exist on every engine, such as a lock wait. The others
+belong to one engine and say this in [their declaration](#adding-an-incident). A read for an investigation that no case
+asks for stands in a list of its own with the reason. [The rule](../crates/culprit-protocol/src/recipes/asked.rs)
+compares this with the registered recipes, and a test of the Workspace registry fails if a read is never asked for, or
+is asked for without an approval of its cost. The planner asks nothing that isn't declared for the trigger, so the list
+can't fall behind the collector.
 
 Source names are stored in snapshots and archive references. Core's
 [catalog of names](../crates/culprit-core/src/coverage.rs) is the union of what the engines declare in their `SCAN_SOURCES`,
@@ -2063,29 +2064,29 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
 ### Adding an incident
 
 A kind of incident is one declaration beside its rule. It has the limit, who can be responsible or why nobody can be
-named, what the collector asks, how a later read shows that it's over, and the words. Nothing has a default, so a kind that
-leaves one of these out doesn't compile. One that was over at once, as a failed run, says with that how its time is found.
+named, which read shows it first and which rows of a long list that read brings, what the collector asks, how a later read
+shows that it's over, and the words. Nothing has a default, so a kind that leaves one of these out doesn't compile. One that
+was over at once, as a failed run, says with that how its time is found.
 
 An incident of one engine is a [`DeclaredIncident`](../crates/culprit-check-kit/src/declared_incident.rs):
 
-1. Put the declaration in a file of its own beside the row that shows the trouble, with what a case keeps of it.
+1. Put the declaration in a file of its own beside the row that shows the trouble, with what a case keeps of it. The read
+   in `opened_by` has to run by itself, as described below.
 2. Add the module, and one line in the engine's list of kinds: `diagnostic_incident.rs` or `evidence/incident.rs`. On SQL
    Server, what a row of its operational reads shows goes into
    [`original.rs`](../crates/engines/mssql/knowledge/src/diagnostic_signal/original.rs).
 3. Add a line to the `saved.jsonl` beside that list: what is saved of a case, a row that opens it and one just below the
    limit. On SQL Server it also names the dataset that has these rows. One test tries all kinds with these lines, so a kind
    needs no tests of its own for that.
-4. Name the read that shows it first in `opened_by`, in the engine's `questions.rs`. That read has to run by itself, as
-   described below.
-5. Write the English messages under a prefix that the engine owns in `dev/catalog-owners.toml`, such as `incident.mssql.`.
-6. Run `python3 -B dev/generated_bindings.py --write` and `python3 dev/catalog.py bundle --write`.
-7. Prove it, as described below. The row of step 3 is enough for a kind of SQL Server that its log space or its oldest
+4. Write the English messages under a prefix that the engine owns in `dev/catalog-owners.toml`, such as `incident.mssql.`.
+5. Run `python3 -B dev/generated_bindings.py --write` and `python3 dev/catalog.py bundle --write`.
+6. Prove it, as described below. The row of step 3 is enough for a kind of SQL Server that its log space or its oldest
    cleanup transaction shows.
 
 An incident of all engines is a [`SharedIncident`](../crates/culprit-check-kit/src/shared_incident.rs). One about the
 hours of a statement is an [`HourIncident`](../crates/culprit-checks/src/work_share/incident.rs). Name it in
 [`shared_triggers!`](../crates/culprit-protocol/src/recipes/asked.rs), register it, and say in each engine's `questions.rs`
-what that engine asks and which of its reads shows it. Then run the two commands of step 6 for it too.
+what that engine asks and which of its reads shows it. Then run the two commands of step 5 for it too.
 
 A kind counts as proven once a test lets the collector run, causes the trouble and reads in the product who is
 responsible. [every_trouble.rs](../crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble.rs)

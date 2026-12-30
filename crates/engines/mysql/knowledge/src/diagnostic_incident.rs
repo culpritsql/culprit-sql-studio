@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
-        let kinds = MysqlDiagnosticIncident::ASKS;
+        let kinds = MysqlDiagnosticIncident::CASES;
         let lines = include_str!("diagnostic_incident/saved.jsonl");
         let saved = saved_incidents(kinds, lines, between_two_reads::<MysqlFact<(), (), ()>>);
         // How many wait is in the row of the group and not in the case.

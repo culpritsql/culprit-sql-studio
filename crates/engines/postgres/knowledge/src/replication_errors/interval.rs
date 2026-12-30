@@ -53,6 +53,7 @@ pub struct PostgresErrorInterval {
 
 impl DeclaredCase for PostgresErrorInterval {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,
         responsible: crate::who::REPLICATION_ERRORS,

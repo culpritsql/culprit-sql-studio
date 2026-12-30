@@ -100,6 +100,7 @@ pub struct LoggedEvent {
 impl RecordedCase for LoggedEvent {
     type Seen = LoggedFailure;
     const KIND: RecordedKind<Self> = RecordedKind {
+        opened_by: crate::questions::FAILURES,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("only events that count once become this condition"),
         responsible: crate::who::RECORDED_EVENT,

@@ -60,6 +60,7 @@ impl ClickHousePressureMetric {
 pub(super) const SUSTAINED: IncidentLimit = IncidentLimit::Decided("the node is under pressure for minutes in a row");
 
 pub const SUSTAINED_CPU: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
     responsible: who::NODE_LOAD,
@@ -75,6 +76,7 @@ pub const SUSTAINED_CPU: ClickHouseKind = ClickHouseKind {
 };
 
 pub const LOW_MEMORY_HEADROOM: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
     responsible: who::NODE_LOAD,
@@ -90,6 +92,7 @@ pub const LOW_MEMORY_HEADROOM: ClickHouseKind = ClickHouseKind {
 };
 
 pub const GROWING_MERGE_QUEUE: ClickHouseKind = ClickHouseKind {
+    opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
     responsible: who::PARTS,

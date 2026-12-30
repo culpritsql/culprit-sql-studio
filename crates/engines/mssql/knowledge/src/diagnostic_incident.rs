@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
-        let kinds = MssqlDiagnosticIncident::ASKS;
+        let kinds = MssqlDiagnosticIncident::CASES;
         let lines = include_str!("diagnostic_incident/saved.jsonl");
         let saved = saved_incidents::<MssqlDiagnosticIncident>(kinds, lines, |_| None);
         opens_from_its_limit_on(kinds, extents(&saved));

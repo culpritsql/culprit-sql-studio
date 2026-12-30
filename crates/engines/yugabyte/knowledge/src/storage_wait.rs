@@ -13,7 +13,7 @@ use culprit_protocol::{
     blocking::SampledWait,
     collector_fleet::BLOCKED_AFTER_MS,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
-    recipes::Asks,
+    recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
@@ -68,6 +68,7 @@ pub struct YsqlStorageRequest {
 
 impl DeclaredCase for YsqlStorageRequest {
     const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+        opened_by: &[Opener::Read("yugabyte.operational", First::Sorted("sample_time DESC"))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Lasts(Duration::from_millis(BLOCKED_AFTER_MS as u64)),
         responsible: crate::who::STORAGE_WAIT,
