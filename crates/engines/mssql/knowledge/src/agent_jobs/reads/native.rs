@@ -8,7 +8,10 @@ use crate::agent_jobs::{
 use crate::declared_read::ReadRoute;
 use crate::read_contract;
 use crate::{AzureDatabaseAuthority, SqlServerVersion, agent_jobs, rights};
-use culprit_model::{Digest, SourceFailure, StateSourceCoverage, UtcInstant, coverage::SourcePart};
+use culprit_model::{
+    Digest, SourceFailure, StateSourceCoverage, UtcInstant,
+    coverage::{SourcePart, WhyPartial},
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, Sample, SourcePartition,
     list_parts::places_of_each, slow_source,
@@ -301,10 +304,13 @@ async fn read_family<R: SqlServerSession>(
             let without_activity = (family == Family::Jobs)
                 .then(|| denied(metadata, [MssqlAgentObject::Activity, MssqlAgentObject::Sessions]))
                 .flatten();
-            let complete = family != Family::History && without_activity.is_none();
-            let coverage =
-                StateSourceCoverage::observed(family.source().into(), values.len() as u32, complete).with_part(part);
-            Ok((coverage.with_failure(without_activity), values))
+            let (source, records) = (family.source().into(), values.len() as u32);
+            let coverage = match family {
+                // Agent and its cleanup jobs remove older records, and no catalog view says up to where.
+                Family::History => StateSourceCoverage::partial(source, records, WhyPartial::KeptHistory),
+                _ => StateSourceCoverage::observed(source, records, without_activity.is_none()),
+            };
+            Ok((coverage.with_part(part).with_failure(without_activity), values))
         }
         Err(error) if terminal(&error) => Err(error),
         Err(error) => Ok((

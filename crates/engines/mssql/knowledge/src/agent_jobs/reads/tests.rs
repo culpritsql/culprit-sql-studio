@@ -489,6 +489,11 @@ async fn empty_agent_tables_preserve_the_two_native_context_points_and_partial_r
             _ => panic!("unexpected Agent source"),
         };
         assert_eq!((source.state, source.complete_scope, source.records), (state, complete_scope, records));
+        // "Partial" alone would look as if the read had lost something.
+        let why = source.missing_rows_message().map(|why| why.render());
+        let removed =
+            "mssql-agent-job-history has only the entries that the server still keeps. Older ones can be missing.";
+        assert_eq!(why.as_deref(), (state == SourceState::Partial).then_some(removed));
     }
     assert_eq!(io.queries(), MAX_SOURCE_QUERIES);
     assert_eq!(io.close().await, SourceShutdown::Quiescent);
