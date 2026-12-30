@@ -1,30 +1,27 @@
-use super::CatalogRecipe;
-use crate::catalog::capture::{CatalogRead, CatalogRow};
+use super::{CatalogRecipe, ObjectsOf, expression_limit};
+use crate::catalog::capture::CatalogRow;
 use crate::catalog::reads::partitions;
 use crate::catalog::sql::CatalogWindow;
-use crate::reads::WithoutRights;
 use crate::row::{NativeRow, RowError};
-use crate::session::SqlServerSession;
-use culprit_model::Result;
-use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
+use culprit_model::GrammarProfile;
 use culprit_protocol::CollectionBudget;
 pub struct Partitions;
-#[async_trait::async_trait]
 impl CatalogRecipe for Partitions {
-    type Layout = (usize, culprit_model::Engine);
+    type Layout = usize;
     type Row = CatalogRow;
-    const SOURCE: &'static str = CatalogRead::Partitions.source();
-    const WITHOUT_RIGHTS: WithoutRights = WithoutRights::ObjectsHidden;
-    const LIST: Option<CatalogRead> = Some(CatalogRead::Partitions);
-    async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
-        Ok((MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize), reader.engine()))
+    const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES);
+    fn layouts(budget: &CollectionBudget) -> Vec<usize> {
+        vec![expression_limit(budget)]
     }
-    fn query(&self, (maximum_bytes, _): &Self::Layout, window: CatalogWindow) -> String {
+    fn query(maximum_bytes: &usize, window: CatalogWindow) -> String {
         partitions::select_sql(partitions::Selection::AllIndexes(window), *maximum_bytes)
     }
-    fn decode(&self, row: &NativeRow, (maximum_bytes, engine): &Self::Layout) -> Result<CatalogRow, RowError> {
+    fn decode(row: &NativeRow, maximum_bytes: &usize, grammar: &GrammarProfile) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::Partition(Box::new(
-            crate::catalog::partitions::Boundary::decode(row, *maximum_bytes, engine.grammar())?.definition,
+            crate::catalog::partitions::Boundary::decode(row, *maximum_bytes, grammar)?.definition,
         )))
+    }
+    fn is_whole(row: &CatalogRow) -> bool {
+        row.complete_scope()
     }
 }

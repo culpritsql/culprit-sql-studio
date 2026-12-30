@@ -1,9 +1,5 @@
 //! What the streamed reads send, in every layout that a server can report.
-use crate::catalog::{
-    capture::CatalogRead,
-    reads::{capture::object_list::objects_sql, indexes, partitions, statistics, tables, triggers},
-    sql::{self, CatalogWindow, IndexState, ObjectSelection},
-};
+use crate::catalog::{capture::CatalogRead, reads::capture};
 use crate::plan_cache::reads::{
     actual,
     cached_definitions::{Limits, listed},
@@ -12,30 +8,20 @@ use crate::plan_cache::reads::{
 use crate::query_store::reads::{compilation, costs};
 use crate::resources::{hyperscale_log_components as hyperscale, instance::pressure, reads::sql as resources};
 use culprit_model::Result;
-use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_protocol::CollectionBudget;
 
 pub(crate) fn catalog(read: CatalogRead, budget: &CollectionBudget) -> Vec<String> {
-    let limit = MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize);
-    let about = |window| match read {
-        CatalogRead::Tables => vec![tables::window_sql(&tables::Layout::new(true), window)],
-        CatalogRead::Indexes => [IndexState::Use, IndexState::Size]
-            .map(|state| indexes::window_sql(&indexes::Layout { state, expression_limit: limit }, window))
-            .to_vec(),
-        CatalogRead::Columns => vec![sql::column_window(limit, window)],
-        CatalogRead::CheckConstraints => vec![sql::check_constraints(limit, window)],
-        CatalogRead::ForeignKeys => vec![sql::foreign_key_window(window)],
-        CatalogRead::Statistics => vec![statistics::window_sql(window)],
-        CatalogRead::Objects => vec![sql::objects(ObjectSelection::All(window))],
-        CatalogRead::Triggers => vec![triggers::select_sql(triggers::Selection::AllDml(window))],
-        CatalogRead::Partitions => vec![partitions::select_sql(partitions::Selection::AllIndexes(window), limit)],
-    };
-    let parts = CatalogWindow::PARTS.into_iter().flat_map(about);
-    let mut statements: Vec<String> = std::iter::once(objects_sql(read)).chain(parts).collect();
-    if read == CatalogRead::Indexes {
-        statements.push(sql::INDEX_USE.to_owned());
+    match read {
+        CatalogRead::Tables => capture::statements::<capture::tables::Tables>(budget),
+        CatalogRead::Indexes => capture::statements::<capture::indexes::Indexes>(budget),
+        CatalogRead::Columns => capture::statements::<capture::columns::Columns>(budget),
+        CatalogRead::CheckConstraints => capture::statements::<capture::check_constraints::CheckConstraints>(budget),
+        CatalogRead::ForeignKeys => capture::statements::<capture::foreign_keys::ForeignKeys>(budget),
+        CatalogRead::Statistics => capture::statements::<capture::statistics::Statistics>(budget),
+        CatalogRead::Objects => capture::statements::<capture::objects::Objects>(budget),
+        CatalogRead::Triggers => capture::statements::<capture::triggers::Triggers>(budget),
+        CatalogRead::Partitions => capture::statements::<capture::partitions::Partitions>(budget),
     }
-    statements
 }
 
 /// The load is checked again before the stream starts.

@@ -75,7 +75,7 @@ impl NativeStreamRead for SlowServer {
 
 /// Which objects there are: more than the first part has.
 fn many_objects(read: CatalogRead) -> Vec<Rec> {
-    let one = known_objects(read, [&Catalog::from(read).row()]);
+    let one = known_objects([&Catalog::from(read).row()]);
     (1..=51).map(|id| replace(&one[0], &[("object_id", Val::Int(id))])).collect()
 }
 

@@ -2,10 +2,7 @@
 //! list ends.
 use crate::{
     capture_room::CaptureRoom,
-    catalog::{
-        capture::CatalogRead,
-        sql::{CatalogWindow, OBJECT_TYPES, object_numbers},
-    },
+    catalog::sql::{CatalogWindow, OBJECT_TYPES, object_numbers},
     row::{NativeRow, code, invalid_data},
     session::{StreamQuery, StreamTime},
     sql_parameter::{SqlParameter, limit_parameter},
@@ -30,47 +27,32 @@ pub(crate) const MAX_QUERIES: u32 = AUTHORITY_AND_RECHECK + 110 * QUERIES_OF_A_S
 type Object = i32;
 
 /// Which objects a catalog is about, and the column of its rows with the number of the one that a row belongs to.
-struct Owner {
-    types: &'static str,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObjectsOf {
+    pub(super) types: &'static str,
     number: &'static str,
 }
 
-impl Owner {
-    const fn object(types: &'static str) -> Self {
-        Self { types, number: "object_id" }
+const TABLES: &str = "'U'";
+const TABLES_AND_VIEWS: &str = "'U','V'";
+
+impl ObjectsOf {
+    pub const TABLES: Self = Self { types: TABLES, number: "object_id" };
+    pub const TABLES_AND_VIEWS: Self = Self { types: TABLES_AND_VIEWS, number: "object_id" };
+    /// A row has a number of its own.
+    pub const PARENT_TABLES: Self = Self { types: TABLES, number: "parent_id" };
+    pub const PARENT_TABLES_AND_VIEWS: Self = Self { types: TABLES_AND_VIEWS, number: "parent_id" };
+    /// The objects are the rows.
+    pub const EVERY_TYPE: Self = Self { types: OBJECT_TYPES, number: "object_id" };
+
+    /// The number of the object that a row belongs to.
+    pub(super) fn of(self, row: &NativeRow) -> Result<Object> {
+        code(row, self.number)
     }
-
-    /// A row with a number of its own.
-    const fn parent(types: &'static str) -> Self {
-        Self { types, number: "parent_id" }
-    }
-
-    const fn of(read: CatalogRead) -> Self {
-        match read {
-            CatalogRead::Tables | CatalogRead::Columns | CatalogRead::Statistics | CatalogRead::Partitions => {
-                Self::object("'U'")
-            }
-            CatalogRead::Indexes => Self::object("'U','V'"),
-            CatalogRead::Objects => Self::object(OBJECT_TYPES),
-            CatalogRead::ForeignKeys | CatalogRead::CheckConstraints => Self::parent("'U'"),
-            CatalogRead::Triggers => Self::parent("'U','V'"),
-        }
-    }
-}
-
-/// The statement that asks which objects there are.
-pub(crate) fn objects_sql(read: CatalogRead) -> String {
-    object_numbers(Owner::of(read).types)
-}
-
-/// The number of the object that a row of this catalog belongs to.
-#[cfg(any(test, feature = "native-test-support"))]
-pub(super) fn object_of(read: CatalogRead, row: &NativeRow) -> Object {
-    code(row, Owner::of(read).number).unwrap()
 }
 
 pub(super) struct ObjectList {
-    owner: Owner,
+    owner: ObjectsOf,
     parts: ListInParts<Object>,
     /// Those that have come of the ones that there are.
     objects: Vec<Object>,
@@ -82,9 +64,10 @@ pub(super) struct ObjectList {
 }
 
 impl ObjectList {
-    pub(super) fn new(read: CatalogRead, budget: &CollectionBudget) -> Self {
+    /// The read has already sent `asked` statements about the layout.
+    pub(super) fn new(owner: ObjectsOf, asked: u32, budget: &CollectionBudget) -> Self {
         let rows = kept_rows(budget);
-        let setup = AUTHORITY_AND_RECHECK + u32::from(read == CatalogRead::Indexes);
+        let setup = AUTHORITY_AND_RECHECK + asked;
         let limits = ListLimits {
             statement: Duration::from_millis(budget.statement_timeout_ms.into()),
             read: Duration::from_millis(budget.total_timeout_ms.into()),
@@ -93,7 +76,7 @@ impl ObjectList {
             slow_statement: SlowStatement::LosesTheList,
         };
         Self {
-            owner: Owner::of(read),
+            owner,
             parts: ListInParts::new(limits),
             objects: Vec::new(),
             at: None,
@@ -125,7 +108,7 @@ impl ObjectList {
             self.objects.push(code(row, "object_id")?);
             return Ok(false);
         }
-        let object = code(row, self.owner.number)?;
+        let object = self.owner.of(row)?;
         self.parts.row_of(&object);
         self.at = Some(object);
         Ok(true)

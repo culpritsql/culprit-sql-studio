@@ -90,8 +90,8 @@ impl StreamScript {
     /// The script has the rows. Their list first asks which objects they belong to.
     pub fn with_known_objects(mut self, read: impl Into<Catalog>) -> Self {
         let rows = self.batches.iter().flatten().flat_map(|batch| &batch.rows);
-        if let Catalog::Listed(read) = read.into() {
-            let rows = known_objects(read, rows);
+        if let Catalog::Listed(_) = read.into() {
+            let rows = known_objects(rows);
             self.batches.insert(0, Ok(ReadBatch { rows, complete: true }));
         }
         self

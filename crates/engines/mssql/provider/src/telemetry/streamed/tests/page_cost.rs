@@ -90,10 +90,9 @@ END;"#
         state: crate::indexes::IndexState::Use,
         expression_limit: MAX_CATALOG_EXPRESSION_BYTES,
     };
-    let indexes = (indexes, culprit_mssql_knowledge::test_support::engine());
     let about = |read, window| match read {
-        CatalogRead::Tables => Tables.query(&tables, window),
-        _ => Indexes.query(&indexes, window),
+        CatalogRead::Tables => Tables::query(&tables, window),
+        _ => Indexes::query(&indexes, window),
     };
     for (read, rows_of_a_table) in [(CatalogRead::Tables, 1), (CatalogRead::Indexes, 3)] {
         let mut reader = session();

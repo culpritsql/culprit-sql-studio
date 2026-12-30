@@ -93,7 +93,7 @@ pub(in crate::telemetry) async fn catalog(read: &CaptureRead, kind: CatalogRead)
 
 /// Too many for one statement. Another one is there when the parts have come.
 fn objects(kind: CatalogRead) -> VecDeque<Vec<Rec>> {
-    let one = known_objects(kind, [&in_this_database(&crate::telemetry::streamed::catalog_script::row(kind))]);
+    let one = known_objects([&in_this_database(&crate::telemetry::streamed::catalog_script::row(kind))]);
     let first = crate::read::integer(&one[0], "object_id").unwrap();
     [51, 52]
         .map(|many| (first..first + many).map(|id| replace(&one[0], &[("object_id", Val::Int(id))])).collect())

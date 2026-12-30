@@ -12,18 +12,17 @@ use crate::sources::{FORWARDED_FETCHES, INDEX_CONTENTION};
 use crate::{
     capture_recipes::{CaptureLimit, limits},
     catalog::{
-        capture::{CatalogHeader, CatalogRead, INDEX_OPERATIONS_SOURCE},
-        reads::capture::{CatalogCapture, CatalogRecipe},
+        capture::INDEX_OPERATIONS_SOURCE,
+        reads::capture::{CatalogRecipe, ObjectsOf, statements},
         sql::CatalogWindow,
     },
     dataset::DatabaseAnalysis,
     platform,
-    reads::{Cost, DatasetRead, DeclaredRecipe, PagedRead, Process, ReadId, Recipe, Repeats, Saved, WithoutRights},
+    reads::{Cost, DatasetRead, DeclaredRecipe, Process, ReadId, Recipe, Repeats, Saved, WithoutRights},
     rights,
     safety::{Admission, DeclaredSql, Owner},
-    session::Opening,
 };
-use culprit_model::{Result, Source, coverage::UnreadCount};
+use culprit_model::{GrammarProfile, Result, Source, coverage::UnreadCount};
 use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 pub use layout::{Layout, select_sql};
 
@@ -74,10 +73,7 @@ impl DeclaredRecipe for IndexOperations {
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
-            statements: |_, _| {
-                let layouts = Layout::declared_layouts();
-                Ok(std::iter::once(Layout::inventory_sql()).chain(layouts.iter().map(select_sql)).collect())
-            },
+            statements: |_, budget| Ok(statements::<Self>(budget)),
         },
     };
     /// Whether the server has the option for sequential keys.
@@ -97,32 +93,28 @@ impl DatasetRead for IndexOperations {
     const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Read(DatabaseAnalysis::IndexCounters);
 }
 
-impl PagedRead for IndexOperations {
-    type Header = CatalogHeader;
-    type Stream = CatalogCapture<Self>;
-    fn stream(Opening { budget, host, port, .. }: Opening) -> Self::Stream {
-        CatalogCapture::new(Self, budget, host, port)
-    }
-    fn is_whole(_: &MssqlIndexOperations) -> bool {
-        true
-    }
-}
-
 #[async_trait::async_trait]
 impl CatalogRecipe for IndexOperations {
     type Layout = Layout;
     type Row = MssqlIndexOperations;
-    const SOURCE: &'static str = Self::SAVED.source;
-    const WITHOUT_RIGHTS: WithoutRights = Self::RECIPE.without_rights;
-    const LIST: Option<CatalogRead> = None;
-    async fn layout<R: SqlServerSession>(&self, reader: &mut R, _budget: &CollectionBudget) -> Result<Layout> {
+    const LIST: Option<ObjectsOf> = None;
+    fn layouts(_: &CollectionBudget) -> Vec<Layout> {
+        Layout::declared_layouts().into()
+    }
+    fn layout_sql() -> Vec<String> {
+        vec![Layout::inventory_sql()]
+    }
+    async fn layout<R: SqlServerSession>(reader: &mut R, _: &CollectionBudget) -> Result<Layout> {
         Layout::read(reader).await
     }
-    fn query(&self, layout: &Layout, _: CatalogWindow) -> String {
+    fn query(layout: &Layout, _: CatalogWindow) -> String {
         select_sql(layout)
     }
-    fn decode(&self, row: &NativeRow, layout: &Layout) -> Result<MssqlIndexOperations, RowError> {
+    fn decode(row: &NativeRow, layout: &Layout, _: &GrammarProfile) -> Result<MssqlIndexOperations, RowError> {
         decode(row, layout)
+    }
+    fn is_whole(_: &MssqlIndexOperations) -> bool {
+        true
     }
 }
 

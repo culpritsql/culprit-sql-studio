@@ -3,20 +3,20 @@ use super::*;
 use crate::resources::test_support::refusal;
 use crate::telemetry::streamed::catalog_script::Catalog;
 use culprit_model::{
-    ErrorCode,
+    ErrorCode, GrammarProfile,
     coverage::{ListedTables, SourcePart},
 };
-use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
+use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow, INDEX_OPERATIONS_SOURCE};
 use culprit_mssql_knowledge::catalog::reads::capture::{
-    CatalogRecipe, columns::Columns, fixture::known_objects, tables::Tables,
+    CatalogRecipe, ObjectsOf, columns::Columns, fixture::known_objects, tables::Tables,
 };
 use culprit_mssql_knowledge::catalog::reads::{
     capture::CatalogCapture as CatalogDeclaration, index_operations::IndexOperations,
 };
 use culprit_mssql_knowledge::catalog::sql::CatalogWindow;
-use culprit_mssql_knowledge::reads::{ReadRow, WithoutRights};
+use culprit_mssql_knowledge::reads::ReadRow;
 use culprit_mssql_knowledge::row::RowError;
-use culprit_mssql_knowledge::session::{SqlServerSession, StreamQuery};
+use culprit_mssql_knowledge::session::{Opening, SqlServerSession, StreamQuery};
 use culprit_protocol::SnapshotRecheck;
 use culprit_read::NativePagedCapture;
 
@@ -52,8 +52,8 @@ fn local_owner(edition: i64, row: Rec) -> Vec<ReadResult<Vec<Rec>>> {
     ]
 }
 
-fn local_replies<D: CatalogRecipe>(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
-    let catalog = D::LIST.map_or(Catalog::IndexOperations, Catalog::Listed);
+fn local_replies(catalog: impl Into<Catalog>, edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
+    let catalog = catalog.into();
     let mut replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(edition))])])];
     replies.extend(local_owner(edition, local_authority(edition, FROM)));
     replies.push(Ok(vec![clock(FROM)]));
@@ -82,28 +82,31 @@ fn azure_replies(catalog: impl Into<Catalog>) -> Vec<ReadResult<Vec<Rec>>> {
     replies
 }
 
+fn capture<D: CatalogRecipe>(source: &'static str, budget: CollectionBudget) -> CatalogDeclaration<D> {
+    let opening = Opening {
+        subject: culprit_protocol::CollectionSubject::Database,
+        budget: crate::capture_budgets::bounded("mssql.tables", &budget),
+        host: "fixture.invalid".into(),
+        port: 1433,
+        approval: None,
+    };
+    CatalogDeclaration::new(source, opening)
+}
+
 fn reader<D: CatalogRecipe>(
-    recipe: D,
+    source: &'static str,
     native: FakeRead,
     batches: Vec<ReadResult<ReadBatch>>,
     pause_batches: bool,
     budget: CollectionBudget,
 ) -> StreamReader<StreamingRead, CatalogDeclaration<D>> {
     let io = StreamingRead { native, batches: batches.into(), starts: 0, pause_batches };
-    StreamReader::bind(
-        io,
-        CatalogDeclaration::new(
-            recipe,
-            crate::capture_budgets::bounded("mssql.tables", &budget),
-            "fixture.invalid".into(),
-            1433,
-        ),
-    )
+    StreamReader::bind(io, capture(source, budget))
 }
 
 /// The answers of a list that has these rows. It first asks which objects there are.
-fn listed(read: CatalogRead, rows: Vec<ReadResult<ReadBatch>>) -> Vec<ReadResult<ReadBatch>> {
-    let objects = known_objects(read, rows.iter().flatten().flat_map(|batch| &batch.rows));
+fn listed(rows: Vec<ReadResult<ReadBatch>>) -> Vec<ReadResult<ReadBatch>> {
+    let objects = known_objects(rows.iter().flatten().flat_map(|batch| &batch.rows));
     std::iter::once(Ok(ReadBatch { rows: objects, complete: true })).chain(rows).collect()
 }
 
@@ -132,23 +135,13 @@ async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_reti
             native: FakeRead::new(azure_replies(CatalogRead::Statistics))
                 .with_generation(1)
                 .with_binding(approval.guard().clone()),
-            batches: listed(
-                CatalogRead::Statistics,
-                vec![batch(culprit_mssql_knowledge::catalog::reads::statistics::fixture::row(), true)],
-            )
-            .into(),
+            batches: listed(vec![batch(culprit_mssql_knowledge::catalog::reads::statistics::fixture::row(), true)])
+                .into(),
             starts: 0,
             pause_batches: false,
         };
-        let mut reader = StreamReader::bind(
-            io,
-            CatalogDeclaration::new(
-                Statistics,
-                crate::capture_budgets::bounded("mssql.tables", &CollectionBudget::default()),
-                "fixture.invalid".into(),
-                1433,
-            ),
-        );
+        let statistics = capture::<Statistics>(CatalogRead::Statistics.source(), CollectionBudget::default());
+        let mut reader = StreamReader::bind(io, statistics);
         let header = reader.describe().await.unwrap();
         assert_eq!(approval.guard().checked_binding().unwrap().target, header.target);
         if retire {
@@ -177,8 +170,14 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
         &culprit_mssql_knowledge::catalog::reads::columns::fixture::row(),
         &[("default_bytes", Val::Int(2048)), ("default_value", Val::Null)],
     );
-    let batches = listed(CatalogRead::Columns, vec![batch(row, true)]);
-    let mut columns = reader(Columns, FakeRead::new(azure_replies(CatalogRead::Columns)), batches, false, budget);
+    let batches = listed(vec![batch(row, true)]);
+    let mut columns = reader::<Columns>(
+        CatalogRead::Columns.source(),
+        FakeRead::new(azure_replies(CatalogRead::Columns)),
+        batches,
+        false,
+        budget,
+    );
     columns.describe().await.unwrap();
     columns.begin().await.unwrap();
     let attempts = columns.query_count();
@@ -202,8 +201,8 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
     assert_eq!(columns.close().await, SourceShutdown::Quiescent);
     assert_eq!(columns.io.native.closed, 1);
 
-    let mut ops = reader(
-        IndexOperations,
+    let mut ops = reader::<IndexOperations>(
+        INDEX_OPERATIONS_SOURCE,
         FakeRead::new(azure_replies(Catalog::IndexOperations)),
         vec![batch(culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(), true)],
         false,
@@ -231,7 +230,7 @@ async fn each_part_of_a_catalog_is_sent_only_after_fresh_admission() {
             let row = culprit_mssql_knowledge::catalog::reads::columns::fixture::row();
             tables.map(|table| replace(&row, &[("object_id", Val::Int(table))])).collect()
         };
-        let objects = known_objects(CatalogRead::Columns, &columns(1..=52));
+        let objects = known_objects(&columns(1..=52));
         let batches = vec![
             Ok(ReadBatch { rows: objects.clone(), complete: true }),
             Ok(ReadBatch { rows: columns(1..=23), complete: false }),
@@ -240,7 +239,8 @@ async fn each_part_of_a_catalog_is_sent_only_after_fresh_admission() {
             Ok(ReadBatch { rows: objects, complete: true }),
         ];
         let budget = CollectionBudget { max_snapshot_rows: 60, ..Default::default() };
-        let mut source = reader(Columns, FakeRead::new(replies), batches, false, budget);
+        let mut source =
+            reader::<Columns>(CatalogRead::Columns.source(), FakeRead::new(replies), batches, false, budget);
         source.describe().await.unwrap();
         source.begin().await.unwrap();
         assert_eq!(source.next_batch().await.unwrap().rows.len(), 23, "the numbers aren't handed over");
@@ -284,8 +284,9 @@ async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_count
         Ok(ReadBatch { rows: vec![table(102, "-6")], complete: true }),
     ];
     let native = FakeRead::new(azure_replies(CatalogRead::Tables));
-    let batches = listed(CatalogRead::Tables, batches);
-    let mut source = reader(Tables, native, batches, false, CollectionBudget::default());
+    let batches = listed(batches);
+    let mut source =
+        reader::<Tables>(CatalogRead::Tables.source(), native, batches, false, CollectionBudget::default());
     source.describe().await.unwrap();
     source.begin().await.unwrap();
     let mut counts = Vec::new();
@@ -318,8 +319,14 @@ async fn a_login_without_the_role_on_the_server_gets_every_index_with_its_size_a
             replies[4] = Err(refusal(ErrorCode::PermissionDenied, 300));
         }
         let row = crate::telemetry::streamed::catalog_script::row(CatalogRead::Indexes);
-        let batches = listed(CatalogRead::Indexes, vec![batch(row, true)]);
-        let mut source = reader(Indexes, FakeRead::new(replies), batches, false, CollectionBudget::default());
+        let batches = listed(vec![batch(row, true)]);
+        let mut source = reader::<Indexes>(
+            CatalogRead::Indexes.source(),
+            FakeRead::new(replies),
+            batches,
+            false,
+            CollectionBudget::default(),
+        );
         source.describe().await.unwrap();
         source.begin().await.unwrap();
         let mut indexes = Vec::new();
@@ -350,7 +357,7 @@ async fn a_catalog_over_the_row_limit_hands_over_its_rows_and_checks_the_source_
     let page = Ok(ReadBatch { rows: (1..=4).map(|id| table(id, "5")).collect(), complete: true });
     let native = FakeRead::new(azure_replies(CatalogRead::Tables));
     let budget = CollectionBudget { max_snapshot_rows: 3, ..Default::default() };
-    let mut source = reader(Tables, native, listed(CatalogRead::Tables, vec![page]), false, budget);
+    let mut source = reader::<Tables>(CatalogRead::Tables.source(), native, listed(vec![page]), false, budget);
     source.describe().await.unwrap();
     source.begin().await.unwrap();
     let batch = source.next_batch().await.unwrap();
@@ -368,21 +375,21 @@ async fn a_catalog_over_the_row_limit_hands_over_its_rows_and_checks_the_source_
 
 /// A table list that leaves out a table whose row count can't be read.
 struct CountedTables;
-#[async_trait::async_trait]
 impl CatalogRecipe for CountedTables {
     type Layout = <Tables as CatalogRecipe>::Layout;
     type Row = CatalogRow;
-    const SOURCE: &'static str = Tables::SOURCE;
-    const WITHOUT_RIGHTS: WithoutRights = Tables::WITHOUT_RIGHTS;
-    const LIST: Option<CatalogRead> = Tables::LIST;
-    async fn layout<R: SqlServerSession>(&self, io: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
-        Tables.layout(io, budget).await
+    const LIST: Option<ObjectsOf> = Tables::LIST;
+    fn layouts(budget: &CollectionBudget) -> Vec<Self::Layout> {
+        Tables::layouts(budget)
     }
-    fn query(&self, layout: &Self::Layout, window: CatalogWindow) -> String {
-        Tables.query(layout, window)
+    fn query(layout: &Self::Layout, window: CatalogWindow) -> String {
+        Tables::query(layout, window)
     }
-    fn decode(&self, row: &Rec, layout: &Self::Layout) -> Result<CatalogRow, RowError> {
-        Tables.decode(row, layout).map_err(RowError::required)
+    fn decode(row: &Rec, layout: &Self::Layout, grammar: &GrammarProfile) -> Result<CatalogRow, RowError> {
+        Tables::decode(row, layout, grammar).map_err(RowError::required)
+    }
+    fn is_whole(row: &CatalogRow) -> bool {
+        Tables::is_whole(row)
     }
 }
 
@@ -393,19 +400,22 @@ async fn a_part_is_followed_by_the_next_one_even_if_some_or_all_of_its_rows_were
         let page = |objects: std::ops::RangeInclusive<i64>| {
             objects.map(|id| table(id, if id < first_left_out { "5" } else { "-5" })).collect()
         };
-        let mut batches = listed(
-            CatalogRead::Tables,
-            vec![
-                Ok(ReadBatch { rows: page(1..=23), complete: false }),
-                Ok(ReadBatch { rows: page(24..=50), complete: true }),
-                batch(table(51, "5"), true),
-            ],
-        );
+        let mut batches = listed(vec![
+            Ok(ReadBatch { rows: page(1..=23), complete: false }),
+            Ok(ReadBatch { rows: page(24..=50), complete: true }),
+            batch(table(51, "5"), true),
+        ]);
         let objects = batches[0].as_ref().unwrap().rows.clone();
         batches.push(Ok(ReadBatch { rows: objects, complete: true }));
         let mut replies = azure_replies(CatalogRead::Tables);
         replies.splice(5..5, [Ok(vec![pressure()]), Ok(vec![pressure()])]);
-        let mut source = reader(CountedTables, FakeRead::new(replies), batches, false, CollectionBudget::default());
+        let mut source = reader::<CountedTables>(
+            CatalogRead::Tables.source(),
+            FakeRead::new(replies),
+            batches,
+            false,
+            CollectionBudget::default(),
+        );
         source.describe().await.unwrap();
         source.begin().await.unwrap();
         let mut read = Vec::new();
@@ -476,10 +486,10 @@ async fn a_page_whose_rows_are_all_left_out_does_not_end_the_read() {
 async fn catalog_reader_rejects_foreign_database_rows_and_preserves_original_errors_and_shutdown() {
     let foreign =
         replace(&culprit_mssql_knowledge::catalog::reads::tables::fixture::row(), &[("database_id", Val::Int(6))]);
-    let mut scoped = reader(
-        Tables,
-        FakeRead::new(local_replies::<Tables>(8)).with_generation(1),
-        listed(CatalogRead::Tables, vec![batch(foreign, true)]),
+    let mut scoped = reader::<Tables>(
+        CatalogRead::Tables.source(),
+        FakeRead::new(local_replies(CatalogRead::Tables, 8)).with_generation(1),
+        listed(vec![batch(foreign, true)]),
         false,
         CollectionBudget::default(),
     );
@@ -499,9 +509,15 @@ async fn catalog_reader_rejects_foreign_database_rows_and_preserves_original_err
         ),
         (refusal(ErrorCode::PermissionDenied, 300), None, SourceShutdown::Quiescent),
     ] {
-        let mut native = FakeRead::new(local_replies::<Tables>(8)).with_generation(1);
+        let mut native = FakeRead::new(local_replies(CatalogRead::Tables, 8)).with_generation(1);
         native.shutdown = shutdown;
-        let mut failing = reader(Tables, native, vec![Err(error)], false, CollectionBudget::default());
+        let mut failing = reader::<Tables>(
+            CatalogRead::Tables.source(),
+            native,
+            vec![Err(error)],
+            false,
+            CollectionBudget::default(),
+        );
         failing.describe().await.unwrap();
         failing.begin().await.unwrap();
         let err = failing.next_batch().await.err().unwrap();
@@ -516,9 +532,9 @@ async fn catalog_reader_rejects_foreign_database_rows_and_preserves_original_err
 
 #[tokio::test]
 async fn cancelling_a_paused_catalog_stream_keeps_close_owned_on_the_same_reader() {
-    let mut native = FakeRead::new(local_replies::<Tables>(8)).with_generation(1);
+    let mut native = FakeRead::new(local_replies(CatalogRead::Tables, 8)).with_generation(1);
     native.shutdown = SourceShutdown::Unconfirmed;
-    let mut paused = reader(Tables, native, vec![], true, CollectionBudget::default());
+    let mut paused = reader::<Tables>(CatalogRead::Tables.source(), native, vec![], true, CollectionBudget::default());
     paused.describe().await.unwrap();
     paused.begin().await.unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(1), paused.next_batch()).await.is_err());
@@ -536,7 +552,13 @@ async fn failed_catalog_retry_retires_the_original_layout_and_database_owner() {
     let mut replies = azure_replies(CatalogRead::Columns);
     replies.truncate(4);
     replies.push(Err(ReadError::Stopped(CollectionStop::TimedOut)));
-    let mut source = reader(Columns, FakeRead::new(replies), vec![], false, CollectionBudget::default());
+    let mut source = reader::<Columns>(
+        CatalogRead::Columns.source(),
+        FakeRead::new(replies),
+        vec![],
+        false,
+        CollectionBudget::default(),
+    );
     source.describe().await.unwrap();
     let error = source.describe().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
