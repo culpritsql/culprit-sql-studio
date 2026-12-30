@@ -2622,8 +2622,8 @@ first. If there are more than 128 of these, the coverage says how many were left
 limit too. No incident opens for those.
 
 An error of an application, such as a duplicate key, opens no incident, because the log doesn't say how often the
-statement ran. The numbers are in `culprit_check_kit::incident_limit`. Each engine declares for every trigger which one
-applies or why it counts even once.
+statement ran. [Each kind of incident declares its limit](ARCHITECTURE.md#adding-an-incident), or why it counts even once.
+The numbers that several kinds share are in `culprit_check_kit::incident_limit`.
 
 ### A client that has stopped reading
 

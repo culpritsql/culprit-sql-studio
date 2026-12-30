@@ -1204,11 +1204,11 @@ sources. Each [`Source`](../crates/culprit-model/src/coverage.rs) has a stable n
 capabilities it delivers. `Coverage::read` records a source failure as a note and explains which capabilities are
 unavailable. A failed detail read limits the claims a check can make.
 
-`DECLARED_READS` also says what makes the collector open a read that isn't on its schedule. For each trigger of a case, the
-engine's `questions.rs` lists the reads that it asks for, or says that the first report is the whole story, that another
-case asks, or why nobody asks. Some triggers exist on every engine, such as a lock wait. The others belong to one engine,
-and a new one doesn't compile without its row. A read for an investigation that no case asks for stands in a list of its
-own with the reason. [The rule](../crates/culprit-protocol/src/recipes/asked.rs) compares this with the registered
+The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case it
+lists the reads that it asks for, or says that the first report is the whole story, that another case asks, or why nobody
+asks. Some kinds exist on every engine, such as a lock wait. The others belong to one engine and say this in
+[their declaration](#adding-an-incident). A read for an investigation that no case asks for stands in a list of its own
+with the reason. [The rule](../crates/culprit-protocol/src/recipes/asked.rs) compares this with the registered
 recipes, and a test of the Workspace registry fails if a read is never asked for, or is asked for without an approval of
 its cost. The planner asks nothing that isn't declared for the trigger, so the list can't fall behind the collector.
 
@@ -2027,6 +2027,54 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   engine's policies with `culprit_checks::open_scan` and run the supplied registry with `culprit_checks::analyze`.
   A [native plugin](../crates/culprit-workspace/tests/check_analysis/plugin.rs) implements
   `culprit_core::Check` and joins the Workspace pipeline through `Workspace::with_check`.
+
+### Adding an incident
+
+A kind of incident is one declaration beside its rule. It has the limit, who can be responsible or why nobody can be
+named, what the collector asks, how a later read shows that it's over, and the words. Nothing has a default, so a kind that
+leaves one of these out doesn't compile. One that was over at once, as a failed run, says with that how its time is found.
+
+An incident of one engine is a [`DeclaredIncident`](../crates/culprit-check-kit/src/declared_incident.rs):
+
+1. Put the declaration in a file of its own beside the row that shows the trouble, with what a case keeps of it.
+2. Add the module, and one line in the engine's list of kinds: `diagnostic_incident.rs` or `evidence/incident.rs`. On SQL
+   Server, what a row of its operational reads shows goes into
+   [`original.rs`](../crates/engines/mssql/knowledge/src/diagnostic_signal/original.rs).
+3. Add a line to the `saved.jsonl` beside that list: what is saved of a case, a row that opens it and one just below the
+   limit. On SQL Server it also names the dataset that has these rows. One test tries all kinds with these lines, so a kind
+   needs no tests of its own for that.
+4. Write the English messages under a prefix that the engine owns in `dev/catalog-owners.toml`, such as `incident.mssql.`.
+5. Run `python3 -B dev/generated_bindings.py --write` and `python3 dev/catalog.py bundle --write`.
+6. Prove it, as described below. The row of step 3 is enough for a kind of SQL Server that its log space or its oldest
+   cleanup transaction shows.
+
+An incident of all engines is a [`SharedIncident`](../crates/culprit-check-kit/src/shared_incident.rs). One about the
+hours of a statement is an [`HourIncident`](../crates/culprit-checks/src/work_share/incident.rs). Name it in
+[`shared_triggers!`](../crates/culprit-protocol/src/recipes/asked.rs), register it, and say in each engine's `questions.rs`
+what that engine asks. Then run the two commands of step 5 for it too.
+
+A kind counts as proven once a test lets the collector run, causes the trouble and reads in the product who is
+responsible. [every_trouble.rs](../crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble.rs)
+causes each kind that all engines have, and names the test for a kind that only one engine has. The kinds that still lack
+one stand in `without_a_proof.rs` with the reason. `dev/budgets.toml` counts them, so that list only gets shorter.
+
+Some evidence is new to the collector and takes more than this:
+
+| New | What it takes besides |
+|---|---|
+| Work that the hours of a statement don't have yet | A `HeavyMeasure`, and what the ledger calls it |
+| Something that a poll of all engines sees | A variant of `DiagnosticSignal` in Core, and its rule in `culprit-checks` |
+| A wait that only one engine has | A variant of `ActivityWaitClass` in Protocol |
+| A type of recorded row in Core | An arm in Core's `DiagnosticSourceKind` and in `DiagnosticOriginalCondition` |
+| A dataset of SQL Server whose rows open incidents | An `IncidentFamily`, and an arm in `incident_sample` and `explain_incident_row` |
+
+The [trials](../dev/new_incident_trial) add one incident of each sort to a copy of the repository, count the edits and
+leave out each one once. Every pull request runs them without a compiler. That proves that each step still finds its place,
+that the count holds, and that a forgotten rebuild of the messages fails. At its end it names the steps that it didn't try.
+Only the full run compiles the addition, lets it open in a running collector, and proves that each of those steps fails when
+somebody forgets it. No pull request does that, so run it after a change to the form of a declaration or to a trial:
+`python3 -B dev/shared_check_trial.py <scratch folder> --of new_incident_trial/one_engine --build`, and the same for
+`all_engines`.
 
 ### Adding an engine
 
