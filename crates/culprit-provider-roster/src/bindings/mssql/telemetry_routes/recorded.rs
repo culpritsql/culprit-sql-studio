@@ -50,8 +50,12 @@ fn recorded() -> impl Iterator<Item = (&'static CaptureRead, Vec<Recorded>)> {
     DECLARED.iter().map(|read| (read, Recorded::of(read))).filter(|(_, servers)| !servers.is_empty())
 }
 
+/// What the capture says about each of its sources. A read of sessions has one.
 fn coverage(capture: &CollectionDescription) -> &[StateSourceCoverage] {
-    &capture.observation.snapshot().unwrap().sources
+    match capture.observation.activity() {
+        Some(sessions) => std::slice::from_ref(&sessions.coverage),
+        None => &capture.observation.snapshot().unwrap().sources,
+    }
 }
 
 #[tokio::test]
@@ -63,7 +67,8 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
         let (mut sent, mut filled, mut masked) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         for server in servers {
             let on = format!("{id} on {:?}", server.product);
-            let played = play(read, &request(read, &server).await, &server, None).await;
+            let request = request(read, &server).await;
+            let played = play(read, &request, &server, None).await;
             let (capture, records) = played.answer.unwrap_or_else(|error| panic!("{on}: {error:?}"));
             let sources: BTreeSet<_> = coverage(&capture).iter().map(|source| source.source.as_str()).collect();
             if sources != read.sources.iter().copied().collect() {
@@ -72,21 +77,31 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             let mut asked = played.asked.sent;
             // Some statements are for a login that lacks the right to a part.
             for lacks in server.rights(read).iter().filter(|lacks| matches!(lacks.needed, Needed::ByAPart(_))) {
-                asked.extend(play(read, &server, Some(lacks)).await.asked.sent);
+                asked.extend(play(read, &request, &server, Some(lacks)).await.asked.sent);
             }
             for statement in asked.iter().filter(|statement| !declared.contains(statement)) {
                 wrong.push(format!("{on} gets a statement that isn't declared:\n{statement}"));
             }
             sent.extend(asked);
-            assert!(!records.is_empty(), "{on}: a recording without a row shows nothing");
+            assert!(!records.is_empty() || answers_the_poll(&capture), "{on}: a recording without a row shows nothing");
             let mut keys = BTreeSet::new();
             for record in &records {
-                let (source, key, _) = row(record);
-                assert!(read.sources.contains(&source), "{on}: the row has another source: {source}");
-                assert!(keys.insert(key), "{on}: two rows have the same key");
+                let row = row(&capture, record);
+                assert!(read.sources.contains(&row.source), "{on}: the row has another source: {}", row.source);
+                assert!(keys.insert(row.key.clone()), "{on}: two rows have the same key");
+                assert!(record.is_valid(), "{on}: its own row is invalid");
                 let archived = record.validate_retained_native_row(&capture);
                 assert!(archived.is_ok(), "{on}: the archive refuses its own row: {archived:?}");
-                keeps_its_promises(&on, &server, record, &mut masked, &mut filled);
+                let saved = serde_json::to_value(record).unwrap();
+                let again: TelemetryRecord = serde_json::from_value(saved.clone()).unwrap();
+                assert_eq!(serde_json::to_value(again).unwrap(), saved, "{on}: a saved row comes back as another one");
+                let Some(fact) = row.fact else {
+                    masks_its_texts(&on, &server, &saved);
+                    continue;
+                };
+                let own_key = if row.is_a_definition { fact.definition_key() } else { fact.sample_key() };
+                assert_eq!(own_key.unwrap(), row.key, "{on}: the row has another key");
+                keeps_its_promises(&on, &server, &row, &mut masked, &mut filled);
             }
         }
         for statement in declared.iter().filter(|statement| !sent.contains(*statement)) {
@@ -99,22 +114,51 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
-/// The fact of a record, with its source and its key.
-fn row(record: &TelemetryRecord) -> (&str, &str, &MssqlFact) {
+/// Whether the capture has the texts of the requests that the earlier poll saw. Then it needs no rows of its own. The read
+/// masks them before anybody else gets them.
+fn answers_the_poll(capture: &CollectionDescription) -> bool {
+    let scope = serde_json::to_value(capture.observation.engine_scope()).unwrap();
+    !scope.to_string().contains(CUSTOMER_VALUE) && texts_in(&scope).values().any(|text| text["state"] == "available")
+}
+
+struct Row<'a> {
+    source: &'a str,
+    key: String,
+    /// `None` if the row is in the form that every engine has, such as a session.
+    fact: Option<&'a MssqlFact>,
+    is_a_definition: bool,
+}
+
+fn row<'a>(capture: &'a CollectionDescription, record: &'a TelemetryRecord) -> Row<'a> {
     match record {
-        TelemetryRecord::Operational(Observation {
-            source,
-            key,
-            body: ObservationBody::Engine(EngineFact::Mssql(fact)),
-            ..
-        }) => (source.as_str(), key, fact),
+        TelemetryRecord::Activity(session) => {
+            let key = serde_json::to_string(&session.key).unwrap();
+            Row { source: &capture.source, key, fact: None, is_a_definition: false }
+        }
+        TelemetryRecord::Operational(Observation { source, key, body, .. }) => {
+            let fact = match body {
+                ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(fact),
+                _ => None,
+            };
+            Row { source: source.as_str(), key: key.clone(), fact, is_a_definition: false }
+        }
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
             source,
             key,
             fact: ObjectDefinitionFact::Engine(EngineFact::Mssql(fact)),
             ..
-        }) => (source, key, fact),
+        }) => Row { source, key: key.clone(), fact: Some(fact), is_a_definition: true },
         other => panic!("a read of the table saved {other:?}"),
+    }
+}
+
+/// The reader of a row that every engine has masks its texts itself, so nobody has to do it later.
+fn masks_its_texts(on: &str, server: &Recorded, saved: &Value) {
+    assert!(!saved.to_string().contains(CUSTOMER_VALUE), "{on} shows a customer's value: {saved}");
+    for (at, text) in texts_in(&saved["data"]) {
+        assert!(is_at("**", &at), "{on}: the row has a text at {at}, and no request has one there");
+        let said = text["state"] != "available" || server.said(CUSTOMER_VALUE);
+        assert!(said, "{on}: CUSTOMER_VALUE has to be in the texts that the server answered");
     }
 }
 
@@ -122,19 +166,11 @@ fn row(record: &TelemetryRecord) -> (&str, &str, &MssqlFact) {
 fn keeps_its_promises(
     on: &str,
     server: &Recorded,
-    record: &TelemetryRecord,
+    row: &Row<'_>,
     masked: &mut BTreeSet<&'static str>,
     filled: &mut BTreeSet<&'static str>,
 ) {
-    let (_, key, fact) = row(record);
-    let is_a_definition = matches!(record, TelemetryRecord::ObjectDefinition(_));
-    let own_key = if is_a_definition { fact.definition_key() } else { fact.sample_key() };
-    assert_eq!(own_key.unwrap(), key, "{on}: the row has another key");
-    assert!(record.is_valid(), "{on}: its own row is invalid");
-    let saved = serde_json::to_value(record).unwrap();
-    let again: TelemetryRecord = serde_json::from_value(saved.clone()).unwrap();
-    assert_eq!(serde_json::to_value(again).unwrap(), saved, "{on}: a saved row comes back as another one");
-
+    let fact = row.fact.unwrap();
     let saved = serde_json::to_value(fact).unwrap();
     let texts = texts_in(&saved["data"]);
     let mut declared = DefinitionFields::new("");
@@ -161,7 +197,7 @@ fn keeps_its_promises(
     }
     let mut shown: MssqlFact = serde_json::from_value(raw).unwrap();
     let grammar = culprit_mssql_portable::PROFILE.grammar();
-    if is_a_definition {
+    if row.is_a_definition {
         shown.redact_definition(grammar).unwrap()
     } else {
         shown.redact_sample(grammar)

@@ -14,14 +14,23 @@ pub(super) struct Seen {
     rows: BTreeMap<(String, String), Value>,
 }
 
+/// Where the rows have what the capture found out about its question. It isn't a row, and a report shows it as well.
+const FOUND_OUT: &str = "what the question found out";
+
 impl Seen {
     pub(super) fn in_answer((capture, records): &(CollectionDescription, Vec<TelemetryRecord>)) -> Self {
         let sources = coverage(capture).iter().map(|source| (source.source.clone(), saved(source)));
         let rows = records.iter().map(|record| {
-            let (source, key, fact) = row(record);
-            ((source.to_owned(), key.to_owned()), saved(fact))
+            let row = row(capture, record);
+            ((row.source.to_owned(), row.key), saved(record))
         });
-        Self { sources: sources.collect(), rows: rows.collect() }
+        let answer = capture.observation.engine_scope();
+        let answer = answer.map(|answer| ((FOUND_OUT.to_owned(), String::new()), saved(answer)));
+        Self { sources: sources.collect(), rows: rows.chain(answer).collect() }
+    }
+
+    fn has_rows(&self) -> bool {
+        self.rows.keys().any(|(source, _)| source != FOUND_OUT)
     }
 }
 
@@ -38,7 +47,7 @@ pub(super) fn check(whole: &Seen, partial: &Seen, lacks: &[Lacking], right: &str
     let mentions = |value: Option<&Value>| value.map_or(0, |value| value.to_string().matches(right).count());
     // A row can name the right for something that nobody sees with it either. The whole answer then has that too.
     let names = |with, without| mentions(without) > mentions(with);
-    if partial.rows.is_empty() {
+    if whole.has_rows() && !partial.has_rows() {
         wrong.push("keeps no row, so more than a part is missing".into());
     }
     if whole.sources.keys().ne(partial.sources.keys()) {
@@ -205,6 +214,9 @@ mod tests {
         is_refused(&without_identities(), NAMES, "doesn't declare that rows of identities are missing");
         let mut nothing = without_identities();
         nothing.rows.clear();
+        is_refused(&nothing, IDENTITIES, "keeps no row");
+        // What a question found out isn't a row.
+        nothing.rows.insert((FOUND_OUT.to_owned(), String::new()), json!({ "state": "gone" }));
         is_refused(&nothing, IDENTITIES, "keeps no row");
         let mut other = without_names();
         other.sources.remove("identities");
