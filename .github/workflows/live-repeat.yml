@@ -1,0 +1,65 @@
+name: Live databases, repeated
+on:
+  push:
+    branches: [ci/live-repeat]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  # A panic still names its file and line. Only a debugger and the lines of a backtrace need more, and it takes time.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  # Tests never touch an OS keychain: secrets stay in memory.
+  CULPRIT_KEYCHAIN: "off"
+jobs:
+  programs:
+    name: Compile the tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Compile
+        run: python3 -B dev/shared_tests.py pack "$RUNNER_TEMP/test-programs" --config .cargo/simulated-days.toml -p culprit-workspace -p culprit-provider-roster -p culprit-mssql-provider -p culprit-mysql-provider -p culprit-postgres-provider -p culprit-yugabyte-provider -p culprit-clickhouse-provider --lib --test all --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests,culprit-postgres-provider/native-test-support
+      # An artifact forgets which files are programs, and tar doesn't.
+      - name: Pack
+        run: tar -C "$RUNNER_TEMP/test-programs" -I 'zstd -3 -T0' -cf "$RUNNER_TEMP/test-programs.tar.zst" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-programs
+          path: ${{ runner.temp }}/test-programs.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  # dev/gated_tests.py fails over a test that no job runs.
+  rounds:
+    name: Machine ${{ matrix.machine }}
+    needs: programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/test-programs
+      - name: Rounds
+        run: |
+          echo "linux $(uname -r); tcp_rmem $(cat /proc/sys/net/ipv4/tcp_rmem); tcp_wmem $(cat /proc/sys/net/ipv4/tcp_wmem)"
+          red=0
+          for round in $(seq 1 5); do
+            export CULPRIT_NATIVE_COST_RECEIPT_DIR="$RUNNER_TEMP/receipts-$round"; mkdir -m 700 "$CULPRIT_NATIVE_COST_RECEIPT_DIR"
+            echo "ROUND $round begins at $(date +%T)"
+            python3 -B dev/smoke-providers.py --parallel 1 mssql-replication && echo "ROUND $round is green at $(date +%T)" || { echo "ROUND $round is RED at $(date +%T)"; red=1; }
+          done
+          exit $red
