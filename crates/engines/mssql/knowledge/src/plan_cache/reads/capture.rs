@@ -22,6 +22,8 @@ use std::{convert::Infallible, time::Duration};
 pub mod cached_definitions;
 pub mod retained_definitions;
 pub mod statement_plans;
+#[cfg(test)]
+mod tests;
 /// Cache plans carry a row-level database and role witness. Grant statistics are observed on an Azure primary,
 /// including partially identified sessions whose evidence cannot establish complete scope.
 #[derive(Clone, Copy)]

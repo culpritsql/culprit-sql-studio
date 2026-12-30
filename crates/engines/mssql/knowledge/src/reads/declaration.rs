@@ -298,6 +298,13 @@ pub struct Asked<'a> {
     pub(super) owner: &'a Identity,
 }
 
+#[cfg(test)]
+impl<'a> Asked<'a> {
+    pub(crate) fn about(owner: &'a Identity, budget: &'a culprit_protocol::CollectionBudget, limit: usize) -> Self {
+        Self { budget, limit, owner }
+    }
+}
+
 impl Asked<'_> {
     pub fn budget(&self) -> &culprit_protocol::CollectionBudget {
         self.budget

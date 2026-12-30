@@ -191,3 +191,27 @@ async fn native_platform_permission_policy_preserves_boxed_managed_instance_and_
         assert_eq!(StatePermission::of(&context.activity), expected, "edition{edition}/major{major}");
     }
 }
+
+#[tokio::test]
+async fn only_a_product_that_shows_the_status_of_a_population_is_asked() {
+    let mut server = crate::local_source::fixture::local_owner("2020-01-01T06:00:00Z").await.activity;
+    let mut supports = |edition, major| {
+        (server.edition, server.major) = (edition, major);
+        FullTextPopulations::supports(&server).unwrap()
+    };
+    assert!(supports(3, 11) && supports(ENGINE_EDITION_AZURE_SQL_DATABASE, 12));
+    assert!(!supports(3, 10) && !supports(ENGINE_EDITION_AZURE_SQL_DATABASE, 10));
+    assert!(!supports(6, 12), "Azure Synapse Analytics");
+}
+
+#[tokio::test]
+async fn every_row_of_one_answer_shows_the_same_rights_and_the_same_layout() {
+    let read_with = |second: NativeRow| async move {
+        let mut reader = FakeRead::new(vec![Ok(vec![row(), second])]);
+        read(&mut reader, &selection(), 4, StatePermission::ServerPerformanceState).await
+    };
+    for name in ["can_read_state", "layout_available"] {
+        let Err(refused) = read_with(replace(&row(), &[(name, Val::Int(0))])).await else { panic!("{name}") };
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged, "{name}");
+    }
+}

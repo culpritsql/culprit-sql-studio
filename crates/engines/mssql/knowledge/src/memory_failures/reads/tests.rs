@@ -8,6 +8,7 @@ use crate::{
     },
     row::{NativeRow, Val, replace},
     session::scripted::FakeRead,
+    subject::Identity,
 };
 
 const EVENT_TIME: &str = "event_time";
@@ -113,4 +114,26 @@ async fn permission_cancellation_and_timeout_remain_original_failures_without_fa
         "elastic pool, use the server or Microsoft Entra administrator, or ##MS_ServerPerformanceStateReader##"
     ));
     assert_eq!(reader.calls.len(), 2);
+}
+
+/// Only Azure SQL Database has pools, so a pool isn't asked for its product.
+#[tokio::test]
+async fn a_pool_shows_its_events_and_an_instance_says_first_whether_it_keeps_them() {
+    use crate::resources::{pool::fixture::identity_row, reads::history::pool};
+    let mut member = FakeRead::new(vec![Ok(vec![identity_row()]), Ok(vec![pool::fixture::process_start(true)])]);
+    let of_pool = Identity::PoolServed(Box::new(pool::ServedPool::read(&mut member).await.unwrap()));
+    let mut server = FakeRead::new(vec![
+        Ok(vec![crate::instance::fixture::metadata()]),
+        Ok(vec![crate::instance::fixture::epoch(100)]),
+    ]);
+    let of_instance = Identity::Instance(crate::instance::read(&mut server).await.unwrap().0);
+    let budget = culprit_protocol::CollectionBudget::default();
+    for (owner, product, events, queries) in
+        [(&of_pool, None, Some(1), 1), (&of_instance, Some(8), Some(1), 2), (&of_instance, Some(3), None, 1)]
+    {
+        let replies = product.map(|edition| vec![platform(edition)]).into_iter().chain([vec![row()]]);
+        let mut io = FakeRead::new(replies.map(Ok).collect());
+        let found = MemoryFailures::rows(&mut io, &Asked::about(owner, &budget, 10)).await.unwrap();
+        assert_eq!((found.map(|found| found.rows.len()), io.calls.len()), (events, queries), "{product:?}");
+    }
 }

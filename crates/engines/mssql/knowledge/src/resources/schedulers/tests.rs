@@ -2,7 +2,7 @@ use crate::resources::native_fields::{MssqlNativeFieldKind, MssqlNativeFieldValu
 use crate::resources::{
     MSSQL_SCHEDULER_OBJECT,
     native_fields::MssqlNativeField,
-    schedulers::{MSSQL_SCHEDULER_FIELDS, MssqlSchedulerPoint},
+    schedulers::{MSSQL_SCHEDULER_FIELDS, MssqlSchedulerPoint, WorkerQueue},
 };
 use culprit_model::NativeIdentity;
 use culprit_model::{
@@ -50,6 +50,15 @@ fn sample() -> NativeCounterSet {
 }
 fn field(name: &str) -> &'static MssqlNativeField {
     MSSQL_SCHEDULER_FIELDS.iter().find(|field| field.name == name).unwrap()
+}
+
+#[test]
+fn a_queue_without_anybody_in_it_is_no_shortage_of_workers() {
+    use crate::recorded_troubles::RecordedCase as _;
+    use culprit_check_kit::incident_limit::Extent;
+    let shown = |waiting: Extent| (WorkerQueue::KIND.shown_by)(&waiting);
+    assert_eq!(shown(Extent::times(1)), Some(Extent::times(1)));
+    assert_eq!((shown(Extent::times(0)), shown(Extent::default())), (None, None));
 }
 
 #[test]

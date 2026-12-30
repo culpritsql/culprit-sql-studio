@@ -120,3 +120,19 @@ fn populations_are_explained_only_from_their_own_read_and_within_its_limit() {
     let elsewhere = NativeReadContext { partition: SourcePartition::Target, ..context.clone() };
     assert!(original(&elsewhere, &target, &metadata, &coverage).is_err());
 }
+
+#[test]
+fn a_summary_says_when_only_some_populations_are_there() {
+    let (context, _) = local();
+    let (target, metadata, coverage) = (target(), Box::new(metadata(&context)), coverage(2));
+    let own = population(&context);
+    let key = crate::reads::ReadRow::key(&own).unwrap();
+    let summary = |rows: &[(&str, &MssqlFullTextPopulation)]| {
+        let read = original(&context, &target, &metadata, &coverage).unwrap();
+        report::explain(crate::reads::Reported::new(read, rows.iter().copied().map(Ok), false).unwrap())
+            .unwrap()
+            .summary
+    };
+    assert_eq!(summary(&[(&key, &own)]), culprit_model::t!("view.full_text_populations.partial_summary", count = "1"));
+    assert_eq!(summary(&[]), culprit_model::t!("view.full_text_populations.unavailable"));
+}

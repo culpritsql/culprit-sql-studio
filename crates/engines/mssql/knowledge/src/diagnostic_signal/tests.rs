@@ -12,7 +12,7 @@ use crate::{
 };
 use culprit_check_kit::{
     incident_limit::{Extent, IncidentLimit, Trouble, WaitLimit},
-    own_conditions::OwnConditions,
+    own_conditions::{KnownCondition as _, OwnConditions},
     own_incidents::{IncidentRead, OwnIncidents as _, Recorded},
     own_signals::{DeclaredSignal as _, GeneralQuestion, OwnSignal, SeesSignals, SignalName},
     test_support::{saved_conditions, saved_signals},
@@ -25,8 +25,41 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitClass as Class, NativeRecordIdentity, TelemetryStream, blocking::Contended, own_rows::RowView,
 };
+use serde::Deserialize as _;
+use serde_json::Value;
+use std::borrow::Cow;
 
 mod unanswered;
+
+/// Each part of a saved trouble loses its name in turn. Then it no longer says what it is about.
+#[test]
+fn a_saved_trouble_keeps_all_of_its_parts() {
+    /// The text itself, or the first identity in it.
+    fn unnamed(part: &mut Value) {
+        match part {
+            Value::Object(fields) => unnamed(fields.values_mut().next().expect("an identity")),
+            name => *name = "".into(),
+        }
+    }
+    let is_valid = |saved: &Value| MssqlOriginalCondition::deserialize(saved).unwrap().is_valid();
+    let mut parts = 0;
+    for line in include_str!("original/saved.jsonl").lines() {
+        let saved = serde_json::from_str::<Value>(line).unwrap()["saved"].take();
+        assert!(is_valid(&saved), "{saved}");
+        for name in saved.as_object().unwrap().keys().filter(|name| *name != "kind") {
+            let mut broken = saved.clone();
+            unnamed(&mut broken[name]);
+            assert!(!is_valid(&broken), "{broken}");
+            parts += 1;
+        }
+        if saved["kind"] == "mssql-temporary-space" {
+            let mut idle = saved.clone();
+            idle["request"]["request"] = Value::Null;
+            assert!(!is_valid(&idle), "a session without a request holds it");
+        }
+    }
+    assert_eq!(parts, 7);
+}
 
 /// A request of the database, or of the whole instance, in a wait of this class.
 fn waiting(class: Option<Class>, scope: ActivityScopeBasis) -> MssqlActivityPoint {
@@ -174,6 +207,17 @@ fn every_page_a_request_waits_for_is_followed() {
         assert_eq!((signal.activity_key(), question(signal).as_str()), (&request.key, "page"));
         assert_eq!(signal.general_question(), GeneralQuestion::AboutTheRequestAndOthers);
     }
+}
+
+#[test]
+fn requests_that_wait_for_one_page_say_whether_it_is_in_memory_or_comes_from_storage() {
+    let waits_for = |kind| {
+        let mut request = waiting(None, RequestDatabase);
+        request.wait.as_mut().unwrap().identified_resources = vec![resource(kind, "5:1:42")];
+        Signal::pages(&request).next().unwrap().shared_trouble().map(Cow::into_owned)
+    };
+    assert_eq!(waits_for(WaitResourceKind::PageIo).as_deref(), Some("storage page 5:1:42"));
+    assert_eq!(waits_for(WaitResourceKind::MemoryPage).as_deref(), Some("memory page 5:1:42"));
 }
 
 #[test]

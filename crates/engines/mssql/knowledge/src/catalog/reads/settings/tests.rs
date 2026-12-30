@@ -36,6 +36,14 @@ async fn configured_effective_secondary_and_native_defaults_keep_their_own_meani
     assert!(unknown.application().is_none(), "pending configuration cannot stand in for an unknown active value");
 }
 #[test]
+fn a_server_is_asked_for_every_family_and_azure_sql_database_for_none_of_a_server() {
+    let expected = Kind::ALL
+        .map(current_query)
+        .into_iter()
+        .chain([Kind::Database, Kind::Scoped, Kind::QueryStore].map(|kind| query(kind, "")));
+    assert_eq!(statements(), expected.collect::<Vec<_>>());
+}
+#[test]
 fn query_store_configuration_is_not_confused_with_changing_state_or_storage() {
     let values = query_store_options(&replace(&options(), &[("capture_policy_execution_count", Val::Null)])).unwrap();
     let get = |name| values.iter().find(|value| value.name == name).unwrap();

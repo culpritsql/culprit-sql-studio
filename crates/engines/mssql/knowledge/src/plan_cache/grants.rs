@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub(crate) mod snapshot;
+#[cfg(test)]
+mod tests;
 
 /// Independent original reads are retained separately, including source coverage and native observation bounds.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]

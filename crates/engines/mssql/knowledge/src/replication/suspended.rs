@@ -100,6 +100,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_suspended_copy_names_itself_and_says_why_in_a_word_or_not_at_all() {
+        const ORDERS: &str = "11111111-1111-1111-1111-111111111111";
+        let shown = |group: &str, reason: Option<&str>| {
+            let [database, replica] = ["2", "3"].map(|digit| ORDERS.replace('1', digit));
+            let case = SuspendedCopy { group: group.into(), database, replica, reason: reason.map(Into::into) };
+            (SuspendedCopy::KINDS[0].shown_by)(&case).is_some()
+        };
+        assert!(shown(ORDERS, Some("SUSPEND_FROM_USER")) && shown(ORDERS, None));
+        assert!(!shown(ORDERS, Some("")) && !shown("", None) && !shown("", Some("SUSPEND_FROM_USER")));
+    }
+
+    #[test]
     fn a_shared_copy_shows_why_a_later_sql_server_suspended_a_database() {
         let shown = |reason: &str| {
             let [group, database, replica] = ["orders", "shop", "secondary"].map(str::to_owned);

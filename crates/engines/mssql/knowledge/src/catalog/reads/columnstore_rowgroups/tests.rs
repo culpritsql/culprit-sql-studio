@@ -2,7 +2,10 @@ use super::{
     fixture::{row, selection, target_row},
     *,
 };
-use crate::row::{Val, replace};
+use crate::local_source::fixture::local_owner;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use culprit_model::SourceState;
 
 fn index() -> ObservedIndex {
     decode_index(&target_row(), &selection()).unwrap()
@@ -129,4 +132,42 @@ fn every_row_is_about_the_index_and_inside_the_read_also_the_one_that_only_shows
     }
     let more = [first, next, ColumnstoreRowgroup { row_group_id: 2, ..rowgroup() }];
     assert!(kept(&more, 1).is_err(), "more than the server was asked for");
+}
+
+#[tokio::test]
+async fn the_index_is_looked_at_after_its_server_and_a_second_look_finds_the_same_one() {
+    let owner = local_owner("2020-01-01T06:00:00Z").await;
+    let target = selection();
+    let asked = AskedAbout { target: &target, owner: &owner, limit: 1 };
+    let changed = |name: &'static str, value: &str| replace(&target_row(), &[(name, Val::Text(value.into()))]);
+
+    let mut early = FakeRead::new(vec![Ok(vec![changed("observed_at", "2020-01-01T05:59:59.9Z")])]);
+    let Err(refused) = ColumnstoreRowgroups::look(&mut early, &asked).await else {
+        panic!("an index before its server")
+    };
+    assert_eq!((CollectionStop::from_error(&refused), early.calls.len()), (CollectionStop::SourceChanged, 1));
+
+    let second = |row: NativeRow| {
+        let (asked, index) = (&asked, index());
+        async move { ColumnstoreRowgroups::look_again(&mut FakeRead::new(vec![Ok(vec![row])]), asked, &index).await }
+    };
+    assert_eq!(second(target_row()).await.unwrap().as_deref(), Some("2020-01-01T06:00:00.200000000Z"));
+    assert_eq!(second(changed("schema_name", "archive")).await.unwrap(), None);
+    assert_eq!(second(replace(&target_row(), &[("index_type", Val::Int(6))])).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn an_answer_is_complete_only_with_every_row_group_that_the_server_returned() {
+    let owner = local_owner("2020-01-01T06:00:00Z").await;
+    let target = selection();
+    let mut context = owner.completed(&owner).unwrap();
+    context.observed_until = UNTIL.into();
+    let state = |limit| {
+        let asked = AskedAbout { target: &target, owner: &owner, limit };
+        let found = vec![rowgroup(), ColumnstoreRowgroup { row_group_id: 1, ..rowgroup() }];
+        let answer = ColumnstoreRowgroups::answer(found, &index(), &asked, &context).unwrap();
+        (answer.coverage.state, answer.rows.len())
+    };
+    assert_eq!(state(2), (SourceState::Collected, 2));
+    assert_eq!(state(1), (SourceState::Partial, 1));
 }

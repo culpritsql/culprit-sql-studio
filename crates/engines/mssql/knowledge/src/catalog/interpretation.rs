@@ -327,6 +327,27 @@ mod tests {
     }
 
     #[test]
+    fn a_catalog_has_only_plain_rows_of_its_own_source() {
+        use crate::catalog::reads::tables::{Layout, decode, fixture::row};
+        use culprit_model::MeasurementScope::{self, Database, Server};
+        use culprit_protocol::ObservedSourceId;
+
+        let table = decode(&row(), &Layout::new(true)).unwrap();
+        let index = crate::test_support::indexed_views::view();
+        let keys = [table.identity.key().unwrap(), index.key().unwrap()];
+        let accepted = |source: &str, scope: MeasurementScope| {
+            let source = ObservedSourceId::from(source);
+            let sample = |key| ObservedSample::plain(&source, key, scope);
+            let of_tables = tables([Ok(CatalogObservation::Table(sample(&keys[0]), &table))].into_iter()).is_ok();
+            let of_indexes = indexes([Ok(CatalogObservation::Index(sample(&keys[1]), &index))].into_iter()).is_ok();
+            (of_tables, of_indexes)
+        };
+        assert_eq!(accepted(TABLES.id, Database), (true, false));
+        assert_eq!(accepted(INDEXES.id, Database), (false, true));
+        assert_eq!((accepted(TABLES.id, Server), accepted(INDEXES.id, Server)), ((false, false), (false, false)));
+    }
+
+    #[test]
     fn a_catalog_is_interpreted_only_for_its_own_database_and_source() {
         use crate::dataset::MssqlDataset;
         use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
