@@ -507,6 +507,15 @@ fn as_long_as_nobody_is_known_the_declared_sentence_says_what_is_missing() {
     assert!(said(vec![affected("75")], Responsibility::ItsSubject).is_empty(), "its title names what has to change");
 }
 
+/// A sequence without numbers has to change itself. A reader who sees a low confidence would look for somebody else.
+#[test]
+fn a_title_that_names_what_has_to_change_is_no_uncertain_answer() {
+    let level = |rule| case([]).judge(rule).verdict.confidence.level;
+    assert_eq!(level(Responsibility::ItsSubject), Confidence::High);
+    assert_eq!(level(who::LOCK_HOLDER), Confidence::Low, "somebody is responsible, and nobody knows who");
+    assert_eq!(level(Responsibility::Nobody { reason: || message!("view.case.who.deadlock") }), Confidence::Low);
+}
+
 #[test]
 fn what_nobody_declared_confirms_nothing() {
     const ONLY_WORK: Responsibility = who::MEASURED_STATEMENT;
