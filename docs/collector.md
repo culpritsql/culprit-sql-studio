@@ -1414,7 +1414,7 @@ nobody knows for whom they wait, and the next poll asks again. After two such an
 right `yb_db_admin`, the question rests for five minutes. Each poll and each incident then says so, and from when on it's
 asked again.
 
-The reads of the settings, tables and indexes of MySQL and MariaDB need a server that takes writes.
+The reads of MySQL and MariaDB also run on a server that takes no writes, as most replicas do.
 A completed Settings read uses these normal-path dispatch ceilings, including session setup:
 
 | Settings profile | Native dispatch ledger | Statement / total timeout |
