@@ -1,6 +1,6 @@
 //! Script the native replies, notices, and statement order without a wire driver.
 use culprit_model::Result;
-use culprit_protocol::text_query::{ArrayParameter, NoticeRead, QueryRead, Row};
+use culprit_protocol::text_query::{ArrayParameter, NoticeRead, QueryRead, Row, TimedQuery};
 use std::collections::VecDeque;
 pub(super) const NODE: &str = "3d2d9e10555b4ae2a683a8402505e416";
 pub(super) const OTHER_NODE: &str = "3d2d9e10555b4ae2a683a8402505e417";
@@ -31,6 +31,9 @@ impl QueryRead for Reader {
     async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
         self.query(sql, limit).await
     }
+}
+impl TimedQuery for Reader {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
 }
 impl NoticeRead for Reader {
     fn notices(&self) -> u64 {

@@ -41,7 +41,8 @@ pub enum OperationalRead {
     Terminations,
 }
 impl OperationalRead {
-    pub const ALL: &[Self] = &[Self::Database, Self::Resources, Self::Activity, Self::Terminations];
+    /// In the order in which a read asks for them. The first one may need more time than the others.
+    pub const ALL: &[Self] = &[Self::Resources, Self::Database, Self::Activity, Self::Terminations];
     pub const fn source(self) -> &'static str {
         match self {
             Self::Database => "pg_stat_database",

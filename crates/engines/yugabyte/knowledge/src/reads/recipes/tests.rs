@@ -38,6 +38,9 @@ struct Session {
     /// Whether nobody waits for anybody.
     calm: bool,
     sent: Vec<String>,
+    /// The time that a statement got, if it was less than the budget gives, in the order of `sent`.
+    shortened: Vec<Option<std::time::Duration>>,
+    most: Option<std::time::Duration>,
     allowance: QueryAllowance,
 }
 
@@ -57,7 +60,9 @@ impl QueryRead for Session {
     }
 }
 impl TimedQuery for Session {
-    fn shorten_statements(&mut self, _: std::time::Duration) {}
+    fn shorten_statements(&mut self, most: std::time::Duration) {
+        self.most = Some(self.most.map_or(most, |before| before.min(most)));
+    }
 }
 impl NoticeRead for Session {
     fn notices(&self) -> u64 {
@@ -79,12 +84,14 @@ impl SeenStatements for Forgetful {
 
 impl Session {
     fn new(probe: Row, budget: &CollectionBudget) -> Self {
-        Self { probe, crowded: false, calm: false, sent: vec![], allowance: QueryAllowance::of(allowed(budget)) }
+        let allowance = QueryAllowance::of(allowed(budget));
+        Self { probe, crowded: false, calm: false, sent: vec![], shortened: vec![], most: None, allowance }
     }
 
     fn send(&mut self, sql: &str) -> Result<()> {
         self.allowance.charge(1)?;
         self.sent.push(sql.into());
+        self.shortened.push(self.most);
         Ok(())
     }
 
@@ -299,8 +306,9 @@ fn a_read_that_nobody_asked_for_has_short_deadlines_and_counted_questions() {
     for read in REGISTRATIONS {
         read.limit.validate().unwrap();
         let limits = (read.limit.statement_timeout_ms, read.limit.total_timeout_ms);
-        if read.is_guarded() || matches!(read.route, Route::MaintenanceProgress) {
-            assert_eq!(limits, (1_000, 5_000), "{}", read.id);
+        if read.is_guarded() || matches!(read.route, Route::MaintenanceProgress | Route::Operational) {
+            let waits_for_nodes = matches!(read.route, Route::Operational);
+            assert_eq!(limits, if waits_for_nodes { (6_000, 10_000) } else { (1_000, 5_000) }, "{}", read.id);
             counted.push((read.id, read.limit.max_queries, read.limit.max_snapshot_rows));
         } else {
             assert_eq!(read.limit, CollectionBudget::upper_limits(), "{}", read.id);
@@ -309,6 +317,7 @@ fn a_read_that_nobody_asked_for_has_short_deadlines_and_counted_questions() {
     let expected = [
         ("yugabyte.activity", 6, 1000),
         ("yugabyte.maintenance-progress", 10, 1),
+        ("yugabyte.operational", 19, 10_000),
         ("yugabyte.statement-counters", 11, MAX_LISTED),
         ("yugabyte.tables", 8, 10_000),
         ("yugabyte.indexes", 9, 10_000),
@@ -375,6 +384,21 @@ async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
         assert_eq!(state("yb_terminated_queries"), expected);
         assert_eq!(state("pg_stat_database"), whole);
     }
+}
+
+/// A node waits 5 seconds for each other one, and then it says which one hangs.
+#[tokio::test]
+async fn only_the_question_to_all_nodes_may_take_longer_than_a_second() {
+    let limit = Route::Operational.declared().limit.clone();
+    let mut session = Session::new(servers()[0].clone(), &limit);
+    run(Route::Operational, &mut session, limit.clone()).await.unwrap();
+    let asks_all = session.sent.iter().position(|sql| sql.contains("yb_servers_metrics()")).unwrap();
+    assert_eq!(session.shortened[asks_all], None);
+    assert!(limit.statement_timeout_ms > 5_000);
+    // Before it there are only the questions who the server is and which nodes there are.
+    let second = Some(std::time::Duration::from_secs(1));
+    let whole_time: Vec<_> = session.sent.iter().zip(&session.shortened).filter(|(_, most)| **most != second).collect();
+    assert_eq!(whole_time.len(), 8, "{whole_time:#?}");
 }
 
 /// What opens the server's own views and functions, beside those of PostgreSQL.

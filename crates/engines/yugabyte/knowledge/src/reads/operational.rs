@@ -5,13 +5,23 @@ use super::native::{
     metadata::{self, Metadata},
     operational,
 };
-use super::recipes::Registration;
+use super::recipes::{Registration, TELEMETRY};
 use crate::docdb::{self, Population, Visibility, Window};
 use crate::family::rights::ALL_STATS;
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
 use culprit_model::{ErrorCode, Result, SourceFailure};
-use culprit_protocol::{CollectionBudget, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead};
-use std::convert::Infallible;
+use culprit_protocol::{
+    CollectionBudget, SnapshotRecheck, SnapshotRecord, SnapshotScope,
+    text_query::{NoticeRead, TimedQuery},
+};
+use std::{convert::Infallible, time::Duration};
+
+/// The node that answers asks every other one for its processor and memory and waits 5 seconds for each of them, for all at
+/// once. Then it says which one didn't answer. With less time, one node that hangs would cost the whole read, just when its
+/// name matters most. The wait costs nothing, and every other statement gets one second.
+/// <https://github.com/yugabyte/yugabyte-db/blob/2026.1/src/yb/tserver/pg_client_service.cc>
+pub(super) const LIMIT: CollectionBudget =
+    CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 19, ..TELEMETRY };
 
 /// One statement or more for each of the sources, all of them about this node alone.
 pub(super) fn statements(read: &Registration, server: &crate::probe::Probe) -> Result<Vec<String>> {
@@ -68,13 +78,16 @@ impl OperationalCapture {
         Ok(description)
     }
 
-    pub async fn begin(&mut self, reader: &mut impl NoticeRead) -> Result<()> {
+    pub async fn begin(&mut self, reader: &mut (impl NoticeRead + TimedQuery)) -> Result<()> {
         if self.rows.is_some() || !self.scopes.is_empty() {
             return Err(native::invalid());
         }
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
         let mut rows = vec![];
         for &kind in Kind::ALL {
+            if !matches!(kind, Kind::Resources) {
+                reader.shorten_statements(Duration::from_millis(TELEMETRY.statement_timeout_ms.into()));
+            }
             let source = kind.source();
             let notices = reader.notices();
             let own_only = kind.needs() == ALL_STATS && meta.probe.statement_role.is_some();
