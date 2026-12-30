@@ -406,6 +406,8 @@ pub struct Scheduler<N> {
     question_looks: BTreeMap<(String, String), pressure::Looks>,
     /// When each database was last asked in this run what a lock wait can't wait for.
     asked_before_polls: BTreeMap<String, Duration>,
+    /// When other work has to be over for a read that starts although a poll could be too late. The last look ahead says it.
+    other_work_ends: Option<Duration>,
     sequence: u64,
     active: Option<Admission>,
     completed: Option<WorkKey>,
@@ -522,6 +524,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             question_uses: BTreeMap::new(),
             question_looks: BTreeMap::new(),
             asked_before_polls: BTreeMap::new(),
+            other_work_ends: None,
             sequence,
             active: None,
             completed: None,

@@ -199,7 +199,7 @@ impl PeriodicDeadlines<'_> {
     }
 
     /// From when on a read starts although a poll behind it could be too late.
-    fn starts_anyway_at<N>(&self, pending: &ScheduledJob<N>) -> Option<Duration> {
+    pub(super) fn starts_anyway_at<N>(&self, pending: &ScheduledJob<N>) -> Option<Duration> {
         if self.a_poll_is_waiting || self.a_question_is_waiting {
             return None;
         }

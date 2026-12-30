@@ -150,9 +150,17 @@ impl FleetRunner<'_> {
     }
 
     /// The piece that comes before the next read, if there is one.
-    pub(super) fn next_piece(&self, turn: &room::Turn) -> Option<Piece> {
-        let now = self.started.elapsed();
+    pub(super) fn next_piece(&mut self, turn: &room::Turn) -> Option<Piece> {
+        self.between.first()?;
+        let now = self.look_ahead(turn);
         self.between.next(now, |piece, takes| self.has_time_for(piece, takes, turn, now))
+    }
+
+    /// Every piece asks the scheduler how much time it has, and this tells it first which reads don't wait for the polls.
+    fn look_ahead(&mut self, turn: &room::Turn) -> Duration {
+        let now = self.started.elapsed();
+        self.scheduler.look_ahead(now, |job| self.investigations.route_available(job), |due| turn.fits(due));
+        now
     }
 
     /// A poll goes first, and then the way to a question: the analysis of what was just read and the search for what it
@@ -223,6 +231,7 @@ impl FleetRunner<'_> {
             if cancellation.is_cancelled() {
                 break;
             }
+            self.look_ahead(&room::Turn::unknown());
             self.do_piece(piece, is_service, cancellation).await?;
         }
         Ok(())
