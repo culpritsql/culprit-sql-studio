@@ -23,7 +23,6 @@ use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES,
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
 use crate::resources::hyperscale_log_components;
 use crate::resources::pool;
-use crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use crate::rights;
 use crate::safety::streams;
 use crate::safety::{Admission, DeclaredSql, Owner, history, snapshot};
@@ -246,66 +245,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(history::query_store()),
         },
         reader: Reader::QueryHistory,
-    },
-    CaptureRead {
-        id: "mssql.resource-history",
-        version: 4,
-        purpose: RecipePurpose::Baseline,
-        // Approximately an hour, after a failover only what came since.
-        selects: Selects::ResourceHistory { keeps_seconds: 3_600 },
-        subjects: &[RecipeSubject::Database],
-        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
-        sources: &[read_sources::resources::RESOURCES.id, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE],
-        rights: rights::AZURE_STATE,
-        limit: limits::RESOURCE_HISTORY,
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureHistory]),
-            statements: |_, _| Ok(history::database_resources()),
-        },
-        reader: Reader::ResourceHistory,
-    },
-    CaptureRead {
-        id: "mssql.managed-instance-resource-history",
-        version: 2,
-        purpose: RecipePurpose::Investigation,
-        // Approximately 14 days.
-        selects: Selects::ResourceHistory { keeps_seconds: 14 * 86_400 },
-        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
-        editions: &[platform::ENGINE_EDITION_MANAGED_INSTANCE],
-        sources: &[read_sources::resources::MANAGED_INSTANCE_RESOURCES.id],
-        rights: rights::MANAGED_INSTANCE_STATE,
-        limit: limits::MANAGED_INSTANCE,
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::InstanceEpoch]),
-            statements: |_, _| Ok(history::managed_instance()),
-        },
-        reader: Reader::ManagedInstanceHistory,
-    },
-    CaptureRead {
-        id: "mssql.pool-resource-history",
-        version: 2,
-        purpose: RecipePurpose::Baseline,
-        // Approximately 40 minutes.
-        selects: Selects::ResourceHistory { keeps_seconds: 40 * 60 },
-        subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
-        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
-        sources: &[read_sources::resources::POOL_RESOURCES.id],
-        rights: rights::POOL_STATE,
-        limit: limits::RESOURCE_HISTORY,
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::PoolHistory]),
-            statements: |_, _| Ok(history::pool_resources()),
-        },
-        reader: Reader::ResourceHistory,
     },
     CaptureRead {
         id: "mssql.deadlock-history",

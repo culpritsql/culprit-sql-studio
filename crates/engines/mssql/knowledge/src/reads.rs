@@ -45,7 +45,7 @@ use culprit_protocol::{
     activity::{ActivityLock, RequestPoint, RequestSession},
     own_datasets::OwnDatasets,
     saved_scan::ScanUse,
-    scan_sources::ArchiveSources,
+    scan_sources::{ArchiveSources, contains_id},
 };
 
 /// Hands the table to the macro with this name.
@@ -154,6 +154,9 @@ macro_rules! every_read {
                 crate::activity::reads::held::page_targets::FocusedSharedTempdbPageWait => ;
                 crate::resources::reads::counters::InstanceWaitCounters => ;
                 crate::resources::reads::counters::PoolWaitCounters => ;
+                crate::resources::reads::history::ResourceHistory => ;
+                crate::resources::reads::history::PoolResourceHistory => ;
+                crate::resources::reads::history::managed_instance::ManagedInstanceResourceHistory => ;
             }
         }
     };
@@ -509,10 +512,13 @@ pub(crate) const fn outside_archive<const N: usize>(
     }
     let mut read = 0;
     while read < RECIPES.len() {
-        let source = RECIPES[read].sources[0];
-        if !archive.accounts_for(source) {
-            sources[count] = source;
-            count += 1;
+        let mut position = 0;
+        while position < RECIPES[read].sources.len() {
+            if is_outside(&archive, read, position) {
+                sources[count] = RECIPES[read].sources[position];
+                count += 1;
+            }
+            position += 1;
         }
         read += 1;
     }
@@ -524,12 +530,29 @@ pub(crate) const fn count_outside_archive(archive: ArchiveSources) -> usize {
     let mut count = 0;
     let mut read = 0;
     while read < RECIPES.len() {
-        if !archive.accounts_for(RECIPES[read].sources[0]) {
-            count += 1;
+        let mut position = 0;
+        while position < RECIPES[read].sources.len() {
+            if is_outside(&archive, read, position) {
+                count += 1;
+            }
+            position += 1;
         }
         read += 1;
     }
     count
+}
+
+/// Whether the archive has no place for this source of the read, and no read before it has the source too.
+const fn is_outside(archive: &ArchiveSources, read: usize, position: usize) -> bool {
+    let source = RECIPES[read].sources[position];
+    let mut before = 0;
+    while before < read {
+        if contains_id(RECIPES[before].sources, source) {
+            return false;
+        }
+        before += 1;
+    }
+    !archive.accounts_for(source)
 }
 
 #[cfg(test)]

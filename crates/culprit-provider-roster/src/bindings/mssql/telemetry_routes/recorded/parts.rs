@@ -1,6 +1,6 @@
 //! What an answer keeps and names if a login lacks a right that only a part of it needs. The answer with every right
 //! says what has to stay.
-use super::{coverage, row};
+use super::{row, sources};
 use crate::mssql::telemetry::{CollectionDescription, TelemetryRecord};
 use culprit_mssql::reads::Lacking;
 use serde_json::Value;
@@ -19,7 +19,7 @@ const FOUND_OUT: &str = "what the question found out";
 
 impl Seen {
     pub(super) fn in_answer((capture, records): &(CollectionDescription, Vec<TelemetryRecord>)) -> Self {
-        let sources = coverage(capture).iter().map(|source| (source.source.clone(), saved(source)));
+        let sources = sources(capture).into_iter().map(|(name, source)| (name.to_owned(), saved(source)));
         let rows = records.iter().map(|record| {
             let row = row(capture, record);
             ((row.source.to_owned(), row.key), saved(record))

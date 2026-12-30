@@ -1,17 +1,28 @@
 //! One shared resource-history window, inventory and decoder for snapshots and exports.
 pub mod capture;
+use crate::activity::reads::IdentityDetail;
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::local_source::{self, Detail};
+use crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
+use crate::read_sources::resources::{POOL_RESOURCES, RESOURCES};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::resources::database_history as sample;
+use crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use crate::resources::reads::sql;
+use crate::rights;
 use crate::row::NativeRow;
 use crate::row::{invalid_data, text};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::UtcPredicate;
 use chrono::{DateTime, Utc};
 use culprit_model::resources::DataIoAccounting;
 use culprit_model::time::canonical_time;
-use culprit_model::{Result, UtcInstant};
-use culprit_protocol::CollectionStop;
+use culprit_model::{Result, SharedResourceKind, UtcInstant};
+use culprit_protocol::{CollectionBudget, CollectionStop, RecipePurpose, recipes::RecipeSubject};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod inventory;
@@ -20,6 +31,102 @@ pub mod pool;
 pub use inventory::Inventory;
 pub use sample::{Metric, SAMPLE_PERIOD_MS, Sample};
 pub const MAX_RETAINED_SAMPLES: u32 = 10_000;
+
+/// What an Azure SQL database used, one sample every 15 seconds.
+pub struct ResourceHistory;
+/// What an elastic pool used, all of its databases together.
+pub struct PoolResourceHistory;
+
+impl DeclaredRecipe for ResourceHistory {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.resource-history"),
+        version: 4,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
+        rights: rights::AZURE_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(bounded_budget),
+        cost: Cost::Unmeasured("only Azure SQL Database answers it"),
+        repeats: Repeats::AsForEveryEngine,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureHistory]),
+            statements: |_, _| {
+                Ok(vec![
+                    // A readable member proves itself too, because its history says nothing about who read it.
+                    local_source::query(IdentityDetail::AzureDatabase, Detail::Authority),
+                    sql::DATABASE.inventory(),
+                    sql::DATABASE.windowed(),
+                ])
+            },
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![fixture::primary(), fixture::readable_member::recorded()]
+    }
+}
+
+impl OwnRead for ResourceHistory {
+    // Approximately an hour, after a failover only what came since.
+    const SELECTS: Selects = Selects::ResourceHistory { keeps_seconds: 3_600 };
+    const SOURCES: &'static [&'static str] = &[RESOURCES.id, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE];
+    const READER: Reader = Reader::ResourceHistory;
+}
+
+impl DeclaredRecipe for PoolResourceHistory {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.pool-resource-history"),
+        version: 2,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
+        editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
+        rights: rights::POOL_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(bounded_budget),
+        cost: Cost::Unmeasured("only Azure SQL Database answers it"),
+        repeats: Repeats::AsForEveryEngine,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::PoolHistory]),
+            statements: |_, _| Ok(vec![sql::POOL.inventory(), sql::POOL.windowed()]),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![fixture::window_of(fixture::recorded_inventory(), fixture::RECORDED_AT.map(pool::fixture::row))]
+    }
+}
+
+impl OwnRead for PoolResourceHistory {
+    // Approximately 40 minutes.
+    const SELECTS: Selects = Selects::ResourceHistory { keeps_seconds: 40 * 60 };
+    const SOURCES: &'static [&'static str] = &[POOL_RESOURCES.id];
+    const READER: Reader = Reader::ResourceHistory;
+}
+
+fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    // At most eight pages. Each pool page can cost a pressure check, an anchor check and the samples.
+    const PAGES: u32 = 8;
+    const READER_QUERIES: u32 = 8 + 3 * PAGES;
+    const PAGE_BYTES: u32 = 1024 * 1024;
+    CollectionBudget {
+        page_rows: requested.page_rows.min(250),
+        page_bytes: requested.page_bytes.min(PAGE_BYTES),
+        total_bytes: requested.total_bytes.min(PAGES * PAGE_BYTES),
+        max_pages: requested.max_pages.min(PAGES),
+        max_queries: requested.max_queries.min(READER_QUERIES),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
+        total_timeout_ms: requested.total_timeout_ms.min(10_000),
+        ..requested.clone()
+    }
+}
+
 pub struct Window {
     pub from: DateTime<Utc>,
     pub until: DateTime<Utc>,

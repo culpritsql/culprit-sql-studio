@@ -1,16 +1,13 @@
-//! What the six histories send.
-use crate::activity::reads::IdentityDetail;
+//! What the histories send that are still declared elsewhere.
 use crate::deadlock_history::reads::{continued, database, native, system_health as xel};
-use crate::local_source::{self, Detail};
 use crate::query_store::{
     QueryStoreReadMode,
     layout::NativeLayout,
     reads::{catalog_sql, intervals, page_server},
     variants::Availability,
 };
-use crate::resources::managed_instance::sql;
-use crate::resources::reads::{history::managed_instance as managed, sql as resources};
-use crate::resources::{InstancePointClock, instance::pressure::instance_pressure_sql, instance_point_columns};
+use crate::resources::instance::pressure::instance_pressure_sql;
+use crate::resources::reads::sql as resources;
 
 /// The scheduler finds intervals and fetches definitions under the policy of the history, so their statements are here.
 pub(crate) fn query_store() -> Vec<String> {
@@ -58,24 +55,6 @@ pub(crate) fn query_store() -> Vec<String> {
         }
     }
     statements
-}
-
-pub(crate) fn database_resources() -> Vec<String> {
-    vec![
-        // A readable member proves itself too, because its history says nothing about who read it.
-        local_source::query(IdentityDetail::AzureDatabase, Detail::Authority),
-        resources::DATABASE.inventory(),
-        resources::DATABASE.windowed(),
-    ]
-}
-
-pub(crate) fn pool_resources() -> Vec<String> {
-    vec![resources::POOL.inventory(), resources::POOL.windowed()]
-}
-
-pub(crate) fn managed_instance() -> Vec<String> {
-    let layout = managed::Layout::complete();
-    vec![sql::layout(), sql::samples(&layout, &instance_point_columns(InstancePointClock::ManagedInstanceRead))]
 }
 
 pub(crate) fn database_deadlocks() -> Vec<String> {

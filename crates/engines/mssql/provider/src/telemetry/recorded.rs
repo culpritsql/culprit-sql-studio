@@ -393,7 +393,7 @@ fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, Colle
             Product::HyperscaleWithoutPageReads,
             Product::HiddenTier,
         ]),
-        Admission::State(owners) => owners.iter().flat_map(|owner| of_owner(*owner)).collect(),
+        Admission::State(owners) => owners.iter().flat_map(|owner| of_owner(*owner, read.subjects)).collect(),
     };
     // A pool can want another right for the same read than a database of its own.
     let mut declared = parts.iter().flat_map(|part| part.rights).chain(read.rights);
@@ -409,9 +409,12 @@ fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, Colle
     servers
 }
 
-fn of_owner(owner: Owner) -> Vec<(Product, CollectionSubject)> {
+fn of_owner(owner: Owner, subjects: &[RecipeSubject]) -> Vec<(Product, CollectionSubject)> {
     const SERVERS: [Product; 2] = [Product::SqlServer, Product::ManagedInstance];
     match owner {
+        Owner::InstanceEpoch if subjects.contains(&RecipeSubject::Shared(SharedResourceKind::Instance)) => {
+            SERVERS.map(|product| (product, instance_subject())).into()
+        }
         Owner::LocalDatabase | Owner::LocalDatabaseAndLogRates | Owner::InstanceEpoch => {
             SERVERS.map(|product| (product, CollectionSubject::Database)).into()
         }

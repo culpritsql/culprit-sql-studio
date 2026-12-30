@@ -25,7 +25,7 @@ fn single_row_pages(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> fixtures
 }
 
 /// An approved history of a Hyperscale database, whose connection may change before its last read.
-pub(super) fn approved(budget: CollectionBudget, changed: bool) -> fixtures::Reader {
+fn approved(budget: CollectionBudget, changed: bool) -> fixtures::Reader {
     let mut database =
         culprit_model::DatabaseIdentity::server(culprit_mssql_knowledge::ID, "fixture", "fixture.invalid", 1433, None);
     database.incarnation = Some("logical-guid".into());

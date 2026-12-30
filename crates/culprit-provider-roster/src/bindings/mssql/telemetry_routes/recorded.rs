@@ -16,7 +16,7 @@ use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
     native_test_support::scripted::recorded::{Asked, Lacks, Needed, Recorded},
 };
-use culprit_protocol::{DefinitionFields, RecipePurpose, activity::ACTIVITY_TEXTS};
+use culprit_protocol::{DefinitionFields, RecipePurpose, SampleHistoryHeader, activity::ACTIVITY_TEXTS};
 use futures_util::FutureExt;
 use parts::{Seen, found_out};
 use serde_json::Value;
@@ -76,11 +76,21 @@ fn recorded() -> impl Iterator<Item = (&'static CaptureRead, Vec<Recorded>)> {
     DECLARED.iter().map(|read| (read, Recorded::of(read))).filter(|(_, servers)| !servers.is_empty())
 }
 
-/// What the capture says about each of its sources. A read of sessions has one.
-fn coverage(capture: &CollectionDescription) -> &[StateSourceCoverage] {
-    match capture.observation.activity() {
-        Some(sessions) => std::slice::from_ref(&sessions.coverage),
-        None => &capture.observation.snapshot().unwrap().sources,
+/// The sources of an answer. A read of sessions has one. A history that says nothing about its source has all that it was
+/// asked for.
+fn sources(capture: &CollectionDescription) -> Vec<(&str, Option<&StateSourceCoverage>)> {
+    fn named(source: &StateSourceCoverage) -> (&str, Option<&StateSourceCoverage>) {
+        (source.source.as_str(), Some(source))
+    }
+    if let Some(snapshot) = capture.observation.snapshot() {
+        return snapshot.sources.iter().map(named).collect();
+    }
+    if let Some(sessions) = capture.observation.activity() {
+        return vec![named(&sessions.coverage)];
+    }
+    match capture.observation.samples() {
+        Some(SampleHistoryHeader::BoundedSource { coverage, .. }) => vec![named(coverage)],
+        _ => vec![(capture.source.as_str(), None)],
     }
 }
 
@@ -98,15 +108,19 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
         let id = read.id;
         let declared = read.sql.templates(&request(read, &servers[0]).await.budget).unwrap();
         let (mut sent, mut filled, mut masked) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        let all: BTreeSet<_> = read.sources.iter().copied().collect();
+        let mut reported = BTreeSet::new();
         for (server, opened_by) in opened(read, &servers) {
             let on = format!("{id} on {:?} for {opened_by:?}", server.product);
             let request = request(read, server).await;
             let played = play(read, &request, (server, opened_by), None).await;
             let (capture, records) = played.answer.unwrap_or_else(|error| panic!("{on}: {error:?}"));
-            let sources: BTreeSet<_> = coverage(&capture).iter().map(|source| source.source.as_str()).collect();
-            if sources != read.sources.iter().copied().collect() {
+            let sources: BTreeSet<_> = sources(&capture).into_iter().map(|(source, _)| source.to_owned()).collect();
+            // Each server has its own source for a history. A snapshot says also what it didn't get.
+            if capture.observation.samples().is_none() && !sources.iter().map(String::as_str).eq(all.iter().copied()) {
                 wrong.push(format!("{on} reports {sources:?}"));
             }
+            reported.extend(sources);
             let mut asked = played.asked.sent;
             // Some statements are for a login that lacks the right to a part.
             for lacks in server.rights(read).iter().filter(|lacks| matches!(lacks.needed, Needed::ByParts(_))) {
@@ -144,6 +158,9 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
                 assert_eq!(own_key.unwrap(), row.key, "{on}: the row has another key");
                 keeps_its_promises(&on, server, &row, &mut masked, &mut filled);
             }
+        }
+        if !reported.iter().map(String::as_str).eq(all.iter().copied()) {
+            wrong.push(format!("{id} declares {all:?}, and its servers report {reported:?}"));
         }
         for statement in declared.iter().filter(|statement| !sent.contains(*statement)) {
             wrong.push(format!("{id} declares a statement that no server is sent:\n{statement}"));
@@ -302,6 +319,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
         for (server, opened_by) in opened(read, &servers) {
             // Both answers are to one question.
             let request = request(read, server).await;
+            let whole = play(read, &request, (server, opened_by), None).await.answer.unwrap();
             for lacks in server.rights(read) {
                 let on = format!("{} on {:?} for {opened_by:?} without {}", read.id, server.product, lacks.right);
                 let played = play(read, &request, (server, opened_by), Some(&lacks)).await;
@@ -313,8 +331,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                 withheld += 1;
                 if let Needed::ByParts(parts) = &lacks.needed {
                     never_played.retain(|other| !parts.iter().any(|part| std::ptr::eq(*other, *part)));
-                    let whole =
-                        Seen::in_answer(&play(read, &request, (server, opened_by), None).await.answer.unwrap());
+                    let whole = Seen::in_answer(&whole);
                     let declared: Vec<_> = parts.iter().flat_map(|part| part.lacks).copied().collect();
                     let missing = match &played.answer {
                         Ok(answer) => {
@@ -334,16 +351,17 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                     Err(error) if !names(&error, &lacks) => wrong.push(format!("{on} fails with {error:?}")),
                     Err(error) if stops_remaining_reads(&error) => wrong.push(format!("{on} stops the other reads")),
                     // The host shows the refused read with its right. What its other sources answered would be lost.
-                    Err(_) if matches!(lacks.needed, Needed::ByTheRead) && read.sources.len() > 1 => {
+                    Err(_) if matches!(lacks.needed, Needed::ByTheRead) && sources(&whole.0).len() > 1 => {
                         wrong.push(format!("{on} fails and loses its other sources"));
                     }
                     Err(_) => {}
                     Ok((capture, _)) => {
-                        let gaps = coverage(&capture).iter().filter(|source| !source.complete_scope);
+                        let sources: Vec<_> = sources(&capture).into_iter().filter_map(|(_, source)| source).collect();
+                        let gaps = sources.iter().filter(|source| !source.complete_scope);
                         let gaps: Vec<_> = gaps.map(|source| source.missing_right.as_ref()).collect();
                         let named = |right: &Option<&MissingRight>| matches!(right, Some(MissingRight::Named { rights }) if has(rights, &lacks));
                         if gaps.is_empty() || !gaps.iter().all(named) {
-                            wrong.push(format!("{on} reports {:?}", coverage(&capture)));
+                            wrong.push(format!("{on} reports {sources:?}"));
                         }
                     }
                 }

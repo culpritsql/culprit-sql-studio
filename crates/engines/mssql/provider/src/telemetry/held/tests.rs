@@ -5,7 +5,6 @@ use crate::local_source;
 use crate::resources::test_support::FakeRead;
 use crate::telemetry::frozen::tests as frozen;
 use crate::telemetry::history_tests::declared as history;
-use crate::telemetry::resources::declared as resources;
 use crate::telemetry::streamed::tests::declared as streamed;
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::{
@@ -101,12 +100,14 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         | Reader::CurrentExecutionProfile
         | Reader::CurrentRequestWork
         | Reader::LocalPoint
+        | Reader::ManagedInstanceHistory
         | Reader::PageHolders
         | Reader::PagePopulation
         | Reader::PageWriters
         | Reader::Processors
         | Reader::ReadableSecondaryRecovery
         | Reader::RequestMemory
+        | Reader::ResourceHistory
         | Reader::TaskSpace
         | Reader::WorkerStarvation => unreachable!("the Provider Roster plays what it recorded"),
         Reader::AgentJobs => frozen::agent_jobs(read).await,
@@ -115,9 +116,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::Replication => frozen::replication(read).await,
         Reader::Cleanup => frozen::cleanup(read).await,
         Reader::Deadlocks => history::deadlocks(read, shared).await,
-        Reader::ManagedInstanceHistory => resources::managed_instance(read).await,
         Reader::QueryHistory => history::query_store(read).await,
-        Reader::ResourceHistory => resources::resources(read, shared).await,
         Reader::Cache(kind) => streamed::cache(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,
         Reader::Operational => frozen::operational::operational(read).await,

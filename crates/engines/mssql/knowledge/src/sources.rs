@@ -366,7 +366,6 @@ const OTHERS: &[&str] = &[
     crate::replication::MSSQL_REPLICATION_STATE_SOURCE,
     crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE,
     crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE,
-    crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
     crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE,
 ];
 

@@ -3,27 +3,8 @@ use super::CaptureLimit;
 use culprit_protocol::CollectionBudget;
 
 pub const DATABASE_DEADLOCKS: CaptureLimit = CaptureLimit::Source(database_deadlocks);
-pub const MANAGED_INSTANCE: CaptureLimit = CaptureLimit::Inclusive(crate::resources::managed_instance::bounded_budget);
-pub const RESOURCE_HISTORY: CaptureLimit = CaptureLimit::Source(resource_history);
 pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
 pub const SHARED_DEADLOCKS: CaptureLimit = CaptureLimit::Source(shared_deadlocks);
-
-fn resource_history(requested: &CollectionBudget) -> CollectionBudget {
-    // At most eight pages. Each pool page can cost a pressure check, an anchor check and the samples.
-    const PAGES: u32 = 8;
-    const READER_QUERIES: u32 = 8 + 3 * PAGES;
-    const PAGE_BYTES: u32 = 1024 * 1024;
-    CollectionBudget {
-        page_rows: requested.page_rows.min(250),
-        page_bytes: requested.page_bytes.min(PAGE_BYTES),
-        total_bytes: requested.total_bytes.min(PAGES * PAGE_BYTES),
-        max_pages: requested.max_pages.min(PAGES),
-        max_queries: requested.max_queries.min(READER_QUERIES),
-        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
-        total_timeout_ms: requested.total_timeout_ms.min(10_000),
-        ..requested.clone()
-    }
-}
 
 pub(super) fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
     use crate::operations::reads::cleanup::{MAX_READER_QUERIES, MAX_RECORDS};

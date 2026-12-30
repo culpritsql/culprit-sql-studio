@@ -36,10 +36,6 @@ fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
         "mssql.query-history" => {
             vec![query_history::empty_replies(), query_history::boxed::complete_replies(3, true, vec![], vec![])]
         }
-        "mssql.resource-history" => vec![under_load(resources::database::replies(), 2, query_history::pressure())],
-        "mssql.pool-resource-history" => {
-            vec![under_load(resources::pool::replies(), 2, scripted::pool_pressure("2020-01-01T06:02:00Z"))]
-        }
         "mssql.deadlock-history" => vec![events::quiet_replies(false)],
         "mssql.system-health-deadlocks" => vec![events::quiet_replies(true)],
         "mssql.settings" => vec![points::azure_settings_replies(), points::boxed_settings_replies()],
@@ -83,7 +79,10 @@ pub(super) fn request(recipe: &RecipeDescriptor, subject: CollectionSubject) -> 
             TelemetryCollection::QueryHistory => {
                 CollectionSelection::QueryHistory { from, until: "2020-01-01T07:00:00Z".into() }
             }
-            TelemetryCollection::ResourceHistory => CollectionSelection::ResourceHistory { from, until },
+            // They are recorded, and nobody asks a server for later samples than it has.
+            TelemetryCollection::ResourceHistory => {
+                CollectionSelection::ResourceHistory { from: "2020-01-01T05:59:00Z".into(), until: from }
+            }
             TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until, after: None },
             TelemetryCollection::Activity => CollectionSelection::plain_activity(),
             TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),

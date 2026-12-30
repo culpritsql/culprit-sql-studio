@@ -60,11 +60,6 @@ fn pool_replies(anchor: Rec) -> FakeRead {
     ])
 }
 
-/// The approved history of a pool that stays the same.
-pub(super) fn approved(budget: CollectionBudget) -> fixtures::Reader<PoolScope> {
-    scheduled_pool(pool_replies(identity_row()), budget, || true)
-}
-
 #[tokio::test]
 async fn automatic_pool_history_requires_fresh_pool_pressure_before_inventory() {
     for (sample, reason) in [
