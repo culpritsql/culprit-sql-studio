@@ -53,7 +53,6 @@ macro_rules! declare_datasets {
             PageWaitWriters,
             PageTaskHolders,
             QueryCompilation,
-            CompilerAdmission,
             CachedRuntime,
             CachedDefinitions,
             // The reads of the table.

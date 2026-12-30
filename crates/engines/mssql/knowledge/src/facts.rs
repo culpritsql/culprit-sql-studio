@@ -15,7 +15,6 @@ use crate::plan_cache::memory::CacheEntryMemoryFocus;
 use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead};
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::reads::{every_read, facts_of_reads, scopes_of_reads, selections_of_reads};
-use crate::request_work::compiler::CompilerWaiterObservation;
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::page_waits::focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
 use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
@@ -34,7 +33,6 @@ use crate::resources::space::MssqlOperationalSpace;
 use crate::suspect_pages::SuspectPageSample;
 use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
-use culprit_model::redact::public;
 use culprit_model::resources::FileIoCounters;
 use culprit_protocol::{
     capture_history::RecordedRead, captured_snapshot::CapturedSnapshotRead, settings::SettingObservation,
@@ -177,7 +175,6 @@ macro_rules! declare_facts {
             MssqlQueryCompilation(Box<MssqlQueryCompilation>),
             HyperscaleLogComponent(Box<HyperscaleLogComponent>),
             MssqlCachedRuntime(Box<CachedStatementRuntime>),
-            CompilerWaiter(Box<CompilerWaiterObservation<Request>>),
             PageWait(Box<PageWaitObservation<Request>>),
             PageWaitWriters(Box<PageWaitWriterObservation<Request>>),
             PageTaskHolders(Box<PageTaskHolderObservation<Request>>),
@@ -464,7 +461,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             facts_of_reads!() => {}
             Self::ExecutionGrant(grant) => definitions::request(fields, grant.request.as_ref()),
             Self::PageWait(wait) => definitions::request(fields, Some(&wait.request)),
-            Self::CompilerWaiter(waiter) => definitions::request(fields, Some(&waiter.request)),
             Self::PageTaskHolders(holders) => holders.record_definitions(fields),
             Self::PageWaitWriters(writers) => writers.record_definitions(fields),
             Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
@@ -596,7 +592,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlInstanceResources(point) => point.key(),
             Self::HyperscaleLogComponent(point) => point.key(),
             Self::MssqlCachedRuntime(runtime) => runtime.context.identity.row_name().map(RowName::into_text),
-            Self::CompilerWaiter(waiter) => waiter.key(),
             Self::PageWait(obs) => obs.key(),
             Self::PageWaitWriters(obs) => obs.key(),
             Self::PageTaskHolders(obs) => obs.key(),
@@ -739,7 +734,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlQueryCompilation(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
-            | Self::CompilerWaiter(_)
             | Self::PageWait(_)
             | Self::PageWaitWriters(_)
             | Self::PageTaskHolders(_)
@@ -804,11 +798,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::CompilerWaiter(waiter) => {
-                let CompilerWaiterObservation { observed_at, request } = waiter.as_mut();
-                public(observed_at);
-                request.redact_for_grammar(grammar);
-            }
             Self::PageWait(obs) => obs.redact_for_grammar(grammar),
             Self::PageWaitWriters(obs) => obs.redact(),
             Self::PageTaskHolders(obs) => obs.redact_for_grammar(grammar),
@@ -1147,8 +1136,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
-            | Self::MssqlAgentContext(_)
-            | Self::CompilerWaiter(_) => MeasurementScope::Server,
+            | Self::MssqlAgentContext(_) => MeasurementScope::Server,
             _ => MeasurementScope::Database,
         }
     }
@@ -1192,9 +1180,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
                     && point.is_valid()
             }
             Self::MssqlCachedRuntime(runtime) => runtime.is_valid(),
-            Self::CompilerWaiter(waiter) => {
-                source == crate::read_sources::query_store::COMPILATION_GATEWAYS.id && waiter.is_valid()
-            }
             Self::PageWait(obs) => obs.source == source && obs.is_valid(),
             Self::PageWaitWriters(obs) => obs.page.as_ref().is_none_or(|page| page.source == source) && obs.is_valid(),
             Self::PageTaskHolders(obs) => obs.page.as_ref().is_none_or(|page| page.source == source) && obs.is_valid(),

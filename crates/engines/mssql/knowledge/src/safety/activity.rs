@@ -86,13 +86,6 @@ fn request_fields(page_servers: &[Availability]) -> impl Iterator<Item = sql::Re
 const SQL_SERVER_2012: sql::RequestFields =
     sql::RequestFields { page_server_reads: Availability::NotApplicable, statement_names: false };
 
-pub(crate) fn compiler(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, pages::sql::focused_observation);
-    statements.push(crate::request_work::compiler::GATEWAY_SQL.to_owned());
-    statements.push(statement_texts::query());
-    statements
-}
-
 pub(crate) fn request_memory() -> Vec<String> {
     let [database, instances @ ..] = memory::fields::Layout::declared_layouts();
     let mut statements = Vec::new();
@@ -113,7 +106,7 @@ pub(crate) fn request_memory() -> Vec<String> {
 }
 
 /// Azure SQL Database is asked for the request in the plain form too. The proof around the read names the database.
-fn page_requests(admission: Admission, build: fn(IdentityDetail, Availability) -> String) -> Vec<String> {
+pub(crate) fn page_requests(admission: Admission, build: fn(IdentityDetail, Availability) -> String) -> Vec<String> {
     page_servers(admission).iter().map(|&availability| build(IdentityDetail::Endpoint, availability)).collect()
 }
 

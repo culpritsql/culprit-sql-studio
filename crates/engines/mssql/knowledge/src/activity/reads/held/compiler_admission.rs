@@ -11,8 +11,10 @@ use culprit_model::{Error, ErrorCode, Result, SharedResourceIdentity};
 use culprit_protocol::activity::ActivityWaitClass;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
 
+mod declared;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+pub use declared::{CompilerAdmission, SharedCompilerAdmission};
 
 impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn capture_focused_compiler_admission(

@@ -8,7 +8,6 @@ use crate::telemetry::history_tests::declared as history;
 use crate::telemetry::resources::declared as resources;
 use crate::telemetry::streamed::tests::declared as streamed;
 use culprit_model::SharedResourceIdentity;
-use culprit_mssql_knowledge::activity::reads::held::fixture::{details, waiter_row};
 use culprit_mssql_knowledge::{
     activity::reads::held::telemetry::{
         pages::{HolderRequest, WriterRequest},
@@ -16,7 +15,7 @@ use culprit_mssql_knowledge::{
     },
     capture_recipes::{self, DECLARED},
     reads::Tried,
-    request_work::compiler::{CompilerLookup, CompilerRead, reads::fixture as gateways},
+    request_work::compiler::CompilerLookup,
 };
 use culprit_protocol::{SourcePartition, recipes::RecipeSubject, request_work::RequestOrigin};
 use futures_util::FutureExt;
@@ -86,28 +85,6 @@ async fn instance(server: Server) -> (SharedResourceIdentity, SourcePartition) {
     (instance.identity.clone(), SourcePartition::InstanceLocal { member: Some(instance.identity), epoch })
 }
 
-async fn compiler_lookup(server: Server, shared: bool) -> CompilerLookup {
-    let owner = owner(server).await;
-    let read = owner.completed(&owner).unwrap();
-    let original = crate::activity::rows::record(&server.reports(&waiter_row())).unwrap().unwrap().facts;
-    CompilerLookup {
-        origin: RequestOrigin {
-            target: &read.target,
-            partition: &read.partition,
-            database_writable: read.database_writable,
-            observed_at: &read.observed_from,
-            actor: &original.key,
-            statement_identity: original.statement_identity.as_ref(),
-            code: original.code.as_ref().map(|code| &code.identity),
-        }
-        .into_owned(),
-        epoch: read.partition.native_epoch().unwrap().to_owned(),
-        query_hash: original.query_hash.clone(),
-        shared: if shared { Some(instance(server).await) } else { None },
-        ran: None,
-    }
-}
-
 /// Run a held read's script on every server that the row admits.
 async fn held(read: &CaptureRead, script: impl AsyncFn(Server) -> Vec<Captured>) -> Vec<Captured> {
     let mut captured = Vec::new();
@@ -134,6 +111,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::BackupHistory
         | Reader::BlockingStatements
         | Reader::CacheEntryMemory
+        | Reader::CompilerAdmission
         | Reader::CurrentExecutionProfile
         | Reader::CurrentRequestWork
         | Reader::ReadableSecondaryRecovery
@@ -153,19 +131,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::ResourceHistory => resources::resources(read, shared).await,
         Reader::Cache(kind) => streamed::cache(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,
-        Reader::CompilerAdmission => {
-            held(read, async |server| {
-                let answers: Vec<Answer> = vec![
-                    (&["sys.dm_exec_query_optimizer_memory_gateways"], vec![gateways::row()]),
-                    (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
-                    (&["sys.dm_exec_requests"], vec![server.reports(&waiter_row())]),
-                ];
-                let lookup = compiler_lookup(server, shared).await;
-                let sources = |frame: &CompilerRead| vec![frame.coverage().unwrap().source];
-                vec![capture(read, lookup, server.answering(answers), sources).await]
-            })
-            .await
-        }
         Reader::Counters => frozen::counters(read).await,
         Reader::LocalPoint => frozen::local_point(read).await,
         Reader::Operational => frozen::operational::operational(read).await,

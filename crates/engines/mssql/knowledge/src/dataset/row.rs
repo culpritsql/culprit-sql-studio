@@ -75,14 +75,6 @@ pub(super) fn row(dataset: MssqlDataset) -> DatasetFacts {
 fn written_here(dataset: MssqlDataset) -> DatasetFacts {
     match dataset {
         datasets_of_reads!() => unreachable!("the read has them"),
-        MssqlDataset::CompilerAdmission => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::NeedsInput,
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-        },
         MssqlDataset::ColumnstoreRowgroups | MssqlDataset::FullTextPopulations => DatasetFacts {
             streams: SAMPLES,
             plain_subject: PlainSubject::Nobody,

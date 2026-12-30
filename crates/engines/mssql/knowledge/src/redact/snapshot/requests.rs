@@ -128,7 +128,6 @@ where
             | Self::MssqlQueryCompilation(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
-            | Self::CompilerWaiter(_)
             | Self::PageWait(_)
             | Self::PageWaitWriters(_)
             | Self::PageTaskHolders(_)

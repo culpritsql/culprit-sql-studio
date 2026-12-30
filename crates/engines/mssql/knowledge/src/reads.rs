@@ -104,6 +104,8 @@ macro_rules! every_read {
                 CacheEntryMemory = crate::plan_cache::reads::cache_entry_memory::CacheEntryMemory
                     => MssqlCacheEntryMemory(crate::plan_cache::memory::MssqlCacheEntryMemory);
                 BlockingStatements = crate::activity::blocking::statements::ChainStatements => ;
+                CompilerAdmission = crate::activity::reads::held::compiler_admission::CompilerAdmission
+                    => CompilerWaiter(crate::request_work::compiler::CompilerWaiterObservation<Request>);
             }
             shared {
                 crate::activity::reads::held::current_request_work::CurrentRequestWork
@@ -113,6 +115,7 @@ macro_rules! every_read {
                         culprit_protocol::activity::ActivityRequestFocus<Request>,
                         crate::replication::recovery::MssqlRecoveryEndpoint
                     >);
+                crate::activity::reads::held::compiler_admission::SharedCompilerAdmission => ;
             }
         }
     };

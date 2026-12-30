@@ -6,8 +6,8 @@ use super::limits;
 use super::uses::Most::{AtMost, StatedNone};
 use super::{CaptureLimit, Uses};
 use crate::activity::blocking;
+use crate::activity::reads::held::page_targets::holders;
 use crate::activity::reads::held::telemetry::participants;
-use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
 use crate::catalog::reads::{columnstore_rowgroups, full_text_populations};
@@ -362,44 +362,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(history::system_health()),
         },
         reader: Reader::Deadlocks,
-    },
-    CaptureRead {
-        id: "mssql.focused-compiler-admission",
-        version: 6,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::CompilationAdmission),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[sources::COMPILATION_GATEWAYS.name],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(resources::compiler_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Activity),
-            statements: |admission, _| Ok(activity::compiler(admission)),
-        },
-        reader: Reader::CompilerAdmission,
-    },
-    CaptureRead {
-        id: "mssql.focused-shared-compiler-admission",
-        version: 6,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::CompilationAdmission),
-        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
-        editions: &[],
-        sources: &[sources::COMPILATION_GATEWAYS.name],
-        rights: rights::INSTANCE_STATE,
-        limit: CaptureLimit::Source(resources::compiler_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::Endpoint(Detail::Activity),
-            statements: |admission, _| Ok(activity::compiler(admission)),
-        },
-        reader: Reader::CompilerAdmission,
     },
     CaptureRead {
         id: "mssql.page-wait-targets",
