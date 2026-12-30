@@ -1,7 +1,6 @@
 use super::*;
 use crate::row::{NativeRow, Val};
 use crate::session::scripted::FakeRead;
-use culprit_model::t;
 
 /// OBJECT_NAME waits for an object that somebody is changing, and one of them would cost every lock of the list. SQL
 /// Server lists all of its locks for each read of them.
@@ -37,7 +36,6 @@ async fn a_list_of_locks_that_was_not_read_is_not_an_empty_one() {
     let row = |list: &str, session: Val| {
         NativeRow::of(&[
             ("list", Val::Text(list.into())),
-            ("locks_held", Val::Int(300_000)),
             ("cpu_ms", Val::Int(400)),
             ("session_id", session),
             ("mode", Val::Text("X".into())),
@@ -51,9 +49,6 @@ async fn a_list_of_locks_that_was_not_read_is_not_an_empty_one() {
     let waiting = read(vec![row("read", Val::Text("61".into())), row("read", Val::Text("61".into()))]).await.unwrap();
     assert_eq!(waiting.cost.cpu_ms, Some(400), "Live rests for as long as that asks for");
     assert_eq!(waiting.waits.iter().map(|wait| wait.session.as_str()).collect::<Vec<_>>(), ["61"]);
-    for (list, message) in
-        [("too-long", t!("provider.mssql.locks.too_many")), ("unknown", t!("provider.mssql.locks.not_counted"))]
-    {
-        assert_eq!(read(vec![row(list, Val::Null)]).await.unwrap_err().message, message);
-    }
+    let refused = read(vec![row("refused", Val::Null)]).await.unwrap_err();
+    assert!(refused.hint.unwrap().contains("##MS_ServerStateReader##"), "the right in an elastic pool");
 }

@@ -9,10 +9,7 @@
 //!
 //! The list of locks shows whose lock it is. Without it, the session can also hold the lock through an open cursor.
 use super::{decode_statement_identity, mssql_module_of_handle};
-use crate::activity::locks::{
-    MssqlObjectLockMode,
-    list::{LockList, MAX_LISTED_LOCKS},
-};
+use crate::activity::locks::{MssqlObjectLockMode, list::LockList};
 use crate::row::{
     NativeRow, boolean, integer, invalid_data, only, optional_boolean, optional_integer, optional_text, text,
 };
@@ -38,7 +35,6 @@ pub struct LockTakers {
     pub takers: Vec<LockTaker>,
     /// The lock of each head that is in the way of the one that the waiting request asked for, if SQL Server listed it.
     pub held: Vec<Option<MssqlObjectLockMode>>,
-    pub list: LockList,
     /// When SQL Server gave these answers, by its own clock. `None` if it gave none.
     pub read_at: Option<String>,
     /// Why there is no answer for any of them.
@@ -48,7 +44,7 @@ pub struct LockTakers {
 impl LockTakers {
     pub fn unread(heads: usize, reason: UnknownTaker) -> Self {
         let takers = vec![LockTaker::Unknown(reason); heads];
-        Self { takers, held: vec![None; heads], list: LockList::Unknown, read_at: None, failed: None }
+        Self { takers, held: vec![None; heads], read_at: None, failed: None }
     }
 }
 
@@ -309,7 +305,7 @@ pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]
     if asked.is_empty() {
         return Ok(found);
     }
-    let mut parameters = vec![SqlParameter::Integer(i64::try_from(MAX_LISTED_LOCKS).map_err(|_| invalid_data())?)];
+    let mut parameters = Vec::with_capacity(MAX_LOCK_HEADS * sql::HEAD.len());
     for index in &asked {
         parameters.extend(heads[*index].parameters(*index)?);
     }
@@ -332,7 +328,6 @@ pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]
         let rows = rows.iter().filter(of_head).cloned().collect::<Vec<_>>();
         found.takers[index] = match only(&rows).and_then(Look::read) {
             Ok(look) => {
-                found.list = look.list;
                 found.held[index] = look.in_the_way(&heads[index]);
                 let taker = look.taker(&heads[index]).unwrap_or_else(LockTaker::Unknown);
                 found.read_at = Some(look.at);

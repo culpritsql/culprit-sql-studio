@@ -2021,6 +2021,15 @@ longest time that such a follow-up took since the last start, and a quarter more
 limit counts, and the polls can go first. In simulated hours with up to three databases in a pool it started within 10
 seconds of its poll.
 
+On SQL Server this follow-up also lists the locks of the server, and SQL Server needs longer for that the more locks it
+holds. One incident asks for that list three times at most, and each of these statements has a time limit of one second.
+When the limit is over, the collector waits a quarter of a second for the answer and then tells SQL Server to stop. So a
+list costs at most that time and what SQL Server needs to stop. The first statement asks which statement took the lock. The
+other two look at the queue behind a schema lock, which Culprit only does on SQL Server 2022 Enterprise, and the last one is
+left out if the one before it ran out of time. An incident whose list ran out of time says so and what is missing because of
+it, and doesn't ask for it again. Only if the whole follow-up fails, for example because the connection is lost, is it asked
+again, after a minute at the earliest and only while the request still waits.
+
 All reads of a collector share one slot, so its polls also decide whether a follow-up fits. A follow-up of 15 seconds
 needs a gap of 24 seconds: 5 to start, 15 to read, 2 to stop and 2 of rest before the next poll. With 3 seconds for a
 poll and 2 of rest after it, there is room for about 7 polls a minute or 55 in five minutes. A database with an

@@ -23,10 +23,9 @@ pub fn asks_about_heads(sql: &str) -> bool {
 
 /// The heads that a question names, each by its columns in the statement.
 pub fn heads_asked_about(parameters: &[SqlParameter]) -> Vec<BTreeMap<&'static str, &SqlParameter>> {
-    let [_, heads @ ..] = parameters else { panic!("the most locks and the heads") };
-    assert_eq!(heads.len(), MAX_LOCK_HEADS * sql::HEAD.len());
+    assert_eq!(parameters.len(), MAX_LOCK_HEADS * sql::HEAD.len());
     let columns = || sql::HEAD.iter().map(|(name, ..)| *name);
-    let heads = heads.chunks(sql::HEAD.len()).map(|head| columns().zip(head).collect::<BTreeMap<_, _>>());
+    let heads = parameters.chunks(sql::HEAD.len()).map(|head| columns().zip(head).collect::<BTreeMap<_, _>>());
     heads.filter(|head| *head["session_id"] != SqlParameter::NullInteger).collect()
 }
 
@@ -60,7 +59,6 @@ pub fn row(ordinal: i64, line: &Value) -> NativeRow {
     ];
     for column in [
         "list",
-        "locks_held",
         "all_visible",
         "clr_enabled",
         "still_runs",

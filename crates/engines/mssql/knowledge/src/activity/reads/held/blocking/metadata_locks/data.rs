@@ -160,8 +160,6 @@ impl Snapshot {
         match self.list {
             _ if !self.visible => MssqlObjectLockAvailability::PermissionDenied,
             LockList::Refused => MssqlObjectLockAvailability::PermissionDenied,
-            LockList::TooLong { .. } => MssqlObjectLockAvailability::TooManyLocks,
-            LockList::Unknown => MssqlObjectLockAvailability::Unavailable,
             LockList::Read if self.entries.len() > self.limit as usize => MssqlObjectLockAvailability::Limited,
             LockList::Read => MssqlObjectLockAvailability::Observed,
         }

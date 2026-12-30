@@ -126,7 +126,7 @@ async fn answer(line: &Value) -> LockTaker {
 }
 /// The same look on a server that has too many locks to list.
 fn without_the_list(mut line: Value) -> Value {
-    line["look"]["list"] = json!("too-long");
+    line["look"]["list"] = json!("refused");
     line["look"]["cursors"] = line["cursors"].clone();
     line["locks"] = json!([]);
     line
@@ -271,7 +271,8 @@ async fn clr_code_stays_in_question_without_the_start_of_a_request() {
 fn an_error_about_the_start_of_a_request_costs_nothing_else() {
     let sql = sql::query();
     let parts = sql.split("BEGIN TRY").collect::<Vec<_>>();
-    let [_, _, facts, parameters, kind, start] = parts.as_slice() else { panic!("{} parts", parts.len()) };
+    let [_, list, facts, parameters, kind, start] = parts.as_slice() else { panic!("{} parts", parts.len()) };
+    assert!(list.contains("INSERT @lock"));
     assert!(facts.contains("INSERT @fact") && parameters.contains("dm_exec_sql_text"));
     assert!(kind.contains("dm_exec_procedure_stats") && !kind.contains("dm_exec_input_buffer"));
     let (tried, caught) = start.split_once("END TRY").unwrap();
@@ -326,21 +327,6 @@ async fn without_the_list_a_hidden_cursor_leaves_a_doubt() {
     assert_eq!(answer(&hidden).await, LockTaker::Unknown(UnknownTaker::OpenCursor), "a cursor that is seen counts");
     let ended = changed("named_as_blocker", json!(false));
     assert_eq!(answer(&ended).await, LockTaker::Unknown(UnknownTaker::WaitEnded));
-}
-
-#[tokio::test]
-async fn the_answer_says_what_became_of_the_list() {
-    for (list, held, expected) in [
-        ("read", json!(43), LockList::Read),
-        ("refused", Value::Null, LockList::Refused),
-        ("too-long", json!(250_001), LockList::TooLong { held: 250_001 }),
-        ("unknown", Value::Null, LockList::Unknown),
-    ] {
-        let mut line = with("1c", "list", json!(list));
-        line["look"]["locks_held"] = held;
-        let mut reader = FakeRead::new(vec![Ok(vec![row(0, &line)])]);
-        assert_eq!(lock_takers(&mut reader, &[head(&line).unwrap()]).await.unwrap().list, expected);
-    }
 }
 
 #[tokio::test]
@@ -507,7 +493,6 @@ async fn one_query_asks_about_all_heads_and_about_each_session_once() {
     assert!(answers[2..13].iter().all(|answer| *answer == FROM_LOCKS), "{answers:?}");
     assert_eq!(answers[13], LockTaker::Unknown(UnknownTaker::NotAsked), "one more than a read asks about");
     let [call] = &reader.calls[..] else { panic!("one query") };
-    assert_eq!(call.parameters[0], SqlParameter::Integer(250_000));
     let asked = heads_asked_about(&call.parameters);
     let sessions = asked.iter().map(|head| head["session_id"].clone()).collect::<Vec<_>>();
     assert_eq!(sessions, (57..69).map(SqlParameter::Integer).collect::<Vec<_>>());
@@ -559,13 +544,12 @@ fn a_head_without_a_statement_is_not_asked_about() {
 }
 
 #[test]
-fn the_locks_are_listed_once_and_only_after_the_counter() {
+fn the_locks_are_listed_once_and_each_request_is_looked_at_before_and_after() {
     let sql = sql::query();
     assert_eq!(sql.matches("sys.dm_tran_locks").count(), 1);
     let place = |part: &str| sql.find(part).unwrap_or_else(|| panic!("{part}"));
-    assert!(place("Lock Blocks") < place("IF @held<=@most") && place("IF @held<=@most") < place("sys.dm_tran_locks"));
     // The request is looked at before the first view that is about its transaction, and again after the last.
-    assert!(place("INSERT @request") < place("Lock Blocks") && place("INSERT @fact") < place("AS still_runs"));
+    assert!(place("INSERT @request") < place("sys.dm_tran_locks") && place("INSERT @fact") < place("AS still_runs"));
     assert!(place("INSERT @cursor") < place("AS still_runs") && place("INSERT @fact") < place("AS still_idle"));
 }
 

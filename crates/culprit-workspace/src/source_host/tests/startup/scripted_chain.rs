@@ -275,7 +275,6 @@ impl Chain {
             ("ordinal", Val::Int(ordinal)),
             ("read_at", read_at.clone()),
             ("list", text("read")),
-            ("locks_held", Val::Int(6_266)),
             ("all_visible", Val::Bool(true)),
             ("clr_enabled", Val::Int(0)),
             ("started", text("not-asked")),
@@ -340,7 +339,6 @@ fn not_visible(ordinal: i64, read_at: &Val) -> NativeRow {
     ];
     let unknown = [
         "requests",
-        "locks_held",
         "command",
         "nest_level",
         "transaction_name",

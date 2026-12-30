@@ -182,9 +182,47 @@ async fn a_right_that_is_missing_has_the_name_that_each_platform_gives_it() {
     });
     let sessions = vec![waiting(42, 55, "LCK_M_X", Some(ROW)), running(55)];
     let (read, _) = follow_up(sessions, vec![Ok(vec![]), Ok(vec![hidden])]).await;
-    let refusal = SourceRefusal::missing_right(rights::STATE);
+    let refusal = SourceRefusal::missing_right(rights::SERVER_STATE);
     let reason = DerivedUnproven::Refused { refusal };
     assert_eq!(lock_of(&read.answers, "55"), Some(&LockTaker::Unknown { reason }));
+}
+
+/// Here a login has rights on its own database only. Microsoft asks for a role on the server before it shows locks.
+/// Whatever SQL Server shows without that role is used, and the rest has the name of the role.
+#[tokio::test]
+async fn in_an_elastic_pool_only_what_is_hidden_is_missing() {
+    let in_a_pool = |case: &str, list: &str| {
+        look(case, |line| {
+            line["look"]["list"] = json!(list);
+            line["look"]["all_visible"] = json!(false);
+            line["has_service_broker"] = json!(false);
+            for hidden in ["event_type", "sent_as_such"] {
+                line["look"][hidden] = Value::Null;
+            }
+            line["started"] = json!("not-asked");
+            if list == "refused" {
+                line["locks"] = json!([]);
+                line["look"]["named_as_blocker"] = json!(true);
+            }
+        })
+    };
+    let taker = async |blocker: NativeRow, look| {
+        let sessions = vec![waiting(42, 55, "LCK_M_X", Some(ROW)), blocker];
+        let (read, _) = follow_up(sessions, vec![Ok(vec![]), Ok(vec![look])]).await;
+        assert_eq!(read.missing, [], "the question itself was answered");
+        lock_of(&read.answers, "55").cloned().unwrap()
+    };
+    let listed = DerivedLockBasis::ServerListed;
+    assert_eq!(taker(running(55), in_a_pool("1a", "read")).await, LockTaker::Statement { basis: listed });
+    assert_eq!(taker(running(55), in_a_pool("1a", "refused")).await, LockTaker::ProbablyStatement);
+    assert_eq!(taker(owner(), in_a_pool("8v", "read")).await, LockTaker::LastRequest { basis: listed });
+    let LockTaker::Unknown { reason: DerivedUnproven::Refused { refusal } } =
+        taker(owner(), in_a_pool("8v", "refused")).await
+    else {
+        panic!("an idle session")
+    };
+    let (_, right) = refusal.labels();
+    assert!(right.contains("##MS_ServerStateReader## (Azure SQL elastic pool"), "{right}");
 }
 
 #[tokio::test]

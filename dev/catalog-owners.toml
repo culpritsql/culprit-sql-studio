@@ -529,7 +529,6 @@ prefixes = [
   "provider.mssql.error.",
   "provider.mssql.grants.",
   "provider.mssql.index_operations.",
-  "provider.mssql.locks.",
   "provider.mssql.memory_failures.",
   "provider.mssql.native_failures.",
   "provider.mssql.page_tasks.",

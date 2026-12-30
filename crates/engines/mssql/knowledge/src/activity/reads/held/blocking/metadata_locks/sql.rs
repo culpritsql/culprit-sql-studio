@@ -1,10 +1,7 @@
 //! Two endpoint snapshots of the same selected requests. The second also proves the source.
 //! Who waits for whom comes from the requests and the locks. `sys.dm_os_waiting_tasks` has it in one row, but its work grows
 //! about eightfold when the sessions behind one lock double.
-use crate::activity::locks::{
-    MssqlObjectLockMode,
-    list::{MAX_LISTED_LOCKS, if_short_enough},
-};
+use crate::activity::locks::{MssqlObjectLockMode, list::unless_refused};
 use crate::activity::reads::held::participants::LOCK_CHECK_COLUMNS;
 
 /// Also those of sessions outside of the cohort.
@@ -44,8 +41,7 @@ fn snapshot(targets: &str, limit: &str) -> String {
         .replace("{TARGETS}", targets)
         .replace("{LIMIT}", limit)
         .replace("{CHECK_COLUMNS}", LOCK_CHECK_COLUMNS)
-        .replace("{MAX_LISTED_LOCKS}", &MAX_LISTED_LOCKS.to_string())
-        .replace("{LISTED}", &if_short_enough(LISTED))
+        .replace("{LISTED}", &unless_refused(LISTED))
         .replace("{LOCK_COLUMNS}", LOCK_COLUMNS)
         .replace("{LOCK}", LOCK)
         .replace("{HOLDER_HOLDS_IT}", &holds_it("h"))
@@ -63,7 +59,7 @@ fn snapshot(targets: &str, limit: &str) -> String {
 // `FAST 1` asks for the first row soon, and no sort can give that. It works only where the join keeps each row.
 const TEMPLATE: &str = r#"
 DECLARE /* culprit */ @targets xml=CONVERT(xml,{TARGETS}),@limit int={LIMIT},@lock_at datetime2(7)=SYSUTCDATETIME(),
- @most bigint={MAX_LISTED_LOCKS},@held bigint,@list varchar(10)='unknown';
+ @list varchar(10)='refused';
 DECLARE @visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;
 DECLARE @selected table(ordinal int PRIMARY KEY,session_id smallint,login_time datetime2(7),request_id int);
 INSERT @selected SELECT n.value('@ordinal[1]','int'),n.value('@session[1]','smallint'),
@@ -174,7 +170,7 @@ BEGIN
  WHERE l.status IN(N'WAIT',N'CONVERT') OPTION(MAXDOP 1,LOOP JOIN);
 END;
 INSERT @actors(ordinal,observed_at) VALUES(-1,CONVERT(varchar(40),@lock_at,126)+'Z');
-SELECT /* culprit */ a.*,@visible AS population_visible,@list AS list,@held AS locks_held,
+SELECT /* culprit */ a.*,@visible AS population_visible,@list AS list,
  CASE WHEN a.ordinal=-1 THEN(SELECT kind,JSON_QUERY(payload) AS data FROM @entries FOR JSON PATH,INCLUDE_NULL_VALUES) END AS lock_payload
  FROM @actors a OPTION(MAXDOP 1);
 "#;

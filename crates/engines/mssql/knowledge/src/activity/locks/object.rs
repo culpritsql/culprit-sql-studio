@@ -138,8 +138,6 @@ pub enum MssqlObjectLockAvailability {
     Observed,
     PermissionDenied,
     Limited,
-    /// The server holds more locks than Culprit lists.
-    TooManyLocks,
     Unsupported,
     Unavailable,
 }
@@ -187,7 +185,6 @@ impl MssqlObjectLockPoint {
                 MssqlObjectLockAvailability::Observed => None,
                 MssqlObjectLockAvailability::PermissionDenied => Some(MetadataQueueIssue::NativeVisibilityUnavailable),
                 MssqlObjectLockAvailability::Limited => Some(MetadataQueueIssue::LockEvidenceLimited),
-                MssqlObjectLockAvailability::TooManyLocks => Some(MetadataQueueIssue::TooManyLocks),
                 MssqlObjectLockAvailability::Unsupported | MssqlObjectLockAvailability::Unavailable => {
                     Some(MetadataQueueIssue::NativeDetailsNotRecorded)
                 }

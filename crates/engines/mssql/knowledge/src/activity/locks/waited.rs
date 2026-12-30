@@ -1,5 +1,5 @@
 //! The locks that the blocked sessions of a live view wait for.
-use super::list::{LockList, MAX_LISTED_LOCKS, if_short_enough};
+use super::list::{LockList, unless_refused};
 use crate::changing_modules;
 use crate::row::{invalid_data, optional_integer};
 use crate::session::{SqlServerSession, rows as query};
@@ -28,14 +28,14 @@ fn lock_waits_sql() -> String {
     format!(
         r#"
 DECLARE /* culprit */ @waits TABLE(session_id smallint,mode nvarchar(60),resource nvarchar(60),database_id int,entity bigint);
-DECLARE @most bigint={MAX_LISTED_LOCKS},@held bigint,@list varchar(10)='unknown';
+DECLARE @list varchar(10);
 IF NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests WHERE session_id<>@@SPID AND(wait_type LIKE 'LCK[_]M%' OR wait_type LIKE 'CX%'))
  SET @list='read';
 ELSE
 BEGIN
 {listed}
 END;
-{probe}SELECT /* culprit */ @list AS list,@held AS locks_held,
+{probe}SELECT /* culprit */ @list AS list,
  (SELECT cpu_time FROM sys.dm_exec_requests WHERE session_id=@@SPID AND request_id=CURRENT_REQUEST_ID()) AS cpu_ms,
  CAST(w.session_id AS varchar(10)) AS session_id,w.mode,w.resource,
  CASE WHEN w.database_id=DB_ID() THEN {name}
@@ -46,7 +46,7 @@ FROM(SELECT 1 AS one) answer LEFT JOIN @waits w ON 1=1
 LEFT JOIN sys.partitions p ON w.resource IN('KEY','PAGE','RID','HOBT') AND w.database_id=DB_ID() AND p.hobt_id=w.entity
 LEFT JOIN sys.indexes i ON i.object_id=p.object_id AND i.index_id=p.index_id
 OPTION(MAXDOP 1,LOOP JOIN)"#,
-        listed = if_short_enough(LISTED_WAITS),
+        listed = unless_refused(LISTED_WAITS),
         name = changing_modules::name_in_this_database!(
             "CASE WHEN w.resource='OBJECT' THEN w.entity ELSE p.object_id END"
         ),

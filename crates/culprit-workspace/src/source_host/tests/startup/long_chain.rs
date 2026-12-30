@@ -59,7 +59,6 @@ fn lock(_: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
         ("read_at", text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())),
         ("list", text("read")),
         ("locks", text(held.to_string())),
-        ("locks_held", Val::Int(12)),
         ("all_visible", Val::Bool(true)),
         ("still_runs", Val::Bool(false)),
         ("still_idle", Val::Bool(true)),

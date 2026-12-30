@@ -294,28 +294,18 @@ async fn a_transaction_that_no_session_has_keeps_the_answer_open_and_the_other_h
 
 /// An empty list would look as if the request waited for nothing.
 #[tokio::test]
-async fn a_server_with_more_locks_than_culprit_lists_says_so_instead_of_naming_none() {
+async fn a_server_that_refuses_the_list_of_its_locks_says_so_instead_of_naming_none() {
     let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
-    let without_list = |list: &str, held| {
-        vec![fields(&endpoint(Vec::new())[0], &[("list", Val::Text(list.into())), ("locks_held", held)])]
-            .into_iter()
-            .chain(endpoint(Vec::new()).into_iter().skip(1))
-            .collect::<Vec<_>>()
+    let refused = || {
+        let mut rows = endpoint(Vec::new());
+        rows[0] = fields(&rows[0], &[("list", Val::Text("refused".into()))]);
+        rows
     };
-    let unread = |list: &str| match list {
-        "too-long" => without_list(list, Val::Int(250_001)),
-        list => without_list(list, Val::Null),
-    };
-    use MssqlObjectLockAvailability::{TooManyLocks, Unavailable};
-    for (first, last, expected) in [
-        (unread("too-long"), unread("too-long"), TooManyLocks),
-        (unread("unknown"), unread("too-long"), Unavailable),
-        (endpoint(entries()), unread("too-long"), TooManyLocks),
-    ] {
+    for (first, last) in [(refused(), refused()), (endpoint(entries()), refused())] {
         let mut current = reader(replies(first, last), CollectionBudget::default());
         let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         let point = object_points(&observed.frame.rows, "42")[0];
-        assert_eq!(point.availability, expected);
+        assert_eq!(point.availability, MssqlObjectLockAvailability::PermissionDenied);
         assert!(!point.blockers_complete);
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }

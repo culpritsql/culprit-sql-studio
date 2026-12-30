@@ -1,13 +1,13 @@
 //! One look at the current request of each head, its transaction and its locks on the resource that others wait for.
 use super::MAX_LOCK_HEADS;
-use crate::activity::locks::list::if_short_enough;
+use crate::activity::locks::list::unless_refused;
 use crate::activity::reads::visibility::{MISSING_RIGHT_ERRORS, SERVER_STATE};
 use crate::sql_parameter::SqlParameter::{self, NullInteger, NullText};
 
 pub fn query() -> String {
     TEMPLATE
         .replace("{HEADS}", &heads())
-        .replace("{LISTED}", &if_short_enough(LISTED))
+        .replace("{LISTED}", &unless_refused(LISTED))
         .replace("{SERVER_STATE}", SERVER_STATE)
         .replace("{MISSING_RIGHT_ERRORS}", MISSING_RIGHT_ERRORS)
         .replace("{NO_ACCESS_TO_DATABASE}", NO_ACCESS_TO_DATABASE)
@@ -35,10 +35,10 @@ pub(super) const HEAD: [(&str, &str, SqlParameter); 18] = [
     ("last_started", "CONVERT(datetime2(7),{},126)", NullText),
 ];
 
-/// Reads the parameters behind the first one as rows of @head. There is always room for as many heads as one read asks
+/// Reads the parameters as rows of @head. There is always room for as many heads as one read asks
 /// about, so the text and its plan are the same for one head and for twelve.
 fn heads() -> String {
-    let parameter = |row: usize, column: usize| format!("@P{}", 2 + row * HEAD.len() + column);
+    let parameter = |row: usize, column: usize| format!("@P{}", 1 + row * HEAD.len() + column);
     let row = |row| format!("({})", (0..HEAD.len()).map(|column| parameter(row, column)).collect::<Vec<_>>().join(","));
     let rows = (0..MAX_LOCK_HEADS).map(row).collect::<Vec<_>>().join(",\n  ");
     let values = HEAD.iter().map(|(name, read, _)| read.replace("{}", &format!("v.{name}"))).collect::<Vec<_>>();
@@ -89,7 +89,7 @@ const LISTED: &str =
 //
 // Both catalog views run READ UNCOMMITTED, like every read. They then don't wait for somebody who alters the procedure.
 const TEMPLATE: &str = r#"
-DECLARE /* culprit */ @most bigint=@P1,@held bigint,@clr int,@list varchar(10)='unknown';
+DECLARE /* culprit */ @clr int,@list varchar(10);
 DECLARE @head table(session_id smallint PRIMARY KEY,ordinal int,login_time datetime2(7),request_id int,
  transaction_id bigint,handle varbinary(64),begins int,ends int,module_database int,module_id int,
  kind nvarchar(60),database_id int,entity_id bigint,partition_id int,description nvarchar(256),
@@ -103,13 +103,7 @@ INSERT @request SELECT h.session_id,r.command,r.nest_level,r.plan_handle FROM @h
  AND r.statement_start_offset=h.begins AND r.statement_end_offset=h.ends OPTION(MAXDOP 1,FORCE ORDER,LOOP JOIN);
 SELECT @clr=CONVERT(int,value_in_use) FROM sys.configurations WHERE name=N'clr enabled';
 DECLARE @lock table(session_id smallint,mode nvarchar(60),status nvarchar(60),owner nvarchar(60),owner_id bigint);
-BEGIN TRY
 {LISTED}
-END TRY
-BEGIN CATCH
- IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
- SET @list='refused';
-END CATCH;
 DECLARE @cursor table(session_id smallint PRIMARY KEY,cursors int);
 IF @list<>'read' INSERT @cursor SELECT h.session_id,(SELECT COUNT(*) FROM sys.dm_exec_cursors(h.session_id))
  FROM @head h OPTION(MAXDOP 1);
@@ -168,7 +162,7 @@ BEGIN CATCH
  IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS},{NO_ACCESS_TO_DATABASE}) THROW;
  SET @started='refused';
 END CATCH;
-SELECT /* culprit */ h.ordinal,CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS read_at,@list AS list,@held AS locks_held,CONVERT(bit,{SERVER_STATE}) AS all_visible,
+SELECT /* culprit */ h.ordinal,CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS read_at,@list AS list,CONVERT(bit,{SERVER_STATE}) AS all_visible,
  @clr AS clr_enabled,@started AS started,CONVERT(bit,1-@azure) AS has_service_broker,
  CONVERT(bit,CASE WHEN EXISTS(SELECT 1 FROM sys.dm_exec_requests e WHERE e.session_id=h.session_id
  AND e.request_id=h.request_id AND e.transaction_id=h.transaction_id AND e.sql_handle=h.handle
