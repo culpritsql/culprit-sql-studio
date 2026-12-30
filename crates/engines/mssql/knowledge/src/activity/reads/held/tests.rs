@@ -6,7 +6,6 @@ use crate::session::scripted::refusal;
 use culprit_model::SourceState;
 use culprit_protocol::SourcePartition;
 
-mod census;
 mod replicas;
 mod request_page_server_reads;
 

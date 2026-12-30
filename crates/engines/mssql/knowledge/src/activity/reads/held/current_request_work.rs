@@ -449,3 +449,6 @@ fn payload_allowance(budget: &CollectionBudget) -> Result<(usize, usize)> {
     }
     Ok((each.min(budget.max_sql_bytes as usize), each.min(budget.max_plan_bytes as usize)))
 }
+
+#[cfg(test)]
+mod tests;

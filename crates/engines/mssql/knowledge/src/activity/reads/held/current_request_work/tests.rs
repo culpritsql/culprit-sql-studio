@@ -1,7 +1,7 @@
-use super::current_request_work_fixture::{
+use super::super::current_request_work_fixture::{
     Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, authority, cache, io, native_origin, point, replies, without_finished_run,
 };
-use super::*;
+use super::super::*;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
 use crate::instance::fixture::{epoch, metadata};
 use crate::request_work::MssqlCurrentPlanUnavailable;

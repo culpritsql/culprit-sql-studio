@@ -600,12 +600,6 @@ impl<R> ActivityReader<R> {
     }
 }
 
-#[cfg(test)]
-mod current_request_work_tests;
-
-#[cfg(test)]
-mod readable_secondary_recovery_tests;
-
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod current_execution_profile_fixture;
 #[cfg(test)]

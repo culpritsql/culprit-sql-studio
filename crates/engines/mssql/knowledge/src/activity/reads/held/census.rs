@@ -32,3 +32,6 @@ pub fn redacted_points(records: Vec<ActivityRecord>) -> Vec<MssqlActivityPoint> 
     points.sort_by(|a, b| a.key.cmp(&b.key));
     points
 }
+
+#[cfg(test)]
+mod tests;

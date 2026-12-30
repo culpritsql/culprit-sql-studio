@@ -117,3 +117,6 @@ impl<R: SqlServerSession> ActivityReader<R> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;
