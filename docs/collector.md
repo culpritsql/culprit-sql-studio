@@ -1391,9 +1391,9 @@ and a read that the server had to answer from its disk counts too:
 |---|---|---|
 | `postgres.sequences` | 1.9 s | 4 s |
 | `postgres.cleanup` | 0.05 s | 0.3 s |
-| `postgres.replication` | 0.05 s | 0.05 s |
-| `postgres.operational` | 0.05 s | 0.1 s |
-| `postgres.instance-operational` | 0.05 s | 0.1 s |
+| `postgres.replication` | 0.05 s | 0.2 s |
+| `postgres.operational` | 0.05 s | 0.2 s |
+| `postgres.instance-operational` | 0.05 s | 0.2 s |
 
 Only `postgres.sequences` needs that much because of the tables, and the collector reads it once an hour.
 
