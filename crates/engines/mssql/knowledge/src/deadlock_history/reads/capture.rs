@@ -183,7 +183,8 @@ impl<R: SqlServerSession> EventRead<R> {
             EventOwner::Instance { instance, target } => {
                 admit_instance_resources(&mut self.io).await.map_err(ReadError::into_error)?;
                 // Half of the read's bytes, so that its other answers have room too.
-                let limits = Limits { deadlocks, bytes: self.request.budget.total_bytes / 2 };
+                let CollectionBudget { page_bytes, total_bytes, .. } = self.request.budget;
+                let limits = Limits { deadlocks, bytes: total_bytes / 2, answer_bytes: page_bytes };
                 let epoch = target.capture_epoch(instance)?;
                 let after = self.request.after.as_deref();
                 target.new_events(&mut self.io, &epoch, after, self.request.bounds, limits).await?

@@ -44,6 +44,8 @@ pub(super) struct Request<'a> {
 pub(super) struct Limits {
     pub deadlocks: usize,
     pub bytes: u32,
+    /// What the driver takes in one answer.
+    pub answer_bytes: u32,
 }
 
 /// What a position keeps of a deadlock's ID. 64 bits tell a few hundred of them apart.
@@ -129,6 +131,9 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
     };
     let delivered = before.as_ref().map(|position| position.delivered.as_slice()).unwrap_or_default();
     let rows = request.limits.deadlocks + delivered.len() + 1;
+    // The older file ends the read when it is full, so the newest one adds at most as many rows again.
+    let most = 2 * rows;
+    let bytes = request.limits.bytes.min(event_files::text_bytes(request.limits.answer_bytes, most));
     let parameters = vec![
         SqlParameter::Integer(crate::row::narrow(rows)?),
         SqlParameter::Text(folder.into()),
@@ -137,15 +142,14 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
         SqlParameter::Text(file.into()),
         SqlParameter::Integer(offset),
         SqlParameter::Integer(request.after.is_some().into()),
-        SqlParameter::Integer(i64::from(request.limits.bytes)),
+        SqlParameter::Integer(i64::from(bytes)),
     ];
-    // The older file ends the read when it is full, so the newest one adds at most as many rows again.
-    let answer = io.query(&events_sql(), parameters, 2 * rows).await.map_err(ReadError::into_error)?;
+    let answer = io.query(&events_sql(), parameters, most).await.map_err(ReadError::into_error)?;
     let end = answer.first().ok_or_else(invalid_data)?;
     let mut found = Vec::new();
     for row in &answer {
         if let Some(path) = optional_text(row, "event_path")? {
-            found.push(Found::decode(row, path, request.limits.bytes)?);
+            found.push(Found::decode(row, path, bytes)?);
         }
     }
 

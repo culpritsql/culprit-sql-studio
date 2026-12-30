@@ -24,11 +24,12 @@ struct Poll<'a> {
     after: Option<&'a str>,
     window: (&'a str, &'a str),
     deadlocks: usize,
+    answer_bytes: u32,
 }
 
 impl<'a> Poll<'a> {
     fn new(answer: Vec<NativeRow>, after: Option<&'a str>, window: (&'a str, &'a str)) -> Self {
-        Self { answer, epoch: "first start", after, window, deadlocks: 50 }
+        Self { answer, epoch: "first start", after, window, deadlocks: 50, answer_bytes: 8 * 1024 * 1024 }
     }
 
     async fn run(self) -> (Covered, Vec<SqlParameter>) {
@@ -38,7 +39,7 @@ impl<'a> Poll<'a> {
             epoch: self.epoch,
             after: self.after,
             window: (day(self.window.0), day(self.window.1)),
-            limits: Limits { deadlocks: self.deadlocks, bytes: 1024 * 1024 },
+            limits: Limits { deadlocks: self.deadlocks, bytes: 1024 * 1024, answer_bytes: self.answer_bytes },
         };
         let covered = read(&mut io, &request).await.unwrap();
         (covered, io.calls.remove(0).parameters)
@@ -123,6 +124,18 @@ async fn two_deadlocks_of_the_same_sessions_a_minute_apart_both_arrive() {
         assert_eq!(times(&both), ["12:06:00"], "the first one was there already, whatever its values are");
         let ids: Vec<_> = known.events.iter().chain(&both.events).flat_map(Event::ids).collect();
         assert!(ids.len() == 2 && ids[0] != ids[1], "{ids:?}");
+    }
+}
+
+/// The driver drops an answer above its own limit as a whole, however many bytes the read may take in all.
+#[tokio::test]
+async fn the_server_sends_no_more_text_than_the_driver_takes_in_one_answer() {
+    for (answer_bytes, text) in
+        [(8 * 1024 * 1024, 1024 * 1024), (1024 * 1024, event_files::text_bytes(1024 * 1024, 102))]
+    {
+        let poll = Poll::new(vec![file_end(Some(512), None)], None, ("11:56:00", "12:01:50"));
+        let (_, asked) = Poll { answer_bytes, ..poll }.run().await;
+        assert_eq!(asked[7], SqlParameter::Integer(text.into()));
     }
 }
 
