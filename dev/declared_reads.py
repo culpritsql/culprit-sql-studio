@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 KNOWLEDGE = Path("crates/engines/mssql/knowledge/src")
 TABLE = KNOWLEDGE / "reads.rs"
 # `Dataset = form read => Fact(row)`, or the same without a form or a dataset.
-ROW = re.compile(r"^\s*(?:\w+ = (?:\w+ )?)?crate::([\w:]+)::(\w+)\s*=>", re.MULTILINE)
+ROW = re.compile(r"^\s*(?:\w+\s*=\s*(?:\w+ )?)?crate::([\w:]+)::(\w+)\s*=>", re.MULTILINE)
 TEST = re.compile(r"#\[(?:tokio::)?test\b")
 # A read implements the traits in this folder, and declares itself with the types in this file.
 DECLARATION = TABLE.with_suffix("") / "declaration.rs"

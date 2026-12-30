@@ -15,7 +15,8 @@ macro_rules! every_read {
                     => MssqlPlan(crate::Plan);
             }
             own {
-                Backups = crate::backups::Backups => MssqlBackup(crate::Backup), MssqlGap(crate::Gap);
+                Backups
+                    = crate::backups::Backups => MssqlBackup(crate::Backup), MssqlGap(crate::Gap);
             }
             shared {
                 crate::locks::reads::Locks => MssqlLock(crate::Lock);
