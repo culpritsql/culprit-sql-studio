@@ -145,6 +145,10 @@ pub(crate) fn known_columns() -> Columns {
     names.chain(RUN_FIELDS.map(|(native, _)| native)).map(|name| (name.to_owned(), 0)).collect()
 }
 
+/// How many rows a list has, also if the read takes only the first ones.
+pub const ALL_ROWS: &str = "all_rows";
+const COUNTED: &str = "(pg_catalog.count(*) OVER ())::text";
+
 pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> String {
     let mut columns = vec![format!("{} AS observed_at", iso_micros("stamp.at"))];
     for column in JOB_FIELDS {
@@ -176,11 +180,24 @@ pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> Strin
     columns.push("COALESCE(pg_catalog.pg_has_role(j.owner,'MEMBER'),false)::text AS runs_shown".into());
     let join =
         if statistics.is_some() { "LEFT JOIN timescaledb_information.job_stats s ON s.job_id=j.job_id" } else { "" };
+    columns.push(format!("{COUNTED} AS {ALL_ROWS}"));
+    // A cut may leave out any job but one that has just failed.
+    let says_who_failed =
+        |view: &&Columns| ["last_run_status", "last_run_started_at"].iter().all(|column| view.contains_key(*column));
+    let failed_first = match statistics.filter(says_who_failed) {
+        Some(_) => "CASE WHEN s.last_run_status='Failed' THEN s.last_run_started_at END DESC NULLS LAST,",
+        None => "",
+    };
     format!(
-        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT {} FROM timescaledb_information.jobs j {join} CROSS JOIN stamp ORDER BY j.job_id LIMIT {limit}",
+        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT {} FROM timescaledb_information.jobs j {join} CROSS JOIN stamp ORDER BY {failed_first}j.job_id LIMIT {limit}",
         columns.join(",")
     )
 }
+/// TimescaleDB keeps the runs of a month, and has no index on their time. So the read looks only through the newest ones,
+/// which takes less than its second also if there are millions.
+/// https://github.com/timescale/timescaledb/blob/2.31.0/sql/pre_install/tables.sql (bgw_job_stat_history)
+pub const NEWEST_RUNS: u32 = 100_000;
+
 pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: &UtcInstant, limit: u32) -> String {
     let mut columns = vec![format!("{} AS observed_at", iso_micros("stamp.at"))];
     columns.push(if view == RunView::History {
@@ -198,13 +215,37 @@ pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: 
     }
     columns.push(format!("{} AS started_at", iso_micros("r.start_time")));
     columns.push(format!("{} AS finished_at", iso_micros("r.finish_time")));
-    let order = if view == RunView::History { "r.start_time DESC,r.id DESC" } else { "r.start_time DESC,r.job_id" };
-    format!(
-        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT {} FROM timescaledb_information.{} r CROSS JOIN stamp WHERE r.start_time>='{}'::timestamptz AND r.start_time<='{}'::timestamptz ORDER BY {order} LIMIT {limit}",
-        columns.join(","),
-        view.native_name(),
+    // If all of the newest ones are from this window, older ones may be too, and nobody knows how many.
+    columns.push(format!(
+        "(SELECT CASE WHEN pg_catalog.sum(o.runs)<{NEWEST_RUNS} THEN pg_catalog.sum(o.runs) END FROM of_job o)::text AS {ALL_ROWS}"
+    ));
+    // One job that fails all the time must not take the place of another one's failure.
+    let (failed, last) = match view {
+        RunView::History => ("(r.succeeded IS FALSE)", "r.id DESC"),
+        RunView::Errors => ("true", "r.job_id"),
+    };
+    let order = format!("({failed} AND r.start_time=f.last_failure) DESC,{failed} DESC,r.start_time DESC,{last}");
+    let name = format!("timescaledb_information.{}", view.native_name());
+    let newest = match view {
+        RunView::History => {
+            format!("r.id>(SELECT n.id FROM {name} n ORDER BY n.id DESC LIMIT 1)-{NEWEST_RUNS} AND ")
+        }
+        RunView::Errors => String::new(),
+    };
+    let view = format!("{name} r");
+    let window = format!(
+        "{newest}r.start_time>='{}'::timestamptz AND r.start_time<='{}'::timestamptz",
         from.as_str(),
         until.as_str()
+    );
+    format!(
+        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at),\
+         of_job AS MATERIALIZED (SELECT r.job_id,pg_catalog.count(*) AS runs,\
+         pg_catalog.max(r.start_time) FILTER (WHERE {failed}) AS last_failure \
+         FROM {view} WHERE {window} GROUP BY r.job_id) \
+         SELECT {} FROM {view} LEFT JOIN of_job f ON f.job_id=r.job_id CROSS JOIN stamp WHERE {window} \
+         ORDER BY {order} LIMIT {limit}",
+        columns.join(",")
     )
 }
 
@@ -215,7 +256,7 @@ pub fn continuous_aggregate_sql(granular_refresh: bool, limit: u32) -> String {
          c.hypertable_schema::text,c.hypertable_name::text,c.view_schema::text,c.view_name::text,\
          c.view_owner::text,c.materialized_only::text,c.compression_enabled::text,\
          c.materialization_hypertable_schema::text,c.materialization_hypertable_name::text,\
-         {granular} AS granular_refresh_enabled FROM timescaledb_information.continuous_aggregates c CROSS JOIN stamp \
+         {granular} AS granular_refresh_enabled,{COUNTED} AS {ALL_ROWS} FROM timescaledb_information.continuous_aggregates c CROSS JOIN stamp \
          ORDER BY c.view_schema,c.view_name LIMIT {limit}",
         iso_micros("stamp.at"),
     )

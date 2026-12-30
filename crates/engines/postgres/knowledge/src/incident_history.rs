@@ -83,7 +83,7 @@ pub fn timescale_measurement(
     (source == TIMESCALE_JOBS_SOURCE
         && target.database().is_some_and(|db| db.engine == crate::ID)
         && names_its_server(partition))
-        .then_some(MeasurementScope::Database)
+    .then_some(MeasurementScope::Database)
 }
 
 pub fn transaction_metadata_prerequisite() -> [Message; 2] {

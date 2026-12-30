@@ -140,6 +140,7 @@ pub fn state_with(changes: &[(&str, Option<&str>)]) -> Row {
         ("stats_total_runs", Some("9007199254740993")),
         ("stats_total_successes", Some("0")),
         ("stats_total_failures", Some("9007199254740993")),
+        ("all_rows", Some("1")),
     ];
     for (name, value) in changes {
         fields.iter_mut().find(|(field, _)| field == name).unwrap().1 = *value;

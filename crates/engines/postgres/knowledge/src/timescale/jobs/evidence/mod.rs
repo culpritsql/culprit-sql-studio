@@ -52,7 +52,11 @@ fn invalid() -> Error {
 pub const TIMESCALE_JOBS_SOURCE: &str = super::JOBS.name;
 pub const TIMESCALE_JOB_RUNS_SOURCE: &str = super::JOB_RUNS.name;
 pub const TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE: &str = super::CONTINUOUS_AGGREGATES.name;
-pub const MAX_TIMESCALE_JOB_OBSERVATIONS: usize = 512;
+pub const MAX_JOB_STATE_ROWS: u32 = 256;
+pub const MAX_JOB_RUN_ROWS: u32 = 256;
+/// Each of the three lists has places of its own.
+pub const MAX_TIMESCALE_JOB_OBSERVATIONS: usize =
+    (MAX_JOB_STATE_ROWS + MAX_JOB_RUN_ROWS + MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS) as usize;
 pub const MAX_TIMESCALE_JOB_LABEL_BYTES: usize = 1024;
 pub const TIMESCALE_JOB_HISTORY_HOURS: i64 = 24;
 

@@ -23,8 +23,7 @@ fn state_point(captured: &JobRead) -> &TimescaleJobState {
 #[tokio::test]
 async fn configuration_validation_labels_use_the_same_bounded_select_without_reading_or_executing_config() {
     let mut io = reader();
-    let snapshot =
-        capture(&mut io, "fixture.invalid", 9, &CollectionBudget::default().intersection(&LIMIT)).await.unwrap();
+    let snapshot = capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap();
     assert_eq!(
         state_point(&snapshot).configuration_check,
         Some(TimescaleJobProcedure { schema: "public".into(), name: "validate_owned_configuration".into() })
@@ -33,7 +32,10 @@ async fn configuration_validation_labels_use_the_same_bounded_select_without_rea
     let sql = &io.calls[3];
     assert!(sql.contains("j.check_schema::text AS check_schema"));
     assert!(sql.contains("j.check_name::text AS check_name"));
-    assert!(sql.ends_with("ORDER BY j.job_id LIMIT 257"));
+    assert!(
+        sql.ends_with("THEN s.last_run_started_at END DESC NULLS LAST,j.job_id LIMIT 257"),
+        "failed jobs come first"
+    );
     for forbidden in [
         "j.config",
         "application_name",
@@ -146,7 +148,7 @@ async fn changed_original_check_column_identity_cannot_seal_provisional_job_meta
 #[tokio::test]
 async fn a_partial_job_population_keeps_the_recorded_check_without_enlarging_the_query_or_run_budget() {
     let mut io = reader();
-    io.replies[3] = Ok(vec![state(), state()]);
+    io.replies[3] = Ok(vec![state_with(&[("all_rows", Some("2"))]); 2]);
     io.replies.remove(4);
     let budget = CollectionBudget { max_snapshot_rows: 1, ..CollectionBudget::default().intersection(&LIMIT) };
     let snapshot = capture(&mut io, "fixture.invalid", 9, &budget).await.unwrap();

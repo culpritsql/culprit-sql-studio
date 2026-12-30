@@ -1,6 +1,9 @@
 use super::*;
-use culprit_model::ErrorCode;
+use crate::timescale::jobs::evidence::SchedulerIncident;
+use culprit_model::{ErrorCode, SourceState};
+use culprit_protocol::scheduler::SchedulerOriginal;
 use test_support::*;
+
 #[tokio::test]
 async fn installed_columns_and_exact_native_facts_survive_one_bounded_owner_without_worker_attribution() {
     let mut io = reader();
@@ -26,12 +29,30 @@ async fn installed_columns_and_exact_native_facts_survive_one_bounded_owner_with
         assert!(!sql.contains("pg_stat_activity"));
     }
 }
+/// When the runs ended that open an incident with this answer.
+fn opened(captured: &JobRead) -> Vec<String> {
+    let context = &captured.context;
+    let original = captured.metadata.original(SchedulerOriginal {
+        source: "timescale-jobs",
+        target: &context.target,
+        partition: &context.partition,
+        observed_from: &context.observed_from,
+        observed_until: &context.observed_until,
+        records: captured.observations.len() as u32,
+        coverage: &captured.sources,
+    });
+    let original = original.unwrap();
+    let failed = captured.observations.iter().filter_map(|row| match original.incident(row) {
+        Some(SchedulerIncident::JobFailed(run)) => Some(run.finished_at.to_owned()),
+        _ => None,
+    });
+    failed.collect()
+}
+
 /// TimescaleDB leaves out the runs of other owners' jobs and says nothing. The list of the jobs still has their last run.
 #[tokio::test]
 async fn a_login_that_may_not_see_the_runs_is_told_so_and_still_learns_of_a_failure() {
-    use crate::timescale::jobs::evidence::{SchedulerIncident, TIMESCALE_JOB_RUNS_SOURCE};
     use culprit_model::coverage::MissingRight;
-    use culprit_protocol::scheduler::SchedulerOriginal;
     let ended = Some("2026-11-15T09:00:30.000001Z");
     let job = |runs_shown, ended| {
         state_with(&[
@@ -41,24 +62,6 @@ async fn a_login_that_may_not_see_the_runs_is_told_so_and_still_learns_of_a_fail
         ])
     };
     let yesterday = state_with(&[("runs_shown", Some("f"))]);
-    let opened = |captured: &JobRead| {
-        let context = &captured.context;
-        let original = captured.metadata.original(SchedulerOriginal {
-            source: "timescale-jobs",
-            target: &context.target,
-            partition: &context.partition,
-            observed_from: &context.observed_from,
-            observed_until: &context.observed_until,
-            records: captured.observations.len() as u32,
-            coverage: &captured.sources,
-        });
-        let original = original.unwrap();
-        let failed = captured.observations.iter().filter_map(|row| match original.incident(row) {
-            Some(SchedulerIncident::JobFailed(run)) => Some(run.finished_at.to_owned()),
-            _ => None,
-        });
-        failed.collect::<Vec<_>>()
-    };
     for (job, owns_database, sees_all, failures) in [
         (job("t", ended), "f", true, 0),
         (job("f", ended), "f", false, 1),
@@ -70,6 +73,9 @@ async fn a_login_that_may_not_see_the_runs_is_told_so_and_still_learns_of_a_fail
         let catalog: Vec<_> = catalog().iter().map(|row| replace(row, "database_owner", Some(owns_database))).collect();
         (io.replies[2], io.replies[7]) = (Ok(catalog.clone()), Ok(catalog));
         (io.replies[3], io.replies[4]) = (Ok(vec![job]), Ok(vec![]));
+        if !sees_all {
+            io.replies.remove(4);
+        }
         let captured = capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap();
         let runs = captured.sources.iter().find(|one| one.source == TIMESCALE_JOB_RUNS_SOURCE).unwrap();
         assert_eq!(runs.complete_scope, sees_all);
@@ -79,10 +85,60 @@ async fn a_login_that_may_not_see_the_runs_is_told_so_and_still_learns_of_a_fail
     }
 }
 
+#[test]
+fn no_list_can_take_the_places_of_another_one() {
+    for rows in [0, 1, 2, 64, 100, 512, 575, 576, 10_000] {
+        let Places { states, runs, aggregates } = Places::within(rows);
+        assert!(states + runs + aggregates <= rows, "{rows}");
+        assert!(rows < 9 || states > 0 && runs > 0 && aggregates > 0, "{rows}");
+    }
+    let all = Places::within(LIMIT.max_snapshot_rows);
+    let most = (MAX_JOB_STATE_ROWS, MAX_JOB_RUN_ROWS, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS);
+    assert_eq!((all.states, all.runs, all.aggregates), most);
+}
+
+/// The first rows are the ones that failed, and the answer says how many it leaves out.
+#[tokio::test]
+async fn a_long_list_ends_with_its_own_places_and_says_how_many_rows_there_are() {
+    let mut io = reader();
+    let job = state_with(&[("all_rows", Some("500"))]);
+    io.replies[3] = Ok(vec![job; MAX_JOB_STATE_ROWS as usize + 1]);
+    let captured = capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap();
+    let [states, runs, aggregates] = captured.sources.as_slice() else { panic!("three lists") };
+    assert_eq!((states.records, states.stopped.as_ref()), (MAX_JOB_STATE_ROWS, Some(&CollectionStop::RowLimit)));
+    assert_eq!(states.all_rows, Some(500));
+    for other in [runs, aggregates] {
+        assert_eq!(other.stopped, None, "{}", other.source);
+    }
+    let first = |sql: &str, order: &str| sql.rsplit_once(" ORDER BY ").unwrap().1.starts_with(order);
+    assert!(first(&io.calls[3], "CASE WHEN s.last_run_status='Failed' THEN s.last_run_started_at END DESC"));
+    let failed = "((r.succeeded IS FALSE) AND r.start_time=f.last_failure) DESC,(r.succeeded IS FALSE) DESC,";
+    assert!(first(&io.calls[4], failed), "the last failure of each job, then the other failures");
+}
+
+/// A month of runs has no index on their time. A login that sees none of them doesn't let the server look for any.
+#[tokio::test]
+async fn the_history_is_looked_through_only_as_far_as_there_is_time() {
+    let mut io = reader();
+    capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap();
+    let looks = |sql: &String| sql.contains("FROM timescaledb_information.job_history r");
+    let sql = io.calls.iter().find(|sql| looks(sql)).unwrap();
+    let newest = "r.id>(SELECT n.id FROM timescaledb_information.job_history n ORDER BY n.id DESC LIMIT 1)-100000";
+    assert_eq!(sql.matches(newest).count(), sql.matches("job_history r").count(), "{sql}");
+    assert!(sql.contains("CASE WHEN pg_catalog.sum(o.runs)<100000 THEN"), "more may be there: {sql}");
+
+    let mut io = reader();
+    io.replies[3] = Ok(vec![state_with(&[("runs_shown", Some("f"))])]);
+    io.replies.remove(4);
+    let captured = capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap();
+    assert!(!io.calls.iter().any(looks));
+    assert!(captured.sources[1].missing_right.is_some() && !captured.sources[1].complete_scope);
+}
+
 #[tokio::test]
 async fn caller_row_limit_retains_original_positions_and_marks_both_truncation_and_skipped_runs() {
     let mut io = reader();
-    io.replies[3] = Ok(vec![state(), state()]);
+    io.replies[3] = Ok(vec![state_with(&[("all_rows", Some("2"))]); 2]);
     io.replies.remove(4);
     let budget = CollectionBudget { max_snapshot_rows: 1, ..CollectionBudget::default().intersection(&LIMIT) };
     let captured = capture(&mut io, "fixture.invalid", 9, &budget).await.unwrap();

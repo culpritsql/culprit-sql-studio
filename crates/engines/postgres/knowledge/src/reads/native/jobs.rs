@@ -9,20 +9,21 @@ use crate::timescale::jobs::evidence::{
     TimescaleJobTimestamp, TimescaleJobViewCapability,
 };
 use crate::timescale::jobs::{
-    JOB_RUNS,
+    self, JOB_RUNS,
     acquisition::{JobRead, JobRow, JobValue},
     evidence::{
-        self, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_OBSERVATIONS, SchedulerRow,
-        TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobPoint,
-        TimescaleJobRunWindow, TimescaleJobViewKind, TimescaleJobViewState, TimescaleMaterializationObjective,
+        self, MAX_JOB_RUN_ROWS, MAX_JOB_STATE_ROWS, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS,
+        MAX_TIMESCALE_JOB_OBSERVATIONS, SchedulerRow, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+        TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobPoint, TimescaleJobRunWindow,
+        TimescaleJobViewKind, TimescaleJobViewState, TimescaleMaterializationObjective,
     },
 };
 use culprit_model::{
     Result, StateSourceCoverage,
-    coverage::HiddenRows,
+    coverage::{HiddenRows, SourcePart},
     error::{DeclaredRight, Held},
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, text_query::ReadBinding};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow, text_query::ReadBinding};
 
 #[cfg(test)]
 use std::collections::BTreeMap;
@@ -33,8 +34,6 @@ mod sql;
 use discovery::Discovery;
 pub(in crate::reads) use sql::statements;
 
-pub(crate) const MAX_JOB_STATE_ROWS: u32 = 256;
-pub(crate) const MAX_JOB_RUN_ROWS: u32 = 256;
 // Ten native statements suffice normally. Reserve the eleventh for public configuration if
 // privileges on the optional materialization tables change after discovery.
 pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
@@ -76,24 +75,25 @@ pub async fn capture_with_objectives<R: QueryRead>(
     let (catalog, materialization_catalog) = discovery::read(reader, &database_oid, &before.at).await?;
     let mut observations = Vec::new();
     let mut sources = Vec::new();
-    let state_limit = budget.max_snapshot_rows.min(MAX_JOB_STATE_ROWS);
-    let states = read_states(reader, &catalog, state_limit, &mut observations).await?;
+    let places = Places::within(budget.max_snapshot_rows);
+    let states = read_states(reader, &catalog, places.states, &mut observations).await?;
     let metadata = catalog.metadata(None);
     let shows = |row: &JobRow| match row.scheduler_point() {
         Some((_, _, TimescaleJobPoint::State(state))) => metadata.shows_runs_of(state),
         _ => true,
     };
-    let shown = states.complete_scope && observations.iter().all(shows);
+    let shown = match observations.iter().filter(|row| shows(row)).count() {
+        all if states.complete_scope && all == observations.len() => Shown::All,
+        0 if states.complete_scope => Shown::None,
+        _ => Shown::Some,
+    };
     sources.push(states);
-    let remaining = budget.max_snapshot_rows.saturating_sub(observations.len() as u32).min(MAX_JOB_RUN_ROWS);
-    sources.push(read_runs(reader, &catalog, shown, remaining, &mut observations).await?);
-    let remaining =
-        budget.max_snapshot_rows.saturating_sub(observations.len() as u32).min(MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS);
+    sources.push(read_runs(reader, &catalog, shown, places.runs, &mut observations).await?);
     sources.push(
         continuous_aggregates::read(
             reader,
             &catalog,
-            remaining,
+            places.aggregates,
             &mut observations,
             continuous_aggregates::MaterializationRead {
                 available: materialization_catalog.is_some() && budget.max_queries >= LIMIT.max_queries,
@@ -129,6 +129,34 @@ pub async fn capture_with_objectives<R: QueryRead>(
     Ok(snapshot)
 }
 
+/// How many rows each list may have, so that a long one never takes the places of the others.
+struct Places {
+    states: u32,
+    runs: u32,
+    aggregates: u32,
+}
+
+impl Places {
+    fn within(rows: u32) -> Self {
+        let share = |most: u32| {
+            let share = u64::from(rows) * u64::from(most) / MAX_TIMESCALE_JOB_OBSERVATIONS as u64;
+            most.min(share as u32)
+        };
+        let (runs, aggregates) = (share(MAX_JOB_RUN_ROWS), share(MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS));
+        Self { states: MAX_JOB_STATE_ROWS.min(rows - runs - aggregates), runs, aggregates }
+    }
+}
+
+/// Keeps the first rows of a list, and says of how many if the server has more.
+fn first_rows(rows: &mut Vec<impl NativeRow>, limit: u32) -> Option<SourcePart> {
+    if rows.len() <= limit as usize {
+        return None;
+    }
+    let of = rows[0].value(jobs::ALL_ROWS).flatten().and_then(|count| count.parse().ok());
+    rows.truncate(limit as usize);
+    Some(SourcePart::FirstRows { of })
+}
+
 async fn read_states<R: QueryRead>(
     reader: &mut R,
     catalog: &Discovery,
@@ -143,27 +171,31 @@ async fn read_states<R: QueryRead>(
     }
     let stats = catalog.available(TimescaleJobViewKind::Statistics);
     let mut rows = reader.query(&sql::states(view, stats, limit + 1), limit as usize + 1).await?;
-    let truncated = rows.len() > limit as usize;
-    rows.truncate(limit as usize);
+    let part = first_rows(&mut rows, limit);
     let count = rows.len() as u32;
     for (position, row) in rows.iter().enumerate() {
         let point = decode::state(row, position as u32 + 1)?;
         output.push(JobRow::new(JobValue::State(Box::new(point)))?);
     }
     let mut coverage =
-        StateSourceCoverage::observed(TIMESCALE_JOBS_SOURCE.into(), count, !truncated && stats.is_some());
-    if truncated {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    }
+        StateSourceCoverage::observed(TIMESCALE_JOBS_SOURCE.into(), count, stats.is_some()).with_part(part);
     if stats.is_none() {
         coverage = coverage.with_failure(Some(catalog.failure(TimescaleJobViewKind::Statistics)));
     }
     Ok(coverage)
 }
+/// Of which jobs the server shows this login the runs. It leaves out the others without an error.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    All,
+    Some,
+    None,
+}
+
 async fn read_runs<R: QueryRead>(
     reader: &mut R,
     catalog: &Discovery,
-    shown: bool,
+    shown: Shown,
     limit: u32,
     output: &mut Vec<JobRow>,
 ) -> Result<StateSourceCoverage> {
@@ -181,21 +213,21 @@ async fn read_runs<R: QueryRead>(
     if limit == 0 {
         return Ok(exhausted(TIMESCALE_JOB_RUNS_SOURCE));
     }
+    let hidden = HiddenRows::of(JOB_RUNS.needs, &[], |_| if shown == Shown::All { Held::Yes } else { Held::No });
+    if shown == Shown::None {
+        // The server would look through the whole history and show nothing of it.
+        return Ok(StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), 0, true).without_hidden(hidden));
+    }
     let mut rows = reader.query(&sql::runs(view, &catalog.window, limit + 1)?, limit as usize + 1).await?;
-    let truncated = rows.len() > limit as usize;
-    rows.truncate(limit as usize);
+    let part = first_rows(&mut rows, limit);
     let count = rows.len() as u32;
     for (position, row) in rows.iter().enumerate() {
         let point = decode::run(row, position as u32 + 1, catalog.procedure_origin())?;
         output.push(JobRow::new(JobValue::Run(Box::new(point)))?);
     }
-    let hidden = HiddenRows::of(JOB_RUNS.needs, &[], |_| if shown { Held::Yes } else { Held::No });
-    let mut coverage =
-        StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), count, !truncated).without_hidden(hidden);
-    if truncated {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    }
-    Ok(coverage)
+    Ok(StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), count, true)
+        .with_part(part)
+        .without_hidden(hidden))
 }
 fn exhausted(source: &str) -> StateSourceCoverage {
     StateSourceCoverage::unavailable(

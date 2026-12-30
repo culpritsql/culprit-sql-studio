@@ -60,11 +60,11 @@ Opt into TimescaleDB background-job and continuous-aggregate diagnostics during 
 
 | View / catalog | Captured facts and bounds |
 |---|---|
-| `timescaledb_information.jobs` & `job_stats` | Schedules, current state, total runs and exact failure counters (up to 256 job rows) |
-| `job_history` & `job_errors` | Recent retained outcomes and error codes when installed on the server version (up to 256 run rows) |
+| `timescaledb_information.jobs` & `job_stats` | Schedules, current state, total runs and exact failure counters (up to 256 jobs, first the ones whose last run failed) |
+| `job_history` & `job_errors` | Outcomes and error codes of the last 24 hours when installed on the server version (up to 256 runs: first the last failure of each job, then the other failures, then the newest runs) |
 | `continuous_aggregates` | View/source/materialization names, query mode, compression and granular-refresh flags (up to 64 rows; [catalog reference](https://www.tigerdata.com/docs/reference/timescaledb/informational-views/continuous_aggregates)) |
 
-- **Strict read budget**: Capped at 512 total rows across all views inside a 1-second statement timeout and 5-second total deadline. Culprit probes column availability before querying and never reads view SQL definitions, watermark functions or user rows.
+- **Strict read budget**: Each of the three lists has places of its own, so a long one never takes those of another. If a list is longer, the answer says how many rows it has. Each statement may take 1 second and the whole read 5 seconds. TimescaleDB has no index on the time of a run, so Culprit looks only through the newest 100,000 runs, and doesn't ask for them if the login may see none. Culprit probes column availability before querying and never reads view SQL definitions, watermark functions or user rows.
 - **Offline inspection**: View captured job health in Studio under **Health**, on the CLI via `--analysis jobs`, or through MCP's `waits` summary. Configuration flags describe current catalog settings—not refresh lag or worker ownership.
 
 When the role can read the extension’s materialization catalogs, Health also shows the stored boundary for views on an untransformed `timestamptz` time axis. For each selected view, a bounded index lookup can return one finite historical range that TimescaleDB marked for refresh. The boundary is exclusive. Its age alone cannot establish stale results. Integer clocks, custom partition functions, unbounded invalidations and missing permissions leave the corresponding evidence unavailable.

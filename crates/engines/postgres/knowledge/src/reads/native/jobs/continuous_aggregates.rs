@@ -47,8 +47,7 @@ pub(super) async fn read<R: QueryRead>(
         }
         Err(error) => return Err(error),
     };
-    let truncated = rows.len() > limit as usize;
-    rows.truncate(limit as usize);
+    let part = first_rows(&mut rows, limit);
     let extension = catalog.extension_key()?;
     let points = rows
         .iter()
@@ -75,13 +74,10 @@ pub(super) async fn read<R: QueryRead>(
             JobRow::new(JobValue::Aggregate(Box::new(point)))
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut coverage =
-        StateSourceCoverage::observed(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), points.len() as u32, !truncated);
-    if truncated {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    }
+    let coverage =
+        StateSourceCoverage::observed(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), points.len() as u32, true);
     output.extend(points);
-    Ok(coverage)
+    Ok(coverage.with_part(part))
 }
 
 fn missing_catalog(error: &culprit_model::Error) -> bool {
