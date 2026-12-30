@@ -37,6 +37,7 @@ mod innodb_waits;
 mod left_behind;
 mod live_plan;
 mod lock_events;
+mod own_sessions;
 mod second_look;
 
 pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
@@ -657,6 +658,8 @@ async fn whoever_keeps_others_from_a_table_or_from_all_of_them_is_named_with_the
         (&["BEGIN", SELECT], false, Some(ALTER), SELECT),
         (&["BEGIN", UPDATE], false, Some(ALTER), UPDATE),
         (&[LOCK_READ], false, Some(UPDATE), LOCK_READ),
+        // Anybody can mark a session as Culprit's own. That hides nobody.
+        (&["SET @culprit_session=1", LOCK_READ], false, None, UPDATE),
     ] {
         LockScene { holder, bystander, before: &[], first, request }.check(&provider).await;
     }

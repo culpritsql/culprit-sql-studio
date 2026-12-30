@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use culprit_model::{
     Coverage, Result,
     error::Held,
+    message,
     resources::{OpenTransaction, Pressure},
     waits::WaitSample,
 };
@@ -16,12 +17,12 @@ use crate::innodb_transactions::lists::{InnodbLists, was_read};
 use crate::operations::METADATA_LOCKS;
 use crate::reads::Flavor;
 use crate::reads::capture::recipes::rights::SEE_SESSIONS;
-use crate::reads::session::{QueryRead, TAG, VERSION_SQL, Value, query, query_one, query_with};
+use crate::reads::session::{OWN_SESSION, QueryRead, Rec, TAG, VERSION_SQL, Value, query, query_one, query_with};
 use crate::reads::sources;
 
 use crate::scan::pressure::readings::{ConnectionLimit, PressureReadings};
 use crate::scan::pressure::{
-    MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_NAMED_SQL, OWN_SESSIONS_TAGGED_SQL,
+    MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_MARKED_SQL, OWN_SESSIONS_TAGGED_SQL,
     PERFORMANCE_SCHEMA_SQL, RUNNING_STATEMENTS_SQL, STATUS_NAMES, Sampled, TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL,
     WaitReading, decode_oldest_transaction, decode_wait_totals, fold, left_out, observation, oldest_sql, peak_age_sql,
     sessions_sample_sql,
@@ -57,19 +58,22 @@ async fn peak_connections_ago(conn: &mut impl QueryRead, flavor: Flavor) -> Resu
     Ok(rows.first().and_then(|r| r.number("ago")).filter(|s| *s >= 0.0))
 }
 
-/// Culprit's own connections: those named `program_name = culprit` where performance_schema shows connection
-/// attributes, otherwise this session and any running a tagged statement.
-async fn own_sessions(conn: &mut impl QueryRead) -> Result<Option<f64>> {
-    let named = match query(conn, OWN_SESSIONS_NAMED_SQL).await {
-        Ok(rows) => rows.first().and_then(|r| r.number("n")).filter(|n| *n >= 1.0),
-        // The process list answers this too, and needs no privilege for a login's own sessions.
-        Err(_) => None,
-    };
-    if named.is_some() {
-        return Ok(named);
+/// Culprit's own connections. Each of its sessions marks itself, and the server shows that also of one that does nothing.
+/// Where it can't, only this session and those with a tagged statement are known, and the answer says so.
+async fn own_sessions(conn: &mut impl QueryRead, coverage: &mut Coverage) -> Option<f64> {
+    let count = |rows: Vec<Rec>| rows.first().and_then(|row| row.number("n"));
+    let marked = query_with(conn, OWN_SESSIONS_MARKED_SQL, vec![OWN_SESSION.into()]).await.map(count);
+    // The session that asks has the mark itself. Without it, the server shows nobody's.
+    if let Ok(Some(marked @ 1.0..)) = marked {
+        coverage.completed(&sources::OWN_SESSIONS, 1);
+        return Some(marked);
     }
-    let rows = query_with(conn, OWN_SESSIONS_TAGGED_SQL, vec![Value::from(format!("%{TAG}%"))]).await?;
-    Ok(rows.first().and_then(|r| r.number("n")))
+    let tagged = query_with(conn, OWN_SESSIONS_TAGGED_SQL, vec![Value::from(format!("%{TAG}%"))]).await.map(count);
+    let tagged = coverage.read(&sources::OWN_SESSIONS, tagged).flatten();
+    if tagged.is_some() {
+        coverage.partial(&sources::OWN_SESSIONS, message!("provider.mysql.source.own_sessions_idle"));
+    }
+    tagged
 }
 
 /// Statements running right now, counted the way Live counts them: other sessions' work, never Culprit's own. The
@@ -124,7 +128,7 @@ async fn connection_limit(
 ) -> Option<ConnectionLimit> {
     let limit = coverage.read(&sources::CONNECTION_LIMIT, query_one(conn, MAX_CONNECTIONS_SQL).await).flatten();
     let max = limit?.number("max").filter(|max| *max > 0.0)?;
-    let culprit_sessions = coverage.read(&sources::OWN_SESSIONS, own_sessions(conn).await).flatten();
+    let culprit_sessions = own_sessions(conn, coverage).await;
     let peak_age_seconds = if counters.contains_key("Max_used_connections") {
         coverage.read(&sources::CONNECTION_PEAK, peak_connections_ago(conn, flavor).await).flatten()
     } else {
@@ -223,7 +227,7 @@ mod tests {
         },
     };
     use culprit_model::{
-        Error, ErrorCode, Result,
+        Coverage, Error, ErrorCode, Result,
         coverage::{SourceState, source_outcome},
         resources::signal_id,
     };
@@ -300,8 +304,6 @@ mod tests {
         };
         for (sessions, peak_read, connections, gaps) in [
             (vec![one("n", Value::UInt(2))], true, Some(78.0), &[][..]),
-            (vec![one("n", Value::UInt(0)), one("n", Value::UInt(3))], true, Some(77.0), &[]),
-            (vec![refused(), one("n", Value::UInt(3))], true, Some(77.0), &[]),
             (vec![refused(), refused()], true, None, &[sources::OWN_SESSIONS.name]),
             (vec![one("n", Value::UInt(1))], false, Some(79.0), &[sources::CONNECTION_PEAK.name]),
         ] {
@@ -325,6 +327,28 @@ mod tests {
             let outcomes = coverage.outcomes();
             let unread = outcomes.iter().filter(|outcome| outcome.state == SourceState::Unavailable);
             assert_eq!(unread.map(|outcome| outcome.source.as_str()).collect::<Vec<_>>(), gaps);
+        }
+    }
+
+    /// `performance_schema` is switched off, or the login may not read it.
+    #[test]
+    fn a_count_without_the_idle_sessions_of_culprit_says_so() {
+        let number = |n: u64| Ok(vec![Rec::from_values(vec![("n", n.into())])]);
+        let refused = || Err(Error::invalid("the login may not read it"));
+        const GAP: &str = "its idle ones may count as those of the applications";
+        for (replies, counted, says_so) in [
+            (vec![number(2)], 2.0, false),
+            (vec![number(0), number(3)], 3.0, true),
+            (vec![refused(), number(3)], 3.0, true),
+        ] {
+            let mut reader = Read::with(replies);
+            let mut coverage = Coverage::default();
+            assert_eq!(complete(super::own_sessions(&mut reader, &mut coverage)), Some(counted));
+            assert!(reader.replies.is_empty());
+            let outcomes = coverage.outcomes();
+            let [outcome] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+            assert_eq!(outcome.state == SourceState::Partial, says_so);
+            assert_eq!(outcome.reason_text().is_some_and(|reason| reason.contains(GAP)), says_so, "{outcome:?}");
         }
     }
 

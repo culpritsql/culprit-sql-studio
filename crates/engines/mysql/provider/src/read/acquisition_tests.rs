@@ -307,3 +307,27 @@ async fn a_first_statement_that_was_sent_and_never_answered_may_still_run() {
         assert!(server.log().iter().any(|sql| sql.contains("VERSION()")), "{:?}", server.log());
     }
 }
+
+/// The mark only helps to count Culprit's own sessions, but the rest of its line keeps a session from waiting for locks.
+#[tokio::test]
+async fn a_server_that_refuses_the_mark_still_gets_the_limit_for_locks_and_the_read_goes_on() {
+    use crate::{interruptions::TABLE, scripted_server::Server};
+    let server = Server::start_refusing(culprit_mysql_knowledge::reads::session::OWN_SESSION).await;
+    let mut reader = ReadSession::new(connector_to(&server), CollectionBudget::default(), Scope::Server);
+    let rows = reader.read(&format!("SELECT id FROM {TABLE}"), vec![], 1).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    let log = server.log();
+    let limits: Vec<_> = log.iter().filter(|sql| sql.contains("SESSION lock_wait_timeout = 2")).collect();
+    let [marked, plain] = limits.as_slice() else { panic!("{log:?}") };
+    assert!(marked.contains("@culprit_session = 1") && !plain.contains("culprit_session"), "{limits:?}");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// The scan asks for the mark by its name, and counts nobody if the sessions set another one.
+#[test]
+fn each_session_sets_the_mark_that_the_scan_counts() {
+    let mark = format!(", @{} = 1", culprit_mysql_knowledge::reads::session::OWN_SESSION);
+    let marked: Vec<_> = crate::connect::SESSION_SETUP.into_iter().filter(|line| line.sql.contains(&mark)).collect();
+    let [line] = marked.as_slice() else { panic!("one line has {mark}") };
+    assert_eq!(line.unmarked.map(str::to_owned), Some(line.sql.replace(&mark, "")));
+}

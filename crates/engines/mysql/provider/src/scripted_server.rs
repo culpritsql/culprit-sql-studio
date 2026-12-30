@@ -17,6 +17,7 @@ use tokio::{
 
 const INTERRUPTED: u16 = 1317;
 const LOCK_WAIT_TIMEOUT: u16 = 1205;
+const SYNTAX: u16 = 1064;
 
 #[derive(Default)]
 struct State {
@@ -46,15 +47,20 @@ impl Server {
     }
 
     pub async fn start_release(behavior: Behavior, version: &'static str) -> Self {
-        Self::listen(behavior, version, false).await
+        Self::listen(behavior, version, false, None).await
+    }
+
+    /// It refuses every statement with this text.
+    pub async fn start_refusing(text: &'static str) -> Self {
+        Self::listen(Behavior::Answer, "8.4.0", false, Some(text)).await
     }
 
     /// It takes every login and then answers nothing.
     pub async fn start_mute() -> Self {
-        Self::listen(Behavior::NeverConfirm, "8.4.0", true).await
+        Self::listen(Behavior::NeverConfirm, "8.4.0", true, None).await
     }
 
-    async fn listen(behavior: Behavior, version: &'static str, mute: bool) -> Self {
+    async fn listen(behavior: Behavior, version: &'static str, mute: bool, refuses: Option<&'static str>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(State::default());
@@ -64,7 +70,7 @@ impl Server {
                 shared.connections.fetch_add(1, Ordering::Relaxed);
                 let id = shared.sessions.fetch_add(1, Ordering::Relaxed) + 1;
                 let (wire, state) = (Wire { socket, sequence: 0 }, shared.clone());
-                let session = Session { wire, id, behavior, version, mute, state };
+                let session = Session { wire, id, behavior, version, mute, refuses, state };
                 tokio::spawn(async move {
                     let _ = session.serve().await;
                 });
@@ -190,6 +196,7 @@ struct Session {
     behavior: Behavior,
     version: &'static str,
     mute: bool,
+    refuses: Option<&'static str>,
     state: Arc<State>,
 }
 
@@ -241,6 +248,9 @@ impl Session {
         self.state.changed.notify_waiters();
         if self.mute {
             std::future::pending::<()>().await;
+        }
+        if self.refuses.is_some_and(|text| sql.contains(text)) {
+            return self.wire.error(SYNTAX).await;
         }
         if sql.contains(TABLE) {
             return self.answer_statement(sql, prepared).await;

@@ -214,6 +214,7 @@
   "provider.mysql.source.native_failures": "retained native error-log metadata",
   "provider.mysql.source.open_transactions": "open transactions",
   "provider.mysql.source.own_sessions": "how many connections are Culprit's own",
+  "provider.mysql.source.own_sessions_idle": "The server doesn't show the variable that marks Culprit's sessions (performance_schema.user_variables_by_thread). So only those of Culprit's connections were counted that ran a statement, and its idle ones may count as those of the applications.",
   "provider.mysql.source.partitions": "partitions",
   "provider.mysql.source.platform": "whether the server is Amazon Aurora",
   "provider.mysql.source.query_errors": "statement errors",

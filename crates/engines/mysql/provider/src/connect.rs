@@ -68,21 +68,43 @@ impl Bootstrap {
     }
 }
 
+/// One line of what a session sends first.
+pub(crate) struct SetupLine {
+    pub sql: &'static str,
+    /// Without it, a session that a person started doesn't go on either.
+    pub required: bool,
+    /// What goes out if the server refuses the line because of the mark in it. The mark only helps to count sessions, and the
+    /// rest of the line protects the server.
+    pub unmarked: Option<&'static str>,
+}
+
+impl SetupLine {
+    const fn required(sql: &'static str) -> Self {
+        Self { sql, required: true, unmarked: None }
+    }
+    const fn wanted(sql: &'static str) -> Self {
+        Self { sql, required: false, unmarked: None }
+    }
+}
+
 /// Every session is read-only, runs in UTC with standard backslash escaping, gives up on locks after two seconds,
 /// and never runs a statement for more than ten seconds. Settings a server refuses are skipped; read-only, UTC,
-/// and clearing `NO_BACKSLASH_ESCAPES` are required.
+/// and clearing `NO_BACKSLASH_ESCAPES` are required. The mark says that the session is Culprit's own, see `OWN_SESSION`.
 ///
 /// MySQL 8 keeps the sizes and next numbers of its tables for a day as soon as any session with default settings has asked
 /// for them. With an expiry of 0 a session gets what they are now, and keeps nothing for others. Any login may set it.
 /// Older servers and MariaDB take that part for a comment.
-pub(crate) const SESSION_SETUP: [(&str, bool); 4] = [
-    ("SET SESSION TRANSACTION READ ONLY", true),
-    (
+pub(crate) const SESSION_SETUP: [SetupLine; 4] = [
+    SetupLine::required("SET SESSION TRANSACTION READ ONLY"),
+    SetupLine::required(
         "SET SESSION time_zone = '+00:00', sql_mode = TRIM(BOTH ',' FROM REPLACE(CONCAT(',', @@SESSION.sql_mode, ','), ',NO_BACKSLASH_ESCAPES,', ','))",
-        true,
     ),
-    ("SET SESSION lock_wait_timeout = 2", false),
-    ("SET SESSION innodb_lock_wait_timeout = 2 /*!80000 , information_schema_stats_expiry = 0 */", false),
+    SetupLine {
+        sql: "SET SESSION lock_wait_timeout = 2, @culprit_session = 1",
+        required: false,
+        unmarked: Some("SET SESSION lock_wait_timeout = 2"),
+    },
+    SetupLine::wanted("SET SESSION innodb_lock_wait_timeout = 2 /*!80000 , information_schema_stats_expiry = 0 */"),
 ];
 
 pub use culprit_mysql_knowledge::reads::Flavor;
@@ -314,8 +336,8 @@ impl Connector {
             .prefer_socket(false)
             .tcp_nodelay(true)
             .stmt_cache_size(0)
-            // Names Culprit's sessions (performance_schema.session_connect_attrs), so its own idle connections can be
-            // left out of what the application uses.
+            // Names Culprit's sessions to whoever looks at the server. Over an encrypted connection the name is lost, so
+            // Culprit counts its own by `OWN_SESSION`.
             .connect_attribute("program_name", "culprit");
         // mysql_async owns the exposed credential in the options retained by this connector.
         match spec.auth.as_str() {
@@ -431,7 +453,8 @@ impl Connector {
             }
         };
         let timeout = session_timeout_sql(flavor, DEFAULT_STATEMENT_TIMEOUT);
-        for (statement, required) in SESSION_SETUP.into_iter().chain([(timeout.as_str(), false)]) {
+        let setup = SESSION_SETUP.map(|line| (line.sql, line.required));
+        for (statement, required) in setup.into_iter().chain([(timeout.as_str(), false)]) {
             let result = conn.query_drop(format!("{statement} {TAG}")).await;
             if required {
                 result.map_err(map_error)?;
@@ -1481,7 +1504,7 @@ mod tests {
 
     #[test]
     fn session_setup_clears_no_backslash_escapes() {
-        let clears = SESSION_SETUP.iter().find(|(sql, required)| {
+        let clears = SESSION_SETUP.iter().find(|SetupLine { sql, required, .. }| {
             *required && sql.contains("sql_mode") && sql.contains("NO_BACKSLASH_ESCAPES") && !sql.contains('\\')
         });
         assert!(

@@ -34,6 +34,14 @@ pub fn missing_reason(error: culprit_model::Error) -> Result<culprit_protocol::a
     })
 }
 
+/// The variable that each session of Culprit sets for itself. The server shows it to others, also of a session that does
+/// nothing, so a scan can say how many connections are Culprit's own. Anybody can set it, so it only counts: no session is
+/// left out of an answer because of it.
+///
+/// The name of the application says the same, but over an encrypted connection the driver announces it too late for the
+/// server. This goes away once a release of `mysql_async` has the repair, 41abc52c0575885a704d058b00dde43f7600d102.
+pub const OWN_SESSION: &str = "culprit_session";
+
 /// What the driver counts for the setup of a session, before the first statement of a read.
 pub const SESSION_SETUP_QUERIES: u32 = 7;
 /// The server prepares a statement with bound values, and then it executes it.

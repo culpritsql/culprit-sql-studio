@@ -82,9 +82,9 @@ pub fn peak_age_sql(flavor: Flavor) -> String {
     format!("SELECT {age} AS ago FROM (SELECT CAST(? AS DATETIME) AS at) p")
 }
 
-pub const OWN_SESSIONS_NAMED_SQL: &str =
-    "SELECT COUNT(DISTINCT PROCESSLIST_ID) AS n FROM performance_schema.session_connect_attrs
-                  WHERE ATTR_NAME = 'program_name' AND ATTR_VALUE = 'culprit'";
+/// Bind the variable that Culprit's sessions set. MySQL has this table since 5.7, MariaDB since 10.5.
+pub const OWN_SESSIONS_MARKED_SQL: &str =
+    "SELECT COUNT(*) AS n FROM performance_schema.user_variables_by_thread WHERE VARIABLE_NAME = ?";
 
 pub const OWN_SESSIONS_TAGGED_SQL: &str =
     "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE ID = CONNECTION_ID() OR INFO LIKE ?";

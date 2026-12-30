@@ -2586,7 +2586,7 @@ DROPPED_READS = {
     # The note says that the deadlock is undated, or may be older than the window.
     "crates/engines/mysql/knowledge/src/reads/acquire/deadlocks.rs": 2,
     # The process list also counts Culprit's sessions, and the summary says which part of a sample is missing.
-    "crates/engines/mysql/knowledge/src/reads/acquire/pressure.rs": 4,
+    "crates/engines/mysql/knowledge/src/reads/acquire/pressure.rs": 3,
     # The reason why there are no plans says that the statement history couldn't be checked.
     "crates/engines/mysql/knowledge/src/reads/acquire/workload.rs": 1,
     # Not a read: a stop that nobody confirmed in time counts as unconfirmed.

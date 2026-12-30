@@ -15,7 +15,8 @@ pub fn compiled_read_signature(declaration: &ReadDeclaration) -> Result<String> 
     let limit = statement_limit(&declaration.budget());
     // Hash the request SQL, before the driver adds per-session cancellation markers.
     let mut statements = vec![VERSION.to_owned(), AUTOCOMMIT.to_owned()];
-    statements.extend(SESSION_SETUP.iter().map(|(sql, _)| (*sql).to_owned()));
+    statements
+        .extend(SESSION_SETUP.iter().flat_map(|line| [Some(line.sql), line.unmarked]).flatten().map(str::to_owned));
     for flavor in [Flavor::Mysql, Flavor::Mariadb] {
         statements.push(session_timeout_sql(flavor, limit));
     }

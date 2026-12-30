@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     cancellation,
-    connect::{Flavor, SESSION_SETUP, Session, map_statement_error},
+    connect::{Flavor, SESSION_SETUP, Session, SetupLine, map_statement_error},
 };
 use culprit_mysql_knowledge::{lost_read, reads::innodb_copy};
 use culprit_protocol::lost_read::{RecordedSession, SessionJournal, StatementKind as SentKind};
@@ -249,14 +249,20 @@ impl Phase<'_> {
     }
     async fn optional_setup(&mut self, client: &mut Conn, sql: String) -> Result<()> {
         match self.setup(client, sql).await {
-            Err(error)
-                if *self.shutdown == SourceShutdown::Quiescent
-                    && !*self.interrupted
-                    && error.code != culprit_model::ErrorCode::Timeout =>
-            {
-                Ok(())
-            }
+            Err(error) if self.goes_on_after(&error) => Ok(()),
             result => result,
+        }
+    }
+    /// The server only refused this statement, and nothing else happened to the session.
+    fn goes_on_after(&self, error: &culprit_model::Error) -> bool {
+        *self.shutdown == SourceShutdown::Quiescent
+            && !*self.interrupted
+            && error.code != culprit_model::ErrorCode::Timeout
+    }
+    async fn setup_line(&mut self, client: &mut Conn, line: &SetupLine) -> Result<()> {
+        match (self.setup(client, line.sql.into()).await, line.unmarked) {
+            (Err(error), Some(unmarked)) if self.goes_on_after(&error) => self.setup(client, unmarked.into()).await,
+            (result, _) => result,
         }
     }
     async fn run<T: Send>(
@@ -546,11 +552,10 @@ async fn initialize(
     connector.record_version(version);
     // Do not inherit a server/application default that could retain metadata locks across polls.
     phase.setup(client, AUTOCOMMIT.into()).await?;
-    for (statement, required) in SESSION_SETUP {
-        if required || !person_started {
-            phase.setup(client, statement.into()).await?;
-        } else {
-            phase.optional_setup(client, statement.into()).await?;
+    for line in SESSION_SETUP {
+        match phase.setup_line(client, &line).await {
+            Err(error) if !line.required && person_started && phase.goes_on_after(&error) => {}
+            result => result?,
         }
     }
     let budget = &phase.accounting.budget;
