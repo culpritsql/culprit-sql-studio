@@ -260,23 +260,57 @@ async fn a_long_list_ends_with_its_own_places_and_says_how_many_rows_there_are()
 #[test]
 fn every_list_begins_with_what_failed() {
     use crate::agent_jobs::reads::sql;
-    let order = |sql: &str| sql.rsplit_once(" ORDER BY ").unwrap().1.to_owned();
+    let order = |sql: &str| {
+        let (order, _) = sql.rsplit_once(" ORDER BY ").unwrap().1.split_once(" OPTION(").unwrap();
+        order.to_owned()
+    };
+    let failed_first = "CASE WHEN f.last_failure=f.last_end THEN 0 WHEN f.last_failure>0 THEN 1 ELSE 2 END,";
     for activity in [false, true] {
         let jobs = sql::jobs(activity, true);
-        assert!(order(&jobs).starts_with("CASE WHEN f.last_failure=f.last_end THEN 0 "), "{jobs}");
+        assert!(jobs.contains(failed_first), "{jobs}");
+        assert_eq!(order(&jobs), "f.place,f.last_failure DESC,f.job_id");
         let unknown = sql::jobs(activity, false);
         assert!(order(&unknown) == "j.job_id" && !unknown.contains("sysjobhistory"), "without the right to read it");
     }
-    assert!(order(&sql::steps(true)).starts_with("CASE WHEN f.last_failure=f.last_end THEN 0 "));
-    assert!(!sql::steps(false).contains("sysjobhistory"));
+    assert!(sql::steps(true).contains(failed_first));
+    assert_eq!(order(&sql::steps(true)), "f.place,f.last_failure DESC,f.job_id,j.step_id");
+    assert!(order(&sql::steps(false)) == "j.job_id,j.step_id" && !sql::steps(false).contains("sysjobhistory"));
     let history = sql::history();
-    assert!(history.contains("CASE WHEN f.last_failure IN (j.instance_id,j.record_after) THEN 0 "));
-    assert!(history.contains(" ORDER BY place,run DESC,j.instance_id DESC) first_ones"));
-    assert_eq!(order(&history), "first_ones.place,first_ones.run DESC,first_ones.instance_id DESC");
+    assert!(history.contains("CASE WHEN n.instance_id IN (f.last_failure,f.before_failure) THEN 0 "));
+    assert_eq!(order(&history), "f.place,f.run DESC,f.instance_id DESC");
     for sql in [sql::jobs(true, true), sql::steps(true), history] {
-        let looks = sql.matches("FROM msdb.dbo.sysjobhistory ORDER BY instance_id DESC").count();
-        assert_eq!(looks, sql.matches("SELECT TOP (10000) ").count(), "only the newest records: {sql}");
-        assert!(looks > 0 && !sql.to_lowercase().contains("message,") && !sql.contains("command"));
+        assert_eq!(sql.matches("FROM msdb.dbo.sysjobhistory ORDER BY instance_id DESC").count(), 1, "{sql}");
+        assert!(
+            sql.contains("@records bigint=10000,") && sql.contains("SELECT TOP(@records) "),
+            "only the newest: {sql}"
+        );
+        assert!(!sql.to_lowercase().contains("message,") && !sql.contains("command"));
+    }
+}
+
+/// A server without free memory still has to say which job fails. So each list comes in the order of a key: that of a small
+/// table, or that of the job tables themselves.
+#[test]
+fn no_list_waits_for_query_memory() {
+    use crate::agent_jobs::reads::sql;
+    for sql in [sql::jobs(true, true), sql::steps(true), sql::history()] {
+        assert!(!sql.contains(" OVER ") && !sql.contains("DISTINCT"), "{sql}");
+        assert_eq!(
+            sql.matches("GROUP BY").count(),
+            sql.matches("ORDER GROUP").count(),
+            "in the order of the key: {sql}"
+        );
+        let fills = sql.matches("INSERT @").count();
+        assert_eq!(sql.matches("PRIMARY KEY").count(), fills, "{sql}");
+        assert_eq!(sql.matches("=1))").count(), fills - 1, "all but the grouped one are planned for one row: {sql}");
+        assert!(sql.ends_with("OPTION(MAXDOP 1,FORCE ORDER,LOOP JOIN)"), "{sql}");
+    }
+    for (sql, key) in [
+        (sql::jobs(true, true), "place,last_failure DESC,job_id"),
+        (sql::steps(true), "place,last_failure DESC,job_id,step_id"),
+        (sql::history(), "place,run DESC,instance_id DESC"),
+    ] {
+        assert!(sql.contains(&format!("PRIMARY KEY({key})")), "{sql}");
     }
 }
 
