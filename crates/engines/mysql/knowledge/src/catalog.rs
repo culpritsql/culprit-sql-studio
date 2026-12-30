@@ -356,11 +356,15 @@ impl Kind {
             }
             Self::Sequences => auto_increment_query(flavor).into(),
         };
+        let used = crate::auto_increment::used_part("t.AUTO_INCREMENT", "c.COLUMN_TYPE");
+        let fullest_first = format!(" ORDER BY {used} DESC, name");
         let order = match self {
             // These statements have their order.
             Self::Columns | Self::Indexes | Self::Statistics | Self::ForeignKeys => "",
             Self::Tables => " ORDER BY CAST(t.TABLE_NAME AS BINARY)",
-            Self::Triggers | Self::Sequences => " ORDER BY name",
+            Self::Triggers => " ORDER BY name",
+            // Where the numbers run out first, so that a limit doesn't hide it.
+            Self::Sequences => &fullest_first,
             Self::Histograms => " ORDER BY table_name, column_name",
             Self::Checks => " ORDER BY table_name, name",
             Self::Objects => " ORDER BY name, routine_type",

@@ -26,24 +26,36 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroU16;
 use ts_rs::TS;
 
+/// The integer types with their bounds, signed and unsigned.
+type Bounds = (&'static str, &'static str);
+const INTEGERS: [(&str, Bounds, Bounds); 5] = [
+    ("tinyint", ("-128", "127"), ("0", "255")),
+    ("smallint", ("-32768", "32767"), ("0", "65535")),
+    ("mediumint", ("-8388608", "8388607"), ("0", "16777215")),
+    ("int", ("-2147483648", "2147483647"), ("0", "4294967295")),
+    ("bigint", ("-9223372036854775808", "9223372036854775807"), ("0", "18446744073709551615")),
+];
+
 /// Exact integer bounds `(min, max)` for MySQL/MariaDB `AUTO_INCREMENT` integer column types.
 pub fn integer_bounds(column_type: &str) -> Option<(&'static str, &'static str)> {
     let ty = column_type.to_ascii_lowercase();
-    let unsigned = ty.contains("unsigned");
     let base = ty.split(['(', ' ']).next()?;
-    Some(match (base, unsigned) {
-        ("tinyint", false) => ("-128", "127"),
-        ("tinyint", true) => ("0", "255"),
-        ("smallint", false) => ("-32768", "32767"),
-        ("smallint", true) => ("0", "65535"),
-        ("mediumint", false) => ("-8388608", "8388607"),
-        ("mediumint", true) => ("0", "16777215"),
-        ("int" | "integer", false) => ("-2147483648", "2147483647"),
-        ("int" | "integer", true) => ("0", "4294967295"),
-        ("bigint", false) => ("-9223372036854775808", "9223372036854775807"),
-        ("bigint", true) => ("0", "18446744073709551615"),
-        _ => return None,
-    })
+    let base = if base == "integer" { "int" } else { base };
+    let (_, signed, unsigned) = INTEGERS.iter().find(|(name, ..)| *name == base)?;
+    Some(if ty.contains("unsigned") { *unsigned } else { *signed })
+}
+
+/// Which part of its numbers a column has used, for the order of a list. The server has no number for another type.
+pub(crate) fn used_part(next_value: &str, column_type: &str) -> String {
+    let largest: String = INTEGERS
+        .iter()
+        .map(|(name, (_, signed), (_, unsigned))| {
+            format!(
+                " WHEN {column_type} LIKE '{name}%unsigned%' THEN {unsigned}E0 WHEN {column_type} LIKE '{name}%' THEN {signed}E0"
+            )
+        })
+        .collect();
+    format!("{next_value}/CASE{largest} END")
 }
 
 /// Projects a MySQL/MariaDB `AUTO_INCREMENT` observation into a `SequenceCapacity`.
@@ -150,6 +162,31 @@ mod tests {
         assert!(matches!(next("bigint unsigned", "18446744073709551612", "3"), Some(LowSequenceHeadroom::FewSteps(1))));
         assert!(next("bigint unsigned", "18446744073709551615", "0").is_none());
         assert!(next("varchar(20)", "127", "1").is_none());
+    }
+
+    /// The first type that fits has to be the right one.
+    #[test]
+    fn the_server_divides_by_the_largest_number_of_the_same_type() {
+        let sql = used_part("next", "kind");
+        let cases: Vec<_> = sql.trim_start_matches("next/CASE WHEN ").split(" WHEN ").collect();
+        for ty in ["tinyint", "smallint(6)", "mediumint", "int", "int(11)", "bigint(20)"] {
+            for column in [ty.to_owned(), format!("{ty} unsigned"), format!("{ty} unsigned zerofill")] {
+                let fits = |case: &&&str| {
+                    let mut parts = case.split('\'').nth(1).unwrap().split('%');
+                    let mut rest = column.strip_prefix(parts.next().unwrap());
+                    parts.for_each(|part| {
+                        rest = rest.and_then(|rest| rest.find(part).map(|at| &rest[at + part.len()..]))
+                    });
+                    rest.is_some()
+                };
+                let first = cases.iter().find(fits).unwrap();
+                let largest = integer_bounds(&column).unwrap().1;
+                assert!(
+                    first.ends_with(&format!("THEN {largest}E0")) || first.ends_with(&format!("THEN {largest}E0 END")),
+                    "{column}: {first}"
+                );
+            }
+        }
     }
 
     #[test]

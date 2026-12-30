@@ -500,6 +500,8 @@ fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
             let sql = kind.query(flavor, version, 7);
             assert!(sql.ends_with(" LIMIT 7") && sql.matches("ORDER BY ").count() == 1, "{sql}");
         }
+        let sequences = Sequences.query(flavor, version, 7);
+        assert!(sequences.contains(" ORDER BY t.AUTO_INCREMENT/CASE ") && sequences.ends_with(" DESC, name LIMIT 7"));
         for kind in [operational::Kind::Waits, operational::Kind::Files, operational::Kind::Tables] {
             let sql = kind.query(flavor, version, 7);
             assert!(sql.contains("SUM_TIMER_WAIT DESC") && sql.ends_with("_NAME LIMIT 7"), "{sql}");
