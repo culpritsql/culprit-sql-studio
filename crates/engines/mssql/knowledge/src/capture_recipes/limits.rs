@@ -65,3 +65,6 @@ pub(crate) fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {
     const OBSERVATION_CLOCKS: u32 = 2;
     crate::scan::areas::memory_failures::bounded_budget(caller, OBSERVATION_CLOCKS)
 }
+
+#[cfg(test)]
+mod tests;
