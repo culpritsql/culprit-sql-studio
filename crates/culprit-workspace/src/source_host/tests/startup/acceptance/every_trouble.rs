@@ -31,6 +31,7 @@ use culprit_yugabyte_provider::troubles as yugabyte;
 use without_a_proof::WITHOUT_A_PROOF;
 
 mod at_the_wire;
+mod loopback;
 mod seen_by_a_poll;
 mod shown_by_a_report;
 mod without_a_proof;

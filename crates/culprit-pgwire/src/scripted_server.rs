@@ -105,6 +105,8 @@ impl Server {
             let mut id = 0;
             while let Ok((socket, _)) = listener.accept().await {
                 id += 1;
+                // An answer of several messages would wait for the client between them.
+                socket.set_nodelay(true).unwrap();
                 let (state, script, product) = (shared.clone(), script.clone(), product.clone());
                 let session = Session { socket, id, state, script, product };
                 tokio::spawn(async move {

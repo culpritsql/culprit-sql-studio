@@ -1,14 +1,15 @@
 //! The troubles that only one engine has, each at a server that speaks the engine's own protocol. So the engine's driver
 //! and its whole reader run, and only the server is made up. The engine's package says what the server answers. Nothing
 //! here knows an engine.
+use super::loopback::Loopback;
 use super::*;
 use crate::{ProviderRegistration, evidence::EvidenceService, source_host::tests::product_read};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_protocol::{
     CollectionSubject,
-    connection::{AuthKind, ConnectionSpec},
+    connection::{AuthKind, ConnectionSpec, ConnectionTransport},
 };
-use culprit_read::scripted_trouble::{Loopback, Moment, Trouble, UnknownStatements};
+use culprit_read::scripted_trouble::{Moment, Trouble, UnknownStatements};
 use std::iter;
 
 /// Reads that are approved, and that the scripted server doesn't answer in a running collector yet. So their tests prove
@@ -147,10 +148,10 @@ fn host(connection: &str) -> String {
 fn dialling(engine: &EngineId, port: u16) -> ProviderRegistration {
     let declared = registry::declared(engine).unwrap();
     let (open, engine) = (declared.open, engine.clone());
+    let transport: Arc<dyn ConnectionTransport> = Arc::new(Loopback::new(port));
     let factory = move |spec: &ConnectionSpec, context: crate::ProviderReadContext| {
         let owner = registry::driver_owner(spec, &context, engine.clone())?;
-        let transport = Some(Arc::new(Loopback(port)) as _);
-        let dialled = ConnectionSpec { transport, ..spec.copy_with_credentials() };
+        let dialled = ConnectionSpec { transport: Some(Arc::clone(&transport)), ..spec.copy_with_credentials() };
         open(&dialled, owner, context)
     };
     ProviderRegistration::declared_with(declared, Arc::new(factory)).unwrap()

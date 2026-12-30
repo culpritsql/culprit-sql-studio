@@ -9,7 +9,7 @@ use culprit_mysql_knowledge::{
 use culprit_protocol::{CollectionBudget, RecipePurpose, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::{
     NativePagedCapture as _,
-    scripted_trouble::{Clock, Loopback, Moment, Running, ServerTime},
+    scripted_trouble::{Clock, Moment, Running, ServerTime},
 };
 use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 
@@ -32,8 +32,8 @@ fn in_the_trouble() -> Clock {
 /// `has` is the read that this server can't refuse.
 async fn asks(running: &Running, server: &Server, options: BTreeMap<String, String>, has: Option<&str>) -> Vec<String> {
     let provider = MysqlProvider::new(&ConnectionSpec {
-        host: "db.invalid".into(),
-        transport: Some(Arc::new(Loopback(running.port))),
+        host: "127.0.0.1".into(),
+        port: Some(running.port),
         user: Some("culprit".into()),
         password: Some("made up".into()),
         database: Some("shop".into()),
@@ -91,10 +91,9 @@ async fn read(provider: &MysqlProvider, declared: &ReadDeclaration, server: &Sha
     }
 }
 
-/// The test of the whole collector takes minutes, so a statement without an answer shows here first. The clock is that of
-/// the collector's test too: it runs on whenever every task waits.
+/// The test of the whole collector takes minutes, so a statement without an answer shows here first.
 #[cfg(test)]
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn the_driver_gets_an_answer_from_each_server_to_every_read_that_a_schedule_can_have() {
     let mut wrong = vec![];
     for trouble in super::troubles() {

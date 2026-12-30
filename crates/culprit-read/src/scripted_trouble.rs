@@ -4,16 +4,12 @@
 //! about it. The test knows no engine: it moves the time and compares.
 
 use chrono::{DateTime, Utc};
-use culprit_model::{Error, Result};
-use culprit_protocol::{
-    CollectionSubject,
-    connection::{ConnectionAttempt, ConnectionEndpoint, ConnectionTransport},
-};
+use culprit_protocol::CollectionSubject;
 use std::{
     any::Any,
     collections::BTreeSet,
     pin::Pin,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -97,66 +93,5 @@ impl UnknownStatements {
 
     pub fn all(&self) -> Vec<String> {
         self.0.lock().unwrap().iter().cloned().collect()
-    }
-}
-
-/// Dials a scripted server on this machine, whatever host the connection names.
-pub struct Loopback(pub u16);
-
-#[async_trait::async_trait]
-impl ConnectionTransport for Loopback {
-    async fn endpoint(&self, _: &str, _: u16) -> Result<ConnectionEndpoint> {
-        Ok(ConnectionEndpoint {
-            address: ([127, 0, 0, 1], self.0).into(),
-            attempt: Some(Arc::new(HeldClock::default())),
-        })
-    }
-}
-
-/// Holds the paused clock of a test while a connection is open. Tokio moves such a clock on as soon as every task waits,
-/// and it doesn't know that an answer is on its way. The read would then run into its time limit.
-pub struct HeldClock(#[expect(dead_code, reason = "its end is what counts")] mpsc::Sender<()>);
-
-impl HeldClock {
-    /// In real time. A conversation takes milliseconds, so after this one hangs, and the clock has to end it.
-    const LONGEST: Duration = Duration::from_secs(20);
-}
-
-impl Default for HeldClock {
-    fn default() -> Self {
-        let (open, closed) = mpsc::channel::<()>();
-        // Tokio's clock waits for every blocking task.
-        drop(tokio::task::spawn_blocking(move || closed.recv_timeout(Self::LONGEST)));
-        Self(open)
-    }
-}
-
-impl ConnectionAttempt for HeldClock {
-    fn failure(&self) -> Option<Error> {
-        None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio::time::{Instant, sleep};
-
-    #[tokio::test(start_paused = true)]
-    async fn the_clock_waits_for_an_open_connection_and_goes_on_after_it() {
-        let began = Instant::now();
-        let held = HeldClock::default();
-        let later = tokio::spawn(sleep(Duration::from_secs(60)));
-        // Real work on another thread, which says nothing to the clock.
-        let (done, answer) = tokio::sync::oneshot::channel();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            done.send(()).unwrap();
-        });
-        answer.await.unwrap();
-        assert_eq!(began.elapsed(), Duration::ZERO);
-        drop(held);
-        later.await.unwrap();
-        assert!(began.elapsed() >= Duration::from_secs(60));
     }
 }

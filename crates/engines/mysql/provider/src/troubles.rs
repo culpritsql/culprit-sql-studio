@@ -13,7 +13,7 @@ use culprit_mysql_knowledge::{
     },
 };
 use culprit_protocol::CollectionSubject;
-use culprit_read::scripted_trouble::{self, Clock, HeldClock, Running, Trouble, UnknownStatements};
+use culprit_read::scripted_trouble::{self, Clock, Running, Trouble, UnknownStatements};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -182,12 +182,11 @@ async fn start(server: Server, clock: Clock) -> Running {
             let id = last_session.fetch_add(1, Ordering::Relaxed) + 1;
             let (clock, unknown, answered) = (Arc::clone(&clock), refused.clone(), answers.clone());
             let session = Session { id, server, clock, unknown, answered, statements: 0 };
-            // The driver forgets how it was dialled after the login, and its statements need the clock to stand still too.
-            let held = HeldClock::default();
+            // An answer of several packets would wait for the client between them.
+            socket.set_nodelay(true).unwrap();
             tokio::spawn(async move {
                 // The client can leave at any time.
                 drop(scripted_wire::serve(socket, id, server.version, session).await);
-                drop(held);
             });
         }
     });
