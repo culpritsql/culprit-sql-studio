@@ -4,7 +4,10 @@ use crate::dataset::MssqlDataset;
 use crate::reads::AnyRow;
 use culprit_model::{Result, error_detail::CollectionStop};
 use culprit_mssql_portable::reports::statements::RowName;
-use culprit_protocol::{DatasetFields, TelemetryStream};
+use culprit_protocol::{
+    DatasetFields, TelemetryStream,
+    activity::{ActivityLock, RequestPoint, RequestSession},
+};
 
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     pub fn catalog_dataset(&self) -> Option<DatasetFields<MssqlDataset>> {
@@ -16,6 +19,17 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         self.declared_read().map(|read| read.dataset())
     }
 
+    fn is_a_definition(&self) -> bool {
+        self.declared_read().is_some_and(|read| read.stream() == TelemetryStream::ObjectDefinitions)
+    }
+
+    /// Retained structural assessments do not consume native operation counters.
+    pub fn retained_catalog_dataset<D>(&self) -> Option<DatasetFields<D>> {
+        self.catalog_dataset()?.try_map_native(|_| None)
+    }
+}
+
+impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<RequestPoint<Session, Lock>, Source, Row> {
     /// The row of a declared read, if the archive takes it as a sample, or if it takes it as a definition. Nobody can save
     /// it as the other one.
     pub(super) fn sample_row(&self) -> Option<&dyn AnyRow> {
@@ -24,15 +38,6 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
 
     fn definition_row(&self) -> Option<&dyn AnyRow> {
         self.read_row().filter(|_| self.is_a_definition())
-    }
-
-    fn is_a_definition(&self) -> bool {
-        self.declared_read().is_some_and(|read| read.stream() == TelemetryStream::ObjectDefinitions)
-    }
-
-    /// Retained structural assessments do not consume native operation counters.
-    pub fn retained_catalog_dataset<D>(&self) -> Option<DatasetFields<D>> {
-        self.catalog_dataset()?.try_map_native(|_| None)
     }
 
     pub fn definition_key(&self) -> Result<String> {

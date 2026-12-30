@@ -96,7 +96,8 @@ async fn everybody_who_waits_for_a_procedure_that_is_being_changed_gets_its_name
     let mut sessions = vec![waiting(42, 55, "LCK_M_SCH_S", PROCEDURE)];
     sessions.extend((60..63).map(|session| waiting(session, 42, "LCK_M_SCH_S", PROCEDURE)));
     sessions.push(owner());
-    let (read, queries) = follow_up(sessions, "Sch-M", vec![Ok(vec![locked_object(0, "dbo.place_order", None, "P")])]).await;
+    let (read, queries) =
+        follow_up(sessions, "Sch-M", vec![Ok(vec![locked_object(0, "dbo.place_order", None, "P")])]).await;
     let read = read.unwrap();
     assert_eq!(queries, 11, "one for the lock and one for the name");
     for session in ["42", "60", "61", "62"] {
