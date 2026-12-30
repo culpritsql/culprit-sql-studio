@@ -147,7 +147,7 @@ async fn a_database_without_a_secondary_belongs_to_the_primary_whatever_the_serv
 }
 
 /// A forced plan belongs to the only group of replicas that there is. An empty list means the primary alone. With several,
-/// or if the server refuses the list, nobody knows it, and the plan is still shown.
+/// or if the server refuses the list, nobody knows it, and the plan is still shown. After a refusal, the report says it.
 #[tokio::test]
 async fn a_plan_has_the_scope_of_the_only_history_that_query_store_has() {
     let denied = || Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300));
@@ -160,12 +160,19 @@ async fn a_plan_has_the_scope_of_the_only_history_that_query_store_has() {
         (Some(denied()), QueryStoreScope::Unknown),
     ] {
         let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(i64::from(replicas.is_some())))]);
+        let refused =
+            replicas.as_ref().and_then(|list| list.is_err().then_some(culprit_model::ErrorCode::PermissionDenied));
         let mut replies = vec![Ok(vec![layout])];
         replies.extend(replicas);
         replies.extend([Ok(vec![]), Ok(vec![recommendation_row()]), Ok(vec![forced_row()]), Ok(vec![])]);
         let sent = replies.len();
         let mut reader = FakeRead::new(replies);
         let collected = crate::query_store::reads::tuning::read(&mut reader).await;
+        for (kind, part) in &collected.parts {
+            let unread = part.as_ref().unwrap().as_ref().and_then(|rows| rows.unread_replicas.as_ref());
+            let has_rows = matches!(kind, Kind::Recommendations | Kind::ForcedPlans);
+            assert_eq!(unread.map(|error| error.code), refused.filter(|_| has_rows), "{kind:?}");
+        }
         let advice = collected
             .finish(&mut culprit_model::Coverage::default(), "fixture grant", SourceShutdown::Quiescent, true)
             .unwrap();

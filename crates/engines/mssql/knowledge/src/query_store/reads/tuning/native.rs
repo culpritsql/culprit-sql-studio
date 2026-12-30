@@ -12,9 +12,9 @@ use crate::workload_advice::originals::{
     NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
 };
 use crate::workload_advice::{AutomaticTuningOption, QueryStoreScope};
-use culprit_model::Result;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
+use culprit_model::{Error, Result};
 use culprit_protocol::CollectionStop;
 
 /// SQL Server hides the names of objects from a login without VIEW DEFINITION, but not those of its own views. So a view
@@ -44,6 +44,8 @@ pub struct Layout {
     runtime_replica: bool,
     /// The only group of replicas that writes into this Query Store.
     only_replica: Option<String>,
+    /// Why nobody knows whether there is only one.
+    unread_replicas: Option<Error>,
     hints: bool,
     hint_replica: bool,
     hint_source: bool,
@@ -54,12 +56,12 @@ impl Layout {
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
         let mut layout = Self::decode(row)?;
         if layout.query_store && layout.runtime_replica && layout.only_replica.is_none() {
-            layout.only_replica = match replicas::read(reader).await {
-                Ok(known) => replicas::only_group(known.as_ref()),
+            match replicas::read(reader).await {
+                Ok(known) => layout.only_replica = replicas::only_group(known.as_ref()),
                 Err(error) if stops_remaining_reads(&error) => return Err(error),
                 // Without the list, nobody can say whose a plan is. The plans are still worth showing.
-                Err(_) => None,
-            };
+                Err(error) => layout.unread_replicas = Some(error),
+            }
         }
         Ok(layout)
     }
@@ -78,6 +80,7 @@ impl Layout {
             forcing_type: flag("forcing_type")?,
             runtime_replica: flag("runtime_replica")?,
             only_replica: (flag("no_secondary")? && flag("runtime_replica")?).then(|| replicas::PRIMARY.into()),
+            unread_replicas: None,
             hints: flag("hints")?,
             hint_replica: flag("hint_replica")?,
             hint_source: flag("hint_source")?,
@@ -143,7 +146,8 @@ pub async fn read_kind<R: SqlServerSession>(
         }
         _ => std::cmp::Ordering::Equal,
     });
-    Ok(Some(TuningRows { rows, unread_counts }))
+    let unread_replicas = layout.unread_replicas.clone().filter(|_| !kind.has_complete_attribution(&rows));
+    Ok(Some(TuningRows { rows, unread_counts, unread_replicas }))
 }
 pub use crate::query_store::sql::{forced_plans_sql, recommendations_sql};
 

@@ -1,7 +1,7 @@
 //! Query Store tuning observations from the four independently available SQL Server sources.
 use super::{AutomaticTuningOption, QueryStoreScope, originals::*};
 use crate::workload_advice::QueryStorePolicy;
-use culprit_model::{Result, Source};
+use culprit_model::{Error, Result, Source};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TuningSource {
@@ -37,6 +37,8 @@ pub struct TuningRead {
 pub struct TuningRows {
     pub rows: Vec<TuningRow>,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+    /// Why Query Store didn't say whose rows these are. Set only if one of them leaves that open.
+    pub unread_replicas: Option<Error>,
 }
 #[derive(Clone, Debug)]
 pub enum TuningRow {

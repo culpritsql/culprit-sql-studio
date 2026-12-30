@@ -16,7 +16,7 @@ use crate::{
         observation::{DatabaseObservation, DatabasePoint, ObservedDatabase, PointCapture},
     },
 };
-use culprit_model::{Result, StateSourceCoverage};
+use culprit_model::{Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
 pub struct QueryPlanRead {
     point: QueryPlanPoint,
@@ -84,7 +84,8 @@ impl QueryPlanRead {
                 }
                 let complete = kind.has_complete_attribution(&batch.rows);
                 let coverage = StateSourceCoverage::observed(source, batch.rows.len() as u32, complete)
-                    .with_unread_counts(batch.unread_counts);
+                    .with_unread_counts(batch.unread_counts)
+                    .with_failure(batch.unread_replicas.map(|error| SourceFailure::of(&error, rights::STATE.named)));
                 rows.extend(batch.rows);
                 Ok(coverage)
             }

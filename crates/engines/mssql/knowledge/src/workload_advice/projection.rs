@@ -28,7 +28,7 @@ impl TuningRead {
             match result {
                 Ok(None) => coverage
                     .not_applicable(kind.source(), culprit_model::message!("provider.mssql.tuning.not_applicable")),
-                Ok(Some(TuningRows { rows, unread_counts })) => {
+                Ok(Some(TuningRows { rows, unread_counts, unread_replicas })) => {
                     successful += 1;
                     let facts = coverage.read_rows(kind.source(), Ok(rows)).unwrap_or_default();
                     coverage.unread_counts(kind.source(), &unread_counts);
@@ -37,6 +37,9 @@ impl TuningRead {
                         |fact: &TuningRow| matches!(fact, TuningRow::Hint(value) if !value.hint.is_available());
                     if facts.iter().any(is_hidden) {
                         coverage.partial(kind.source(), message!("provider.mssql.tuning.partial"));
+                        partial = true;
+                    } else if let Some(error) = unread_replicas {
+                        coverage.partly_failed(kind.source(), &error, kind.source().needs);
                         partial = true;
                     } else if !kind.has_complete_attribution(&facts) {
                         coverage.partial(kind.source(), of_which_replica());
@@ -191,10 +194,10 @@ mod tests {
         capture::{FORCED_PLANS, TuningSource},
         originals::NativeForcedPlan,
     };
-    use culprit_model::{Counter, Error, ErrorCode, ResetMarker, Result, SourceState};
+    use culprit_model::{Counter, Error, ErrorCode, ResetMarker, Result, SourceFailure, SourceState};
 
     fn read(hints: Result<Option<TuningRows>>) -> (Option<SourceState>, bool) {
-        let nothing = || Ok(Some(TuningRows { rows: vec![], unread_counts: vec![] }));
+        let nothing = || Ok(Some(TuningRows { rows: vec![], unread_counts: vec![], unread_replicas: None }));
         let read = TuningRead {
             plan_scope: QueryStoreScope::Local,
             parts: vec![(TuningSource::Options, nothing()), (TuningSource::Hints, hints)],
@@ -208,14 +211,15 @@ mod tests {
     /// Hints that couldn't be read may exist. The rest is still worth showing.
     #[test]
     fn advice_is_partial_when_one_of_its_reads_failed() {
-        let complete = read(Ok(Some(TuningRows { rows: vec![], unread_counts: vec![] })));
+        let complete = read(Ok(Some(TuningRows { rows: vec![], unread_counts: vec![], unread_replicas: None })));
         assert_eq!(complete, (Some(SourceState::Collected), true));
         assert_eq!(read(Ok(None)), (Some(SourceState::Collected), true), "a server without hints");
         let refused = Error::new(ErrorCode::PermissionDenied, "refused");
         assert_eq!(read(Err(refused)), (Some(SourceState::Partial), true));
     }
 
-    /// A saved answer and a live one give the same reason, and only for a row that could belong to another replica.
+    /// A saved answer and a live one give the same reason, and only for a row that could belong to another replica. If
+    /// Query Store refused the list of replicas, both name the right that it needs.
     #[test]
     fn a_forced_plan_that_could_belong_to_another_replica_names_that_reason() {
         let forced = |plan_scope: &QueryStoreScope| {
@@ -234,18 +238,24 @@ mod tests {
             let of = |source: &str| outcomes.iter().find(|outcome| outcome.source == source).unwrap();
             [FORCED_PLANS.name, TUNING.name].map(|source| of(source).reason_text().map(str::to_owned)).into()
         };
-        let both = |scope: QueryStoreScope, rows: Vec<TuningRow>| {
+        let saved_and_live = |scope: QueryStoreScope, rows: Vec<TuningRow>, unread_replicas: Option<Error>| {
             let source = TuningSource::ForcedPlans;
             let complete = source.has_complete_attribution(&rows);
-            let saved = StateSourceCoverage::observed(FORCED_PLANS.name.into(), rows.len() as u32, complete);
+            let failure = unread_replicas.as_ref().map(|error| SourceFailure::of(error, FORCED_PLANS.needs));
+            let saved = StateSourceCoverage::observed(FORCED_PLANS.name.into(), rows.len() as u32, complete)
+                .with_failure(failure);
             let evidence: Vec<_> = rows.iter().map(TuningRow::evidence).collect();
             let (_, saved) = TuningAdvice::from_saved(&[saved], &evidence, true, Some(true)).unwrap();
             let mut coverage = Coverage::default();
-            let parts = vec![(source, Ok(Some(TuningRows { rows, unread_counts: vec![] })))];
+            let parts = vec![(source, Ok(Some(TuningRows { rows, unread_counts: vec![], unread_replicas })))];
             let read = TuningRead { plan_scope: scope, parts };
             read.finish(&mut coverage, "grant", SourceShutdown::Quiescent, true).unwrap();
-            assert_eq!(reasons(&saved), reasons(&coverage.outcomes()));
-            reasons(&saved)
+            [reasons(&saved), reasons(&coverage.outcomes())]
+        };
+        let both = |scope: QueryStoreScope, rows: Vec<TuningRow>| {
+            let [saved, live] = saved_and_live(scope, rows, None);
+            assert_eq!(saved, live);
+            saved
         };
         let group = QueryStoreScope::ReplicaGroup { id: "1".into() };
         let why = "Query Store can have data of more than one replica here, and SQL Server doesn't say whose this is.";
@@ -253,5 +263,12 @@ mod tests {
         assert_eq!(unknown, [Some(why.to_owned()), Some(why.to_owned())]);
         assert_eq!(both(group.clone(), vec![forced(&group)]), [None, None]);
         assert_eq!(both(QueryStoreScope::Unknown, vec![]), [None, None], "nothing that could belong to another one");
+        let refused = Error::new(ErrorCode::PermissionDenied, "refused");
+        for reasons in saved_and_live(QueryStoreScope::Unknown, vec![forced(&QueryStoreScope::Unknown)], Some(refused))
+        {
+            let [plans, whole] = <[_; 2]>::try_from(reasons).unwrap().map(Option::unwrap);
+            assert!(plans.contains("VIEW DATABASE STATE"), "{plans}");
+            assert_eq!(whole, message!("provider.mssql.tuning.partial").render());
+        }
     }
 }
