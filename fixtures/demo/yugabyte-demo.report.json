@@ -3928,6 +3928,7 @@
         "a finding whose statements stopped has nothing to check",
         "query-driven index changes need measured work",
         "what to end or to look at before an index changes",
+        "a fix that can't run where the scan was says where it can",
         "query evidence leads with absolute cost and period",
         "names without the database",
         "identical complete caveats are shown once"

@@ -32,4 +32,8 @@ switch_on: SwitchOn | null, } | { "kind": "not-offered",
  * The key of the text that says where the answer is on such a server. It belongs to the engine that declares the
  * read. `None` if no such server has it.
  */
-elsewhere: string | null, } | { "kind": "hidden-server", answer: UnplacedAnswer, };
+elsewhere: string | null, } | { "kind": "hidden-server", answer: UnplacedAnswer, } | { "kind": "only-on-primary", 
+/**
+ * The key of the text, which belongs to the engine that has the read. It says what the copy lacks.
+ */
+words: string, };

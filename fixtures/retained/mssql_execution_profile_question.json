@@ -86,7 +86,7 @@
       },
       "batch_id": "2f5a79457ff9d1735ca713a4e7e06da25370d82d97f3d2b208abc02f5b612c6b",
       "record_id": "fef3d8b90ad4c8aeb55006064dcdb3d72ca7c67ce4a13932bbfe28a258cf2b94",
-      "payload_sha256": "104c9ee16aa67a421654fa651800e2adbf0695a728cf335d84d55316e53065d1",
+      "payload_sha256": "039177911986e8e9b6e5fec1752187620183b3f7dbe256ab7b0578056856942c",
       "representation_version": 8,
       "row_ordinal": 0
     },
@@ -132,7 +132,7 @@
           },
           "batch_id": "195ee9310dc4c9e2f44fb7e104423c81b06350b8012a0963dc4f33f1652350c7",
           "record_id": "56c29ab31c49b30c540155b47119793f970afaee5e4e0291c5c672e00fb4b54c",
-          "payload_sha256": "e4e90320894c3f1e930d694f2208c5c6d7721c5d20b5a0976f56c60fb82ca2d5",
+          "payload_sha256": "18fe861d4f404265195b3b30632a9ac627206e088a38041beddb4d473d124e3a",
           "representation_version": 8,
           "row_ordinal": 0
         },
@@ -165,7 +165,7 @@
             },
             "batch_id": "2f5a79457ff9d1735ca713a4e7e06da25370d82d97f3d2b208abc02f5b612c6b",
             "record_id": "fef3d8b90ad4c8aeb55006064dcdb3d72ca7c67ce4a13932bbfe28a258cf2b94",
-            "payload_sha256": "104c9ee16aa67a421654fa651800e2adbf0695a728cf335d84d55316e53065d1",
+            "payload_sha256": "039177911986e8e9b6e5fec1752187620183b3f7dbe256ab7b0578056856942c",
             "representation_version": 8,
             "row_ordinal": 0
           },
