@@ -278,7 +278,8 @@ pub struct NestedTexts<Row> {
     /// Every place that a saved row can have one at. A `*` is a position in a list, and `**` is wherever a request keeps the
     /// text of its statement or batch.
     pub at: &'static [&'static str],
-    /// Those of the request that the question is about. The row repeats it as the poll saw it, and a poll reads no text.
+    /// Those that the read itself leaves empty. The row repeats the request of the question as the poll saw it, and a poll
+    /// reads no text. Or another read has the text.
     pub asked: &'static [&'static str],
     pub record: for<'a> fn(&'a Row, &mut DefinitionFields<'a, '_>),
     pub mask: fn(&mut Row, &GrammarProfile),

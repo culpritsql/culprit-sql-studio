@@ -1,49 +1,9 @@
-//! One script for each streamed read, on the servers that its row admits.
+//! What a database answers about its load, its log and the queries that it compiled.
 use super::*;
-use crate::telemetry::held::tests::server::{Answer, HOST, PORT, ScriptedSession, Server};
-use crate::telemetry::held::tests::{Captured, owner};
-use culprit_mssql_knowledge::{
-    activity::reads::page_server_reads::Availability,
-    query_store::identity::query_id_generation,
-    resources::hyperscale_log_components,
-    safety::{Admission, Owner},
-    source_read::logical::RecordedQuery,
-};
-use culprit_protocol::{CollectionSubject, LocalResourceReadScope};
-use futures_util::future::LocalBoxFuture;
+use crate::telemetry::held::tests::server::{Answer, Server};
+use culprit_mssql_knowledge::{query_store, resources::hyperscale_log_components};
 
 const AT: &str = "2020-01-01T06:02:00Z";
-
-/// Reads a stream to its end as a capture does, and keeps what it sent.
-struct Played(ScriptedSession, String);
-impl<Header: Send + Sync + 'static, Row: Send + 'static> StreamHolder<Header, Row> for Played {
-    type Held = LocalBoxFuture<'static, Captured>;
-    fn hold(self, stream: impl StreamDeclaration<Header = Header, Row = Row> + 'static) -> Self::Held {
-        Box::pin(async move {
-            let mut reader = StreamReader::bind(self.0, stream);
-            reader.describe().await.unwrap();
-            reader.begin().await.unwrap();
-            while !reader.next_batch().await.unwrap().complete {}
-            assert!(reader.recheck().await.unwrap().unchanged);
-            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-            Captured { server: self.1, statements: reader.io.sent, sources: Vec::new() }
-        })
-    }
-}
-
-async fn play<D: StreamRequest>(read: &CaptureRead, request: D, mut session: ScriptedSession, source: &str) -> Captured
-where
-    D::Header: 'static,
-    D::Row: 'static,
-{
-    let budget = crate::capture_budgets::bind(read.limit, &CollectionBudget::default());
-    let server = format!("{:?}", session.server);
-    session.query_limit = crate::capture_budgets::after_setup(budget.clone()).unwrap().max_queries;
-    let opening =
-        Opening { subject: CollectionSubject::Database, budget, host: HOST.into(), port: PORT, approval: None };
-    let captured = request.declare(opening, Played(session, server)).await;
-    Captured { sources: vec![source.into()], ..captured }
-}
 
 /// The load of a server, then its database and its clock.
 pub(super) fn admitted() -> Vec<Answer> {
@@ -60,15 +20,11 @@ pub(super) fn in_this_database(row: &Rec) -> Rec {
     replace(row, &[("database_id", Val::Int(7))])
 }
 
-fn logical_row(kind: LogicalRead) -> Rec {
-    match kind {
-        LogicalRead::QueryCompilation => culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
-        LogicalRead::HyperscaleLogComponents => in_this_database(&hyperscale_log_components::fixture::native_row()),
-    }
-}
-
 pub(in crate::telemetry) fn logical_answers(server: Server, kind: LogicalRead) -> Vec<Answer> {
-    let row = logical_row(kind);
+    let row = match kind {
+        LogicalRead::QueryCompilation => query_store::reads::fixture::compilation_row(),
+        LogicalRead::HyperscaleLogComponents => in_this_database(&hyperscale_log_components::fixture::native_row()),
+    };
     let layout = in_this_database(&hyperscale_log_components::fixture::layout_row());
     let mut answers = admitted();
     answers.extend::<[Answer; 7]>([
@@ -81,29 +37,4 @@ pub(in crate::telemetry) fn logical_answers(server: Server, kind: LogicalRead) -
         (&[], vec![row]),
     ]);
     answers
-}
-
-pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead) -> Vec<Captured> {
-    let Admission::State(owners) = read.sql.admission else { panic!("this read proves its owner by its state") };
-    let mut captured = Vec::new();
-    for server in [Server::AzureDatabase(Availability::NotApplicable), Server::Boxed(16)] {
-        if matches!(server, Server::Boxed(_)) && !owners.iter().any(|owner| matches!(owner, Owner::LocalDatabase)) {
-            continue;
-        }
-        captured.extend(logical_on(server, read, kind).await);
-    }
-    captured
-}
-
-async fn logical_on(server: Server, read: &CaptureRead, kind: LogicalRead) -> Vec<Captured> {
-    let context = owner(server).await;
-    let owner = LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap();
-    let id = crate::read::text(&logical_row(kind), "query_id").unwrap();
-    let query = Some(RecordedQuery { id, query_ids: query_id_generation(&context).unwrap() });
-    let mut captured = Vec::new();
-    for focus in [None, Some(LogicalFocus { owner: owner.clone(), query }), Some(LogicalFocus { owner, query: None })] {
-        let answers = logical_answers(server, kind);
-        captured.push(play(read, LogicalRequest { read: kind, focus }, server.answering(answers), kind.source()).await);
-    }
-    captured
 }

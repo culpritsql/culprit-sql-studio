@@ -3,9 +3,13 @@
 use super::*;
 use crate::bindings::mssql::native_captures::{
     OwnedCaptures,
-    questions::{question, this_server},
+    questions::{compiled_queries, question, this_server},
 };
-use culprit_mssql::capture_recipes::Selects;
+use culprit_mssql::{
+    capture_recipes::Selects,
+    dataset::MssqlDataset,
+    query_store::{identity::query_identity, reads::fixture::compilation_row},
+};
 use culprit_protocol::DatasetFields;
 
 /// What a collector without a budget of its own asks this read.
@@ -25,6 +29,12 @@ pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> Collection
         // Somebody can also ask for the plans of all statements.
         (Selects::Dataset(DatasetFields::RetainedPlans), _) if server.has_a_poll() => {
             asked_after_a_poll(&recipe, server).await
+        }
+        (Selects::Dataset(DatasetFields::Native(MssqlDataset::QueryCompilation)), _) if server.has_a_poll() => {
+            let mut case = OwnedCaptures::new(server.provider(None).0).unwrap();
+            let query = query_identity(&compilation_row()).unwrap();
+            let selection = compiled_queries(&mut case, query, server.query_ids()).await.unwrap();
+            CollectionRequest { subject, selection, budget: CollectionBudget::default().intersection(&recipe.budget) }
         }
         _ => scheduled::request(&recipe, subject),
     };

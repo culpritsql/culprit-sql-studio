@@ -6,15 +6,21 @@ use crate::{
 };
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, error::DeclaredRight};
 use culprit_mssql_knowledge::{
-    activity::reads::{held::database_context::fixture::epoch_fields, roster::fixture::asks_who_is_there},
+    activity::reads::{
+        IdentityDetail, held::database_context::fixture::epoch_fields, roster::fixture::asks_who_is_there,
+    },
     backup_history::fixture::{azure_authority, local},
     capture_recipes::CaptureRead,
     instance::{
         AUTHORITY_CHECKS,
         fixture::{azure_metadata, epoch, metadata},
     },
+    local_source,
     plan_cache::reads::cache_entry_memory::fixture::AT,
-    query_store::reads::{catalog_sql::EDITION, history::state_fixture::pressure},
+    query_store::{
+        identity::query_id_generation,
+        reads::{catalog_sql::EDITION, history::state_fixture::pressure},
+    },
     reads::{
         Answers, Hidden, ONE_ROW_A_PAGE, PartWithRights, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal,
         recorded_version,
@@ -32,11 +38,14 @@ use culprit_mssql_knowledge::{
     session::{CLOCK, scripted::refusal},
     sql_parameter::SqlParameter,
 };
-use culprit_protocol::{CollectionSubject, recipes::RecipeSubject};
+use culprit_protocol::{CollectionSubject, QueryIdGeneration, recipes::RecipeSubject};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
 };
+
+const HOST: &str = "fixture.invalid";
+const PORT: u16 = 1433;
 
 /// A server of each product that a read can admit. Its other editions answer like the first one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -349,6 +358,15 @@ impl Recorded {
         asked.into_iter().map(lacks).collect()
     }
 
+    /// In which state of this database the IDs of its queries count. The collector knows it from their history.
+    pub fn query_ids(&self) -> QueryIdGeneration {
+        let is_database = |(parts, _): &&Answer| parts.iter().any(|part| part.contains("AS catalog_database_id"));
+        let (_, rows) = self.proofs.iter().find(is_database).unwrap();
+        let identity = IdentityDetail::for_native_edition(self.product.edition());
+        let context = local_source::decode(&rows[0], HOST, PORT, identity, None, None).unwrap();
+        query_id_generation(&context).unwrap()
+    }
+
     /// A provider that is connected to this server.
     pub fn provider(&self, lacks: Option<&Lacks>) -> (MssqlProvider, Arc<Mutex<Asked>>) {
         let asked = Arc::new(Mutex::new(Asked::default()));
@@ -384,7 +402,7 @@ impl Recorded {
             trace.withheld |= withheld.is_some();
             (withheld.unwrap_or(Ok(results)), None)
         };
-        (scripted::batch_provider("fixture.invalid", 1433, Arc::new(answered)).unwrap(), asked)
+        (scripted::batch_provider(HOST, PORT, Arc::new(answered)).unwrap(), asked)
     }
 
     /// The first answer that fits, or as many of them as a batch has results. The proofs come after what the read recorded,

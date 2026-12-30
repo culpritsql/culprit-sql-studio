@@ -8,7 +8,6 @@ use super::{CaptureLimit, Uses};
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::plan_capture::cache::CacheRead;
-use crate::query_store::reads::compilation;
 use crate::query_store::reads::tuning;
 use crate::read_sources;
 use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
@@ -216,51 +215,30 @@ pub const DECLARED: &[CaptureRead] = &{
     all
 };
 
-const WRITTEN: &[CaptureRead] = &[
-    CaptureRead {
-        id: "mssql.tuning",
-        version: 5,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::Tuning)),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[
-            sources::TUNING_OPTIONS.name,
-            sources::TUNING_RECOMMENDATIONS.name,
-            sources::FORCED_PLANS.name,
-            sources::QUERY_HINTS.name,
-        ],
-        rights: rights::STATE_AND_DEFINITION,
-        limit: CaptureLimit::Source(limits::query_tuning),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
-            statements: |_, _| Ok(tuning::native::templates()),
-        },
-        reader: Reader::QueryPlan,
+const WRITTEN: &[CaptureRead] = &[CaptureRead {
+    id: "mssql.tuning",
+    version: 5,
+    purpose: RecipePurpose::Investigation,
+    selects: Selects::Dataset(Native(MssqlDataset::Tuning)),
+    subjects: &[RecipeSubject::Database],
+    editions: &[],
+    sources: &[
+        sources::TUNING_OPTIONS.name,
+        sources::TUNING_RECOMMENDATIONS.name,
+        sources::FORCED_PLANS.name,
+        sources::QUERY_HINTS.name,
+    ],
+    rights: rights::STATE_AND_DEFINITION,
+    limit: CaptureLimit::Source(limits::query_tuning),
+    uses: Uses::UNMEASURED,
+    builtin_safety: false,
+    measured_profile: false,
+    sql: DeclaredSql {
+        admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+        statements: |_, _| Ok(tuning::native::templates()),
     },
-    CaptureRead {
-        id: "mssql.query-compilation",
-        version: 8,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::QueryCompilation)),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[read_sources::query_store::QUERY_COMPILATION.id],
-        rights: rights::STATE,
-        limit: CaptureLimit::Inclusive(compilation::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureDatabase, Owner::AzureEndpoint, Owner::LocalDatabase]),
-            statements: |_, _| Ok(streams::query_compilation()),
-        },
-        reader: Reader::Logical(LogicalRead::QueryCompilation),
-    },
-];
+    reader: Reader::QueryPlan,
+}];
 
 /// The columns that have to agree with another list or row are compared while this crate compiles.
 const _: () = {

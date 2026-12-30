@@ -4,7 +4,6 @@ use crate::plan_cache::reads::{
     cached_definitions::{Limits, listed},
     cached_runtime, grants, relational_inputs, retained_definitions, statement_plans,
 };
-use crate::query_store::reads::{compilation, costs};
 use crate::resources::{instance::pressure, reads::sql as resources};
 use culprit_model::Result;
 use culprit_protocol::CollectionBudget;
@@ -42,13 +41,4 @@ pub(crate) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {
     ];
     statements.extend(retained_definitions::templates(budget)?);
     Ok(admitted(statements))
-}
-
-pub(crate) fn query_compilation() -> Vec<String> {
-    vec![
-        costs::compilation_sql(),
-        costs::compilation_snapshot_sql(),
-        costs::heaviest_compilations_sql(),
-        compilation::RECORDING_SQL.to_owned(),
-    ]
 }

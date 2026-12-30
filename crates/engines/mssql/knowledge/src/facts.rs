@@ -9,7 +9,6 @@ use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::grants::StatementGrantSnapshot;
 use crate::plan_cache::memory::CacheEntryMemoryFocus;
 use crate::plan_cache::runtime::read::CachedRuntimeRead;
-use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::reads::{every_read, facts_of_reads, scopes_of_reads, selections_of_reads};
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::page_waits::PageWaitSnapshot;
@@ -143,7 +142,6 @@ macro_rules! declare_facts {
             MssqlCleanupHorizon(MssqlCleanupHorizon),
             MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
             MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
-            MssqlQueryCompilation(Box<MssqlQueryCompilation>),
             ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
             Queue(QueueSample),
             FileIo(Box<FileIoCounters>),
@@ -388,7 +386,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::MssqlQueryCompilation(compilation) => fields.add(Sql, "statement", &compilation.statement),
             Self::MssqlTuningRecommendation(advice) => fields.add(Script, "script", &advice.script),
             Self::MssqlTuningQueryHint(advice) => fields.add(Hint, "hint", &advice.hint),
             // Rows without a statement, a plan or an expression.
@@ -473,7 +470,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => Err(crate::row::invalid_data()),
-            Self::MssqlQueryCompilation(compilation) => compilation.key(),
             Self::MssqlDatabaseFile(file) => file.key(),
             Self::DatabaseProperties(point) => point.key(),
             Self::MssqlInstanceResources(point) => point.key(),
@@ -595,7 +591,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlQueryCompilation(_)
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
@@ -649,9 +644,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::MssqlQueryCompilation(compilation) => {
-                compilation.statement.redact_for_grammar(grammar);
-            }
             Self::MssqlTuningRecommendation(recommendation) => recommendation.redact_for_grammar(grammar),
             Self::MssqlTuningQueryHint(hint) => hint.redact_for_grammar(grammar),
             // Whole reads belong to a scan. The archive takes their rows one by one.
@@ -975,7 +967,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             }
             Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
             Self::MssqlPersistentVersionStore(store) => store.is_valid(),
-            Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),
             Self::ConfiguredLogRateLimits(point) => {
                 source == crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE && point.is_valid()
             }

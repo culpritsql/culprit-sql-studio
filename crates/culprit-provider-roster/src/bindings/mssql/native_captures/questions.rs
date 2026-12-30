@@ -3,7 +3,7 @@
 use super::*;
 use crate::mssql::{EngineFact, MssqlFact, selections as binding, telemetry::MssqlDiagnosticFocus};
 use culprit_model::{
-    ActivityScopeBasis,
+    ActivityScopeBasis, ErrorCode, NativeIdentity, NativeQueryIdentity,
     error::Error,
     identity::{SharedResourceIdentity, SharedResourceKind},
     wait_resources::WaitResourceKind,
@@ -26,7 +26,10 @@ use culprit_mssql::{
         },
     },
 };
-use culprit_protocol::{NativeReadContext, SourcePartition, activity::AskedChain, secondary_recovery::SecondaryReader};
+use culprit_protocol::{
+    NativeReadContext, NativeRecordIdentity, QueryIdGeneration, SourcePartition, TelemetryStream, activity::AskedChain,
+    batch_id, secondary_recovery::SecondaryReader,
+};
 use serde_json::Value;
 
 pub(crate) fn missing(what: &str) -> Error {
@@ -317,6 +320,51 @@ async fn worker_question(
         prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue),
     };
     let execution = SourceReadExecutionScope::from_context(question, context)?;
+    Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })
+}
+
+/// What the collector asks about compiled queries: after a request that waits to compile, or else about the query of a run
+/// that failed. No recording has the history of the queries, so a row of the poll stands in for the one about that run.
+pub(crate) async fn compiled_queries(
+    captures: &mut OwnedCaptures,
+    query: NativeQueryIdentity,
+    query_ids: QueryIdGeneration,
+) -> Result<CollectionSelection> {
+    let cancellation = CancellationToken::new();
+    let activity = Box::pin(captures.capture(CollectionSelection::plain_activity(), &cancellation)).await?;
+    let waits = request(&activity, |focus| focus.is_compilation_admission_focus()).ok();
+    let admission = match &waits {
+        Some(waits) => {
+            let dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission));
+            let gateways = CollectionSelection::focused_request_snapshot(dataset, waits.clone());
+            match Box::pin(captures.capture(gateways, &cancellation)).await {
+                Ok(gateways) => Some((waits.parent.clone(), Box::new(gateways.reference(0)?))),
+                // An old version doesn't show its gateways, so nobody asks after a wait there.
+                Err(error) if error.code == ErrorCode::Unsupported => None,
+                Err(error) => return Err(error),
+            }
+        }
+        None => None,
+    };
+    let (basis, prerequisite) = match admission {
+        Some((request, observation)) => (request, MssqlPrerequisite::CompilationAdmission { observation }),
+        None => {
+            let mut run = activity.reference(0)?;
+            run.stream = TelemetryStream::QueryRuntime;
+            run.native_key = NativeRecordIdentity::Runtime(NativeIdentity::new(&query.query_id));
+            run.batch_id = batch_id(&run.capture.observation_id, run.stream)?;
+            (run, MssqlPrerequisite::ObservedQueryHistoryFailure { query, query_ids })
+        }
+    };
+    let (question, context) =
+        (SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory), activity.activity_context()?);
+    let focus = SourceReadFocus {
+        basis: Box::new(basis),
+        target: context.target.clone(),
+        question,
+        prerequisite: SourceReadPrerequisite::Mssql(prerequisite),
+    };
+    let execution = SourceReadExecutionScope::from_context(question, &context)?;
     Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })
 }
 

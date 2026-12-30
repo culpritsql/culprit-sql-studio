@@ -146,6 +146,8 @@ macro_rules! every_read {
                 HyperscaleLogComponents = crate::resources::hyperscale_log_components::HyperscaleLogComponents
                     => HyperscaleLogComponent(crate::resources::hyperscale_log_components::HyperscaleLogComponent);
                 PlanCacheSummary = crate::plan_cache::reads::summary::CacheTotals => ;
+                QueryCompilation = crate::query_store::reads::compilation::QueryCompilation
+                    => MssqlQueryCompilation(crate::query_store::compilation::MssqlQueryCompilation);
             }
             shared {
                 crate::activity::reads::held::blocking::BlockingChain => ;

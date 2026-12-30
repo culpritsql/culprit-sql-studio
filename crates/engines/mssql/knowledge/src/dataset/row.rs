@@ -73,16 +73,6 @@ pub(super) fn row(dataset: MssqlDataset) -> DatasetFacts {
 fn written_here(dataset: MssqlDataset) -> DatasetFacts {
     match dataset {
         datasets_of_reads!() => unreachable!("the read has them"),
-        MssqlDataset::QueryCompilation => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-            answered_by: None,
-            // It counts finished compilations. How many requests wait to compile is in the activity captures, and
-            // those open an incident for it.
-            read_by: ScanUse::Read(DatabaseAnalysis::Compilations),
-        },
         MssqlDataset::Tuning => DatasetFacts {
             streams: &[TelemetryStream::TuningObservations],
             plain_subject: PlainSubject::Any,

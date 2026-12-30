@@ -26,7 +26,7 @@ async fn a_login_that_sees_no_definitions_gets_the_compiles_of_query_store() {
         let after_a_compile_wait = LogicalFocus { owner, query: None };
         for focus in [None, Some(after_a_compile_wait), Some(after_a_failure)] {
             let mut answers = vec![(&["AS metadata_visibility"][..], vec![Rec::of(&hidden)])];
-            answers.extend(logical_answers(server, READ, 1));
+            answers.extend(logical_answers(server, READ));
             let budget = CollectionBudget::default();
             let mut reader = LogicalReader::new(
                 server.answering(answers),

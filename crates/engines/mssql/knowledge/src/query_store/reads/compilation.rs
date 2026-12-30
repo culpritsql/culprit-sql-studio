@@ -1,3 +1,8 @@
+mod declared;
+#[cfg(any(test, feature = "native-test-support"))]
+mod fixture;
+pub use declared::QueryCompilation;
+
 use crate::query_store::RecordedMode;
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::query_store::reads::costs;

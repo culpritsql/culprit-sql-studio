@@ -15,7 +15,7 @@ use crate::{
         runtime::{CachedStatementContext, CachedStatementIdentity},
     },
     query_store::compilation::{MssqlCompilationTimings, MssqlQueryCompilation},
-    read_sources::activity::TASK_SPACE,
+    read_sources::{activity::TASK_SPACE, query_store::QUERY_COMPILATION},
     reads::DeclaredRead,
     request_work::{memory::ExecutionGrantState, task_space::NativeTaskSpace},
     resources::log_rates::ConfiguredLogRateLimits,
@@ -327,6 +327,8 @@ pub(super) fn all() -> Vec<Row> {
         row(DeclaredRead::StatementGrants.source(), MssqlFact::MssqlStatementGrants, grants(), |row| {
             row.context.identity.plan_handle = "".into()
         }),
-        row(None, MssqlFact::MssqlQueryCompilation, compilation(), |row| row.average_duration_us = f64::NAN),
+        row(QUERY_COMPILATION.id, MssqlFact::MssqlQueryCompilation, compilation(), |row| {
+            row.average_duration_us = f64::NAN
+        }),
     ]
 }
