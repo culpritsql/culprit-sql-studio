@@ -544,7 +544,8 @@ fn scan_checks_every_row_before_dropping_the_truncation_sentinel() {
 fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     let owner = fixture();
     let preview_bytes = 768_u32;
-    let rows = (0..=200)
+    const LAST: usize = MOST_SESSIONS as usize - 1;
+    let rows = (0..=MOST_SESSIONS)
         .map(|position| LiveProcessRow {
             node: owner.node.clone(),
             query_id: format!("request-{position}"),
@@ -562,7 +563,7 @@ fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     let reply = |rows| {
         ExpectedQuery::new(
             include_str!("../sql/live.sql"),
-            vec![("row_limit", "201".into()), ("text_bytes", preview_bytes.to_string())],
+            vec![("row_limit", (MOST_SESSIONS + 1).to_string()), ("text_bytes", preview_bytes.to_string())],
             rows,
         )
     };
@@ -570,8 +571,8 @@ fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     let result = complete(LiveProcesses::capture(&accepted, &owner, preview_bytes)).unwrap();
     assert_eq!(result.taken_at, "2026-01-02T03:04:00.000000Z");
     assert_eq!(result.notes, [t!("provider.clickhouse.live"), t!("provider.clickhouse.truncated")]);
-    assert_eq!(result.processes.len(), 200);
-    assert_eq!(result.processes[199].id, "request-199");
+    assert_eq!(result.processes.len(), LAST + 1);
+    assert_eq!(result.processes[LAST].id, format!("request-{LAST}"));
     let process = &result.processes[0];
     assert_eq!(process.id, "request-0");
     assert_eq!(process.database, owner.database);
@@ -581,7 +582,7 @@ fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     accepted.assert_drained();
 
     let mut foreign = rows;
-    foreign[200].current_database = "another".into();
+    foreign[LAST + 1].current_database = "another".into();
     let rejected = Script::new([reply(foreign)]);
     let error = complete(LiveProcesses::capture(&rejected, &owner, preview_bytes)).err().unwrap();
     assert_eq!(error.message_source(), invalid_response().message_source());

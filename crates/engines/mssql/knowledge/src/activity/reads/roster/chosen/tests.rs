@@ -111,6 +111,27 @@ fn a_crowd_with_memory_leaves_room_for_the_others() {
     assert_eq!((&shown[..MOST_WITH_MEMORY], shown[MOST_WITH_MEMORY]), (&largest[..], 90));
 }
 
+/// Everybody else would be out of a list that holds fewer than wait for one lock.
+#[test]
+fn a_crowd_of_one_kind_leaves_places_for_the_first_of_the_others() {
+    let first = FIRST_OF_EACH_KIND as u16;
+    let (crowd, running, holding) = (1..=300_u16, 400..400 + 2 * first, 600..600 + 2 * first);
+    let sessions = crowd.clone().chain(running.clone()).chain([900]).map(|number| session(number, HERE, 0));
+    let sessions: Vec<_> = sessions.chain(holding.clone().map(|number| session(number, HERE, 1))).collect();
+    let mut requests: Vec<_> = crowd.map(|number| request(number, HERE, (900, "LCK_M_X", 5), 5)).collect();
+    requests.extend(running.clone().map(|number| request(number, HERE, RUNS, i64::from(number))));
+    let read = Roster::read(&answer(&sessions, &requests, &[]), true).unwrap();
+    let shown = order(&read, 200);
+    let of = |kind: &std::ops::Range<u16>| shown.iter().filter(|number| kind.contains(number)).count();
+    assert_eq!((shown[0], of(&running), of(&holding)), (900, first.into(), first.into()));
+    assert!((400 + first..400 + 2 * first).all(|longest| shown.contains(&longest)));
+    // A request that has run for long keeps its place although it only began to wait a moment ago.
+    requests[299] = request(300, HERE, (900, "LCK_M_X", 1), 9_000_000);
+    assert!(order(&Roster::read(&answer(&sessions, &requests, &[]), true).unwrap(), 200).contains(&300));
+    requests[299] = request(300, HERE, (900, "LCK_M_X", 1), 5);
+    assert!(!order(&Roster::read(&answer(&sessions, &requests, &[]), true).unwrap(), 200).contains(&300));
+}
+
 /// Of two that are alike in everything else, the older transaction comes first, also among those that run.
 #[test]
 fn equal_requests_are_in_the_order_of_their_transactions() {

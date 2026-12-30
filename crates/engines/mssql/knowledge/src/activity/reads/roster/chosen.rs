@@ -11,7 +11,7 @@ use crate::activity::waits::is_execution_grant_wait;
 use crate::row::{NativeRow, Val, invalid_data, optional_counter, optional_signed_integer, optional_text};
 use crate::sql_time::native_time;
 use culprit_model::{ActivityScopeBasis, Result};
-use culprit_protocol::activity::CountedSessions;
+use culprit_protocol::activity::{CountedSessions, FIRST_OF_EACH_KIND};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -24,9 +24,12 @@ const MOST_WITH_MEMORY: usize = 32;
 /// In the order in which a poll keeps them.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Matters {
+    /// Holds others up and waits for nobody, so every chain that it is in begins with it.
+    BeginsAChain,
     HoldsOthersUp,
     HasMemory,
     WaitsForSomebody,
+    WaitsForMemory,
     Waits,
     Runs,
     HasATransaction,
@@ -62,10 +65,13 @@ impl Roster {
     /// The sessions that matter most, and how many there are of each kind.
     ///
     /// Whoever holds others up comes first, so a session that waits is never shown without the one that it waits for, as
-    /// long as SQL Server shows that one at all. If somebody waits for the memory of a query, those that have the most of
-    /// it come next. Then come those that wait for another session, the longest wait first,
+    /// long as SQL Server shows that one at all. In front of them stands who waits for nobody, because even a chain that is
+    /// longer than the list is shown with its beginning. If somebody waits for the memory of a query, those that have the most of
+    /// it come next. Then come those that wait for another session or for that memory, the longest wait first,
     /// those that wait for something else, those that run, those that only have a transaction open, the oldest first, and
     /// at last everybody else.
+    ///
+    /// The first of each kind and the requests that have run longest have a place in any case.
     pub fn choose(&self, most: usize) -> Chosen<'_> {
         let everybody = self.in_scope();
         let is_cut_off = self.is_cut_off || everybody.actors.len() > most;
@@ -133,7 +139,11 @@ impl Roster {
             let since = transaction.and_then(|open| open.began_without_offset.as_deref());
             let number = i64::from(session.number);
             let place = |matters, lasts: Option<i64>, request: Option<&SeenRequest>| {
-                let matters = if blockers.contains(&number) { Matters::HoldsOthersUp } else { matters };
+                let matters = match request {
+                    _ if !blockers.contains(&number) => matters,
+                    Some(request) if request.waits_for_somebody() => Matters::HoldsOthersUp,
+                    _ => Matters::BeginsAChain,
+                };
                 (matters, Reverse(lasts), since.is_none(), since, session.number, request.map(|request| request.id))
             };
             let mut runs_here = false;
@@ -145,6 +155,8 @@ impl Roster {
                     (Matters::HasMemory, request.reserved_pages)
                 } else if request.waits_for != 0 {
                     (Matters::WaitsForSomebody, request.wait.is_some().then_some(request.wait_ms))
+                } else if request.wait.as_deref().is_some_and(is_execution_grant_wait) {
+                    (Matters::WaitsForMemory, Some(request.wait_ms))
                 } else if request.wait.is_some() {
                     (Matters::Waits, Some(request.elapsed_ms))
                 } else {
@@ -164,6 +176,9 @@ impl Roster {
             actors.push((place(matters, None, None), Actor { session, request: None, scope }));
         }
         actors.sort_by_key(|(place, _)| *place);
+        let actors = self.with_the_first_of_each_kind_in_front(
+            actors.into_iter().map(|((matters, ..), actor)| (matters, actor)).collect(),
+        );
         let counted = CountedSessions {
             // A request can wait for another reason than a lock, so that kind has no count of its own.
             waiting_for_lock: None,
@@ -172,7 +187,26 @@ impl Roster {
             // Without its transactions the roster also leaves out sessions that have one here and are in another database.
             idle_in_transaction: self.transactions.is_ok().then_some(idle_in_transaction),
         };
-        InScope { actors: actors.into_iter().map(|((matters, ..), actor)| (matters, actor)).collect(), counted }
+        InScope { actors, counted }
+    }
+
+    /// A crowd of one kind can be larger than a whole list, and must not hide the others. All that hold somebody up stay in
+    /// front, and whoever is only connected needs no place.
+    fn with_the_first_of_each_kind_in_front<'a>(&self, actors: Vec<(Matters, Actor<'a>)>) -> Vec<(Matters, Actor<'a>)> {
+        let longest = self.first_requests(FIRST_OF_EACH_KIND, |request| Some(request.elapsed_ms));
+        let mut of_kind = BTreeMap::<_, usize>::new();
+        let (mut first, others): (Vec<_>, Vec<_>) = actors.into_iter().partition(|(matters, actor)| {
+            let before = of_kind.entry(*matters).or_default();
+            *before += 1;
+            let ran_longest = actor.request.is_some_and(|request| longest.contains(&(request.session, request.id)));
+            match matters {
+                Matters::BeginsAChain | Matters::HoldsOthersUp => true,
+                Matters::Nothing => false,
+                _ => ran_longest || *before <= FIRST_OF_EACH_KIND,
+            }
+        });
+        first.extend(others);
+        first
     }
 
     /// Those that have the most memory for their queries. Nobody, if no request here waits for some.
@@ -181,11 +215,16 @@ impl Roster {
         if !here().any(|request| request.wait.as_deref().is_some_and(is_execution_grant_wait)) {
             return BTreeSet::new();
         }
-        let having = here().filter_map(|request| Some((request.reserved_pages.filter(|pages| *pages > 0)?, request)));
+        self.first_requests(MOST_WITH_MEMORY, |request| request.reserved_pages.filter(|pages| *pages > 0))
+    }
+
+    /// The requests here of which this number is the largest.
+    fn first_requests(&self, most: usize, number: impl Fn(&SeenRequest) -> Option<i64>) -> BTreeSet<RequestNumber> {
+        let here = self.sessions.keys().flat_map(|session| self.requests_here(*session));
         let mut having: Vec<_> =
-            having.map(|(pages, request)| (Reverse(pages), (request.session, request.id))).collect();
+            here.filter_map(|request| Some((Reverse(number(request)?), (request.session, request.id)))).collect();
         having.sort_unstable();
-        having.into_iter().take(MOST_WITH_MEMORY).map(|(_, request)| request).collect()
+        having.into_iter().take(most).map(|(_, request)| request).collect()
     }
 }
 

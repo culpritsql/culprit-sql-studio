@@ -1,7 +1,7 @@
 use culprit_model::{Error, ErrorCode, SourceFailure, StateSourceCoverage, error::DeclaredRight};
 use culprit_protocol::recipes::{DeclaredReads, rights_among};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, activity::MOST_SESSIONS};
 
 use super::{Activity, DeclaredRead, READS, Read, Use, reach::passed_limit, shown};
 
@@ -106,7 +106,7 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 budget.statement_timeout_ms = 1_000;
                 budget.total_timeout_ms = 5_000;
                 budget.max_queries = IDENTITY_READS + 2;
-                budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE;
+                budget.max_snapshot_rows = MOST_SESSIONS;
                 ("clickhouse.activity", 1, rights::PROCESSES)
             }
             RecipeKind::CurrentRequestWork => {

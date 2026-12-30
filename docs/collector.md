@@ -2818,9 +2818,10 @@ A poll that sees such a request for the first time can't know whether it pauses.
 request was already running at the last poll, less than 15 minutes ago, and no poll has seen it pause. After a start of
 the collector that takes one more poll. The incident still shows how long the server says that the request has run.
 
-A poll takes at most 500 sessions by default. If the server has more, the poll takes first those who block, wait or run
-something, and stops at its limit. It can still end an incident, because the same poll counts how many sessions there are
-of each kind:
+A poll takes at most 1,000 sessions, and no more than `max_snapshot_rows`. If the server has more, the poll takes first
+those who block, wait or run something, and stops at its limit. The oldest open transactions and the longest statements
+stay in the list, however many sessions wait. A poll that stopped can still end an incident, because it counts how many
+sessions there are of each kind:
 
 | Engine | Counted | What a poll can then end although it stopped at its limit |
 |---|---|---|
@@ -2831,10 +2832,9 @@ of each kind:
 | ClickHouse and earlier releases of MySQL and MariaDB | None | Nothing |
 
 If the poll has as many sessions of a kind as it counted, nobody of that kind is missing. If one is missing, the
-incident stays open and [says why](#when-no-read-can-show-the-end). A higher `max_snapshot_rows` lets a poll take more
-sessions. On PostgreSQL and YugabyteDB, a login that doesn't see every session, or a session with
-`track_activities` off, leaves the number unknown. On PostgreSQL, so does a blocker that the poll had left out and then
-read on its own, for the kinds that it belongs to by then.
+incident stays open and [says why](#when-no-read-can-show-the-end). On PostgreSQL and YugabyteDB, a login that doesn't
+see every session, or a session with `track_activities` off, leaves the number unknown. On PostgreSQL, so does a blocker
+that the poll had left out and then read on its own, for the kinds that it belongs to by then.
 
 A statement can spend most of an hour in such waits. So the collector keeps the longest lock waits that the polls of an
 hour saw, each with everybody who took part, for a day. When a statement stands out in the query history of that hour

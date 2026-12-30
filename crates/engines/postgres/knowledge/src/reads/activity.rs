@@ -25,7 +25,7 @@ use culprit_model::{
 use culprit_protocol::text_query::{QueryRead, ReadBinding};
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
-    activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
+    activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, MOST_SESSIONS},
 };
 
 pub const SOURCE: &str = "pg_stat_activity";
@@ -37,7 +37,7 @@ const POPULATION: &str = "client backend";
 /// Orders and counts take 1 to 3 ms more with 680 sessions. If somebody waits for a lock, the poll also goes once through
 /// the server's locks: 11 to 13 ms with 5 waiting sessions and 40,000 locks, and never more than the family's limit.
 pub(super) const LIMIT: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: 500, page_rows: 500, max_queries: 8, ..TELEMETRY };
+    CollectionBudget { max_snapshot_rows: MOST_SESSIONS, page_rows: MOST_SESSIONS, max_queries: 8, ..TELEMETRY };
 
 /// Polls the sessions and checks at the end that it was the same server all the time. `Polled::with_last_question` comes
 /// after it: if that question takes too long, it costs the connection, and the poll no longer needs one.

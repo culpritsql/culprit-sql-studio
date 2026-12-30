@@ -156,7 +156,7 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
         [
             ("clickhouse.operational", 5, 2176),
             ("clickhouse.recorded-execution", 5, 273),
-            ("clickhouse.activity", 1, 128),
+            ("clickhouse.activity", 1, MOST_SESSIONS),
             ("clickhouse.current-request-work", 1, 1),
             ("clickhouse.node-health", 2, 19),
         ]

@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeRow,
-    activity::{CountedSessions, MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest},
+    activity::{CountedSessions, FIRST_OF_EACH_KIND, MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest},
 };
 
 /// Whose session a row is about, if the server tells this login nothing else of it. `None` if the login may see what the
@@ -387,8 +387,10 @@ pub enum LockWaits {
 }
 
 /// The sessions of a poll in the order in which it keeps them: those that wait for a lock, those that left a
-/// transaction open, those that run something, the rest. The oldest of each come first. The server counts all of them
-/// and each kind before the limit, so an incident can also end if the poll had to leave sessions out.
+/// transaction open, those that run something, the rest. The oldest of each come first. The first of each kind that does
+/// something come before everybody else, so a crowd that waits for a lock doesn't hide the oldest transaction or the
+/// longest statement. The server counts all of them and each kind before the limit, so an incident can also end if the
+/// poll had to leave sessions out.
 pub fn most_useful_first(sessions: &str, lock_waits: LockWaits) -> String {
     const WAITS: &str = "wait_event_type='Lock'";
     // A row without a start is hidden from this login, and so is what it does.
@@ -405,11 +407,12 @@ pub fn most_useful_first(sessions: &str, lock_waits: LockWaits) -> String {
     };
     let waiting = count(TRACKED, &format!("{RUNS} AND wait_event_type IS NOT NULL"));
     let (running, left_open) = (count(TRACKED, RUNS), count(TRACKED, LEFT_OPEN));
+    let kind = format!("CASE WHEN {WAITS} THEN 0 WHEN {LEFT_OPEN} THEN 1 WHEN {RUNS} THEN 2 ELSE 3 END");
+    let oldest = format!("CASE WHEN {LEFT_OPEN} THEN xact_start ELSE query_start END NULLS LAST,pid");
     format!(
         "SELECT *,count(*) OVER () AS {ROWS_IN_SCOPE},{lock_waiting} AS {LOCK_WAITING_ROWS},
              {waiting} AS {WAITING_ROWS},{running} AS {RUNNING_ROWS},{left_open} AS {LEFT_OPEN_ROWS} FROM {sessions}
-         ORDER BY CASE WHEN {WAITS} THEN 0 WHEN {LEFT_OPEN} THEN 1 WHEN {RUNS} THEN 2 ELSE 3 END,
-         CASE WHEN {LEFT_OPEN} THEN xact_start ELSE query_start END NULLS LAST,pid"
+         ORDER BY {kind}=3 OR row_number() OVER (PARTITION BY {kind} ORDER BY {oldest})>{FIRST_OF_EACH_KIND},{kind},{oldest}"
     )
 }
 
@@ -821,6 +824,10 @@ mod tests {
             let classes = ["wait_event_type='Lock' THEN 0", "THEN 1", "THEN 2", "ELSE 3 END", "LIMIT 501"].map(place);
             assert!(classes.is_sorted() && place("ORDER BY") < classes[0], "{sql}");
             assert!(place("count(*) OVER ()") < place("ORDER BY"));
+            // The oldest 50 of each kind come before the crowd, except of those that only are connected.
+            let first =
+                ["ORDER BY CASE", "ELSE 3 END=3 OR row_number() OVER (PARTITION BY CASE", ")>50,CASE"].map(place);
+            assert!(first.is_sorted(), "{sql}");
             // Every engine shows what a session does. A hidden one or one that isn't tracked makes the number unknown.
             for (kind, name) in [
                 ("state IN ('active','fastpath function call') AND wait_event_type IS NOT NULL", "waiting_rows"),

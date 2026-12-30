@@ -1,6 +1,6 @@
 use crate::activity::MssqlActivityPoint;
 use crate::activity::reads::held::fixture::{baseline_reader, census_row, reader, reader_of_moments, replace};
-use crate::activity::reads::held::{ActivityRecord, rows};
+use crate::activity::reads::held::{ActivityRecord, rows, telemetry::participants::census_budget};
 use crate::activity::reads::roster::{self, Roster};
 use crate::activity::reads::{IdentityDetail, sql};
 use crate::activity::session_context::{
@@ -13,9 +13,10 @@ use crate::test_support::{activity::ActivitySource, request_memory::context};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{Counter, MeasurementScope};
 use culprit_protocol::activity::{
-    ActivityIndex as NativeActivityIndex, ActivitySession as _, CountedSessions, NativeSessionDetails as _, QueryMemory,
+    ActivityIndex as NativeActivityIndex, ActivitySession as _, CountedSessions, MOST_SESSIONS,
+    NativeSessionDetails as _, QueryMemory,
 };
-use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, CollectionStop, SourceShutdown};
+use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, CollectionBudget, CollectionStop, SourceShutdown};
 use std::collections::BTreeSet;
 
 #[tokio::test]
@@ -375,6 +376,66 @@ async fn a_poll_that_is_cut_off_keeps_blockers_and_their_waiters_and_counts_the_
     assert!(silent.matches_census(&source, &budget).is_err());
     let whole = crate::activity::reads::held::census::capture(&mut taking(3), None).await.unwrap();
     assert_eq!((whole.snapshot.cut_off(), whole.snapshot.native_rows), (None, 3));
+}
+
+/// The numbers of the sessions are against their importance, so a poll that takes them in that order fails here.
+#[tokio::test]
+async fn a_poll_of_1500_sessions_keeps_everybody_that_matters_and_says_how_many_are_missing() {
+    const EVERYBODY: i64 = 1_500;
+    const HEAD: i64 = 9_000;
+    let long_name = || Val::Text("W".repeat(128));
+    // Everybody waits for the head, or each one for the one before it.
+    let crowd = |waiting: i64, in_a_row: bool| {
+        let session = |id: i64, (blocker, wait, wait_ms): (i64, Val, i64), elapsed_ms: i64| {
+            let request = [
+                ("blocking_session_id", Val::Int(blocker)),
+                ("wait_type", wait),
+                ("wait_ms", Val::Int(wait_ms)),
+                ("elapsed_ms", Val::Int(elapsed_ms)),
+                ("open_transaction_count", Val::Int(0)),
+                ("transaction_id", Val::Null),
+                ("transaction_start", Val::Null),
+            ];
+            let names = ["program_name", "login_name", "host_name"].map(|name| (name, long_name()));
+            replace(&replace(&census_row(id, Some(0), "running"), &request), &names)
+        };
+        let lock = || Val::Text("LCK_M_X".into());
+        let memory = || Val::Text("RESOURCE_SEMAPHORE".into());
+        let holds = [("open_transaction_count", Val::Int(1)), ("transaction_id", Val::Int(123))];
+        let holds = [
+            holds,
+            [("transaction_start", Val::Text("2020-01-01T07:58:30".into())), ("state", Val::Text("sleeping".into()))],
+        ];
+        let mut rows = vec![replace(&census_row(HEAD, None, "sleeping"), &holds.concat())];
+        let holder = |id| if in_a_row && id > 1 { id - 1 } else { HEAD };
+        rows.extend((1..=waiting).map(|id| session(id, (holder(id), lock(), 60_000 + id), 90_000)));
+        rows.extend((8_000..8_040).map(|id| session(id, (0, memory(), 100), 100)));
+        rows.extend((8_100..8_120).map(|id| session(id, (0, Val::Null, 0), 7_200_000)));
+        let others = EVERYBODY - rows.len() as i64;
+        rows.extend((5_000..5_000 + others).map(|id| session(id, (0, Val::Null, 0), 50)));
+        rows
+    };
+    // The head, 40 that wait for memory and 50 that run keep their places. A row of 1,400 blockers leaves no other place.
+    for (waiting, in_a_row, in_the_list) in
+        [(700, true, 700), (700, false, 700), (1_400, false, 1_000 - 1 - 40 - 50), (1_400, true, 1_000 - 1)]
+    {
+        let mut reader = baseline_reader(crowd(waiting, in_a_row));
+        reader.fixture_options_mut().budget = census_budget(&CollectionBudget::upper_limits());
+        let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
+        assert_eq!(frame.snapshot.cut_off(), Some((MOST_SESSIONS, EVERYBODY as u32)));
+        let shown: BTreeSet<i64> = frame.rows.iter().map(|row| row.key.session.id.parse().unwrap()).collect();
+        assert_eq!(shown.len(), MOST_SESSIONS as usize);
+        assert!(shown.contains(&HEAD));
+        let others = (8_000..8_040).chain(8_100..8_120).filter(|id| shown.contains(id)).count();
+        assert_eq!(others, if in_the_list == 999 { 0 } else { 60 }, "{waiting} wait for a lock");
+        assert_eq!(shown.range(1..=waiting).count(), in_the_list);
+        assert_eq!(frame.snapshot.counted.waiting, Some(waiting as u32 + 40));
+        assert_eq!(frame.snapshot.counted.running, Some(EVERYBODY as u32 - 1));
+        // The longest names that SQL Server allows. A collector refuses an answer that is larger than a page.
+        let bytes = serde_json::to_vec(&frame.rows).unwrap().len();
+        println!("{} rows take {bytes} bytes", shown.len());
+        assert!(bytes < CollectionBudget::default().page_bytes as usize, "{bytes} bytes");
+    }
 }
 
 /// A statement that ran out of time isn't followed by another one, and neither is one that the server refused. Only the

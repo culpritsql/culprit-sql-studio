@@ -1,6 +1,5 @@
-use culprit_protocol::CollectionBudget;
+use culprit_protocol::{CollectionBudget, activity::MOST_SESSIONS};
 
-const MAX_BASELINE_ROWS: u32 = 500;
 // The setup of the session, which server it is at both ends, the switches of the instruments, and the sessions. A second
 // time for the sessions only where nobody knew that the server refuses its list of transactions. Once for the waiting
 // threads only if the server counts more waits for rows than it lists, or if its last list was cut. Once for the tables only if
@@ -13,8 +12,8 @@ const MAX_BASELINE_QUERIES: u32 = SESSION_SETUP_QUERIES
     + 5 * QUERIES_WITH_VALUES;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
-    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BASELINE_ROWS);
-    budget.page_rows = budget.page_rows.min(MAX_BASELINE_ROWS);
+    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MOST_SESSIONS);
+    budget.page_rows = budget.page_rows.min(MOST_SESSIONS);
     budget.max_queries = budget.max_queries.min(MAX_BASELINE_QUERIES);
     budget.statement_timeout_ms = budget.statement_timeout_ms.min(1_000);
     budget.total_timeout_ms = budget.total_timeout_ms.min(5_000);

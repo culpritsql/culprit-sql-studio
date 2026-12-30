@@ -1,6 +1,6 @@
 //! Source declarations shared by scan, selected reads and replay.
 use culprit_model::{Capability, Result, Source, SourceId, catalog_key};
-use culprit_protocol::{CollectionBudget, CollectionStop, EngineTypes};
+use culprit_protocol::{CollectionBudget, CollectionStop, EngineTypes, activity::MOST_SESSIONS};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::future::Future;
 
@@ -295,7 +295,7 @@ reads! {
     [include_str!("sql/part_minutes.sql")];
     LiveProcesses: CLICKHOUSE_LIVE, catalog_key!("provider.clickhouse.live"), [Sessions],
     "SELECT ON system.processes",
-    LiveProcessRow => LiveProcessRow, Database, Activity, 200, Projection,
+    LiveProcessRow => LiveProcessRow, Database, Activity, MOST_SESSIONS, Projection,
     [include_str!("sql/live.sql")];
     ViewEvents: CLICKHOUSE_VIEW_EVENTS, catalog_key!("provider.clickhouse.source.view_events"), [],
     "SHOW TABLES + SELECT ON system.query_views_log",
@@ -380,7 +380,6 @@ impl DeclaredRead for Activity {
     type DriverRow = ProcessRow;
     const READ: Read = Read {
         statements: &[include_str!("sql/current_work.sql")],
-        row_limit: 128,
         target: Target::ProcessList,
         ..LiveProcesses::READ
     };

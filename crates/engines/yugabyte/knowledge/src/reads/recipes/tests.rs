@@ -305,7 +305,7 @@ fn a_read_that_nobody_asked_for_has_short_deadlines_and_counted_questions() {
         }
     }
     let expected = [
-        ("yugabyte.activity", 6, 500),
+        ("yugabyte.activity", 6, 1000),
         ("yugabyte.maintenance-progress", 10, 1),
         ("yugabyte.statement-counters", 11, MAX_LISTED),
         ("yugabyte.tables", 8, 10_000),

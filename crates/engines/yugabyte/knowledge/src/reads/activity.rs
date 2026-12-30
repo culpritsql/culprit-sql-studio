@@ -13,7 +13,7 @@ use culprit_model::{MeasurementScope, Result, SourceFailure, StateSourceCoverage
 use culprit_protocol::text_query::NoticeRead;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeReadContext, SourcePartition,
-    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, CountedSessions},
+    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, CountedSessions, MOST_SESSIONS},
 };
 
 use crate::{
@@ -30,7 +30,7 @@ use crate::{
 /// session that stays open they take 10 and 20 to 75 ms. 280 idle sessions cost about as much as none. A node without a
 /// free processor doesn't always answer within the second, and then the poll fails.
 pub(super) const LIMIT: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: 500, page_rows: 500, max_queries: 6, ..TELEMETRY };
+    CollectionBudget { max_snapshot_rows: MOST_SESSIONS, page_rows: MOST_SESSIONS, max_queries: 6, ..TELEMETRY };
 
 pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<String>> {
     let poll = crate::activity::selected_query(server.compatibility, read.limit.max_snapshot_rows as usize + 1);

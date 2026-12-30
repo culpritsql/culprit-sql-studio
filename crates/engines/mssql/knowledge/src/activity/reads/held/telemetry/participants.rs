@@ -10,9 +10,14 @@ use crate::{
     row::invalid_data,
 };
 use culprit_model::Result;
-use culprit_protocol::{CollectionBudget, NativeReadContext, activity::ActivityFrame};
+use culprit_protocol::{
+    CollectionBudget, NativeReadContext,
+    activity::{ActivityFrame, MOST_SESSIONS},
+};
 
-const MAX_BASELINE_ROWS: u32 = 500;
+/// Around how many sessions a follow-up about a lock wait looks. Only the chain ends up in its answer, and that comes
+/// first. The others are there because one of them can get the lock in between.
+const MOST_AROUND_A_CHAIN: u32 = 500;
 /// The two proofs of the server take up to three each, and the poll itself asks twice: first who is there, and then for
 /// the details of those that matter most.
 const SESSIONS_QUERIES: u32 = 8;
@@ -39,8 +44,8 @@ pub const MAX_BLOCKING_READER_QUERIES: u32 = MAX_ROW_LOCK_QUERIES + SCHEMA_LOCK_
 
 pub fn census_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut bounded = requested.clone();
-    bounded.max_snapshot_rows = bounded.max_snapshot_rows.min(MAX_BASELINE_ROWS);
-    bounded.page_rows = bounded.page_rows.min(MAX_BASELINE_ROWS);
+    bounded.max_snapshot_rows = bounded.max_snapshot_rows.min(MOST_SESSIONS);
+    bounded.page_rows = bounded.page_rows.min(MOST_SESSIONS);
     bounded.max_queries = bounded.max_queries.min(MAX_POLL_QUERIES);
     bounded.statement_timeout_ms = bounded.statement_timeout_ms.min(1_000);
     bounded.total_timeout_ms = bounded.total_timeout_ms.min(15_000);
@@ -48,6 +53,8 @@ pub fn census_budget(requested: &CollectionBudget) -> CollectionBudget {
 }
 pub fn blocking_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = census_budget(requested);
+    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MOST_AROUND_A_CHAIN);
+    budget.page_rows = budget.page_rows.min(MOST_AROUND_A_CHAIN);
     budget.max_queries = requested.max_queries.min(MAX_BLOCKING_READER_QUERIES);
     budget
 }

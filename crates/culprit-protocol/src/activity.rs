@@ -16,6 +16,14 @@ pub const ACTIVITY_TEXTS: [&str; 4] = ["statement", "code/content/text", "previo
 /// The most rows that a server can have for one read of its activity.
 pub const MAX_ACTIVITY_NATIVE_ROWS: u32 = 100_001;
 
+/// The most sessions that a poll lists, on every engine. Nobody reads a longer list, and each session in it costs the
+/// server, the queue and the archive something. The server still counts those that a poll leaves out.
+pub const MOST_SESSIONS: u32 = 1_000;
+
+/// So many of each kind come first if a list of sessions stops at its limit, such as the oldest transactions or the
+/// longest statements. Otherwise a crowd that waits for one lock would hide everybody else.
+pub const FIRST_OF_EACH_KIND: usize = 50;
+
 /// Source identifier for a native census of active database sessions.
 pub const ACTIVITY_SESSIONS_SOURCE: &str = "sessions";
 
