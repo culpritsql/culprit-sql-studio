@@ -247,7 +247,7 @@ BEGIN
   BEGIN
    SELECT @next=MAX(file_offset),@began=MIN(timestamp_utc) FROM (SELECT TOP (@jump) file_offset,timestamp_utc
     FROM sys.fn_xe_file_target_read_file({from})
-    WHERE object_name=@name) some OPTION(MAXDOP 1,OPTIMIZE FOR(@jump=1));
+    WHERE object_name=@name) listed OPTION(MAXDOP 1,OPTIMIZE FOR(@jump=1));
    IF @next IS NOT NULL
    BEGIN
     SET @parted+=1;
@@ -263,7 +263,7 @@ BEGIN
    SET @part=CASE WHEN @parted>@taken THEN @parted-@taken+1 ELSE 1 END;
    SELECT @after=after,@began=began,@asked=SYSUTCDATETIME() FROM @parts WHERE part=@part;
    INSERT @events SELECT TOP (@every) @path,kind,file_offset,timestamp_utc FROM (
-   {each_kind}) some WHERE file_offset+0<=@until OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+   {each_kind}) listed WHERE file_offset+0<=@until OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
    SELECT @from=@after,@until=@after,@since=CASE WHEN @part>1 THEN @began END,@taken*=4;
   END;
  END;
