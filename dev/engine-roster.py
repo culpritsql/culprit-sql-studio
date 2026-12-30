@@ -340,6 +340,8 @@ def parse_manifest(data: dict) -> Manifest:
 
     recorded = {owner.tag for owner in owners if owner.knowledge.session}
     for owner in owners:
+        if owner.knowledge.conditions and "extents" not in owner.knowledge.answers:
+            raise ValueError(f"{owner.tag}: its rows open incidents, so its facts have to answer how far a trouble goes")
         for place, producer in owner.knowledge.kept_of.items():
             if not any(other.tag == producer and place in other.knowledge.kept for other in owners):
                 raise ValueError(f"{owner.tag}: kept_of.{place} must name an engine with a {place} type of its own")

@@ -318,6 +318,22 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // How far a trouble goes that one of its rows shows, for an engine whose rows can open an incident.
+    (extents, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            #[cfg(feature = "mssql")]
+            $($union)+::Mssql($fact) => $answer,
+            #[cfg(feature = "postgres")]
+            $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "yugabyte")]
+            $($union)+::Yugabyte($fact) => $answer,
+            #[cfg(feature = "mysql")]
+            $($union)+::Mysql($fact) => $answer,
+            #[cfg(feature = "clickhouse")]
+            $($union)+::Clickhouse($fact) => $answer,
+            _ => $none,
+        }
+    };
     // Statements running now.
     (request_work, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {

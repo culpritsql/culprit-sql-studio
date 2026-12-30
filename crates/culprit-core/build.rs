@@ -18,6 +18,7 @@ fn main() {
     capability("engine_answers", "definitions", MSSQL);
     capability("engine_answers", "diagnostic_inputs", MSSQL);
     capability("engine_answers", "every", MSSQL || POSTGRES || YUGABYTE || MYSQL || SQLITE || CLICKHOUSE);
+    capability("engine_answers", "extents", MSSQL || POSTGRES || YUGABYTE || MYSQL || CLICKHOUSE);
     capability("engine_answers", "failure_files", MSSQL || POSTGRES);
     capability("engine_answers", "failures", MSSQL || POSTGRES || MYSQL);
     capability("engine_answers", "gaps", POSTGRES || YUGABYTE);

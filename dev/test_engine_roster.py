@@ -411,6 +411,13 @@ class EngineRosterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "session work of one engine|without a declaration or an engine"):
                 roster.parse_manifest(changed)
 
+    def test_an_engine_whose_rows_open_incidents_says_how_far_a_trouble_goes(self):
+        for row in [row for row in self.data["engines"] if "conditions" in row["knowledge"]]:
+            row["knowledge"]["answers"].remove("extents")
+            with self.assertRaisesRegex(ValueError, f"{row['tag']}: its rows open incidents"):
+                roster.parse_manifest(self.data)
+            row["knowledge"]["answers"].append("extents")
+
     def test_every_engine_with_a_gauge_answers_for_it(self):
         text = roster.render_knowledge_union(self.manifest)
         gauges = text.split("macro_rules! engine_gauges")[1].split("macro_rules!")[0]

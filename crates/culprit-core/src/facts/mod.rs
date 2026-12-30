@@ -146,7 +146,7 @@ impl EngineFact {
 
     /// What this row adds to the trouble that it shows.
     pub(crate) fn incident_extent(&self) -> Extent {
-        ask!(samples, self, |fact| fact.incident_extent(), Extent::default())
+        ask!(extents, self, |fact| fact.incident_extent(), Extent::default())
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {

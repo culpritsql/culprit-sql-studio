@@ -33,11 +33,6 @@ impl SqliteFact {
         if let Self::BrokenForeignKeys(broken) = self { Some(broken) } else { None }
     }
 
-    /// No row of a file opens an incident.
-    pub fn incident_extent(&self) -> culprit_check_kit::incident_limit::Extent {
-        culprit_check_kit::incident_limit::Extent::default()
-    }
-
     /// The row IDs of a broken key can be values of the table. The other fact has only counts and sizes of the file.
     pub fn withhold_row_ids(&mut self) {
         if let Self::BrokenForeignKeys(broken) = self {
