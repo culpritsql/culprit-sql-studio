@@ -12,7 +12,7 @@ doctest = false
 
 [features]
 # Explicit owned actor fixture only; no Collector/Evidence dependency enters provider builds.
-native-test-support = ["culprit-mssql-knowledge/native-test-support", "dep:culprit-plans", "dep:serde"]
+native-test-support = ["culprit-mssql-knowledge/native-test-support", "culprit-read/test-support", "dep:culprit-plans", "dep:serde"]
 
 [dependencies]
 culprit-admission.workspace = true
