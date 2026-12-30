@@ -427,7 +427,9 @@ async fn a_poll_of_sessions_with_short_statements_is_complete() {
         session.query_drop("USE culprit_smoke").await.unwrap();
         work.spawn(async move {
             loop {
-                session.query_drop("SELECT BENCHMARK(20000, MD5('a short statement'))").await.unwrap();
+                // It ends as often as a short statement and computes nothing. With all processors busy, the server would
+                // accept no connection in time.
+                session.query_drop("SELECT SLEEP(0.005)").await.unwrap();
             }
         });
     }
