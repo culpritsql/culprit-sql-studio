@@ -6,7 +6,6 @@ use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
 
-const MIN_SYSTEM_HEALTH_MAJOR: u32 = 14;
 pub use crate::platform::INSTANCE_RESOURCE_EDITIONS as SUPPORTED_EDITIONS;
 
 pub fn supports_profile(edition: i64, major: u32) -> bool {
@@ -86,7 +85,8 @@ impl Observation {
 }
 impl Context {
     pub fn supports_system_health(&self) -> bool {
-        self.major >= MIN_SYSTEM_HEALTH_MAJOR
+        crate::SqlServerVersion::from_native(self.edition, self.major)
+            .is_ok_and(crate::SqlServerVersion::supports_system_health)
     }
 
     pub fn engine_edition(&self) -> i64 {

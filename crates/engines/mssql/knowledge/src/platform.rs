@@ -178,6 +178,12 @@ impl SqlServerVersion {
         self.is_boxed_since(16)
     }
 
+    /// Whether `system_health` keeps its events in files that a query can read. A managed instance always calls itself
+    /// version 12.
+    pub const fn supports_system_health(self) -> bool {
+        self.engine_edition().is_managed_instance() || self.is_boxed_since(14)
+    }
+
     pub const fn supports_table_memory(self) -> bool {
         self.engine_edition().is_managed() || self.is_boxed_since(16)
     }

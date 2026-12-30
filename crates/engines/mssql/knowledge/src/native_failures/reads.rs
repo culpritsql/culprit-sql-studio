@@ -21,7 +21,6 @@ use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, Coll
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 
-const MIN_NATIVE_MAJOR: u32 = 14;
 const MAX_CONFIGURED_PATH_BYTES: i64 = 8_000;
 const MAX_FILE_SIZE_MB: i64 = 512;
 const MAX_ROLLOVER_FILES: i64 = 64;
@@ -503,7 +502,7 @@ impl crate::session::FrozenDeclaration for Capture {
         let mut frame = match &self.subject {
             CollectionSubject::Shared { .. } => {
                 let (instance, at) = instance::read(io).await?;
-                if instance.major < MIN_NATIVE_MAJOR {
+                if !instance.supports_system_health() {
                     return Err(unsupported());
                 }
                 let target_resource = CollectionTarget::Shared(instance.identity.clone());
@@ -708,7 +707,7 @@ pub async fn collect_staged<R: SqlServerSession>(
     }
     let before_instance = platform.context(io).await?.ok_or_else(unsupported)?;
     let observed_from = platform.observed_at;
-    if before_instance.major < MIN_NATIVE_MAJOR {
+    if !before_instance.supports_system_health() {
         return Err(unsupported());
     }
     let before_target = SystemHealthEventTarget::read(io).await?;
