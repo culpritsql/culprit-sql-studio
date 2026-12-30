@@ -393,6 +393,23 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_channel_has_the_number_of_an_error_and_never_zero() {
+        let names_an_error = |channel: &str, receiver, applier| {
+            MysqlChannelFailure { channel: channel.into(), receiver, applier }.names_an_error()
+        };
+        // The default channel has an empty name.
+        for channel in ["", "east"] {
+            for (receiver, applier) in [(Some(1236), None), (None, Some(1062)), (Some(1236), Some(1062))] {
+                assert!(names_an_error(channel, receiver, applier), "{receiver:?} {applier:?}");
+            }
+            for (receiver, applier) in [(None, None), (Some(0), Some(1062)), (Some(1236), Some(0))] {
+                assert!(!names_an_error(channel, receiver, applier), "{receiver:?} {applier:?}");
+            }
+        }
+        assert!(!names_an_error("a\nb", Some(1236), None));
+    }
+
+    #[test]
     fn allocator_requires_the_native_database_and_canonical_positive_increment() {
         let id = NativeIdentity::new("[\"items.id\"]").qualified("schema", "shop");
         let mut properties = BTreeMap::from([

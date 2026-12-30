@@ -251,4 +251,17 @@ mod tests {
         assert!(read_group(3, &coverage, &counters).is_none());
         assert!(MariadbThreadGroup { group_count: MAX_GROUPS + 1, ..point }.counters().is_err());
     }
+
+    #[test]
+    fn only_a_group_of_the_pool_that_is_stalled_while_requests_wait_opens_a_case() {
+        let stalled = MariadbThreadGroup { group: 2, group_count: 3, active: 2, standby: 0, queued: 4, stalled: true };
+        assert_eq!(stalled.stalled_group(), Some(StalledGroup { group: 2 }));
+        for other in [
+            MariadbThreadGroup { queued: 0, ..stalled },
+            MariadbThreadGroup { stalled: false, ..stalled },
+            MariadbThreadGroup { group: 3, ..stalled },
+        ] {
+            assert_eq!(other.stalled_group(), None, "{other:?}");
+        }
+    }
 }

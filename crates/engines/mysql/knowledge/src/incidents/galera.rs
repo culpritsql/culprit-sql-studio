@@ -97,3 +97,28 @@ pub fn recovered(point: &MariadbGaleraPoint) -> bool {
         && point.connected == Some(true)
         && point.component_status.as_deref().is_some_and(|state| state.eq_ignore_ascii_case("Primary"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::saved_cluster::tests::node;
+
+    #[test]
+    fn a_node_is_cut_off_only_if_both_signs_say_so_and_works_only_with_all_three() {
+        let point = |ready, connected, status: &str| MariadbGaleraPoint {
+            ready: Some(ready),
+            connected: Some(connected),
+            component_status: Some(status.into()),
+            ..node("12:00", 0, true)
+        };
+        assert_eq!(failure(&point(false, false, "Disconnected")), Some(MysqlDiagnosticIncident::GaleraDisconnected));
+        assert_eq!(failure(&point(false, true, "Disconnected")), None);
+        assert_eq!(failure(&point(false, false, "Primary")), None);
+        assert_eq!(failure(&point(false, true, "non-Primary")), Some(MysqlDiagnosticIncident::GaleraNonPrimary));
+        assert!(recovered(&point(true, true, "Primary")));
+        for (ready, connected, status) in [(false, true, "Primary"), (true, false, "Primary"), (true, true, "Joining")]
+        {
+            assert!(!recovered(&point(ready, connected, status)), "{ready} {connected} {status}");
+        }
+    }
+}

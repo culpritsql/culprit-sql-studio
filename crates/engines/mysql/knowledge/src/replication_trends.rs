@@ -542,6 +542,20 @@ mod tests {
     }
 
     #[test]
+    fn only_a_synced_node_that_serves_supplies_its_queues() {
+        let uuid = || Some("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0".into());
+        let served = |local_state: &str, ready| MariadbGaleraPoint {
+            local_state: Some(local_state.into()),
+            node_uuid: uuid(),
+            cluster_state_uuid: uuid(),
+            ..crate::saved_cluster::tests::node("12:00", 0, ready)
+        };
+        assert!(galera_member(&served("4", true)).is_some());
+        assert!(galera_member(&served("2", true)).is_none(), "it gives another node its data");
+        assert!(galera_member(&served("4", false)).is_none(), "it serves nobody");
+    }
+
+    #[test]
     fn only_a_running_unconfigured_channel_with_a_native_source_identity_supplies_lag() {
         let mut channel = Channel { identity: NativeIdentity::new("\"\""), receiver: "Yes", delay: 0, server_id: 7 };
         let observed = channel_lag(&channel).unwrap();

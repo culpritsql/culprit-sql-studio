@@ -137,3 +137,19 @@ fn left_out(member: &GroupMemberName, members: Option<u32>) -> Vec<Message> {
         |members| message!("incident.mysql.group.whole_again", members = MessageValue::Count(f64::from(members)));
     [message!("incident.mysql.group.left_out", member = member.shown())].into_iter().chain(members.map(whole)).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_member_that_failed_has_an_id_and_was_one_of_several() {
+        let is_seen = |id: &str, members| {
+            MemberError { member: GroupMemberName { id: id.into(), address: None }, members }.seen().is_some()
+        };
+        assert!(is_seen("a", Some(2)));
+        assert!(is_seen("a", None), "nobody knows how many there were");
+        assert!(!is_seen("a", Some(1)));
+        assert!(!is_seen("", Some(2)));
+    }
+}

@@ -138,6 +138,7 @@ impl LastNumbers {
 mod tests {
     use super::*;
     use culprit_model::resources::LowSequenceHeadroom;
+    use culprit_protocol::diagnostic_revision::NativeIncident;
 
     #[test]
     fn allocation_uses_the_declared_integer_range_and_measured_increment() {
@@ -149,5 +150,17 @@ mod tests {
         assert!(matches!(next("bigint unsigned", "18446744073709551612", "3"), Some(LowSequenceHeadroom::FewSteps(1))));
         assert!(next("bigint unsigned", "18446744073709551615", "0").is_none());
         assert!(next("varchar(20)", "127", "1").is_none());
+    }
+
+    #[test]
+    fn the_last_numbers_need_a_column_and_few_steps() {
+        let is_valid = |column: &str, steps| {
+            let case = LastNumbers { column: column.into(), remaining_steps: NonZeroU16::new(steps) };
+            MysqlDiagnosticIncident::AutoIncrementBoundary(case).is_valid()
+        };
+        assert!(is_valid("orders.id", 0), "none is left");
+        assert!(is_valid("orders.id", LowSequenceHeadroom::FEW_STEPS_LIMIT));
+        assert!(!is_valid("orders.id", LowSequenceHeadroom::FEW_STEPS_LIMIT + 1));
+        assert!(!is_valid("", 1), "no column");
     }
 }

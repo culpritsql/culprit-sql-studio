@@ -82,11 +82,11 @@ fn can_lose(members: usize) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use culprit_model::Counter;
 
-    fn node(at: &str, paused_seconds: u64, primary: bool) -> MariadbGaleraPoint {
+    pub(crate) fn node(at: &str, paused_seconds: u64, primary: bool) -> MariadbGaleraPoint {
         MariadbGaleraPoint {
             observed_from: format!("2026-10-11T{at}:00Z"),
             observed_until: format!("2026-10-11T{at}:01Z"),
