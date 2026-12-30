@@ -193,7 +193,10 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
     snapshot.sources[0].source = substitute.into();
     let error = ExportedRecord::new_in(&substituted, &capture, record, engine)
         .expect_err("substituting both the row and its coverage cannot change the native source of this dataset");
-    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.cached_sample_matches"));
+    assert_eq!(
+        error.diagnostic().unwrap().locator_in_test(),
+        Some("telemetry.export.mssql_operational_row_matches_dataset")
+    );
 }
 
 #[test]

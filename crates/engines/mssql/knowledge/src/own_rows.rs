@@ -100,9 +100,14 @@ where
             RowsOf::Dataset(dataset) => dataset,
         };
         CacheRead::require_row(source, row.own, row.row.sample_identity())?;
-        if let DatasetFields::Native(native) = dataset
-            && let Some(fits) = only_in(native, source, &row)
-        {
+        let is_held = crate::reads::may_hold(source, row.own, row.row.sample_identity());
+        let fits = match dataset {
+            DatasetFields::Native(_) if !is_held => Some(false),
+            DatasetFields::Native(native) => only_in(native, source, &row),
+            _ if !is_held => return Ok(RowFits::No),
+            _ => None,
+        };
+        if let Some(fits) = fits {
             return if fits {
                 Ok(RowFits::Yes)
             } else {
@@ -124,7 +129,7 @@ where
     }
 
     fn only_from(&self) -> Option<DatasetFields<MssqlDataset>> {
-        self.only_dataset()
+        self.catalog_dataset()
     }
 
     fn companion_primary(source: &Source, scope: Option<&Self>) -> Option<WarehousePrimary> {

@@ -379,13 +379,10 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
                 .await
             }
             _ => {
-                Fixture::read_after_refusal(
-                    source,
-                    rows,
-                    EvidenceFamily::OperationalSamples,
-                    OriginalRefusal::MssqlDataset,
-                )
-                .await
+                // The row of another read names a source that isn't its own.
+                let refusal =
+                    if shape == "fact" { OriginalRefusal::ForeignSource } else { OriginalRefusal::MssqlDataset };
+                Fixture::read_after_refusal(source, rows, EvidenceFamily::OperationalSamples, refusal).await
             }
         };
         let error = compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap_err();

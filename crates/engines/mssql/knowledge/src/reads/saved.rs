@@ -24,12 +24,18 @@ impl DeclaredRead {
         matches!(self.recipe().selects, Selects::Focused(_))
     }
 
+    /// A host can name the capture of a whole list as it likes. The rows of one object or one process say less about
+    /// themselves, so their capture has the name of the read.
+    fn needs_its_name(self) -> bool {
+        self.asks_about_an_object() || self.saved().process == Process::Required
+    }
+
     /// Whether the capture is what the read saves: all rows of one owner that the read asks. It's called after the read, or
     /// after its only source.
     pub(crate) fn took(self, source: &impl CacheSource) -> bool {
         let (target, partition) = source.target_partition();
         Self::of_capture(source) == Some(self)
-            && [self.capture(), self.source()].contains(&source.source_name())
+            && (!self.needs_its_name() || [self.capture(), self.source()].contains(&source.source_name()))
             && (self.asks_about_an_object() || source.is_plain())
             && target.is_valid()
             && self.asks_about(target)
@@ -53,3 +59,6 @@ pub(crate) fn may_hold<Request, Source, Row>(
         None => DeclaredRead::of_capture(source).is_none(),
     }
 }
+
+#[cfg(test)]
+mod tests;

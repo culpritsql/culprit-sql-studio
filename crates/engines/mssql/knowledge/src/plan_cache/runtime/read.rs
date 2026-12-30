@@ -105,7 +105,7 @@ impl CacheRead {
     ) -> Result<()> {
         let fits = match own.and_then(MssqlFact::cache_measurement) {
             Some(measured) => measured.accepts_sample(source, sample),
-            None => source.cache_read().is_none() && crate::reads::may_hold(source, own, sample),
+            None => source.cache_read().is_none(),
         };
         if fits {
             Ok(())

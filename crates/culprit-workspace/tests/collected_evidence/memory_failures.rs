@@ -257,9 +257,13 @@ async fn a_custom_collection_name_cannot_relabel_the_native_memory_failure_sourc
         let TelemetryRecord::Operational(observation) = record else { panic!() };
         observation.source = "embedding-native-memory-source".into();
     }
-    let capture =
-        Fixture::read_after_refusal(source, records, EvidenceFamily::OperationalSamples, OriginalRefusal::MssqlDataset)
-            .await;
+    let capture = Fixture::read_after_refusal(
+        source,
+        records,
+        EvidenceFamily::OperationalSamples,
+        OriginalRefusal::ForeignSource,
+    )
+    .await;
     assert_eq!(
         own_reports::memory_failures::explain(&capture).unwrap_err().detail,
         Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),

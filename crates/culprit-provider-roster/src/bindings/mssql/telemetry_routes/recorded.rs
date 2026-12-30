@@ -117,6 +117,8 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
                 let (source, key, _) = row(record);
                 assert!(read.sources.contains(&source), "{on}: the row has another source: {source}");
                 assert!(keys.insert(key), "{on}: two rows have the same key");
+                let archived = record.validate_retained_native_row(&capture);
+                assert!(archived.is_ok(), "{on}: the archive refuses its own row: {archived:?}");
                 keeps_its_promises(&on, &server, record, &mut masked, &mut filled);
             }
         }
