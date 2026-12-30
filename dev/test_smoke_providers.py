@@ -1752,7 +1752,7 @@ class TestSelection(unittest.TestCase):
                 ("culprit-mysql-provider", "read::native_tests::", "culprit-mysql-provider/lib")):
             with self.subTest(selection=selection):
                 call = self.run_tests(crate, selection, skip=["slow::"])
-                self.assertEqual(call.args[0], [program, selection, "--ignored", "--test-threads=1", "--skip", "slow::"])
+                self.assertEqual(call.args[0], [program, selection, "--ignored", "--show-output", "--test-threads=1", "--skip", "slow::"])
                 self.assertEqual(call.kwargs["cwd"], f"folder of {crate}")
 
     def test_a_filter_of_the_roster_selects_only_the_engine_of_the_fixture(self):

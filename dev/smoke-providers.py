@@ -427,7 +427,8 @@ def run_tests(commands, crate, selection, environment, *, skip=(), engine=None):
         selection = f"bindings::{engine}::{selection}"
     print(f"  Testing {crate} {selection}", flush=True)
     program = PROGRAMS[crate, "all" if crate == WORKSPACE and selection.startswith(INTEGRATION_MODULES) else "lib"]
-    options = ["--ignored", "--test-threads=1"] + [argument for part in skip for argument in ("--skip", part)]
+    # What a test prints is for the log of the job, also if it passes.
+    options = ["--ignored", "--show-output", "--test-threads=1"] + [argument for part in skip for argument in ("--skip", part)]
     worker_fixture = crate == WORKSPACE and selection in MSSQL_WORKER_STARVATION_TEST
     with worker_fixture_file_limit() if worker_fixture else nullcontext():
         code, output = commands.run([program.path, selection, *options], env=environment, timeout=TEST_BUDGET, check=False,
