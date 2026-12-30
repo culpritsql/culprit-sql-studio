@@ -212,6 +212,30 @@ async fn a_chain_with_more_sessions_than_may_be_read_begins_at_the_request_and_s
     assert_eq!(seen.read.frame.snapshot.cut_off(), Some((2, POOLED as u32 + 3)));
 }
 
+/// The session at the head can run something or be idle, and can run other requests that wait for nobody. If somebody
+/// without a session holds the lock, there is no session to count.
+#[tokio::test]
+async fn an_answer_that_was_cut_off_counts_only_sessions() {
+    let runs = |session, request| {
+        let nobody = [("wait_type", Val::Null), ("blocker_generation", Val::Null), ("request_id", Val::Int(request))];
+        replace(&waits(session, 0, 0), &nobody)
+    };
+    let waits_for_no_session = |number| replace(&waits(55, number, 30), &[("blocker_generation", Val::Null)]);
+    for (head, missing) in [
+        (vec![owner()], 1),
+        (vec![runs(55, 0)], 1),
+        (vec![runs(55, 0), runs(55, 1)], 1),
+        (vec![runs(55, 0), replace(&waits(55, 66, 5), &[("request_id", Val::Int(1))]), runs(66, 0)], 2),
+        (vec![waits_for_no_session(-2)], 1),
+        (vec![waits_for_no_session(-5)], 1),
+    ] {
+        let chain = with(&[waits(42, 43, 10), waits(43, 55, 20)], head);
+        let seen = follow_up(&with(&chain, pool()), &chain, &chain[..2], 2).await.unwrap();
+        assert_eq!((&seen.asked[..], &seen.sessions()[..]), (&[42, 43][..], &["42", "43"][..]), "{chain:?}");
+        assert_eq!(seen.read.closure.missing, Some(missing), "{chain:?}");
+    }
+}
+
 /// Every one of 1,200 waits for the next. The answer follows eight of them and counts the others.
 #[tokio::test]
 async fn a_chain_of_1200_sessions_says_how_many_of_them_the_answer_leaves_out() {

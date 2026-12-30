@@ -5,7 +5,7 @@
 //! start are the same too. Otherwise the poll shows what the roster says, and that the session has moved on.
 //! If a session waits in a request that nobody shows, because that began in between or works in another database, the
 //! chain can go on behind it, and its row says so.
-use super::{Presence, RequestNumber, Roster, SeenRequest, SeenSession, SessionNumber, is_held_up};
+use super::{Blocker, Presence, RequestNumber, Roster, SeenRequest, SeenSession, SessionNumber};
 use crate::activity::reads::session_context::RESERVED_PAGES;
 use crate::activity::waits::is_execution_grant_wait;
 use crate::row::{NativeRow, Val, invalid_data, optional_counter, optional_signed_integer, optional_text};
@@ -105,8 +105,7 @@ impl Roster {
         let mut next = VecDeque::from([asked]);
         while let Some(session) = next.pop_front() {
             for request in self.requests.get(&session).into_iter().flatten() {
-                // Who waits for nobody waits for 0, and no session has that number.
-                let Ok(blocker) = SessionNumber::try_from(request.waits_for) else { continue };
+                let Some(blocker) = request.waits_for.session() else { continue };
                 if !chain.contains_key(&blocker) {
                     chain.insert(blocker, chain.len());
                     next.push_back(blocker);
@@ -132,19 +131,19 @@ impl Roster {
     }
 
     fn in_scope(&self) -> InScope<'_> {
-        let blockers: BTreeSet<_> = self.requests.values().flatten().map(|request| request.waits_for).collect();
+        let blockers: BTreeSet<_> =
+            self.requests.values().flatten().filter_map(|request| request.waits_for.session()).collect();
         let here = self.sessions.keys().flat_map(|session| self.requests_here(*session));
-        let blockers_here: BTreeSet<_> = here.map(|request| request.waits_for).collect();
+        let blockers_here: BTreeSet<_> = here.filter_map(|request| request.waits_for.session()).collect();
         let with_memory = self.with_awaited_memory();
         let (mut waiting, mut running, mut idle_in_transaction) = (0, 0, 0);
         let mut actors = Vec::new();
         for session in self.sessions.values() {
             let transaction = self.transaction(session.number);
             let since = transaction.and_then(|open| open.began_without_offset.as_deref());
-            let number = i64::from(session.number);
             let place = |matters, lasts: Option<i64>, request: Option<&SeenRequest>| {
                 let matters = match request {
-                    _ if !blockers.contains(&number) => matters,
+                    _ if !blockers.contains(&session.number) => matters,
                     Some(request) if request.waits_for_somebody() => Matters::HoldsOthersUp,
                     _ => Matters::BeginsAChain,
                 };
@@ -157,7 +156,7 @@ impl Roster {
                 waiting += u32::from(request.waits());
                 let (matters, lasts) = if with_memory.contains(&(request.session, request.id)) {
                     (Matters::HasMemory, request.reserved_pages)
-                } else if request.waits_for != 0 {
+                } else if request.waits_for != Blocker::Nobody {
                     (Matters::WaitsForSomebody, request.wait.is_some().then_some(request.wait_ms))
                 } else if request.wait.as_deref().is_some_and(is_execution_grant_wait) {
                     (Matters::WaitsForMemory, Some(request.wait_ms))
@@ -173,7 +172,7 @@ impl Roster {
                 let request = Some(request);
                 actors.push((place(matters, lasts, request), Actor { session, request, scope }));
             }
-            let idle_scope = || self.idle_scope(session, blockers_here.contains(&number));
+            let idle_scope = || self.idle_scope(session, blockers_here.contains(&session.number));
             let Some(scope) = (!runs_here).then(idle_scope).flatten() else { continue };
             idle_in_transaction += u32::from(transaction.is_some() || session.open_transactions > 0);
             let matters = if session.open_transactions > 0 { Matters::HasATransaction } else { Matters::Nothing };
@@ -351,13 +350,12 @@ impl Chosen<'_> {
                 ("request_generation", words(&request.started)),
                 ("request_database_id", Val::Int(request.database)),
                 ("elapsed_ms", Val::Int(request.elapsed_ms)),
-                ("blocking_session_id", Val::Int(request.waits_for)),
+                ("blocking_session_id", Val::Int(request.waits_for.native())),
             ]);
             if let Some(wait) = &request.wait {
                 seen.extend([("wait_type", words(wait)), ("wait_ms", Val::Int(request.wait_ms))]);
             }
-            let blocker = SessionNumber::try_from(request.waits_for).ok();
-            if let Some(blocker) = blocker.and_then(|number| self.roster.sessions.get(&number)) {
+            if let Some(blocker) = request.waits_for.session().and_then(|number| self.roster.sessions.get(&number)) {
                 seen.insert("blocker_generation", words(&blocker.login));
             }
         }
@@ -376,11 +374,9 @@ fn with_memory(row: NativeRow, request: Option<&SeenRequest>) -> NativeRow {
     row.with(RESERVED_PAGES, request.and_then(|request| request.reserved_pages).map_or(Val::Null, Val::Int))
 }
 
-/// A request whose own threads wait for each other names its own session.
 fn waits_for_somebody(session: SessionNumber, row: &NativeRow) -> Result<bool> {
     let blocker = optional_signed_integer(row, "blocking_session_id")?.unwrap_or(0);
-    let blocker = if blocker == i64::from(session) { 0 } else { blocker };
-    Ok(is_held_up(blocker, optional_text(row, "wait_type")?.as_deref()))
+    Ok(Blocker::of(session, blocker).holds_up(optional_text(row, "wait_type")?.as_deref()))
 }
 
 /// The answer to the second statement.

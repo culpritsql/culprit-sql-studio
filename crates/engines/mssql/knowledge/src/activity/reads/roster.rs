@@ -86,14 +86,52 @@ struct SeenSession {
     state: String,
 }
 
+/// Whom a request waits for, from the number that SQL Server has for it. No session has the number 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Blocker {
+    /// The workers of a parallel request wait for each other, and that isn't somebody else.
+    Nobody,
+    Session(SessionNumber),
+    /// SQL Server has negative numbers for somebody without a session, or if it doesn't know who it is.
+    WithoutASession(i64),
+}
+
+impl Blocker {
+    fn of(session: SessionNumber, native: i64) -> Self {
+        match SessionNumber::try_from(native) {
+            Ok(number) if number == 0 || number == session => Self::Nobody,
+            Ok(number) => Self::Session(number),
+            Err(_) => Self::WithoutASession(native),
+        }
+    }
+
+    fn session(self) -> Option<SessionNumber> {
+        match self {
+            Self::Session(number) => Some(number),
+            Self::Nobody | Self::WithoutASession(_) => None,
+        }
+    }
+
+    fn native(self) -> i64 {
+        match self {
+            Self::Nobody => 0,
+            Self::Session(number) => number.into(),
+            Self::WithoutASession(native) => native,
+        }
+    }
+
+    /// Whether a request with this wait needs somebody else to go on.
+    fn holds_up(self, wait: Option<&str>) -> bool {
+        self != Self::Nobody || wait.is_some_and(is_lock_wait_type)
+    }
+}
+
 #[derive(Debug)]
 struct SeenRequest {
     session: SessionNumber,
     id: i64,
     database: i64,
-    /// Whoever it waits for. SQL Server has negative numbers for somebody without a session. The workers of a parallel
-    /// request wait for each other, and that isn't somebody else, so it's zero then.
-    waits_for: i64,
+    waits_for: Blocker,
     wait: Option<String>,
     wait_ms: i64,
     elapsed_ms: i64,
@@ -127,12 +165,11 @@ impl SeenRequest {
         let [session, id, database, waits_for, wait, wait_ms, elapsed_ms, started, state, reserved_pages, group] =
             entry;
         let session: SessionNumber = session.parse().ok()?;
-        let waits_for: i64 = waits_for.parse().ok()?;
         Some(Self {
             session,
             id: id.parse().ok()?,
             database: database.parse().ok()?,
-            waits_for: if waits_for == i64::from(session) { 0 } else { waits_for },
+            waits_for: Blocker::of(session, waits_for.parse().ok()?),
             wait: (!wait.is_empty()).then(|| wait.into()),
             wait_ms: wait_ms.parse().ok()?,
             elapsed_ms: elapsed_ms.parse().ok()?,
@@ -151,17 +188,12 @@ impl SeenRequest {
     }
 
     fn waits_for_somebody(&self) -> bool {
-        is_held_up(self.waits_for, self.wait.as_deref())
+        self.waits_for.holds_up(self.wait.as_deref())
     }
 
     fn waits(&self) -> bool {
-        self.wait.is_some() || self.waits_for != 0
+        self.wait.is_some() || self.waits_for != Blocker::Nobody
     }
-}
-
-/// Whether a request with this blocker and this wait needs somebody else to go on. Its own session isn't somebody else.
-fn is_held_up(blocker: i64, wait: Option<&str>) -> bool {
-    blocker != 0 || wait.is_some_and(is_lock_wait_type)
 }
 
 /// Where the session of a row belongs, and what a read knows about it besides the columns of the row.
