@@ -1,6 +1,6 @@
 //! Replay the installed Query Store history reader from its sealed original.
 
-use super::{OwnedCaptures, shutdown_state};
+use super::{Captured, OwnedCaptures, monitoring_login, shutdown_state};
 use crate::mssql::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{
@@ -52,15 +52,27 @@ async fn owned_boxed_history_keeps_native_acquisition_separate_from_data_identit
     };
     assert!(!expired, "same original owners settled after absolute case deadline");
 }
+/// How many counts the export has, and what their executions and waits add up to.
+fn totals(capture: &Captured) -> Result<[i64; 3]> {
+    let (mut counts, mut executions, mut wait_ms) = (0, 0, 0);
+    for row in &capture.records {
+        match &row.record {
+            TelemetryRecord::QueryRuntime(row) => {
+                (counts, executions) = (counts + 1, executions + row.executions.get())
+            }
+            TelemetryRecord::QueryWaits(row) => {
+                wait_ms += row.total.as_ref().and_then(|total| total.integer()).ok_or_else(invalid_data)?
+            }
+            _ => (),
+        }
+    }
+    Ok([counts, executions, wait_ms].map(|total| total as i64))
+}
 async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     let (query, interval, native) = seed_closed_interval(fixture, directory, cancellation).await?;
     let mut captures = OwnedCaptures::new(fixture.provider())?;
-    let capture = captures
-        .capture(
-            CollectionSelection::QueryHistory { from: interval.from.clone(), until: interval.until.clone() },
-            cancellation,
-        )
-        .await?;
+    let selection = CollectionSelection::QueryHistory { from: interval.from.clone(), until: interval.until.clone() };
+    let capture = captures.capture(selection.clone(), cancellation).await?;
     let source = capture.manifest.description.as_ref().ok_or_else(invalid_data)?;
     let history = source.query_history().ok_or_else(invalid_data)?;
     let owner = history.acquisition_owner.as_ref().ok_or_else(invalid_data)?;
@@ -81,20 +93,8 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
     assert_eq!(source.diagnostic_scope()?.native_epoch.as_ref(), Some(id));
     // Query Store still has a count in several rows. The export has each count once, and the same totals.
     assert!(native.native_rows > native.counts, "{native:?}");
-    let (mut counts, mut executions, mut wait_ms) = (0, 0, 0);
-    for row in &capture.records {
-        match &row.record {
-            TelemetryRecord::QueryRuntime(row) => {
-                (counts, executions) = (counts + 1, executions + row.executions.get())
-            }
-            TelemetryRecord::QueryWaits(row) => {
-                wait_ms += row.total.as_ref().and_then(|total| total.integer()).ok_or_else(invalid_data)?
-            }
-            _ => (),
-        }
-    }
-    let exported = [counts, executions, wait_ms].map(|total| total as i64);
-    assert_eq!(exported, [native.counts, native.executions, native.wait_ms], "{native:?}");
+    let recorded = [native.counts, native.executions, native.wait_ms];
+    assert_eq!(totals(&capture)?, recorded, "{native:?}");
     let definition = capture
         .records
         .iter()
@@ -161,6 +161,8 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
         return Err(invalid_data());
     }
     captures.verify_retained(&capture).await?;
+    let limited = monitoring_login::reads_the_same_history(fixture, selection, &capture, cancellation).await?;
+    assert_eq!(totals(&limited)?, recorded, "{native:?}");
     let metrics = capture.manifest.read_metrics.as_ref().ok_or_else(invalid_data)?;
     if !metrics.is_valid() || metrics.has_unconfirmed_work() || fixture.source_shutdown() != SourceShutdown::Quiescent {
         return Err(CollectionStop::CancellationUnconfirmed.error());

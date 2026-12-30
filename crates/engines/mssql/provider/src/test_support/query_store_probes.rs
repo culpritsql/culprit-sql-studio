@@ -544,4 +544,4 @@ mod tests;
 
 mod closed_interval;
 #[cfg(feature = "native-test-support")]
-pub use closed_interval::seed_closed_interval;
+pub use closed_interval::{RECORDED_PROCEDURE, seed_closed_interval};

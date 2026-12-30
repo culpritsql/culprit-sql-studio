@@ -210,9 +210,7 @@ async fn a_login_that_only_monitors_reads_the_counters_of_its_database_and_learn
 
     let (held, captured) = seen.expect("a login that only monitors reads the counters");
     // An earlier version of the statement asked for ALTER ANY DATABASE. This login would have got nothing from it.
-    let monitors =
-        HeldRights { server_state: true, database_names: true, changes_databases: false, administrator: false };
-    assert_eq!(held, monitors);
+    assert_eq!(held, HeldRights::MONITORS);
     let coverage = &captured.source().unwrap().observation.snapshot().unwrap().sources[0];
     assert_eq!((coverage.state, coverage.complete_scope, coverage.records), (SourceState::Collected, true, 1));
     let [row] = captured.records.as_slice() else { panic!("one set of counters") };
@@ -227,7 +225,7 @@ async fn a_login_that_only_monitors_reads_the_counters_of_its_database_and_learn
     assert!(set.counters.iter().all(|counter| counter.value.integer().is_some()));
 
     let (held, captured) = hidden.expect("without the names only the counters are missing, not the whole read");
-    assert_eq!(held, HeldRights { database_names: false, ..monitors });
+    assert_eq!(held, HeldRights { database_names: false, ..HeldRights::MONITORS });
     assert!(captured.records.is_empty());
     let coverage = &captured.source().unwrap().observation.snapshot().unwrap().sources[0];
     assert_eq!((coverage.state, coverage.complete_scope), (SourceState::Unavailable, false));

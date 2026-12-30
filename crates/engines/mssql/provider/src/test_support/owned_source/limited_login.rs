@@ -14,6 +14,7 @@ const LOGIN: &str = "smoke_reader";
 const HELD: &str = "SELECT /* culprit fixture */
  CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END AS server_state,
  CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW ANY DATABASE')=1 THEN 1 ELSE 0 END AS database_names,
+ CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION')=1 THEN 1 ELSE 0 END AS definitions,
  CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'ALTER ANY DATABASE')=1 THEN 1 ELSE 0 END AS changes_databases,
  CASE WHEN IS_SRVROLEMEMBER('sysadmin')=1 THEN 1 ELSE 0 END AS administrator";
 
@@ -45,8 +46,21 @@ impl LoginChange {
 pub struct HeldRights {
     pub server_state: bool,
     pub database_names: bool,
+    /// VIEW DEFINITION on the database that the login reads.
+    pub definitions: bool,
     pub changes_databases: bool,
     pub administrator: bool,
+}
+
+impl HeldRights {
+    /// After [`LoginChange::LetMonitor`].
+    pub const MONITORS: Self = Self {
+        server_state: true,
+        database_names: true,
+        definitions: false,
+        changes_databases: false,
+        administrator: false,
+    };
 }
 
 pub struct LimitedLogin<'a> {
@@ -81,6 +95,7 @@ impl LimitedLogin<'_> {
                     Ok(HeldRights {
                         server_state: boolean(&row, "server_state")?,
                         database_names: boolean(&row, "database_names")?,
+                        definitions: boolean(&row, "definitions")?,
                         changes_databases: boolean(&row, "changes_databases")?,
                         administrator: boolean(&row, "administrator")?,
                     })

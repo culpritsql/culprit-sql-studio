@@ -96,6 +96,8 @@ MSSQL_DATABASE_COUNTER_TESTS = (
     "native_captures::state::owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox",
     "native_captures::state::a_login_that_only_monitors_reads_the_counters_of_its_database_and_learns_which_right_it_lacks",
 )
+MSSQL_MONITORING_LOGIN_TEST = ("native_captures::monitoring_login::"
+                               "a_login_that_only_monitors_reads_tuning_and_compilations_like_an_administrator")
 MSSQL_QUERY_HISTORY_TEST = ("native_captures::history::"
                             "owned_boxed_history_keeps_native_acquisition_separate_from_data_identity_and_replays_canonically")
 MSSQL_SCALAR_GRANT_TEST = ("relational_inputs::scalar_grant::"
@@ -740,7 +742,7 @@ SELECT 1;"""
         print(f"  PostgreSQL with its extension package:\n{version.strip()}", flush=True)
         self.sql("CREATE DATABASE culprit_hypopg;", database="postgres")
 
-    def create_reader(self, table):
+    def create_reader(self, table=None):
         engine = self.fixture.engine
         if engine in ("postgres", "yugabyte"):
             self.sql(f"CREATE ROLE smoke_reader LOGIN PASSWORD '{self.limited_password}'; "
@@ -749,8 +751,9 @@ SELECT 1;"""
             self.sql(f"CREATE USER 'smoke_reader'@'%' IDENTIFIED BY '{self.limited_password}'; "
                      f"GRANT SELECT ON {table} TO 'smoke_reader'@'%';")
         else:
+            grant = f" GRANT SELECT ON {table} TO smoke_reader;" if table else ""
             self.sql(f"CREATE LOGIN smoke_reader WITH PASSWORD='{self.limited_password}'; "
-                     f"CREATE USER smoke_reader FOR LOGIN smoke_reader; GRANT SELECT ON {table} TO smoke_reader;")
+                     f"CREATE USER smoke_reader FOR LOGIN smoke_reader;{grant}")
 
     def test_environment(self):
         fixture = self.fixture
@@ -785,6 +788,7 @@ SELECT 1;"""
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
                          MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_INVESTIGATION_COST_TEST,
                          MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, *MSSQL_DATABASE_COUNTER_TESTS,
+                         MSSQL_MONITORING_LOGIN_TEST,
                          *MSSQL_FULL_TEXT_TESTS)
         if self.fixture.engine == "mssql" and crate == WORKSPACE:
             optional += (AG_SECONDARY_TEST,)
@@ -927,6 +931,13 @@ class EmptyCatalogDatabase(Database):
         self.prepare_database()
 
 
+class QueryHistoryDatabase(EmptyCatalogDatabase):
+    """Nothing has run in it, and there's a login that may read no table."""
+    def seed(self):
+        super().seed()
+        self.create_reader()
+
+
 class ScalarGrantDatabase(EmptyCatalogDatabase):
     def __init__(self, fixture):
         # Give the dedicated container 4 GiB (~3.28 GiB SQLOS target memory) so `SCALAR_QUEUE_POOL_MEMORY`'s dedicated
@@ -988,8 +999,9 @@ MSSQL_DEDICATED_CASES = {
     "mssql-worker-starvation": (Database, ((WORKSPACE, MSSQL_WORKER_STARVATION_TEST),)),
     "mssql-replication-profile": (Database, ((PROVIDER_ROSTER, AG_REPLICATION_TEST),)),
     "mssql-empty-catalog": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_EMPTY_CATALOG_TEST),)),
-    "mssql-database-counters": (Database, tuple((PROVIDER_ROSTER, case) for case in MSSQL_DATABASE_COUNTER_TESTS)),
-    "mssql-query-history": (EmptyCatalogDatabase, ((PROVIDER_ROSTER, MSSQL_QUERY_HISTORY_TEST),)),
+    "mssql-database-counters": (Database, tuple((PROVIDER_ROSTER, case)
+                                                for case in (*MSSQL_DATABASE_COUNTER_TESTS, MSSQL_MONITORING_LOGIN_TEST))),
+    "mssql-query-history": (QueryHistoryDatabase, ((PROVIDER_ROSTER, MSSQL_QUERY_HISTORY_TEST),)),
     "mssql-scalar-grant": (ScalarGrantDatabase, ((PROVIDER_ROSTER, MSSQL_SCALAR_GRANT_TEST),)),
     "mssql-fulltext": (FullTextDatabase, tuple((PROVIDER_ROSTER, case) for case in MSSQL_FULL_TEXT_TESTS)),
 }

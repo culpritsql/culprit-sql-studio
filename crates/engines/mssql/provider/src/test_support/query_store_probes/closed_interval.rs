@@ -34,10 +34,13 @@ fn window_sql() -> String {
 }
 #[cfg(feature = "native-test-support")]
 const FLUSH_CAPTURE_SQL: &str = "EXEC /* culprit */ sys.sp_query_store_flush_db";
-/// One statement before a flush and again after it: Query Store then holds its count in two parts, one on disk and
+/// Query Store has only the number of a procedure. A login without VIEW DEFINITION never gets its name.
+#[cfg(feature = "native-test-support")]
+pub const RECORDED_PROCEDURE: &str = "dbo.culprit_owned_history";
+/// Its statement runs before a flush and again after it: Query Store then holds its count in two parts, one on disk and
 /// one in memory. Another flush after the interval has closed would combine them. The collector never asks for one.
 #[cfg(feature = "native-test-support")]
-const IN_PARTS: &str = "SELECT id FROM dbo.culprit_owned_compile_probe WHERE id=1";
+const PROCEDURE_BODY: &str = "SELECT id FROM dbo.culprit_owned_compile_probe WHERE id=1";
 #[cfg(feature = "native-test-support")]
 const TOTALS_SQL: &str = r#"SELECT /* culprit */ COUNT_BIG(*) AS native_rows,SUM(r.count_executions) AS executions,
  (SELECT COUNT_BIG(*) FROM (SELECT DISTINCT c.plan_id,c.execution_type,c.replica_group_id
@@ -91,7 +94,7 @@ pub async fn seed_closed_interval(
     let mut reader = ReadSession::new(
         fixture.pool.clone(),
         CollectionBudget {
-            max_queries: 6,
+            max_queries: 7,
             // The flushes write Query Store to the disk of the test server.
             statement_timeout_ms: SETUP_STATEMENT_TIMEOUT_MS,
             // The other preparation, the end of the interval and what comes before and after them.
@@ -125,8 +128,11 @@ pub async fn seed_closed_interval(
         .await?;
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
         let window = Window::decode(row, &original)?;
-        let probe = OwnedApplicationProbe { pool: fixture.pool.clone(), sql: IN_PARTS.into() };
+        let probe = |sql: String| OwnedApplicationProbe { pool: fixture.pool.clone(), sql };
+        let procedure = probe(format!("CREATE PROCEDURE {RECORDED_PROCEDURE} AS {PROCEDURE_BODY}"));
+        let probe = probe(format!("EXEC {RECORDED_PROCEDURE}"));
         until_cancelled(cancellation, async {
+            reader.application_probe(&procedure).await.map_err(ReadError::into_error)?;
             reader.application_probe(&probe).await.map_err(ReadError::into_error)?;
             reader.query(FLUSH_CAPTURE_SQL, vec![], 1).await.map_err(ReadError::into_error)?;
             reader.application_probe(&probe).await.map_err(ReadError::into_error)
@@ -163,7 +169,7 @@ pub async fn seed_closed_interval(
             "error":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
             "error_detail":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(|error|error.detail),
             "maximum_wait_ms":MAX_INTERVAL_WAIT_MS,"maximum_client_waits":1,"outside_source_measurement":true,
-            "setup":"owned-only one-minute Query Store configuration; existing one-row application seed; one exact native query-incarnation/interval lookup; one statement before and after a flush; one cancellable wait; the totals of the closed interval; no polling",
+            "setup":"owned-only one-minute Query Store configuration; existing one-row application seed; one exact native query-incarnation/interval lookup; one procedure, and its statement before and after a flush; one cancellable wait; the totals of the closed interval; no polling",
             "production_admission":"unqualified"
         }),
     );

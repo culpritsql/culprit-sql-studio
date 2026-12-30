@@ -30,6 +30,7 @@ mod holders;
 mod investigation_cost;
 mod jobs;
 mod mars_census;
+mod monitoring_login;
 mod native_failures;
 mod page_wait;
 mod pool_operational;

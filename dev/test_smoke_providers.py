@@ -1045,17 +1045,25 @@ class MssqlNativePrerequisites(unittest.TestCase):
         self.assertEqual(empty.sql.call_args_list[1].args[0],
                          f"ALTER DATABASE {empty.fixture.database} SET QUERY_STORE=ON (OPERATION_MODE=READ_WRITE, QUERY_CAPTURE_MODE=ALL);")
         empty.create_reader.assert_not_called()
+        history = self.fixture(smoke.QueryHistoryDatabase, "mssql-query-history")
+        history.sql = Mock()
+        history.seed()
+        reader = history.sql.call_args_list[2].args[0]
+        self.assertIn("CREATE USER smoke_reader FOR LOGIN smoke_reader;", reader)
+        self.assertNotIn("GRANT", reader)
+        self.assertEqual(history.sql.call_count, 3)
         ordinary = self.fixture(smoke.Database, "mssql")
         ordinary.sql = Mock()
         ordinary.seed()
         self.assertTrue(any("CREATE TABLE dbo.smoke_rows" in call.args[0] for call in ordinary.sql.call_args_list))
+        self.assertTrue(any("GRANT SELECT ON dbo.smoke_rows TO smoke_reader;" in call.args[0] for call in ordinary.sql.call_args_list))
 
     def test_selected_database_counters_get_a_fresh_owned_native_namespace_and_exact_case(self):
         fixture_type, selectors = smoke.MSSQL_DEDICATED_CASES["mssql-database-counters"]
+        cases = (*smoke.MSSQL_DATABASE_COUNTER_TESTS, smoke.MSSQL_MONITORING_LOGIN_TEST)
         self.assertIs(fixture_type, smoke.Database)
-        self.assertEqual(selectors, tuple((smoke.PROVIDER_ROSTER, case) for case in smoke.MSSQL_DATABASE_COUNTER_TESTS))
-        self.assertEqual(smoke.selected_mssql_cases(None, selectors),
-                         [(smoke.PROVIDER_ROSTER, case) for case in smoke.MSSQL_DATABASE_COUNTER_TESTS])
+        self.assertEqual(selectors, tuple((smoke.PROVIDER_ROSTER, case) for case in cases))
+        self.assertEqual(smoke.selected_mssql_cases(None, selectors), [(smoke.PROVIDER_ROSTER, case) for case in cases])
         database = self.fixture(fixture_type, "mssql-database-counters")
         database.sql = Mock()
         database.seed()
@@ -1064,7 +1072,7 @@ class MssqlNativePrerequisites(unittest.TestCase):
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests") as run:
             database.test(smoke.PROVIDER_ROSTER, smoke.MSSQL_NATIVE_CAPTURES)
-        self.assertLessEqual(set(smoke.MSSQL_DATABASE_COUNTER_TESTS), set(run.call_args.kwargs["skip"]))
+        self.assertLessEqual(set(cases), set(run.call_args.kwargs["skip"]))
 
     def test_full_text_install_is_owned_version_matched_and_verified_after_the_existing_restart(self):
         ordinary = self.fixture(smoke.Database, "mssql")
@@ -1277,7 +1285,7 @@ class NativeSelection(unittest.TestCase):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
         history = smoke.MSSQL_QUERY_HISTORY_TEST
         self.assertNotIn("native_tests::", history)
-        self.assertEqual(smoke.MSSQL_DEDICATED_CASES["mssql-query-history"], (smoke.EmptyCatalogDatabase, ((smoke.PROVIDER_ROSTER, history),)))
+        self.assertEqual(smoke.MSSQL_DEDICATED_CASES["mssql-query-history"], (smoke.QueryHistoryDatabase, ((smoke.PROVIDER_ROSTER, history),)))
         self.assertNotIn((smoke.PROVIDER_ROSTER, history), tests_of("mssql"))
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests") as tests:
