@@ -65,8 +65,9 @@ one-engine-settings = 174
 # them, each with the reason. A new kind comes with its proof.
 unproven-incidents = 72
 # Kinds of incidents that no read of the standard schedule opens. `not_scheduled.rs` lists them, each with the read and the
-# reason. A new kind comes with a read that runs by itself.
-unscheduled-incidents = 31
+# reason. A new kind comes with a read that runs by itself. Five of them no read opens at all: the wait for a client of
+# MySQL, PostgreSQL and YugabyteDB, and a deadlock and a logged failure of YugabyteDB.
+unscheduled-incidents = 36
 # Approved reads whose cost nobody can look up. Each engine's `without_numbers.rs` lists its own with the reason. SQL Server
 # has none, because its rows say it themselves. Four belong to PostgreSQL, and ten to MySQL and MariaDB, whose list came later.
 approvals-without-numbers = 14
@@ -221,4 +222,5 @@ one-engine-code = { to = 126, reason = "Only SQL Server names a request before i
 one-engine-lines = { reason = "engine-lines replaces it. It counts every shared package, and also single lines in shared files." }
 one-engine-settings = { to = 182, reason = "It now looks at EvidencePolicy too, which every engine fills in as well: three fields more. And at OwnPolicies and the structs in it, where the answers of eight questions of Core went: eight fields. The older structs in it, such as the rules for SQL lint, were never counted: 24 fields." }
 swallowed-reads = { reason = "It reached its goal, none. check-boundaries.py now refuses a read in an engine or in culprit-cloud that drops its error." }
+unscheduled-incidents = { to = 38, reason = "The list now has the five kinds that no code opens on an engine whose server shows them: the wait for a client on MySQL, PostgreSQL and YugabyteDB, and what YugabyteDB writes to its log. Three of them named a read that opened nothing, and two said that nothing could open them." }
 timestamp-files = { reason = "It reached its goal, one file. check-boundaries.py now names that file and refuses any other." }

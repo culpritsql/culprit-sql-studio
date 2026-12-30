@@ -10,7 +10,7 @@ const POLL: &[Opener] = &[Opener::Read(
         "CASE WHEN wait_event_type='Lock' THEN 0 WHEN state IN ('idle in transaction','idle in transaction (aborted)') THEN 1 WHEN state IN ('active','fastpath function call') THEN 2",
     ),
 )];
-const NO_LOG: &[Opener] = &[Opener::Nothing { reason: "Culprit doesn't read the log of a YugabyteDB node." }];
+const NO_LOG: &[Opener] = &[Opener::NotYet { gap: "Culprit doesn't read the log of a YugabyteDB node." }];
 
 /// What a host registers for YugabyteDB.
 pub const QUESTIONS: Questions = Questions {
@@ -22,10 +22,10 @@ pub const QUESTIONS: Questions = Questions {
             asks: Asks::Nothing { reason: "Culprit has no read for the work of one running request yet." },
         },
         SharedTrigger::ClientWait => CaseReads {
-            opened_by: &[Opener::Nothing {
-                reason: "Culprit doesn't recognise in YugabyteDB's poll who waits for a client.",
+            opened_by: &[Opener::NotYet {
+                gap: "Its poll shows ClientWrite, and no rule says when a client has stopped.",
             }],
-            asks: Asks::Nothing { reason: "Culprit doesn't recognise in YugabyteDB's poll who waits for a client." },
+            asks: Asks::Nothing { reason: "No case of it is opened yet." },
         },
         SharedTrigger::Deadlock => CaseReads { opened_by: NO_LOG, asks: Asks::OwnReport },
         SharedTrigger::LoggedFailure => CaseReads {

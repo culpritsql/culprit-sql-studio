@@ -15,7 +15,7 @@ use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQ
 use culprit_protocol::{
     ActivityCondition, CollectionTarget,
     collector_fleet::ActivityPolicy,
-    recipes::{Opener, Questions, SharedTrigger, Trigger},
+    recipes::{Questions, SharedTrigger, Trigger},
 };
 use std::collections::BTreeSet;
 
@@ -204,9 +204,8 @@ fn an_incident_about_a_session_has_a_question_that_brings_its_statement() {
 }
 
 fn opens(questions: &Questions, trigger: Trigger) -> bool {
-    let is_nothing = |opener: &Opener| matches!(opener, Opener::Nothing { .. });
     match trigger {
-        Trigger::Shared(shared) => !(questions.shared)(shared).opened_by.iter().all(is_nothing),
+        Trigger::Shared(shared) => !(questions.shared)(shared).opened_by.iter().all(|opener| opener.opens_nothing()),
         Trigger::Own(_) => true,
     }
 }

@@ -112,13 +112,20 @@ pub enum Opener {
     Read(&'static str, First),
     /// The server's log file. Only an operator knows where it is.
     LogFile,
-    /// No case of this kind is opened on this engine.
+    /// The engine doesn't have this trouble, or nothing on its server shows it.
     Nothing { reason: &'static str },
+    /// The server shows this trouble, and Culprit opens no case about it yet. A list counts these, and that number only
+    /// goes down.
+    NotYet { gap: &'static str },
 }
 
 impl Opener {
     fn read(self) -> Option<&'static str> {
         if let Self::Read(read, _) = self { Some(read) } else { None }
+    }
+
+    pub fn opens_nothing(self) -> bool {
+        matches!(self, Self::Nothing { .. } | Self::NotYet { .. })
     }
 }
 
@@ -218,7 +225,7 @@ impl Questions {
         }
         let is_missing = |opener: &Opener| match opener {
             Opener::Read(id, _) => !read.contains(id),
-            Opener::LogFile => true,
+            Opener::LogFile | Opener::NotYet { .. } => true,
             Opener::Nothing { .. } => false,
         };
         self.openers().filter(|(opener, _)| is_missing(opener)).collect()
@@ -236,7 +243,7 @@ impl Questions {
         for (kind, CaseReads { opened_by, .. }) in self.cases() {
             if opened_by.is_empty() {
                 mistakes.push(format!("{kind}: nothing says what opens such a case"));
-            } else if opened_by.len() > 1 && opened_by.iter().any(|opener| matches!(opener, Opener::Nothing { .. })) {
+            } else if opened_by.len() > 1 && opened_by.iter().any(|opener| opener.opens_nothing()) {
                 mistakes.push(format!("{kind}: a read opens it, and it also says that nothing does"));
             }
             // Whoever writes this knows of a list that nobody has checked, and no list of exceptions may hide that.

@@ -24,11 +24,13 @@ pub const QUESTIONS: Questions = Questions {
                 "postgres.readable-secondary-recovery",
             ]),
         },
-        // PostgreSQL names the wait. It measures neither how long it lasts nor how much the request has sent, so a client
-        // that has stopped looks like one that only reads slowly.
+        // PostgreSQL names the wait. It measures neither how long it lasts nor how much the request has sent, so only a
+        // second poll shows that the client has stopped.
         SharedTrigger::ClientWait => CaseReads {
-            opened_by: &[Opener::Nothing { reason: "PostgreSQL doesn't show whether a client has stopped." }],
-            asks: Asks::Nothing { reason: "PostgreSQL doesn't show whether a client has stopped." },
+            opened_by: &[Opener::NotYet {
+                gap: "Its poll shows ClientWrite, and no rule says when a client has stopped.",
+            }],
+            asks: Asks::Nothing { reason: "No case of it is opened yet." },
         },
         SharedTrigger::Deadlock => CaseReads {
             opened_by: &[Opener::Nothing {
