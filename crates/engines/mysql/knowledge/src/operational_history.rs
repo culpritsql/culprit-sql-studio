@@ -1,9 +1,11 @@
 //! Operational changes are derived from the same status and InnoDB originals on write and replay.
 use crate::{
     admission_history::{AdmissionSamples, MysqlAdmissionFrame, MysqlConnectionRefusalInterval},
+    connection_clients,
     diagnostic_incident::MysqlDiagnosticIncident,
     innodb_history::InnodbHistory,
     innodb_purge::InnodbPurgeBacklog,
+    innodb_transactions::read_views,
     innodb_waits::InnodbWaitInterval,
     operations::{GLOBAL_STATUS, INNODB_METRICS, complete_counter_source},
 };
@@ -81,13 +83,15 @@ impl OperationalReadings {
         snapshot: &StateSnapshotDescription<D>,
         rows: impl IntoIterator<Item = (&'a str, &'a NativeCounterSet, &'a DiagnosticEvidenceRef)>,
     ) -> Result<Self> {
-        let mut innodb = InnodbHistory::default();
+        let mut innodb = InnodbHistory::of(snapshot);
         let mut status = AdmissionSamples::default();
         let status_complete = complete_counter_source(&snapshot.sources, GLOBAL_STATUS);
         for (source, set, reference) in rows {
             match source {
                 INNODB_METRICS => innodb.record(snapshot, set, reference)?,
                 GLOBAL_STATUS if status_complete => status.record(set, reference)?,
+                connection_clients::SOURCE => status.record_client(&snapshot.observed_until, set, reference)?,
+                read_views::SOURCE => innodb.record_view(&snapshot.observed_until, set)?,
                 _ => (),
             }
         }

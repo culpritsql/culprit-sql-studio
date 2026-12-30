@@ -523,8 +523,8 @@ def binding_owners():
         "mysql-knowledge": frozenset(name + ".ts" for name in """
             MysqlReport MysqlReportKind IndexPart
             GaleraOrigin GaleraReport GroupReplicationOrigin GroupReplicationReport
-            MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
-            MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
+            MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork PurgeHolder ReadViewHolder
+            MysqlStageEvent MysqlStageObservation MysqlStageUnavailable ConnectionClient ConnectionClients ConnectionsInUse MostConnections ApplicationNames
             MysqlSessionContext MysqlSettingsFormat MysqlStatusReading MysqlConnectionRefusalInterval
             MysqlDigestReading MysqlChannelFailure MysqlDiagnosticIncident MysqlIncidentFamily MysqlVerdict MysqlOriginalCondition MysqlDigestRegression
             ReplicationMemberCondition ReplicationMemberCounters ReplicationMemberIdentity ReplicationMemberInterval ReplicationMemberReading

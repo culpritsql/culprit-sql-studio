@@ -2,6 +2,7 @@
 //! The caller authenticates each record key and its source before lending the counter set.
 use crate::{
     innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading},
+    innodb_transactions::read_views::{self, HolderRows},
     innodb_waits::{InnodbWaitEpoch, InnodbWaitInterval, InnodbWaitReading, InnodbWaitReadings},
     operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT, complete_counter_source},
 };
@@ -86,9 +87,19 @@ impl InnodbPurgeBacklog {
 pub struct InnodbHistory {
     waits: InnodbWaitReadings,
     purge: Option<Box<InnodbPurgeReading>>,
+    views: HolderRows,
 }
 
 impl InnodbHistory {
+    pub(crate) fn of<D>(snapshot: &StateSnapshotDescription<D>) -> Self {
+        let listed = snapshot.sources.iter().find(|coverage| coverage.source == read_views::SOURCE);
+        Self { views: HolderRows::of(listed), ..Self::default() }
+    }
+
+    pub(crate) fn record_view(&mut self, at: &str, set: &NativeCounterSet) -> Result<()> {
+        self.views.record(at, set)
+    }
+
     pub(crate) fn record<D>(
         &mut self,
         snapshot: &StateSnapshotDescription<D>,
@@ -111,7 +122,7 @@ impl InnodbHistory {
     }
 
     pub fn purge_change(&self, before: &Self) -> Option<InnodbPurgeBacklog> {
-        InnodbPurgeBacklog::between(before.purge.as_deref()?, self.purge.as_deref()?)
+        InnodbPurgeBacklog::between(before.purge.as_deref()?, self.purge.as_deref()?, &self.views)
     }
 
     pub fn purge(&self) -> Option<&InnodbPurgeReading> {
@@ -119,7 +130,9 @@ impl InnodbHistory {
     }
 
     pub fn contains_purge(&self, change: &InnodbPurgeBacklog) -> bool {
-        self.purge.as_deref() == Some(&change.after) && change.exceeded_limit()
+        self.purge.as_deref() == Some(&change.after)
+            && change.exceeded_limit()
+            && change.holder == self.views.between(&change.before.observed_at, &change.after.observed_at)
     }
 }
 

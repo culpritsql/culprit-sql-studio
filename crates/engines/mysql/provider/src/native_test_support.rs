@@ -272,7 +272,7 @@ impl BlockingFixture {
     }
 }
 pub use crate::connect::map_error as fixture_error;
-pub use mysql_async::{Conn, Error as NativeError, Opts, prelude::Queryable};
+pub use mysql_async::{Conn, Error as NativeError, Opts, OptsBuilder, prelude::Queryable};
 
 /// Open a control session only after proving the actual native disposable fixture.
 pub async fn open_operational_control(specification: &ConnectionSpec, owner: &str) -> Result<Conn> {

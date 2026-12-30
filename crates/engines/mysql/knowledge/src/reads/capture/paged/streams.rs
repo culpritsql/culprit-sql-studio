@@ -8,12 +8,21 @@ use super::{
     unopened::{self, Unopened},
 };
 use crate::catalog::HeldTables;
+use crate::innodb_transactions::lists;
 use crate::reads::{
     Flavor,
-    native::{self, metadata::Metadata},
+    capture::recipes::rights,
+    native::{
+        self,
+        metadata::Metadata,
+        operational::{Kind as Operational, Unanswered, Way},
+    },
     session::{FOUND_LOCKED, Rec, ended_at_time_limit, error_of_warning, statement_limit},
 };
-use culprit_model::{Error, ErrorCode, GrammarProfile, Result, SourceFailure, coverage::SourcePart};
+use culprit_model::{
+    Error, ErrorCode, GrammarProfile, Result, SourceFailure,
+    coverage::{HiddenRows, SourcePart},
+};
 use culprit_protocol::{CollectionBudget, SnapshotRecord, SnapshotScope, list_parts::Took};
 use std::{collections::VecDeque, time::Duration};
 
@@ -35,13 +44,17 @@ struct Source {
     warnings: Vec<u32>,
     /// Only for a source that needs more than one statement.
     list: Option<TableList>,
+    way: Way,
+    /// The server did without a list that holds up everybody.
+    left_out: bool,
 }
 
 impl Source {
-    fn new(recipe: Recipe, only_warns: bool, budget: &CollectionBudget) -> Self {
+    fn new(recipe: Recipe, only_warns: bool, way: Way, budget: &CollectionBudget) -> Self {
         let list = recipe.list_in_parts().map(|kind| TableList::new(kind, only_warns, list_limits(budget)));
         let (joined, unopened, ended, warnings) = Default::default();
-        Self { recipe, is_open: false, rows: 0, joined, unopened, only_warns, ended, warnings, list }
+        let left_out = false;
+        Self { recipe, is_open: false, rows: 0, joined, unopened, only_warns, ended, warnings, list, way, left_out }
     }
 
     /// Whether the server may have left out a row of the statement without another word.
@@ -106,6 +119,32 @@ impl Source {
         objects.iter().map(|rows| saved(rows).map(|row| MysqlSnapshotRow::Catalog(kind, row))).collect()
     }
 
+    /// The rows of one of the server's own counters or lists.
+    fn operational(&mut self, rows: &[Rec], meta: &Metadata) -> Result<Vec<MysqlSnapshotRow>> {
+        let Recipe::Operational(kind) = self.recipe else { return Err(native::invalid()) };
+        let (server, mut saved) = (&meta.connection, Vec::with_capacity(rows.len()));
+        for row in rows {
+            let (set, left_out) =
+                kind.answer(row, &server.database_name, server.flavor, meta.member.as_ref(), self.way)?;
+            saved.extend(set.map(MysqlSnapshotRow::Operational));
+            self.left_out |= left_out;
+        }
+        Ok(saved)
+    }
+
+    /// Whether the source is asked once more in another way.
+    fn asks_again(&mut self, result: &Result<()>, flavor: Flavor) -> bool {
+        let Recipe::Operational(kind) = self.recipe else { return false };
+        let why = match result {
+            Err(error) if error.code == ErrorCode::PermissionDenied => Unanswered::Refused,
+            Ok(()) if self.left_out => Unanswered::LeftOut,
+            _ => return false,
+        };
+        let Some(way) = kind.next_way(flavor, self.way, why) else { return false };
+        (self.way, self.left_out) = (way, false);
+        true
+    }
+
     /// What the list of a catalog lacks.
     fn part(&self, budget: &CollectionBudget) -> Option<SourcePart> {
         match (&self.list, self.recipe) {
@@ -120,7 +159,7 @@ impl Source {
 
     /// Why this one source has no rows. Any other error ends the whole read.
     fn unread(&self, error: Error, limit: Duration) -> Result<SourceFailure> {
-        if self.recipe.accepts_partial(error.code) {
+        if self.left_out || self.recipe.accepts_partial(error.code) {
             Ok(SourceFailure::of(&error, self.recipe.rights()))
         } else if self.recipe.can_be_too_slow() && !self.has_rows() && ended_at_time_limit(&error) {
             Ok(SourceFailure::not_in_time(limit))
@@ -135,6 +174,9 @@ pub(super) struct NativeStreams {
     version: String,
     /// The login may see who holds a table, as long as the server hasn't refused it.
     held: HeldTables,
+    performance_schema: bool,
+    /// What the process list leaves out for this login.
+    hidden_sessions: Option<HiddenRows>,
     pending: VecDeque<Recipe>,
     current: Option<Source>,
     scopes: Vec<SnapshotScope>,
@@ -153,7 +195,23 @@ impl NativeStreams {
             })
             .collect();
         let (flavor, version) = (meta.connection.flavor, meta.connection.version.clone());
-        Self { flavor, version, held: HeldTables::LeftOut, pending, current: None, scopes }
+        let performance_schema = meta.connection.performance_schema;
+        let hidden_sessions =
+            HiddenRows::of(rights::EVERY_SESSION, flavor.platforms(), |right| meta.grants.held(right));
+        let held = HeldTables::LeftOut;
+        Self { flavor, version, held, performance_schema, hidden_sessions, pending, current: None, scopes }
+    }
+
+    /// The process list shows a login without a right only its own sessions, and `performance_schema` shows all.
+    fn leaves_out_sessions(&mut self) -> Result<()> {
+        let Some(source) = &self.current else { return Err(native::invalid()) };
+        let Recipe::Operational(kind @ Operational::Clients) = source.recipe else { return Ok(()) };
+        if source.way == Way::WithoutInstruments {
+            let scope = self.scopes.iter_mut().find(|scope| scope.source() == kind.source());
+            *scope.ok_or_else(native::invalid)? =
+                SnapshotScope::complete(kind.source().to_owned()).without_hidden(self.hidden_sessions);
+        }
+        Ok(())
     }
 
     /// Whether the login sees every row of this source.
@@ -173,7 +231,13 @@ impl NativeStreams {
         }
         if self.current.is_none() {
             let recipe = self.pending.pop_front().ok_or_else(native::invalid)?;
-            self.current = Some(Source::new(recipe, unopened::only_warns(self.flavor, &self.version), budget));
+            let way = if let Recipe::Operational(kind) = recipe {
+                kind.first_way(self.performance_schema)
+            } else {
+                Way::Usual
+            };
+            self.current = Some(Source::new(recipe, unopened::only_warns(self.flavor, &self.version), way, budget));
+            self.leaves_out_sessions()?;
         }
         let source = self.current.as_mut().ok_or_else(native::invalid)?;
         source.is_open = true;
@@ -190,6 +254,11 @@ impl NativeStreams {
             self.held = HeldTables::Asked;
             return Ok(false);
         }
+        if source.asks_again(&result, flavor) {
+            self.leaves_out_sessions()?;
+            return Ok(false);
+        }
+        let result = result.and_then(|()| if source.left_out { Err(lists::left_out()) } else { Ok(()) });
         let (result, took) = match source.ended.take() {
             Some(took) => (result.and_then(|()| source.unsaid_error().map_or(Ok(()), Err)), took),
             None if result.is_ok() && source.may_lack_rows() => {
@@ -251,8 +320,8 @@ impl PagedRead {
             let schema = Schema { flavor: meta.flavor, version: &meta.version, name: &meta.database_name, held };
             return list.statement(schema).map(Some);
         }
-        let recipe = source.recipe;
-        self.statement(recipe, held).map(Some)
+        let (recipe, way) = (source.recipe, source.way);
+        self.statement(recipe, held, way).map(Some)
     }
 
     /// The records of these rows. `last` says that no more rows of this statement follow.
@@ -279,6 +348,7 @@ impl PagedRead {
                 read.counters(&rows, last, layout, database)?
             }
             Recipe::Catalog(_) => source.objects(rows, last, database, &self.budget)?,
+            Recipe::Operational(_) => source.operational(&rows, meta)?,
             _ => rows.iter().map(|row| recipe.decode(row, meta, &self.budget, grammar)).collect::<Result<_>>()?,
         };
         let complete_scope = self.streams.as_ref().is_some_and(|streams| streams.shows_every_row(recipe));
@@ -309,7 +379,7 @@ mod tests {
         coverage::{ListedTables, UnopenedTables},
         error_detail::CollectionStop,
     };
-    use native::{catalog::Kind, operational::Kind as Operational};
+    use native::catalog::Kind;
 
     const TOOK: Took = Took { statement: Duration::from_millis(1), read: Duration::from_millis(10) };
     const INDEXES: Recipe = Recipe::Catalog(Kind::Indexes);
@@ -625,6 +695,60 @@ mod tests {
         };
         assert_eq!(estimates([4_294_967_295, 0]), [named("orders", "by_day", 0)], "the index is there without them");
         assert_eq!(estimates([7, 0]), [named("orders", "by_day", 2)]);
+    }
+
+    fn asked(flavor: Flavor, version: &str, kind: Operational, performance_schema: bool) -> (NativeStreams, Metadata) {
+        let mut meta = native::activity::test_support::metadata();
+        (meta.connection.flavor, meta.connection.version) = (flavor, version.into());
+        meta.connection.performance_schema = performance_schema;
+        meta.grants = crate::grants::test_support::login("SELECT");
+        let mut streams = NativeStreams::new(&[Recipe::Operational(kind)], &meta);
+        assert!(streams.begin(&budget()).unwrap().is_some());
+        (streams, meta)
+    }
+
+    /// Without `performance_schema`, the process list has the sessions, but it shows a login without PROCESS only its own.
+    #[test]
+    fn the_connections_are_asked_for_without_performance_schema_if_it_is_off_or_refused() {
+        let denied = || Error::new(ErrorCode::PermissionDenied, "SELECT command denied for table 'threads'");
+        let whole = |streams: &NativeStreams| match &streams.scopes[..] {
+            [SnapshotScope::Available { complete, .. }] => *complete,
+            _ => panic!("the list is there"),
+        };
+        let (mut streams, _) = asked(Flavor::Mysql, "8.4.0", Operational::Clients, true);
+        assert_eq!((streams.active().unwrap().way, whole(&streams)), (Way::Usual, true));
+        assert!(!streams.finish(Err(denied()), TOOK, &budget()).unwrap());
+        assert!(streams.begin(&budget()).unwrap().is_some_and(|source| source.way == Way::WithoutInstruments));
+        assert!(!whole(&streams), "this login lacks the right");
+        assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
+
+        let (mut streams, _) = asked(Flavor::Mariadb, "11.8.9-MariaDB", Operational::Clients, false);
+        assert_eq!((streams.active().unwrap().way, whole(&streams)), (Way::WithoutInstruments, false));
+        assert!(streams.finish(Err(denied()), TOOK, &budget()).unwrap(), "there is no third way");
+        assert!(matches!(&streams.scopes[..], [SnapshotScope::Unavailable { .. }]));
+    }
+
+    #[test]
+    fn a_long_queue_costs_the_oldest_transaction_only_where_no_text_has_it() {
+        let queue =
+            [Rec::from_values(vec![("id", crate::reads::session::Value::Null), ("row_waits_now", 1_000u64.into())])];
+        let left_out = |flavor, version| {
+            let (mut streams, meta) = asked(flavor, version, Operational::ReadViews, true);
+            assert!(streams.active().unwrap().operational(&queue, &meta).unwrap().is_empty());
+            let is_over = streams.finish(Ok(()), TOOK, &budget()).unwrap();
+            (streams, meta, is_over)
+        };
+        let (streams, _, is_over) = left_out(Flavor::Mysql, "5.7.44");
+        let [SnapshotScope::Unavailable { failure, .. }] = &streams.scopes[..] else { panic!("nobody is known") };
+        assert_eq!((is_over, failure), (true, &SourceFailure::of(&lists::left_out(), rights::PROCESS)));
+
+        let (mut streams, meta, is_over) = left_out(Flavor::Mariadb, "11.8.9-MariaDB");
+        assert!(!is_over);
+        assert!(streams.begin(&budget()).unwrap().is_some_and(|source| source.way == Way::StatusText));
+        let text = [Rec::from_values(vec![("Status", "LIST OF TRANSACTIONS FOR EACH SESSION:".into())])];
+        assert!(streams.active().unwrap().operational(&text, &meta).unwrap().is_empty());
+        assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
+        assert!(matches!(&streams.scopes[..], [SnapshotScope::Available { complete: true, .. }]));
     }
 
     /// Only a login that may read `performance_schema` learns who holds a table. Any other one still gets its list.

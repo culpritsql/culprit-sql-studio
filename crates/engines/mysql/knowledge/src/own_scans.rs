@@ -3,12 +3,14 @@
 use crate::{
     MysqlCheck,
     capture_dataset::MysqlCaptureDataset,
+    connection_clients,
     facts::MysqlFact,
     galera::{ClusterHealth, MARIADB_GALERA_SOURCE, MariadbGaleraPoint},
     group_replication::{
         MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupReplicationPoint,
     },
     incidents::group_member,
+    innodb_transactions::read_views,
     operations::{
         FILES, GLOBAL_STATUS, INNODB_HISTORY_LENGTH, INNODB_METRICS, METADATA_LOCKS, TABLE_IO, TRANSACTIONS, WAITS,
     },
@@ -148,6 +150,9 @@ where
 const DECIDED: &[(&str, RowUse)] = &[
     (GLOBAL_STATUS, RowUse::Judged(&[SharedCheck::WorkerPressure.name(), MysqlCheck::RowLockWaits.name()])),
     (INNODB_METRICS, RowUse::Judged(&[SharedCheck::HeldCleanup.name()])),
+    // They say who is responsible for what the counters beside them show.
+    (connection_clients::SOURCE, RowUse::EvidenceOnly(EvidenceUse::Incidents)),
+    (read_views::SOURCE, RowUse::EvidenceOnly(EvidenceUse::Incidents)),
     (FILES, RowUse::Judged(&[SharedCheck::SlowStorage.name()])),
     (WAITS, RowUse::Judged(&[MysqlCheck::MetadataLockWaits.name()])),
     (TABLE_IO, RowUse::Judged(&[SharedCheck::OverIndexed.name()])),

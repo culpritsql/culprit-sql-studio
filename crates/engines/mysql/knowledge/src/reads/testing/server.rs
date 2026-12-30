@@ -18,6 +18,10 @@ use culprit_model::{UtcInstant, resources::LowSequenceHeadroom};
 pub const READS: u64 = 4;
 const MINUTES_APART: u64 = 5;
 const PURGE_LIMIT: u64 = 1_000_000;
+/// It has the connections while others are refused.
+pub const BUSY_APPLICATION: &str = "import";
+/// It keeps the old row versions.
+pub const IDLE_SESSION: &str = "42";
 /// So many new ones between two reads are a trouble if the server only counts it.
 const MANY: u64 = culprit_check_kit::incident_limit::NEW_ERRORS;
 
@@ -93,6 +97,8 @@ impl Server {
             _ if sql.contains("SHOW GLOBAL ") => self.variables(sql, at),
             _ if sql == operations::replication_query(self.flavor(), self.version) => vec![self.channel()],
             _ if sql.contains(" AS purge_limit") => self.innodb_metrics(at),
+            _ if sql.contains(" AS of_busiest_host") => self.clients(),
+            _ if sql.contains(" AS surely") => self.open_transaction(at),
             _ if sql.contains(" AS member_state") => self.members(at),
             _ if sql.contains(" AS view_id") => vec![self.member_statistics(at)],
             _ if sql.contains(" AS next_value") => vec![self.sequence()],
@@ -224,6 +230,45 @@ impl Server {
             metric("log_waits", self.count(at), "status_counter"),
             metric("buffer_pool_wait_free", self.count(at), "status_counter"),
         ]
+    }
+
+    /// One application has more than half of the connections that the server allows. In a healthy server it has half.
+    fn clients(&self) -> Vec<Rec> {
+        let client = |application: &str, connections: u64| {
+            Rec::from_values(vec![
+                ("login", "shop".into()),
+                ("application", application.into()),
+                ("connections", connections.into()),
+                ("busiest_host", "10.0.0.7".into()),
+                ("of_busiest_host", connections.into()),
+                ("names", "shown".into()),
+                ("allowed", 100u64.into()),
+                ("open_now", 100u64.into()),
+                ("most_open", 100u64.into()),
+                ("most_open_at", Value::Null),
+            ])
+        };
+        let of_the_largest = 50 + u64::from(self.in_trouble);
+        vec![client(BUSY_APPLICATION, of_the_largest), client("web", 100 - of_the_largest)]
+    }
+
+    /// It has read once and does nothing since. The server only looks for it while it has too many old versions.
+    fn open_transaction(&self, at: Moment) -> Vec<Rec> {
+        if !self.in_trouble || at.read == 0 {
+            return vec![];
+        }
+        vec![Rec::from_values(vec![
+            ("id", "421".into()),
+            ("session_id", IDLE_SESSION.into()),
+            ("surely", 1u64.into()),
+            ("seconds", (90 + at.seconds()).into()),
+            ("idle", 1u64.into()),
+            ("login", "report".into()),
+            ("host", "10.0.0.8".into()),
+            ("db", "shop".into()),
+            ("application", "nightly".into()),
+            ("row_waits_now", 0u64.into()),
+        ])]
     }
 
     /// The column is nearly full in both cases, but it only counts when the last numbers are left.

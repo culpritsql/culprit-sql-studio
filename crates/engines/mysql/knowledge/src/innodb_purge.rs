@@ -1,14 +1,19 @@
 //! The current history length and the configured purge-lag target are gauges from the same server read.
+pub use crate::innodb_transactions::read_views::PurgeHolder;
 use crate::{
     diagnostic_incident::MysqlDiagnosticIncident,
     incidents::MysqlIncidentFamily,
+    innodb_transactions::read_views::HolderRows,
     operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS},
 };
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::Names,
 };
-use culprit_model::{Counter, NativeIdentity, parse_utc_instant, valid_digest};
+use culprit_model::{
+    Counter, NativeIdentity, derived_diagnosis::DerivedParticipantRole as Role, parse_utc_instant, valid_digest,
+};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -59,6 +64,7 @@ impl InnodbPurgeReading {
 pub struct InnodbPurgeBacklog {
     pub before: InnodbPurgeReading,
     pub after: InnodbPurgeReading,
+    pub holder: PurgeHolder,
 }
 
 impl DeclaredCase for InnodbPurgeBacklog {
@@ -67,7 +73,7 @@ impl DeclaredCase for InnodbPurgeBacklog {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the limit that the server is configured with"),
         responsible: crate::who::OLD_VERSIONS,
-        names: &[],
+        names: &[Names::Session { role: Role::Retainer, session: |crossing| crossing.holder.seen_session() }],
         // The old versions stay on the disk.
         over: IncidentRecovery::Compared(AfterRestart::GoesOn),
         shown_by: |crossing| crossing.exceeded_limit().then(Extent::default),
@@ -94,6 +100,10 @@ impl IncidentCase for InnodbPurgeBacklog {
     fn happens_to(&self) -> Option<Vec<&str>> {
         Some(vec![&self.after.member])
     }
+
+    fn recorded_details(&self) -> Vec<Message> {
+        self.holder.details()
+    }
 }
 
 impl InnodbPurgeBacklog {
@@ -112,8 +122,10 @@ impl InnodbPurgeBacklog {
             && after.endpoint().increase_from(&before.endpoint(), INNODB_METRICS).is_some()
     }
 
-    pub fn between(before: &InnodbPurgeReading, after: &InnodbPurgeReading) -> Option<Self> {
-        let change = Self { before: before.clone(), after: after.clone() };
+    /// `views` are the transactions that the later read saw.
+    pub(crate) fn between(before: &InnodbPurgeReading, after: &InnodbPurgeReading, views: &HolderRows) -> Option<Self> {
+        let holder = views.between(&before.observed_at, &after.observed_at);
+        let change = Self { before: before.clone(), after: after.clone(), holder };
         change.exceeded_limit().then_some(change)
     }
 
@@ -125,7 +137,10 @@ impl InnodbPurgeBacklog {
     }
 
     fn guidance(&self) -> Message {
-        message!("incident.innodb.purge.action")
+        match self.holder.session() {
+            Some(session) => message!("incident.innodb.purge.action.holder", session = session.to_owned()),
+            None => message!("incident.innodb.purge.action"),
+        }
     }
 
     fn verification(&self) -> Message {

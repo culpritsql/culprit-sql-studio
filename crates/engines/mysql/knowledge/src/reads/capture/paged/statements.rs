@@ -7,7 +7,7 @@ use crate::{
     read_request::{ReadDeclaration, ReadKind},
     reads::{
         capture::recipes::Server,
-        native::{self, statements::Layout},
+        native::{self, operational::Way, statements::Layout},
     },
     workload,
 };
@@ -37,7 +37,7 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
         }
     }
     for recipe in recipes.iter().filter(|recipe| recipe.exists_on(server.flavor, server.version)) {
-        let send = |digests, held| recipe.query(server.flavor, server.version, digests, held, &budget);
+        let send = |digests, held, way| recipe.query(server.flavor, server.version, digests, held, way, &budget);
         let both: &[HeldTables] = if recipe.leaves_out_held(server.flavor, server.version) {
             &HeldTables::ALL
         } else {
@@ -50,11 +50,13 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
             }
         } else if recipe.reads_digests() {
             for (list, limit) in &lists {
-                statements.push(send(Some((&layout, list, *limit)), HeldTables::LeftOut)?);
+                statements.push(send(Some((&layout, list, *limit)), HeldTables::LeftOut, Way::Usual)?);
             }
         } else {
             for held in both {
-                statements.push(send(None, *held)?);
+                for way in recipe.ways(server.flavor, server.version) {
+                    statements.push(send(None, *held, way)?);
+                }
             }
         }
         if matches!(recipe, Recipe::Catalog(_)) && unopened::only_warns(server.flavor, server.version) {

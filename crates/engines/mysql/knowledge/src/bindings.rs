@@ -44,6 +44,13 @@ fn export_engine_declarations() {
     crate::settings::MysqlSettingsFormat::export(&config).unwrap();
     crate::admission_history::MysqlStatusReading::export(&config).unwrap();
     crate::admission_history::MysqlConnectionRefusalInterval::export(&config).unwrap();
+    crate::connection_clients::ApplicationNames::export(&config).unwrap();
+    crate::connection_clients::ConnectionClient::export(&config).unwrap();
+    crate::connection_clients::ConnectionClients::export(&config).unwrap();
+    crate::connection_clients::ConnectionsInUse::export(&config).unwrap();
+    crate::connection_clients::MostConnections::export(&config).unwrap();
+    crate::innodb_transactions::read_views::PurgeHolder::export(&config).unwrap();
+    crate::innodb_transactions::read_views::ReadViewHolder::export(&config).unwrap();
     crate::digest_history::MysqlDigestReading::export(&config).unwrap();
     crate::digest_history::MysqlDigestRegression::export(&config).unwrap();
     crate::source_question::MysqlQuestion::export(&config).unwrap();

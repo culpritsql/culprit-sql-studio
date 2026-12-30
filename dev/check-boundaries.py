@@ -3847,7 +3847,7 @@ def verify_mysql_native_ownership(root, rust):
         r"MysqlEventsSnapshot|MysqlDigestReading|MysqlDigestRegression|MysqlQuestion|MysqlPrerequisite|"
         r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup|MysqlPurgedGtids|"
         r"MemberLogAnswer|GroupMemberLo(?:g|ss)|ReplicationMember(?:Reading|Identity|Interval|Counters|Condition)|"
-        r"(?:Galera|GroupReplication)(?:Report|Origin))\b"
+        r"ApplicationNames|ConnectionClients?|ConnectionsInUse|MostConnections|ReadViewHolder|PurgeHolder|(?:Galera|GroupReplication)(?:Report|Origin))\b"
     )
     catalog_projections = re.compile(r"\bfn\s+(?:apply_(?:mysql_)?mixed_collations|(?:mysql_)?delete_rule|(?:mysql_)?index_key_part)\s*\(")
     own_reports = re.compile(r'"view\.(?:galera|group_replication|runtime_distributions|session_memory)\.')

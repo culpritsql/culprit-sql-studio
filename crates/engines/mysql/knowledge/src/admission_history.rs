@@ -1,5 +1,6 @@
 //! Continuity and meaning of the server status counters that describe admission refusals.
 use crate::{
+    connection_clients::{self, ClientRows, ConnectionClients},
     diagnostic_incident::MysqlDiagnosticIncident,
     incidents::MysqlIncidentFamily,
     operations::{complete_counter_source, status_spec},
@@ -21,7 +22,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription,
-    derived_diagnosis::responsibility::{PartEvidence, PartName},
+    derived_diagnosis::responsibility::PartEvidence,
     diagnostic_revision::{IncidentRecovery, OldMoment},
     recipes::Asks,
 };
@@ -82,6 +83,8 @@ pub struct MysqlConnectionRefusalInterval {
     pub before: MysqlStatusReading,
     pub after: MysqlStatusReading,
     pub seconds_since_flush: MysqlStatusReading,
+    /// Who had the connections when the later number was read.
+    pub clients: ConnectionClients,
 }
 
 impl DeclaredCase for MysqlConnectionRefusalInterval {
@@ -92,11 +95,23 @@ impl DeclaredCase for MysqlConnectionRefusalInterval {
         responsible: crate::who::REFUSED_CONNECTIONS,
         // The server counts only those here that it refused because of this setting.
         // https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html
-        names: &[Names::Part {
-            kind: DerivedPartKind::Setting,
-            shown_by: PartEvidence::EngineReported,
-            name: |_| Some(PartName::new("max_connections")),
-        }],
+        names: &[
+            Names::Part {
+                kind: DerivedPartKind::Setting,
+                shown_by: PartEvidence::EngineReported,
+                name: |interval| interval.clients.limit(),
+            },
+            Names::Part {
+                kind: DerivedPartKind::Application,
+                shown_by: PartEvidence::Listed,
+                name: |interval| interval.clients.application(),
+            },
+            Names::Part {
+                kind: DerivedPartKind::Login,
+                shown_by: PartEvidence::Listed,
+                name: |interval| interval.clients.login(),
+            },
+        ],
         // The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
         over: IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
         shown_by: |interval| interval.increase().map(Extent::times),
@@ -122,6 +137,10 @@ impl IncidentCase for MysqlConnectionRefusalInterval {
 
     fn happens_to(&self) -> Option<Vec<&str>> {
         Some(vec![&self.member])
+    }
+
+    fn recorded_details(&self) -> Vec<Message> {
+        self.clients.details(&self.observed_from)
     }
 }
 
@@ -182,6 +201,7 @@ pub struct MysqlAdmissionFrame {
     until: String,
     refusals: MysqlStatusReading,
     seconds_since_flush: MysqlStatusReading,
+    clients: ConnectionClients,
 }
 
 /// GLOBAL STATUS counters are meaningful only when the refusal and the reset clock were
@@ -190,6 +210,7 @@ pub struct MysqlAdmissionFrame {
 pub(crate) struct AdmissionSamples<'a> {
     refusals: Option<(&'a str, MysqlStatusReading)>,
     clock: Option<(&'a str, MysqlStatusReading)>,
+    clients: ClientRows,
 }
 
 impl<'a> AdmissionSamples<'a> {
@@ -208,15 +229,27 @@ impl<'a> AdmissionSamples<'a> {
         Ok(())
     }
 
+    pub(crate) fn record_client(
+        &mut self,
+        at: &str,
+        set: &NativeCounterSet,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<()> {
+        self.clients.record(at, set, reference)
+    }
+
     pub(crate) fn finish<D>(self, snapshot: &StateSnapshotDescription<D>) -> Option<MysqlAdmissionFrame> {
         let (member, refusals) = self.refusals?;
         let (clock_owner, seconds_since_flush) = self.clock?;
+        let listed = snapshot.sources.iter().find(|coverage| coverage.source == connection_clients::SOURCE);
+        let clients = self.clients.finish(listed);
         (member == clock_owner).then(|| MysqlAdmissionFrame {
             member: member.into(),
             from: snapshot.observed_from.clone(),
             until: snapshot.observed_until.clone(),
             refusals,
             seconds_since_flush,
+            clients,
         })
     }
 }
@@ -233,6 +266,7 @@ impl MysqlAdmissionFrame {
             before: before.refusals.clone(),
             after: self.refusals.clone(),
             seconds_since_flush: self.seconds_since_flush.clone(),
+            clients: self.clients.clone(),
         };
         interval.increase().map(|_| interval)
     }
@@ -242,6 +276,7 @@ impl MysqlAdmissionFrame {
             && self.until == interval.observed_until
             && self.refusals == interval.after
             && self.seconds_since_flush == interval.seconds_since_flush
+            && self.clients == interval.clients
             && interval.increase().is_some()
     }
 }

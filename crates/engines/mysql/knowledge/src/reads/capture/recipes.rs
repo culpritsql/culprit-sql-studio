@@ -73,7 +73,7 @@ reads! {
     "mysql.metadata-lock-context", 5, Investigation, [ReadKind::MetadataLocks], measured::EVERY, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
     "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], measured::EVERY, DeadlockHistory::budget, rights::PROCESS, statements::deadlocks;
     "mysql.statement-counters", 3, Baseline, [Snapshot(StatementCounters)], measured::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
-    "mysql.operational", 6, Baseline, [Snapshot(Operational)], measured::NONE, CollectionBudget::clone, rights::COUNTERS, paged::statements::declared;
+    "mysql.operational", 7, Baseline, [Snapshot(Operational)], measured::NONE, CollectionBudget::clone, rights::COUNTERS, paged::statements::declared;
     "mysql.replication", 2, Baseline, [Snapshot(Replication)], measured::NONE, CollectionBudget::clone, rights::REPLICATION, paged::statements::declared;
     "mysql.settings", 2, Baseline, [Snapshot(Settings)], measured::EVERY, settings_profile::bounded_budget, rights::OPEN, paged::statements::declared;
     "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], measured::NONE, NativeFailures::budget, rights::INSTRUMENTS, statements::error_log;

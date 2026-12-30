@@ -4,12 +4,19 @@ use super::{
     captures::{MysqlPageBinding, bind_mysql_frozen},
     recipe_catalog,
 };
-use crate::{replay::captured, searched::is_searched_for_incidents};
-use culprit_core::telemetry::{CollectionRequest, CollectionSelection, TelemetrySource};
+use crate::{
+    replay::{captured, named_by},
+    searched::is_searched_for_incidents,
+};
+use culprit_core::telemetry::{
+    CollectionRequest, CollectionSelection, CounterIncidentInterval, DiagnosticEpisode, TelemetrySource,
+};
 use culprit_model::{Engine, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::{
     frozen_capture::FrozenCapture,
     instance,
+    operational_history::OperationalChange,
+    own_histories::MysqlChange,
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
     read_request::{ReadDeclaration, ReadKind},
     reads::{
@@ -27,7 +34,7 @@ use culprit_mysql_knowledge::{
         session::{QueryRead, Rec, Scope, SessionHost, Target, Value},
         testing::{
             Read,
-            server::{Moment, READS, Server},
+            server::{BUSY_APPLICATION, IDLE_SESSION, Moment, READS, Server},
         },
     },
     resource_discovery::InstanceRead,
@@ -357,8 +364,8 @@ async fn an_open_incident_asks_what_its_engine_declares_for_it() {
     assert_eq!(asked, [("GroupMemberGone", "mysql.group-member-log".into())].into());
 }
 
-/// The kinds of incidents that open with these reads, or why there is no answer.
-async fn opened(declared: &'static ReadDeclaration, host: Host) -> Result<BTreeSet<&'static str>> {
+/// The incidents that open with these reads, or why there is no answer.
+async fn opened(declared: &'static ReadDeclaration, host: Host) -> Result<Vec<DiagnosticEpisode>> {
     let mut captures = OwnedCaptures::new()?;
     let request = request(declared, &host.server);
     let reads = Reads { host, kind: declared.kind, last: LastRead::default() };
@@ -371,8 +378,36 @@ async fn opened(declared: &'static ReadDeclaration, host: Host) -> Result<BTreeS
             assert!(counted_since.is_some(), "nobody can say in which hour this server has counted");
         }
     }
-    let incidents = captures.incidents("replay", request.subject).await?;
-    Ok(incidents.iter().map(|incident| incident.trigger().name()).collect())
+    captures.incidents("replay", request.subject).await
+}
+
+fn kinds_of(incidents: &[DiagnosticEpisode]) -> BTreeSet<&'static str> {
+    incidents.iter().map(|incident| incident.trigger().name()).collect()
+}
+
+/// A counter alone names nobody, so the same read lists who can have caused it.
+#[tokio::test]
+async fn refused_connections_and_a_held_up_purge_name_who_is_responsible() {
+    let declared = DECLARED.iter().find(|declared| declared.id == "mysql.operational").unwrap();
+    for version in VERSIONS {
+        let server = Server { version, is_replica: false, in_trouble: true };
+        let incidents = opened(declared, Host { server, is_approved: false }).await.unwrap();
+        let responsible = |incident: &DiagnosticEpisode| {
+            let CounterIncidentInterval::Mysql(MysqlChange::Operational(change)) =
+                incident.signal.counter_interval()?
+            else {
+                return None;
+            };
+            match change {
+                OperationalChange::ConnectionRefusals(interval) => Some(named_by(interval, &incident.first)),
+                OperationalChange::PurgeBacklog(crossing) => Some(named_by(crossing, &incident.first)),
+                _ => None,
+            }
+        };
+        let named: BTreeSet<_> = incidents.iter().filter_map(responsible).collect();
+        let expected = [format!("Application {BUSY_APPLICATION}"), format!("Retainer {IDLE_SESSION}")];
+        assert_eq!(named, expected.map(|one| vec![one]).into(), "{version}");
+    }
 }
 
 #[tokio::test]
@@ -396,8 +431,8 @@ async fn every_trouble_of_a_server_opens_its_incident_and_none_opens_just_below_
                 }
                 let expected = kinds.iter().copied().filter(|kind| in_trouble && !OF_AN_HOUR.contains(kind)).collect();
                 match opened {
-                    Ok(opened) if opened == expected => {}
-                    Ok(opened) => wrong.push(format!("{label}: {opened:?} instead of {expected:?}")),
+                    Ok(opened) if kinds_of(&opened) == expected => {}
+                    Ok(opened) => wrong.push(format!("{label}: {:?} instead of {expected:?}", kinds_of(&opened))),
                     Err(error) => wrong.push(format!("{label}: {error}")),
                 }
             }

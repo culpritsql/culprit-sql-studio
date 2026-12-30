@@ -13,6 +13,8 @@ const CUT: &str = "... truncated...";
 const END: &str = "END OF INNODB MONITOR OUTPUT";
 const TRANSACTION: &str = "---TRANSACTION ";
 const WAITS: &str = "------- TRX HAS BEEN WAITING ";
+/// Only for a transaction that keeps a view of old rows at this moment.
+const VIEW: &str = "Trx read view will not see trx with id ";
 
 /// The transactions of the whole server that have locks of InnoDB or wait for one, all from one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,15 +101,11 @@ impl StatusTransactions {
     /// `None` if the text has no list of the transactions.
     pub fn read(text: &str) -> Option<Self> {
         let lines: Vec<&str> = text.lines().collect();
-        // A statement can have lines like the server's own. The first one here is never later than the real one. So a
-        // statement can add a transaction that doesn't exist, but it can't hide one.
-        let start = lines.iter().position(|line| [LIST, CUT].contains(line))?;
+        let blocks = blocks(&lines)?;
         let ended = lines.iter().rev().take(3).any(|line| *line == END);
         let (cut, mut incomplete) = (lines.contains(&CUT), !ended);
         let (mut waiting, mut with_locks, mut lacks_readers) = (Vec::new(), Vec::new(), false);
-        // What stands before the first headline is the rest of a transaction that was cut.
-        let blocks = lines[start + 1..].chunk_by(|_, next| !next.starts_with(TRANSACTION));
-        for block in blocks.filter(|block| block[0].starts_with(TRANSACTION)) {
+        for block in blocks {
             lacks_readers |= block.iter().any(|line| line.starts_with("MySQL thread id "));
             match Listed::read(block) {
                 Some(Listed::Waits(transaction)) => waiting.push(transaction),
@@ -139,6 +137,37 @@ impl StatusTransactions {
             _ => None,
         }
     }
+}
+
+/// The lines of each transaction in the list. `None` if the text has no list.
+fn blocks<'a>(lines: &'a [&'a str]) -> Option<impl Iterator<Item = &'a [&'a str]>> {
+    // A statement can have lines like the server's own. The first one here is never later than the real one. So a
+    // statement can add a transaction that doesn't exist, but it can't hide one.
+    let start = lines.iter().position(|line| [LIST, CUT].contains(line))?;
+    // What stands before the first headline is the rest of a transaction that was cut.
+    let blocks = lines[start + 1..].chunk_by(|_, next| !next.starts_with(TRANSACTION));
+    Some(blocks.filter(|block| block[0].starts_with(TRANSACTION)))
+}
+
+/// A session whose transaction keeps a view of old rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListedView {
+    pub session: u64,
+    pub age_seconds: u64,
+}
+
+/// The oldest one. It's also in a text that the server cut, because that lacks only the newest. MySQL's text never has one:
+/// it leaves out whoever only reads.
+pub fn oldest_view(text: &str) -> Option<ListedView> {
+    let lines: Vec<&str> = text.lines().collect();
+    let views = blocks(&lines)?.filter(|block| block.iter().any(|line| line.starts_with(VIEW)));
+    let view = |block: &[&str]| {
+        let (_, state) = block[0].strip_prefix(TRANSACTION)?.split_once(", ")?;
+        // The session comes before its statement.
+        let session = block.iter().find_map(|line| line.strip_prefix("MariaDB thread id "))?;
+        Some(ListedView { session: first_number(session)?, age_seconds: first_number(state.strip_prefix("ACTIVE ")?)? })
+    };
+    views.filter_map(view).max_by_key(|view| view.age_seconds)
 }
 
 enum Listed {
@@ -331,6 +360,18 @@ MariaDB thread id 7, OS thread handle 281472360562688, query id 24 10.0.0.1 app
         };
         assert_eq!(read.only_one_ahead(), Some(&holder));
         assert_eq!(read.ahead, [holder]);
+    }
+
+    #[test]
+    fn the_oldest_transaction_with_a_view_is_found_also_in_a_cut_text() {
+        let old = ONLY_READS.replace("ACTIVE 1 sec", "ACTIVE 900 sec").replace("thread id 11", "thread id 12");
+        let whole = text(&[ONLY_READS, WAITS_ON_MARIADB, HAS_THE_ROW, &old]);
+        let oldest = Some(ListedView { session: 12, age_seconds: 900 });
+        assert_eq!(oldest_view(&whole), oldest);
+        let (_, end) = whole.split_once("ACTIVE 90 sec").unwrap();
+        assert_eq!(oldest_view(&format!("{CUT}\n ACTIVE 90 sec{end}")), oldest);
+        assert_eq!(oldest_view(&text(&[HAS_THE_ROW, ONLY_OPENED_A_TABLE])), None, "it has a row and no view");
+        assert_eq!(oldest_view("something else"), None);
     }
 
     /// On 5.7.44, two sessions had read the row with `LOCK IN SHARE MODE`, and the text named only the one that waited for

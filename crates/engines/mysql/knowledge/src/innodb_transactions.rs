@@ -7,6 +7,7 @@ use crate::{reads::NativeEvidenceRow, server_clock};
 
 pub mod gaps;
 pub mod lists;
+pub mod read_views;
 
 use lists::{InnodbLists, TRANSACTIONS};
 
@@ -106,7 +107,9 @@ mod tests {
             let live = [true, false].map(|actions| activity::live_query(flavor, version, actions));
             let oldest = [true, false].map(|with_program| pressure::oldest_sql(lists, with_program));
             let locks = lock_capture::RowLockList::InnoDb.sql(flavor);
-            poll.into_iter().chain(live).chain(oldest).chain([pressure::sessions_sample_sql(lists), locks])
+            let views = [true, false]
+                .map(|with_application| read_views::query(lists, read_views::Asked::List { with_application }));
+            poll.into_iter().chain(live).chain(oldest).chain(views).chain([pressure::sessions_sample_sql(lists), locks])
         });
         for sql in statements {
             for list in sql.split("JOIN ").skip(1) {

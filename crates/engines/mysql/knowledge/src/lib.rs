@@ -20,6 +20,7 @@ pub mod catalog;
 mod check_list;
 pub mod checks;
 mod connection_churn;
+pub mod connection_clients;
 pub mod connection_limit_words;
 pub mod digest_history;
 pub mod facts;

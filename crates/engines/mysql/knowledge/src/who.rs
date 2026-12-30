@@ -1,17 +1,25 @@
 //! Who or what can be responsible for the troubles that only MySQL or MariaDB has, and what a reader is told as long as nobody is found.
-use culprit_model::{derived_diagnosis::DerivedPartKind, message};
+use culprit_model::{
+    derived_diagnosis::{DerivedPartKind, DerivedParticipantRole as Role},
+    message,
+};
 use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, Suspect};
 /// Replication stopped. The error can come from a write on either server or from a setting.
 pub const CHANNEL: Responsibility = Responsibility::Unnamed { missing: || message!("who.mysql.channel") };
 
 /// New connections were refused.
 pub const REFUSED_CONNECTIONS: Responsibility = Responsibility::OneOf {
-    who: &[Suspect::Part(DerivedPartKind::Setting, PartEvidence::EngineReported)],
+    who: &[
+        Suspect::Part(DerivedPartKind::Setting, PartEvidence::EngineReported),
+        Suspect::Part(DerivedPartKind::Application, PartEvidence::Listed),
+        Suspect::Part(DerivedPartKind::Login, PartEvidence::Listed),
+    ],
     unknown: || message!("who.mysql.connections"),
 };
 
 /// Old row versions pile up.
-pub const OLD_VERSIONS: Responsibility = Responsibility::Unnamed { missing: || message!("who.mysql.old_versions") };
+pub const OLD_VERSIONS: Responsibility =
+    Responsibility::OneOf { who: &[Suspect::Session(Role::Retainer)], unknown: || message!("who.mysql.old_versions") };
 
 /// InnoDB had to wait.
 pub const STORAGE_ENGINE_WAITS: Responsibility = Responsibility::OneOf {
