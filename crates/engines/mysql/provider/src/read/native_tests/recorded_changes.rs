@@ -146,6 +146,9 @@ pub(super) async fn what_a_restart_and_full_statistics_hide(port: u16, before_th
     for column in 0..room {
         run(&mut admin, &format!("SELECT 1 AS c{column}")).await;
     }
+    // The time after them has whole seconds. A fast machine is through with all of them in the second in which the server
+    // started, and then the statistics would begin after that time.
+    run(&mut admin, NEXT_SECOND).await;
     let since: String = admin.query_first(format!("/* culprit */ {NOW}")).await.unwrap().unwrap();
     run(&mut admin, NEXT_SECOND).await;
     run(&mut admin, "SET GLOBAL net_read_timeout=34").await;
