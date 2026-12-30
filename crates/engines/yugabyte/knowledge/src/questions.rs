@@ -47,5 +47,5 @@ pub const QUESTIONS: Questions = Questions {
             ],
         ),
     ],
-    statements: crate::reads::recipes::every_statement,
+    sent: crate::reads::recipes::sent,
 };

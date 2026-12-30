@@ -4,8 +4,7 @@ use crate::{
     diagnostic_incident::MssqlDiagnosticIncident,
     diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
 };
-use culprit_model::Result;
-use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SharedTrigger};
+use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SentByRead, SharedTrigger};
 
 const NOT_MEASURED: &str =
     "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.";
@@ -110,8 +109,8 @@ pub const QUESTIONS: Questions = Questions {
             ],
         ),
     ],
-    statements: |recipe| {
-        let read = DECLARED.iter().filter(|read| read.id == recipe);
-        Ok(read.map(CaptureRead::every_statement).collect::<Result<Vec<_>>>()?.concat())
+    sent: || {
+        let sent = |read: &CaptureRead| Ok(SentByRead { id: read.id, statements: read.every_statement()? });
+        DECLARED.iter().map(sent).collect()
     },
 };

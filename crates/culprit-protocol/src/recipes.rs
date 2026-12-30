@@ -15,7 +15,7 @@ mod scope;
 mod tests;
 pub use approval::BuiltinRecipeSafety;
 pub use asked::{
-    Asks, CaseReads, First, Opener, OwnCase, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger,
+    Asks, CaseReads, First, Opener, OwnCase, OwnTrigger, Questions, RegisteredRead, SentByRead, SharedTrigger, Trigger,
 };
 pub use cost::RecipeCostReceipt;
 pub use execution::RecipeExecutionAdmission;

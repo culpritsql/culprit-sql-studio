@@ -23,7 +23,7 @@ const GOOD: Questions = Questions {
     },
     own: &[&[RUST, FLOOD, NIGHT]],
     unasked: &[("only the harbour asks", &["ship.papers"])],
-    statements: |_| Ok(vec![]),
+    sent: || Ok(vec![]),
 };
 
 fn ship() -> Vec<RegisteredRead<'static>> {

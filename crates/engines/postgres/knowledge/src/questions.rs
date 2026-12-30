@@ -1,10 +1,10 @@
 //! What PostgreSQL is asked about a case, and which of its reads no case asks for.
 use crate::{
-    diagnostic_incident::PostgresDiagnosticIncident, diagnostic_signal::PostgresDiagnosticSignal,
-    reads::recipes::REGISTRATIONS,
+    diagnostic_incident::PostgresDiagnosticIncident,
+    diagnostic_signal::PostgresDiagnosticSignal,
+    reads::recipes::{REGISTRATIONS, Registration},
 };
-use culprit_model::Result;
-use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SharedTrigger};
+use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SentByRead, SharedTrigger};
 
 pub(crate) const OPERATIONAL: &[Opener] =
     &[Opener::Read("postgres.operational", First::Sorted("CASE WHEN native_source='pg_stat_subscription_stats' THEN"))];
@@ -64,9 +64,12 @@ pub const QUESTIONS: Questions = Questions {
             ],
         ),
     ],
-    statements: |recipe| {
-        let read = REGISTRATIONS.iter().filter(|read| read.id == recipe);
-        let sent = read.flat_map(|read| (14..=18).map(|major| read.statements(major * 10_000)));
-        Ok(sent.collect::<Result<Vec<_>>>()?.concat())
+    sent: || {
+        let sent = |read: &Registration| {
+            // Two reads need more than PostgreSQL 14 has. They say so instead of sending anything to it.
+            let releases = (14..=18).filter_map(|major| read.statements(major * 10_000).ok());
+            SentByRead { id: read.id, statements: releases.flatten().collect() }
+        };
+        Ok(REGISTRATIONS.iter().map(sent).collect())
     },
 };
