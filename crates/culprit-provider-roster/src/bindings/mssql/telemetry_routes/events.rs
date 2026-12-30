@@ -3,6 +3,7 @@
 use super::*;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_mssql::deadlock_history::reads::fixture::file_row;
 use culprit_mssql::resources::reads::history::fixture::instance_pressure_row;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
@@ -171,27 +172,12 @@ fn shared_event_xml(at: &str) -> String {
     )
 }
 
-fn file_row(at: &str, xml: &str) -> NativeRow {
-    let file = || Val::Text("/var/opt/mssql/log/system_health_0_134388425128000000.xel".into());
-    NativeRow::of(&[
-        ("end_path", file()),
-        ("end_offset", Val::Int(512)),
-        ("missing_until", Val::Null),
-        ("event_path", file()),
-        ("event_start", Val::Null),
-        ("file_name", file()),
-        ("file_offset", Val::Int(512)),
-        ("at", Val::Text(at.into())),
-        ("event_bytes", Val::Int(xml.encode_utf16().count() as i64 * 2)),
-        ("event_xml", Val::Text(xml.into())),
-    ])
-}
-
 fn shared_rows() -> Vec<NativeRow> {
     let at = "2020-01-01T06:00:01.1234567Z";
     let named = shared_event_xml(at);
     let unnamed = shared_event_xml("2020-01-01T06:00:01.1234568Z").replace(r#" currentdbname="shop""#, "");
-    vec![file_row(at, &named), file_row("2020-01-01T06:00:01.1234568Z", &unnamed)]
+    let second = file_row("2020-01-01T06:00:01.1234568Z", &unnamed);
+    vec![file_row(at, &named), replace(&second, &[("event_number", Val::Int(2))])]
 }
 
 fn shared_replies(events: Vec<NativeRow>, final_configuration: Vec<NativeRow>, final_instance: NativeRow) -> Replies {
