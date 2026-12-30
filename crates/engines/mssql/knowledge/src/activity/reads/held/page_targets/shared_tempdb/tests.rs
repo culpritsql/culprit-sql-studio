@@ -1,7 +1,10 @@
 use super::fixture::{replies, resource, tempdb, tempdb_header, wait};
 use super::*;
 use crate::activity::reads::held::fixture::details;
-use crate::activity::reads::held::page_targets::fixture::{boxed_context, header, page_wait, participant};
+use crate::activity::reads::held::page_targets::{
+    context,
+    fixture::{boxed_context, header, page_wait, participant},
+};
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::instance::fixture::{epoch, metadata};
 use crate::request_work::page_waits::{PageIndexOperations, PageTargetScope, PageWaitTargetKind};
@@ -64,11 +67,24 @@ async fn another_native_member_cannot_authorize_a_tempdb_read_from_the_configure
 
 #[tokio::test]
 async fn a_server_that_refuses_its_start_time_lacks_a_right_for_its_tempdb_pages() {
-    let refused = Err(refusal(ErrorCode::PermissionDenied, 300));
-    let mut reader = native_reader(vec![Ok(vec![metadata()]), refused, Ok(vec![boxed_context()])]);
-    let error = reader.capture_shared_tempdb_page_wait_targets(&resource().await).await.err().unwrap();
-    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    let (resource, refused) = (resource().await, || Err(refusal(ErrorCode::PermissionDenied, 300)));
+    let without = || native_reader(vec![Ok(vec![metadata()]), refused(), Ok(vec![boxed_context()])]);
+    let says_the_right = |error: Error| {
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert!(error.message.contains("GRANT VIEW SERVER PERFORMANCE STATE"), "{}", error.message);
+    };
+    let mut reader = without();
+    says_the_right(reader.capture_shared_tempdb_page_wait_targets(&resource).await.err().unwrap());
     assert_eq!(reader.query_count(), 3);
+    // Whoever asks about one wait also names the run of the server. That it can't be compared doesn't make it another one.
+    let run = SourcePartition::InstanceLocal { member: Some(resource.clone()), epoch: Some("this run".into()) };
+    let mut reader = without();
+    says_the_right(context::initial_shared_focus(&mut reader, &resource, &run).await.err().unwrap());
+    assert_eq!(reader.query_count(), 3);
+    // The right can also go while the read runs.
+    let mut scripted = replies();
+    scripted[11] = refused();
+    says_the_right(native_reader(scripted).capture_shared_tempdb_page_wait_targets(&resource).await.err().unwrap());
 }
 
 #[tokio::test]

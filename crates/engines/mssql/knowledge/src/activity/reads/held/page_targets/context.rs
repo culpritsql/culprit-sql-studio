@@ -103,6 +103,7 @@ pub async fn initial_shared_focus<R: SqlServerSession>(
     expected: &SourcePartition,
 ) -> Result<LookupContext> {
     let (authority, row) = database_context::read_initial(reader, Detail::PageLookup).await?;
+    authority.require_server()?;
     let instance = authority.instance.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
     let current = SourcePartition::InstanceLocal {
         member: Some(instance.identity.clone()),

@@ -77,6 +77,7 @@ impl Context {
         reader: &mut R,
         authority: &local_source::Context,
     ) -> Result<Self> {
+        authority.require_server()?;
         let instance = authority.instance.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
         if instance.identity != self.resource || instance.capture_epoch()? != self.epoch {
             return Err(CollectionStop::SourceChanged.error());
