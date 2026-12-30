@@ -11,11 +11,9 @@ use culprit_native_collector::collector::{
     capture::{CaptureAdmission, SourceFactory},
 };
 use culprit_protocol::{CollectionSubject, collector_fleet::ScheduledCollection, recipes::RecipeSubject};
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-/// Some troubles need three reads, with the time between them that the collector leaves.
-const MOST_POLLS: usize = 4;
 const CONNECTION: &str = "measured";
 
 struct Opens<F>(F);
@@ -70,8 +68,8 @@ pub(super) async fn question<'a>(
 ) -> Result<CaseQuestion> {
     let polls: Vec<_> = openers.filter_map(|recipe| Poll::of(recipe, subject, settings)).collect();
     assert!(!polls.is_empty(), "no scheduled read opens a case that asks for {}", wanted.id);
-    let (mut captures, mut seen) = (OwnedCaptures::new()?, BTreeSet::new());
-    for number in 0..MOST_POLLS {
+    let (mut captures, mut seen) = (OwnedCaptures::new()?, BTreeMap::new());
+    for number in 0..settings.case_polls {
         if number > 0 {
             // The slowest one has to have its turn too.
             tokio::time::sleep(polls.iter().map(|poll| poll.every).max().unwrap_or_default()).await;
@@ -91,13 +89,20 @@ pub(super) async fn question<'a>(
                 }
             };
             for incident in captures.open_incidents(CONNECTION, request.subject.clone()).await? {
-                seen.insert(incident.trigger().name());
                 let asked = captured.questions(&incident)?;
+                seen.insert(
+                    incident.trigger().name(),
+                    format!("{:?}", asked.iter().map(|one| &one.selector).collect::<Vec<_>>()),
+                );
                 if let Some(question) = asked.into_iter().find(|question| question.selector == wanted.selector) {
                     return Ok(question);
                 }
             }
         }
     }
-    panic!("no case asked for {} after {MOST_POLLS} polls. Cases: {seen:?}", wanted.id);
+    let polls: Vec<_> = polls.iter().map(|poll| poll.recipe.id.as_str()).collect();
+    panic!(
+        "no case asked for {} after {} looks with {polls:?}. The cases, and what they ask: {seen:?}",
+        wanted.id, settings.case_polls
+    );
 }

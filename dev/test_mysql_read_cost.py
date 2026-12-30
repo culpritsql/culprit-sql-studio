@@ -62,11 +62,16 @@ class TheServersOwnNumbers(unittest.TestCase):
             one.alone = True
             self.assertEqual(one.counted()["logical_reads"], 4)
 
-    def test_a_run_without_a_counted_statement_has_no_numbers(self):
-        one = server()
-        with patch.object(one, "settle"), patch.object(one, "server_counters", return_value={}), patch.object(one, "statements", return_value=[]), \
-                self.assertRaisesRegex(RuntimeError, "no statement"):
-            one.counted()
+    def test_a_run_without_a_counted_statement_has_no_numbers_and_one_that_failed_keeps_its_reason(self):
+        good, idle, refused = {"rows": 1, "used": {"statements": 3}}, {"rows": 1, "used": {"statements": 0}}, {"rows": 0, "used": {"statements": 0}, "error": {"message": "refused"}}
+        for run, reason in ((good, None), (idle, "the server counted no statement of a read, so nothing says what it cost"), (refused, "refused")):
+            one, kept = server("group"), {}
+            sent = lambda *_: {read: [dict(run)] for read in _[3]}
+            with patch.object(read_cost, "send", side_effect=sent), patch.object(mysql, "measure_group", side_effect=lambda _, stage, reads, rounds: stage("quiet", reads, rounds)), \
+                    patch("builtins.print"):
+                one.port = 3306
+                mysql.measure(one, "harness", ["mysql.group-replication"], 1, lambda found, _: kept.update(found))
+            self.assertEqual(read_cost.why_not(kept["mysql.group-replication"]["quiet"][0]), reason)
 
     def test_a_cold_read_names_the_statement_that_took_longest(self):
         used = {"cpu_ms": 9, "duration_ms": 119, "file_ms": 104, "slowest_ms": 114, "dearest": [["SELECT a", 114.2, 200, 0], ["SELECT b", 2.0, 5, 0]]}
@@ -146,6 +151,7 @@ class TheServersContainer(unittest.TestCase):
         for call in docker.call_args_list:
             self.assertFalse(any(secret in " ".join(call.args[0]) for secret in one.secrets))
         self.assertEqual(one.redacted(f"a {one.password} b {one.reader_password}"), "a [redacted] b [redacted]")
+        self.assertLessEqual(len(one.password), 32, "a member of a group logs in with it at the others, and that allows no more")
 
     def test_only_the_product_that_has_an_option_gets_it(self):
         self.assertIn(f"--log-error={mysql.ERROR_LOG}", server().options())
@@ -201,7 +207,7 @@ class WhatTheScriptPutThere(unittest.TestCase):
 
     def test_each_read_has_to_show_something_at_every_size_and_stage(self):
         for size in mysql.SIZES.values():
-            for stage in ("cold", "quiet", "read_only", *mysql.BUSY, "waits_for_a_change", "open_transactions", "stalled", "open_case"):
+            for stage in ("cold", "before", "quiet", "read_only", *mysql.BUSY, "waits_for_a_change", "open_transactions", "stalled", "open_case", "after_one_left"):
                 read_cost.expect_something(EVERY_READ, mysql.planted(size, stage))
 
     def test_a_session_that_waits_and_the_one_it_waits_for_are_told_apart(self):
@@ -210,8 +216,8 @@ class WhatTheScriptPutThere(unittest.TestCase):
         size, idle = mysql.SIZES["small"], [session(number, False, None) for number in range(20)]
         holder, waiting, worker = session(20, False, "30000"), [session(number, True, "20000") for number in range(21, 25)], session(30, False, "3")
         there = mysql.planted(size, "beside")["mysql.activity"]
-        self.assertEqual([one.seen([*idle, holder, *waiting]) for one in there], [25, 4, 4, 1, 20])
-        self.assertEqual([one.least for one in there], [25, 4, 1, 1, 0])
+        self.assertEqual([one.seen([*idle, holder, *waiting]) for one in there], [25, 4, 4, 1, 20, 0])
+        self.assertEqual([one.least for one in there], [25, 4, 1, 1, 0, 0])
         lost = lambda records, **part: read_cost.hidden(there, {"sources": [{"source": "mysql-current-activity", "state": "collected", "records": 99, **part}]}, records)
         self.assertEqual(lost([*idle, holder, *waiting]), [])
         self.assertEqual(len(lost([*idle, worker, *waiting])), 1, "nobody sees who has the row")
@@ -220,28 +226,42 @@ class WhatTheScriptPutThere(unittest.TestCase):
         self.assertEqual(lost([holder, waiting[0]], **cut), [])
         self.assertEqual(len(lost(idle, **cut)), 2)
         there = mysql.planted(size, "open_transactions")["mysql.activity"]
-        crowd = [session(number, False, "90000") for number in range(20)]
-        self.assertEqual(lost([*crowd, session(40, False, None)], **cut), [])
-        self.assertEqual(len(lost(crowd, **cut)), 1, "a thousand open transactions hide a long statement")
+        crowd, long, left_open = [session(number, False, "90000") for number in range(20)], session(40, False, None), session(41, False, "95000")
+        left_open["data"]["idle"] = True
+        self.assertEqual(lost([*crowd, long, left_open], **cut), [])
+        self.assertEqual(len(lost([*crowd, left_open], **cut)), 1, "a thousand open transactions hide a long statement")
+        self.assertEqual(len(lost([*crowd, long], **cut)), 1, "they hide who left a transaction open")
 
-    def test_a_table_that_a_migration_has_locked_is_the_only_one_that_may_be_missing(self):
+    def test_only_tables_that_a_migration_has_locked_may_be_missing(self):
         row = lambda number: {"stream": "operational-samples", "data": {"identity": f'["t_{number}"]', "body": {"kind": "catalog-counters", "data": {}}}}
         answer = {"sources": [{"source": "information_schema.tables", "state": "collected", "records": 0}]}
-        for stage, missing, expected in (("quiet", 0, 0), ("quiet", 1, 1), ("waits_for_a_change", 1, 0), ("waits_for_a_change", 2, 1)):
+        held = 1 + mysql.RENAMED
+        for stage, missing, expected in (("quiet", 0, 0), ("quiet", 1, 1), ("waits_for_a_change", held, 0), ("waits_for_a_change", held + 1, 1)):
             there = mysql.planted(mysql.SIZES["small"], stage)["mysql.tables"]
             self.assertEqual(len(read_cost.hidden(there, answer, [row(number) for number in range(100 - missing)])), expected)
 
-    def test_a_statement_that_always_fails_is_found_by_its_numbers(self):
+    def test_a_statement_that_always_fails_and_a_heavy_one_are_found_by_their_numbers(self):
         """This is how the collector saves a block of statements."""
-        names = [{"key": {"kind": kind}, "unit": "count", "number": "count"} for kind in ("duration", "executions", "errors")]
-        statement = lambda name, runs, errors: [name, {}, {"kind": "unknown"}, [5, runs, errors], []]
-        block = {"totals": names, "statements": [statement("a", 7, 0), statement("b", 90, 7), statement("c", 7, 7)]}
-        self.assertEqual(mysql.always_fails(block), 1)
-        self.assertEqual(mysql.always_fails({**block, "totals": names[:2]}), 0)
+        names = [{"key": {"kind": kind}, "unit": unit, "number": "count"} for kind, unit in (("duration", "picoseconds"), ("executions", "count"), ("errors", "count"))]
+        statement = lambda name, took, runs, errors: [name, {}, {"kind": "unknown"}, [took, runs, errors], []]
+        often, long = mysql.FAILED_RUNS, int(mysql.HEAVY_RUNS * mysql.HEAVY_SECONDS * 1e12)
+        block = {"totals": names, "statements": [statement("a", 5, often, 0), statement("b", 5, 90, often), statement("c", 5, often, often),
+                                                 statement("d", long, mysql.HEAVY_RUNS, 0), statement("e", long // 2, mysql.HEAVY_RUNS, 0)]}
+        self.assertEqual((mysql.always_fails(block), mysql.is_heavy(block)), (1, 1))
+        self.assertEqual((mysql.always_fails({**block, "totals": names[:2]}), mysql.is_heavy({**block, "totals": names[1:]})), (0, 0))
         record = lambda block: {"stream": "operational-samples", "data": {"body": {"kind": "statement-counter-block", "data": block}}}
-        _, listed, failing = mysql.planted(mysql.SIZES["small"], "quiet")["mysql.statement-counters"]
-        self.assertEqual((listed.seen([record(block)] * 2), failing.seen([record(block)])), (6, 1))
-        self.assertTrue(failing.even_if_cut)
+        for stage, least in (("before", 0), ("quiet", 1)):
+            _, listed, failing, heavy = mysql.planted(mysql.SIZES["small"], stage)["mysql.statement-counters"]
+            self.assertEqual((listed.seen([record(block)] * 2), failing.seen([record(block)]), heavy.seen([record(block)])), (10, 1, 1))
+            self.assertEqual((failing.least, heavy.least, failing.even_if_cut, heavy.even_if_cut), (least, least, True, True))
+
+    def test_a_column_that_filled_up_since_the_last_look_shows_its_new_number(self):
+        row = lambda number: {"stream": "operational-samples", "data": {"identity": f'["{mysql.FULL_TABLE}"]', "body": {"kind": "catalog-counters", "data": {"next": number}}}}
+        answer = {"sources": [{"source": "information_schema.tables", "state": "collected", "records": 0}]}
+        rest = [{"stream": "operational-samples", "data": {"identity": f'["t_{number}"]', "body": {"data": {"next": "21"}}}} for number in range(100)]
+        lost = lambda stage, number: len(read_cost.hidden(mysql.planted(mysql.SIZES["small"], stage)["mysql.sequences"], answer, [*rest, row(number)]))
+        old, new = str(mysql.FIRST_NUMBER + 1), str(mysql.LAST_NUMBERS)
+        self.assertEqual((lost("before", old), lost("quiet", old), lost("quiet", new)), (0, 1, 0))
 
     def test_one_error_is_there_once_and_most_others_are_newer(self):
         lines = mysql.log_lines(200, 1_800_000_000).splitlines()
@@ -275,6 +295,50 @@ class WhatTheScriptPutThere(unittest.TestCase):
                     one.have_a_deadlock()
             first, second = (call.args[0] for call in sent.call_args_list)
             self.assertNotEqual(first, second, "each begins with the row that the other one wants")
+
+
+class TheAnswersThatATestNeeds(unittest.TestCase):
+    TYPES = "\n".join(f"""Field   {number}:  `{name}`
+Catalog:    `def`
+Database:   ``
+Table:      `t`
+Org_table:  ``
+Type:       {kind}
+Collation:  binary (63)
+Length:     2
+Max_length: 1
+Decimals:   0
+Flags:      {flags}
+
+""" for number, name, kind, flags in ((1, mysql.NEXT_STATEMENT, "LONGLONG", "NOT_NULL BINARY NUM "), (1, "id", "LONG", "NOT_NULL "), (2, "note", "BLOB (uuid)", ""),
+                                      (1, mysql.NEXT_STATEMENT, "LONGLONG", "NOT_NULL BINARY NUM ")))
+    HEAD = '<?xml version="1.0"?>\n\n<resultset statement="SELECT" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'
+
+    def test_each_statement_gets_its_rows_with_the_names_and_types_of_the_server(self):
+        mark = lambda number: f'{self.HEAD} <row><field name="{mysql.NEXT_STATEMENT}">{number}</field></row>\n</resultset>\n'
+        rows = mark(0) + self.HEAD + ' <row><field name="id">7</field><field name="note" xsi:nil="true" /></row>\n <row><field name="id">8</field><field name="note">a\x01 secret &lt;b\nc</field></row>\n</resultset>\n' + mark(1)
+        first, second = mysql.read_answers(rows, self.TYPES, 2, lambda text: text.replace("secret", "[redacted]"))
+        self.assertEqual(first, {"answers": [{"columns": [["id", "LONG", "NOT_NULL"], ["note", "BLOB", ""]], "all_rows": 2,
+                                              "rows": [{"id": "7", "note": None}, {"id": "8", "note": "a? [redacted] <b\nc"}]}]})
+        self.assertEqual(second, {"answers": []})
+
+    def test_the_reader_itself_asks_and_warnings_stay_with_their_statement(self):
+        one, sent = server(), []
+        with patch.object(one, "client", side_effect=lambda text, *options, password: sent.append((text, options, password)) or done()), \
+                patch.object(mysql, "read_answers", side_effect=lambda rows, types, count, redacted: [{"answers": []}] * count):
+            found = one.answers_to(["SELECT 1", "SHOW WARNINGS LIMIT 5", "SELECT 2"])
+        self.assertEqual([answer["statement"] for answer in found], ["SELECT 1\nSHOW WARNINGS LIMIT 5", "SELECT 2"])
+        for text, options, password in sent:
+            self.assertEqual(text.splitlines(), ["DELIMITER $$", "SELECT 0 AS next_statement$$", "SELECT 1$$", "SHOW WARNINGS LIMIT 5$$", "SELECT 1 AS next_statement$$", "SELECT 2$$"])
+            self.assertIn(f"--user={mysql.READER}", options)
+            self.assertEqual(password, one.reader_password)
+
+    def test_only_the_statements_of_the_latest_run_count(self):
+        one = server()
+        one.counting_since = "2026-12-30 12:00:00.000001"
+        with patch.object(one, "table", return_value=[{"STATEMENT": "/* culprit */ SELECT 1".encode().hex()}]) as asked:
+            self.assertEqual(one.logged(), ["/* culprit */ SELECT 1"])
+        self.assertIn("event_time >= '2026-12-30 12:00:00.000001'", asked.call_args.args[0])
 
 
 class TheRecord(unittest.TestCase):

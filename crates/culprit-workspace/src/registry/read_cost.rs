@@ -44,9 +44,10 @@ struct Settings {
     /// The time that a read of a history asks for.
     from: String,
     until: String,
-    /// The script has made a trouble that opens a case, and the case asks for these reads.
+    /// The script has made a trouble that opens a case, and the case asks for these reads. So often the reads that open it
+    /// are sent at most. `0` without a trouble.
     #[serde(default)]
-    has_case: bool,
+    case_polls: usize,
 }
 
 impl Settings {
@@ -101,7 +102,8 @@ impl Way {
         }
     }
 
-    /// The approval of an answer to a case is for the `scope` that the case names.
+    /// The approval of an answer to a case is for the `scope` that the case names. Only a schedule has profiles, so the
+    /// collector sends such an answer without one, and so does this.
     fn open(
         self,
         registration: &ProviderRegistration,
@@ -110,14 +112,21 @@ impl Way {
         request: &CollectionRequest,
         scope: Option<&RecipeCostScope>,
     ) -> Result<Box<TelemetrySource>> {
+        let telemetry = provider.telemetry()?;
         let source = match (&recipe.admission, self) {
             (RecipeAdmission::BuiltinSafety(policy), Self::Approved) => {
                 let (route, budget) = (digest(b"the measured server"), request.budget.clone());
                 let profile =
                     SourceProfileAdmission::for_builtin(route, *policy.clone(), scope.cloned(), budget, || true)?;
-                registration.profile_source(provider, request, &profile)
+                if scope.is_none() {
+                    registration.profile_source(provider, request, &profile)
+                } else if registration.verify_builtin_safety(policy)? {
+                    telemetry.telemetry_source(TelemetryRequest::Profiled { request, profile: &profile })
+                } else {
+                    return Err(CollectionStop::SourceChanged.error());
+                }
             }
-            _ => provider.telemetry()?.telemetry_source(TelemetryRequest::Ordinary(request)),
+            _ => telemetry.telemetry_source(TelemetryRequest::Ordinary(request)),
         }?;
         Ok(culprit_read::with_declared_rights(source, registration.rights_for(request)))
     }
@@ -251,7 +260,7 @@ async fn every_chosen_read_is_sent_as_the_collector_sends_it() {
     assert!(settings.reads.is_subset(&known), "the engine has no such read: {:?}", settings.reads.difference(&known));
     for recipe in recipes.iter().filter(|recipe| settings.reads.contains(&recipe.id)) {
         let selection = settings.selection(recipe);
-        if selection.is_none() && !settings.has_case {
+        if selection.is_none() && settings.case_polls == 0 {
             println!("SKIP {}", json!({"read": recipe.id, "why": "only an open case says what it is about"}));
             continue;
         }
