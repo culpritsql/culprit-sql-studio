@@ -133,7 +133,16 @@ impl RecordedRow<'_> {
         }
         let row = catalog::foreign_key_row(
             &table,
-            &self.cells(&["id", "sequence", "parent_table", "column", "parent_column", "on_delete", "on_update"]),
+            &self.cells(&[
+                "id",
+                "sequence",
+                "parent_table",
+                "column",
+                "parent_column",
+                "on_delete",
+                "on_update",
+                "match",
+            ]),
         )?;
         row.is_valid().then_some(row).ok_or_else(invalid)
     }

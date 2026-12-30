@@ -7,7 +7,6 @@ use crate::{file::SqliteFileHealth, foreign_keys::BrokenForeignKeys, reads::ever
 
 macro_rules! declare_facts {
     (
-        rest { $($rest:tt)* }
         shared { $($shared:tt)* }
         own { $($dataset:ident = $read:ty => $fact:ident($row:ty);)* }
     ) => {

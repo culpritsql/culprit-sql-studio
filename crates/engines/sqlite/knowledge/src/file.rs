@@ -8,7 +8,10 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::invalid;
+use crate::{invalid, scan, session::Session};
+
+pub mod operational;
+pub mod settings;
 
 pub const VERSION_SQL: &str = "/* culprit */ SELECT sqlite_version()";
 pub const CLOCK_SQL: &str = "/* culprit */ SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -165,6 +168,11 @@ impl FileHealth {
     pub fn bytes(&self) -> Option<Counter> {
         self.is_valid().then(|| Counter::new(self.pages.get() * self.page_size.get()))
     }
+}
+
+/// Every pragma of the file, in one order.
+fn pragmas(file: &mut impl Session) -> Result<Vec<PragmaRow>> {
+    FilePragma::ALL.into_iter().map(|pragma| Ok(PragmaRow { pragma, raw: scan::pragma(file, pragma)? })).collect()
 }
 
 /// dbstat visits every page. Rollback mode has a smaller size cap and a shorter writer-blocking deadline.

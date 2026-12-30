@@ -10,7 +10,7 @@ use culprit_model::{Result, ServerInfo, format, interactive::ResultSet, t};
 use culprit_protocol::CollectionBudget;
 use culprit_sqlite_knowledge::{
     scan::{self, ScanSession, SqliteAcquisition},
-    session::{NativeRow, Session},
+    session::{FileSession, NativeRow, Session},
 };
 use rusqlite::{Connection, types::ValueRef};
 
@@ -112,7 +112,9 @@ impl ScanSession for ScanFileSession<'_> {
         self.reader.monitor_progress(move || handle.stopped()).map_err(|error| map_error(&error))?;
         read
     }
+}
 
+impl FileSession for ScanFileSession<'_> {
     fn wal_bytes(&self) -> Result<Counter> {
         native::wal_bytes(self.path).map(Counter::new)
     }

@@ -118,12 +118,9 @@ async fn play(read: &Read, example: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn the_rows_of_a_declared_read_keep_their_promises() {
-    let (mut played, mut wrong) = (0, Vec::new());
+    let mut wrong = Vec::new();
     for read in READS {
-        if let Some(example) = read.dataset.example() {
-            played += 1;
-            wrong.extend(play(read, example).await);
-        }
+        wrong.extend(play(read, read.dataset.example()).await);
     }
-    assert!(played > 0 && wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -35,7 +35,6 @@ fn a_row_declares_every_place_that_can_hold_a_text_of_the_customer() {
     use culprit_protocol::declared_reads::test_support::contracts::{holds_no_text, says_what_it_masks};
     macro_rules! rows {
         (
-            rest { $($rest:tt)* }
             shared { $($shared:ident = $shared_read:ty;)* }
             own { $($own:ident = $own_read:ty => $fact:ident($row:ty);)* }
         ) => {

@@ -1,5 +1,5 @@
 //! What a read of a file has to say about itself. Nothing here has a default, so a read that forgets one doesn't compile.
-use crate::{selected::SelectedRow, session::Session};
+use crate::{own_scans::FileAnalysis, selected::SelectedRow, session::FileSession};
 use culprit_model::Result;
 use culprit_protocol::{
     RecipePurpose,
@@ -14,9 +14,9 @@ pub trait FileRead: Sized + 'static {
     /// [`ReadRow`](culprit_protocol::declared_reads::ReadRow).
     type Row;
     /// What the checks do with its rows. If none reads them yet, it says which one has to.
-    const READ_BY: ScanUse<Infallible>;
+    const READ_BY: ScanUse<FileAnalysis>;
     /// `None` if the file has no such source.
-    fn rows(file: &mut impl Session) -> Result<Option<Vec<Self::Row>>>;
+    fn rows(file: &mut impl FileSession) -> Result<Option<Vec<Self::Row>>>;
     /// Fills an empty file, so that the read finds at least two rows there, or the only one that a file can have. The
     /// tests read it. Each text of a customer has [`CUSTOMER_VALUE`](culprit_protocol::declared_reads::test_support) in it.
     #[cfg(any(test, feature = "native-test-support"))]
@@ -45,6 +45,6 @@ pub struct Recipe<Read> {
 /// A row of a dataset that every engine has.
 pub trait SharedRow {
     fn is_valid(&self) -> bool;
-    /// The form that every engine gives such a row.
-    fn publish(self) -> SelectedRow;
+    /// The form that every engine gives such a row. One row can have several values that are saved one by one.
+    fn publish(self) -> impl IntoIterator<Item = SelectedRow>;
 }

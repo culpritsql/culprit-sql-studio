@@ -2,9 +2,10 @@
 use super::{exists, field, value};
 use crate::{
     label,
+    own_scans::FileAnalysis,
     reads::{FileRead, Recipe, SEQUENCE_SOURCE, SharedRow},
     selected::{SelectedRow, counter, gauge},
-    session::Session,
+    session::FileSession,
 };
 use culprit_model::{Counter, EngineOwners, NativeIdentity, Result, native_counters::CounterUnit};
 use culprit_protocol::{
@@ -13,7 +14,6 @@ use culprit_protocol::{
     saved_scan::ScanUse,
 };
 use serde::{Deserialize, Serialize};
-use std::convert::Infallible;
 use ts_rs::TS;
 
 const SEQUENCES: &str = "/* culprit */ SELECT name,seq FROM main.sqlite_sequence";
@@ -32,9 +32,9 @@ impl SharedRow for SequenceRow {
         label(&self.table)
     }
 
-    fn publish(self) -> SelectedRow {
+    fn publish(self) -> impl IntoIterator<Item = SelectedRow> {
         let last = gauge("last-rowid", self.last_rowid, CounterUnit::Count, SEQUENCE_SOURCE, "seq");
-        counter(SEQUENCE_SOURCE, NativeIdentity::new(self.table), vec![last])
+        [counter(SEQUENCE_SOURCE, NativeIdentity::new(self.table), vec![last])]
     }
 }
 
@@ -53,9 +53,9 @@ impl FileRead for Sequences {
         sql: &[super::SCHEMA_CONTAINS, SEQUENCES],
     };
     type Row = SequenceRow;
-    const READ_BY: ScanUse<Infallible> = ScanUse::Shared;
+    const READ_BY: ScanUse<FileAnalysis> = ScanUse::Shared;
 
-    fn rows(file: &mut impl Session) -> Result<Option<Vec<SequenceRow>>> {
+    fn rows(file: &mut impl FileSession) -> Result<Option<Vec<SequenceRow>>> {
         if !exists(file, SEQUENCE_SOURCE)? {
             return Ok(None);
         }
@@ -75,13 +75,7 @@ impl FileRead for Sequences {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct Answers(Vec<Vec<Vec<Option<String>>>>);
-    impl Session for Answers {
-        fn query(&mut self, _: &str, _: &[&str]) -> Result<Vec<Vec<Option<String>>>> {
-            Ok(self.0.remove(0))
-        }
-    }
+    use crate::session::Answers;
 
     #[test]
     fn a_file_without_such_a_table_has_no_source_and_an_empty_table_has_no_rows() {
