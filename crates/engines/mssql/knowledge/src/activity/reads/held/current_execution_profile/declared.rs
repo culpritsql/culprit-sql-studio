@@ -9,7 +9,6 @@ use crate::{
     },
     capture_recipes::{CaptureLimit, Reader, Selects},
     dataset::{DatabaseAnalysis, PlainSubject, SAMPLES, Unscoped},
-    facts::definitions::current_work,
     local_source::Detail,
     plan_cache::reads::relational_inputs::sql::VERIFY,
     plan_capture::layout,
@@ -23,6 +22,7 @@ use crate::{
             CURRENT_EXECUTION_PROFILE_SOURCE, MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators,
             MssqlExecutionProfiles,
         },
+        original::record_work,
         progress::reads::sql::{ProfileProjection, profiles_for},
     },
     rights,
@@ -127,7 +127,7 @@ fn record_texts<'a, Focus: StatementPayload>(
     fields: &mut DefinitionFields<'a, '_>,
 ) {
     fields.add_request("focus/original", &*point.focus);
-    current_work(fields, &point.statement, point.work.as_deref());
+    record_work(fields, &point.statement, point.work.as_deref());
     let MssqlExecutionProfiles::Observed { operators: MssqlExecutionOperators::Observed { nodes, .. }, .. } =
         &point.profiles
     else {

@@ -5,12 +5,11 @@ use crate::reads::Answers;
 use crate::{
     activity::reads::held::{participants::payloads, telemetry::statements::request_budget},
     capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
-    facts::definitions::current_work,
     local_source::Detail,
     reads::{
         Cost, DeclaredRecipe, NestedTexts, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
     },
-    request_work::original::MssqlCurrentRequestWorkObservation,
+    request_work::original::{MssqlCurrentRequestWorkObservation, record_work},
     rights,
     safety::{Admission, DeclaredSql},
 };
@@ -66,7 +65,7 @@ impl ReadRow for MssqlCurrentRequestWorkObservation {
     const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
         at: &["statement", "work/current_plan/plan"],
         asked: &[],
-        record: |point, fields| current_work(fields, &point.statement, Some(&point.work)),
+        record: |point, fields| record_work(fields, &point.statement, Some(&point.work)),
         mask: |point, _| point.redact(),
     });
     const SHARED: Shared = Shared::Never;

@@ -48,7 +48,6 @@ macro_rules! declare_datasets {
             WaitCounters,
             PlanCacheSummary,
             Tuning,
-            CurrentRequestMemory,
             QueryCompilation,
             CachedRuntime,
             CachedDefinitions,

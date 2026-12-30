@@ -129,7 +129,6 @@ where
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
             | Self::ConfiguredLogRateLimits(_)
-            | Self::ExecutionGrant(_)
             | Self::Queue(_)
             | Self::FileIo(_)
             | Self::MssqlTuningAutomaticOption(_)

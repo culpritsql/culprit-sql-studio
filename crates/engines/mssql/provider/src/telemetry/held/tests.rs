@@ -118,6 +118,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         | Reader::PagePopulation
         | Reader::PageWriters
         | Reader::ReadableSecondaryRecovery
+        | Reader::RequestMemory
         | Reader::TaskSpace
         | Reader::WorkerStarvation => unreachable!("the Provider Roster plays what it recorded"),
         Reader::ChangeCapture => frozen::change_capture(read).await,
@@ -140,7 +141,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::PoolSettings => frozen::pool_settings(read).await,
         Reader::Processors => frozen::processors(read).await,
         Reader::QueryPlan => frozen::query_plan(read).await,
-        Reader::RequestMemory => held(read, async |server| request_memory::script(read, server).await).await,
         Reader::Settings => frozen::settings(read).await,
     }
 }

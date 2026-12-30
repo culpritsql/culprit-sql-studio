@@ -12,7 +12,7 @@ use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::request_work::NativeRequestOrigin;
 use culprit_protocol::{
-    NativeReadContext,
+    DefinitionContentKind, DefinitionFields, NativeReadContext,
     request_work::{
         RequestWorkEvidence, RequestWorkPoint, redact_request_statement, request_work_key, valid_request_work_fields,
     },
@@ -130,6 +130,17 @@ pub struct MssqlCurrentRequestWork {
     /// Same current native plan token at request endpoints, independently of cache metadata availability.
     pub request_plan: Option<NativeIdentity>,
     pub current_plan: MssqlCurrentRequestPlan,
+}
+/// The text of the request and of the plan that it runs with, by where a row keeps them.
+pub(crate) fn record_work<'a>(
+    fields: &mut DefinitionFields<'a, '_>,
+    statement: &'a DefinitionPayload,
+    work: Option<&'a MssqlCurrentRequestWork>,
+) {
+    fields.add(DefinitionContentKind::Sql, "statement", statement);
+    if let Some(shown) = work.and_then(|work| work.current_plan.shown()) {
+        fields.add(DefinitionContentKind::Plan, "work/current_plan/plan", shown.plan);
+    }
 }
 impl MssqlCurrentRequestWork {
     pub fn is_valid(&self) -> bool {

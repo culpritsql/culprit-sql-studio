@@ -3,7 +3,7 @@
 use super::Admission;
 use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, query_memory, roster, sql};
 use crate::statement_texts;
-use held::{blocking, memory, participants};
+use held::{blocking, participants};
 
 pub(crate) fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<String> {
     [
@@ -83,25 +83,6 @@ fn request_fields(page_servers: &[Availability]) -> impl Iterator<Item = sql::Re
 /// It lacks the names that Query Store gives a running statement. No other read of the requests admits it.
 const SQL_SERVER_2012: sql::RequestFields =
     sql::RequestFields { page_server_reads: Availability::NotApplicable, statement_names: false };
-
-pub(crate) fn request_memory() -> Vec<String> {
-    let [database, instances @ ..] = memory::fields::Layout::declared_layouts();
-    let mut statements = Vec::new();
-    for described in [memory::sql::Described::Everybody, memory::sql::Described::Chosen] {
-        let of = |layout, identity, fields| memory::sql::observation(layout, identity, fields, described);
-        statements.extend(projections(|identity, fields| of(&database, identity, fields)));
-        let instances = instances.iter();
-        statements.extend(instances.map(|layout| of(layout, IdentityDetail::Endpoint, Availability::NotApplicable)));
-    }
-    statements.extend([
-        memory::sql::reservations(),
-        memory::fields::inventory_sql(false, false),
-        memory::fields::inventory_sql(true, false),
-        memory::fields::inventory_sql(true, true),
-        statement_texts::query(),
-    ]);
-    statements
-}
 
 /// Azure SQL Database is asked for the request in the plain form too. The proof around the read names the database.
 pub(crate) fn page_requests(admission: Admission, build: fn(IdentityDetail, Availability) -> String) -> Vec<String> {

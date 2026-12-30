@@ -37,7 +37,6 @@ use crate::resources::reads::numa_nodes;
 use crate::rights;
 use crate::safety::streams;
 use crate::safety::{Admission, DeclaredSql, Owner, activity, history, snapshot};
-use crate::scan::areas::request_memory;
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
@@ -359,50 +358,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(history::system_health()),
         },
         reader: Reader::Deadlocks,
-    },
-    CaptureRead {
-        id: "mssql.current-request-memory",
-        version: 9,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::CurrentRequestMemory)),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[sources::CURRENT_REQUEST_MEMORY.name],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(request_memory::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Activity),
-            statements: |_, _| Ok(activity::request_memory()),
-        },
-        reader: Reader::RequestMemory,
-    },
-    CaptureRead {
-        id: "mssql.focused-request-memory",
-        version: 10,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::RequestMemory),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[sources::CURRENT_REQUEST_MEMORY.name],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(request_memory::bounded_budget),
-        uses: Uses {
-            workers: AtMost(1),
-            data_reads: AtMost(40),
-            log_writes: AtMost(0),
-            memory_grants: AtMost(0),
-            at_high_cpu: None,
-        },
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Activity),
-            statements: |_, _| Ok(activity::request_memory()),
-        },
-        reader: Reader::RequestMemory,
     },
     CaptureRead {
         id: "mssql.settings",

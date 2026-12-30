@@ -83,14 +83,6 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             answered_by: None,
             read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
-        MssqlDataset::CurrentRequestMemory => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::RequestMeasurement),
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-        },
         MssqlDataset::QueryCompilation => DatasetFacts {
             streams: SAMPLES,
             plain_subject: PlainSubject::Any,

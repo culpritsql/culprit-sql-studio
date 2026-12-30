@@ -2,6 +2,7 @@
 //! These DMV rows are not an atomic snapshot. A native reservation is not proof that its current statement caused
 //! another request's wait, and absent/masked Resource Governor identifiers never become Azure pool identities.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-memory-grants-transact-sql
+mod declared;
 pub mod fields;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -9,6 +10,7 @@ pub mod focus;
 pub mod resource;
 pub mod sql;
 pub mod workload_group;
+pub use declared::{CurrentRequestMemory, FocusedRequestMemory};
 
 use super::{ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, IdentityDetail, rows};
 use crate::request_work::memory::NativeExecutionGrant;

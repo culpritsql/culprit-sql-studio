@@ -205,9 +205,11 @@ impl Lacks {
     }
 }
 
-/// Each right that a statement asks for with `HAS_PERMS_BY_NAME`, and the column that says whether the login has it.
+/// Each right that a statement asks for with `HAS_PERMS_BY_NAME`, and the column that says whether the login has it. A right
+/// that only decides which rows there are has no column.
 fn asked_rights(sql: &str) -> impl Iterator<Item = (&str, &str)> {
     sql.split("HAS_PERMS_BY_NAME(").skip(1).filter_map(|after| {
+        let after = after.split(" UNION ").next()?;
         let right = after.split('\'').skip(1).step_by(2).find(|right| right.starts_with("VIEW "))?;
         // The first name after a cast's own `AS bit`.
         let column = after.split(" AS ").skip(1).find(|name| !name.starts_with("bit)"))?;

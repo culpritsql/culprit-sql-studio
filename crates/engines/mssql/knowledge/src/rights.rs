@@ -100,6 +100,9 @@ pub const EVERY_OBJECT_OF_THE_SERVER: &str = "VIEW ANY DEFINITION";
 /// The audits of the server and their specifications. Azure SQL Database keeps its setting outside the database.
 pub const AUDITS: &[DeclaredRight] =
     &[DeclaredRight::on_platforms(EVERY_OBJECT_OF_THE_SERVER, &[SINCE_2022, BEFORE_2022, MANAGED_INSTANCE])];
+/// The limits that a workload group has for tempdb. Only SQL Server 2025 has them.
+pub const WORKLOAD_GROUP_LIMITS: &[DeclaredRight] =
+    &[DeclaredRight::on_platforms(EVERY_OBJECT_OF_THE_SERVER, &[SINCE_2022])];
 /// A login without this right isn't let into the database, whatever other rights it has.
 pub const DATABASE_ACCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("CONNECT")];
 /// Sessions, requests and their locks, and what one database has used.

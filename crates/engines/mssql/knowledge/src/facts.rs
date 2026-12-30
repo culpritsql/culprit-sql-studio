@@ -18,10 +18,7 @@ use crate::reads::{every_read, facts_of_reads, scopes_of_reads, selections_of_re
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::page_waits::PageWaitSnapshot;
 use crate::request_work::page_waits::focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
-use crate::request_work::{
-    memory::{ExecutionGrantObservation, RequestMemorySnapshot},
-    task_space::TaskSpaceSnapshot,
-};
+use crate::request_work::{memory::RequestMemorySnapshot, task_space::TaskSpaceSnapshot};
 use crate::resources::files::MssqlDatabaseFile;
 use crate::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead, MssqlInstanceResourceObservation};
 use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership};
@@ -65,7 +62,6 @@ use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext};
 
 mod catalog;
-pub(crate) mod definitions;
 pub mod pages;
 pub mod scan;
 pub mod selected;
@@ -175,7 +171,6 @@ macro_rules! declare_facts {
             HyperscaleLogComponent(Box<HyperscaleLogComponent>),
             MssqlCachedRuntime(Box<CachedStatementRuntime>),
             ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
-            ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
             Queue(QueueSample),
             FileIo(Box<FileIoCounters>),
 
@@ -455,7 +450,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::ExecutionGrant(grant) => definitions::request(fields, grant.request.as_ref()),
             Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
             Self::MssqlQueryCompilation(compilation) => fields.add(Sql, "statement", &compilation.statement),
             Self::MssqlCachedDefinition(definition) => {
@@ -586,7 +580,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::HyperscaleLogComponent(point) => point.key(),
             Self::MssqlCachedRuntime(runtime) => runtime.context.identity.row_name().map(RowName::into_text),
             Self::ConfiguredLogRateLimits(point) => point.key(),
-            Self::ExecutionGrant(grant) => grant.key(),
             Self::Queue(queue) => Ok(queue.kind.observation_key().into()),
             Self::FileIo(counters) => Ok(crate::resources::files::file_io_key(counters)),
             // A definition has its `definition_key`. The others aren't one row of a read.
@@ -725,7 +718,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
             | Self::ConfiguredLogRateLimits(_)
-            | Self::ExecutionGrant(_)
             | Self::Queue(_)
             | Self::FileIo(_)
             | Self::MssqlTuningAutomaticOption(_)
@@ -785,7 +777,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::ExecutionGrant(grant) => grant.redact_for_grammar(grammar),
             Self::MssqlExtendedEvent(obs) => obs.redact(),
             Self::MssqlQueryCompilation(compilation) => {
                 compilation.statement.redact_for_grammar(grammar);
@@ -1167,7 +1158,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::ConfiguredLogRateLimits(point) => {
                 source == crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE && point.is_valid()
             }
-            Self::ExecutionGrant(grant) => grant.source == source && grant.is_valid(),
             Self::Queue(queue) => source == queue.kind.source_id() && queue.is_valid(),
             Self::FileIo(counters) => source == crate::read_sources::resources::FILE_LATENCY.id && counters.is_valid(),
             // A definition answers `is_valid_definition`. The others aren't one row of a read.
