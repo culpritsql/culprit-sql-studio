@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_recipes::{CaptureRead, DECLARED};
 use crate::reads::{self, Tried};
 use Most::{AtMost, StatedNone, Unmeasured};
+use culprit_protocol::measured_cost;
 use std::collections::BTreeMap;
 
 /// From here on the check of the load calls the processor busy.
@@ -32,13 +33,13 @@ struct Read {
     at_high_cpu: Vec<Busy>,
 }
 
-/// Where and when a number was measured. Each one says it itself, because a later run measures only some reads again.
-#[derive(Debug, serde::Deserialize)]
-struct Origin {
-    server: String,
-    measured_on: String,
-    #[serde(rename = "emulated_cpu")]
-    _emulated_cpu: bool,
+impl Read {
+    fn entry(&self) -> measured_cost::Entry<'_> {
+        measured_cost::Entry {
+            statements: &self.statements,
+            answered: self.sizes.iter().map(|(size, cost)| (size.as_str(), cost.answered)).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -103,15 +104,8 @@ fn wrong(id: &str, uses: Uses, statements: &str, unmeasured: Option<&str>, read:
     if unmeasured.is_some() {
         return vec![format!("{id} says that nobody measured it, and measured_cost.json has its numbers")];
     }
-    if read.sizes.is_empty() {
-        return vec![format!("{id} has no numbers in measured_cost.json")];
-    }
-    if read.statements != statements {
-        return vec![format!("{id} sends other statements than those that were measured. Its own are {statements}")];
-    }
-    let without: Vec<_> = read.sizes.iter().filter(|(_, cost)| !cost.answered).map(|(size, _)| size.as_str()).collect();
-    if !without.is_empty() {
-        return vec![format!("{id} gave no answer at {}, so its numbers are no cost", without.join(" and "))];
+    if let Some(fault) = measured_cost::fault(id, statements, Some(&read.entry())) {
+        return vec![fault];
     }
     numbers(id, uses, |used| read.sizes.values().map(used).max())
 }
@@ -141,14 +135,7 @@ fn every_row_says_what_was_measured_and_nothing_else() {
 
 #[test]
 fn every_number_says_where_and_when_it_was_measured() {
-    let measured: serde_json::Value = serde_json::from_str(MEASURED).unwrap();
-    for (id, read) in measured["reads"].as_object().unwrap() {
-        let sizes = read["sizes"].as_object().into_iter().flat_map(|sizes| sizes.values());
-        for number in sizes.chain(read["at_high_cpu"].as_array().into_iter().flatten()) {
-            let origin: Origin = serde_json::from_value(number.clone()).unwrap_or_else(|error| panic!("{id}: {error}"));
-            assert!(!origin.server.is_empty() && origin.measured_on.len() == "2026-12-27".len(), "{id}: {origin:?}");
-        }
-    }
+    assert_eq!(measured_cost::without_an_origin(&serde_json::from_str(MEASURED).unwrap()), [""; 0]);
 }
 
 #[test]
@@ -186,7 +173,7 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
     let stopped = Read { sizes: stopped.into(), ..read("now") };
     assert_eq!(of(honest, Some(&stopped)), ["a gave no answer at large, so its numbers are no cost"]);
     let empty = Read { sizes: BTreeMap::new(), ..read("now") };
-    assert_eq!(of(honest, Some(&empty)), ["a has no numbers in measured_cost.json"]);
+    assert_eq!(of(honest, Some(&empty)), ["a has no numbers"]);
     let nobody = |uses, reason, read: Option<&Read>| wrong("a", uses, "now", Some(reason), read);
     assert_eq!(nobody(Uses::UNMEASURED, "only on Azure", None), [""; 0]);
     assert_eq!(nobody(honest, "only on Azure", None).len(), 4);

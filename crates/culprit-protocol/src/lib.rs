@@ -71,6 +71,8 @@ mod file_feed;
 mod fleet_lifecycle;
 mod incident_read;
 mod interactive_session;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod measured_cost;
 pub use interactive_session::{
     Session, SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget, SessionResourceUsage,
     SessionStatementContext,
