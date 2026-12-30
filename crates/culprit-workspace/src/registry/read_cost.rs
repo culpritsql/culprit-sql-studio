@@ -163,11 +163,12 @@ async fn subjects(settings: &Settings, recipe: &RecipeDescriptor) -> Result<Vec<
 
 /// What a finished read says about each of its sources. One with pages knows it only at the end.
 fn sources(description: &CollectionDescription, completion: Option<SourceCompletion>) -> Vec<StateSourceCoverage> {
-    match (completion, &description.observation) {
-        (Some(SourceCompletion::Snapshot { snapshot, .. }), _) | (_, SourceObservation::Snapshot { snapshot, .. }) => {
-            snapshot.sources.clone()
-        }
-        (_, SourceObservation::Activity { snapshot, .. }) => vec![snapshot.coverage.clone()],
+    if let Some(SourceCompletion::Snapshot { snapshot, .. }) = completion {
+        return snapshot.sources;
+    }
+    match &description.observation {
+        SourceObservation::Snapshot { snapshot, .. } => snapshot.sources.clone(),
+        SourceObservation::Activity { snapshot, .. } => vec![snapshot.coverage.clone()],
         _ => vec![],
     }
 }
@@ -228,7 +229,8 @@ async fn answer(
 }
 
 fn needs_another_release(error: Option<&Error>) -> bool {
-    matches!(error.and_then(|error| error.refusal.as_ref()), Some(SourceRefusal::UnapprovedRelease { .. }))
+    let refusal = error.and_then(Error::diagnostic).and_then(|found| found.refusal.as_ref());
+    matches!(refusal, Some(SourceRefusal::UnapprovedRelease { .. }))
 }
 
 #[tokio::test]
