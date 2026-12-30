@@ -47,13 +47,19 @@ def planted(size, stage, node="node"):
     # After a restart the node knows no statement and no ended query, and nobody else is connected.
     cold, busy, tables = stage == "cold", stage in BUSY, size["tables"]
     here = f"ysql-activity-{node}"
-    known = lambda records: len({record["data"]["key"]["session"]["id"] for record in records})
+    who = lambda records, does: len({record["data"]["key"]["session"]["id"] for record in records if does(record["data"])})
+    waits = lambda row: row.get("waiting_on_lock")
+    names_somebody = lambda row: waits(row) and (row.get("wait") or {}).get("owners")
     return {
-        "yugabyte.activity": [Planted(here, 0 if cold else size["sessions"] + busy * (size["waiting"] + 1), "sessions", known),
-                              Planted(here, busy * size["waiting"], "sessions that wait", rows_with(None, '"RPCWait"'), even_if_cut=True)],
+        "yugabyte.activity": [Planted(here, 0 if cold else size["sessions"] + busy * (size["waiting"] + 1), "sessions",
+                                      lambda records: who(records, bool)),
+                              # An incident opens from these, and it names the one who holds the row.
+                              Planted(here, busy * size["waiting"], "sessions that wait", lambda records: who(records, waits), even_if_cut=True),
+                              Planted(here, busy * size["waiting"], "sessions that name who holds the row", lambda records: who(records, names_somebody),
+                                      even_if_cut=True)],
         "yugabyte.statement-counters": postgres.statements("ysql-node-pg-stat-statements", 0 if cold else tables * size["shapes"],
                                                             None if cold else size.get("costliest")),
-        "yugabyte.settings": [Planted("pg_settings", 2, "settings", names(r'"(?:shared_buffers|max_connections)"'))],
+        "yugabyte.settings": [Planted("pg_settings", 3, "settings", names(r'"(?:max_connections|work_mem|plan_cache_mode)"'))],
         "yugabyte.tables": [Planted("pg_class", tables, "tables", names(r'"t_\d+"'))],
         "yugabyte.indexes": [Planted("pg_index", 2 * tables, "indexes", names(r'"t_\d+_(?:pkey|customer_state_idx)"'))],
         "yugabyte.operational": [
@@ -143,6 +149,15 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
  BEGIN PERFORM count(*) FROM (SELECT n FROM generate_series(1, 100000) n ORDER BY random()) s; RAISE 'the server did not end it';
  EXCEPTION WHEN configuration_limit_exceeded THEN NULL; END; END LOOP; END $$;""")
 
+    def waits(self):
+        """What the node itself says about its waits. Without it, nobody can tell a wrong plant from a read that misses something."""
+        return self.sql("""SELECT 'now: ' || concat_ws(' ', state, wait_event_type, wait_event) || ': ' || count(*) || ' sessions' FROM pg_stat_activity
+ WHERE backend_type = 'client backend' GROUP BY state, wait_event_type, wait_event UNION ALL
+(SELECT 'in the last minute: ' || concat_ws(' ', wait_event_component, wait_event_type, wait_event) || ': ' || count(*) || ' requests, the longest for ' || max(lasted)
+ FROM (SELECT wait_event_component, wait_event_type, wait_event, root_request_id, max(sample_time) - min(sample_time) AS lasted
+  FROM yb_active_session_history WHERE sample_time > now() - interval '1 minute' GROUP BY 1, 2, 3, 4) requests
+ GROUP BY wait_event_component, wait_event_type, wait_event ORDER BY max(lasted) DESC LIMIT 12);""")
+
     def node(self):
         return self.sql("SELECT replace(yb_get_local_tserver_uuid()::text, '-', '')")
 
@@ -189,6 +204,8 @@ def measure(server, harness, reads, rounds, keep):
                                           planted(server.size | {"costliest": server.costliest}, name, node)).items():
             found.setdefault(read, {})[name] = runs
             print(f"{read_cost.told(name, read, runs)}, {max(run['used'].get('node_cpu_ms') or 0 for run in runs)} ms on the node", flush=True)
+        if any(map(read_cost.why_not, sum((found[read].get(name, []) for read in some), []))):
+            print(server.waits(), flush=True)
         keep(found)
 
     for read in reads:
@@ -232,6 +249,7 @@ def rehearse(image, size, reads):
         server.grow()
         server.nobody_costs_nothing()
         measure(server, None, reads[:1], 1, lambda *_: None)
+        print(server.waits(), flush=True)
 
 
 def main():

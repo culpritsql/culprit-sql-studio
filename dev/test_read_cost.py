@@ -167,6 +167,12 @@ class YugabyteDB(unittest.TestCase):
         self.assertEqual([busy[name] for name in own], [1301, 300, 1, 2])
         self.assertEqual((cold["tables"], cold["nodes"], busy["sessions that wait"]), (100, 1, 200))
 
+    def test_only_a_session_that_waits_for_a_lock_counts_as_waiting_and_only_with_its_blocker_is_the_answer_whole(self):
+        row = lambda pid, waits, **wait: {"data": {"key": {"session": {"id": f"node:{pid}"}}, "waiting_on_lock": waits, "wait": {"native_type": "RPCWait: StorageFlush"} | wait}}
+        records = [row(1, None), row(2, False), row(3, True), row(4, True, owners=[{"session": "node:1"}])]
+        [there, waiting, named] = yugabyte.planted(yugabyte.SIZES["small"], "beside")["yugabyte.activity"]
+        self.assertEqual([one.seen(records) for one in (there, waiting, named)], [4, 2, 1])
+
     def test_one_size_has_more_sessions_than_an_answer_and_one_more_nodes_than_culprit_asks_one_by_one(self):
         self.assertGreater(yugabyte.SIZES["crowd"]["sessions"], 1000)
         self.assertGreater(yugabyte.SIZES["cluster"]["nodes"], 16)
