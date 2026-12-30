@@ -1632,6 +1632,16 @@ impl StateSourceCoverage {
         self.complete_scope && self.error_code.is_none() && self.stopped.is_none() && self.is_valid()
     }
 
+    /// Whether something is missing without a word about it. People would then take what is there for everything.
+    pub fn lacks_rows_without_a_reason(&self) -> bool {
+        let is_short = matches!(self.state, SourceState::Partial | SourceState::Unavailable);
+        let has_a_reason = self.stopped.is_some()
+            || self.error_code.is_some()
+            || self.first_rows_message().is_some()
+            || self.missing_rows_message().is_some();
+        is_short && !has_a_reason
+    }
+
     pub fn is_valid(&self) -> bool {
         let observed = match self.state {
             SourceState::Collected => self.records > 0 && self.complete_scope,
@@ -1747,6 +1757,23 @@ mod tests {
         assert_eq!(read_outcome(&point, 0, false).unwrap().state, SourceState::Partial);
         assert_eq!(read_outcome(&denied, 0, false).unwrap().state, SourceState::Unavailable);
         assert!(read_outcome(&empty, 1, true).is_err());
+    }
+
+    #[test]
+    fn a_part_is_silent_only_if_it_has_neither_a_stop_nor_an_error_nor_words_for_what_is_missing() {
+        let source = |state| StateSourceCoverage { state, ..StateSourceCoverage::observed("errors".into(), 3, false) };
+        assert!(source(SourceState::Partial).lacks_rows_without_a_reason());
+        assert!(source(SourceState::Unavailable).lacks_rows_without_a_reason());
+        for whole in [SourceState::Collected, SourceState::Empty, SourceState::NotApplicable] {
+            assert!(!source(whole).lacks_rows_without_a_reason(), "{whole:?}");
+        }
+        let cut = StateSourceCoverage { stopped: Some(CollectionStop::RowLimit), ..source(SourceState::Partial) };
+        let denied = StateSourceCoverage::unavailable("errors".into(), crate::ErrorCode::PermissionDenied, None);
+        let since = UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() };
+        let newest = source(SourceState::Partial).with_unread_log(Some(since));
+        for explained in [cut, denied, newest] {
+            assert!(!explained.lacks_rows_without_a_reason(), "{explained:?}");
+        }
     }
 
     #[test]
