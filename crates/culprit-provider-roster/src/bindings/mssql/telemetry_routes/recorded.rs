@@ -25,8 +25,10 @@ use culprit_mssql_provider::{
     native_test_support::scripted::recorded::{Asked, Lacks, Needed, Product, Recorded, provider},
 };
 use culprit_protocol::{
-    DefinitionFields, RecipePurpose, SampleHistoryHeader, activity::ACTIVITY_TEXTS,
-    collector_fleet::IntervalDiscoveryRequest, own_rows::OwnStateRow,
+    DefinitionFields, RecipePurpose, SampleHistoryHeader,
+    collector_fleet::IntervalDiscoveryRequest,
+    declared_reads::test_support::{is_at, texts_in},
+    own_rows::OwnStateRow,
 };
 use futures_util::FutureExt;
 use parts::{Seen, found_out};
@@ -360,50 +362,6 @@ fn keeps_its_promises(
     }
     let shown = serde_json::to_string(&shown).unwrap();
     assert!(!shown.contains(CUSTOMER_VALUE), "{on} shows a customer's value: {shown}");
-}
-
-/// Whether the declared place is this one. [`culprit_mssql::reads::NestedTexts`] says what the stars in it are.
-fn is_at(place: &str, pointer: &str) -> bool {
-    let mut found = pointer.split('/').skip(1);
-    for part in place.split('/') {
-        if part == "**" {
-            return ACTIVITY_TEXTS.contains(&found.collect::<Vec<_>>().join("/").as_str());
-        }
-        let fits = |at: &str| part == at || part == "*" && at.bytes().all(|digit| digit.is_ascii_digit());
-        if !found.next().is_some_and(fits) {
-            return false;
-        }
-    }
-    found.next().is_none()
-}
-
-/// Every text of the customer in the saved row. Each one says in its state whether it's there.
-fn texts_in(row: &Value) -> BTreeMap<String, &Value> {
-    fn walk<'a>(value: &'a Value, at: String, found: &mut BTreeMap<String, &'a Value>) {
-        match value {
-            Value::Object(fields) => {
-                let available = fields.contains_key("sha256") && fields.contains_key("redaction_version");
-                let unavailable = fields.len() == 2
-                    && fields.get("state").is_some_and(|state| state == "unavailable")
-                    && fields.contains_key("reason");
-                if available || unavailable {
-                    found.insert(at.clone(), value);
-                }
-                for (name, value) in fields {
-                    walk(value, format!("{at}/{name}"), found);
-                }
-            }
-            Value::Array(values) => {
-                for (position, value) in values.iter().enumerate() {
-                    walk(value, format!("{at}/{position}"), found);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut found = BTreeMap::new();
-    walk(row, String::new(), &mut found);
-    found
 }
 
 /// A login that lacks a right leaves a gap that names it. An empty list would look like a healthy server, and an error that

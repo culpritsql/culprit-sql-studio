@@ -16,8 +16,8 @@ use crate::{
     operations::reads::Kind,
     publication::LocalPointKind,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, ReadId, ReadRow, Recipe, Repeats, Shared, Texts,
-        WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, ForeignRow, ReadId, ReadRow, Recipe, Repeats, Shared,
+        Texts, WithoutRights,
     },
     safety::{Admission, DeclaredSql, Owner},
 };
@@ -116,16 +116,16 @@ impl FillsDataset for SuspectPages {
 /// What the server keeps about the damaged pages of a database, with the clock and the key of its own read.
 impl<Request, Source, Row> From<SuspectPageSample> for MssqlFact<Request, Source, Row> {
     fn from(sample: SuspectPageSample) -> Self {
-        Self::SuspectPages(Box::new(sample))
+        Self::SuspectPages(Box::new(sample.into()))
     }
 }
 
-impl ReadRow for SuspectPageSample {
+impl ReadRow for ForeignRow<SuspectPageSample> {
     const TEXTS: Texts<Self> = Texts::None;
     const SHARED: Shared = Shared::Never;
     const SCOPE: MeasurementScope = MeasurementScope::Database;
     fn key(&self) -> Result<String> {
-        Ok(self.key.clone())
+        Ok(self.0.key.clone())
     }
     fn is_valid(&self) -> bool {
         valid_sample(self)
@@ -619,7 +619,7 @@ pub(crate) fn explain_saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Re
         },
     };
     let rows = read.rows.iter().map(|row| match row.own()? {
-        MssqlFact::SuspectPages(sample) if row.sample.is_plain() => Ok(&**sample),
+        MssqlFact::SuspectPages(sample) if row.sample.is_plain() => Ok(&sample.0),
         _ => invalid(),
     });
     (READ.selected.section)(&READ.retain(description, rows, read.is_complete())?)

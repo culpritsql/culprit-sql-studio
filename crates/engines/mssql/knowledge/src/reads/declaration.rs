@@ -9,13 +9,14 @@ use crate::rights;
 use crate::row::NativeRow;
 use crate::safety::DeclaredSql;
 use crate::subject::Identity;
-use culprit_model::{GrammarProfile, MeasurementScope, Result, error::DeclaredRight, plan::DefinitionPayload};
+use culprit_model::error::DeclaredRight;
 use culprit_protocol::{
-    DatasetFields, DefinitionContentKind, DefinitionFields, RecipePurpose, recipes::RecipeSubject,
-    redact::FactShareDisposition, saved_scan::ScanUse,
+    DatasetFields, RecipePurpose,
+    declared_reads::{ReadId, ReadRow, Repeats},
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
 };
 use serde::{Serialize, de::DeserializeOwned};
-use std::{any::Any, marker::PhantomData};
 
 /// One read of SQL Server, whatever its form.
 pub trait DeclaredRecipe: Sized + Send + Sync + 'static {
@@ -40,23 +41,6 @@ pub trait Listed: DatasetRead {
     const NAME: DeclaredRead;
     const DATASET: DatasetFields<MssqlDataset>;
     fn into_fact<Request, Source, Row>(row: Self::Row) -> MssqlFact<Request, Source, Row>;
-}
-
-/// The name of a read in schedules, logs and incidents. It knows its read, so one recipe can't take what it doesn't say
-/// from another one.
-pub struct ReadId<Read> {
-    name: &'static str,
-    read: PhantomData<fn() -> Read>,
-}
-
-impl<Read> ReadId<Read> {
-    pub const fn new(name: &'static str) -> Self {
-        Self { name, read: PhantomData }
-    }
-
-    pub const fn name(&self) -> &'static str {
-        self.name
-    }
 }
 
 /// What a read asks, what it may spend and who may ask it.
@@ -86,18 +70,7 @@ pub struct Recipe<Read> {
 
 impl<Read> Recipe<Read> {
     pub(super) const fn is_sound(&self, selects: Selects) {
-        assert!(
-            matches!(self.purpose, RecipePurpose::Baseline) != matches!(self.repeats, Repeats::WhenAsked),
-            "a baseline says how often it repeats, and every other read only answers a question"
-        );
-        assert!(
-            match self.repeats {
-                Repeats::EverySeconds(_) => matches!(selects, Selects::Dataset(DatasetFields::Native(_))),
-                Repeats::AsForEveryEngine => !matches!(selects, Selects::Dataset(DatasetFields::Native(_))),
-                Repeats::WhenAsked => true,
-            },
-            "a read says itself how often it repeats if only SQL Server has its dataset"
-        );
+        self.repeats.assert_fits(self.purpose, matches!(selects, Selects::Dataset(DatasetFields::Native(_))));
         assert!(
             matches!(self.without_rights, WithoutRights::ObjectsHidden) == name(self.rights, rights::EVERY_OBJECT),
             "a read of objects declares the right to see them, and only such a read says that they can be hidden"
@@ -206,26 +179,6 @@ pub enum Lacking {
     ServerOf(&'static str),
 }
 
-/// How long a capture stands for the present state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Repeats {
-    /// A new connection reads it by itself, and again after this time.
-    EverySeconds(u32),
-    /// The same, but the dataset isn't SQL Server's own, so a collector reads it equally often on every engine.
-    AsForEveryEngine,
-    /// Only for the question that asked for it.
-    WhenAsked,
-}
-
-impl Repeats {
-    pub(crate) const fn seconds(self) -> Option<u32> {
-        match self {
-            Self::EverySeconds(seconds) => Some(seconds),
-            Self::AsForEveryEngine | Self::WhenAsked => None,
-        }
-    }
-}
-
 /// Whether a saved row counts without the process of the server that it came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Process {
@@ -233,65 +186,6 @@ pub enum Process {
     Required,
     /// The capture names the process if the server says it, which Azure SQL Database doesn't.
     IfKnown,
-}
-
-/// One row of a capture. A row that holds a request is one for every request type of a host.
-pub trait ReadRow: Sized + 'static {
-    const TEXTS: Texts<Self>;
-    const SHARED: Shared;
-    /// What one row is about, the server or the database.
-    const SCOPE: MeasurementScope;
-    /// Tells the row from the others of its capture, and finds the same one in the next capture.
-    fn key(&self) -> Result<String>;
-    fn is_valid(&self) -> bool;
-}
-
-/// The customer's own texts in a row. Everybody sees names, IDs, states, clocks and counts.
-pub enum Texts<Row: 'static> {
-    None,
-    Masked(&'static [MaskedText<Row>]),
-    /// The row has a request, a list or a plan with texts, so each row has them at other places.
-    Nested(NestedTexts<Row>),
-}
-
-#[cfg(any(test, feature = "native-test-support"))]
-impl<Row> Texts<Row> {
-    /// Every place that a saved row can have one at, also those that only repeat the question.
-    pub(super) fn places(&self) -> Vec<&'static str> {
-        match self {
-            Self::None => Vec::new(),
-            Self::Masked(texts) => texts.iter().map(|text| text.at).collect(),
-            Self::Nested(texts) => [texts.at, texts.asked].concat(),
-        }
-    }
-}
-
-/// The archive keeps the text by itself, and the row keeps its place. Both are declared with how it's masked.
-pub struct MaskedText<Row> {
-    pub kind: DefinitionContentKind,
-    /// Where it is in the saved row.
-    pub at: &'static str,
-    /// `None` if this row has none.
-    pub text: fn(&Row) -> Option<&DefinitionPayload>,
-    pub mask: fn(&mut Row, &GrammarProfile),
-}
-
-pub struct NestedTexts<Row> {
-    /// Every place that a saved row can have one at. A `*` is a position in a list, and `**` is wherever a request keeps the
-    /// text of its statement or batch.
-    pub at: &'static [&'static str],
-    /// Those that the read itself leaves empty. The row repeats the request of the question as the poll saw it, and a poll
-    /// reads no text. Or another read has the text.
-    pub asked: &'static [&'static str],
-    pub record: for<'a> fn(&'a Row, &mut DefinitionFields<'a, '_>),
-    pub mask: fn(&mut Row, &GrammarProfile),
-}
-
-/// Who sees the rows outside the archive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shared {
-    /// Nobody. A report that is given away has what a check or a section made of them.
-    Never,
 }
 
 /// What a point read is about. Its owner proved itself, and the server has room for the read.
@@ -330,80 +224,5 @@ impl Asked<'_> {
 
     pub fn is_a_pool(&self) -> bool {
         matches!(self.owner, Identity::PoolServed(_))
-    }
-}
-
-/// A declared row without its type, for the places that hold one of any read.
-pub(crate) trait AnyRow {
-    fn row_key(&self) -> Result<String>;
-    fn is_valid_row(&self) -> bool;
-    fn scope(&self) -> MeasurementScope;
-    fn disposition(&self) -> FactShareDisposition;
-    fn record_texts<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>);
-    fn mask_texts(&mut self, grammar: &GrammarProfile);
-    fn as_any(&self) -> &dyn Any;
-    #[cfg(any(test, feature = "native-test-support"))]
-    fn places(&self) -> Vec<&'static str>;
-    /// Those of them that only repeat the question.
-    #[cfg(any(test, feature = "native-test-support"))]
-    fn asked_places(&self) -> &'static [&'static str];
-}
-
-impl<Row: ReadRow> AnyRow for Row {
-    fn row_key(&self) -> Result<String> {
-        ReadRow::key(self)
-    }
-
-    fn is_valid_row(&self) -> bool {
-        ReadRow::is_valid(self)
-    }
-
-    fn scope(&self) -> MeasurementScope {
-        Row::SCOPE
-    }
-
-    fn disposition(&self) -> FactShareDisposition {
-        match Row::SHARED {
-            Shared::Never => FactShareDisposition::OutsideSnapshot,
-        }
-    }
-
-    fn record_texts<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
-        match Row::TEXTS {
-            Texts::None => {}
-            Texts::Masked(texts) => {
-                for MaskedText { kind, at, text, .. } in texts {
-                    if let Some(text) = text(self) {
-                        fields.add(*kind, at, text);
-                    }
-                }
-            }
-            Texts::Nested(texts) => (texts.record)(self, fields),
-        }
-    }
-
-    fn mask_texts(&mut self, grammar: &GrammarProfile) {
-        match Row::TEXTS {
-            Texts::None => {}
-            Texts::Masked(texts) => texts.iter().for_each(|text| (text.mask)(self, grammar)),
-            Texts::Nested(texts) => (texts.mask)(self, grammar),
-        }
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    #[cfg(any(test, feature = "native-test-support"))]
-    fn places(&self) -> Vec<&'static str> {
-        Row::TEXTS.places()
-    }
-
-    #[cfg(any(test, feature = "native-test-support"))]
-    fn asked_places(&self) -> &'static [&'static str] {
-        match Row::TEXTS {
-            Texts::None | Texts::Masked(_) => &[],
-            Texts::Nested(texts) => texts.asked,
-        }
     }
 }

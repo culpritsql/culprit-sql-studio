@@ -91,7 +91,8 @@ async fn fail(outbox: &mut Outbox, server: &str) {
         }),
     };
     let key = event.key().unwrap();
-    let row = Observation::engine_sample(NATIVE_FAILURES, key, MssqlFact::MssqlExtendedEvent(Box::new(event)).into());
+    let row =
+        Observation::engine_sample(NATIVE_FAILURES, key, MssqlFact::MssqlExtendedEvent(Box::new(event.into())).into());
     captured_fixture(outbox, source, vec![TelemetryRecord::Operational(row)]).await;
     diagnose(outbox, CollectionSubject::Shared { resource }).await;
 }

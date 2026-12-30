@@ -26,9 +26,6 @@ impl Tried {
     }
 }
 
-/// Every text of a customer in a recording has this value in it. The tests look for it where it must no longer be.
-pub const CUSTOMER_VALUE: &str = "value of a customer";
-
 /// The number that the database has in a recording, and in the object that a selected read asks about.
 pub const RECORDED_DATABASE: i64 = 7;
 

@@ -222,24 +222,10 @@ fn export_engine_declarations() {
 fn export_rows_of_reads(config: &ts_rs::Config, directory: &std::path::Path) {
     // The table names the request of a host like this. A binding is the same for each of them.
     use crate::activity::MssqlActivityPoint as Request;
-    use std::{any::type_name, collections::BTreeSet};
-    use ts_rs::{TS, TypeVisitor};
+    use culprit_protocol::declared_reads::test_support::contracts::Export;
+    use ts_rs::TypeVisitor;
 
-    struct Export<'a> {
-        config: &'a ts_rs::Config,
-        files: BTreeSet<String>,
-    }
-    impl TypeVisitor for Export<'_> {
-        fn visit<T: TS + 'static + ?Sized>(&mut self) {
-            let own = type_name::<T>().starts_with(concat!(env!("CARGO_CRATE_NAME"), "::"));
-            let Some(file) = T::output_path().filter(|_| own) else { return };
-            if self.files.insert(file.to_str().unwrap().to_owned()) {
-                T::export(self.config).unwrap();
-                T::visit_dependencies(self);
-            }
-        }
-    }
-    let mut export = Export { config, files: BTreeSet::new() };
+    let mut export = Export::of(env!("CARGO_CRATE_NAME"), config);
     macro_rules! visit_rows {
         (
             forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
@@ -256,5 +242,5 @@ fn export_rows_of_reads(config: &ts_rs::Config, directory: &std::path::Path) {
         };
     }
     crate::reads::every_read! { visit_rows }
-    std::fs::write(directory.join("rows-of-reads.json"), serde_json::to_vec(&export.files).unwrap()).unwrap();
+    export.finish(directory);
 }

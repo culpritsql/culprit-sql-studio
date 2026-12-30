@@ -12,21 +12,25 @@
 mod declaration;
 #[cfg(any(test, feature = "native-test-support"))]
 mod fixture;
+mod foreign_row;
 mod own;
 mod paged;
 mod point;
 mod saved;
 pub(crate) mod selected;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub use culprit_protocol::declared_reads::test_support::CUSTOMER_VALUE;
+pub use culprit_protocol::declared_reads::{MaskedText, NestedTexts, ReadId, ReadRow, Repeats, Shared, Texts};
 pub use declaration::{
-    Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, MaskedText, NestedTexts, PartWithRights,
-    Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
+    Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, PartWithRights, Process, Recipe, Saved,
+    WithoutRights,
 };
 #[cfg(any(test, feature = "native-test-support"))]
 pub use fixture::{
-    Answers, CUSTOMER_VALUE, ONE_ROW_A_PAGE, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal, on_version,
-    recorded_version, refused,
+    Answers, ONE_ROW_A_PAGE, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal, on_version, recorded_version, refused,
 };
+pub use foreign_row::ForeignRow;
 pub use own::{Captures, CapturesOf, FillsDataset, OwnRead};
 pub use paged::{PageOpening, Paged, PagedRead, PagesOfOneOwner};
 pub use point::{Found, Point, PointRead, Proof, RowsFrame, one_statement};
@@ -35,7 +39,7 @@ pub use selected::{
     Target, original,
 };
 
-pub(crate) use declaration::AnyRow;
+pub(crate) use culprit_protocol::declared_reads::AnyRow;
 pub(crate) use saved::may_hold;
 pub(crate) use selected::{AnyScope, is_of, lent};
 
@@ -140,7 +144,7 @@ macro_rules! every_read {
                 DatabasePerformanceCounters
                     = crate::resources::reads::performance::database::DatabasePerformanceCounters => ;
                 SuspectPages = crate::suspect_pages::SuspectPages
-                    => SuspectPages(crate::suspect_pages::SuspectPageSample);
+                    => SuspectPages(crate::reads::ForeignRow<crate::suspect_pages::SuspectPageSample>);
                 Cdc = crate::operations::reads::cdc::ChangeDataCapture
                     => MssqlCdc(crate::operations::cdc::MssqlCdcObservation);
                 ChangeFeed = crate::operations::reads::change_feed::ChangeFeed
@@ -163,10 +167,10 @@ macro_rules! every_read {
                 crate::activity::reads::held::current_request_work::CurrentRequestWork
                     => CurrentRequestWork(crate::request_work::original::MssqlCurrentRequestWorkObservation);
                 crate::activity::reads::held::readable_secondary_recovery::ReadableSecondaryRecovery
-                    => ReadableSecondaryRecovery(culprit_protocol::secondary_recovery::SecondaryRecoveryPoint<
+                    => ReadableSecondaryRecovery(crate::reads::ForeignRow<culprit_protocol::secondary_recovery::SecondaryRecoveryPoint<
                         culprit_protocol::activity::ActivityRequestFocus<Request>,
                         crate::replication::recovery::MssqlRecoveryEndpoint
-                    >);
+                    >>);
                 crate::activity::reads::held::compiler_admission::SharedCompilerAdmission => ;
                 crate::activity::reads::held::memory::FocusedRequestMemory => ;
                 crate::activity::reads::held::page_targets::PageWaitTasks => ;
@@ -193,7 +197,7 @@ macro_rules! every_read {
                 crate::replication::reads::Replication => ;
                 crate::resources::reads::history::pool::settings::PoolSettings => ;
                 crate::native_failures::reads::NativeFailures
-                    => MssqlExtendedEvent(culprit_mssql_portable::plan::MssqlExtendedEventObservation);
+                    => MssqlExtendedEvent(crate::reads::ForeignRow<culprit_mssql_portable::plan::MssqlExtendedEventObservation>);
                 crate::native_failures::reads::DatabaseNativeFailures => ;
                 crate::plan_cache::reads::capture::statement_plans::StatementPlans
                     => MssqlStatementPlan(crate::plan_cache::definitions::MssqlStatementPlan);
@@ -328,7 +332,7 @@ macro_rules! declare_reads {
 
         impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<RequestPoint<Session, Lock>, Source, Row> {
             /// The row, if a read has such ones. A scan has others.
-            pub(crate) fn read_row(&self) -> Option<&dyn declaration::AnyRow> {
+            pub(crate) fn read_row(&self) -> Option<&dyn AnyRow> {
                 match self {
                     $(Self::$fact(row) => Some(&**row),)*
                     $(Self::$common_fact(row) => Some(&**row),)*
@@ -339,7 +343,7 @@ macro_rules! declare_reads {
                 }
             }
 
-            pub(crate) fn read_row_mut(&mut self) -> Option<&mut dyn declaration::AnyRow> {
+            pub(crate) fn read_row_mut(&mut self) -> Option<&mut dyn AnyRow> {
                 match self {
                     $(Self::$fact(row) => Some(&mut **row),)*
                     $(Self::$common_fact(row) => Some(&mut **row),)*

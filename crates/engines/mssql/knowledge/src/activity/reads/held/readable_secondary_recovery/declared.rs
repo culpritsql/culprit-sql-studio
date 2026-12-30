@@ -8,8 +8,8 @@ use crate::{
     local_source::Detail,
     platform::ENGINE_EDITION_ENTERPRISE,
     reads::{
-        Cost, DeclaredRecipe, Lacking, NestedTexts, OwnRead, PartWithRights, ReadId, ReadRow, Recipe, Repeats, Shared,
-        Texts, WithoutRights,
+        Cost, DeclaredRecipe, ForeignRow, Lacking, NestedTexts, OwnRead, PartWithRights, ReadId, ReadRow, Recipe,
+        Repeats, Shared, Texts, WithoutRights,
     },
     replication::{
         LAYOUT, availability_sql_for_scope,
@@ -84,7 +84,7 @@ impl OwnRead for ReadableSecondaryRecovery {
 }
 
 impl<Session: RequestSession, Lock: ActivityLock> ReadRow
-    for SecondaryRecoveryPoint<ActivityRequestFocus<RequestPoint<Session, Lock>>, MssqlRecoveryEndpoint>
+    for ForeignRow<SecondaryRecoveryPoint<ActivityRequestFocus<RequestPoint<Session, Lock>>, MssqlRecoveryEndpoint>>
 {
     const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
         at: &[],
@@ -95,9 +95,9 @@ impl<Session: RequestSession, Lock: ActivityLock> ReadRow
     const SHARED: Shared = Shared::Never;
     const SCOPE: MeasurementScope = MeasurementScope::Database;
     fn key(&self) -> Result<String> {
-        self.key()
+        self.0.key()
     }
     fn is_valid(&self) -> bool {
-        self.is_valid()
+        self.0.is_valid()
     }
 }

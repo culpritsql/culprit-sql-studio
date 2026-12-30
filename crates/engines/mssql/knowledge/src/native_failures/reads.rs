@@ -10,7 +10,8 @@ use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, INSTANCE_RESOURCE_EDITI
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Cost, DeclaredRecipe, MaskedText, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
+    Cost, DeclaredRecipe, ForeignRow, MaskedText, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared, Texts,
+    WithoutRights,
 };
 use crate::rights;
 use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text, text};
@@ -119,7 +120,7 @@ impl OwnRead for DatabaseNativeFailures {
     const READER: Reader = Reader::NativeFailures;
 }
 
-impl ReadRow for MssqlExtendedEventObservation {
+impl ReadRow for ForeignRow<MssqlExtendedEventObservation> {
     const TEXTS: Texts<Self> = Texts::Masked(&[MaskedText {
         kind: DefinitionContentKind::Sql,
         at: "statement",
@@ -130,10 +131,10 @@ impl ReadRow for MssqlExtendedEventObservation {
     const SHARED: Shared = Shared::Never;
     const SCOPE: MeasurementScope = MeasurementScope::Server;
     fn key(&self) -> Result<String> {
-        self.key()
+        self.0.key()
     }
     fn is_valid(&self) -> bool {
-        self.is_valid()
+        self.0.is_valid()
     }
 }
 
