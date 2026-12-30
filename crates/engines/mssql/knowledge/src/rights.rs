@@ -63,6 +63,9 @@ macro_rules! rights {
     (@ pooled $beside:literal) => {
         DeclaredRight::on_platforms(concat!("##MS_ServerStateReader##", $beside), POOLED)
     };
+    (@ pooled_performance $beside:literal) => {
+        DeclaredRight::on_platforms(concat!("##MS_ServerPerformanceStateReader##", $beside), POOLED)
+    };
 }
 
 const fn of_objects<const N: usize>(state: &[DeclaredRight]) -> [DeclaredRight; N] {
@@ -136,8 +139,16 @@ pub const SERVER_STATE_AND_DEFINITION: &[DeclaredRight] =
 /// whole server. Every other one shows it with what a read of the indexes needs anyway.
 pub const INDEX_USE: &[DeclaredRight] = rights!([pooled] "");
 
+/// What a read of one database misses in a pool, where the state of the server is for a role on the server only.
+pub const SERVER_STATE_IN_A_POOL: &[DeclaredRight] = rights!([pooled] "");
 /// The transactions of the sessions that a login may see. Only a pool keeps them from a login that sees the sessions.
-pub const TRANSACTIONS: &[DeclaredRight] = rights!([pooled] "");
+pub const TRANSACTIONS: &[DeclaredRight] = SERVER_STATE_IN_A_POOL;
+
+/// The row versions that the database keeps for itself. In a pool either role does, because the second one contains the
+/// first. Microsoft's list of the roles on Azure SQL Database has only the second one.
+pub const PERSISTENT_VERSIONS: &[DeclaredRight] =
+    rights!([boxed_2022 older_or_managed azure pooled_performance pooled] "");
+pub const PERSISTENT_VERSIONS_IN_A_POOL: &[DeclaredRight] = rights!([pooled_performance pooled] "");
 
 /// When the server of a database started. In a pool, or in one of the smallest tiers, it shows that only with a right on the
 /// whole server. Every other database shows it with what a read needs anyway.

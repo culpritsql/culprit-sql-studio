@@ -7,14 +7,18 @@ use super::{scheduled::capture, *};
 use crate::mssql::MssqlFact;
 use asked::request;
 use culprit_core::facts::EngineFact;
-use culprit_model::{Error, SourceState, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
+use culprit_model::{Error, Source, SourceState, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
 use culprit_mssql::{
-    reads::{CUSTOMER_VALUE, PagedRead, PointRead, RECORDED_DATABASE, ReadVisitor, SelectedRead, Tried},
+    reads::{
+        CUSTOMER_VALUE, Hidden, PagedRead, PartWithRights, PointRead, RECORDED_DATABASE, ReadVisitor, SelectedRead,
+        Tried,
+    },
     session::stops_remaining_reads,
+    sources,
 };
 use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
-    native_test_support::scripted::recorded::{Asked, Lacks, Needed, Recorded},
+    native_test_support::scripted::recorded::{Asked, Lacks, Needed, Product, Recorded},
 };
 use culprit_protocol::{
     DefinitionFields, RecipePurpose, SampleHistoryHeader, activity::ACTIVITY_TEXTS,
@@ -477,6 +481,70 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
     }
     assert!(withheld > 0, "no read of the table needs a right");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a database in an elastic pool shows only to a role on the server, as Microsoft's page of each view says. It's the
+/// same on Basic, S0 and S1.
+static CLOSED_IN_A_POOL: PartWithRights = PartWithRights {
+    rights: &[],
+    hides: &[
+        Hidden::View("sys.dm_db_log_space_usage"),
+        Hidden::View("sys.dm_os_tasks"),
+        Hidden::View("sys.dm_tran_session_transactions"),
+        Hidden::View("sys.dm_tran_persistent_version_store_stats"),
+    ],
+    lacks: &[],
+};
+
+#[tokio::test]
+async fn in_a_pool_a_login_with_rights_on_the_database_alone_misses_four_sources_and_learns_the_role() {
+    const READER: &str = "##MS_ServerStateReader##";
+    const PERFORMANCE_READER: &str = "##MS_ServerPerformanceStateReader##";
+    let lacks = Lacks { right: READER.into(), needed: Needed::ByParts(vec![&CLOSED_IN_A_POOL]), has: vec![] };
+    let closed = [
+        ("mssql.cleanup", vec![&sources::OPEN_TRANSACTIONS, &sources::PERSISTENT_VERSION_STORE]),
+        (
+            "mssql.operational",
+            vec![
+                &sources::LOG_CAPACITY,
+                &sources::WORKER_QUEUE,
+                &sources::OPEN_TRANSACTIONS,
+                &sources::PERSISTENT_VERSION_STORE,
+            ],
+        ),
+    ];
+    for (id, closed) in closed {
+        let (read, servers) = recorded().find(|(read, _)| read.id == id).unwrap();
+        let pools: Vec<_> = servers.into_iter().filter(|server| server.product == Product::ElasticPool).collect();
+        assert!(!pools.is_empty(), "{id}");
+        for (server, opened_by) in opened(read, &pools) {
+            let request = request(read, server).await;
+            let whole = play(read, &request, (server, opened_by), None).await.answer.unwrap();
+            let (capture, records) = play(read, &request, (server, opened_by), Some(&lacks)).await.answer.unwrap();
+            let seen = self::sources(&capture);
+            for ((name, source), (_, before)) in seen.iter().zip(self::sources(&whole.0)) {
+                let source = source.unwrap();
+                if !closed.iter().any(|closed| closed.name == *name) {
+                    assert_eq!(Some(source), before, "{id}: {name} needs no role");
+                    continue;
+                }
+                assert_eq!((source.state, source.complete_scope), (SourceState::Unavailable, false), "{id}: {name}");
+                let told = source.missing_rows_message().unwrap().render();
+                assert!(told.contains(READER), "{id}: {told}");
+                let either_does = *name == sources::PERSISTENT_VERSION_STORE.name;
+                assert_eq!(told.contains(PERFORMANCE_READER), either_does, "{id}: {told}");
+            }
+            let has_a_row = |source: &Source, records: &[TelemetryRecord]| {
+                records.iter().any(
+                    |record| matches!(record, TelemetryRecord::Operational(row) if row.source.as_str() == source.name),
+                )
+            };
+            for source in &closed {
+                assert!(has_a_row(source, &whole.1) && !has_a_row(source, &records), "{id}: {}", source.name);
+            }
+            assert_eq!(whole.1.len() - records.len(), closed.len(), "{id}: every other row is there");
+        }
+    }
 }
 
 /// They leave out what the login may not see.

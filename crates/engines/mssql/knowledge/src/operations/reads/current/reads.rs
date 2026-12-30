@@ -5,7 +5,9 @@ use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::operations::reads::{Kind, cleanup, log, queues};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{
+    Cost, DeclaredRecipe, Hidden, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+};
 use crate::resources::performance::{CounterRead, counter_query};
 use crate::resources::reads::{
     memory_clerks, processors, schedulers, storage_io, tempdb_metadata_memory as tempdb_metadata,
@@ -29,11 +31,20 @@ impl DeclaredRecipe for DatabaseOperational {
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
         // Only Azure SQL Database is asked for its sequences here.
-        parts: &[PartWithRights {
-            rights: &[DeclaredRight::on_platforms(rights::EVERY_OBJECT, &[rights::AZURE])],
-            hides: &[],
-            lacks: &[Lacking::RowsOf(sources::SEQUENCE_CAPACITY.name)],
-        }],
+        parts: &[
+            PartWithRights {
+                rights: &[DeclaredRight::on_platforms(rights::EVERY_OBJECT, &[rights::AZURE])],
+                hides: &[],
+                lacks: &[Lacking::RowsOf(sources::SEQUENCE_CAPACITY.name)],
+            },
+            PartWithRights {
+                rights: rights::SERVER_STATE_IN_A_POOL,
+                hides: &[Hidden::View("sys.dm_db_log_space_usage"), Hidden::View("sys.dm_os_tasks")],
+                lacks: &[Lacking::RowsOf(sources::LOG_CAPACITY.name), Lacking::RowsOf(sources::WORKER_QUEUE.name)],
+            },
+            cleanup::OPEN_TRANSACTIONS_IN_A_POOL,
+            cleanup::PERSISTENT_VERSIONS_IN_A_POOL,
+        ],
         limit: CaptureLimit::Inclusive(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,

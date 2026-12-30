@@ -11,7 +11,9 @@ use crate::operations::reads::{open_transactions, version_store};
 use crate::operations::transactions::{MssqlCleanupHorizon, oldest_open_transaction};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{
+    Cost, DeclaredRecipe, Hidden, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+};
 use crate::resources::sample::{ResourcePoint, ResourceSample};
 use crate::rights;
 use crate::row::invalid_data;
@@ -33,6 +35,23 @@ use culprit_protocol::{
 /// What holds old row versions back, and how much room they take.
 pub struct Cleanup;
 
+/// The other sources still answer a login that has no role on the server.
+pub(crate) const OPEN_TRANSACTIONS_IN_A_POOL: PartWithRights = PartWithRights {
+    rights: rights::TRANSACTIONS,
+    hides: &[
+        Hidden::View("sys.dm_tran_active_transactions"),
+        Hidden::View("sys.dm_tran_database_transactions"),
+        Hidden::View("sys.dm_tran_session_transactions"),
+        Hidden::View("sys.dm_tran_active_snapshot_database_transactions"),
+    ],
+    lacks: &[Lacking::RowsOf(sources::OPEN_TRANSACTIONS.name)],
+};
+pub(crate) const PERSISTENT_VERSIONS_IN_A_POOL: PartWithRights = PartWithRights {
+    rights: rights::PERSISTENT_VERSIONS_IN_A_POOL,
+    hides: &[Hidden::View("sys.dm_tran_persistent_version_store_stats")],
+    lacks: &[Lacking::RowsOf(sources::PERSISTENT_VERSION_STORE.name)],
+};
+
 impl DeclaredRecipe for Cleanup {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.cleanup"),
@@ -42,7 +61,7 @@ impl DeclaredRecipe for Cleanup {
         editions: crate::platform::CATALOG_EDITIONS,
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
-        parts: &[],
+        parts: &[OPEN_TRANSACTIONS_IN_A_POOL, PERSISTENT_VERSIONS_IN_A_POOL],
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
@@ -337,7 +356,7 @@ impl FrozenDeclaration for Capture {
                     coverage
                 }
                 Ok(None) => StateSourceCoverage::not_applicable(source),
-                Err(error) => crate::session::source_failure(source, error, crate::rights::STATE)?,
+                Err(error) => crate::session::source_failure(source, error, family.source().needs)?,
             };
             sources.push(coverage);
         }

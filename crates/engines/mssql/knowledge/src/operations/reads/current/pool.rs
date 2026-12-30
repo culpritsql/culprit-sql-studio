@@ -58,7 +58,7 @@ pub(super) async fn read(
     before: &Context,
     budget: &CollectionBudget,
 ) -> Result<OperationalFrame> {
-    let mut rows = Populations::new(budget.max_snapshot_rows, RIGHTS);
+    let mut rows = Populations::new(budget.max_snapshot_rows, Some(RIGHTS));
     let mut sources = Vec::new();
     for family in FAMILIES {
         let Some(_) = before.scope.observed() else {

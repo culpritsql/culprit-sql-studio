@@ -62,12 +62,8 @@ impl Capture {
         Ok((coverage, rows.batches))
     }
     fn populations(&self) -> Result<Populations> {
-        let rights = if subject::is_shared(&self.subject)? {
-            reads::InstanceOperational::RECIPE.rights
-        } else {
-            reads::DatabaseOperational::RECIPE.rights
-        };
-        Ok(Populations::new(self.budget.max_snapshot_rows, rights))
+        let of_server = subject::is_shared(&self.subject)?.then_some(reads::InstanceOperational::RECIPE.rights);
+        Ok(Populations::new(self.budget.max_snapshot_rows, of_server))
     }
     fn admit_profile(&self, owner: &subject::Identity) -> Result<()> {
         let Some(profile @ ActivityBinding::Builtin(_)) = &self.profile else {
@@ -190,11 +186,11 @@ fn name_process(
 struct Populations {
     batches: Vec<OperationalBatch>,
     remaining: usize,
-    /// What a login needs for the state of this owner.
-    rights: &'static [DeclaredRight],
+    /// What a login needs for everything about a whole server. In one database each source has its own.
+    rights: Option<&'static [DeclaredRight]>,
 }
 impl Populations {
-    fn new(limit: u32, rights: &'static [DeclaredRight]) -> Self {
+    fn new(limit: u32, rights: Option<&'static [DeclaredRight]>) -> Self {
         Self { batches: vec![], remaining: limit as usize, rights }
     }
     /// Without room for another row the group that comes next stays unread. The groups before it keep their rows.
@@ -211,13 +207,14 @@ impl Populations {
         result: Result<Option<OperationalBatch>>,
     ) -> Result<StateSourceCoverage> {
         let source = family.source().name.to_owned();
+        let rights = self.rights.unwrap_or(family.source().needs);
         match result {
             Ok(None) => Ok(StateSourceCoverage::not_applicable(source)),
             Ok(Some(batch)) => match batch.validate() {
                 Ok(()) => self.push(batch),
-                Err(error) => source_failure(source, error, self.rights),
+                Err(error) => source_failure(source, error, rights),
             },
-            Err(error) => source_failure(source, error, self.rights),
+            Err(error) => source_failure(source, error, rights),
         }
     }
     fn push(&mut self, batch: OperationalBatch) -> Result<StateSourceCoverage> {
