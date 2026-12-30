@@ -26,7 +26,11 @@ const LOCK_WAITS: LockWaits = LockWaits::Hidden;
 /// |---|---|---|
 /// | 143, 2 | 51 | 2.8 |
 /// | 283, 22 | 127 to 233 | 7.7 |
-const COLUMNS: ViewColumns = ViewColumns { query_id: false, user_names: UserNames::LookedUp };
+///
+/// Its history of samples gives a process that works a name of its own, and the view shows that name as a wait.
+/// <https://docs.yugabyte.com/stable/launch-and-manage/monitor-and-alert/active-session-history-monitor/>
+const COLUMNS: ViewColumns =
+    ViewColumns { query_id: false, user_names: UserNames::LookedUp, works: Some("OnCpu_Active") };
 
 /// `compatibility` is the release of PostgreSQL that the server is built on.
 pub fn selected_query(compatibility: u32, limit: usize) -> String {
@@ -125,7 +129,13 @@ fn live_query(database_oid: u32, layout: &LiveLayout) -> String {
         "{relation} WHERE datid={database_oid} AND backend_type IN ({BACKENDS})
          AND COALESCE(application_name,'') <> 'culprit'"
     );
-    activity::metadata_query(COLUMNS, &extras, &activity::most_useful_first(&sessions, LOCK_WAITS), LIVE_ROWS + 1, "")
+    activity::metadata_query(
+        COLUMNS,
+        &extras,
+        &activity::most_useful_first(COLUMNS, &sessions, LOCK_WAITS),
+        LIVE_ROWS + 1,
+        "",
+    )
 }
 
 /// Presentation fields remain available when a visible backend has no qualified request generation.
@@ -376,6 +386,8 @@ mod tests {
             assert!(
                 sql.contains(",a.rows_in_scope::text AS rows_in_scope,a.lock_waiting_rows::text AS lock_waiting_rows")
             );
+            assert!(sql.contains("wait_event IS DISTINCT FROM 'OnCpu_Active') OVER () END AS waiting_rows"), "{sql}");
+            assert!(sql.contains("NULLIF(a.wait_event,'OnCpu_Active') AS wait_event"), "{sql}");
             assert!(sql.contains(" AS running_rows") && sql.contains(",a.running_rows::text AS running_rows"), "{sql}");
             assert!(
                 sql.contains("pg_get_userbyid") && !sql.contains("a.usename"),

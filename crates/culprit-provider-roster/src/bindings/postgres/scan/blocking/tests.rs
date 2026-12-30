@@ -91,7 +91,7 @@ fn assert_unresolved(frame: &ActivityFrame, index: usize, pid: u32) {
 
 #[test]
 fn native_root_database_filter_precedes_limit_for_postgres_and_shared_ysql_layouts() {
-    let view = |query_id, user_names| ViewColumns { query_id, user_names };
+    let view = |query_id, user_names| ViewColumns { query_id, user_names, works: None };
     for (columns, backends, extra, lock_waits) in [
         (view(true, UserNames::InView), "'client backend'", "", LockWaits::Dated),
         (

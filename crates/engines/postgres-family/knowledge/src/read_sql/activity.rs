@@ -400,7 +400,7 @@ pub enum LockWaits {
 /// something come before everybody else, so a crowd that waits for a lock doesn't hide the oldest transaction or the
 /// longest statement. The server counts all of them and each kind before the limit, so an incident can also end if the
 /// poll had to leave sessions out.
-pub fn most_useful_first(sessions: &str, lock_waits: LockWaits) -> String {
+pub fn most_useful_first(columns: ViewColumns, sessions: &str, lock_waits: LockWaits) -> String {
     const WAITS: &str = "wait_event_type='Lock'";
     // A row without a start is hidden from this login, and so is what it does.
     const SHOWN: &str = "backend_start IS NOT NULL";
@@ -414,7 +414,7 @@ pub fn most_useful_first(sessions: &str, lock_waits: LockWaits) -> String {
         LockWaits::Dated | LockWaits::Shown => count(SHOWN, WAITS),
         LockWaits::Hidden => "NULL::bigint".into(),
     };
-    let waiting = count(TRACKED, &format!("{RUNS} AND wait_event_type IS NOT NULL"));
+    let waiting = count(TRACKED, &format!("{RUNS} AND {}", columns.waits()));
     let (running, left_open) = (count(TRACKED, RUNS), count(TRACKED, LEFT_OPEN));
     let kind = format!("CASE WHEN {WAITS} THEN 0 WHEN {LEFT_OPEN} THEN 1 WHEN {RUNS} THEN 2 ELSE 3 END");
     let oldest = format!("CASE WHEN {LEFT_OPEN} THEN xact_start ELSE query_start END NULLS LAST,pid");
@@ -471,6 +471,26 @@ pub fn last_statement_columns() -> String {
 pub struct ViewColumns {
     pub query_id: bool,
     pub user_names: UserNames,
+    /// What the view shows as the wait of a session that works. PostgreSQL shows no wait then.
+    pub works: Option<&'static str>,
+}
+
+impl ViewColumns {
+    /// Whether a session waits for anything.
+    fn waits(self) -> String {
+        let works = self.works.map(|event| format!(" AND wait_event IS DISTINCT FROM '{event}'"));
+        format!("wait_event_type IS NOT NULL{}", works.unwrap_or_default())
+    }
+
+    /// The type of its wait and the wait, both without a value while it works.
+    fn wait(self) -> String {
+        match self.works {
+            None => "a.wait_event_type,a.wait_event".into(),
+            Some(event) => format!(
+                "CASE WHEN a.wait_event IS DISTINCT FROM '{event}' THEN a.wait_event_type END AS wait_event_type,NULLIF(a.wait_event,'{event}') AS wait_event"
+            ),
+        }
+    }
 }
 
 /// Where the name of a session's user comes from. Both ways give the same names.
@@ -514,7 +534,7 @@ pub fn query_layout(
     metadata_query(
         columns,
         &format!("{extra_columns}{}{}{age}", counted_columns(), last_statement_columns()),
-        &most_useful_first(&sessions, lock_waits),
+        &most_useful_first(columns, &sessions, lock_waits),
         limit,
         starts,
     )
@@ -537,13 +557,13 @@ pub fn target_query(columns: ViewColumns, pid: u32, backend_types: &str, extra_c
 pub fn metadata_query(columns: ViewColumns, extra_columns: &str, selection: &str, limit: usize, ctes: &str) -> String {
     let limit = super::bounded_rows(u32::try_from(limit).unwrap_or(u32::MAX));
     let query_id = if columns.query_id { "a.query_id::text" } else { "NULL::text" };
-    let user = columns.user_names.column();
+    let (user, wait) = (columns.user_names.column(), columns.wait());
     format!(
         "WITH {ctes}stamp AS (SELECT pg_catalog.clock_timestamp() AS at)
         SELECT {} AS observed_at,a.pid::text AS pid,{} AS backend_start,{} AS query_start,{} AS transaction_start,
         a.datid::text AS database_oid,a.datname AS database,a.backend_type,{user} AS username,a.application_name,
         coalesce(a.client_hostname,pg_catalog.host(a.client_addr)) AS host,coalesce(a.state,a.backend_type) AS state,
-        a.wait_event_type,a.wait_event,{} AS elapsed_ms,{} AS transaction_ms,{} AS idle_ms,
+        {wait},{} AS elapsed_ms,{} AS transaction_ms,{} AS idle_ms,
         {query_id} AS query_id{extra_columns}
         FROM stamp LEFT JOIN LATERAL ({selection} LIMIT {limit}) a ON true",
         iso_micros("stamp.at"),
@@ -808,7 +828,7 @@ mod tests {
         }
     }
 
-    const VIEW: ViewColumns = ViewColumns { query_id: false, user_names: UserNames::InView };
+    const VIEW: ViewColumns = ViewColumns { query_id: false, user_names: UserNames::InView, works: None };
 
     #[test]
     fn a_users_name_comes_from_the_view_or_from_the_function_and_a_user_that_is_gone_has_none() {
@@ -865,6 +885,20 @@ mod tests {
         assert!(!lock_wait_columns().contains(".pid=a.pid"), "nobody goes through the list of the waits");
         let one = target_query(VIEW, 7, "'client backend'", "");
         assert!(!one.contains(ROWS_IN_SCOPE) && !one.contains("ORDER BY"));
+    }
+
+    /// Counted and listed sessions have to agree on who waits.
+    #[test]
+    fn a_session_that_works_waits_for_nothing_also_where_the_view_calls_that_a_wait() {
+        let sql = |works| query_layout(ViewColumns { works, ..VIEW }, "'client backend'", "", LockWaits::Hidden, 501);
+        let (plain, named) = (sql(None), sql(Some("Busy")));
+        assert!(plain.contains("wait_event_type IS NOT NULL) OVER () END AS waiting_rows"), "{plain}");
+        assert!(plain.contains(" AS state,\n        a.wait_event_type,a.wait_event,"), "{plain}");
+        let waits = "wait_event_type IS NOT NULL AND wait_event IS DISTINCT FROM 'Busy') OVER () END AS waiting_rows";
+        assert!(named.contains(waits), "{named}");
+        assert!(named.contains("CASE WHEN a.wait_event IS DISTINCT FROM 'Busy' THEN a.wait_event_type END"), "{named}");
+        assert!(named.contains("NULLIF(a.wait_event,'Busy') AS wait_event"), "{named}");
+        assert_eq!(named.matches("'Busy'").count(), 3, "it still counts as a session that runs something");
     }
 
     #[test]

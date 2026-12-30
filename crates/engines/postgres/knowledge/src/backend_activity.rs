@@ -316,6 +316,7 @@ pub fn view_columns(version: u32) -> crate::family::activity::ViewColumns {
     crate::family::activity::ViewColumns {
         query_id: crate::family::statement_texts::sessions_name_statements(version),
         user_names: crate::family::activity::UserNames::InView,
+        works: None,
     }
 }
 
