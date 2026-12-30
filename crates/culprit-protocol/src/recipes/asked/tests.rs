@@ -95,12 +95,15 @@ fn every_kind_of_case_says_what_opens_it() {
         ("Fog", case(&[], Asks::OwnReport)),
         ("Iceberg", case(&[RADAR, NEVER], Asks::OwnReport)),
         ("Reef", case(&[RADAR, LOG], Asks::OwnReport)),
+        ("Whale", case(&[LOG, Opener::Read("ship.log", First::Anywhere("Whales come by name."))], Asks::OwnReport)),
+        ("Squid", case(&[Opener::Read("ship.log", First::Anywhere("Nobody has looked yet."))], Asks::OwnReport)),
     ];
     assert_eq!(
         Questions { own: &[WRONG], ..GOOD }.mistakes(&ship()),
         [
             "Fog: nothing says what opens such a case",
             "Iceberg: a read opens it, and it also says that nothing does",
+            "Squid: say which rows are missing, not Read(\"ship.log\", Anywhere(\"Nobody has looked yet.\"))",
             "ship.radar: the engine registers no such read",
         ]
     );

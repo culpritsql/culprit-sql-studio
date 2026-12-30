@@ -234,6 +234,11 @@ impl Questions {
             } else if opened_by.len() > 1 && opened_by.iter().any(|opener| matches!(opener, Opener::Nothing { .. })) {
                 mistakes.push(format!("{kind}: a read opens it, and it also says that nothing does"));
             }
+            // Whoever writes this knows of a list that nobody has checked, and no list of exceptions may hide that.
+            let unchecked = opened_by.iter().filter(|opener| {
+                matches!(opener, Opener::Read(_, First::All(says) | First::Anywhere(says)) if says.starts_with("Nobody has"))
+            });
+            mistakes.extend(unchecked.map(|opener| format!("{kind}: say which rows are missing, not {opener:?}")));
         }
         for read in self.opening_reads().keys().filter(|read| !registered.iter().any(|known| known.id == **read)) {
             mistakes.push(format!("{read}: the engine registers no such read"));
