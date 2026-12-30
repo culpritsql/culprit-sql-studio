@@ -3,7 +3,7 @@ use super::{
     capture::{TUNING, TuningEvidence, TuningRead, TuningRow, TuningRows},
 };
 use culprit_model::{
-    Coverage, Result, SourceOutcome, SourceState, StateSourceCoverage, coverage::read_outcome, message,
+    Coverage, Result, SourceOutcome, SourceState, StateSourceCoverage, coverage::read_outcome, i18n::Message, message,
     plan::DefinitionPayload,
 };
 use culprit_protocol::SourceShutdown;
@@ -21,7 +21,7 @@ impl TuningRead {
         };
         let mut successful = 0;
         let mut failed = 0;
-        let mut partial = false;
+        let (mut partial, mut unattributed) = (false, false);
         for (kind, result) in self.parts {
             let result = culprit_protocol::confirm_shutdown(shutdown, result);
             let result = result.map_err(|error| crate::sources::permission_hint(error, || grant_hint));
@@ -33,16 +33,14 @@ impl TuningRead {
                     let facts = coverage.read_rows(kind.source(), Ok(rows)).unwrap_or_default();
                     coverage.unread_counts(kind.source(), &unread_counts);
                     partial |= unread_counts.iter().any(|count| count.rows_left_out);
-                    if !kind.has_complete_attribution(&advice.plan_scope, &facts)
-                        || facts.iter().any(|fact| {
-                            matches!(
-                                fact,
-                                TuningRow::Hint(value) if !value.hint.is_available()
-                            )
-                        })
-                    {
-                        coverage.partial(kind.source(), culprit_model::message!("provider.mssql.tuning.partial"));
+                    let is_hidden =
+                        |fact: &TuningRow| matches!(fact, TuningRow::Hint(value) if !value.hint.is_available());
+                    if facts.iter().any(is_hidden) {
+                        coverage.partial(kind.source(), message!("provider.mssql.tuning.partial"));
                         partial = true;
+                    } else if !kind.has_complete_attribution(&facts) {
+                        coverage.partial(kind.source(), of_which_replica());
+                        unattributed = true;
                     }
                     for fact in facts {
                         // Configured forcing/hints remain collectible when Query Store is OFF. The app grades only
@@ -59,7 +57,9 @@ impl TuningRead {
             }
         }
         if failed > 0 || partial {
-            coverage.partial(&TUNING, culprit_model::message!("provider.mssql.tuning.partial"));
+            coverage.partial(&TUNING, message!("provider.mssql.tuning.partial"));
+        } else if unattributed {
+            coverage.partial(&TUNING, of_which_replica());
         } else {
             coverage.read(&TUNING, Ok(()));
         }
@@ -80,6 +80,10 @@ impl TuningAdvice {
         for read in sources {
             let own = rows.iter().filter(|row| row.reader().source().name == read.source);
             let mut outcome = read_outcome(read, own.clone().count(), complete)?;
+            let is_open = own.clone().any(|row| !row.attribution_is_complete());
+            if is_open && outcome.state == SourceState::Partial && outcome.reason.is_none() {
+                outcome.reason = Some(of_which_replica().into());
+            }
             if query_store_readable.is_none() && own.clone().any(|row| of_query_store(*row)) {
                 outcome.state = SourceState::Partial;
                 outcome.reason = Some(message!("provider.mssql.tuning.partial").into());
@@ -96,16 +100,25 @@ impl TuningAdvice {
             }
             advice
         });
-        let whole = |state: &SourceState| !matches!(state, SourceState::Unavailable | SourceState::Partial);
-        let gap = !outcomes.iter().all(|outcome| whole(&outcome.state));
+        let is_whole = |state: &SourceState| !matches!(state, SourceState::Unavailable | SourceState::Partial);
+        let gap = !outcomes.iter().all(|outcome| is_whole(&outcome.state));
         let mut whole = read_outcome(&StateSourceCoverage::collected(TUNING.name.into(), 0), 0, true)?;
         if gap {
+            let replica = Some(of_which_replica().into());
+            let reasons = || outcomes.iter().filter(|outcome| !is_whole(&outcome.state)).map(|outcome| &outcome.reason);
+            let only_the_replica = reasons().all(|reason| *reason == replica);
             whole.state = SourceState::Partial;
-            whole.reason = Some(message!("provider.mssql.tuning.partial").into());
+            whole.reason =
+                if only_the_replica { replica } else { Some(message!("provider.mssql.tuning.partial").into()) };
         }
         outcomes.push(whole);
         Ok((advised, outcomes))
     }
+}
+
+/// Why rows that are all there still leave something open.
+fn of_which_replica() -> Message {
+    message!("provider.mssql.tuning.which_replica")
 }
 
 fn of_query_store(row: TuningEvidence<'_>) -> bool {
@@ -173,8 +186,12 @@ fn payload_text(payload: DefinitionPayload) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workload_advice::{QueryStoreScope, capture::TuningSource};
-    use culprit_model::{Error, ErrorCode, Result, SourceState};
+    use crate::workload_advice::{
+        QueryStoreScope,
+        capture::{FORCED_PLANS, TuningSource},
+        originals::NativeForcedPlan,
+    };
+    use culprit_model::{Counter, Error, ErrorCode, ResetMarker, Result, SourceState};
 
     fn read(hints: Result<Option<TuningRows>>) -> (Option<SourceState>, bool) {
         let nothing = || Ok(Some(TuningRows { rows: vec![], unread_counts: vec![] }));
@@ -196,5 +213,45 @@ mod tests {
         assert_eq!(read(Ok(None)), (Some(SourceState::Collected), true), "a server without hints");
         let refused = Error::new(ErrorCode::PermissionDenied, "refused");
         assert_eq!(read(Err(refused)), (Some(SourceState::Partial), true));
+    }
+
+    /// A saved answer and a live one give the same reason, and only for a row that could belong to another replica.
+    #[test]
+    fn a_forced_plan_that_could_belong_to_another_replica_names_that_reason() {
+        let forced = |plan_scope: &QueryStoreScope| {
+            TuningRow::ForcedPlan(Box::new(NativeForcedPlan {
+                plan_scope: plan_scope.clone(),
+                query_id: "3".into(),
+                plan_id: "9".into(),
+                failures: Counter::new(0),
+                last_failure_reason: None,
+                last_execution_at: None,
+                forcing: Some("MANUAL".into()),
+                reset: ResetMarker::Unknown,
+            }))
+        };
+        let reasons = |outcomes: &[SourceOutcome]| -> Vec<_> {
+            let of = |source: &str| outcomes.iter().find(|outcome| outcome.source == source).unwrap();
+            [FORCED_PLANS.name, TUNING.name].map(|source| of(source).reason_text().map(str::to_owned)).into()
+        };
+        let both = |scope: QueryStoreScope, rows: Vec<TuningRow>| {
+            let source = TuningSource::ForcedPlans;
+            let complete = source.has_complete_attribution(&rows);
+            let saved = StateSourceCoverage::observed(FORCED_PLANS.name.into(), rows.len() as u32, complete);
+            let evidence: Vec<_> = rows.iter().map(TuningRow::evidence).collect();
+            let (_, saved) = TuningAdvice::from_saved(&[saved], &evidence, true, Some(true)).unwrap();
+            let mut coverage = Coverage::default();
+            let parts = vec![(source, Ok(Some(TuningRows { rows, unread_counts: vec![] })))];
+            let read = TuningRead { plan_scope: scope, parts };
+            read.finish(&mut coverage, "grant", SourceShutdown::Quiescent, true).unwrap();
+            assert_eq!(reasons(&saved), reasons(&coverage.outcomes()));
+            reasons(&saved)
+        };
+        let group = QueryStoreScope::ReplicaGroup { id: "1".into() };
+        let why = "Query Store can have data of more than one replica here, and SQL Server doesn't say whose this is.";
+        let unknown = both(QueryStoreScope::Unknown, vec![forced(&QueryStoreScope::Unknown), forced(&group)]);
+        assert_eq!(unknown, [Some(why.to_owned()), Some(why.to_owned())]);
+        assert_eq!(both(group.clone(), vec![forced(&group)]), [None, None]);
+        assert_eq!(both(QueryStoreScope::Unknown, vec![]), [None, None], "nothing that could belong to another one");
     }
 }

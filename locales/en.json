@@ -7335,6 +7335,7 @@
   "provider.mssql.transaction.versioning_scope_unknown": "Some transactions participate in row versioning, but their cleanup impact cannot be attributed to this database.",
   "provider.mssql.tuning.not_applicable": "This tuning source does not apply to the database or its current configuration.",
   "provider.mssql.tuning.partial": "Some tuning sources could not be read. Available evidence is retained.",
+  "provider.mssql.tuning.which_replica": "Query Store can have data of more than one replica here, and SQL Server doesn't say whose this is.",
   "provider.mssql.variant_family.unavailable": "Native relationships between query variants could not be verified. Runtime statistics remain available; missing relationship metadata does not establish that the query has no variants.",
   "provider.mssql.version_store": "Version store (tempdb)",
   "provider.mssql.waits.unreadable": "Sampling waits needs permission to read the server's wait statistics",

@@ -6,7 +6,7 @@ use crate::workload_advice::QueryStoreScope;
 use crate::workload_advice::capture::TuningRow;
 
 #[tokio::test]
-async fn native_tuning_points_keep_unknown_plan_scopes_partial_including_empty_reads() {
+async fn native_tuning_points_keep_rows_of_an_unknown_plan_scope_partial_and_no_row_leaves_nothing_open() {
     for partitioned in [false, true] {
         let mut metadata = FakeRead::new(vec![Ok(vec![replace(
             &layout_row(),
@@ -24,11 +24,8 @@ async fn native_tuning_points_keep_unknown_plan_scopes_partial_including_empty_r
                     .expect("supported native source")
                     .rows;
                 assert_eq!(records.len(), count);
-                assert_eq!(
-                    kind.has_complete_attribution(&layout.plan_scope(), &records),
-                    !partitioned,
-                    "an empty unqualified read does not prove attribution absence"
-                );
+                let is_complete = !partitioned || records.is_empty();
+                assert_eq!(kind.has_complete_attribution(&records), is_complete, "{kind:?}");
                 for record in records {
                     let scope = match &record {
                         TuningRow::Recommendation(value) => &value.plan_scope,

@@ -51,13 +51,12 @@ fn sources(captured: &Captured) -> BTreeMap<&str, (SourceState, bool)> {
     sources.iter().map(|source| (source.source.as_ref(), (source.state, source.complete_scope))).collect()
 }
 
-/// Since SQL Server 2022, Query Store has the plans of every replica. The columns that the read asks for don't say on which
-/// of them a plan is forced or recommended, so both answers are partial there, also without a row.
-fn tuning_since_sql_server_2022() -> BTreeMap<&'static str, (SourceState, bool)> {
+/// Nobody forced a plan or a hint on this server. That's a whole answer, whatever Query Store says about replicas.
+fn tuning_without_forced_plans() -> BTreeMap<&'static str, (SourceState, bool)> {
     BTreeMap::from([
         (TUNING_OPTIONS.name, (SourceState::Collected, true)),
-        (TUNING_RECOMMENDATIONS.name, (SourceState::Partial, false)),
-        (FORCED_PLANS.name, (SourceState::Partial, false)),
+        (TUNING_RECOMMENDATIONS.name, (SourceState::Empty, true)),
+        (FORCED_PLANS.name, (SourceState::Empty, true)),
         (QUERY_HINTS.name, (SourceState::Empty, true)),
     ])
 }
@@ -109,8 +108,8 @@ async fn a_login_that_only_monitors_reads_tuning_and_compilations_like_an_admini
     assert!(!all.is_empty(), "Query Store recorded the statements that the fixture ran");
     assert!(seen.is_superset(&all), "the administrator sees {:?} too", all.difference(&seen));
 
-    assert_eq!(sources(&by_administrator), tuning_since_sql_server_2022());
-    assert_eq!(sources(&tuning), tuning_since_sql_server_2022());
+    assert_eq!(sources(&by_administrator), tuning_without_forced_plans());
+    assert_eq!(sources(&tuning), tuning_without_forced_plans());
     assert!(!tuning.records.is_empty(), "every database has options for its automatic tuning");
     assert_eq!(tuning.records.len(), by_administrator.records.len());
 }

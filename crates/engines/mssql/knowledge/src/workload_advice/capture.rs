@@ -20,9 +20,9 @@ impl TuningSource {
             Self::Hints => &QUERY_HINTS,
         }
     }
-    pub fn has_complete_attribution(self, scope: &QueryStoreScope, rows: &[TuningRow]) -> bool {
-        (!matches!(self, Self::Recommendations | Self::ForcedPlans) || attributed(scope))
-            && rows.iter().map(TuningRow::evidence).all(|row| row.reader() == self && row.attribution_is_complete())
+    /// Whether each row says whose it is. Without a row there is nothing that could belong to another replica.
+    pub fn has_complete_attribution(self, rows: &[TuningRow]) -> bool {
+        rows.iter().map(TuningRow::evidence).all(|row| row.reader() == self && row.attribution_is_complete())
     }
 }
 fn attributed(scope: &QueryStoreScope) -> bool {
@@ -213,7 +213,7 @@ mod tests {
         for reader in TuningSource::ALL {
             let expected = reader == TuningSource::Hints;
             assert_eq!(evidence.is_valid_for(reader.source().name), expected);
-            assert_eq!(reader.has_complete_attribution(&QueryStoreScope::Local, std::slice::from_ref(&hint)), expected,);
+            assert_eq!(reader.has_complete_attribution(std::slice::from_ref(&hint)), expected);
         }
         assert!(evidence.is_valid_for("embedded-hints"));
         assert!(!evidence.is_valid_for(""));

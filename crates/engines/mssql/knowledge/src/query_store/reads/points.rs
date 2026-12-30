@@ -82,7 +82,7 @@ impl QueryPlanRead {
                 if batch.rows.len() > remaining {
                     return Err(CollectionStop::RowLimit.error());
                 }
-                let complete = kind.has_complete_attribution(&layout.plan_scope(), &batch.rows);
+                let complete = kind.has_complete_attribution(&batch.rows);
                 let coverage = StateSourceCoverage::observed(source, batch.rows.len() as u32, complete)
                     .with_unread_counts(batch.unread_counts);
                 rows.extend(batch.rows);
