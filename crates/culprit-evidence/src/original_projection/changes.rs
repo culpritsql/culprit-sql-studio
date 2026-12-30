@@ -159,8 +159,7 @@ impl<Identity: NativeJobIdentity> ChangeRows<'_, Identity> {
     where
         Row::Source: SnapshotEnvelope,
     {
-        let database =
-            jobs.original.source().target().database().map(IncidentDatabaseSelector::from_route).transpose()?;
+        let database = IncidentDatabaseSelector::of(jobs.original.source().target())?;
         let positions = jobs.positions()?;
         for event in jobs.events {
             let reference = &event.job_execution.as_ref().ok_or_else(|| locate_error!(invalid()))?.reference;

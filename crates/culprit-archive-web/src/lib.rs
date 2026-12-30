@@ -1990,6 +1990,8 @@ mod tests {
         wrong_top_db.database = mismatched_db.clone();
         let mut wrong_incident_db = base_report.clone();
         wrong_incident_db.incidents[0].database = Some(mismatched_db);
+        let mut of_its_server = wrong_incident_db.clone();
+        of_its_server.incidents[0].entry.target_scope = culprit_model::MeasurementScope::Server;
         for mismatched in [wrong_top_db, wrong_incident_db] {
             let reader = Arc::new(StubReader {
                 incident_reply: Some(Arc::new(move |_| Ok(mismatched.clone()))),
@@ -2005,6 +2007,16 @@ mod tests {
         }
 
         // 4. Valid rostered `/api/archive/incident` hides SQL literals and names every client, with or without a statement.
+        // An incident of the whole server belongs to the page of each of its databases.
+        let server_reader = Arc::new(StubReader {
+            incident_reply: Some(Arc::new(move |_| Ok(of_its_server.clone()))),
+            ..Default::default()
+        });
+        let server_app = web_app(server_reader, test_options(), Arc::new(culprit_portable_roster::builtin_roster()));
+        let of_its_server = server_app
+            .dispatch(peer, "POST", "/api/archive/incident", &headers, &envelope_bytes(&selector), &cancellation)
+            .await;
+        assert_eq!(of_its_server.status, 200);
         let report_ok = base_report.clone();
         let originals = disclosure_probe::OriginalDigests::default().withheld_in(&base_report);
         let ok_reader = Arc::new(StubReader {

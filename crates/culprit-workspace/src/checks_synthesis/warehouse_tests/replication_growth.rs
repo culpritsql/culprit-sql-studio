@@ -80,7 +80,9 @@ async fn shared_replication_growth_requires_comparable_originals_and_replays_bot
         panic!("expected one receive queue increase: {:?}", report.description)
     };
     assert_eq!(growth.change.kind, EventKind::Replication);
-    assert!(growth.database.is_none());
+    let target = &current.source().target;
+    assert!(target.database().is_none());
+    assert_eq!(growth.database, culprit_protocol::IncidentDatabaseSelector::of(target).unwrap());
     assert_eq!(growth.inputs.len(), 2);
     assert!(growth.change.title.text().contains("107"));
     let mut reversed = growth.clone();

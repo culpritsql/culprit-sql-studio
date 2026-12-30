@@ -42,8 +42,8 @@ impl<D: ArchiveDomain> EvidenceService<D> {
             return Err(DeliveryProblem::InvalidContract.error());
         }
         let mut session = self.session(budget, token)?;
-        let query = super::super::incidents::window::resolve_named(&mut session, request).await?;
-        let window = Box::pin(super::super::incidents::window::select(self, &query, budget, session)).await?;
+        let (query, servers) = super::super::incidents::window::resolve_named(&mut session, request).await?;
+        let window = Box::pin(super::super::incidents::window::select(self, &query, servers, budget, session)).await?;
         let choices = artifact_choices(window.incidents(), window.published());
         let choice = choices.get(detail - 1).ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         let selected = choice_query(choice, &query.resource)?;

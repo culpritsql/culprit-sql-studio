@@ -9396,6 +9396,7 @@
                 "proof": {
                   "kind": "found-by-check"
                 },
+                "reached": null,
                 "value": null
               }
             ],

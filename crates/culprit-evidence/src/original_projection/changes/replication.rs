@@ -10,7 +10,7 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_protocol::{
-    capture_digest,
+    IncidentDatabaseSelector, capture_digest,
     derived_diagnosis::{DerivedChangeEvaluation, JUDGED_INPUT},
     replication_pressure::{
         ReplicationMeasurement, ReplicationReadings, ReplicationSource, qualified_context, replication_history,
@@ -78,6 +78,9 @@ where
     pub(super) fn project<Identity: NativeJobIdentity>(&self, rows: &mut ChangeRows<'_, Identity>) -> Result<()> {
         let before = gauges(self.before)?;
         let after = gauges(self.after)?;
+        // These gauges belong to an instance, member or channel. Whoever looks its reader's target up has to find them.
+        let header = self.after.source().replication_header().ok_or_else(|| locate_error!(invalid()))?;
+        let database = IncidentDatabaseSelector::of(header.target)?;
         for (key, sample) in after.iter() {
             let Some(earlier) = before.get(key) else { continue };
             if !key.gauge.observed_growth(earlier.value, sample.value) {
@@ -95,8 +98,7 @@ where
             );
             event.after = Some(self.observed_after.clone());
             event.detail = Some(LocalizedText::new(key.gauge.verification()));
-            // These gauges belong to an instance, member or channel even when routing used a database.
-            rows.admit(None, event, vec![previous, current])?;
+            rows.admit(database.as_ref(), event, vec![previous, current])?;
         }
         Ok(())
     }

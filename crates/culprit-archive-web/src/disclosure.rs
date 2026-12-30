@@ -105,9 +105,9 @@ pub(crate) fn incident_report(
         return Err(DeliveryProblem::DestinationChanged.error());
     }
     for incident in &report.incidents {
-        if let Some(database) = &incident.database
-            && database != expected_database
-        {
+        // What happened to a whole server also happened to this database.
+        let is_of_a_database = incident.entry.target_scope == culprit_model::MeasurementScope::Database;
+        if is_of_a_database && incident.database.as_ref().is_some_and(|database| database != expected_database) {
             return Err(DeliveryProblem::DestinationChanged.error());
         }
     }

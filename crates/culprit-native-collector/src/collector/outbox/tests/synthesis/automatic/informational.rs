@@ -152,7 +152,7 @@ impl Synthesizer for InventedInformationalReference {
         let (_, mut example) = derived_diagnosis_output(false, false);
         let mut finding = example.findings.remove(0);
         finding.analysis_id = output.description.analysis_id.clone();
-        finding.database = capture.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
+        finding.database = IncidentDatabaseSelector::of(&capture.source().target)?;
         finding.display = input.display().clone();
         finding.inputs = vec![invented];
         output.findings.push(finding);

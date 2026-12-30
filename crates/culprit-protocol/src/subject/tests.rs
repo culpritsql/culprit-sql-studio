@@ -94,6 +94,22 @@ fn incident_selectors_validate_sha256_on_decode_and_match_only_the_original_rout
 }
 
 #[test]
+fn a_server_has_a_selector_of_its_own_and_an_unseen_database_has_none() {
+    use crate::IncidentDatabaseSelector;
+    let of = |target: &CollectionTarget| IncidentDatabaseSelector::of(target).unwrap();
+    let target = CollectionTarget::Shared(resource(SharedResourceKind::Instance, "one"));
+    let selector = of(&target);
+    assert!(selector.is_some());
+    assert!(IncidentDatabaseSelector::matches_target(&selector, &target));
+    assert!(!IncidentDatabaseSelector::matches_target(&None, &target), "it would be lost for whoever looks it up");
+    for other in [resource(SharedResourceKind::Node, "one"), resource(SharedResourceKind::Instance, "two")] {
+        assert_ne!(of(&CollectionTarget::Shared(other)), selector);
+    }
+    let unseen = ConfiguredConnectionIdentity::new("fleet", &"a".repeat(64), "shop", ENGINE).unwrap();
+    assert_eq!(of(&CollectionTarget::ConfiguredConnection(unseen)), None);
+}
+
+#[test]
 fn shared_member_epoch_requires_the_exact_owner_and_a_valid_native_generation() {
     let owner = resource(SharedResourceKind::Instance, "instance-a");
     let local = |member: SharedResourceIdentity, epoch: Option<&str>| SourcePartition::InstanceLocal {

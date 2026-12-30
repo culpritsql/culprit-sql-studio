@@ -500,7 +500,7 @@ async fn published_selector_rechecks_actual_namespace_before_incident_candidates
         .service
         .resource_incident(
             &foreign,
-            culprit_workspace::IncidentTime::Around("2026-11-22T10:00:00Z"),
+            IncidentTime::Around("2026-11-22T10:00:00Z"),
             EvidenceReadBudget::default(),
             &archive.store.cancellation,
         )
@@ -512,14 +512,14 @@ async fn published_selector_rechecks_actual_namespace_before_incident_candidates
         .service
         .resource_incident(
             &resource.selector,
-            culprit_workspace::IncidentTime::Around("2026-11-22T10:00:00Z"),
+            IncidentTime::Around("2026-11-22T10:00:00Z"),
             EvidenceReadBudget::default(),
             &archive.store.cancellation,
         )
         .await
         .unwrap();
     assert_eq!(result.database, resource.selector.database);
-    assert_eq!(archive.store.requests.load(Ordering::SeqCst), 1);
+    assert_eq!(archive.store.requests.load(Ordering::SeqCst), 2, "the servers of the database, then the incidents");
 }
 #[tokio::test]
 async fn all_existing_session_read_routes_charge_metadata_before_publication_or_payload_proofs() {
@@ -626,7 +626,7 @@ async fn a_name_costs_the_same_however_many_originals_its_database_has_and_share
             .service
             .incident_named(
                 &name,
-                "2020-01-01T12:00:00Z",
+                IncidentTime::Around("2020-01-01T12:00:00Z"),
                 super::IncidentRequest::default_budget(),
                 &archive.store.cancellation,
             )
@@ -642,13 +642,14 @@ async fn a_name_costs_the_same_however_many_originals_its_database_has_and_share
         );
         costs.push(queries);
     }
-    assert_eq!(costs, [3, 3], "the name in the analyses, the name in the captures, and the incidents");
+    let what_for = "the name in the analyses, the name in the captures, the incidents, and the servers of the database";
+    assert_eq!(costs, [4, 4], "{what_for}");
     let limited = named_archive(vec![original]).await;
     let result = limited
         .service
         .incident_named(
             &name,
-            "2020-01-01T12:00:00Z",
+            IncidentTime::Around("2020-01-01T12:00:00Z"),
             EvidenceReadBudget { max_queries: 2, ..super::IncidentRequest::default_budget() },
             &limited.store.cancellation,
         )
@@ -677,13 +678,13 @@ async fn a_name_is_found_among_more_databases_than_one_page_holds() {
             .service
             .incident_named(
                 &name(number),
-                "2020-01-01T12:00:00Z",
+                IncidentTime::Around("2020-01-01T12:00:00Z"),
                 super::IncidentRequest::default_budget(),
                 &archive.store.cancellation,
             )
             .await
             .unwrap();
-        assert_eq!(report.archive_work.queries, 4, "one more page than for a single database");
+        assert_eq!(report.archive_work.queries, 5, "one more page than for a single database");
     }
 }
 #[tokio::test]
@@ -699,7 +700,7 @@ async fn friendly_name_refuses_distinct_routes_lost_originals_and_names_that_nob
         .service
         .incident_named(
             &name,
-            "2020-01-01T12:00:00Z",
+            IncidentTime::Around("2020-01-01T12:00:00Z"),
             super::IncidentRequest::default_budget(),
             &ambiguous.store.cancellation,
         )
@@ -710,7 +711,7 @@ async fn friendly_name_refuses_distinct_routes_lost_originals_and_names_that_nob
         .service
         .incident_named(
             "not-an-observed-name",
-            "2020-01-01T12:00:00Z",
+            IncidentTime::Around("2020-01-01T12:00:00Z"),
             super::IncidentRequest::default_budget(),
             &missing.store.cancellation,
         )
@@ -721,7 +722,7 @@ async fn friendly_name_refuses_distinct_routes_lost_originals_and_names_that_nob
         .service
         .incident_named(
             &name,
-            "2020-01-01T12:00:00Z",
+            IncidentTime::Around("2020-01-01T12:00:00Z"),
             super::IncidentRequest::default_budget(),
             &missing.store.cancellation,
         )
@@ -738,7 +739,7 @@ async fn friendly_name_invalid_time_cancelled_admission_and_proof_limit_never_fa
             .service
             .incident_named(
                 &name,
-                "invalid-clock",
+                IncidentTime::Around("invalid-clock"),
                 super::IncidentRequest::default_budget(),
                 &archive.store.cancellation
             )
@@ -751,7 +752,7 @@ async fn friendly_name_invalid_time_cancelled_admission_and_proof_limit_never_fa
         .service
         .incident_named(
             &name,
-            "2020-01-01T12:00:00Z",
+            IncidentTime::Around("2020-01-01T12:00:00Z"),
             super::IncidentRequest::default_budget(),
             &archive.store.cancellation,
         )
@@ -763,7 +764,7 @@ async fn friendly_name_invalid_time_cancelled_admission_and_proof_limit_never_fa
         .service
         .incident_named(
             &name,
-            "2020-01-01T12:00:00Z",
+            IncidentTime::Around("2020-01-01T12:00:00Z"),
             EvidenceReadBudget { max_proof_bytes: 1, ..super::IncidentRequest::default_budget() },
             &fresh,
         )
@@ -792,7 +793,14 @@ fn concrete_named_lookup_future_and_report_fit_the_existing_read_action_storage_
             &'static str,
             &'static str,
             &'static CancellationToken,
-        )| service.incident_named(name, around, super::IncidentRequest::default_budget(), cancellation),
+        )| {
+            service.incident_named(
+                name,
+                IncidentTime::Around(around),
+                super::IncidentRequest::default_budget(),
+                cancellation,
+            )
+        },
     );
     assert!(bytes <= 64 * 1024, "actual named lookup future: {bytes} bytes");
     assert!(size_of::<Result<IncidentReadReport>>() <= 16 * 1024);

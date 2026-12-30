@@ -33,8 +33,8 @@ pub use incidents::{
 pub use reader::EvidenceReader;
 pub use resource_hint::matches_resource_hint;
 pub use resources::{
-    PublishedResourceClock, PublishedResourceContent, PublishedResourceHint, PublishedResourceQuery,
-    ResourceDiscoveryPage, resource_namespace_id,
+    MAX_SERVERS_OF_A_DATABASE, PublishedResourceClock, PublishedResourceContent, PublishedResourceHint,
+    PublishedResourceQuery, ResourceDiscoveryPage, resource_namespace_id,
 };
 pub use types::*;
 pub use window_analyses::{CountedWindow, ListedAnalysis, WindowAnalyses};

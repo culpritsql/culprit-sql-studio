@@ -33,7 +33,12 @@ pub(crate) async fn run(args: IncidentArgs, out: &Out, roster: std::sync::Arc<cu
     let cancellation = CancellationToken::new();
     let result = crate::collection_shutdown::run(
         &cancellation,
-        service.incident_named(&args.resource, &args.around, IncidentRequest::default_budget(), &cancellation),
+        service.incident_named(
+            &args.resource,
+            culprit_workspace::IncidentTime::Around(&args.around),
+            IncidentRequest::default_budget(),
+            &cancellation,
+        ),
     )
     .await?;
     let bytes = if out.format() == Format::Json {

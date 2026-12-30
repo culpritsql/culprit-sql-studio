@@ -35,7 +35,7 @@ pub(super) async fn read(
         ("catalogs_as_of".into(), format!("[{}]", moments.join(","))),
     ]);
     let published = format!(
-        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND DatabaseSelector={{database:String}} AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}})",
+        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND DatabaseSelector={{database:String}} AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}})",
         quote(store.catalog.publication().table())
     );
     let catalogs = WindowPartsQuery::catalogs()?.iter().map(|name| literal(name)).collect::<Vec<_>>().join(",");

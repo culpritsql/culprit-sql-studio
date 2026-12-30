@@ -1,5 +1,5 @@
 let Published=$PUBLISHED
-    | where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database' and DatabaseSelector == pDatabase
+    | where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and DatabaseSelector == pDatabase
     | where CollectedUntil <= pAsOf
     | extend ArrivedAt=coalesce(ingestion_time(),CollectedUntil);
 let Since=materialize(Published

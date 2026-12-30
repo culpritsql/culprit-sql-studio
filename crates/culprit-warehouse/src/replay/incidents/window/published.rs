@@ -145,7 +145,7 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
         self.named(range, request, |source| Ok(if is_analysis(source) { FAMILIES.to_vec() } else { vec![] })).await
     }
 
-    /// The warehouse only named the range. Its capture says whether it belongs to this database, and `choose` which of its
+    /// The warehouse only named the range. Its capture says whether it belongs to this database or its servers, and `choose` which of its
     /// rows are worth a read.
     pub(super) async fn named(
         &mut self,
@@ -161,8 +161,8 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             Err(error) if self.stops_at(&error) => return Ok(Named::NoRoom),
             Err(error) => return Err(error),
         };
-        let database = target::<D>(capture.source())?.database().ok_or_else(invalid)?;
-        let is_asked_for = IncidentDatabaseSelector::from_route(database)? == request.resource.database
+        let own = IncidentDatabaseSelector::of(target::<D>(capture.source())?)?.ok_or_else(invalid)?;
+        let is_asked_for = (own == request.resource.database || self.servers.contains(&own))
             && PublishedResourceRequest { window: None, after: None, ..selection_of(request) }
                 .accepts_acquisition(capture.collected_from(), capture.collected_until());
         if !is_asked_for {

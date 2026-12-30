@@ -319,7 +319,7 @@ impl Synthesizer for AffectedSession {
         output.incidents.push(DerivedIncident {
             analysis_id: description.analysis_id.clone(),
             engine: self.engine.clone(),
-            database: primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?,
+            database: IncidentDatabaseSelector::of(&primary.source().target)?,
             display: description.display.clone(),
             entry,
             original_interval: None,

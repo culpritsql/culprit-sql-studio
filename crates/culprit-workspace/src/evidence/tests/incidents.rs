@@ -37,6 +37,7 @@ use tokio_util::sync::CancellationToken;
 
 mod exact_window;
 mod questions;
+mod whole_server;
 
 pub(super) struct Scenario {
     pub(super) fixture: Fixture,
@@ -113,7 +114,7 @@ fn incident(
     DerivedIncident {
         analysis_id: description.analysis_id.clone(),
         engine: target.engine(),
-        database: target.database().map(|database| IncidentDatabaseSelector::from_route(database).unwrap()),
+        database: IncidentDatabaseSelector::of(target).unwrap(),
         display: description.display.clone(),
         entry: entry.clone(),
         original_interval: None,

@@ -24,6 +24,8 @@ pub struct CountedWindow {
     pub cases: u32,
     /// Those that looked at the window, also when they found nothing.
     pub analyses: u32,
+    /// Those of them that are about the database itself. The others are about one of its servers.
+    pub own: u32,
     /// Those of them that announce more rows than the warehouse has, or don't say which time they looked at. What they found
     /// about this window isn't known yet.
     pub unread: u32,
@@ -45,11 +47,12 @@ impl ListedAnalysis {
 }
 
 pub(super) fn decode(row: &[Value]) -> Result<(CountedWindow, ListedAnalysis)> {
-    let [range_id, cases, analyses, unread, cases_until, held] = row else { return Err(locate_error!(invalid())) };
+    let [range_id, cases, analyses, own, unread, cases_until, held] = row else { return Err(locate_error!(invalid())) };
     let number = |value: &Value| {
         value.as_u64().and_then(|number| u32::try_from(number).ok()).ok_or_else(|| locate_error!(invalid()))
     };
-    let counted = CountedWindow { cases: number(cases)?, analyses: number(analyses)?, unread: number(unread)? };
+    let [cases, analyses, own, unread] = [cases, analyses, own, unread].map(number);
+    let counted = CountedWindow { cases: cases?, analyses: analyses?, own: own?, unread: unread? };
     let held: Vec<String> =
         held.as_str().and_then(|text| serde_json::from_str(text).ok()).ok_or_else(|| locate_error!(invalid()))?;
     let listed = ListedAnalysis {
@@ -62,7 +65,7 @@ pub(super) fn decode(row: &[Value]) -> Result<(CountedWindow, ListedAnalysis)> {
         cases_until: number(cases_until)?,
     };
     let fits = count(listed.cases.len()) <= listed.cases_until && listed.cases_until <= counted.cases;
-    if !fits || counted.unread > counted.analyses {
+    if !fits || counted.unread.max(counted.own) > counted.analyses {
         return Err(locate_error!(invalid()));
     }
     Ok((counted, listed))

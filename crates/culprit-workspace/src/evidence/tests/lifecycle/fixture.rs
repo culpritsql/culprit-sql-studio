@@ -374,16 +374,15 @@ impl Store {
         let schema = self.catalog.publication();
         rows.into_iter().map(|row| (row.clone(), schema.logical_values(&row).unwrap())).collect()
     }
-    /// The publications of the database that a question about a window names.
+    /// The publications of the database that a question about a window names, and of its servers.
     fn published_for(
         &self,
         request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
     ) -> Vec<Map<String, Value>> {
-        let database = request.database.as_ref().map(|database| database.key());
         let mut published: Vec<_> = self.published().into_iter().map(|(_, values)| values).collect();
         published.retain(|values| {
             values["RecoveryStoreId"].as_str() == Some(request.recovery_store_id.as_str())
-                && values["DatabaseSelector"].as_str() == database
+                && request.selectors().any(|own| values["DatabaseSelector"].as_str() == Some(own.key()))
         });
         published
     }

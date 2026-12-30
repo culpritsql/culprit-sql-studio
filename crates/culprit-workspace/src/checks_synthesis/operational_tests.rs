@@ -39,8 +39,8 @@ use culprit_model::{
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget, DeadlockEvent,
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, EventHistoryDescription, ReferenceCoverage, SourcePartition,
-    TelemetryStream, derived_diagnosis::DerivedFindingScope, wait_semantics::WaitCounterObservation,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, EventHistoryDescription, IncidentDatabaseSelector, ReferenceCoverage,
+    SourcePartition, TelemetryStream, derived_diagnosis::DerivedFindingScope, wait_semantics::WaitCounterObservation,
 };
 
 use crate::capture_fixtures::ReadOnlyFixture;
@@ -982,6 +982,7 @@ fn a_deadlock_that_a_server_recorded_names_its_table_and_concerns_no_other_datab
         native: NativeIdentity::new("db-host-1"),
     };
     let RetainedCaptureBuffer { mut source, exported, .. } = complete_deadlock_history("2020-01-01T11:56:00Z");
+    let of_the_server = IncidentDatabaseSelector::of_shared(&server).unwrap();
     source.target = CollectionTarget::Shared(server.clone());
     source.partition = SourcePartition::InstanceLocal { member: Some(server), epoch: Some("fixture-start".into()) };
     let recorded = exported.into_iter().map(|row| row.record).collect();
@@ -990,7 +991,7 @@ fn a_deadlock_that_a_server_recorded_names_its_table_and_concerns_no_other_datab
     output.validate().unwrap();
     let [row] = output.findings.as_slice() else { panic!("{}", output.findings.len()) };
     assert_eq!(row.finding.check, "deadlocks");
-    assert_eq!(row.database, None);
+    assert_eq!(row.database, Some(of_the_server));
     assert_eq!(row.finding.subject.name, "dbo.Orders");
     assert!(!row.finding.summary.contains("every database"), "{}", row.finding.summary);
 }

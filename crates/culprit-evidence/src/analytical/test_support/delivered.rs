@@ -97,13 +97,14 @@ impl DeliveredRows {
     /// The publications that a request may see, whatever window it asks for.
     fn published(&self, contract: &Contract, request: &PublishedResourceQuery) -> Vec<(&Vec<Value>, Values)> {
         let contract = contract.id().unwrap();
-        let database = request.database.as_ref().map(|database| database.key());
         let publications = self.publications.values().map(|row| (row, self.published_values(row)));
         let of_the_request = publications.filter(|(_, values)| {
             values["ContractId"] == json!(contract)
                 && values["RecoveryStoreId"] == json!(request.recovery_store_id)
-                && values["ResourceKind"] == json!("database")
-                && database.is_none_or(|database| values["DatabaseSelector"] == json!(database))
+                && match request.database {
+                    Some(_) => request.selectors().any(|own| values["DatabaseSelector"] == json!(own.key())),
+                    None => values["ResourceKind"] == json!("database"),
+                }
         });
         of_the_request.collect()
     }

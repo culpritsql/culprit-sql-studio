@@ -56,6 +56,7 @@ pub async fn assert_the_read_begins_with_the_worst(
         },
         recovery_store_id: range.store_id().into(),
         database: Some(IncidentDatabaseSelector::from_route(database).unwrap()),
+        servers: vec![],
         clock: PublishedResourceClock::NativeWindowCandidates,
         content: PublishedResourceContent::DerivedDiagnosis,
         rules: rules.clone(),
@@ -63,7 +64,7 @@ pub async fn assert_the_read_begins_with_the_worst(
     let page = reader.window_analyses(contract, &asked, budget).await.unwrap();
     let told: Vec<_> = worst_first(output).iter().map(|row| json!([row[0], row[1]])).collect();
     let cases = u32::try_from(told.len()).unwrap();
-    assert_eq!(page.counted, CountedWindow { cases, analyses: 1, unread: 0 });
+    assert_eq!(page.counted, CountedWindow { cases, analyses: 1, own: 1, unread: 0 });
     let [listed] = page.listed.as_slice() else { panic!("one analysis: {:?}", page.listed) };
     assert_eq!((listed.range_id.as_str(), listed.cases_until, page.has_more), (range.range_id(), cases, false));
     let held: Vec<_> = listed.cases.iter().map(|case| json!([case.kind, case.case_id])).collect();
@@ -78,6 +79,17 @@ pub async fn assert_the_read_begins_with_the_worst(
     });
     let next = reader.window_analyses(contract, &asked, budget).await.unwrap();
     assert!(next.listed.is_empty() && !next.has_more, "nothing follows the last one");
+
+    // The same analysis, if it is about the server of the database that somebody asks for.
+    let elsewhere = IncidentDatabaseSelector::from_key(&"0".repeat(64)).unwrap();
+    asked.selection.after = None;
+    asked.servers.extend(asked.database.replace(elsewhere));
+    let of_the_server = reader.window_analyses(contract, &asked, budget).await.unwrap();
+    assert_eq!(of_the_server.counted, CountedWindow { own: 0, ..page.counted });
+    assert_eq!(of_the_server.listed, page.listed);
+    asked.servers.clear();
+    let nobody = reader.window_analyses(contract, &asked, budget).await.unwrap();
+    assert!(nobody.listed.is_empty(), "{:?}", nobody.listed);
 
     let display = &output.description.display;
     let alias = &display.connection_alias;

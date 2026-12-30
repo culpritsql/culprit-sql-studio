@@ -1,7 +1,7 @@
 $JUDGED_READS
 $OVERRULED_FINDINGS
 let Found=materialize(CulpritFindingsV1
-    | where $STORED and DatabaseSelector == pDatabase
+    | where $STORED and DatabaseSelector in ($DATABASES)
     | where OriginalObservedUntil >= pFrom and OriginalObservedUntil <= pUntil and not(Inactive)
     | where isnotempty(tostring(parse_json(Outlook).kind))
     | where RangeId in ((JudgedReads | project RangeId))

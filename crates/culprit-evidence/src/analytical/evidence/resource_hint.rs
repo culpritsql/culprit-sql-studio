@@ -8,8 +8,8 @@ use culprit_protocol::IncidentDatabaseSelector;
 pub fn matches_resource_hint<D: RangeDomain>(hint: &PublishedResourceHint, range: &CommittedRange<D>) -> Result<bool> {
     let manifest = range.manifest();
     let Some(target) = D::target(&manifest.source) else { return Ok(false) };
-    Ok(target.database().is_some()
-        && hint.database == target.database().map(IncidentDatabaseSelector::from_route).transpose()?
+    Ok(hint.database.is_some()
+        && hint.database == IncidentDatabaseSelector::of(target)?
         && hint.position.range_id == manifest.range_id
         && hint.manifest_sha256 == range.manifest_digest()
         && hint.position.resource_id == target.telemetry_id()?

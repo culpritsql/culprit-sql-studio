@@ -40,8 +40,8 @@ fn hours(last: u32, minutes: &[u32]) -> Vec<ArrivedInterval> {
         .collect()
 }
 
-const LOOKED: Option<CountedWindow> = Some(CountedWindow { cases: 0, analyses: 1, unread: 0 });
-const NOBODY: Option<CountedWindow> = Some(CountedWindow { cases: 0, analyses: 0, unread: 0 });
+const LOOKED: Option<CountedWindow> = Some(CountedWindow { cases: 0, analyses: 1, own: 1, unread: 0 });
+const NOBODY: Option<CountedWindow> = Some(CountedWindow { cases: 0, analyses: 0, own: 0, unread: 0 });
 
 /// Until when the history goes, when the next part usually comes, and whether that has passed.
 fn history(arrival: &WindowArrival, request: &WarehouseWindowQuery) -> Option<(String, Option<String>, bool)> {
@@ -94,8 +94,14 @@ fn two_hours_of_history_say_nothing_about_what_is_usual() {
 fn a_window_without_an_analysis_says_whether_something_is_still_to_come() {
     let request = asked("11:00:00", "12:00:00", "12:02:00");
     let said = |arrival: WindowArrival| {
-        let gaps = arrival.gaps(&request, NOBODY).unwrap();
-        let [gap] = <[_; 1]>::try_from(gaps).unwrap();
+        // An analysis of its server doesn't make up for the missing one of the database.
+        let its_server = Some(CountedWindow { cases: 2, analyses: 3, own: 0, unread: 0 });
+        let [gap, same] = [NOBODY, its_server].map(|counted| {
+            let gaps = arrival.gaps(&request, counted).unwrap();
+            let [gap] = <[_; 1]>::try_from(gaps).unwrap();
+            gap
+        });
+        assert_eq!(format!("{gap:?}"), format!("{same:?}"));
         gap
     };
     let newest = |time: &str| WindowArrival { collected_until: Some(at(time)), ..Default::default() };
@@ -112,7 +118,7 @@ fn only_a_read_that_answers_from_analyses_speaks_about_them() {
     let request = asked("11:00:00", "12:00:00", "12:02:00");
     let arrival = WindowArrival { unanalyzed_intervals: 2, captures: 3, ..Default::default() };
     assert!(arrival.gaps(&request, None).unwrap().is_empty());
-    let counted = Some(CountedWindow { cases: 0, analyses: 4, unread: 1 });
+    let counted = Some(CountedWindow { cases: 0, analyses: 4, own: 4, unread: 1 });
     let gaps = arrival.gaps(&request, counted).unwrap();
     assert!(matches!(
         gaps[..],

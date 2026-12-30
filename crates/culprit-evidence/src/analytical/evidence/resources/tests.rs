@@ -14,6 +14,7 @@ fn request() -> PublishedResourceQuery {
         },
         recovery_store_id: "b".repeat(64),
         database: None,
+        servers: vec![],
         clock: PublishedResourceClock::Acquisition,
         content: PublishedResourceContent::All,
         rules: crate::analytical::test_support::reader_rules(),
@@ -21,12 +22,12 @@ fn request() -> PublishedResourceQuery {
 }
 fn values(n: u32) -> Map<String, Value> {
     json!({"ResourceId":format!("{n:064x}"),"SourceId":"c".repeat(64),"RangeId":"d".repeat(64),
-        "DatabaseSelector":null,"IntervalFrom":null,"IntervalUntil":null,"LogicalSourceId":"e".repeat(64),"ManifestSha256":"f".repeat(64),"ResourceKind":"database",
+        "DatabaseSelector":"a".repeat(64),"IntervalFrom":null,"IntervalUntil":null,"LogicalSourceId":"e".repeat(64),"ManifestSha256":"f".repeat(64),"ResourceKind":"database",
         "ContractId":contract().id().unwrap(),"SchemaDigest":contract().schema_digest(),"RecoveryStoreId":request().recovery_store_id,
         "CollectedFrom":"2026-11-22T10:00:00Z","CollectedUntil":"2026-11-22T10:00:01Z"}).as_object().unwrap().clone()
 }
 fn hint(n: u32) -> PublishedResourceHint {
-    PublishedResourceHint::from_values(&contract(), &request(), &values(n)).unwrap()
+    PublishedResourceHint::from_values(&contract(), &request(), request().targets(), &values(n)).unwrap()
 }
 #[test]
 fn resource_lookahead_cursor_keeps_original_last_returned_position_and_charges_all_candidates() {
@@ -72,8 +73,25 @@ fn publication_hints_refuse_foreign_non_database_future_unknown_clock_and_malfor
     ] {
         let mut candidate = values(1);
         candidate.insert(key.into(), value);
-        assert!(PublishedResourceHint::from_values(&contract(), &request(), &candidate).is_err(), "{key}");
+        assert!(
+            PublishedResourceHint::from_values(&contract(), &request(), request().targets(), &candidate).is_err(),
+            "{key}"
+        );
     }
+}
+#[test]
+fn a_list_has_only_databases_and_a_selector_also_finds_a_server() {
+    let mut server = values(1);
+    server.insert("ResourceKind".into(), json!("instance"));
+    let mut request = request();
+    let is_found = |request: &PublishedResourceQuery, row: &Map<String, Value>| {
+        PublishedResourceHint::from_values(&contract(), request, request.targets(), row).is_ok()
+    };
+    assert!(!is_found(&request, &server));
+    request.database = Some(IncidentDatabaseSelector::from_key(server["DatabaseSelector"].as_str().unwrap()).unwrap());
+    assert!(is_found(&request, &server));
+    server.insert("DatabaseSelector".into(), Value::Null);
+    assert!(!is_found(&request, &server), "nobody can tell whose it is");
 }
 #[test]
 fn resource_page_reserves_lookahead_without_inventing_a_native_population() {
@@ -104,20 +122,20 @@ fn native_window_discovery_keeps_late_history_empty_analysis_and_unplaced_contex
     row.insert("IntervalFrom".into(), json!("2020-01-01T12:00:00Z"));
     row.insert("IntervalUntil".into(), json!("2020-01-01T13:00:00Z"));
     assert!(
-        PublishedResourceHint::from_values(&contract(), &request, &row).is_ok(),
+        PublishedResourceHint::from_values(&contract(), &request, request.targets(), &row).is_ok(),
         "acquired in2026, native interval2020"
     );
     request.clock = PublishedResourceClock::Acquisition;
-    assert!(PublishedResourceHint::from_values(&contract(), &request, &row).is_err());
+    assert!(PublishedResourceHint::from_values(&contract(), &request, request.targets(), &row).is_err());
     request.clock = PublishedResourceClock::NativeWindowCandidates;
     row.insert("IntervalFrom".into(), Value::Null);
     row.insert("IntervalUntil".into(), Value::Null);
     assert!(
-        PublishedResourceHint::from_values(&contract(), &request, &row).is_ok(),
+        PublishedResourceHint::from_values(&contract(), &request, request.targets(), &row).is_ok(),
         "empty Gold/unplaced context stays a candidate, not an evaluated native window"
     );
     row.insert("DatabaseSelector".into(), json!("b".repeat(64)));
-    assert!(PublishedResourceHint::from_values(&contract(), &request, &row).is_err());
+    assert!(PublishedResourceHint::from_values(&contract(), &request, request.targets(), &row).is_err());
 }
 #[test]
 fn native_selection_cursor_binds_database_and_clock_and_still_charges_lookahead() {
@@ -151,7 +169,7 @@ fn derived_header_selection_is_protocol_typed_and_cursor_bound_without_changing_
     assert!(!selected.content.accepts_publication(&values(1)));
     let mut derived = values(1);
     derived.insert("SourceDescription".into(), json!({"observation":{"kind":"derived-diagnosis"}}));
-    let candidate = PublishedResourceHint::from_values(&contract(), &selected, &derived).unwrap();
+    let candidate = PublishedResourceHint::from_values(&contract(), &selected, selected.targets(), &derived).unwrap();
     let at = |resource: u32| {
         let mut hint = candidate.clone();
         hint.position.resource_id = format!("{resource:064x}");
@@ -164,7 +182,7 @@ fn derived_header_selection_is_protocol_typed_and_cursor_bound_without_changing_
     assert!(foreign_content.validate(&contract()).is_err());
     let mut ordinary = derived.clone();
     ordinary["SourceDescription"] = json!({"observation":{"kind":"query-history"}});
-    assert!(PublishedResourceHint::from_values(&contract(), &selected, &ordinary).is_err());
+    assert!(PublishedResourceHint::from_values(&contract(), &selected, selected.targets(), &ordinary).is_err());
     assert!(request().content.accepts_publication(&ordinary));
 }
 

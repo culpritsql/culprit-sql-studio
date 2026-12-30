@@ -49,11 +49,12 @@ pub(super) async fn read(
     } else {
         String::new()
     };
+    let targets = if request.name.is_some() { "isnotempty(DatabaseSelector)" } else { "ResourceKind == 'database'" };
     let columns = schema.columns().iter().map(|column| column.name.as_str()).collect::<Vec<_>>().join(", ");
     // The newest one is chosen by small columns. To parse the source of every publication would take longer with every
     // week of the archive.
     let text = format!(
-        "declare query_parameters({});\nlet CulpritPublished = {}\n| where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database'\n| where CollectedUntil <= pAsOf\n{window}{after};\nlet CulpritNewest = CulpritPublished\n| extend CulpritOrder = strcat(iff(SourceDescription has '\"kind\":\"derived-diagnosis\"', '1', '0'), format_datetime(CollectedUntil, 'yyyyMMddHHmmssfffffff'), SourceId, RangeId)\n| summarize arg_max(CulpritOrder, RangeId) by ResourceId\n| project RangeId;\nCulpritPublished\n| where RangeId in (CulpritNewest)\n{named}| project {}\n| distinct {columns}\n| order by ResourceId asc\n| take {}",
+        "declare query_parameters({});\nlet CulpritPublished = {}\n| where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and {targets}\n| where CollectedUntil <= pAsOf\n{window}{after};\nlet CulpritNewest = CulpritPublished\n| extend CulpritOrder = strcat(iff(SourceDescription has '\"kind\":\"derived-diagnosis\"', '1', '0'), format_datetime(CollectedUntil, 'yyyyMMddHHmmssfffffff'), SourceId, RangeId)\n| summarize arg_max(CulpritOrder, RangeId) by ResourceId\n| project RangeId;\nCulpritPublished\n| where RangeId in (CulpritNewest)\n{named}| project {}\n| distinct {columns}\n| order by ResourceId asc\n| take {}",
         declarations.join(","),
         schema.table(),
         schema.verification_projection(),

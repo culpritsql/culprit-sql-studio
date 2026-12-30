@@ -1,7 +1,7 @@
 let window_from=pFrom;
 let window_until=pUntil;
 let Published=$PUBLISHED
-    | where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database' and DatabaseSelector == pDatabase
+    | where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and DatabaseSelector in ($DATABASES)
     | where CollectedUntil >= pFrom-$OPEN_FOR and CollectedUntil <= pAsOf;
 $RANKED_CASES
 let Histories=materialize(Published
@@ -13,8 +13,8 @@ let Looked=materialize(Published
     | extend Observation=parse_json(SourceDescription).observation
     | where tostring(Observation.kind) == pAnalysis
     | extend Counts=Observation.data.counts
-    | project RangeId,ObservedUntil,Announced=tolong(Counts.incidents)+tolong(Counts.findings)+tolong(Counts.changes)
-    | distinct RangeId,ObservedUntil,Announced);
+    | project RangeId,ObservedUntil,IsOwn=DatabaseSelector == pDatabase,Announced=tolong(Counts.incidents)+tolong(Counts.findings)+tolong(Counts.changes)
+    | distinct RangeId,ObservedUntil,IsOwn,Announced);
 let Arrived=union
     ($INCIDENTS | where ContractId == pContract and RangeId in ((Looked | project RangeId)) | distinct RangeId,BatchId,RowOrdinal),
     ($FINDINGS | where ContractId == pContract and RangeId in ((Looked | project RangeId)) | distinct RangeId,BatchId,RowOrdinal),
@@ -22,7 +22,7 @@ let Arrived=union
     | summarize Stored=count() by RangeId;
 let Analyses=materialize(Looked
     | join kind=leftouter Arrived on RangeId
-    | project RangeId,ObservedUntil,Announced,Stored=coalesce(Stored,0));
+    | project RangeId,ObservedUntil,IsOwn,Announced,Stored=coalesce(Stored,0));
 let CasesHere=materialize(Ranked
     | summarize FirstRank=min(Rank),Here=make_list(tostring(pack_array(Kind,CaseId,tostring(SeenFrom),tostring(SeenUntil),tostring(Readings)))) by RangeId);
 let Listed=materialize(union
@@ -33,10 +33,11 @@ let Listed=materialize(union
     | where Part < 2 or Place == 1);
 let AllCases=toscalar(Ranked | count);
 let AllAnalyses=toscalar(Analyses | count);
+let AllOwn=toscalar(Analyses | where IsOwn | count);
 let AllUnread=toscalar(Analyses | where Stored < Announced or isnull(ObservedUntil) | count);
 let Before=coalesce(toscalar(Listed | where RangeId == pAfterRange | project Place),0);
 Listed
 | where Place > Before
 | order by Place asc
 | take $PAGE
-| project RangeId,Cases=AllCases,Analyses=AllAnalyses,Unread=AllUnread,CasesUntil,CasesHere=tostring(Here)
+| project RangeId,Cases=AllCases,Analyses=AllAnalyses,Own=AllOwn,Unread=AllUnread,CasesUntil,CasesHere=tostring(Here)

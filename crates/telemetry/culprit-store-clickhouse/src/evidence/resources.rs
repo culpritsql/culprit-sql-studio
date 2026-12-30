@@ -23,11 +23,10 @@ pub(super) async fn read(
         ("recovery".into(), request.recovery_store_id.clone()),
         ("as_of".into(), nanos(&request.selection.as_of)?),
     ]);
-    let database = if let Some(database) = &request.database {
-        parameters.insert("database".into(), database.key().into());
-        " AND DatabaseSelector={database:String}"
-    } else {
-        ""
+    let databases = super::databases(request, &mut parameters);
+    let database = match databases.is_empty() {
+        true => " AND ResourceKind='database'".to_owned(),
+        false => format!(" AND DatabaseSelector IN ({databases})"),
     };
     let content = if let Some(kind) = request.content.observation_kind() {
         parameters.insert("observation".into(), kind.into());
@@ -37,11 +36,12 @@ pub(super) async fn read(
     };
     let standing = match request.content {
         PublishedResourceContent::EarlyWarnings => {
-            format!(" AND RangeId IN ({})", super::warnings::standing(store, &request.rules)?)
+            format!(" AND RangeId IN ({})", super::warnings::standing(store, &request.rules, &databases)?)
         }
         PublishedResourceContent::All
         | PublishedResourceContent::DerivedDiagnosis
-        | PublishedResourceContent::QueryHistory => String::new(),
+        | PublishedResourceContent::QueryHistory
+        | PublishedResourceContent::Activity => String::new(),
     };
     let window = if let Some(window) = &request.selection.window {
         parameters.extend([("from".into(), nanos(&window.from)?), ("until".into(), nanos(&window.until)?)]);
@@ -67,7 +67,7 @@ pub(super) async fn read(
         ""
     };
     let text = format!(
-        "SELECT DISTINCT {} FROM {} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){database}{content}{standing}{window}{after} ORDER BY ResourceId,SourceId,RangeId LIMIT {}",
+        "SELECT DISTINCT {} FROM {} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){database}{content}{standing}{window}{after} ORDER BY ResourceId,SourceId,RangeId LIMIT {}",
         schema.verification_projection(),
         quote(schema.table()),
         request.selection.page_rows + 1,

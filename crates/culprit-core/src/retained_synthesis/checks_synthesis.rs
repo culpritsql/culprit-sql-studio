@@ -263,7 +263,7 @@ impl SynthesisProjection for NativeReplay<'_> {
         } = self;
         let primary = selection.primary();
         let originals = selection.all();
-        let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
+        let database = IncidentDatabaseSelector::of(&primary.source().target)?;
         let rows = FindingRows::new(description, database, engine.owner().spec());
         let mut context = FindingContext {
             pipeline: builder,

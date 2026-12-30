@@ -23,7 +23,11 @@ pub fn fleet_candidates<'a>(
     for (row, values) in published {
         let id = text(&values, "ResourceId").to_owned();
         let is_asked_for = text(&values, "RecoveryStoreId") == request.recovery_store_id
-            && values["ResourceKind"] == json!("database")
+            && if request.name.is_some() {
+                !values["DatabaseSelector"].is_null()
+            } else {
+                values["ResourceKind"] == json!("database")
+            }
             && request.selection.accepts_acquisition(text(&values, "CollectedFrom"), text(&values, "CollectedUntil"))
             && request.selection.after.as_ref().is_none_or(|cursor| id > cursor.resource_id);
         if is_asked_for && newest.get(&id).is_none_or(|(_, known)| order(known) < order(&values)) {

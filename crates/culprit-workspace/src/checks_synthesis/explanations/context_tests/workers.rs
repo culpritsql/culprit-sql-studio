@@ -267,7 +267,9 @@ async fn sessionless_shared_trigger_never_invents_a_database_or_victim_and_retai
     let incident = &diagnosis.incidents[0];
     assert_eq!(incident.entry.episode_id, retained_revision.episode.id);
     assert!(incident.entry.original.as_ref().is_some_and(|reference| reference.capture == *history.capture()));
-    assert!(incident.database.is_none());
+    let target = &history.source().target;
+    assert!(target.database().is_none());
+    assert_eq!(incident.database, culprit_protocol::IncidentDatabaseSelector::of(target).unwrap());
     assert!(incident.case.participants.is_empty());
     assert!(
         incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.unassigned", count = "1"))

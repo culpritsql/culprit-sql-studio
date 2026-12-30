@@ -145,7 +145,9 @@ impl EvidenceReader {
                 "CollectedUntil",
                 |byte_limit| self.store.resource_candidates(contract, &request, byte_limit),
                 |catalog, row| catalog.publication().logical_values(row),
-                |_, values| super::resources::PublishedResourceHint::from_values(contract, &request, values),
+                |_, values| {
+                    super::resources::PublishedResourceHint::from_values(contract, &request, request.targets(), values)
+                },
             )
             .await?;
         super::resources::page(contract, &request, listed)

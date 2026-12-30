@@ -27,31 +27,33 @@ pub(super) async fn read(
         ("pRecovery".into(), json!(request.recovery_store_id)),
         ("pAsOf".into(), json!(request.selection.as_of)),
     ]);
-    let mut declarations = vec!["pContract:string", "pSchema:string", "pRecovery:string", "pAsOf:datetime"];
-    let database = if let Some(database) = &request.database {
-        declarations.push("pDatabase:string");
-        parameters.insert("pDatabase".into(), json!(database.key()));
-        "| where DatabaseSelector == pDatabase\n"
-    } else {
-        ""
+    let mut declarations: Vec<String> =
+        ["pContract:string", "pSchema:string", "pRecovery:string", "pAsOf:datetime"].map(Into::into).into();
+    let databases = super::databases(request, &mut parameters);
+    declarations.extend(databases.iter().map(|name| format!("{name}:string")));
+    let database = match databases.is_empty() {
+        true => "| where ResourceKind == 'database'\n".to_owned(),
+        false => format!("| where DatabaseSelector in ({})\n", databases.join(",")),
     };
     let content = if let Some(kind) = request.content.observation_kind() {
-        declarations.push("pObservation:string");
+        declarations.push("pObservation:string".into());
         parameters.insert("pObservation".into(), json!(kind));
         format!("| where {} == pObservation\n", super::OBSERVATION_KIND)
     } else {
         String::new()
     };
     let (before, content) = match request.content {
-        PublishedResourceContent::EarlyWarnings => {
-            (super::warnings::standing(store, &request.rules)?, format!("{content}| where RangeId in (Standing)\n"))
-        }
+        PublishedResourceContent::EarlyWarnings => (
+            super::warnings::standing(store, &request.rules, &databases.join(","))?,
+            format!("{content}| where RangeId in (Standing)\n"),
+        ),
         PublishedResourceContent::All
         | PublishedResourceContent::DerivedDiagnosis
-        | PublishedResourceContent::QueryHistory => (String::new(), content),
+        | PublishedResourceContent::QueryHistory
+        | PublishedResourceContent::Activity => (String::new(), content),
     };
     let window = if let Some(window) = &request.selection.window {
-        declarations.extend(["pFrom:datetime", "pUntil:datetime"]);
+        declarations.extend(["pFrom:datetime", "pUntil:datetime"].map(Into::into));
         parameters.extend([("pFrom".into(), json!(window.from)), ("pUntil".into(), json!(window.until))]);
         match request.clock {
             PublishedResourceClock::Acquisition => "| where CollectedFrom < pUntil and CollectedUntil >= pFrom\n",
@@ -63,7 +65,7 @@ pub(super) async fn read(
         ""
     };
     let after = if let Some(cursor) = &request.selection.after {
-        declarations.extend(["pAfterResource:string", "pAfterSource:string", "pAfterRange:string"]);
+        declarations.extend(["pAfterResource:string", "pAfterSource:string", "pAfterRange:string"].map(Into::into));
         parameters.extend([
             ("pAfterResource".into(), json!(cursor.position.resource_id)),
             ("pAfterSource".into(), json!(cursor.position.source_id)),
@@ -79,7 +81,7 @@ pub(super) async fn read(
     };
     let columns = schema.columns().iter().map(|column| column.name.as_str()).collect::<Vec<_>>().join(", ");
     let text = format!(
-        "declare query_parameters({});\n{before}{}\n| where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database'\n| where CollectedUntil <= pAsOf\n{database}{content}{window}{after}| project {}\n| distinct {columns}\n| order by ResourceId asc, SourceId asc, RangeId asc\n| take {}",
+        "declare query_parameters({});\n{before}{}\n| where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery\n| where CollectedUntil <= pAsOf\n{database}{content}{window}{after}| project {}\n| distinct {columns}\n| order by ResourceId asc, SourceId asc, RangeId asc\n| take {}",
         declarations.join(","),
         schema.table(),
         schema.verification_projection(),

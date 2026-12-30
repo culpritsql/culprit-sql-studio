@@ -24,15 +24,14 @@ pub(super) async fn read(
     byte_limit: usize,
 ) -> Result<AnalyticalReadPage> {
     request.validate(contract)?;
-    let (Some(database), Some(window)) = (&request.database, &request.selection.window) else {
+    let (Some(_), Some(window)) = (&request.database, &request.selection.window) else {
         return Err(DeliveryProblem::InvalidContract.error());
     };
     let after = request.selection.after.as_ref().map(|cursor| cursor.position.range_id.as_str());
-    let parameters = BTreeMap::from([
+    let mut parameters = BTreeMap::from([
         ("pContract".into(), json!(contract.id()?)),
         ("pSchema".into(), json!(contract.schema_digest())),
         ("pRecovery".into(), json!(request.recovery_store_id)),
-        ("pDatabase".into(), json!(database.key())),
         ("pAsOf".into(), json!(request.selection.as_of)),
         ("pFrom".into(), json!(window.from)),
         ("pUntil".into(), json!(window.until)),
@@ -40,6 +39,8 @@ pub(super) async fn read(
         ("pAnalysis".into(), json!(PublishedResourceContent::DerivedDiagnosis.observation_kind())),
         ("pAfterRange".into(), json!(after.unwrap_or_default())),
     ]);
+    let databases = super::databases(request, &mut parameters);
+    let declared: String = databases.iter().map(|name| format!("{name}:string,")).collect();
     let row_limit = request.selection.page_rows as usize + 1;
     let table = |stream| Ok::<_, Error>(store.catalog.get(stream)?.table().to_owned());
     let analyses = Analyses {
@@ -50,6 +51,7 @@ pub(super) async fn read(
     let query = render_friendly_query(
         include_str!("../kql/window_analyses.kql"),
         &[
+            ("$DATABASES", databases.join(",")),
             ("$PUBLISHED", store.catalog.publication().table().into()),
             ("$OPEN_FOR", format!("{OPEN_WITHOUT_NEWS_DAYS}d")),
             ("$RANKED_CASES", analyses.ranked_cases()?),
@@ -63,6 +65,7 @@ pub(super) async fn read(
         ("RangeId", "string"),
         ("Cases", "long"),
         ("Analyses", "long"),
+        ("Own", "long"),
         ("Unread", "long"),
         ("CasesUntil", "long"),
         ("CasesHere", "string"),
@@ -71,7 +74,7 @@ pub(super) async fn read(
     .into();
     let request = QueryRequest {
         text: format!(
-            "declare query_parameters(pContract:string,pSchema:string,pRecovery:string,pDatabase:string,pAsOf:datetime,pFrom:datetime,pUntil:datetime,pHistory:string,pAnalysis:string,pAfterRange:string);\n{query}"
+            "declare query_parameters(pContract:string,pSchema:string,pRecovery:string,{declared}pAsOf:datetime,pFrom:datetime,pUntil:datetime,pHistory:string,pAnalysis:string,pAfterRange:string);\n{query}"
         ),
         parameters,
         columns: columns.clone(),

@@ -25,7 +25,7 @@ use culprit_mssql::focused_recipe;
 use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
-    AnalyzedHour, CollectionTarget, SampleHistoryDescription, SourcePartition,
+    AnalyzedHour, CollectionTarget, IncidentDatabaseSelector, SampleHistoryDescription, SourcePartition,
     saved_scan::{CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedSource, ScanUse},
 };
 use culprit_yugabyte_knowledge::evidence::{
@@ -762,7 +762,8 @@ async fn a_postgres_server_is_judged_once_and_by_name() {
         assert_eq!(status, CheckStatus::Findings);
         let [row] = found.as_slice() else { panic!("{version}: {}", found.len()) };
         assert_eq!(row.finding.check, "checkpoint-pressure");
-        assert_eq!(row.database, None);
+        let server = culprit_postgres_knowledge::instance::endpoint("10.0.0.5", "5432", "7").unwrap();
+        assert_eq!(row.database, Some(IncidentDatabaseSelector::of_shared(&server).unwrap()));
         let summary = &row.finding.summary;
         assert!(summary.ends_with("This concerns every database on the server 10.0.0.5."), "{summary}");
     }

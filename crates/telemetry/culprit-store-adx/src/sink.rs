@@ -117,6 +117,7 @@ mod tests {
             },
             recovery_store_id: "b".repeat(64),
             database: None,
+            servers: vec![],
             clock: PublishedResourceClock::Acquisition,
             content: PublishedResourceContent::All,
             rules: culprit_evidence::analytical::test_support::reader_rules(),

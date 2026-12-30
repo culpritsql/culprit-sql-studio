@@ -219,7 +219,7 @@ pub(super) fn project(
         revisions.entries(),
         revisions.is_read_complete(),
     )?;
-    let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
+    let database = IncidentDatabaseSelector::of(&primary.source().target)?;
     let polls = replay.polls.iter().flat_map(|page| &page.kept).map(|wait| wait.capture.clone());
     let others = explanations.other_answers().iter().flat_map(|other| other.case.captures());
     let kept: Vec<_> = polls.chain(others).collect();

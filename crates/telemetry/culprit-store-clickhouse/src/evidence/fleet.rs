@@ -39,9 +39,10 @@ pub(super) async fn read(
     } else {
         ""
     };
+    let targets = if request.name.is_some() { "isNotNull(DatabaseSelector)" } else { "ResourceKind='database'" };
     let columns = schema.column_names();
     let published = format!(
-        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){window}{after}",
+        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND {targets} AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){window}{after}",
         quote(schema.table())
     );
     // Only the newest one says how a database is called.

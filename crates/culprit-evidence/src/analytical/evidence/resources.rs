@@ -40,6 +40,8 @@ pub enum PublishedResourceContent {
     /// The analyses with the newest finding of each early warning that still stands at the end of the window.
     EarlyWarnings,
     QueryHistory,
+    /// The polls of what runs. Each says on which server the database ran.
+    Activity,
 }
 impl PublishedResourceContent {
     pub fn observation_kind(self) -> Option<&'static str> {
@@ -47,6 +49,7 @@ impl PublishedResourceContent {
             Self::All => None,
             Self::DerivedDiagnosis | Self::EarlyWarnings => Some("derived-diagnosis"),
             Self::QueryHistory => Some("query-history"),
+            Self::Activity => Some("activity"),
         }
     }
     /// A filter on the publication is only a hint. Enforce it again against the
@@ -58,6 +61,7 @@ impl PublishedResourceContent {
             Self::All => true,
             Self::DerivedDiagnosis | Self::EarlyWarnings => source.observation_envelope().diagnosis().is_some(),
             Self::QueryHistory => matches!(source.observation_envelope(), SourceObservationEnvelope::QueryHistory(_)),
+            Self::Activity => matches!(source.observation_envelope(), SourceObservationEnvelope::Activity(_)),
         }
     }
     pub fn accepts_publication(self, values: &Map<String, Value>) -> bool {
@@ -71,17 +75,33 @@ impl PublishedResourceContent {
     }
 }
 
+/// A database seldom runs on more servers than this in the time that somebody asks about.
+pub const MAX_SERVERS_OF_A_DATABASE: usize = 8;
+
+/// Which kinds of targets a search may find.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Targets {
+    /// A list for people has the databases.
+    Databases,
+    /// Who knows a selector or a name already may mean a whole server, pool, cluster or node.
+    Any,
+}
+
 #[derive(Clone, Debug)]
 pub struct PublishedResourceQuery {
     pub selection: PublishedResourceRequest,
     pub recovery_store_id: String,
+    /// Without it only databases are found.
     pub database: Option<IncidentDatabaseSelector>,
+    /// Servers of this database, whose captures are wanted too.
+    pub servers: Vec<IncidentDatabaseSelector>,
     pub clock: PublishedResourceClock,
     pub content: PublishedResourceContent,
     /// Those of the reader. Of several analyses of one read, theirs count first.
     pub rules: AnalysisRules,
 }
 impl PublishedResourceQuery {
+    /// What was asked for. The servers aren't part of it, because they follow from the database and the window.
     pub fn key(&self, contract: &Contract) -> Result<String> {
         Ok(digest(
             &serde_json::to_vec(&(
@@ -104,6 +124,8 @@ impl PublishedResourceQuery {
         let needs_a_window = self.clock == PublishedResourceClock::NativeWindowCandidates
             || self.content == PublishedResourceContent::EarlyWarnings;
         if needs_a_window && (self.database.is_none() || self.selection.window.is_none())
+            || self.database.is_none() && !self.servers.is_empty()
+            || self.servers.len() > MAX_SERVERS_OF_A_DATABASE
             || !valid_digest(&self.recovery_store_id)
             || self
                 .selection
@@ -114,6 +136,13 @@ impl PublishedResourceQuery {
             return Err(locate_error!(invalid()));
         }
         Ok(())
+    }
+    /// The database, and then its servers. Without any, every database is meant.
+    pub fn selectors(&self) -> impl Iterator<Item = &IncidentDatabaseSelector> {
+        self.database.iter().chain(&self.servers)
+    }
+    pub(super) fn targets(&self) -> Targets {
+        if self.database.is_some() { Targets::Any } else { Targets::Databases }
     }
     pub fn accepts(&self, hint: &PublishedResourceHint) -> bool {
         let mut cutoff = self.selection.clone();
@@ -159,6 +188,7 @@ impl PublishedResourceHint {
     pub(super) fn from_values(
         contract: &Contract,
         request: &PublishedResourceQuery,
+        targets: Targets,
         values: &Map<String, Value>,
     ) -> Result<Self> {
         let interval = match (nullable_text(values, "IntervalFrom")?, nullable_text(values, "IntervalUntil")?) {
@@ -184,14 +214,15 @@ impl PublishedResourceHint {
         if text(values, "ContractId")? != contract.id()?
             || text(values, "SchemaDigest")? != contract.schema_digest()
             || text(values, "RecoveryStoreId")? != request.recovery_store_id
-            || text(values, "ResourceKind")? != "database"
+            || hint.database.is_none()
+            || targets == Targets::Databases && text(values, "ResourceKind")? != "database"
             || !hint.position.is_valid()
             || !valid_digest(&hint.logical_source_id)
             || !valid_digest(&hint.manifest_sha256)
             || hint.interval.as_ref().is_some_and(|interval| !interval.is_valid())
             || !request.accepts(&hint)
             || !request.content.accepts_publication(values)
-            || request.database.as_ref().is_some_and(|database| hint.database.as_ref() != Some(database))
+            || request.database.is_some() && !request.selectors().any(|own| hint.database.as_ref() == Some(own))
         {
             return Err(locate_error!(invalid()));
         }
