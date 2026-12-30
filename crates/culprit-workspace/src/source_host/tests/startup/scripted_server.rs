@@ -17,6 +17,7 @@ use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row
 use culprit_mssql::activity::reads::held::memory;
 use culprit_mssql::activity::reads::{query_memory, roster};
 use culprit_mssql::instance::AUTHORITY_CHECKS;
+use culprit_mssql::query_store::reads::compilation::RECORDING_SQL;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
 use culprit_mssql::statement_texts;
@@ -368,6 +369,9 @@ impl Server {
             0 if sql.contains("AS started_at_ticks") => vec![scripted::instance_epoch(self.started)],
             // Which database this is, for a read that isn't about a running session.
             0 if sql.contains("sys.dm_user_db_resource_governance") => vec![context],
+            0 if sql == RECORDING_SQL => {
+                vec![NativeRow::of(&[("actual_state_desc", text("READ_WRITE"))])]
+            }
             0 => vec![self.row(&scripted::metadata_of(self.edition), now)],
             // The question about a page ends with the texts of everybody who waited for it.
             1 if sql == statement_texts::query() => texts(parameters),
