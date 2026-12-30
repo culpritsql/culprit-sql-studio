@@ -48,19 +48,33 @@ fn unsupported_task_space_is_refused_before_opening_the_native_file() {
     );
 }
 
-struct Fixture(PathBuf);
+pub(super) struct Fixture(PathBuf);
 impl Fixture {
     fn new(journal: &str) -> Self {
+        Self::with(&format!(
+            "PRAGMA journal_mode={journal}; CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT CHECK(length(name)>0)); CREATE INDEX ix_name ON items(name); INSERT INTO items(name) VALUES ('private-value'); ANALYZE;"
+        ))
+    }
+    pub(super) fn with(contents: &str) -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let path =
             std::env::temp_dir().join(format!("culprit-export-{}-{nonce}-{sequence}.sqlite", std::process::id()));
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(&format!("PRAGMA journal_mode={journal}; CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT CHECK(length(name)>0)); CREATE INDEX ix_name ON items(name); INSERT INTO items(name) VALUES ('private-value'); ANALYZE;")).unwrap();
+        conn.execute_batch(contents).unwrap();
         Self(path)
     }
-    fn source(&self, request: &CollectionRequest) -> Box<TelemetrySource> {
+    pub(super) async fn that_nobody_may_write<T>(&self, work: impl AsyncFnOnce() -> T) -> T {
+        let before = std::fs::metadata(&self.0).unwrap().permissions();
+        let mut closed = before.clone();
+        closed.set_readonly(true);
+        std::fs::set_permissions(&self.0, closed).unwrap();
+        let done = work().await;
+        std::fs::set_permissions(&self.0, before).unwrap();
+        done
+    }
+    pub(super) fn source(&self, request: &CollectionRequest) -> Box<TelemetrySource> {
         open(&ConnectionSpec { database: Some(self.0.to_string_lossy().into()), ..Default::default() })
             .unwrap()
             .telemetry_source(TelemetryRequest::Ordinary(request))
@@ -75,7 +89,7 @@ impl Drop for Fixture {
     }
 }
 
-fn generous_metadata_budget() -> CollectionBudget {
+pub(super) fn generous_metadata_budget() -> CollectionBudget {
     let limits = CollectionBudget::upper_limits();
     CollectionBudget {
         statement_timeout_ms: limits.statement_timeout_ms,

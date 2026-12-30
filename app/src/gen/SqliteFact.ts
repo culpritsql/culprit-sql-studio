@@ -3,6 +3,6 @@ import type { BrokenForeignKeys } from "./BrokenForeignKeys";
 import type { SqliteFileHealth } from "./SqliteFileHealth";
 
 /**
- * Closed catalog of SQLite facts.
+ * Closed catalog of SQLite facts. A scan has the first ones, and the others are rows of the table of reads.
  */
 export type SqliteFact = { "kind": "file-health", "data": SqliteFileHealth } | { "kind": "broken-foreign-keys", "data": BrokenForeignKeys };

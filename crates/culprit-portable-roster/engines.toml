@@ -264,7 +264,8 @@ host = true
 package = "culprit-sqlite-knowledge"
 fact = "evidence::SqliteFact"
 over = []
-answers = ["health"]
+answers = ["samples", "health"]
+datasets = { dataset = "reads::SqliteDataset" }
 prepared = "own_checks::SqlitePrepared"
 
 [[engines]]

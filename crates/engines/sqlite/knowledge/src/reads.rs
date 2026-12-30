@@ -1,16 +1,61 @@
 //! A declaration describes pure evidence. It does not open a file, run a pragma or settle the session.
 
 use culprit_model::{DatabaseIdentity, DatabaseLocation, EngineOwners, Error, ErrorCode, Result, Source, SourceId, t};
-use culprit_protocol::recipes::{DeclaredReads, Questions};
+use culprit_protocol::declared_reads::{
+    Approval, ListedRead, OnStandby, Repeats, count_outside_archive, count_when_asked, outside_archive, when_asked,
+};
+use culprit_protocol::recipes::{DeclaredReads, Questions, RecipeSubject};
+use culprit_protocol::saved_scan::ScanUse;
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionSubject, CollectionTarget, DatasetFields, EngineTypes, RecipePurpose,
     SourcePartition, collection_selection::CollectionSelection,
 };
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use ts_rs::TS;
 
-use crate::{ID, catalog, file, file::FilePragma, invalid, selected::FileObservation};
+use crate::{
+    ID, catalog,
+    evidence::SqliteFact,
+    file,
+    file::FilePragma,
+    invalid,
+    selected::{Captured, FileObservation, SelectedRow, captured},
+    session::Session,
+};
+
+mod declaration;
+pub use declaration::{FileRead, Recipe, SharedRow};
+
+/// Every read of a file. Nothing else names one.
+macro_rules! every_read {
+    ($take:ident) => {
+        $take! {
+            // Not declared by a type of their own yet: recipe ID and version, purpose, source, row, its check, published
+            // rows, statements after the clock.
+            rest {
+                Settings: "sqlite.settings", 1, Baseline, FILE_SOURCE, file::PragmaRow, |r: &file::PragmaRow| r.value().is_ok(), 6, &FilePragma::SQL;
+                Operational: "sqlite.operational", 1, Baseline, FILE_SOURCE, file::FileHealth, file::FileHealth::is_valid, 1, &FilePragma::SQL;
+                Tables: "sqlite.tables", 1, Investigation, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Table, 10_000, &[catalog::TABLES_WITH_KEYS];
+                Indexes: "sqlite.indexes", 1, Investigation, SCHEMA_SOURCE, catalog::IndexRow, catalog::IndexRow::is_valid, 10_000, &[catalog::SCHEMA, catalog::INDEXES, catalog::INDEX_KEYS];
+                Columns: "sqlite.columns", 1, Investigation, SCHEMA_SOURCE, catalog::ColumnRow, catalog::ColumnRow::is_valid, 25_000, &[catalog::SCHEMA, catalog::COLUMNS];
+                ForeignKeys: "sqlite.foreign-keys", 1, Investigation, SCHEMA_SOURCE, catalog::ForeignKeyRow, catalog::ForeignKeyRow::is_valid, 10_000, &[catalog::SCHEMA, catalog::FOREIGN_KEYS];
+                Objects: "sqlite.objects", 1, Investigation, SCHEMA_SOURCE, catalog::SchemaRow, catalog::SchemaRow::is_valid, 10_000, &[catalog::SCHEMA];
+                Triggers: "sqlite.triggers", 1, Investigation, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Trigger, 10_000, &[catalog::SCHEMA];
+                Statistics: "sqlite.statistics", 1, Investigation, STAT_SOURCE, catalog::Stat1Row, catalog::Stat1Row::is_valid, 10_000, &[catalog::SCHEMA_CONTAINS, catalog::STATISTICS];
+            }
+            // The datasets that every engine has, and the read that fills one.
+            shared {
+                Sequences = crate::catalog::sequences::Sequences;
+            }
+            // The datasets that only SQLite has. Then the fact that holds one row: `Dataset = path::Read => Fact(path::Row);`
+            own {
+            }
+        }
+    };
+}
+pub(crate) use every_read;
 
 pub const CATALOG: &str = culprit_model::coverage::sources::CATALOG;
 pub const STATISTICS: &str = culprit_model::coverage::sources::STATISTICS;
@@ -52,8 +97,41 @@ pub struct Read {
     /// The most rows that a capture publishes.
     pub max_rows: u32,
     pub(crate) sql: &'static [&'static str],
+    pub repeats: Repeats,
+    pub approval: Approval<Infallible>,
+    pub on_standby: OnStandby,
+    /// What the checks do with its rows. `None` if the read has no type of its own yet.
+    pub(crate) read_by: Option<fn() -> ScanUse<Infallible>>,
 }
 impl Read {
+    const fn declared<R: FileRead + DeclaredRead>(dataset: FileDataset, is_own: bool) -> Self {
+        let Recipe { id, version, purpose, repeats, approval, on_standby, source, max_rows, sql } = R::RECIPE;
+        repeats.assert_fits(purpose, is_own);
+        Self {
+            id: id.name(),
+            version,
+            purpose,
+            dataset,
+            source,
+            max_rows,
+            sql,
+            repeats,
+            approval,
+            on_standby,
+            read_by: Some(|| R::READ_BY),
+        }
+    }
+
+    const fn listed(&'static self) -> ListedRead {
+        ListedRead {
+            id: self.id,
+            purpose: self.purpose,
+            on_standby: self.on_standby,
+            subjects: &[RecipeSubject::Database],
+            sources: std::slice::from_ref(&self.source),
+        }
+    }
+
     /// Every statement that the capture may send. The file's clock dates the rows before and after the read.
     pub fn statements(&self) -> impl Iterator<Item = &'static str> {
         std::iter::once(file::CLOCK_SQL).chain(self.sql.iter().copied())
@@ -97,11 +175,13 @@ impl Read {
         self.require_file(target.database().ok_or_else(invalid)?, source)
     }
 
-    pub fn from_snapshot<Native: PartialEq>(dataset: &DatasetFields<Native>) -> Option<&'static Self> {
+    pub fn from_snapshot<Native: PartialEq + From<SqliteDataset>>(
+        dataset: &DatasetFields<Native>,
+    ) -> Option<&'static Self> {
         READS.iter().find(|read| read.dataset.recorded() == *dataset)
     }
 
-    pub fn select<Native: PartialEq, Row, Target, Focus, Execution>(
+    pub fn select<Native: PartialEq + From<SqliteDataset>, Row, Target, Focus, Execution>(
         subject: &CollectionSubject,
         selection: &CollectionSelection<Native, Row, Target, Focus, Execution>,
     ) -> Result<&'static Self> {
@@ -116,6 +196,7 @@ impl Read {
 
 pub trait DeclaredRead: EngineTypes<Scope = FileScope, Target = FileScope, Dataset = FileDataset> {
     const READ: Read;
+    const SOURCES: &'static [&'static str] = &[Self::READ.source];
     fn valid_row(row: &Self::Row) -> bool;
 
     fn validate(read: &CapturedRead<Self>, budget: &CollectionBudget) -> Result<()>
@@ -141,18 +222,78 @@ pub trait DeclaredRead: EngineTypes<Scope = FileScope, Target = FileScope, Datas
     }
 }
 
-macro_rules! reads {
-    ($($name:ident: $id:literal, $version:literal, $purpose:ident, $source:expr, $row:ty, $check:expr, $limit:literal, $sql:expr;)+) => {
+/// A read with its place in the table. Only the table can write this.
+pub(crate) trait Listed: DeclaredRead {
+    fn rows(file: &mut impl Session) -> Result<Option<Vec<Self::Row>>>;
+    fn publish(row: Self::Row) -> Result<SelectedRow>;
+}
+
+macro_rules! declare_reads {
+    (
+        rest { $($name:ident: $id:literal, $version:literal, $purpose:ident, $source:expr, $row:ty, $check:expr, $limit:literal, $sql:expr;)* }
+        shared { $($shared:ident = $shared_read:ty;)* }
+        own { $($own:ident = $own_read:ty => $fact:ident($own_row:ty);)* }
+    ) => {
+        /// Every read of a file, in the order of the table.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
         #[serde(rename_all = "kebab-case")]
         #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-        pub enum FileDataset { $($name),+ }
+        pub enum FileDataset { $($name,)* $($shared,)* $($own,)* }
+
+        /// The datasets that only SQLite has.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
+        #[serde(rename_all = "kebab-case")]
+        #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+        pub enum SqliteDataset { $($own,)* }
+
+        impl SqliteDataset {
+            pub fn read(self) -> &'static Read {
+                match self { $(Self::$own => FileDataset::$own.read(),)* }
+            }
+        }
+
         impl FileDataset {
             pub fn read(self) -> &'static Read { &READS[self as usize] }
 
             /// The name under which a saved capture records this dataset.
-            pub const fn recorded<Native>(self) -> DatasetFields<Native> {
-                match self { $(Self::$name => DatasetFields::$name),+ }
+            pub fn recorded<Native: From<SqliteDataset>>(self) -> DatasetFields<Native> {
+                match self {
+                    $(Self::$name => DatasetFields::$name,)*
+                    $(Self::$shared => DatasetFields::$shared,)*
+                    $(Self::$own => DatasetFields::Native(SqliteDataset::$own.into()),)*
+                }
+            }
+
+            /// `None` if the read has no type of its own yet.
+            pub(crate) fn captured(
+                self,
+                file: &mut impl Session,
+                database: &DatabaseIdentity,
+                budget: &CollectionBudget,
+            ) -> Option<Result<Captured>> {
+                match self {
+                    $(Self::$shared => Some(captured::<$shared_read>(file, database, budget)),)*
+                    $(Self::$own => Some(captured::<$own_read>(file, database, budget)),)*
+                    _ => None,
+                }
+            }
+
+            /// Whether such a row is one of this read.
+            pub(crate) fn holds(self, fact: &SqliteFact) -> bool {
+                match (self, fact) {
+                    $((Self::$own, SqliteFact::$fact(_)) => true,)*
+                    _ => false,
+                }
+            }
+
+            /// Fills an empty file, so that this read finds something there.
+            #[cfg(any(test, feature = "native-test-support"))]
+            pub fn example(self) -> Option<&'static str> {
+                match self {
+                    $(Self::$shared => Some(<$shared_read as FileRead>::EXAMPLE),)*
+                    $(Self::$own => Some(<$own_read as FileRead>::EXAMPLE),)*
+                    _ => None,
+                }
             }
         }
 
@@ -168,42 +309,94 @@ macro_rules! reads {
                 const READ: Read = Read {
                     id: $id, version: $version, purpose: RecipePurpose::$purpose, dataset: FileDataset::$name,
                     source: $source, max_rows: $limit, sql: $sql,
+                    repeats: match RecipePurpose::$purpose {
+                        RecipePurpose::Baseline => Repeats::AsForEveryEngine,
+                        _ => Repeats::WhenAsked,
+                    },
+                    approval: Approval::NotYet("not measured yet"),
+                    on_standby: OnStandby::Answers,
+                    read_by: None,
                 };
                 fn valid_row(row: &Self::Row) -> bool { ($check)(row) }
             }
-        )+
-        pub const READS: &[Read] = &[$($name::READ),+];
+        )*
+
+        $(
+            impl EngineTypes for $shared_read {
+                type Row = <$shared_read as FileRead>::Row;
+                type Scope = FileScope;
+                type Target = FileScope;
+                type Dataset = FileDataset;
+            }
+            impl DeclaredRead for $shared_read {
+                const READ: Read = Read::declared::<Self>(FileDataset::$shared, false);
+                fn valid_row(row: &<Self as EngineTypes>::Row) -> bool { SharedRow::is_valid(row) }
+            }
+            impl Listed for $shared_read {
+                fn rows(file: &mut impl Session) -> Result<Option<Vec<<Self as EngineTypes>::Row>>> {
+                    <Self as FileRead>::rows(file)
+                }
+                fn publish(row: <Self as EngineTypes>::Row) -> Result<SelectedRow> {
+                    Ok(SharedRow::publish(row))
+                }
+            }
+        )*
+
+        $(
+            impl EngineTypes for $own_read {
+                type Row = $own_row;
+                type Scope = FileScope;
+                type Target = FileScope;
+                type Dataset = FileDataset;
+            }
+            impl DeclaredRead for $own_read {
+                const READ: Read = Read::declared::<Self>(FileDataset::$own, true);
+                fn valid_row(row: &$own_row) -> bool { culprit_protocol::declared_reads::ReadRow::is_valid(row) }
+            }
+            impl Listed for $own_read {
+                fn rows(file: &mut impl Session) -> Result<Option<Vec<$own_row>>> {
+                    <Self as FileRead>::rows(file)
+                }
+                fn publish(row: $own_row) -> Result<SelectedRow> {
+                    let source = <Self as FileRead>::RECIPE.source;
+                    let key = culprit_protocol::declared_reads::ReadRow::key(&row)?;
+                    Ok(SelectedRow::Own { source, key, fact: SqliteFact::$fact(Box::new(row)) })
+                }
+            }
+        )*
+
+        pub const READS: &[Read] = &[
+            $($name::READ,)*
+            $(<$shared_read as DeclaredRead>::READ,)*
+            $(<$own_read as DeclaredRead>::READ,)*
+        ];
+
+        culprit_protocol::rows_of_reads! { impl[] SqliteFact { $($fact of $own_read),* } }
 
         /// The typed rows of one capture. They are absent when the file has no such source.
-        pub(crate) enum ReadRows { $($name(Option<Vec<$row>>)),+ }
+        pub(crate) enum ReadRows { $($name(Option<Vec<$row>>)),* }
         impl ReadRows {
             /// Whether the source applies to this file.
             pub(crate) fn validate(self, observation: &FileObservation<'_>) -> Result<bool> {
                 match self {
-                    $(Self::$name(rows) => {
-                        let applicable = rows.is_some();
-                        observation.validate::<$name>(rows)?;
-                        Ok(applicable)
-                    })+
+                    $(Self::$name(rows) => Ok(observation.validate::<$name>(rows)?.is_some()),)*
                 }
             }
         }
     };
 }
+every_read! { declare_reads }
 
-// Dataset: recipe ID and version, purpose, source, row, its check, published rows, statements after the clock.
-reads! {
-    Settings: "sqlite.settings", 1, Baseline, FILE_SOURCE, file::PragmaRow, |r: &file::PragmaRow| r.value().is_ok(), 6, &FilePragma::SQL;
-    Operational: "sqlite.operational", 1, Baseline, FILE_SOURCE, file::FileHealth, file::FileHealth::is_valid, 1, &FilePragma::SQL;
-    Tables: "sqlite.tables", 1, Investigation, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Table, 10_000, &[catalog::TABLES_WITH_KEYS];
-    Indexes: "sqlite.indexes", 1, Investigation, SCHEMA_SOURCE, catalog::IndexRow, catalog::IndexRow::is_valid, 10_000, &[catalog::SCHEMA, catalog::INDEXES, catalog::INDEX_KEYS];
-    Columns: "sqlite.columns", 1, Investigation, SCHEMA_SOURCE, catalog::ColumnRow, catalog::ColumnRow::is_valid, 25_000, &[catalog::SCHEMA, catalog::COLUMNS];
-    ForeignKeys: "sqlite.foreign-keys", 1, Investigation, SCHEMA_SOURCE, catalog::ForeignKeyRow, catalog::ForeignKeyRow::is_valid, 10_000, &[catalog::SCHEMA, catalog::FOREIGN_KEYS];
-    Objects: "sqlite.objects", 1, Investigation, SCHEMA_SOURCE, catalog::SchemaRow, catalog::SchemaRow::is_valid, 10_000, &[catalog::SCHEMA];
-    Triggers: "sqlite.triggers", 1, Investigation, SCHEMA_SOURCE, catalog::SchemaRow, |r: &catalog::SchemaRow| r.is_valid() && r.kind == catalog::ObjectKind::Trigger, 10_000, &[catalog::SCHEMA];
-    Statistics: "sqlite.statistics", 1, Investigation, STAT_SOURCE, catalog::Stat1Row, catalog::Stat1Row::is_valid, 10_000, &[catalog::SCHEMA_CONTAINS, catalog::STATISTICS];
-    Sequences: "sqlite.sequences", 1, Investigation, SEQUENCE_SOURCE, catalog::SequenceRow, |r: &catalog::SequenceRow| crate::label(&r.table), 10_000, &[catalog::SCHEMA_CONTAINS, catalog::SEQUENCES];
-}
+/// What every read of the table says to everybody.
+pub const LISTED: [ListedRead; READS.len()] = {
+    let mut listed = [READS[0].listed(); READS.len()];
+    let mut at = 1;
+    while at < listed.len() {
+        listed[at] = READS[at].listed();
+        at += 1;
+    }
+    listed
+};
 
 /// Whether one of SQLite's declared reads has a source with this name.
 pub fn has_source(name: &str) -> bool {
@@ -264,16 +457,7 @@ pub const DECLARED_READS: DeclaredReads = DeclaredReads {
     questions: Questions {
         unasked: &[(
             "No case is ever opened about a file. A scan reads its schema, and so does a schedule that names the read.",
-            &[
-                Tables::READ.id,
-                Indexes::READ.id,
-                Columns::READ.id,
-                ForeignKeys::READ.id,
-                Objects::READ.id,
-                Triggers::READ.id,
-                Statistics::READ.id,
-                Sequences::READ.id,
-            ],
+            &when_asked::<{ count_when_asked(&LISTED) }>(&LISTED),
         )],
         ..Questions::NONE
     },
@@ -286,7 +470,7 @@ const ARCHIVE: ArchiveSources =
 pub const SCAN_SOURCES: ScanSources = ScanSources {
     described: SOURCES,
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
-    others: &[FILE_SOURCE, SCHEMA_SOURCE, STAT_SOURCE, SEQUENCE_SOURCE],
+    others: &outside_archive::<{ count_outside_archive(&LISTED, &ARCHIVE) }>(&LISTED, &ARCHIVE),
     retained_plans: None,
     query_history: None,
     optional: OptionalSources {

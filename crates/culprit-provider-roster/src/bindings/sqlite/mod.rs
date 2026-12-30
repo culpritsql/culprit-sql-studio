@@ -1,5 +1,7 @@
 //! Compose settled SQLite file reads using the admitted host interfaces.
 mod capture;
+#[cfg(test)]
+mod played;
 mod recipes;
 mod snapshot;
 #[cfg(test)]

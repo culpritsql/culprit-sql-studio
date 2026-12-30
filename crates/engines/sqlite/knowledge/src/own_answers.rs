@@ -6,20 +6,28 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DefinitionFields, ObservedSourceId,
+    declared_reads::RowsOfReads,
     redact::{FactShareDisposition, ShareRows},
     required_answers::{ReplacedPart, RequiredAnswers},
 };
 
 impl<Host: ShareRows> RequiredAnswers<Host> for SqliteFact {
     fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
-        Some((None, self.singleton_envelope()))
+        Some((None, self.singleton_envelope()?))
     }
 
-    fn redact_sample(&mut self, _: &GrammarProfile) {
+    fn redact_sample(&mut self, grammar: &GrammarProfile) {
+        if let Some(row) = self.read_row_mut() {
+            row.mask_texts(grammar);
+        }
         self.withhold_row_ids();
     }
 
-    fn record_definitions<'a>(&'a self, _: &mut DefinitionFields<'a, '_>) {}
+    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        if let Some(row) = self.read_row() {
+            row.record_texts(fields);
+        }
+    }
 
     fn replaced_parts(&self) -> Result<Vec<ReplacedPart>> {
         Ok(vec![])
@@ -36,6 +44,9 @@ impl<Host: ShareRows> RequiredAnswers<Host> for SqliteFact {
         _: &mut ObservedSourceId,
         _: &mut Host,
     ) -> FactShareDisposition {
+        if let Some(row) = self.read_row() {
+            return row.disposition();
+        }
         self.withhold_row_ids();
         if let Self::FileHealth(health) = self
             && let Some(reference) = health.before.as_mut().and_then(|reading| reading.reference.as_mut())

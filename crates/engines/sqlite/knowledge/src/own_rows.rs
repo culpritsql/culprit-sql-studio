@@ -3,24 +3,76 @@
 use crate::{
     evidence::SqliteFact,
     invalid,
-    reads::{self, FileDataset, Read},
+    reads::{self, FileDataset, Read, SqliteDataset},
     selected::{accepts_catalog_counters, accepts_catalog_kind, accepts_counter_set, saved_setting},
 };
 use culprit_model::{MeasurementScope, Result};
 use culprit_protocol::own_rows::{
     CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow,
 };
+use culprit_protocol::{
+    CollectionSubject, RetainedPointFamily, SamplePayload, TelemetryStream,
+    own_datasets::{OwnDatasets, ReadHeader},
+    source_observation::CollectionSource,
+};
 use std::convert::Infallible;
 
 impl FactOwner for SqliteFact {
-    type Dataset = Infallible;
+    type Dataset = SqliteDataset;
+    /// No case is ever opened about a file.
     type Question = Infallible;
-    const MEMBER_READS: Option<MemberReads<Infallible>> = None;
+    const MEMBER_READS: Option<MemberReads<SqliteDataset>> = None;
+}
+
+impl OwnDatasets for SqliteFact {
+    fn streams(_: SqliteDataset) -> &'static [TelemetryStream] {
+        &[TelemetryStream::OperationalSamples]
+    }
+
+    fn validate_plain_subject(_: SqliteDataset, subject: &CollectionSubject) -> Result<()> {
+        subject.require_database()
+    }
+
+    fn permits_plain_capture(_: SqliteDataset) -> bool {
+        true
+    }
+
+    fn retained_point_family(_: SqliteDataset) -> Option<RetainedPointFamily> {
+        None
+    }
+
+    fn repeats_every(dataset: SqliteDataset) -> Option<u32> {
+        dataset.read().repeats.seconds()
+    }
+
+    fn admits_incident_original(_: SqliteDataset) -> bool {
+        false
+    }
+
+    fn names_spilled_statements(_: SqliteDataset) -> bool {
+        false
+    }
+
+    fn holds_cached_statements(_: SqliteDataset) -> bool {
+        false
+    }
+
+    /// A file has no other place than itself, and [`OwnRows::check_read`] looks at it.
+    fn place_fits<Host: From<SqliteDataset> + PartialEq>(
+        _: SqliteDataset,
+        _: &impl CollectionSource,
+        _: ReadHeader<'_, Host>,
+    ) -> Option<bool> {
+        None
+    }
 }
 
 /// The declared read that this capture came from. `None` if its source isn't one of theirs. A capture that names such a
 /// source, but isn't what the read brings, is refused.
-fn declared<Row, Source: RowSource<Row, NativeDataset: PartialEq>>(source: &Source) -> Result<Option<&'static Read>> {
+fn declared<Row, Source>(source: &Source) -> Result<Option<&'static Read>>
+where
+    Source: RowSource<Row, NativeDataset: PartialEq + From<SqliteDataset>>,
+{
     if !reads::has_source(source.source_name()) {
         return Ok(None);
     }
@@ -33,7 +85,7 @@ fn declared<Row, Source: RowSource<Row, NativeDataset: PartialEq>>(source: &Sour
 
 impl<Source, Row> OwnRows<Source, Row> for SqliteFact
 where
-    Source: RowSource<Row, NativeDataset: PartialEq>,
+    Source: RowSource<Row, NativeDataset: PartialEq + From<SqliteDataset>>,
     Row: StoredRow,
 {
     fn reserves(source: &str) -> bool {
@@ -52,10 +104,11 @@ where
     fn row_fits(source: &Source, _: RowsOf<'_, Self>, row: RowView<'_, Self, Row>) -> Result<RowFits> {
         let Some(read) = declared(source)? else {
             // What SQLite measures about its file stands in a scan, not in rows of a capture.
-            return Ok(row.judge_own(|own| match own {
-                Self::FileHealth(_) | Self::BrokenForeignKeys(_) => false,
-            }));
+            return Ok(row.judge_own(|_| false));
         };
+        if let Some(own) = row.own {
+            return Ok((read.dataset.holds(own) && row.row.sample().scope == own.sample_scope()).into());
+        }
         let fits = match row.row.shared_body() {
             Some(SharedBody::Counters(point)) => accepts_counter_set(read.dataset, point),
             Some(SharedBody::Catalog(point)) => {
@@ -92,7 +145,7 @@ pub(crate) mod tests {
         settings::SettingObservation,
     };
 
-    type File = SavedRead<Infallible>;
+    type File = SavedRead<SqliteDataset>;
 
     pub(crate) fn saved(dataset: FileDataset) -> File {
         let mut database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
