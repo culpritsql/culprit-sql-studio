@@ -325,7 +325,7 @@ macro_rules! declare_reads {
         ];
 
         impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<RequestPoint<Session, Lock>, Source, Row> {
-            /// The row, if its read is in the table.
+            /// The row, if a read has such ones. A scan has others.
             pub(crate) fn read_row(&self) -> Option<&dyn declaration::AnyRow> {
                 match self {
                     $(Self::$fact(row) => Some(&**row),)*
@@ -368,7 +368,7 @@ macro_rules! declare_reads {
         }
 
         impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
-            /// What the read calls the rows that it takes, if it's in the table.
+            /// What the read calls the rows that it takes. `None` for those of a scan.
             pub(crate) fn read_sources(&self) -> Option<&'static [&'static str]> {
                 match self {
                     $(Self::$fact(_) => Some(DeclaredRead::$dataset.recipe().sources),)*

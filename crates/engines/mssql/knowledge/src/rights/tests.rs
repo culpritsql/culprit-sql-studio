@@ -136,7 +136,7 @@ fn on_sql_server_a_right_on_the_database_does_not_show_what_a_page_belongs_to() 
 fn a_declared_right_only_reads() {
     const TO_CHANGE: [&str; 4] = ["ALTER", "CONTROL", "CREATE", "IMPERSONATE"];
     let mut wrong = Vec::new();
-    let parts = |read: &CaptureRead| Tried::of(read.id).into_iter().flat_map(|read| read.parts).map(|part| part.rights);
+    let parts = |read: &CaptureRead| Tried::of(read).parts.iter().map(|part| part.rights);
     let of_reads = DECLARED.iter().flat_map(|read| parts(read).chain([read.rights]).map(|rights| (read.id, rights)));
     let of_sources = crate::sources::ALL.iter().map(|source| (source.name, source.needs));
     for (name, right) in

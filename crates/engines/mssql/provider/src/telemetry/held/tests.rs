@@ -1,9 +1,8 @@
-//! Run every declared recipe against a scripted server and compare what it sent with what its row says.
+//! Bind the reads of a held session to scripted servers.
 use super::*;
 use crate::capture_budgets::bounded;
 use crate::local_source;
 use crate::resources::test_support::FakeRead;
-use crate::telemetry::frozen::tests as frozen;
 use crate::telemetry::streamed::tests::declared as streamed;
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::{
@@ -12,13 +11,11 @@ use culprit_mssql_knowledge::{
         resources::{GrantRequest, TaskSpaceRequest},
     },
     capture_recipes::{self, DECLARED},
-    reads::Tried,
     request_work::compiler::CompilerLookup,
 };
 use culprit_protocol::{SourcePartition, request_work::RequestOrigin};
 use futures_util::FutureExt;
 use server::{Answer, HOST, PORT, ScriptedSession, Server};
-use std::panic::AssertUnwindSafe;
 
 mod blocking;
 mod census;
@@ -32,32 +29,6 @@ mod request_memory;
 pub(in crate::telemetry) mod server;
 mod task_space;
 mod worker_starvation;
-
-pub(in crate::telemetry) struct Captured {
-    /// The server that the script plays.
-    pub(in crate::telemetry) server: String,
-    pub(in crate::telemetry) statements: Vec<String>,
-    pub(in crate::telemetry) sources: Vec<String>,
-}
-
-/// Observe, confirm and close as a capture does, within the budget that the row allows.
-async fn capture<D: HeldRequest>(
-    read: &CaptureRead,
-    request: D,
-    mut session: ScriptedSession,
-    sources: impl Fn(&D::Frame) -> Vec<String>,
-) -> Captured {
-    let budget = crate::capture_budgets::after_setup(budget(read)).unwrap();
-    session.query_limit = budget.max_queries;
-    let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
-    let reader = ActivityReader::new(session, options, HOST.into(), PORT);
-    let mut capture = HeldCapture::new(reader, request);
-    let frame = capture.observe().await.unwrap();
-    assert!(capture.verify().await.unwrap());
-    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
-    let session = capture.session();
-    Captured { server: format!("{:?}", session.server), statements: session.sent.clone(), sources: sources(&frame) }
-}
 
 pub(in crate::telemetry) fn budget(read: &CaptureRead) -> CollectionBudget {
     crate::capture_budgets::bind(read.limit, &CollectionBudget::default())
@@ -81,84 +52,4 @@ async fn instance(server: Server) -> (SharedResourceIdentity, SourcePartition) {
     let instance = owner(server).await.instance.unwrap();
     let epoch = Some(instance.capture_epoch().unwrap());
     (instance.identity.clone(), SourcePartition::InstanceLocal { member: Some(instance.identity), epoch })
-}
-
-/// Each native request has its script here, so a recipe with a new one doesn't compile without it.
-async fn run(read: &CaptureRead) -> Vec<Captured> {
-    use capture_recipes::Reader;
-    match read.reader() {
-        Reader::Declared(_)
-        | Reader::AgentJobs
-        | Reader::BackupHistory
-        | Reader::Blocking
-        | Reader::BlockingStatements
-        | Reader::Cache(_)
-        | Reader::CacheEntryMemory
-        | Reader::Census
-        | Reader::ChangeCapture
-        | Reader::Cleanup
-        | Reader::CompilerAdmission
-        | Reader::Counters
-        | Reader::CurrentExecutionProfile
-        | Reader::CurrentRequestWork
-        | Reader::Operational
-        | Reader::Deadlocks
-        | Reader::LocalPoint
-        | Reader::Logical(_)
-        | Reader::ManagedInstanceHistory
-        | Reader::NativeFailures
-        | Reader::PageHolders
-        | Reader::PagePopulation
-        | Reader::PageWriters
-        | Reader::PoolSettings
-        | Reader::Processors
-        | Reader::QueryHistory
-        | Reader::ReadableSecondaryRecovery
-        | Reader::Replication
-        | Reader::RequestMemory
-        | Reader::ResourceHistory
-        | Reader::Settings
-        | Reader::TaskSpace
-        | Reader::WorkerStarvation => unreachable!("the Provider Roster plays what it recorded"),
-        Reader::QueryPlan => frozen::query_plan(read).await,
-    }
-}
-
-/// A capture reports its sources in the order that it reads them, which the row doesn't have to follow.
-fn same_sources(reported: &[String], declared: &[&str]) -> bool {
-    let mut reported = reported.iter().map(String::as_str).collect::<Vec<_>>();
-    let mut declared = declared.to_vec();
-    reported.sort_unstable();
-    declared.sort_unstable();
-    reported == declared
-}
-
-#[tokio::test]
-async fn a_declared_recipe_sends_and_reports_only_what_its_row_says() {
-    let mut wrong = Vec::new();
-    // The Provider Roster asks the same of every read that has a recording.
-    for read in DECLARED.iter().filter(|read| Tried::of(read.id).is_none()) {
-        let declared = read.sql.templates(&budget(read)).unwrap();
-        let mut sent = Vec::new();
-        // The panic's own message says what the script lacks.
-        let Ok(captures) = AssertUnwindSafe(run(read)).catch_unwind().await else {
-            wrong.push(format!("{} can't be read", read.id));
-            continue;
-        };
-        for Captured { server, statements, sources } in captures {
-            if !same_sources(&sources, read.sources) {
-                wrong.push(format!("{} reports {sources:?} of {server}", read.id));
-            }
-            for statement in statements {
-                if !declared.contains(&statement) && !sent.contains(&statement) {
-                    wrong.push(format!("{} sent {server} a statement it doesn't declare:\n{statement}", read.id));
-                }
-                sent.push(statement);
-            }
-        }
-        for statement in declared.iter().filter(|statement| !sent.contains(statement)) {
-            wrong.push(format!("{} declares a statement that no server it admits is sent:\n{statement}", read.id));
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }

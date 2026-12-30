@@ -9,7 +9,7 @@ use culprit_protocol::{
     source_observation::CollectionSource,
 };
 
-use crate::reads::{DeclaredRead, every_read};
+use crate::reads::{DeclaredRead, every_read, facts_of};
 use crate::{facts::MssqlFact, resources::processor_capture::ProcessorRead};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,6 @@ mod focus;
 mod row;
 pub use focus::FocusedSelection;
 pub(crate) use row::DatasetFacts;
-use row::row;
 pub use row::{PlainSubject, SAMPLES, Unscoped};
 
 macro_rules! declare_datasets {
@@ -66,11 +65,11 @@ impl DatasetRules for MssqlDataset {
     }
 
     fn scan_use(self) -> ScanUse<DatabaseAnalysis> {
-        row(self).read_by
+        facts_of(self).read_by
     }
 
     fn unscoped_read(self, target: &CollectionTarget, plain_snapshot: bool) -> UnscopedRead {
-        match row(self).unscoped {
+        match facts_of(self).unscoped {
             Unscoped::Always(read) => read,
             Unscoped::NeedsInput if plain_snapshot => UnscopedRead::Refused,
             Unscoped::RefusedForPool
@@ -86,11 +85,11 @@ impl DatasetRules for MssqlDataset {
 
 impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
     fn streams(dataset: MssqlDataset) -> &'static [TelemetryStream] {
-        row(dataset).streams
+        facts_of(dataset).streams
     }
 
     fn validate_plain_subject(dataset: MssqlDataset, subject: &CollectionSubject) -> Result<()> {
-        match row(dataset).plain_subject {
+        match facts_of(dataset).plain_subject {
             PlainSubject::Any => Ok(()),
             PlainSubject::Database => subject.require_database().map(|_| ()),
             PlainSubject::Instance
@@ -104,7 +103,7 @@ impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
     }
 
     fn permits_plain_capture(dataset: MssqlDataset) -> bool {
-        row(dataset).complete_without_scope
+        facts_of(dataset).complete_without_scope
     }
 
     fn retained_point_family(dataset: MssqlDataset) -> Option<RetainedPointFamily> {
@@ -157,7 +156,7 @@ impl LocalResourceRead {
     pub fn for_dataset(dataset: DatasetFields<MssqlDataset>) -> Option<Self> {
         match dataset {
             DatasetFields::Operational | DatasetFields::Cleanup => Some(Self::Measurement),
-            DatasetFields::Native(native) => row(native).answered_by,
+            DatasetFields::Native(native) => facts_of(native).answered_by,
             _ => DeclaredRead::of(dataset)?.answered_by(),
         }
     }

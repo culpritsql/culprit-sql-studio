@@ -191,8 +191,7 @@ class RecordedNumbers(unittest.TestCase):
         self.old = {"cpu_ms": 1} | self.BEFORE
         self.file.write_text(json.dumps({"reads": {
             "asked": {"statements": "a1", "sizes": {"small": self.old, "large": self.old}, "at_high_cpu": [busy | self.BEFORE]},
-            "left_out": {"statements": "b1", "sizes": {"small": self.old}, "at_high_cpu": [busy | self.BEFORE]},
-            "never": {"not_measured": "only on Azure"}}}))
+            "left_out": {"statements": "b1", "sizes": {"small": self.old}, "at_high_cpu": [busy | self.BEFORE]}}}))
 
     def reads(self):
         return json.loads(self.file.read_text())["reads"]
@@ -207,7 +206,8 @@ class RecordedNumbers(unittest.TestCase):
         after = self.reads()
         self.assertEqual(after["asked"]["sizes"], {"small": {"cpu_ms": 2, "answered": True} | self.ORIGIN, "large": self.old})
         self.assertEqual(after["asked"]["at_high_cpu"], before["asked"]["at_high_cpu"])
-        self.assertEqual({read: after[read] for read in ("left_out", "never")}, {read: before[read] for read in ("left_out", "never")})
+        self.assertEqual(after["left_out"], before["left_out"])
+        self.assertNotIn("never", after, "a read without a number has no entry")
 
     def test_the_cost_on_a_busy_server_has_an_origin_of_its_own(self):
         run = {"cpu_ms": 7.0}
@@ -215,7 +215,6 @@ class RecordedNumbers(unittest.TestCase):
         with patch.object(costs, "told", return_value={"cpu_percent": 90, "first": run, "worst": run}):
             self.record("never", busy)
         measured = self.reads()["never"]
-        self.assertNotIn("not_measured", measured)
         self.assertEqual(measured["statements"], "c1")
         self.assertEqual(measured["at_high_cpu"], [{"server_cpu_percent": 90, "first_cpu_ms": 7, "cpu_ms": 7} | self.ORIGIN] * 3)
 

@@ -45,7 +45,7 @@ fn missing_index_replies(metadata: bool, final_metadata: bool, links: bool) -> V
     replies.extend([Ok(vec![clock(final_metadata, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
     replies
 }
-pub(in crate::telemetry) fn cache_summary_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
+fn cache_summary_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     point_replies(Ok(vec![culprit_mssql_knowledge::plan_cache::reads::summary::fixture::row()]))
 }
 pub(in crate::telemetry) fn clock(metadata: bool, at: &str) -> Rec {

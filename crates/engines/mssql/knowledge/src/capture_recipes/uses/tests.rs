@@ -20,14 +20,13 @@ struct Measured {
     reads: BTreeMap<String, Read>,
 }
 
-/// Either numbers or the reason why there are none.
-#[derive(Clone, Default, serde::Deserialize)]
+/// Only numbers. The row of a read that has none says why.
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Read {
     /// The fingerprint of the statements that were measured.
-    statements: Option<String>,
-    #[serde(default)]
+    statements: String,
     sizes: BTreeMap<String, Cost>,
-    not_measured: Option<String>,
     /// What it cost while the processor was busy, once for each load. Only for the read that goes out there.
     #[serde(default)]
     at_high_cpu: Vec<Busy>,
@@ -84,32 +83,41 @@ fn judged(says: Most, measured: Option<u32>) -> Option<String> {
     }
 }
 
-/// A read of the table says itself why nobody measured it, and then no numbers are recorded for it.
-fn recorded(read: &CaptureRead, measured: &Measured) -> Option<Read> {
-    let recorded = measured.reads.get(read.id).cloned();
-    match Tried::of(read.id).map(|read| read.cost) {
-        Some(reads::Cost::Unmeasured(reason) | reads::Cost::UnmeasuredButWritesNoLog(reason)) => {
-            Some(Read { not_measured: Some(reason.into()), ..recorded.unwrap_or_default() })
-        }
-        _ => recorded,
+/// Why nobody measured a read, as its row says it.
+fn unmeasured(read: &CaptureRead) -> Option<&'static str> {
+    match Tried::of(read).cost {
+        reads::Cost::Unmeasured(reason) | reads::Cost::UnmeasuredButWritesNoLog(reason) => Some(reason),
+        reads::Cost::Measured(_) => None,
     }
 }
 
 /// What is wrong with a whole row.
-fn wrong(id: &str, uses: Uses, statements: &str, read: Option<&Read>) -> Vec<String> {
-    let Some(read) = read else { return vec![format!("{id} isn't in measured_cost.json")] };
-    let has_numbers = !read.sizes.is_empty();
-    if has_numbers == read.not_measured.as_deref().is_some_and(|reason| !reason.trim().is_empty()) {
-        return vec![format!("{id} needs either numbers or the reason why there are none")];
+fn wrong(id: &str, uses: Uses, statements: &str, unmeasured: Option<&str>, read: Option<&Read>) -> Vec<String> {
+    let Some(read) = read else {
+        return match unmeasured {
+            None => vec![format!("{id} isn't in measured_cost.json")],
+            Some(reason) if reason.trim().is_empty() => vec![format!("{id} doesn't say why nobody measured it")],
+            Some(_) => numbers(id, uses, |_| None),
+        };
+    };
+    if unmeasured.is_some() {
+        return vec![format!("{id} says that nobody measured it, and measured_cost.json has its numbers")];
     }
-    if has_numbers && read.statements.as_deref() != Some(statements) {
+    if read.sizes.is_empty() {
+        return vec![format!("{id} has no numbers in measured_cost.json")];
+    }
+    if read.statements != statements {
         return vec![format!("{id} sends other statements than those that were measured. Its own are {statements}")];
     }
     let without: Vec<_> = read.sizes.iter().filter(|(_, cost)| !cost.answered).map(|(size, _)| size.as_str()).collect();
     if !without.is_empty() {
         return vec![format!("{id} gave no answer at {}, so its numbers are no cost", without.join(" and "))];
     }
-    let worst = |used: fn(&Cost) -> u32| read.sizes.values().map(used).max();
+    numbers(id, uses, |used| read.sizes.values().map(used).max())
+}
+
+/// What is wrong with the numbers of a row. `worst` finds the worst of all sizes, and `None` if nobody measured any.
+fn numbers(id: &str, uses: Uses, worst: impl Fn(fn(&Cost) -> u32) -> Option<u32>) -> Vec<String> {
     let numbers = [
         ("workers", uses.workers, worst(|cost| cost.workers)),
         ("data reads", uses.data_reads, worst(|cost| cost.physical_reads.max(cost.cold_physical_reads))),
@@ -125,7 +133,7 @@ fn every_row_says_what_was_measured_and_nothing_else() {
     let measured: Measured = serde_json::from_str(MEASURED).unwrap();
     let rows = DECLARED
         .iter()
-        .flat_map(|read| wrong(read.id, read.uses, &read.fingerprint(), recorded(read, &measured).as_ref()));
+        .flat_map(|read| wrong(read.id, read.uses, &read.fingerprint(), unmeasured(read), measured.reads.get(read.id)));
     assert_eq!(rows.collect::<Vec<_>>(), [""; 0], "measure with dev/measure_investigations.py, or say Unmeasured");
     let unknown = measured.reads.keys().filter(|id| !DECLARED.iter().any(|read| read.id == *id));
     assert_eq!(unknown.collect::<Vec<_>>(), [""; 0], "numbers of reads that aren't declared");
@@ -156,12 +164,8 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
     };
     let large = Cost { grant_kb: 1_024, ..small };
     let sizes = [("small".to_owned(), small), ("large".to_owned(), large)];
-    let read = |statements: &str| Read {
-        statements: Some(statements.into()),
-        sizes: sizes.clone().into(),
-        not_measured: None,
-        at_high_cpu: vec![],
-    };
+    let read =
+        |statements: &str| Read { statements: statements.into(), sizes: sizes.clone().into(), at_high_cpu: vec![] };
     let honest = Uses {
         workers: AtMost(1),
         data_reads: AtMost(0),
@@ -169,7 +173,7 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
         memory_grants: AtMost(1_024),
         at_high_cpu: None,
     };
-    let of = |uses, read: Option<&Read>| wrong("a", uses, "now", read);
+    let of = |uses, read: Option<&Read>| wrong("a", uses, "now", None, read);
     assert_eq!(of(honest, Some(&read("now"))), [""; 0]);
     let more = Uses { workers: AtMost(2), ..honest };
     assert_eq!(of(more, Some(&read("now"))), [""; 0], "to claim more lets nothing through");
@@ -181,18 +185,28 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
     let stopped = [("small".to_owned(), small), ("large".to_owned(), Cost { answered: false, ..large })];
     let stopped = Read { sizes: stopped.into(), ..read("now") };
     assert_eq!(of(honest, Some(&stopped)), ["a gave no answer at large, so its numbers are no cost"]);
-    let unmeasured = |reason: Option<&str>| Read {
-        statements: None,
-        sizes: BTreeMap::new(),
-        not_measured: reason.map(str::to_owned),
-        at_high_cpu: vec![],
-    };
-    assert_eq!(of(Uses::UNMEASURED, Some(&unmeasured(Some("only on Azure")))), [""; 0]);
-    assert_eq!(of(honest, Some(&unmeasured(Some("only on Azure")))).len(), 4);
-    assert_eq!(of(Uses::UNMEASURED, Some(&unmeasured(Some(" ")))).len(), 1);
-    assert_eq!(of(Uses::UNMEASURED, Some(&unmeasured(None))).len(), 1);
-    let both = Read { not_measured: Some("why".into()), ..read("now") };
-    assert_eq!(of(honest, Some(&both)).len(), 1);
+    let empty = Read { sizes: BTreeMap::new(), ..read("now") };
+    assert_eq!(of(honest, Some(&empty)), ["a has no numbers in measured_cost.json"]);
+    let nobody = |uses, reason, read: Option<&Read>| wrong("a", uses, "now", Some(reason), read);
+    assert_eq!(nobody(Uses::UNMEASURED, "only on Azure", None), [""; 0]);
+    assert_eq!(nobody(honest, "only on Azure", None).len(), 4);
+    assert_eq!(nobody(Uses::UNMEASURED, " ", None).len(), 1);
+    assert_eq!(nobody(Uses::UNMEASURED, "why", Some(&read("now"))).len(), 1);
+}
+
+#[test]
+fn an_entry_without_a_measurement_is_refused() {
+    let whole = serde_json::json!({"statements": "a", "sizes": {}});
+    assert!(serde_json::from_value::<Read>(whole.clone()).is_ok());
+    for (field, value) in [("statements", None), ("sizes", None), ("not_measured", Some("not measured yet"))] {
+        let mut changed = whole.clone();
+        let entry = changed.as_object_mut().unwrap();
+        match value {
+            Some(value) => entry.insert(field.into(), value.into()),
+            None => entry.remove(field),
+        };
+        assert!(serde_json::from_value::<Read>(changed).is_err(), "{field}");
+    }
 }
 
 #[test]
@@ -215,12 +229,11 @@ fn the_higher_storage_cost_wins_even_when_the_other_run_finds_every_page_in_memo
     };
     let compare = |cost| {
         let read = Read {
-            statements: Some("plan".into()),
+            statements: "plan".into(),
             sizes: [("small".into(), idle), ("large".into(), cost)].into(),
-            not_measured: None,
             at_high_cpu: vec![],
         };
-        wrong("test", uses, "plan", Some(&read))
+        wrong("test", uses, "plan", None, Some(&read))
     };
     for measured in [
         Cost { physical_reads: 37, cold_log_bytes: 243, ..idle },

@@ -100,7 +100,7 @@ async fn closed_intervals(binding: &MssqlBinding) -> culprit_model::Result<()> {
 
 /// Each read of the table with its servers.
 fn recorded() -> impl Iterator<Item = (&'static CaptureRead, Vec<Recorded>)> {
-    DECLARED.iter().map(|read| (read, Recorded::of(read))).filter(|(_, servers)| !servers.is_empty())
+    DECLARED.iter().map(|read| (read, Recorded::of(read)))
 }
 
 /// The sources of an answer. A read of sessions has one. A history that says nothing about its source has all that it was
@@ -403,7 +403,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
         let mut idle = BTreeSet::new();
         let mut needed = BTreeSet::new();
         let mut found = BTreeMap::new();
-        let mut never_played: Vec<_> = Tried::of(read.id).unwrap().parts.iter().collect();
+        let mut never_played: Vec<_> = Tried::of(read).parts.iter().collect();
         for (server, opened_by) in opened(read, &servers) {
             // Both answers are to one question.
             let request = request(read, server).await;

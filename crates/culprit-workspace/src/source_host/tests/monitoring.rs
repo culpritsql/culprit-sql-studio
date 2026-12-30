@@ -903,17 +903,17 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         "mssql.tables",
         "mssql.triggers",
     ];
-    // A read of SQL Server's table says itself whether a new connection reads it, and how often.
+    // A read says itself whether a new connection reads it, and how often. The ones above go as often as on every engine.
     let declared = DECLARED.iter().filter(|read| read.subjects.contains(&RecipeSubject::Database));
-    let declared: Vec<_> = declared.filter_map(|read| Tried::of(read.id)).collect();
+    let declared: Vec<_> = declared.map(Tried::of).collect();
     for read in declared.iter().filter(|read| read.repeats != Repeats::AsForEveryEngine) {
-        assert!(!expected.contains(&read.id), "{} is in the table now, take it out of this list", read.id);
+        assert!(!expected.contains(&read.id), "{} says itself how often, take it out of this list", read.id);
     }
     let period =
         |id: &str| plan.summary.automatic.iter().find(|entry| entry.recipe_id == id).map(|entry| entry.every_seconds);
-    // What each read had before it said so itself.
+    // How often every engine reads these.
     for id in &expected {
-        let before = match *id {
+        let seconds = match *id {
             "mssql.activity" | "mssql.deadlock-history" => MIN_ACTIVITY_POLL_SECONDS,
             "mssql.query-history" => QUERY_STEP_SECONDS,
             "mssql.statistics" => STATISTICS_PERIOD_SECONDS,
@@ -927,7 +927,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             | "mssql.triggers" => CATALOG_PERIOD_SECONDS,
             _ => STANDARD_PERIOD_SECONDS,
         };
-        assert_eq!(period(id), Some(before), "{id}");
+        assert_eq!(period(id), Some(seconds), "{id}");
     }
     for read in declared {
         match read.repeats {

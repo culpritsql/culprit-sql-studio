@@ -423,9 +423,8 @@ impl Tried {
         Self { id: id.name(), cost, repeats, parts, recordings: R::recordings }
     }
 
-    /// `None` if the read isn't in the table yet.
-    pub fn of(id: &str) -> Option<&'static Self> {
-        super::TRIED.iter().find(|read| read.id == id)
+    pub fn of(read: &crate::capture_recipes::CaptureRead) -> &'static Self {
+        super::TRIED.iter().find(|tried| tried.id == read.id).unwrap()
     }
 }
 

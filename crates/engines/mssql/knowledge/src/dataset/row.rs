@@ -1,6 +1,5 @@
-//! One row per dataset, for what the collection path and the checks have to know about it.
-use super::{DatabaseAnalysis, LocalResourceRead, MssqlDataset, UnscopedRead};
-use crate::reads::facts_of;
+//! What the collection path and the checks have to know about a dataset. The read that fills it says so.
+use super::{DatabaseAnalysis, LocalResourceRead, UnscopedRead};
 use culprit_model::SharedResourceKind;
 use culprit_protocol::{TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse};
 
@@ -64,7 +63,3 @@ pub enum Unscoped {
 }
 
 pub const SAMPLES: &[TelemetryStream] = &[TelemetryStream::OperationalSamples];
-
-pub(super) fn row(dataset: MssqlDataset) -> DatasetFacts {
-    facts_of(dataset)
-}

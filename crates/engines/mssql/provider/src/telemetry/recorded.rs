@@ -325,9 +325,9 @@ pub struct Recorded {
 }
 
 impl Recorded {
-    /// Each server that the read admits, with each of its recordings. Empty if the read isn't in the table yet.
+    /// Each server that the read admits, with each of its recordings.
     pub fn of(read: &CaptureRead) -> Vec<Self> {
-        let Some(tried) = Tried::of(read.id) else { return Vec::new() };
+        let tried = Tried::of(read);
         let recordings = (tried.recordings)();
         assert!(!recordings.is_empty(), "{} has no recording", read.id);
         let servers = admitted(read, tried.parts).into_iter().flat_map(|(product, subject)| {
@@ -338,7 +338,9 @@ impl Recorded {
                 Some(Self { product, subject: subject.clone(), proofs: proofs(product), answers, parts: tried.parts })
             })
         });
-        servers.collect()
+        let servers: Vec<_> = servers.collect();
+        assert!(!servers.is_empty(), "no recording of {} is about a server that it admits", read.id);
+        servers
     }
 
     /// Each part of what the read declares for this product, which a login can lack alone.

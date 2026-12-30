@@ -1,7 +1,7 @@
 //! What a read uses at most of each resource that a limit measures, as its row says it.
 //!
 //! A row says what was measured. `measured_cost.json` holds the numbers, and a row that claims less fails its test. A read
-//! that nobody has measured counts as using everything, so every limit stops it.
+//! that nobody has measured counts as using everything, so every limit stops it. Its row says why, and it isn't in that file.
 use culprit_protocol::recipes::ReadUse;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

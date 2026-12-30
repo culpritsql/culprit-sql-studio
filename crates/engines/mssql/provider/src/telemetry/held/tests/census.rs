@@ -37,7 +37,8 @@ fn baseline_budget_is_shared_by_native_and_frozen_owners_without_loosening_tight
     assert_eq!(bounded_budget(&strict), strict);
 }
 
-async fn script(read: &CaptureRead, server: Server, shared: bool, hides_transactions: bool) -> Captured {
+/// What a whole capture sends within the budget that the row allows.
+async fn sent(read: &CaptureRead, server: Server, shared: bool, hides_transactions: bool) -> Vec<String> {
     let (scope, basis) = if shared {
         (CensusScope::Instance(Box::new(super::instance(server).await.0)), 6)
     } else {
@@ -50,8 +51,16 @@ async fn script(read: &CaptureRead, server: Server, shared: bool, hides_transact
         (&["sys.dm_exec_query_memory_grants"], vec![nobody]),
     ]);
     session.hides_transactions = hides_transactions;
-    let sources = |frame: &<Census as HeldRequest>::Frame| vec![frame.snapshot.coverage.source.clone()];
-    capture(read, Census { scope, profile: None }, session, sources).await
+    let budget = crate::capture_budgets::after_setup(budget(read)).unwrap();
+    session.query_limit = budget.max_queries;
+    let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
+    let reader = ActivityReader::new(session, options, HOST.into(), PORT);
+    let mut capture = HeldCapture::new(reader, Census { scope, profile: None });
+    let frame = capture.observe().await.unwrap();
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
+    assert_eq!(read.sources, [frame.snapshot.coverage.source.as_str()]);
+    capture.session().sent.clone()
 }
 
 /// A login without the right loses the transactions and nothing else, so the poll doesn't ask again.
@@ -61,9 +70,9 @@ async fn a_poll_sends_the_same_statements_whatever_the_server_refuses() {
         let read = row(id);
         let servers = if shared { &[Server::Boxed(16)][..] } else { Server::admitted_by(read.sql.admission) };
         for &server in servers {
-            let healthy = script(read, server, shared, false).await.statements;
+            let healthy = sent(read, server, shared, false).await;
             assert!(healthy.len() <= MAX_POLL_QUERIES as usize, "{id} sends {server:?} {}", healthy.len());
-            let refused = script(read, server, shared, true).await.statements;
+            let refused = sent(read, server, shared, true).await;
             assert_eq!(refused, healthy, "{id}, {server:?}");
         }
     }

@@ -1,16 +1,11 @@
-//! Bind frozen requests to scripted sessions, and give the table test one script for each kind of server.
+//! Bind frozen requests to scripted sessions.
 use super::*;
 use crate::{
     activity::ActivityApproval,
     resources::test_support::{FakeRead, traced::ReadTrace},
-    telemetry::held::tests::Captured,
 };
 use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
-use culprit_mssql_knowledge::{
-    query_store::snapshot::QueryPlanPoint,
-    resources::reads::history::pool::settings::capture::PoolSettingsRequest,
-    safety::{Admission, Owner},
-};
+use culprit_mssql_knowledge::resources::reads::history::pool::settings::capture::PoolSettingsRequest;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 mod backup_history;
@@ -58,55 +53,3 @@ pub(in crate::telemetry) fn scripted<D: FrozenRequest>(
 }
 
 type Replies = Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>;
-
-/// Observe, confirm and close as a capture does, for each owner that the row admits. An owner can have more than one
-/// script, because what a server supports can change the statements.
-async fn captured<D: FrozenRequest + Clone>(
-    read: &CaptureRead,
-    request: D,
-    script: impl Fn(Owner) -> (CollectionSubject, Vec<Replies>),
-    sources: fn(&Frame<D>) -> Vec<String>,
-) -> Vec<Captured> {
-    let Admission::State(owners) = read.sql.admission else { panic!("{} isn't a read of current state", read.id) };
-    let mut captured = Vec::new();
-    for owner in owners {
-        let (subject, servers) = script(*owner);
-        for replies in servers {
-            captured.push(capture(read, request.clone(), &subject, (format!("{owner:?}"), replies), sources).await);
-        }
-    }
-    captured
-}
-
-async fn capture<D: FrozenRequest>(
-    read: &CaptureRead,
-    request: D,
-    subject: &CollectionSubject,
-    (server, replies): (String, Replies),
-    sources: fn(&Frame<D>) -> Vec<String>,
-) -> Captured {
-    let io = FakeRead::new(replies).with_generation(1);
-    capture_from(read, request, subject, (server, io), sources).await
-}
-
-async fn capture_from<D: FrozenRequest>(
-    read: &CaptureRead,
-    request: D,
-    subject: &CollectionSubject,
-    (server, io): (String, FakeRead),
-    sources: fn(&Frame<D>) -> Vec<String>,
-) -> Captured {
-    let mut capture = scripted(read.id, io, request, subject, &Default::default(), None).unwrap();
-    let frame = capture.observe().await.unwrap();
-    assert!(capture.verify().await.unwrap());
-    assert_eq!(capture.close().await, culprit_protocol::SourceShutdown::Quiescent);
-    let statements = capture.trace.calls().into_iter().map(|call| call.sql).collect();
-    Captured { server, statements, sources: sources(&frame) }
-}
-
-pub(in crate::telemetry) async fn query_plan(read: &CaptureRead) -> Vec<Captured> {
-    use crate::telemetry::state::tests::cache_summary_replies;
-    let sources = |frame: &Frame<QueryPlanPoint>| frame.sources.iter().map(|row| row.source.clone()).collect();
-    let script = |_| (CollectionSubject::Database, vec![cache_summary_replies()]);
-    captured(read, QueryPlanPoint::CacheSummary, script, sources).await
-}
