@@ -106,9 +106,8 @@ class BudgetHistory(unittest.TestCase):
         self.assertRefused("cut-lists: 3 now, and the limit is 0.")
 
     def test_each_name_in_a_list_of_what_is_still_missing_counts(self):
-        numbers = "crates/engines/any/knowledge/src/reads/without_numbers.rs"
         for name, count in ((budgets.UNPROVEN, "unproven-incidents"), (budgets.UNSCHEDULED, "unscheduled-incidents"),
-                            (numbers, "approvals-without-numbers")):
+                            ("crates/engines/any/knowledge/src/reads/without_numbers.rs", "approvals-without-numbers")):
             (path := self.root / name).parent.mkdir(parents=True)
             path.write_text('const LEFT: &[(&str, &[&str])] = &[("Nobody knew `a` how.", &["One", "a.two-three"]), ("Later.", &["Three"])];\n')
             self.assertRefused(f"{count}: 3 now, and the limit is 0.")
