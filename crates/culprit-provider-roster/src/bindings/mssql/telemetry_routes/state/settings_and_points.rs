@@ -1,4 +1,4 @@
-use super::super::*;
+use super::super::{query_plan::two_replica_groups, *};
 use super::fixtures::*;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
@@ -492,6 +492,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
         Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
         Ok(vec![azure_pressure(false)]),
         Ok(vec![tuning_layout_row()]),
+        Ok(two_replica_groups()),
         Ok(vec![azure_pressure(false)]),
         Ok(vec![tuning_option_row()]),
         Ok(vec![azure_pressure(false)]),

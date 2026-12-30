@@ -2,7 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql::{dataset::MssqlDataset, query_store::reads::replicas::fixture::row as replica};
 
 use super::*;
 use crate::mssql::{EngineFact, MssqlFact};
@@ -72,6 +72,11 @@ fn layout_row() -> NativeRow {
         ("hint_replica", Val::Int(1)),
         ("hint_source", Val::Int(1)),
     ])
+}
+
+/// Nobody can say then whose a plan is.
+pub(super) fn two_replica_groups() -> Vec<NativeRow> {
+    vec![replica(1, 1, None), replica(2, 2, Some("a-secondary"))]
 }
 
 fn option_row() -> NativeRow {
@@ -201,6 +206,7 @@ async fn completed_permission_failures_and_unknown_replica_attribution_preserve_
 
     let mut rows = replies();
     rows[6] = Ok(vec![layout_row()]);
+    rows.insert(7, Ok(two_replica_groups()));
     let (mut source, _) = self::source(rows, &request(), Some(1));
     let description = source.describe().await.unwrap();
     let forced = description

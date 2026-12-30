@@ -28,7 +28,7 @@ pub struct Tuning;
 impl DeclaredRecipe for Tuning {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.tuning"),
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],

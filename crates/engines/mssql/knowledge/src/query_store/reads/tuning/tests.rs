@@ -1,5 +1,8 @@
 use super::*;
-use crate::query_store::reads::tuning::native::{forced_plans_sql, recommendations_sql};
+use crate::query_store::reads::tuning::native::{
+    fixture::{forced_row, layout_row, replica_rows},
+    forced_plans_sql, recommendations_sql,
+};
 use crate::workload_advice::capture::TuningSource as Kind;
 use culprit_protocol::CollectionStop;
 
@@ -16,10 +19,7 @@ async fn terminal_tuning_failures_stop_siblings_without_retry_or_claiming_featur
                 .map(|code| Error::new(code, "fixture native failure")),
         );
     for failure in failures {
-        let mut reader = FakeRead::new(vec![
-            Ok(vec![crate::query_store::reads::tuning::native::fixture::layout_row()]),
-            Err(failure.clone().into()),
-        ]);
+        let mut reader = FakeRead::new(vec![Ok(vec![layout_row()]), Ok(replica_rows(1)), Err(failure.clone().into())]);
         let report = read(&mut reader).await;
         assert_eq!(report.parts.len(), Kind::ALL.len());
         for (_, result) in report.parts {
@@ -27,7 +27,7 @@ async fn terminal_tuning_failures_stop_siblings_without_retry_or_claiming_featur
             assert_eq!(error.code, failure.code);
             assert_eq!(error.detail, failure.detail);
         }
-        assert_eq!(reader.calls.len(), 2);
+        assert_eq!(reader.calls.len(), 3);
     }
 }
 
@@ -36,10 +36,11 @@ async fn a_completed_tuning_permission_error_keeps_independent_native_sources_av
     use crate::session::scripted::FakeRead;
     use culprit_model::{Error, ErrorCode};
     let mut reader = FakeRead::new(vec![
-        Ok(vec![crate::query_store::reads::tuning::native::fixture::layout_row()]),
+        Ok(vec![layout_row()]),
+        Ok(replica_rows(1)),
         Err(Error::new(ErrorCode::PermissionDenied, "fixture denied").into()),
         Ok(vec![]),
-        Ok(vec![crate::query_store::reads::tuning::native::fixture::forced_row()]),
+        Ok(vec![forced_row()]),
         Ok(vec![]),
     ]);
     let report = read(&mut reader).await;
@@ -47,7 +48,7 @@ async fn a_completed_tuning_permission_error_keeps_independent_native_sources_av
     assert!(matches!(&report.parts[1].1, Ok(Some(values)) if values.rows.is_empty()));
     assert!(matches!(&report.parts[2].1, Ok(Some(values)) if values.rows.len() == 1));
     assert!(matches!(&report.parts[3].1, Ok(Some(values)) if values.rows.is_empty()));
-    assert_eq!(reader.calls.len(), 5);
+    assert_eq!(reader.calls.len(), 6);
 }
 #[test]
 fn query_store_times_are_switched_to_utc_not_shifted_again() {

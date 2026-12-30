@@ -2,9 +2,9 @@
 use culprit_protocol::CollectionBudget;
 
 pub(crate) fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
-    // Boxed: profile1 + original/final authority3+3 + clocks2 + layout1 + four native families4
-    // + five existing optional-read pressure admissions5. Azure retains its original15 dispatch path.
-    const MAX_READER_QUERIES: u32 = 19;
+    // Boxed: profile1 + original/final authority3+3 + clocks2 + layout1 + replicas1 + four native families4
+    // + five existing optional-read pressure admissions5. Azure needs 16.
+    const MAX_READER_QUERIES: u32 = 20;
     const MAX_ROWS: u32 = 128;
     const PAGE_ROWS: u32 = 32;
     const PAGE_BYTES: u32 = 64 * 1024;

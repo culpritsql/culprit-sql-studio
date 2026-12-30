@@ -4,7 +4,7 @@ use crate::capture_recipes::{CaptureLimit, CaptureRead, DECLARED};
 /// What a read may spend at most, in the order of [`spends`], with a read that may spend it. A read with limits of its own
 /// needs a line. One that shares its limits doesn't.
 const LIMITS: &[(&str, [u32; 10])] = &[
-    ("mssql.tuning", [19, 128, 32, 128, 65_536, 262_144, 4_194_304, 4_194_304, 1000, 15_000]),
+    ("mssql.tuning", [20, 128, 32, 128, 65_536, 262_144, 4_194_304, 4_194_304, 1000, 15_000]),
     ("mssql.query-compilation", [16, 256, 64, 10_000, 524_288, 4_194_304, 4_194_304, 4_194_304, 1000, 5000]),
     ("mssql.missing-indexes", [12, 10_000, 250, 64, 4_194_304, 33_554_432, 4_194_304, 4_194_304, 1000, 10_000]),
     ("mssql.index-operations", [14, 10_000, 250, 64, 4_194_304, 33_554_432, 4_194_304, 4_194_304, 1000, 10_000]),

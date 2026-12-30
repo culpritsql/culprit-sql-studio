@@ -59,6 +59,12 @@ impl Catalog {
             .collect()
     }
 
+    /// The one that every plan belongs to, if Query Store knows no other.
+    pub fn only_group(&self) -> Option<String> {
+        let mut ids = self.ids().into_iter();
+        ids.next().filter(|_| ids.next().is_none())
+    }
+
     pub fn select(&self, requested: Option<&NativeIdentity>) -> Result<Population> {
         let ids = self.groups.iter().map(|group| group.replica_group_id).collect::<BTreeSet<_>>();
         let selected = match requested {

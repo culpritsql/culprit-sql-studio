@@ -1,8 +1,9 @@
-use super::fixture::{forced_row, layout, layout_row, option_row, partial_layout, recommendation_row};
+use super::fixture::{
+    forced_row, hint_row, layout, layout_row, option_row, partial_layout, recommendation_row, replica_rows,
+};
 use super::*;
 use crate::row::{Val, replace};
 use crate::session::scripted::{FakeRead, refusal};
-use crate::workload_advice::QueryStoreScope;
 use culprit_model::Counter;
 use culprit_protocol::SourceShutdown;
 
@@ -98,6 +99,7 @@ async fn application_tuning_keeps_successful_siblings_and_discards_all_results_i
     fn replies() -> Vec<crate::session::ReadResult<Vec<NativeRow>>> {
         vec![
             Ok(vec![layout_row()]),
+            Ok(replica_rows(2)),
             Ok(vec![option_row()]),
             Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300)),
             Ok(vec![forced_row()]),
@@ -128,16 +130,25 @@ async fn application_tuning_keeps_successful_siblings_and_discards_all_results_i
     );
 }
 
+/// A forced plan belongs to the only group of replicas that there is. With several, or without their list, nobody knows it,
+/// and the plan is still shown.
 #[tokio::test]
-async fn application_plan_scope_requires_a_positively_unpartitioned_native_layout() {
-    for (partitioned, expected) in [(false, QueryStoreScope::Local), (true, QueryStoreScope::Unknown)] {
-        let mut reader = FakeRead::new(vec![
-            Ok(vec![replace(&layout_row(), &[("runtime_replica", Val::Int(i64::from(partitioned)))])]),
-            Ok(vec![]),
-            Ok(vec![recommendation_row()]),
-            Ok(vec![forced_row()]),
-            Ok(vec![]),
-        ]);
+async fn a_plan_has_the_scope_of_the_only_history_that_query_store_has() {
+    let denied = || Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300));
+    let only = QueryStoreScope::ReplicaGroup { id: "1".into() };
+    for (replicas, expected) in [
+        (None, QueryStoreScope::Local),
+        (Some(Ok(replica_rows(1))), only),
+        (Some(Ok(replica_rows(2))), QueryStoreScope::Unknown),
+        (Some(Ok(vec![])), QueryStoreScope::Unknown),
+        (Some(denied()), QueryStoreScope::Unknown),
+    ] {
+        let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(i64::from(replicas.is_some())))]);
+        let mut replies = vec![Ok(vec![layout])];
+        replies.extend(replicas);
+        replies.extend([Ok(vec![]), Ok(vec![recommendation_row()]), Ok(vec![forced_row()]), Ok(vec![])]);
+        let sent = replies.len();
+        let mut reader = FakeRead::new(replies);
         let collected = crate::query_store::reads::tuning::read(&mut reader).await;
         let advice = collected
             .finish(&mut culprit_model::Coverage::default(), "fixture grant", SourceShutdown::Quiescent, true)
@@ -145,13 +156,34 @@ async fn application_plan_scope_requires_a_positively_unpartitioned_native_layou
         assert_eq!(advice.plan_scope, expected);
         assert_eq!(advice.recommendations.len(), 1);
         assert_eq!(advice.forced_plans.len(), 1, "unknown scope must not erase independently measured facts");
-        assert_eq!(reader.calls.len(), 5, "scope qualification shares the existing native layout read");
+        assert_eq!(reader.calls.len(), sent, "a server without replicas in its history isn't asked for them");
     }
     let absent = partial_layout(&["query_store", "runtime_replica"]);
     assert_eq!(absent.plan_scope(), QueryStoreScope::Unknown);
     assert!(LAYOUT.contains("sys.query_store_runtime_stats"));
     assert!(!LAYOUT.contains("HAS_PERMS_BY_NAME"), "a missing view is no missing right");
     assert!(!forced_plans_sql(true).contains("query_store_plan_forcing_locations"));
+}
+
+/// Every hint names its group since a column for it exists. An older one belongs to the only group.
+#[tokio::test]
+async fn a_hint_without_a_column_for_its_group_has_the_scope_of_the_plans() {
+    let layout = replace(&layout_row(), &[("hint_replica", Val::Int(0))]);
+    let mut reader = FakeRead::new(vec![Ok(vec![layout]), Ok(replica_rows(1))]);
+    let layout = Layout::read(&mut reader).await.unwrap();
+    let row = replace(&hint_row(), &[("replica_group_id", Val::Null)]);
+    let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![row])]), Kind::Hints, &layout, 3).await.unwrap().unwrap();
+    let TuningRow::Hint(hint) = &facts.rows[0] else { panic!("a hint") };
+    assert_eq!(hint.scope, QueryStoreScope::ReplicaGroup { id: "1".into() });
+}
+
+#[tokio::test]
+async fn a_list_of_replicas_that_ends_the_session_ends_the_read() {
+    let stopped = Err(ReadError::Stopped(CollectionStop::TimedOut));
+    let mut reader = FakeRead::new(vec![Ok(vec![layout_row()]), stopped]);
+    let report = crate::query_store::reads::tuning::read(&mut reader).await;
+    assert!(report.parts.iter().all(|(_, part)| part.is_err()));
+    assert_eq!(reader.calls.len(), 2);
 }
 
 #[tokio::test]

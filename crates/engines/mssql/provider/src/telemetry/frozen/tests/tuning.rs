@@ -9,7 +9,9 @@ use crate::value::{Rec, Val};
 use culprit_model::Counter;
 use culprit_model::{ErrorCode, ResetMarker, SharedResourceKind, SourceState};
 use culprit_mssql_knowledge::query_store::reads::history::state_fixture::pressure;
-use culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::{forced_row, layout_row, option_row};
+use culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::{
+    forced_row, layout_row, option_row, replica_rows,
+};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
@@ -262,6 +264,7 @@ async fn final_database_process_role_clock_or_socket_changes_withhold_source_com
 async fn unknown_replica_attribution_remains_a_partial_positive_fact() {
     let mut rows = replies();
     rows[6] = Ok(vec![layout_row()]);
+    rows.insert(7, Ok(replica_rows(2)));
     let mut capture = capture_with_replies(rows, &CollectionBudget::default());
     let frame = capture.observe().await.unwrap();
     let forced =
@@ -280,7 +283,7 @@ async fn unknown_replica_attribution_remains_a_partial_positive_fact() {
 #[test]
 fn native_query_row_byte_and_deadline_limits_intersect_the_callers_independent_bounds() {
     let upper = bounded(RECIPE, &CollectionBudget::upper_limits());
-    assert_eq!(upper.max_queries, 19 + crate::read::ReadSession::SESSION_SETUP_QUERIES);
+    assert_eq!(upper.max_queries, 20 + crate::read::ReadSession::SESSION_SETUP_QUERIES);
     assert_eq!(upper.max_snapshot_rows, 128);
     assert_eq!(upper.page_rows, 32);
     assert_eq!(upper.page_bytes, 64 * 1024);

@@ -478,6 +478,8 @@ async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individu
         Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
         Ok(vec![pressure(false)]),
         Ok(vec![layout_row()]),
+        // Query Store lists no other replica.
+        Ok(vec![]),
         Ok(vec![pressure(false)]),
         Ok(vec![option_row()]),
         Ok(vec![pressure(false)]),

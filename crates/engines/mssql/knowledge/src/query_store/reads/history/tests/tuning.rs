@@ -1,4 +1,4 @@
-use crate::query_store::reads::tuning::native::fixture::{forced_row, layout_row, recommendation_row};
+use crate::query_store::reads::tuning::native::fixture::{forced_row, layout_row, recommendation_row, replica_rows};
 use crate::query_store::reads::tuning::{Kind, Layout};
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
@@ -8,12 +8,10 @@ use crate::workload_advice::capture::TuningRow;
 #[tokio::test]
 async fn native_tuning_points_keep_rows_of_an_unknown_plan_scope_partial_and_no_row_leaves_nothing_open() {
     for partitioned in [false, true] {
-        let mut metadata = FakeRead::new(vec![Ok(vec![replace(
-            &layout_row(),
-            &[("runtime_replica", Val::Int(i64::from(partitioned)))],
-        )])]);
+        let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(i64::from(partitioned)))]);
+        let mut metadata = FakeRead::new(vec![Ok(vec![layout]), Ok(replica_rows(2))]);
         let layout = Layout::read(&mut metadata).await.unwrap();
-        assert_eq!(metadata.calls.len(), 1);
+        assert_eq!(metadata.calls.len(), 1 + usize::from(partitioned));
         for (kind, row) in [(Kind::Recommendations, recommendation_row()), (Kind::ForcedPlans, forced_row())] {
             for rows in [vec![row], Vec::new()] {
                 let count = rows.len();

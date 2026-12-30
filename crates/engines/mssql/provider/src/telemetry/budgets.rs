@@ -81,7 +81,7 @@ mod tests {
             (declared("mssql.indexes"), 231),
             (declared("mssql.columns"), 231),
             (declared("mssql.statistics"), 231),
-            (declared("mssql.tuning"), 19),
+            (declared("mssql.tuning"), 20),
             (declared("mssql.hyperscale-log-components"), 10),
             (declared("mssql.pool-operational"), 21),
         ] {
