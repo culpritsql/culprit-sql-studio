@@ -86,6 +86,7 @@ async fn denied_stored_catalog_preserves_counters_and_native_null_limits_remain_
         let group = rows[0].workload_group_tempdb.as_ref().unwrap();
         assert_eq!(group.limit_violations, Some(Counter::new(3)));
         assert_eq!(group.stored_limits.is_some(), stored);
+        assert_eq!(group.limits_need.as_deref(), (!stored).then_some("VIEW ANY DEFINITION"));
         if let Some(limits) = &group.stored_limits {
             assert_eq!(limits.fixed_mebibytes, None);
             assert_eq!(limits.percent, None);

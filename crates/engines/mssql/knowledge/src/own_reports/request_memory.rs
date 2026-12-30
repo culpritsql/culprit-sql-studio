@@ -185,6 +185,7 @@ fn workload_group_tempdb<Request>(grant: &ExecutionGrantObservation<Request>) ->
             "stored_limits":group.stored_limits.as_ref().map(|limits|json!({
                 "fixed_mebibytes":limits.fixed_mebibytes,"percent":limits.percent,
             })),
+            "limits_need":group.limits_need,
         })
     })
 }

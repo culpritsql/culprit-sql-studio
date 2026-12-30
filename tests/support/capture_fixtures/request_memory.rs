@@ -135,6 +135,7 @@ pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
                 fixed_mebibytes: Some("0.5".into()),
                 percent: Some("10.25".into()),
             }),
+            limits_need: None,
         });
         assert!(grant.is_valid());
     }

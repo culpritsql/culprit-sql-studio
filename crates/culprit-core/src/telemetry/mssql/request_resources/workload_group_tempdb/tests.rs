@@ -21,6 +21,7 @@ fn group() -> MssqlWorkloadGroupTempdbObservation {
             fixed_mebibytes: Some("0.5".into()),
             percent: Some("10.25".into()),
         }),
+        limits_need: None,
     }
 }
 fn grant() -> ExecutionGrantObservation {
