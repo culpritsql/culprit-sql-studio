@@ -469,6 +469,16 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let compared = crate::periods::collect(&mut reader, &baseline, &recent).await.unwrap().unwrap();
     assert_eq!(compared.baseline_coverage, 0.0);
     assert!(compared.recent_coverage.is_some_and(|share| share > 0.0 && share < 1.0), "{:?}", compared.recent_coverage);
+    // The one above already knew its group from a summary. Whoever only compares two periods starts without one.
+    let alone = culprit_mssql_knowledge::query_store::reads::periods::compare(
+        crate::query_store::reader::open(pool.clone()),
+        &baseline,
+        &recent,
+        None,
+    );
+    let alone = alone.await.unwrap().unwrap();
+    assert_eq!(alone.population, compared.population);
+    assert!(alone.recent_total.executions >= compared.recent_total.executions, "{:?}", alone.recent_total);
     reader.definitions(std::slice::from_ref(&query_id), definitions::Kind::Query, 256 * 1024).await.unwrap();
     let shutdown = reader.close().await;
     assert_eq!(shutdown, SourceShutdown::Quiescent);

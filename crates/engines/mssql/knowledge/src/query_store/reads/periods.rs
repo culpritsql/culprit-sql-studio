@@ -13,6 +13,8 @@ use crate::query_store::periods::MAX_QUERIES;
 use crate::query_store::reads::definitions::{Kind, MAX_QUERY_BYTES};
 use crate::query_store::reads::workload::split_parameters;
 
+use crate::query_store::reads::replicas::Population;
+
 use crate::query_store::reads::period_sql::{coverage_sql, literal, per_plan_sql, totals_sql};
 use crate::row::{boolean, optional_nonnegative_number};
 
@@ -39,8 +41,10 @@ pub async fn collect<R: crate::session::SqlServerSession>(
     else {
         return Ok(None);
     };
+    let totals = |population| totals_sql(&b0, &r0, &r1, population);
+    let of_all_groups = reader.rows_that_choose(&totals(Population::AllGroups), (&baseline.start, &recent.end)).await?;
     let population = reader.population().await?;
-    if population == crate::query_store::reads::replicas::Population::AllGroups {
+    if population == Population::AllGroups {
         return Err(reader.source_changed());
     }
     let mut data = PeriodData {
@@ -50,8 +54,15 @@ pub async fn collect<R: crate::session::SqlServerSession>(
         recent: recent.clone(),
         ..Default::default()
     };
-    for r in reader.read_rows(&totals_sql(&b0, &r0, &r1, population)).await? {
-        if crate::query_store::reads::replicas::Population::from_row(&r)? != population {
+    let rows = match of_all_groups {
+        Some(mut rows) => {
+            rows.retain(|row| Population::from_row(row).is_ok_and(|group| group == population));
+            rows
+        }
+        None => reader.read_rows(&totals(population)).await?,
+    };
+    for r in rows {
+        if Population::from_row(&r)? != population {
             return Err(reader.source_changed());
         }
         let stats = PeriodStats::new(
@@ -94,7 +105,7 @@ pub async fn collect<R: crate::session::SqlServerSession>(
 
     let mut queries: BTreeMap<String, QueryPeriods> = BTreeMap::new();
     for r in reader.read_rows(&per_plan_sql(&b0, &r0, &r1, population)).await? {
-        if crate::query_store::reads::replicas::Population::from_row(&r)? != population {
+        if Population::from_row(&r)? != population {
             return Err(reader.source_changed());
         }
         let query_id = r.string("query_id");

@@ -2,9 +2,12 @@
 use super::{NativeIdentity, NativeLayout, NativeRow, Result, RuntimePopulationCatalog, invalid_data};
 use crate::{
     database_identity::GovernanceProjection,
-    query_store::{replicas::Catalog, window::FrozenWindow},
+    query_store::{
+        population::Population,
+        replicas::{Catalog, observed_catalog},
+        window::FrozenWindow,
+    },
 };
-use std::collections::BTreeSet;
 
 pub(super) enum Profile {
     Requested(GovernanceProjection),
@@ -89,9 +92,25 @@ impl Membership {
         matches!(self, Self::Declared { catalog, .. } if catalog.requires_selection)
     }
 
-    pub(super) fn keep_writers(&mut self, writers: &BTreeSet<i64>) -> Result<()> {
-        if let Self::Declared { original, catalog } = self {
-            *catalog = original.catalog_of_writers(writers)?;
+    /// The groups that wrote between these two times say whose rows a question means.
+    pub(super) fn choose_by(
+        &mut self,
+        wrote: impl Iterator<Item = Population>,
+        between: Option<(&str, &str)>,
+    ) -> Result<()> {
+        match self {
+            Self::AwaitingSummaries | Self::Observed(_) => {
+                let (from, until) = between.ok_or_else(super::summaries::unobserved)?;
+                *self = Self::Observed(observed_catalog(wrote, from, until)?);
+            }
+            Self::Declared { original, catalog } => {
+                let group = |population| match population {
+                    Population::ReplicaGroup(id) => Some(id),
+                    Population::Unpartitioned | Population::AllGroups => None,
+                };
+                *catalog = original.catalog_of_writers(&wrote.filter_map(group).collect())?;
+            }
+            Self::Undiscovered | Self::Unpartitioned(_) => {}
         }
         Ok(())
     }
