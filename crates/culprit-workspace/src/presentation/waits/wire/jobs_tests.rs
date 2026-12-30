@@ -396,6 +396,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
         observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
         job_id: job.job_id.clone(),
         instance_id: "2147483647".into(),
+        record_before: None,
         step_id: "1".into(),
         stored_step_name: Some("original failed import".into()),
         run_status: 0,

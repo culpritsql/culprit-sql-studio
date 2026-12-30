@@ -75,6 +75,7 @@ pub(super) fn history(row: &NativeRow) -> Result<AgentRow> {
         observed_at: at(row)?,
         job_id: text(row, "job_id")?,
         instance_id: count(row, "instance_id")?,
+        record_before: optional_counter(row, "record_before")?,
         step_id: count(row, "step_id")?,
         stored_step_name: optional_text(row, "step_name")?.map(|name| without_secrets(&name).into_owned()),
         run_status: crate::row::code::<i32>(row, "run_status")?,

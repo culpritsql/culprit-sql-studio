@@ -46,6 +46,7 @@ fn read() -> MssqlAgentJobsSnapshot {
                 observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
                 job_id: JOB.into(),
                 instance_id: "2147483647".into(),
+                record_before: None,
                 step_id: "1".into(),
                 stored_step_name: Some("PRIVATE-original-stored-label".into()),
                 run_status: 0,
@@ -325,7 +326,7 @@ fn only_a_failed_job_summary_opens_an_agent_incident() {
 }
 
 #[test]
-fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_server() {
+fn failed_steps_need_the_record_before_their_run_and_its_window_on_one_server() {
     let read = read();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
         history,
@@ -340,6 +341,7 @@ fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_s
     let mut summary = step.clone();
     summary.step_id = "0".into();
     summary.instance_id = "14".into();
+    summary.record_before = Some("12".into());
     summary.run_time = "235955".into();
     summary.run_duration = "8".into();
     let mut concurrent = step.clone();
@@ -355,12 +357,23 @@ fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_s
             .collect::<Vec<_>>()
     };
     assert_eq!(pairs(&step, &concurrent, &summary), [(2, 0)]);
-    assert!(failed_agent_run_steps([(2, &summary), (0, &step)]).is_empty());
-    for change in
-        ["foreign server", "unknown server", "after run", "before run", "retry", "later success", "duplicate row"]
-    {
+    // The history leaves out records of other jobs. The server says which record of this job came before the run.
+    assert!(failed_agent_run_steps([(2, &summary), (0, &step)]).contains_key(&2));
+    assert!(failed_agent_run_steps([(2, &summary), (1, &concurrent)]).is_empty(), "the step isn't here");
+    for change in [
+        "foreign server",
+        "unknown server",
+        "after run",
+        "before run",
+        "retry",
+        "later success",
+        "duplicate row",
+        "another job",
+        "unknown record",
+    ] {
         let mut altered = step.clone();
         let mut middle = concurrent.clone();
+        let mut summary = summary.clone();
         match change {
             "foreign server" => altered.reported_server = Some("another server".into()),
             "unknown server" => altered.reported_server = None,
@@ -370,7 +383,10 @@ fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_s
             "later success" => {
                 middle.job_id = step.job_id.clone();
                 middle.run_status = 1;
+                summary.record_before = Some(middle.instance_id.clone());
             }
+            "another job" => summary.record_before = Some(middle.instance_id.clone()),
+            "unknown record" => summary.record_before = None,
             "duplicate row" => middle.instance_id = step.instance_id.clone(),
             _ => unreachable!(),
         }

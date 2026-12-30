@@ -117,7 +117,7 @@ pub fn recorded() -> Answers {
     let no_service = [("servicename", Val::Null), ("service_status", Val::Null), ("started_with_offset", Val::Null)];
     let mut answers: Answers = vec![
         (&[LAYOUT], layout(None)),
-        (&["FROM msdb.dbo.sysjobs j LEFT JOIN"], vec![replace(&job_row(), &active)]),
+        (&["LEFT JOIN msdb.dbo.sysjobactivity"], vec![replace(&job_row(), &active)]),
         (&["FROM msdb.dbo.sysjobs j"], vec![job_row()]),
         (&["FROM msdb.dbo.sysjobsteps"], vec![step_row()]),
         (&["FROM msdb.dbo.sysjobhistory"], vec![history_row()]),
@@ -152,6 +152,7 @@ pub fn job_row() -> NativeRow {
         ("enabled", Val::Int(1)),
         ("start_step_id", Val::Int(1)),
         ("version_number", Val::Int(2)),
+        ("all_rows", Val::Int(1)),
     ];
     for field in [
         "created_without_offset",
@@ -179,6 +180,7 @@ pub fn step_row() -> NativeRow {
         ("step_name", Val::Text("current step".into())),
         ("subsystem", Val::Text("TSQL".into())),
         ("database_name", Val::Text(String::new())),
+        ("all_rows", Val::Int(1)),
     ])
 }
 
@@ -187,6 +189,8 @@ pub fn history_row() -> NativeRow {
         ("observed_at", Val::Text(AT.into())),
         ("job_id", Val::Text(JOB.into())),
         ("instance_id", Val::Int(2147483647)),
+        ("record_before", Val::Null),
+        ("all_rows", Val::Int(1)),
         ("step_id", Val::Int(1)),
         ("step_name", Val::Text("stored step".into())),
         ("run_status", Val::Int(0)),

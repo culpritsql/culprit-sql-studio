@@ -230,10 +230,61 @@ async fn permission_failure_of_one_native_family_preserves_other_facts_and_never
     assert_eq!(outcome.records, 0);
     assert!(read.observations.iter().any(|row| matches!(row.row, crate::agent_jobs::AgentRow::History(_))));
 }
+/// A long list keeps the places of the others, and each says how many rows there are.
+#[tokio::test]
+async fn a_long_list_ends_with_its_own_places_and_says_how_many_rows_there_are() {
+    let mut inputs = replies();
+    let jobs = (0..129).map(|n| {
+        let id = format!("aaaaaaaa-1111-2222-3333-{n:012}");
+        replace(&job_row(), &[("job_id", Val::Text(id)), ("all_rows", Val::Int(300))])
+    });
+    inputs[6] = Ok(jobs.collect());
+    let mut io = FakeRead::new(inputs);
+    let budget = bounded_budget(&CollectionBudget::upper_limits());
+    let read = capture(&mut io, ReadSubject::Connected, &budget, "fixture.invalid", 1433).await.unwrap();
+    let source = |name: &str| read.sources.iter().find(|source| source.source == name).unwrap();
+    let jobs = source(MSSQL_AGENT_JOBS_SOURCE);
+    assert_eq!((jobs.records, jobs.stopped, jobs.all_rows), (128, Some(CollectionStop::RowLimit), Some(300)));
+    assert!(!jobs.complete_scope && !jobs.lacks_rows_without_a_reason());
+    for other in [MSSQL_AGENT_STEPS_SOURCE, MSSQL_AGENT_HISTORY_SOURCE] {
+        assert_eq!((source(other).records, source(other).stopped), (1, None), "{other}");
+    }
+    // The rows about the service and the last look at it have theirs too.
+    let budget = CollectionBudget { max_snapshot_rows: 322, ..budget };
+    let mut io = FakeRead::new(replies());
+    capture(&mut io, ReadSubject::Connected, &budget, "fixture.invalid", 1433).await.unwrap();
+    assert_eq!([6, 7, 8].map(|call| io.calls[call].limit), [65, 129, 129]);
+}
+
+/// The jobs whose last run failed, their steps and that run come before everything else.
+#[test]
+fn every_list_begins_with_what_failed() {
+    use crate::agent_jobs::reads::sql;
+    let order = |sql: &str| sql.rsplit_once(" ORDER BY ").unwrap().1.to_owned();
+    for activity in [false, true] {
+        let jobs = sql::jobs(activity, true);
+        assert!(order(&jobs).starts_with("CASE WHEN f.last_failure=f.last_end THEN 0 "), "{jobs}");
+        let unknown = sql::jobs(activity, false);
+        assert!(order(&unknown) == "j.job_id" && !unknown.contains("sysjobhistory"), "without the right to read it");
+    }
+    assert!(order(&sql::steps(true)).starts_with("CASE WHEN f.last_failure=f.last_end THEN 0 "));
+    assert!(!sql::steps(false).contains("sysjobhistory"));
+    let history = sql::history();
+    assert!(history.contains("CASE WHEN f.last_failure IN (j.instance_id,j.record_after) THEN 0 "));
+    assert!(history.contains(" ORDER BY place,run DESC,j.instance_id DESC) first_ones"));
+    assert_eq!(order(&history), "first_ones.place,first_ones.run DESC,first_ones.instance_id DESC");
+    for sql in [sql::jobs(true, true), sql::steps(true), history] {
+        let looks = sql.matches("FROM msdb.dbo.sysjobhistory ORDER BY instance_id DESC").count();
+        assert_eq!(looks, sql.matches("SELECT TOP (10000) ").count(), "only the newest records: {sql}");
+        assert!(looks > 0 && !sql.to_lowercase().contains("message,") && !sql.contains("command"));
+    }
+}
+
 #[tokio::test]
 async fn bounded_history_tail_uses_one_overflow_witness_and_retains_the_original_admitted_limit() {
     let mut inputs = replies();
-    inputs[8] = Ok((1..=257).map(|id| replace(&history_row(), &[("instance_id", Val::Int(id))])).collect());
+    let run = |id| replace(&history_row(), &[("instance_id", Val::Int(id)), ("all_rows", Val::Int(257))]);
+    inputs[8] = Ok((1..=257).map(run).collect());
     let mut io = FakeRead::new(inputs);
     let read = capture(
         &mut io,

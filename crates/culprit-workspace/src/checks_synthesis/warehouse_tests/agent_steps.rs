@@ -21,6 +21,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
             run.step_id = "0".into();
             run.stored_step_name = None;
             step.instance_id = "2147483646".into();
+            run.record_before = Some(step.instance_id.clone());
             row.key = step.key().unwrap();
             summary = Some(TelemetryRecord::Operational(culprit_core::Observation::sample(
                 MSSQL_AGENT_HISTORY_SOURCE,

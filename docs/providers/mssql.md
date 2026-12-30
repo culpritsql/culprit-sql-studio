@@ -194,7 +194,9 @@ Catalog and DMV readers inspect tables, columns, constraints, statistics (`DBCC`
 
 ## Limits and evidence
 
-A failed SQL Agent run can identify the last failed step from its retained history. The step and run must have the same job and server, a continuous sequence of history IDs, and consistent execution times. The incident links directly to the recorded step. If the history has a gap or a later step succeeded, the incident shows only the failed run.
+A failed SQL Agent run can identify the last failed step from its retained history. The step must be the record that the Agent wrote for this job just before the run, on the same server and with consistent execution times. The incident links directly to the recorded step. If another record came between them or a later step succeeded, the incident shows only the failed run.
+
+One read of the Agent takes at most 128 jobs, 256 steps and 256 records of the history. Jobs whose last run failed come first, with their steps, their last failure and the step before it. Each list has places of its own, and one that is cut says how many rows the server has. The read looks only through the newest 10,000 records of the history.
 
 - **Session guardrails** apply `LOCK_TIMEOUT 2000`, `DEADLOCK_PRIORITY LOW` and `READ UNCOMMITTED` where appropriate. Each statement carries `/* culprit */` for attribution. A timed-out definition batch may retry with fewer IDs after confirmed shutdown and a fresh admission. Unconfirmed cancellation blocks further reads against that source.
 - **Confirmed cancellation**: Background telemetry owns each TDS connection until completion or confirmed cancellation; if driver cancellation remains uncertain, the workspace fences further background polls rather than leaking orphaned sessions.

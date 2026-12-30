@@ -104,6 +104,7 @@ fn capture(context: &NativeReadContext, scope: AgentScope) -> CapturedRead<Agent
                 observed_at: point(2),
                 job_id: GUID.into(),
                 instance_id: "41".into(),
+                record_before: None,
                 step_id: "0".into(),
                 stored_step_name: None,
                 run_status: 0,

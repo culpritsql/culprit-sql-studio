@@ -26,6 +26,7 @@ fn native(status: i32) -> MssqlAgentJobsSnapshot {
         observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
         job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
         instance_id: "2147483647".into(),
+        record_before: None,
         step_id: "1".into(),
         stored_step_name: Some("old recorded label".into()),
         run_status: status,

@@ -20,7 +20,7 @@ pub struct AgentJobs;
 impl DeclaredRecipe for AgentJobs {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.agent-jobs"),
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],

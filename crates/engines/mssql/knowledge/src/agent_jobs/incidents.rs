@@ -149,38 +149,29 @@ pub struct FailedAgentStep<'a> {
     pub history: &'a MssqlAgentHistory,
 }
 
-/// Positions refer to the same complete history read. A gap in native row IDs can hide an intervening attempt.
+/// The step whose failure ended a run is the record that the Agent wrote for this job before the one of the whole run.
 pub fn failed_agent_run_steps<'a>(
     history: impl IntoIterator<Item = (usize, &'a MssqlAgentHistory)>,
 ) -> BTreeMap<usize, FailedAgentStep<'a>> {
-    let mut ordered = BTreeMap::new();
+    let mut records = BTreeMap::new();
     for (position, row) in history {
-        let Some(id) = row.instance_id.parse::<i32>().ok().filter(|_| row.is_valid()) else { return BTreeMap::new() };
-        if ordered.insert(id, (position, row)).is_some() {
+        if !row.is_valid() || records.insert(row.instance_id.as_str(), (position, row)).is_some() {
             return BTreeMap::new();
         }
     }
-    let mut previous_id = None;
-    let mut last_by_job = BTreeMap::new();
-    let mut pairs = BTreeMap::new();
-    for (id, (position, row)) in ordered {
-        if previous_id != id.checked_sub(1) {
-            last_by_job.clear();
-        }
-        previous_id = Some(id);
-        if row.step_id != "0" {
-            last_by_job.insert(&row.job_id, (position, row));
-        } else if let Some((step_position, last)) = last_by_job.remove(&row.job_id)
-            && row.execution_status() == JobExecutionStatus::Failed
-            && last.execution_status() == JobExecutionStatus::Failed
-            && row.reported_server.as_ref().is_some_and(|server| !server.is_empty())
-            && row.reported_server == last.reported_server
-            && contains_step(row, last)
-        {
-            pairs.insert(position, FailedAgentStep { position: step_position, history: last });
-        }
-    }
-    pairs
+    let failed = |row: &MssqlAgentHistory| row.execution_status() == JobExecutionStatus::Failed;
+    let runs = records.values().filter(|(_, run)| run.step_id == "0" && failed(run));
+    runs.filter_map(|&(position, run)| {
+        let &(step_position, step) = records.get(run.record_before.as_deref()?)?;
+        let belongs = step.step_id != "0"
+            && failed(step)
+            && step.job_id == run.job_id
+            && run.reported_server.as_ref().is_some_and(|server| !server.is_empty())
+            && run.reported_server == step.reported_server
+            && contains_step(run, step);
+        belongs.then_some((position, FailedAgentStep { position: step_position, history: step }))
+    })
+    .collect()
 }
 
 fn contains_step(run: &MssqlAgentHistory, step: &MssqlAgentHistory) -> bool {
@@ -218,6 +209,7 @@ mod tests {
             observed_at: UtcInstant::parse(AT).unwrap(),
             job_id: "aa100000-0000-0000-0000-000000000001".into(),
             instance_id: "41".into(),
+            record_before: None,
             step_id: step_id.into(),
             stored_step_name: None,
             run_status,

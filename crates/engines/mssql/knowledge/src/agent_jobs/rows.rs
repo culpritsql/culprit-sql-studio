@@ -113,6 +113,8 @@ pub struct MssqlAgentHistory {
     pub observed_at: UtcInstant,
     pub job_id: String,
     pub instance_id: String,
+    /// The record that the Agent wrote before this one for the same job, if it's among those that the read looked through.
+    pub record_before: Option<String>,
     /// Zero is the native job-summary row. Positive values name the recorded step, not its current definition.
     pub step_id: String,
     pub stored_step_name: Option<String>,
@@ -154,6 +156,9 @@ impl MssqlAgentHistory {
 
     pub fn is_valid(&self) -> bool {
         Self::valid_run(&self.job_id, &self.instance_id)
+            && self.record_before.as_ref().is_none_or(|before| {
+                positive_i32(before) && before.parse::<i32>().ok() < self.instance_id.parse::<i32>().ok()
+            })
             && nonnegative_i32(&self.step_id)
             && self.stored_step_name.as_ref().is_none_or(|value| native_text(value, MAX_LABEL_BYTES))
             && [self.run_date.as_str(), &self.run_time, &self.run_duration, &self.retries_attempted]

@@ -8,9 +8,10 @@ use crate::agent_jobs::{
 use crate::declared_read::ReadRoute;
 use crate::read_contract;
 use crate::{AzureDatabaseAuthority, SqlServerVersion, agent_jobs, rights};
-use culprit_model::{Digest, SourceFailure, StateSourceCoverage, UtcInstant};
+use culprit_model::{Digest, SourceFailure, StateSourceCoverage, UtcInstant, coverage::SourcePart};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, Sample, SourcePartition,
+    list_parts::places_of_each,
 };
 
 #[derive(Clone, Copy)]
@@ -98,20 +99,12 @@ pub async fn capture<R: SqlServerSession>(
         read_context(io, &metadata, MssqlAgentContextBound::Before, &mut rows, budget.max_snapshot_rows).await?;
     let final_context_rows =
         u32::from(metadata.available(MssqlAgentObject::Sessions) || metadata.available(MssqlAgentObject::Services));
-    for family in [Family::Jobs, Family::Steps, Family::History] {
-        let (outcome, values) = read_family(
-            io,
-            &metadata,
-            family,
-            context_before.point(),
-            budget.max_snapshot_rows.saturating_sub(rows.len() as u32).saturating_sub(final_context_rows),
-        )
-        .await?;
+    let room = budget.max_snapshot_rows.saturating_sub(rows.len() as u32).saturating_sub(final_context_rows);
+    let families = [Family::Jobs, Family::Steps, Family::History];
+    for (family, places) in families.into_iter().zip(places_of_each(room, families.map(Family::limit))) {
+        let (outcome, values) = read_family(io, &metadata, family, context_before.point(), places).await?;
         if family == Family::History {
-            metadata.history_limit = family
-                .limit()
-                .min(budget.max_snapshot_rows.saturating_sub(rows.len() as u32).saturating_sub(final_context_rows))
-                .max(1);
+            metadata.history_limit = places.max(1);
         }
         sources.push(outcome);
         rows.extend(values);
@@ -239,21 +232,21 @@ async fn read_family<R: SqlServerSession>(
     metadata: &MssqlAgentJobsMetadata,
     family: Family,
     before: Option<&MssqlAgentContext>,
-    remaining: u32,
+    limit: u32,
 ) -> Result<(StateSourceCoverage, Vec<Sample<AgentRow>>)> {
     if !metadata.available(family.object()) {
         return Ok((unavailable_source(family.source(), metadata.capability(family.object()).unwrap()), vec![]));
     }
-    if remaining == 0 {
+    if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let limit = remaining.min(family.limit());
+    let knows_failures = metadata.available(MssqlAgentObject::History);
     let session =
         before.and_then(|point| point.session.as_ref()).filter(|_| metadata.available(MssqlAgentObject::Activity));
     let query = match family {
-        Family::Jobs => sql::jobs(session.is_some()),
-        Family::Steps => sql::STEPS.into(),
-        Family::History => sql::HISTORY.into(),
+        Family::Jobs => sql::jobs(session.is_some(), knows_failures),
+        Family::Steps => sql::steps(knows_failures),
+        Family::History => sql::history(),
     };
     let mut parameters = vec![SqlParameter::Integer(i64::from(limit) + 1)];
     if family == Family::Jobs
@@ -264,6 +257,8 @@ async fn read_family<R: SqlServerSession>(
     let result =
         io.query(&query, parameters, limit as usize + 1).await.map_err(ReadError::into_error).and_then(|rows| {
             let limited = rows.len() > limit as usize;
+            let of = rows.first().map(|row| optional_integer(row, sql::ALL_ROWS)).transpose()?.flatten();
+            let part = limited.then(|| SourcePart::FirstRows { of: of.and_then(|of| u64::try_from(of).ok()) });
             let values = rows
                 .into_iter()
                 .take(limit as usize)
@@ -280,16 +275,17 @@ async fn read_family<R: SqlServerSession>(
                     Ok(sample)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            Ok((limited, values))
+            Ok((part, values))
         });
     match result {
-        Ok((limited, values)) => {
+        Ok((part, values)) => {
             // Every job is there, but nobody knows which of them run now.
             let without_activity = (family == Family::Jobs)
                 .then(|| denied(metadata, [MssqlAgentObject::Activity, MssqlAgentObject::Sessions]))
                 .flatten();
-            let complete = !limited && family != Family::History && without_activity.is_none();
-            let coverage = StateSourceCoverage::observed(family.source().into(), values.len() as u32, complete);
+            let complete = family != Family::History && without_activity.is_none();
+            let coverage =
+                StateSourceCoverage::observed(family.source().into(), values.len() as u32, complete).with_part(part);
             Ok((coverage.with_failure(without_activity), values))
         }
         Err(error) if terminal(&error) => Err(error),
