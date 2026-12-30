@@ -64,6 +64,8 @@ LEFT_OUT = {
 }
 FLIPS = ((" >= ", " < "), (" <= ", " > "), (" > ", " <= "), (" < ", " >= "), (" == ", " != "), (" != ", " == "),
          (" && ", " || "), (" || ", " && "), (".is_some()", ".is_none()"), (".is_none()", ".is_some()"))
+# Without an operand before it, `||` begins a closure.
+NO_OPERAND = re.compile(r"(?:[(\[{,:;=|]|=>|\b(?:move|return))\s*$")
 CONSTANT = re.compile(r"\s*(?:pub(?:\([a-z]+\))? )?const \w+: (?:f64|u32|u64|i64|usize) = ([\d_]+(?:\.[\d_]+)?)")
 NOT_A_RULE = ("//", "#", "use ", "where", "impl", "assert", "debug_assert")
 TESTS_BEGIN = re.compile(r"^\s*#\[cfg\((?:all\()?test\b")
@@ -130,7 +132,7 @@ class Change(NamedTuple):
 
 def changes(path, source, lines=None):
     """Every rule change to try in a file, or only those on the given line numbers."""
-    in_test_item = False
+    in_test_item, uncommented = False, mask_tokens(source).split("\n")
     for number, (text, code) in enumerate(zip(source.split("\n"), mask_tokens(source, literals=True).split("\n")), 1):
         if in_test_item or (TESTS_BEGIN.match(code) and not code.startswith(" ")):
             if TEST_MODULE.match(code):
@@ -148,7 +150,8 @@ def changes(path, source, lines=None):
         for old, new in FLIPS:
             start = code.find(old)
             while start >= 0:
-                yield Change(path, number, start, old, new, text.strip())
+                if old != " || " or not NO_OPERAND.search("\n".join([*uncommented[:number - 1], uncommented[number - 1][:start]])):
+                    yield Change(path, number, start, old, new, text.strip())
                 start = code.find(old, start + 1)
 
 

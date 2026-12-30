@@ -29,9 +29,11 @@ mod tests {
 '''
 
 
-def found(lines=None):
-    return [(change.line, change.old.strip(), change.new.strip()) for change in
-            mutation.changes("rule.rs", SOURCE, lines)]
+def found(lines=None, source=SOURCE):
+    changes = list(mutation.changes("rule.rs", source, lines))
+    # The column points at the text to replace.
+    assert all(source.split("\n")[change.line - 1].startswith(change.old, change.column) for change in changes), changes
+    return [(change.line, change.old.strip(), change.new.strip()) for change in changes]
 
 
 class Rules(unittest.TestCase):
@@ -51,19 +53,15 @@ class Rules(unittest.TestCase):
     def test_a_report_can_be_limited_to_changed_lines(self):
         self.assertEqual(found({3, 12}), [(3, "20", "61")])
 
-    def test_the_column_points_at_the_text_to_replace(self):
-        for change in mutation.changes("rule.rs", SOURCE):
-            self.assertTrue(SOURCE.split("\n")[change.line - 1].startswith(change.old, change.column), change)
+    def test_a_closure_without_arguments_is_no_rule(self):
+        source = "fn a() { f(\n// Why.\n || b(),\n || c(), move || d()); let e = || g();\n e() || h\n// Why.\n || i }"
+        self.assertEqual(found(source=source), [(5, "||", "&&"), (7, "||", "&&")])
 
     def test_multiline_strings_raw_strings_and_block_comments_are_not_rules(self):
         source = ('const SQL: &str = "SELECT 1\nWHERE a > b && c == d\nconst FAKE: u32 = 9;";\n'
                   'fn check(x: i32) -> bool {\n    let raw = r#"x >= 1 || y.is_some()\n && z != 2"#;\n'
                   '    /* x < 0 &&\n       x == 1 */ x > 3 && /* y <= 4 */ raw.len() == 1\n}\n')
-        found_changes = list(mutation.changes("rule.rs", source))
-        self.assertEqual([(c.line, c.old.strip(), c.new.strip()) for c in found_changes],
-                         [(8, ">", "<="), (8, "==", "!="), (8, "&&", "||")])
-        for change in found_changes:
-            self.assertTrue(source.split("\n")[change.line - 1].startswith(change.old, change.column), change)
+        self.assertEqual(found(source=source), [(8, ">", "<="), (8, "==", "!="), (8, "&&", "||")])
 
     def test_changed_lines_come_from_the_new_side_of_the_diff(self):
         diff = "\n".join([
