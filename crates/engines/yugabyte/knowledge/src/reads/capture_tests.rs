@@ -399,6 +399,22 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
     }
 }
 
+/// It has just started, or somebody has reset its statistics.
+#[tokio::test]
+async fn a_node_that_has_no_statement_yet_is_read_in_full() {
+    let probe = super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))]);
+    let mut replies = context(NODE, STARTED);
+    replies[0] = Ok(vec![probe]);
+    replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
+    replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
+    let sums = ["w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"].map(|sum| (sum, None));
+    replies.push(Ok(vec![row(&[&[("statements", Some("0"))][..], &sums].concat())]));
+    let mut capture =
+        PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, CollectionBudget::default());
+    capture.describe(&mut scripted(replies), Approval::default()).await.unwrap();
+    assert!(capture.decode(&[], true).unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn operational_cancellation_stops_before_another_native_read_and_exposes_no_partial_batch() {
     let mut replies = context(NODE, STARTED);
