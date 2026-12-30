@@ -870,6 +870,7 @@ async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off
             profile: None,
             definitions: None,
             statements: None,
+            when_busy: Default::default(),
         };
         let outcome =
             FleetBackend::capture(&ws, "pilot", collection, &mut outbox, &CancellationToken::new(), admission).await;
@@ -2588,6 +2589,7 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
         profile: None,
         definitions: None,
         statements: None,
+        when_busy: Default::default(),
     };
     let original =
         FleetBackend::capture(&workspace, "pilot", collection, &mut outbox, &CancellationToken::new(), admitted).await;
@@ -2635,6 +2637,7 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
         profile: None,
         definitions: None,
         statements: None,
+        when_busy: Default::default(),
     };
     let outcome =
         FleetBackend::capture(&restarted, "pilot", collection, &mut outbox, &CancellationToken::new(), admitted).await;
@@ -2688,6 +2691,7 @@ async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence
         profile: None,
         definitions: None,
         statements: None,
+        when_busy: Default::default(),
     };
     let outcome =
         FleetBackend::capture(&workspace, "pilot", collection, &mut outbox, &CancellationToken::new(), admitted).await;

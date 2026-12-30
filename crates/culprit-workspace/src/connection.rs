@@ -1280,7 +1280,11 @@ impl Connections<'_> {
             )
         })??;
         window.check_start()?;
-        self.open_or_reuse_provider(&route.name, &route.revision, &spec, Some(engine))
+        let provider = self.open_or_reuse_provider(&route.name, &route.revision, &spec, Some(engine))?;
+        if let Ok(telemetry) = provider.telemetry() {
+            telemetry.next_read_when_busy(admission.when_busy);
+        }
+        Ok(provider)
     }
 
     #[cfg(test)]

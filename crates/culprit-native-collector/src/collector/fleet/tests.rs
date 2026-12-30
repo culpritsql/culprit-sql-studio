@@ -3,6 +3,7 @@ use crate::collector::fleet::{schedule::Job, test_support::*, work::Checkpoint};
 use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, FleetWork, SourceWorkState, TelemetryRange};
 use tokio_util::sync::CancellationToken;
+mod always_busy;
 mod completion;
 mod declared;
 mod definitions;

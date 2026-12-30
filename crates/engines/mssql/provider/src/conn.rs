@@ -12,6 +12,7 @@ use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,
     resolve_flag_option, resolve_raw_mode, resolve_single_option, transport_error, validate_certificate_options,
 };
+use culprit_protocol::recipes::WhenBusy;
 use culprit_protocol::{
     CollectionStop, ReadConnectionStage, ReadConnectionUse,
     lost_read::{RecordedSession, SessionJournal},
@@ -616,6 +617,8 @@ pub(crate) struct Pool {
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
     engine: Engine,
     pub(crate) sessions: culprit_read::SessionRecord,
+    /// For the collector's next read. Only the reads of a schedule ask for it.
+    when_busy: Mutex<WhenBusy>,
 }
 // The driver's configuration holds the password in plain text.
 culprit_model::never_implements!(Pool: std::fmt::Debug);
@@ -662,7 +665,16 @@ impl Pool {
             observation,
             engine,
             sessions: Default::default(),
+            when_busy: Mutex::default(),
         }
+    }
+
+    /// What the next read of the collector does when the server is too busy.
+    pub(crate) fn next_read_when_busy(&self, when_busy: WhenBusy) {
+        *self.when_busy.lock().unwrap_or_else(|poison| poison.into_inner()) = when_busy;
+    }
+    pub(crate) fn when_busy(&self) -> WhenBusy {
+        *self.when_busy.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// From here on, no read starts on a session that this journal doesn't name.

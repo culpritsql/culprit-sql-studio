@@ -220,8 +220,13 @@ impl<'a> AdmittedBackend<'a> {
             #[cfg(any(test, feature = "test-support"))]
             Turn::Admitted(_) => None,
         };
+        let when_busy = match &self.turn {
+            Turn::Waiting { scheduler, .. } => scheduler.lock().map_err(poisoned)?.when_busy(),
+            #[cfg(any(test, feature = "test-support"))]
+            Turn::Admitted(_) => Default::default(),
+        };
         let (investigation, profile, definitions) = (None, None, None);
-        Ok(FleetSourceAdmission { start, route_revision, investigation, profile, definitions, statements })
+        Ok(FleetSourceAdmission { start, route_revision, investigation, profile, definitions, statements, when_busy })
     }
     pub fn used_route_revision(&self) -> Option<&str> {
         self.prepared.get().and_then(|prepared| prepared.route_revision.as_deref())

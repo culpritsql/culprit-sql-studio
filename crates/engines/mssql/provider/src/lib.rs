@@ -231,6 +231,10 @@ impl MssqlProvider {
     pub fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
         self.pool.journal_sessions(journal);
     }
+    /// What the next read of the collector does when the server is too busy.
+    pub fn next_read_when_busy(&self, when_busy: culprit_protocol::recipes::WhenBusy) {
+        self.pool.next_read_when_busy(when_busy);
+    }
     pub fn idle_sessions(&self) -> Vec<culprit_protocol::lost_read::RecordedSession> {
         self.pool.idle_sessions()
     }

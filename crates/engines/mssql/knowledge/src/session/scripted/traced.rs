@@ -83,6 +83,9 @@ impl SqlServerSession for TracedRead {
     fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
         self.inner.declared_use()
     }
+    fn when_busy(&self) -> culprit_protocol::recipes::WhenBusy {
+        self.inner.when_busy()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }

@@ -17,7 +17,7 @@ pub use approval::BuiltinRecipeSafety;
 pub use asked::{Asks, First, Opener, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
 pub use cost::RecipeCostReceipt;
 pub use execution::RecipeExecutionAdmission;
-pub use read_use::ReadUse;
+pub use read_use::{ReadUse, WhenBusy};
 pub use scope::{RecipeCostScope, RecipeDiagnostic};
 
 /// What an engine declares about its reads. A host registers it with the provider.

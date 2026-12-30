@@ -71,6 +71,8 @@ pub struct FleetSourceAdmission<'a> {
     pub definitions: Option<culprit_protocol::query_definitions::hydration::HistoryDefinitions>,
     /// Where the reads of this collector keep the SQL that sessions show. A single read outside of it has no such place.
     pub statements: Option<std::sync::Arc<dyn culprit_protocol::query_definitions::seen::SeenStatements>>,
+    /// Whether the server's load may still put this read off.
+    pub when_busy: culprit_protocol::recipes::WhenBusy,
 }
 
 /// The capture owner returns native closure independently of success, storage failures or translated errors.

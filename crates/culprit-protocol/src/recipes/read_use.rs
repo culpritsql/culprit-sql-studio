@@ -18,6 +18,17 @@ pub struct ReadUse {
     pub may_run_at_high_cpu: bool,
 }
 
+/// What a read does when its server is too busy for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WhenBusy {
+    /// Its source looks at the load first and refuses the read while that is too high.
+    #[default]
+    WaitsForRoom,
+    /// It has waited for so long that the schedule sends it all the same. Its source still looks at the load and says
+    /// what it found. The read keeps every limit that it has, and the server itself can still refuse it.
+    GoesAnyway,
+}
+
 impl ReadUse {
     /// For a read whose use nobody has measured. Too little of anything stops it.
     pub const EVERYTHING: Self =

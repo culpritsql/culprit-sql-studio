@@ -485,3 +485,17 @@ async fn a_blocked_server_has_a_known_load_and_more_waits_for_io_than_fit_make_i
         assert_eq!((answer(ReadUse::EVERYTHING), answer(nothing)), (everything, frugal), "{changes:?}");
     }
 }
+
+#[tokio::test]
+async fn a_read_that_goes_anyway_reports_what_the_instance_has_too_little_of() {
+    let busy = replace(&instance_pressure_row(), &[("runnable_tasks", Val::Int(2))]);
+    let mut waits = FakeRead::new(vec![Ok(vec![busy.clone()])]);
+    assert_eq!(admit_instance_resources(&mut waits).await.unwrap_err().stop(), Some(CollectionStop::Pressure));
+    let mut goes = FakeRead::new(vec![Ok(vec![busy])]).going_anyway();
+    assert!(admit_instance_resources(&mut goes).await.is_ok());
+    assert_eq!((goes.measured_loads.high.len(), goes.measured_loads.passed.len()), (1, 0));
+    let mut unknown = FakeRead::new(vec![Ok(vec![])]).going_anyway();
+    assert!(admit_instance_resources(&mut unknown).await.is_ok());
+    let mut refused = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::Pressure))]).going_anyway();
+    assert_eq!(admit_instance_resources(&mut refused).await.unwrap_err().stop(), Some(CollectionStop::Pressure));
+}

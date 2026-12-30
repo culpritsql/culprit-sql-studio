@@ -234,6 +234,9 @@ impl TelemetryProvider for MssqlBinding {
     fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
         self.0.journal_sessions(journal);
     }
+    fn next_read_when_busy(&self, when_busy: culprit_protocol::recipes::WhenBusy) {
+        self.0.next_read_when_busy(when_busy);
+    }
     async fn check_lost_read(
         &self,
         sessions: &culprit_protocol::lost_read::RecordedSessions,

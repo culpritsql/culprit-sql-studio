@@ -524,6 +524,9 @@ impl<R: SqlServerSession> SqlServerSession for Reader<R> {
     fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
         self.io.declared_use()
     }
+    fn when_busy(&self) -> culprit_protocol::recipes::WhenBusy {
+        self.io.when_busy()
+    }
     fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
         self.io.measured_loads(loads);
     }

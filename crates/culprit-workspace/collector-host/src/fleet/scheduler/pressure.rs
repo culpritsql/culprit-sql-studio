@@ -14,6 +14,11 @@
 //! Only the answers of the source say who looks, never the declaration of a read: the same question can look at the load
 //! of a hosted database and at nothing on a server of its own.
 //!
+//! No scheduled read waits for a busy server without an end. One that was refused, or that has to wait for what another
+//! one measures, goes out when it is [`PERIODS_PUT_OFF`] of its own periods late, whatever the load is then. It keeps its
+//! limits. So a server that is always busy still gets a read of every five minutes about every twenty minutes, and no
+//! incident stays unseen. A question isn't sent that way, and a read that the server itself refuses rests like before.
+//!
 //! An activity poll measures nothing, so it proves nothing about a load, and it goes on every minute. Only when the
 //! server refuses an activity poll itself, because its pool is full, the others wait for the next try as well.
 use super::deadlines::OWED_AFTER;
@@ -24,7 +29,7 @@ use super::{
 };
 use crate::fleet::admission_state::{Load, RestState};
 use culprit_model::{LimitedResource, MeasuredLoad, MeasurementScope, error::PressureReading};
-use culprit_protocol::recipes::ReadUse;
+use culprit_protocol::recipes::{ReadUse, WhenBusy};
 
 mod recent;
 use recent::RecentShortages;
@@ -32,6 +37,8 @@ use recent::RecentShortages;
 /// A refusal so long after the end of a rest is about something new. Where no read measures the load, only the time can
 /// show that.
 const FORGOTTEN_AFTER: Duration = MAX_FAILURE_DELAY;
+/// So many of its periods a read waits at most for a server that is too busy. Chosen, not measured.
+const PERIODS_PUT_OFF: u32 = 3;
 /// Nobody knows when a read will find room, and no collector runs for so long.
 const UNTIL_MEASURED: Duration = Duration::from_secs(1 << 40);
 
@@ -178,6 +185,11 @@ impl Pressure {
     pub fn rests_until(&self, read: AskedRead<'_>) -> Duration {
         let is_unmeasured = self.unmeasured(read).next().is_some();
         if is_unmeasured { UNTIL_MEASURED } else { self.latest(read, |rest| rest.until).max(self.recent.until(read)) }
+    }
+
+    /// The server itself refused reads like this one, so it would only refuse the next one too.
+    fn refused_by_server(&self, read: AskedRead<'_>) -> Duration {
+        self.latest(read, |rest| if rest.by_check { Duration::ZERO } else { rest.until })
     }
 
     /// The rests that this read can't end itself, so that it waits until another one has found room.
@@ -518,6 +530,12 @@ impl<N: Clone + Eq> Scheduler<N> {
         let pool = self.resources.get(&pending.job.resource);
         pool.map_or(Duration::ZERO, |pool| pending.load_allows_at(&pool.pressure))
     }
+
+    pub(super) fn when_busy_at(&self, pending: &ScheduledJob<N>, now: Duration) -> WhenBusy {
+        let pool = self.resources.get(&pending.job.resource);
+        let at = pool.and_then(|pool| pending.goes_anyway_at(&pool.pressure));
+        if at.is_some_and(|at| at <= now) { WhenBusy::GoesAnyway } else { WhenBusy::WaitsForRoom }
+    }
 }
 
 impl<N> ScheduledJob<N> {
@@ -535,6 +553,22 @@ impl<N> ScheduledJob<N> {
     /// From when on the loads that it shares let it start.
     pub(super) fn load_allows_at(&self, pressure: &Pressure) -> Duration {
         let read = self.asked();
-        if read.is_poll || self.measures { pressure.next_poll(read) } else { pressure.rests_until(read) }
+        if read.is_poll || self.measures {
+            return pressure.next_poll(read);
+        }
+        let with_room = pressure.rests_until(read);
+        self.goes_anyway_at(pressure).map_or(with_room, |at| with_room.min(at))
+    }
+
+    /// From when on it goes out although the load is still too high. None if no load has put it off since it was due: a
+    /// collector that comes back after a day finds every read late, and that is no reason to go past a check.
+    pub(super) fn goes_anyway_at(&self, pressure: &Pressure) -> Option<Duration> {
+        let read = self.asked();
+        let was_put_off = self.refused_at > self.due || pressure.unmeasured(read).next().is_some();
+        let period = Duration::from_secs(u64::from(self.job.schedule.every_seconds));
+        let late = Moment::ago(self.late_by, self.due).plus(PERIODS_PUT_OFF * period);
+        // Never right after its last refusal, also when it was late before that.
+        let at = late.max(self.refused_at.saturating_add(RESOURCE_GAP)).max(pressure.refused_by_server(read));
+        was_put_off.then_some(at)
     }
 }

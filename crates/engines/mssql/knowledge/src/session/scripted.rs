@@ -7,7 +7,8 @@ use culprit_model::{
     coverage::UnplacedAnswer,
     error::{DatabaseCode, DatabaseFailure},
 };
-use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown, recipes::ReadUse, text_query::ReadBinding};
+use culprit_protocol::recipes::{ReadUse, WhenBusy};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown, text_query::ReadBinding};
 use std::collections::VecDeque;
 
 #[cfg(test)]
@@ -117,6 +118,7 @@ pub struct FakeRead {
     /// What the load checks of this read told its session.
     pub measured_loads: culprit_protocol::read_metrics::ReadLoads,
     uses: ReadUse,
+    when_busy: WhenBusy,
     pub closed: u32,
     pub shutdown: SourceShutdown,
     pub pause_at: Option<usize>,
@@ -153,6 +155,7 @@ impl FakeRead {
             calls: Vec::new(),
             measured_loads: Default::default(),
             uses: ReadUse::EVERYTHING,
+            when_busy: WhenBusy::default(),
             closed: 0,
             shutdown: SourceShutdown::Quiescent,
             pause_at: None,
@@ -167,6 +170,11 @@ impl FakeRead {
     /// The session of a read whose row says this.
     pub fn declaring(mut self, uses: ReadUse) -> Self {
         self.uses = uses;
+        self
+    }
+    /// The session of a read that was put off for too long.
+    pub fn going_anyway(mut self) -> Self {
+        self.when_busy = WhenBusy::GoesAnyway;
         self
     }
     /// The statement that takes this reply of the script gets no answer.
@@ -217,6 +225,9 @@ impl SqlServerSession for FakeRead {
     }
     fn declared_use(&self) -> ReadUse {
         self.uses
+    }
+    fn when_busy(&self) -> WhenBusy {
+        self.when_busy
     }
     fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
         self.measured_loads.record(loads);
@@ -287,6 +298,9 @@ impl SqlServerSession for &mut FakeRead {
     }
     fn declared_use(&self) -> ReadUse {
         <FakeRead as SqlServerSession>::declared_use(self)
+    }
+    fn when_busy(&self) -> WhenBusy {
+        <FakeRead as SqlServerSession>::when_busy(self)
     }
     fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
         <FakeRead as SqlServerSession>::measured_loads(self, loads);

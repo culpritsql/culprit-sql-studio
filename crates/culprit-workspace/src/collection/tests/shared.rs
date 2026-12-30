@@ -65,6 +65,7 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
         profile: None,
         definitions: None,
         statements: None,
+        when_busy: Default::default(),
     };
     let connections = workspace.connections();
     let selected = connections.select(&route.name).unwrap();

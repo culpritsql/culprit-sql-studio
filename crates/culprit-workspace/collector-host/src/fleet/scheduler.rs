@@ -5,7 +5,10 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, DatasetFields, DiagnosticCaptureRef, PoolRest, RestReason, SourceWorkState,
     collector_fleet::{self, MAX_TARGET_SCHEDULES},
 };
-use culprit_protocol::{read_metrics::ReadCost, recipes::ReadUse};
+use culprit_protocol::{
+    read_metrics::ReadCost,
+    recipes::{ReadUse, WhenBusy},
+};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
@@ -372,6 +375,7 @@ struct Admission {
     ready: Duration,
     started: Duration,
     waiting_focus: Option<Duration>,
+    when_busy: WhenBusy,
 }
 pub struct Scheduler<N> {
     jobs: Vec<ScheduledJob<N>>,
@@ -682,7 +686,12 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .map(|pending| native_reservation(&pending.job.budget))
             .max();
-        self.active = Some(Admission { key: work.key(), rested, postponed, ready, started: now, waiting_focus });
+        let when_busy = match &work {
+            Work::Scheduled(job) => self.when_busy_at(&self.jobs[self.static_index(&job.key)?], now),
+            Work::Focused(_) => WhenBusy::WaitsForRoom,
+        };
+        let key = work.key();
+        self.active = Some(Admission { key, rested, postponed, ready, started: now, waiting_focus, when_busy });
         Ok(Some(work))
     }
     pub fn finish(&mut self, now: Duration, outcome: Outcome) -> Result<()> {
@@ -729,6 +738,10 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn waited(&self) -> Duration {
         self.active.as_ref().map_or(Duration::ZERO, |work| work.started.saturating_sub(work.ready))
     }
+    /// What the work that was just taken does if its server is still too busy for it.
+    pub fn when_busy(&self) -> WhenBusy {
+        self.active.as_ref().map(|work| work.when_busy).unwrap_or_default()
+    }
     /// How long the pool of the work that was just taken still had to rest, when nothing else kept that work waiting, and
     /// how much of its rest comes only after that work.
     pub fn rested(&self) -> Option<PoolRest> {
@@ -767,8 +780,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             pending.failures = kind.failures_after(outcome.had_login(), pending.failures)?;
         }
         pending.continuation = pending.continuation_after(outcome)?;
-        pending.has_load_check =
-            load.is_measured() || (pending.has_load_check && !matches!(kind, OutcomeKind::Complete));
+        // A read that went anyway can be complete although its check had no number at all.
+        let shows_its_check = matches!(kind, OutcomeKind::Complete) && self.when_busy() == WhenBusy::WaitsForRoom;
+        pending.has_load_check = load.is_measured() || (pending.has_load_check && !shows_its_check);
         pending.looks.learn(load);
         let measured_nothing = std::mem::take(&mut pending.measures) && !load.is_measured();
         // A refused read stays due since then.

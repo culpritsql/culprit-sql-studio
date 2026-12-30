@@ -385,6 +385,10 @@ impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
         self.owner.as_ref().map_or(ReadUse::EVERYTHING, SqlServerSession::declared_use)
     }
 
+    fn when_busy(&self) -> culprit_protocol::recipes::WhenBusy {
+        self.owner.as_ref().map(SqlServerSession::when_busy).unwrap_or_default()
+    }
+
     fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
         if let Some(owner) = &mut self.owner {
             owner.measured_loads(loads);

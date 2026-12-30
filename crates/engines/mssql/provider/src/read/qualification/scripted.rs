@@ -84,6 +84,9 @@ impl SqlServerSession for ScriptedSession {
     fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
         self.io.declared_use()
     }
+    fn when_busy(&self) -> culprit_protocol::recipes::WhenBusy {
+        self.io.when_busy()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.io.engine()
     }
@@ -116,7 +119,7 @@ impl SqlServerSession for ScriptedSession {
 #[cfg(test)]
 impl ScriptedSession {
     pub(in crate::read::qualification) fn declare(&mut self, uses: culprit_protocol::recipes::ReadUse) {
-        self.io = std::mem::replace(&mut self.io, FakeRead::new(vec![])).declaring(uses);
+        self.io = std::mem::replace(&mut self.io, FakeRead::new(vec![])).declaring(uses).going_anyway();
     }
 }
 

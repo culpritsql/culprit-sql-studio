@@ -444,6 +444,9 @@ impl SqlServerSession for MeasuredRead {
     fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
         self.owner.declared_use()
     }
+    fn when_busy(&self) -> culprit_protocol::recipes::WhenBusy {
+        self.owner.when_busy()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.owner.engine()
     }

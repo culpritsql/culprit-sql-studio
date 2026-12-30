@@ -34,13 +34,14 @@ impl SqlServerSession for ReconnectingRead {
 #[test]
 fn the_load_that_a_read_measured_is_told_to_the_session_below() {
     let uses = culprit_protocol::recipes::ReadUse { workers: false, ..culprit_protocol::recipes::ReadUse::EVERYTHING };
-    let mut reader = Reader::new(FakeRead::new(vec![]).declaring(uses));
+    let mut reader = Reader::new(FakeRead::new(vec![]).declaring(uses).going_anyway());
     let load = culprit_model::MeasuredLoad {
         scope: culprit_model::MeasurementScope::Server,
         resource: culprit_model::LimitedResource::Cpu,
     };
     reader.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(vec![load]));
     assert_eq!((reader.declared_use(), reader.session().measured_loads.passed.as_slice()), (uses, [load].as_slice()));
+    assert_eq!(reader.when_busy(), culprit_protocol::recipes::WhenBusy::GoesAnyway);
 }
 
 #[tokio::test]

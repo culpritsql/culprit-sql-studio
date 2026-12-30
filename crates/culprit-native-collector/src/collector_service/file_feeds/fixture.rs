@@ -97,6 +97,7 @@ impl Fixture {
             profile: None,
             definitions: None,
             statements: None,
+            when_busy: Default::default(),
         };
         let mut work = SourceWorkState::NotStarted;
         self.feed

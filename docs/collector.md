@@ -1861,6 +1861,13 @@ couldn't be measured. Then the overdue polls go first, one after the other, and 
 deadlock read covers the time since the last one as far as its window reaches, and the next ones read the rest. A
 restart neither shortens nor extends the waits.
 
+No scheduled read waits for a busy server without an end. One that was put off until it is three of its own periods late
+goes out although the load is still too high, so a failed job, for example, is found late and not never. The read keeps
+all its limits and still measures the load first. On a server that never has room, a read of every five minutes runs
+about every twenty minutes, and the deadlock poll of each minute about every four. A question about an incident isn't
+sent that way, and a read that the server itself refuses goes on waiting. If a read is late only because the collector
+was off, it waits for the load like any other.
+
 SQL Server can also refuse a login or a statement because the database, or its elastic pool, is at its limit: errors
 10928, 10929, 40501 and 49918 to 49920. That names no load, so the whole admission group waits, whatever its reads use.
 If an activity poll was refused like that, the other activity polls of the group wait for the next try as well, until

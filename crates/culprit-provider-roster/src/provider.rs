@@ -110,6 +110,10 @@ pub trait TelemetryProvider: Send + Sync {
     /// whose counters bring their SQL along has nothing to keep.
     fn remember_statements(&self, _seen: std::sync::Arc<dyn SeenStatements>) {}
 
+    /// What the next read does when its server is too busy. The scheduler decides that. An engine whose reads don't look
+    /// at the load has nothing to do.
+    fn next_read_when_busy(&self, _when_busy: culprit_protocol::recipes::WhenBusy) {}
+
     /// A read on these sessions was lost, and nobody knows whether it still runs. Ask the server, over connections of
     /// your own. An engine that can't be asked answers `ReadCheck::unknown(EndUnknown::Unsupported)`.
     async fn check_lost_read(&self, sessions: &RecordedSessions) -> ReadCheck;
