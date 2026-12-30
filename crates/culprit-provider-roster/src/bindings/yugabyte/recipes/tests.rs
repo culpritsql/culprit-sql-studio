@@ -121,7 +121,8 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else {
-            let own = if registration.is_guarded() { &registration.limit } else { &maximum };
+            let has_its_own = registration.is_guarded() || matches!(registration.route, Route::Operational);
+            let own = if has_its_own { &registration.limit } else { &maximum };
             assert_eq!(&bounded.budget, own, "{}", registration.id);
             assert!(bounded.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
         }
