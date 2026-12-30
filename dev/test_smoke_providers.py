@@ -423,6 +423,34 @@ class PostgresReleases(unittest.TestCase):
                 self.assertIn("Verified 1 disposable", output.getvalue())
 
 
+class SqlServerReleases(unittest.TestCase):
+    """A statement that only an older or a newer SQL Server refuses is seen before a customer has it."""
+
+    def test_every_release_that_the_recordings_are_played_for_gets_every_read_in_ci(self):
+        roster = Path(smoke.ROOT) / "crates/culprit-provider-roster/src/bindings/mssql"
+        played = re.search(r"LIVE_RELEASES: \[i64; \d\] = \[([\d, ]+)\];", (roster / "telemetry_routes/recorded.rs").read_text(encoding="utf-8"))[1]
+        # Microsoft has numbered them without a gap since SQL Server 2016, which was 13.
+        years = dict(zip(range(13, 18), (2016, 2017, 2019, 2022, 2025)))
+        started = {2022, *(int(name.removeprefix("mssql-")) for name in smoke.MSSQL_RELEASE_IMAGES)}
+        self.assertEqual({years[int(major)] for major in played.split(", ")}, started)
+        self.assertLessEqual({"mssql", *smoke.MSSQL_RELEASE_IMAGES}, fixtures_in_ci())
+        tests = (roster / "native_captures/every_read.rs").read_text(encoding="utf-8")
+        self.assertEqual(tests.count("#[ignore"), 2)
+
+    def test_each_release_runs_only_these_tests_with_the_tools_that_its_image_has(self):
+        for name, image in smoke.MSSQL_RELEASE_IMAGES.items():
+            database, = [smoke.Database(smoke.fixture_named("mssql", name=name, image=image))]
+            with self.subTest(release=name), patch.object(smoke, "seeded") as seeded:
+                smoke.SPECIAL_FIXTURES[name][2](None)
+                server, tests = seeded.call_args.args
+                self.assertEqual((server.fixture.name, server.fixture.image), (name, image))
+                self.assertEqual(tests, [(smoke.PROVIDER_ROSTER, smoke.MSSQL_EVERY_READ_TESTS)])
+                database.commands = Mock()
+                database.sql("SELECT 1;")
+                tools = "/opt/mssql-tools/bin/sqlcmd" if name == "mssql-2017" else "/opt/mssql-tools18/bin/sqlcmd"
+                self.assertIn(tools, database.commands.run.call_args.args[0])
+
+
 class MysqlReleases(unittest.TestCase):
     root = Path(smoke.ROOT)
 

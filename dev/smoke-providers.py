@@ -88,6 +88,8 @@ POSTGRES_REPLICATION_IMAGES = {"postgres-replication": "postgres:18.6", "postgre
 # One server of every release that a scheduled read is approved for (`mod measured` of PostgreSQL's recipes).
 POSTGRES_RELEASE_IMAGES = {**{f"postgres-{release}": f"postgres:{release}" for release in range(14, 18)},
                            "postgres-18": "postgres:18.6"}
+# The releases of SQL Server beside 2022, which every other live test uses. Each gets every read once.
+MSSQL_RELEASE_IMAGES = {f"mssql-{release}": f"mcr.microsoft.com/mssql/server:{release}-latest" for release in (2017, 2019, 2025)}
 MARIADB_GALERA_IMAGE = "mariadb:11.8-ubi"
 MYSQL_CATALOG_DATABASE = "CatalogCaseProof"
 MSSQL_EMPTY_CATALOG_TEST = ("indexes::native_tests::configuration_scale::"
@@ -191,6 +193,7 @@ MSSQL_SCAN_STORAGE_TEST = (
 MSSQL_STRICT_WRITER = (MSSQL_NATIVE_CAPTURES + "writers::"
                        "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources")
 MSSQL_MARS_CENSUS = MSSQL_NATIVE_CAPTURES + "mars_census::"
+MSSQL_EVERY_READ_TESTS = MSSQL_NATIVE_CAPTURES + "every_read::"
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 # Needs the settings of dev/measure_investigations.py, which runs it on a server of its own.
@@ -663,7 +666,8 @@ SELECT 1;"""
                 args += ["--batch", "--skip-column-names"]
         else:
             env = {"SQLCMDPASSWORD": self.password}
-            args += ["-e", "SQLCMDPASSWORD", self.name, "/opt/mssql-tools18/bin/sqlcmd",
+            tools = "mssql-tools" if fixture.name == "mssql-2017" else "mssql-tools18"
+            args += ["-e", "SQLCMDPASSWORD", self.name, f"/opt/{tools}/bin/sqlcmd",
                      "-C", "-S", "localhost", "-U", fixture.user, "-d", database, "-b", "-l", str(CONNECT_BUDGET)]
             if messages_to_stderr:
                 args += ["-r1"]
@@ -1397,7 +1401,7 @@ def images(name):
     """The images that a named fixture starts."""
     if name == "clickhouse-source":
         return [runpy.run_path(str(ROOT / "dev/smoke-clickhouse-source.py"))["IMAGE"]]
-    others = {**POSTGRES_RELEASE_IMAGES, **POSTGRES_REPLICATION_IMAGES, "mariadb-galera": MARIADB_GALERA_IMAGE,
+    others = {**POSTGRES_RELEASE_IMAGES, **POSTGRES_REPLICATION_IMAGES, **MSSQL_RELEASE_IMAGES, "mariadb-galera": MARIADB_GALERA_IMAGE,
               "mssql-fulltext": MSSQL_FULL_TEXT_IMAGE, "mssql-replication": SQL_SERVER_AG_IMAGE}
     if name in others:
         return [others[name]]
@@ -1471,6 +1475,9 @@ SPECIAL_FIXTURES = {
         MySqlGroupReplication(Database(fixture_named("mysql", name="mysql-group-replication"))), tests)),
     **{name: ("mssql", 4, lambda tests, name=name, kind=kind: seeded(kind(fixture_named("mssql", name=name)), tests))
        for name, (kind, _) in MSSQL_DEDICATED_CASES.items()},
+    **{name: ("mssql", 4, lambda tests, name=name, image=image: seeded(
+        Database(fixture_named("mssql", name=name, image=image)), tests or [(PROVIDER_ROSTER, MSSQL_EVERY_READ_TESTS)]))
+       for name, image in MSSQL_RELEASE_IMAGES.items()},
     "mssql-agent": ("mssql", 4, lambda tests: seeded(AgentDatabase(fixture_named("mssql", name="mssql-agent")),
                                                      tests or [(PROVIDER_ROSTER, MSSQL_AGENT_TESTS), (PROVIDER_ROSTER, MSSQL_CDC_TESTS)])),
     "mssql-hadr": ("mssql", 4, lambda tests: seeded(HadrDatabase(fixture_named("mssql", name="mssql-hadr")),

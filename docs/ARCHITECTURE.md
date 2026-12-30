@@ -1236,6 +1236,12 @@ get a gap that names it. If only a part of the answer needs a right, such as the
 that part under `parts`. Then the play also fails if anything else is missing without the right, or if the answer
 doesn't name it.
 
+The live jobs start SQL Server 2017, 2019, 2022 and 2025. Each of them gets every statement that the recordings send to a
+server of its release, and the whole read wherever no incident is needed to ask it. So
+[the live test](../crates/culprit-provider-roster/src/bindings/mssql/native_captures/every_read.rs) covers a new read
+without another line. If a server can't answer a statement, the test names the reason in a list of its own, and an entry
+that is no longer needed fails.
+
 The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case
 it names the reads that show it first and lists those that it asks for, or says that the first report is the whole
 story, that another case asks, or why nobody asks. Some kinds exist on every engine, such as a lock wait. The others
