@@ -369,6 +369,7 @@ impl MappedPageIdentity for MappedPageTarget {
             && (self.kind == PageWaitTargetKind::Unclassified
                 || self.kind == classify_sql_server_page_header(&self.header))
             && self.object.as_ref().is_none_or(names_a_table)
+            && self.object_lookup.as_ref().is_none_or(|lookup| self.object.is_none() && lookup.is_valid())
     }
     fn writer_target_key(&self) -> Result<String> {
         let Some(object) = &self.object else { return Err(culprit_model::locate_error!(invalid())) };

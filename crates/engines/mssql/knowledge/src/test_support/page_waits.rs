@@ -149,6 +149,7 @@ pub fn target() -> MappedPageTarget {
             name: "orders".into(),
             index_name: Some("orders_id".into()),
         }),
+        object_lookup: None,
     }
 }
 
@@ -634,6 +635,7 @@ pub fn waiting<Request: PageWaitRequest + DeserializeOwned>(
                 name: "orders".into(),
                 index_name: Some("ix_orders".into()),
             }),
+            object_lookup: None,
         })),
     };
     assert!(row.is_valid());

@@ -6,7 +6,7 @@ use culprit_model::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::ActivityClient;
 use culprit_model::plan::DefinitionPayload;
-use culprit_model::request_code::RequestCode;
+use culprit_model::request_code::{NameLookup, RequestCode};
 use culprit_model::wait_resources::ObservedWaitResource;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -255,6 +255,10 @@ pub struct MappedPageTarget<NativeContext> {
     pub kind: PageWaitTargetKind,
     /// Missing catalog visibility preserves the header without inventing an object or index label.
     pub object: Option<PageWaitObject>,
+    /// How to find the name of the object that the header numbers, if SQL Server didn't show it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub object_lookup: Option<NameLookup>,
 }
 
 impl<EvidenceRef, NativeContext, WaitOwner> PageWaitBlockingParticipation<EvidenceRef, NativeContext, WaitOwner> {

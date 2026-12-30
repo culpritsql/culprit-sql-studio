@@ -166,6 +166,13 @@ pub fn header(ordinal: usize, page: i64) -> NativeRow {
     )
 }
 
+/// The same page for a login that may not see its object.
+pub fn without_object(header: &NativeRow) -> NativeRow {
+    let hidden =
+        ["catalog_object_id", "catalog_index_id", "catalog_partition_id", "index_type", "schema_name", "object_name"];
+    replace(header, &hidden.map(|name| (name, Val::Null)))
+}
+
 /// What one look at a page reads, if its waiter can't be followed to it.
 pub fn one_look(header: NativeRow) -> [ReadResult<Vec<NativeRow>>; 2] {
     [Ok(vec![healthy_resources()]), Ok(vec![header])]

@@ -13,6 +13,7 @@ use culprit_model::{
     NativeIdentity,
     i18n::{Message, MessageValue},
     message,
+    request_code::NameLookup,
     time::ObservationBounds,
 };
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,10 @@ pub struct PageReadOnce {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     object: Option<PageWaitObject>,
+    /// How to find the name of the table, if SQL Server didn't show it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    object_lookup: Option<NameLookup>,
 }
 
 impl PageReadOnce {
@@ -43,7 +48,13 @@ impl PageReadOnce {
         object: Option<PageWaitObject>,
     ) -> Self {
         let counts = Self::counts(page, &wait_seen_at, &observed_at);
-        Self { wait_seen_at, observed_at, object: object.filter(|object| counts && names_a_table(object)) }
+        let object = object.filter(|object| counts && names_a_table(object));
+        Self { wait_seen_at, observed_at, object, object_lookup: None }
+    }
+
+    /// Without a table, this says how to find it.
+    pub fn or_lookup(self, lookup: Option<NameLookup>) -> Self {
+        Self { object_lookup: lookup.filter(|_| self.object.is_none()), ..self }
     }
 
     /// Whether the owner of this page still says something at this moment. The system tables of tempdb keep their pages.
@@ -54,6 +65,10 @@ impl PageReadOnce {
 
     pub(super) fn owner(&self) -> Option<&PageWaitObject> {
         self.object.as_ref()
+    }
+
+    pub(super) fn lookup(&self) -> Option<&NameLookup> {
+        self.object_lookup.as_ref()
     }
 
     pub(crate) fn owner_id_mut(&mut self) -> Option<&mut NativeIdentity> {
@@ -67,6 +82,7 @@ impl PageReadOnce {
                 .object
                 .as_ref()
                 .is_none_or(|object| names_a_table(object) && Self::counts(page, &self.wait_seen_at, &self.observed_at))
+            && self.object_lookup.as_ref().is_none_or(|lookup| self.object.is_none() && lookup.is_valid())
     }
 }
 
@@ -80,6 +96,14 @@ impl<Request> PageWaitObservation<Request> {
     /// Whether all that it says about the page is what the page belonged to when nobody waited any more.
     pub fn came_after_wait(&self) -> bool {
         self.target.is_none() && self.wait_is_over()
+    }
+
+    /// How to find the name of the table, if the login may not see it.
+    pub(super) fn object_lookup(&self) -> Option<&NameLookup> {
+        match &self.target {
+            Some(target) => target.object_lookup.as_ref(),
+            None => self.read_once.as_ref()?.lookup(),
+        }
     }
 
     /// When SQL Server said what the page belongs to, and what can have happened before.

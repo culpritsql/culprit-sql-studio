@@ -7,6 +7,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, NameLookup, RequestCode};
+use std::fmt::Display;
 
 /// The column with the handle of the text that a request runs.
 const REQUEST_TEXT: &str = "sys.dm_exec_requests.sql_handle";
@@ -76,13 +77,17 @@ pub fn mssql_code_phase(code: &RequestCode, command: Option<&str>, wait: Option<
 
 pub fn mssql_module(object: NativeIdentity, name: Option<String>) -> CodeContent {
     let database = object.qualifiers.get("database_id");
-    let lookup = database.map(|database| name_lookup(format!("SELECT OBJECT_NAME({}, {database})", object.id)));
+    let lookup = database.map(|database| object_lookup(&object.id, database));
     CodeContent::module(object, name, lookup)
 }
 
 /// SQL Server shows the name of an object only to a login that may see its definition. To another one it shows nothing.
 pub fn name_lookup(command: String) -> NameLookup {
     NameLookup { command, permission: "VIEW DEFINITION".into() }
+}
+
+pub fn object_lookup(object: impl Display, database: impl Display) -> NameLookup {
+    name_lookup(format!("SELECT OBJECT_NAME({object}, {database})"))
 }
 
 /// The database and the object ID of the procedure, function or trigger that a handle stands for. Two bytes in, the

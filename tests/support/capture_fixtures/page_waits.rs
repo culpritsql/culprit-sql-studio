@@ -608,6 +608,7 @@ fn observation(session: &str, address: &str, kind: WaitResourceKind, page: u32) 
                 name: "orders".into(),
                 index_name: Some("orders_id".into()),
             }),
+            object_lookup: None,
         })),
     }
 }

@@ -195,6 +195,7 @@ fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
                 name: "orders".into(),
                 index_name: Some("orders_id".into()),
             }),
+            object_lookup: None,
         })),
         index_operations: None,
         read_once: None,

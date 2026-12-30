@@ -28,7 +28,7 @@ const GUARDED: [(&str, usize); 9] = [
     ("statement_texts/participants.rs", 1),
     // Commands that the answer shows to a person. Culprit doesn't send them.
     ("request_work/identity.rs", 1),
-    ("activity/reads/held/blocking/locked_objects.rs", 2),
+    ("activity/reads/held/blocking/locked_objects.rs", 1),
 ];
 
 /// These read the catalog, the plan cache of the whole server or one kept plan. While somebody changes one of their

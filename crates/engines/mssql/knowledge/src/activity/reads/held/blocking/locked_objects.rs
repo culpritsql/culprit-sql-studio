@@ -4,7 +4,7 @@
 //! reads. The numbers of another database need a function that waits while somebody changes the object.
 use super::super::{ActivityReader, SqlServerSession};
 use crate::changing_modules::{alone, name_in_this_database};
-use crate::request_work::name_lookup;
+use crate::request_work::{name_lookup, object_lookup};
 use crate::row::{NativeRow, integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, missing_reason};
 use crate::sql_parameter::SqlParameter;
@@ -55,13 +55,13 @@ impl Numbers {
 
     fn lookup(self) -> NameLookup {
         let Self { database, entity } = self;
-        name_lookup(match entity {
-            Entity::Object(id) => format!("SELECT OBJECT_NAME({id}, {database})"),
+        match entity {
+            Entity::Object(id) => object_lookup(id, database),
             // The number of these rows means something in their own database only.
-            Entity::Rows(id) => {
-                format!("SELECT OBJECT_NAME(object_id) FROM sys.partitions WHERE hobt_id={id} AND DB_ID()={database}")
-            }
-        })
+            Entity::Rows(id) => name_lookup(format!(
+                "SELECT OBJECT_NAME(object_id) FROM sys.partitions WHERE hobt_id={id} AND DB_ID()={database}"
+            )),
+        }
     }
 }
 

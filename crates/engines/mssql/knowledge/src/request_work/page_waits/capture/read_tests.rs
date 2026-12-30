@@ -3,7 +3,7 @@ use super::*;
 use crate::activity::reads::held::blocking;
 use crate::activity::reads::held::fixture::awaiting_command;
 use crate::activity::reads::held::page_targets::fixture::{
-    context, header, healthy_resources, one_look, page_wait, reader, successful_replies,
+    context, header, healthy_resources, one_look, page_wait, reader, successful_replies, without_object,
 };
 use crate::row::{NativeRow, Val, replace};
 use crate::session::{ReadError, scripted::refusal};
@@ -278,6 +278,12 @@ async fn a_page_is_read_once_after_its_wait_and_says_whom_it_belongs_to() {
     assert_eq!((page.checked_at, &read.observed_at), (read.observed_at.clone(), &read.observed_at));
     let owner = read.owner().unwrap();
     assert_eq!((owner.name.as_str(), owner.index_name.as_deref()), ("orders", Some("PK_orders")));
+    assert_eq!(read.lookup(), None);
+
+    let (hidden, _) = alone("7:1:4144", after_the_wait(without_object(&header(0, 4144)))).await;
+    let read = hidden.read.unwrap();
+    assert!(read.owner().is_none());
+    assert_eq!(read.lookup().unwrap().permission, "VIEW DEFINITION");
 }
 
 #[tokio::test]
@@ -306,7 +312,8 @@ async fn a_page_that_nobody_can_read_says_why() {
     let gone = replace(&header(0, 4144), &gone.map(|field| (field, Val::Null)));
     let (gone, _) = alone("7:1:4144", after_the_wait(gone)).await;
     assert_eq!(gone.resolution, PageWaitResolution::ReadOnce);
-    assert!(gone.read.unwrap().owner().is_none(), "the file no longer has this page");
+    let gone = gone.read.unwrap();
+    assert!(gone.owner().is_none() && gone.lookup().is_none(), "the file no longer has this page");
 }
 
 /// Tempdb belongs to everybody, so a request of any other database waits for its pages.

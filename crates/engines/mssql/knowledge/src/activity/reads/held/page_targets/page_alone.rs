@@ -41,8 +41,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if header.address != address || !chronological(&[checked_at, &header.observed_at]) {
             return Err(invalid_data());
         }
-        let owner = if address.matches(&header.header)? { object(&header) } else { None };
-        let read = PageReadOnce::new(page, wait_seen_at.into(), header.observed_at, owner);
+        let is_this_page = address.matches(&header.header)?;
+        let owner = object(&header).filter(|_| is_this_page);
+        let lookup = object_lookup(&header).filter(|_| is_this_page);
+        let read = PageReadOnce::new(page, wait_seen_at.into(), header.observed_at, owner).or_lookup(lookup);
         Ok(answer(PageWaitResolution::ReadOnce, Some(read)))
     }
 }

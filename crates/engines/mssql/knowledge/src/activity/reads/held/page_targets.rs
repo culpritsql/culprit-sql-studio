@@ -32,7 +32,9 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
-use culprit_model::{ActivityScopeBasis, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, t};
+use culprit_model::{
+    ActivityScopeBasis, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, request_code::NameLookup, t,
+};
 
 use crate::request_work::page_waits::capture::{ActivityPageRoster, ActivityRequestSelector};
 use crate::request_work::page_waits::holders::{
@@ -716,6 +718,7 @@ pub fn mapped_target(context: &context::LookupContext, record: &HeaderRecord) ->
         kind: target_kind(&facts, record.catalog.index_type),
         header: facts,
         object,
+        object_lookup: object_lookup(record),
     };
     if target.is_valid() { Ok(target) } else { Err(invalid_data()) }
 }
@@ -764,6 +767,13 @@ fn object(record: &HeaderRecord) -> Option<PageWaitObject> {
         name: catalog.object_name.clone()?,
         index_name: catalog.index_name.clone(),
     })
+}
+/// How to find the name of an object that the catalog hides from the login.
+fn object_lookup(record: &HeaderRecord) -> Option<NameLookup> {
+    /// The pages that map the free space of a file carry this number, and no object has it.
+    const ALLOCATION: i32 = 99;
+    let id = record.header.object_id.filter(|&id| id != 0 && id != ALLOCATION)?;
+    record.catalog.object_id.is_none().then(|| crate::request_work::object_lookup(id, record.address.database))
 }
 fn target_kind(header: &PageHeaderFacts, index_type: Option<i32>) -> PageWaitTargetKind {
     // Native format meanings, not an elapsed/cause verdict. Allocation maps retain their separate mechanisms;

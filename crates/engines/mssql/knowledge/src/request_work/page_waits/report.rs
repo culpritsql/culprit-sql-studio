@@ -1,9 +1,11 @@
 //! Page-target explanations reference observed waiters and metadata. They never assert transient latch ownership.
+use culprit_check_kit::presentation::statement::how_to_find_the_name;
 use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
+    request_code::NameLookup,
 };
 use culprit_protocol::activity::{ActivityLock, ActivityWaitOwner, NativeSessionDetails, RequestPoint};
 use std::collections::BTreeSet;
@@ -301,11 +303,13 @@ fn render<Request: PageWaitRequest>(
         if let Some(object) = &target.object {
             details.push(object_detail(object));
         }
+        details.extend(target.object_lookup.as_ref().into_iter().flat_map(unnamed_object));
         if let Investigation::Content { explained, .. } = &case.investigation {
             details.push(explained.clone());
         }
     } else if let Some(content) = observation.content() {
         details.push(content.explain());
+        details.extend(observation.object_lookup().map(how_to_find_the_name));
         details.extend(observation.how_owner_is_known(&content));
     } else {
         details.push(Message::catalog(unresolved_message(observation.resolution), &[]));
@@ -448,6 +452,11 @@ fn object_detail(object: &culprit_mssql_portable::reports::page_waits::PageWaitO
     } else {
         message!("view.page_waits.target.object", schema = object.schema.as_str(), object = object.name.as_str())
     }
+}
+
+/// What a login learns that may not see the object of the page.
+fn unnamed_object(lookup: &NameLookup) -> [Message; 2] {
+    [message!("view.page_waits.page.unknown"), how_to_find_the_name(lookup)]
 }
 
 fn kind_message(kind: PageWaitTargetKind) -> &'static str {

@@ -469,6 +469,7 @@ mod tests {
                 next_page_id: Some(next.1),
             },
             object: None,
+            object_lookup: None,
         }
     }
 

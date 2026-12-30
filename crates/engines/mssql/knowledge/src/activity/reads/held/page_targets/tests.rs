@@ -1,13 +1,13 @@
 use super::fixture::{
     CHECK_AFTER, FINAL_CONTEXT, HEADER_AFTER, HEADER_BEFORE, SQL_TEXT, boxed_context, context, header,
-    healthy_resources, page_wait, participant, reader, reader_with_identity, successful_replies,
+    healthy_resources, page_wait, participant, reader, reader_with_identity, successful_replies, without_object,
 };
 use super::*;
 use crate::activity::reads::held::IdentityDetail;
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::page_targets::{fields, sql};
 use crate::request_work::page_waits::PageTargetIdentityBasis;
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::refusal;
 use culprit_model::SourceState;
@@ -405,17 +405,7 @@ async fn no_plan_or_catalog_visibility_preserves_native_header_without_inventing
     let row = page_wait(42, "PAGELATCH_EX", "7:1:4144");
     let checked =
         replace(&participant(0, &row), &[("checked_plan_handle", Val::Null), ("checked_plan_hash", Val::Null)]);
-    let missing = replace(
-        &header(0, 4144),
-        &[
-            ("catalog_object_id", Val::Null),
-            ("catalog_index_id", Val::Null),
-            ("catalog_partition_id", Val::Null),
-            ("index_type", Val::Null),
-            ("schema_name", Val::Null),
-            ("object_name", Val::Null),
-        ],
-    );
+    let missing = without_object(&header(0, 4144));
     let mut replies = successful_replies(vec![row]);
     replies[2] = Ok(vec![checked.clone()]);
     replies[CHECK_AFTER] = Ok(vec![checked]);
@@ -428,6 +418,19 @@ async fn no_plan_or_catalog_visibility_preserves_native_header_without_inventing
     assert_eq!(row.target.as_ref().unwrap().kind, PageWaitTargetKind::Unclassified);
     assert!(row.plan_identity.is_none());
     assert_eq!(row.target.as_ref().unwrap().header.object_id.as_deref(), Some("9007199"));
+    let lookup = row.target.as_ref().unwrap().object_lookup.as_ref().unwrap();
+    assert_eq!((&*lookup.command, &*lookup.permission), ("SELECT OBJECT_NAME(9007199, 7)", "VIEW DEFINITION"));
+}
+
+#[test]
+fn only_an_object_that_the_login_cannot_see_has_to_be_looked_up() {
+    let lookup = |row: NativeRow| object_lookup(&HeaderRecord::decode(&row).unwrap());
+    assert_eq!(lookup(header(0, 4144)), None);
+    let hidden = without_object(&header(0, 4144));
+    assert!(lookup(hidden.clone()).is_some());
+    for no_object in [Val::Null, Val::Int(0), Val::Int(99)] {
+        assert_eq!(lookup(replace(&hidden, &[("object_id", no_object)])), None);
+    }
 }
 
 #[tokio::test]
