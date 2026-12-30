@@ -64,6 +64,10 @@ BUSY = ("beside", "detail")
 # The stages in which the server has hardly any place for another lock. In the first one that is so from the start, and in the second one
 # another session fills the places again and again while the reads run.
 CROWDED = ("locks_nearly_all_taken", "locks_fill_up")
+# Most logins don't belong to the owner of the jobs. One that does can still lack the right to the history of their runs, and then the read
+# asks another view, which has only the failures.
+WITHOUT_MEMBERSHIP, WITHOUT_HISTORY = "without_membership", "without_the_history"
+RUNS = "timescaledb_information.job_history"
 # So many places are left then. A session beside the reads takes 40 of them at a time, and a read declares at most 64.
 PLACES_LEFT = 150
 LOCKS_BESIDE = 40
@@ -85,14 +89,13 @@ def statements(source, least, costliest=None):
                     lambda records: sum(statement[0] == costliest for statement in listed(records)), even_if_cut=True)]
 
 
-def planted(size, release, stage, member=True):
-    """What each read has to show in a stage, because this script put it there. `member` says whether the login belongs to the owner of the
-    jobs, which the guide leaves to its reader."""
+def planted(size, release, stage):
+    """What each read has to show in a stage, because this script put it there."""
     # A standby has the tables and sequences of its primary, and its own statistics, sessions and slots.
     standby, busy, tables = stage == "standby", stage in BUSY, size["tables"]
     slots, prepared = (0, 0) if standby else (size["slots"], size["prepared"])
     sessions = lambda waiting: lambda records: len({record["data"]["key"]["session"]["id"] for record in records if record["data"]["waiting_on_lock"] or not waiting})
-    owned = lambda source, least, what, seen=None, **more: Planted(source, least, what, seen, optional_right=not member, **more)
+    owned = lambda source, least, what, seen=None, **more: Planted(source, least, what, seen, optional_right=stage == WITHOUT_MEMBERSHIP, **more)
     return {
         "postgres.activity": [
             # In the last stages there are only the session that has the locks and the one beside the reads.
@@ -123,7 +126,8 @@ def planted(size, release, stage, member=True):
         "postgres.cleanup": [Planted("pg_replication_slots", (slots + 1) // 2), Planted("pg_prepared_xacts", prepared)],
         TIMESCALE: [Planted("timescale-jobs", size["jobs"], "jobs"),
                     Planted("timescale-jobs", 1, "failed jobs", read_cost.rows_with("timescale-jobs", '"fails"'), even_if_cut=True),
-                    owned("timescale-job-runs", size["runs"], "runs"),
+                    # Every tenth run failed.
+                    owned("timescale-job-runs", size["runs"] // (10 if stage == WITHOUT_HISTORY else 1), "runs"),
                     owned("timescale-job-runs", 1, "failed runs of the last job", read_cost.rows_with("timescale-job-runs", '"fails"'), even_if_cut=True),
                     Planted("timescale-continuous-aggregates", size["aggregates"], "continuous aggregates"),
                     Planted("timescale-continuous-aggregates", len(LATE_VIEWS), "views with an objective",
@@ -641,8 +645,8 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
     now = time.time()
     window = [time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at)) for at in (now - 3600, now)]
 
-    def stage(name, some, times, member=True, on=server):
-        there = planted(server.size | {"costliest": server.costliest}, release, name, member)
+    def stage(name, some, times, on=server):
+        there = planted(server.size | {"costliest": server.costliest}, release, name)
         connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "options": {
             "sslmode": "disable",
             "culprit_aggregate_freshness": json.dumps([{"schema": "app", "view": view, "max_lag_minutes": 60} for view in LATE_VIEWS])}}
@@ -656,9 +660,14 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
 
     def ordinary():
         if TIMESCALE in reads:
-            # Most logins don't belong to the owner of the jobs. The guide says how to change that, and only then every run has its cost.
-            stage("without_membership", [TIMESCALE], 1, member=False)
+            stage(WITHOUT_MEMBERSHIP, [TIMESCALE], 1)
+            # Only a member sees every run, and only then each of them has its cost.
             server.as_the_guide_says(1)
+            server.sql(f"REVOKE SELECT ON {RUNS} FROM PUBLIC;")
+            try:
+                stage(WITHOUT_HISTORY, [TIMESCALE], rounds)
+            finally:
+                server.sql(f"GRANT SELECT ON {RUNS} TO PUBLIC;")
         for read in reads:
             # After a restart the server has no page in its own memory. The machine's cache of its files stays.
             server.restart()

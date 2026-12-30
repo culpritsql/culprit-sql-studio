@@ -61,6 +61,23 @@ fn every_scheduled_read_has_statements_for_every_release() {
     }
 }
 
+/// The server refuses such a statement, and only some releases and some logins get to it.
+#[test]
+fn no_statement_orders_its_rows_by_a_constant() {
+    for read in REGISTRATIONS {
+        for release in measured::EVERY {
+            for sql in read.statements(release * 10_000).into_iter().flatten() {
+                for constant in ["true", "false", "NULL", "''"] {
+                    for before in [",", "ORDER BY "] {
+                        let key = format!("{before}{constant} DESC");
+                        assert!(!sql.contains(&key), "{} on {release} has `{key}`: {sql}", read.id);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 #[ignore = "asked by dev/postgres_read_cost.py"]
 fn says_what_each_read_sends() {

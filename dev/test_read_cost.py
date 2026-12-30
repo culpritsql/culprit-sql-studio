@@ -381,6 +381,11 @@ class PostgresLogin(unittest.TestCase):
             for stage in ("cold", "standby", "quiet", *postgres.BUSY, *read_cost.BESIDE):
                 planted = postgres.planted(size, 14, stage)
                 read_cost.expect_something([*postgres.READS, postgres.TIMESCALE], planted)
+        without_membership, without_history, quiet = (
+            next(one for one in postgres.planted(postgres.SIZES["medium"], 18, stage)[postgres.TIMESCALE] if one.what == "runs")
+            for stage in (postgres.WITHOUT_MEMBERSHIP, postgres.WITHOUT_HISTORY, "quiet"))
+        self.assertEqual((without_history.least, quiet.least), (1000, 10000), "the view for a login without the history has only the failures")
+        self.assertEqual([one.optional_right for one in (without_membership, without_history, quiet)], [True, False, False])
         new = {one.source for part in postgres.planted(size, 18, "quiet").values() for one in part}
         self.assertLessEqual({"pg_stat_io", "pg_stat_checkpointer", "pg_stat_subscription_stats"}, new)
         self.assertFalse({"pg_stat_io", "pg_stat_checkpointer", "pg_stat_subscription_stats"} & {one.source for part in planted.values() for one in part})

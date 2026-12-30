@@ -7,7 +7,10 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleJobRunVisib
 async fn absent_extension_retains_not_applicable_coverage_without_reading_job_views() {
     let specification = owned_spec("culprit_smoke").await;
     let captured = capture(&specification, request()).await;
-    assert_eq!(captured.manifest.source_queries, 5, "setup, two metadata reads and two discoveries; no job view query");
+    assert_eq!(
+        captured.manifest.source_queries, 7,
+        "setup, two questions which server this is, two metadata reads and two discoveries; no job view query"
+    );
     let read = captured.snapshot;
     assert!(read.metadata.extension.is_none());
     assert!(read.metadata.views.iter().all(|view| view.state == TimescaleJobViewState::Missing));

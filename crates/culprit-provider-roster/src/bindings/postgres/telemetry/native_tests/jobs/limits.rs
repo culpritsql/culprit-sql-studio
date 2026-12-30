@@ -66,7 +66,10 @@ async fn views_with_an_objective_stay_in_a_list_that_has_no_room_for_all() {
             .collect();
         let mut specification = fixture.admin.copy_with_credentials();
         specification.options.insert("culprit_aggregate_freshness".into(), serde_json::to_string(&objectives).unwrap());
-        let captured = capture(&specification, request()).await;
+        // With fewer rows in all, each of the three lists has fewer places.
+        let mut selected = request();
+        selected.budget.max_snapshot_rows = MAX_TIMESCALE_JOB_OBSERVATIONS as u32;
+        let captured = capture(&specification, selected).await;
         let read = &captured.snapshot;
         let shown = coverage(read, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE);
         assert_eq!(

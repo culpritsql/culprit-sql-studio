@@ -224,11 +224,14 @@ pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: 
         "(SELECT CASE WHEN pg_catalog.sum(o.runs)<{NEWEST_RUNS} THEN pg_catalog.sum(o.runs) END FROM of_job o)::text AS {ALL_ROWS}"
     ));
     // One job that fails all the time must not take the place of another one's failure.
-    let (failed, last) = match view {
-        RunView::History => ("(r.succeeded IS FALSE)", "r.id DESC"),
-        RunView::Errors => ("true", "r.job_id"),
+    // The other view has only failures, and the server refuses an order by a constant.
+    let (failed, order) = match view {
+        RunView::History => (
+            "(r.succeeded IS FALSE)",
+            "((r.succeeded IS FALSE) AND r.start_time=f.last_failure) DESC,(r.succeeded IS FALSE) DESC,r.start_time DESC,r.id DESC",
+        ),
+        RunView::Errors => ("true", "(r.start_time=f.last_failure) DESC,r.start_time DESC,r.job_id"),
     };
-    let order = format!("({failed} AND r.start_time=f.last_failure) DESC,{failed} DESC,r.start_time DESC,{last}");
     let name = format!("timescaledb_information.{}", view.native_name());
     let newest = match view {
         RunView::History => {
