@@ -1,9 +1,10 @@
 //! Native discovery, observed population membership and final evidence carry different authority.
-use super::{NativeLayout, NativeRow, Result, RuntimePopulationCatalog, invalid_data};
+use super::{NativeIdentity, NativeLayout, NativeRow, Result, RuntimePopulationCatalog, invalid_data};
 use crate::{
     database_identity::GovernanceProjection,
     query_store::{replicas::Catalog, window::FrozenWindow},
 };
+use std::collections::BTreeSet;
 
 pub(super) enum Profile {
     Requested(GovernanceProjection),
@@ -80,6 +81,25 @@ impl Membership {
             Self::Declared { original, .. } => Some(original),
             _ => None,
         }
+    }
+
+    /// SQL Server 2025 lists a group for every role, also without a replica in it. So the list alone can't say that a user
+    /// has to choose: that takes the rows of the window.
+    pub(super) fn needs_rows_to_choose(&self) -> bool {
+        matches!(self, Self::Declared { catalog, .. } if catalog.requires_selection)
+    }
+
+    pub(super) fn keep_writers(&mut self, writers: &BTreeSet<i64>) -> Result<()> {
+        if let Self::Declared { original, catalog } = self {
+            *catalog = original.catalog_of_writers(writers)?;
+        }
+        Ok(())
+    }
+
+    /// The group that a question without a group means.
+    pub(super) fn only_group(&self) -> Option<&NativeIdentity> {
+        let [only] = self.catalog()?.populations.as_slice() else { return None };
+        Some(&only.identity)
     }
 
     /// A genuinely empty replica catalog requires a complete runtime summary.

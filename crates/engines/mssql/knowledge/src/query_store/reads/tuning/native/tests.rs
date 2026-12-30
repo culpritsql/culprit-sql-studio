@@ -130,6 +130,22 @@ async fn application_tuning_keeps_successful_siblings_and_discards_all_results_i
     );
 }
 
+/// SQL Server 2025 lists four groups for a database that never had a secondary. So a database that can't have one belongs to
+/// the primary, and nobody asks for the list.
+#[tokio::test]
+async fn a_database_without_a_secondary_belongs_to_the_primary_whatever_the_server_lists() {
+    for (runtime_replica, expected) in
+        [(1, QueryStoreScope::ReplicaGroup { id: "1".into() }), (0, QueryStoreScope::Local)]
+    {
+        let row =
+            replace(&layout_row(), &[("no_secondary", Val::Int(1)), ("runtime_replica", Val::Int(runtime_replica))]);
+        let mut reader = FakeRead::new(vec![Ok(vec![row])]);
+        assert_eq!(Layout::read(&mut reader).await.unwrap().plan_scope(), expected);
+        assert_eq!(reader.calls.len(), 1);
+    }
+    assert!(LAYOUT.contains("IN (2,3,4)"), "Azure has secondaries without an availability group");
+}
+
 /// A forced plan belongs to the only group of replicas that there is. An empty list means the primary alone. With several,
 /// or if the server refuses the list, nobody knows it, and the plan is still shown.
 #[tokio::test]

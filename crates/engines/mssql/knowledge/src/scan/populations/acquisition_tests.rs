@@ -247,6 +247,24 @@ async fn every_group_uses_its_own_runtime_with_one_shared_definition_and_final_n
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
+/// SQL Server 2025 lists four groups for every database. A scan must not ask a user to choose one of three empty ones.
+#[tokio::test]
+async fn a_scan_shows_the_workload_of_the_only_group_that_wrote() {
+    let listed = || (1..=4).map(|id| replica(id, id, None)).collect::<Vec<_>>();
+    let mut script = replies(Ok(vec![window()]), listed());
+    script[1] = Ok(listed());
+    script[3] = Ok(vec![runtime(1, 4_000.0)]);
+    let mut reader = Reader::new(FakeRead::new(script));
+    let workloads = acquire(&mut reader, &options()).await;
+    let workload = workloads.requested.workload.as_ref().expect("the primary's workload");
+    assert_eq!((workload.population.as_ref().unwrap().id.as_str(), workload.total_time_ms), ("1", 4.0));
+    let catalog = workloads.catalog.as_ref().unwrap();
+    assert!(catalog.has_complete_membership() && !catalog.requires_selection);
+    assert_eq!(workloads.populations.len(), 1);
+    assert_eq!(reader.queries(), 14);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
 #[tokio::test]
 async fn empty_or_partial_readable_groups_do_not_start_an_unrelated_native_cache_read() {
     let mut script = replies(Ok(vec![window()]), groups());

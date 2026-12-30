@@ -67,8 +67,10 @@ async fn only_a_known_unpartitioned_layout_can_omit_the_actual_native_population
 }
 
 #[tokio::test]
-async fn ambiguous_groups_retain_the_catalog_without_reading_or_pooling_runtime() {
-    let mut reader = Reader::new(FakeRead::new(vec![Ok(vec![layout()]), Ok(groups())]));
+async fn groups_that_both_wrote_retain_the_catalog_and_are_never_pooled_or_chosen() {
+    let rows = vec![runtime(1), runtime(7)];
+    let mut reader =
+        Reader::new(FakeRead::new(vec![Ok(vec![layout()]), Ok(groups()), Ok(vec![window_row()]), Ok(rows)]));
     let error = reader.summary(60).await.unwrap_err();
     assert_eq!(error.code, culprit_model::ErrorCode::Unsupported);
     let catalog = reader.population_catalog().unwrap();
@@ -80,8 +82,36 @@ async fn ambiguous_groups_retain_the_catalog_without_reading_or_pooling_runtime(
     assert!(reader.selected_population().unwrap().is_none());
     assert!(reader.summary(60).await.is_err());
     assert!(reader.waits(60, None).await.is_err());
-    assert_eq!(reader.queries(), 2);
+    assert_eq!(reader.queries(), 4, "one summary of all groups says which of them wrote");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// SQL Server 2025 lists a group for each of the four roles, also for a database without a secondary.
+#[tokio::test]
+async fn a_listed_group_without_rows_is_no_choice_but_can_still_be_asked_for() {
+    let listed = || (1..=4).map(|id| replica(id, id, None)).collect::<Vec<_>>();
+    let script = |rows| {
+        let end = [Ok(vec![window_row()]), Ok(listed())];
+        FakeRead::new(
+            [Ok(vec![layout()]), Ok(listed()), Ok(vec![window_row()]), Ok(rows)].into_iter().chain(end).collect(),
+        )
+    };
+    for (rows, group, executions) in [(vec![runtime(1)], 1, 1), (vec![runtime(3)], 3, 1), (vec![], 1, 0)] {
+        let mut reader = Reader::new(script(rows));
+        assert_eq!(reader.summary(60).await.unwrap().len(), executions, "group {group}");
+        assert_eq!(reader.selected_population().unwrap(), Some(NativeIdentity::new(group.to_string())));
+        let catalog = reader.population_catalog().unwrap();
+        assert!(catalog.has_complete_membership() && !catalog.requires_selection);
+        assert_eq!(catalog.populations.len(), 1);
+        assert!(!reader.session().calls[3].sql.contains("rs.replica_group_id="), "all groups are read once");
+        reader.verify_window().await.unwrap();
+        assert_eq!(reader.queries(), 6);
+    }
+    let mut reader = Reader::new(script(vec![]));
+    reader.select_population(Some(&NativeIdentity::new("2"))).unwrap();
+    assert!(reader.summary(60).await.unwrap().is_empty());
+    assert_eq!(reader.selected_population().unwrap(), Some(NativeIdentity::new("2")));
+    assert!(reader.session().calls[3].sql.contains("rs.replica_group_id=2"));
 }
 
 #[tokio::test]

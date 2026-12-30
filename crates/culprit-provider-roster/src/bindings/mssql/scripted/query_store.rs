@@ -205,6 +205,7 @@ async fn tuning_capture_redacts_driver_decoded_query_hints_through_binding() {
             ("hints", Val::Int(1)),
             ("hint_replica", Val::Int(1)),
             ("hint_source", Val::Int(1)),
+            ("no_secondary", Val::Int(0)),
         ])]),
         Ok(vec![instance_pressure()]),
         Ok(vec![NativeRow::of(&[

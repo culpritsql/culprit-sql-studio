@@ -637,6 +637,7 @@ pub(super) fn tuning_layout_row() -> NativeRow {
         ("hints", Val::Int(1)),
         ("hint_replica", Val::Int(1)),
         ("hint_source", Val::Int(1)),
+        ("no_secondary", Val::Int(0)),
     ])
 }
 

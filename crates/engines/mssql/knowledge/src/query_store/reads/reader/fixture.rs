@@ -1,7 +1,8 @@
+use crate::query_store::reads::fixture::summary_row;
 use crate::query_store::reads::layout::NativeLayout;
 use crate::query_store::reads::reader::Reader;
 use crate::query_store::reads::replicas::fixture::row as replica;
-use crate::query_store::reads::window_sql::fixture::layout_row;
+use crate::query_store::reads::window_sql::fixture::{layout_row, row as window_row};
 use crate::query_store::reads::{catalog_sql, replicas, runtime};
 use crate::rights::HAS_DATABASE_PERFORMANCE_STATE;
 use crate::row::{NativeRow, Val, replace};
@@ -34,8 +35,23 @@ pub fn lengths(definition: &NativeRow) -> NativeRow {
     )
 }
 
+/// What a server with two groups says before a batch knows which of them wrote. Here both did.
+pub fn discovery() -> Vec<ReadResult<Vec<NativeRow>>> {
+    let wrote = |group, query| {
+        let ids = [("query_id", query), ("plan_id", query + 1), ("definition_plan_id", query + 1)];
+        let row = replace(&summary_row(), &ids.map(|(name, id)| (name, Val::Int(id))));
+        replace(&row, &[("replica_group_id", Val::Int(group)), ("is_forced", Val::Null)])
+    };
+    vec![
+        Ok(vec![layout()]),
+        Ok(vec![replica(1, 1, None), replica(7, 2, None)]),
+        Ok(vec![window_row()]),
+        Ok(vec![wrote(1, 3), wrote(7, 8)]),
+    ]
+}
+
 pub fn reader(mut replies: Vec<ReadResult<Vec<NativeRow>>>) -> Reader<FakeRead> {
-    let mut initial = vec![Ok(vec![layout()]), Ok(vec![replica(1, 1, None), replica(7, 2, None)])];
+    let mut initial = discovery();
     initial.append(&mut replies);
     Reader::new(FakeRead::new(initial))
 }

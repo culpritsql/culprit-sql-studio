@@ -146,9 +146,9 @@ async fn a_summary_cannot_rebind_a_query_incarnation_or_introduce_an_unknown_gro
             runtime(Some(8), 9, 5)
         };
         let mut reader = reader(vec![Ok(vec![first, second])]);
-        start(&mut reader, "1").await;
-        let error = reader.summary(60).await.unwrap_err();
+        let error = reader.prepare_population_batch(1, 60).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert!(reader.select_batch_population(Some(&NativeIdentity::new("1"))).await.is_err());
         assert!(reader.summary(60).await.is_err());
         assert!(reader.waits(60, None).await.is_err());
         assert_eq!(reader.queries(), 4, "changed native identity fences all cached and native work");

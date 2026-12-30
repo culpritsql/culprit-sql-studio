@@ -1,7 +1,7 @@
 //! Acquire the bounded native Query Store replica catalog, preserving an absent catalog on an empty read.
 pub use crate::query_store::population::Population;
 pub use crate::query_store::replicas::{
-    Catalog, MAX_REPLICA_GROUP_ROWS, native_catalog, observed_catalog, only_group, requested_group,
+    Catalog, MAX_REPLICA_GROUP_ROWS, PRIMARY, native_catalog, observed_catalog, only_group, requested_group,
     unpartitioned_catalog,
 };
 use crate::row::NativeRow;

@@ -19,6 +19,9 @@ use culprit_protocol::CollectionStop;
 
 /// SQL Server hides the names of objects from a login without VIEW DEFINITION, but not those of its own views. So a view
 /// that isn't found here isn't there. No server has confirmed that yet: the live test for such a login still has to run.
+///
+/// Only a database in an availability group has readable secondaries on a server of one's own. Azure has them without such a
+/// group, so nothing follows from its absence there.
 pub const LAYOUT: &str = r#"SELECT
  CASE WHEN OBJECT_ID(N'sys.database_automatic_tuning_options') IS NOT NULL THEN 1 ELSE 0 END AS automatic_tuning,
  CASE WHEN OBJECT_ID(N'sys.dm_db_tuning_recommendations') IS NOT NULL THEN 1 ELSE 0 END AS recommendations,
@@ -27,7 +30,8 @@ pub const LAYOUT: &str = r#"SELECT
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_plan') AND name=N'plan_forcing_type_desc') THEN 1 ELSE 0 END AS forcing_type,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_runtime_stats') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS runtime_replica,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS hint_replica,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source"#;
+ CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source,
+ CASE WHEN CONVERT(int,SERVERPROPERTY(N'EngineEdition')) IN (2,3,4) AND EXISTS(SELECT 1 FROM sys.databases WHERE database_id=DB_ID() AND group_database_id IS NULL) THEN 1 ELSE 0 END AS no_secondary"#;
 const OPTIONS: &str = "SELECT TOP (@P1) name,desired_state_desc,actual_state_desc,reason_desc FROM sys.database_automatic_tuning_options ORDER BY name OPTION(MAXDOP 1)";
 pub const PAYLOAD_NATIVE_BYTES: i64 = 256 * 1024;
 
@@ -49,7 +53,7 @@ impl Layout {
         let rows = reader.query(LAYOUT, vec![], 2).await.map_err(ReadError::into_error)?;
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
         let mut layout = Self::decode(row)?;
-        if layout.query_store && layout.runtime_replica {
+        if layout.query_store && layout.runtime_replica && layout.only_replica.is_none() {
             layout.only_replica = match replicas::read(reader).await {
                 Ok(known) => replicas::only_group(known.as_ref()),
                 Err(error) if stops_remaining_reads(&error) => return Err(error),
@@ -73,7 +77,7 @@ impl Layout {
             query_store: flag("query_store")?,
             forcing_type: flag("forcing_type")?,
             runtime_replica: flag("runtime_replica")?,
-            only_replica: None,
+            only_replica: (flag("no_secondary")? && flag("runtime_replica")?).then(|| replicas::PRIMARY.into()),
             hints: flag("hints")?,
             hint_replica: flag("hint_replica")?,
             hint_source: flag("hint_source")?,

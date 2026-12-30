@@ -12,6 +12,7 @@ pub fn layout_row() -> NativeRow {
         ("hints", Val::Int(1)),
         ("hint_replica", Val::Int(1)),
         ("hint_source", Val::Int(1)),
+        ("no_secondary", Val::Int(0)),
     ])
 }
 
@@ -123,11 +124,12 @@ pub fn replica_rows(groups: i64) -> Vec<NativeRow> {
 }
 
 /// What a server knows of its plans and hints depends on its version. The newest ones also keep a history for each group of
-/// replicas. If there are several, nobody can tell to which of them a forced plan belongs. Without a secondary, the list of
-/// them is empty.
+/// replicas. If there are several, nobody can tell to which of them a forced plan belongs. A database without a secondary
+/// isn't asked for them: its list is empty on SQL Server 2022, and has a group for every role on 2025.
 pub fn recordings() -> Vec<Answers> {
-    let server = |replica_groups: Option<i64>, hint_replica: i64, hint_source: i64| -> Answers {
+    let server = |replica_groups: Option<i64>, hint_replica: i64, hint_source: i64, no_secondary: i64| -> Answers {
         let layout = [
+            ("no_secondary", Val::Int(no_secondary)),
             ("runtime_replica", Val::Int(i64::from(replica_groups.is_some()))),
             ("forcing_type", Val::Int(hint_replica)),
             ("hint_replica", Val::Int(hint_replica)),
@@ -150,7 +152,14 @@ pub fn recordings() -> Vec<Answers> {
             (&["FROM sys.query_store_query_hints"], vec![replace(&hint_row(), &hint)]),
         ]
     };
-    vec![server(None, 0, 0), server(None, 0, 1), server(None, 1, 0), server(Some(0), 1, 1), server(Some(2), 1, 1)]
+    vec![
+        server(None, 0, 0, 1),
+        server(None, 0, 1, 0),
+        server(None, 1, 0, 1),
+        server(Some(0), 1, 1, 0),
+        server(Some(2), 1, 1, 0),
+        server(Some(4), 1, 1, 1),
+    ]
 }
 
 pub fn layout() -> Layout {

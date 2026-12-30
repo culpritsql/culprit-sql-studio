@@ -57,16 +57,16 @@ async fn definitions_are_shared_only_for_the_same_native_incarnation_and_payload
     reader.select_batch_population(Some(&NativeIdentity::new("1"))).await.unwrap();
     let first = reader.query_definitions(&["3".into()], &identities(&original), 256).await.unwrap();
     assert_eq!(first[0].payload.text(), Some("SELECT 1"));
-    assert_eq!(reader.queries(), 4);
+    assert_eq!(reader.queries(), 6);
     reader.select_batch_population(Some(&NativeIdentity::new("7"))).await.unwrap();
     let shared = reader.query_definitions(&["3".into()], &identities(&original), 256).await.unwrap();
     assert_eq!(shared[0].query, first[0].query);
-    assert_eq!(reader.queries(), 4, "the original definition is not fetched once per group");
+    assert_eq!(reader.queries(), 6, "the original definition is not fetched once per group");
     let next = reader.query_definitions(&["3".into()], &identities(&changed), 256).await.unwrap();
     assert_ne!(next[0].query, first[0].query, "numeric IDs alone cannot select a cached definition");
-    assert_eq!(reader.queries(), 6);
+    assert_eq!(reader.queries(), 8);
     reader.query_definitions(&["3".into()], &identities(&changed), 128).await.unwrap();
-    assert_eq!(reader.queries(), 8, "a payload acquired under another bound is not silently substituted");
+    assert_eq!(reader.queries(), 10, "a payload acquired under another bound is not silently substituted");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.session().closed, 1);
 }
@@ -83,7 +83,7 @@ async fn a_conflicting_native_definition_retires_all_cached_rows_before_any_foll
     assert!(!reader.is_population_batch());
     assert!(reader.query_definitions(&["3".into()], &identities(&original), 256).await.is_err());
     assert!(reader.read_rows("SELECT /* culprit */ forbidden after changed binding").await.is_err());
-    assert_eq!(reader.queries(), 4);
+    assert_eq!(reader.queries(), 6);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -98,6 +98,6 @@ async fn the_shared_byte_budget_retires_cached_and_native_paths_without_a_per_po
     assert_eq!(CollectionStop::from_error(reader.retirement_reason().unwrap()), CollectionStop::ByteLimit);
     assert!(reader.select_batch_population(Some(&NativeIdentity::new("7"))).await.is_err());
     assert!(reader.read_rows("SELECT /* culprit */ forbidden fresh population").await.is_err());
-    assert_eq!(reader.queries(), 3);
+    assert_eq!(reader.queries(), 5);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

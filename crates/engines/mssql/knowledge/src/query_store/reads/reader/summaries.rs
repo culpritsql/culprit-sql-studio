@@ -35,7 +35,8 @@ impl<R: SqlServerSession> Reader<R> {
             }
         }
         let layout = self.profile.observed().ok_or_else(invalid_data)?;
-        let population = if self.batch.is_some() || self.membership.relies_on_summaries() {
+        let chooses_by_rows = self.chooses_by_rows();
+        let population = if self.batch.is_some() || chooses_by_rows {
             if layout.partitioned { Population::AllGroups } else { Population::Unpartitioned }
         } else {
             self.layout.ok_or_else(invalid_data)?.population
@@ -61,6 +62,12 @@ impl<R: SqlServerSession> Reader<R> {
                         from,
                         until,
                     )?);
+                } else if chooses_by_rows {
+                    let group = |row: &PlanSummary| match row.population {
+                        Population::ReplicaGroup(id) => Some(id),
+                        Population::Unpartitioned | Population::AllGroups => None,
+                    };
+                    self.membership.keep_writers(&summaries.iter().filter_map(group).collect())?;
                 }
                 Ok(summaries)
             });
