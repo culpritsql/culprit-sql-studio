@@ -896,9 +896,8 @@ fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keep
     assert_eq!(lists, 9);
     let of_a_catalog =
         |read: &&DeclaredRead| LocalResourceRead::for_dataset(read.dataset()) == Some(LocalResourceRead::Catalog);
-    let single = catalogs.len() - lists;
-    assert_eq!(single, DeclaredRead::ALL.iter().filter(of_a_catalog).count());
-    assert!(single > 0);
+    assert_eq!(catalogs.len(), DeclaredRead::ALL.iter().filter(of_a_catalog).count());
+    assert!(catalogs.len() > lists);
     for catalog in catalogs {
         let declaration = catalog.descriptor();
         assert!(matches!(declaration.admission, RecipeAdmission::BuiltinSafety(_)), "{}", declaration.id);

@@ -4,7 +4,6 @@ use crate::telemetry::held::tests::server::{Answer, HOST, PORT, ScriptedSession,
 use crate::telemetry::held::tests::{Captured, owner};
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
-    catalog::{capture::CatalogRead, reads::capture::fixture::known_objects},
     plan_cache::reads::capture::CacheRequest,
     plan_capture::cache::{CacheFocus, CacheRead, CacheSelection},
     query_store::identity::query_id_generation,
@@ -13,7 +12,6 @@ use culprit_mssql_knowledge::{
 };
 use culprit_protocol::{CollectionSubject, LocalResourceReadScope};
 use futures_util::future::LocalBoxFuture;
-use std::collections::VecDeque;
 
 const AT: &str = "2020-01-01T06:02:00Z";
 
@@ -61,43 +59,6 @@ pub(super) fn admitted() -> Vec<Answer> {
 
 pub(super) fn in_this_database(row: &Rec) -> Rec {
     replace(row, &[("database_id", Val::Int(7))])
-}
-
-pub(in crate::telemetry) async fn catalog(read: &CaptureRead, kind: CatalogRead) -> Vec<Captured> {
-    use crate::telemetry::streamed::catalog_script as rows;
-    let Admission::State(owners) = read.sql.admission else { panic!("a catalog read proves its owner by its state") };
-    // Without a right on the whole server, a login doesn't see how often an index was used.
-    let refusals: &[Option<&'static str>] =
-        if kind == CatalogRead::Indexes { &[None, Some("sys.dm_db_index_usage_stats")] } else { &[None] };
-    let mut captured = Vec::new();
-    for owner in owners {
-        let server = match owner {
-            Owner::LocalDatabase => Server::Boxed(16),
-            _ => Server::AzureDatabase(Availability::NotApplicable),
-        };
-        for &refuses in refusals {
-            let mut answers = admitted();
-            answers.extend::<[Answer; 5]>([
-                (&["AS is_shown"], vec![]),
-                (&["sys.dm_user_db_resource_governance"], vec![identity()]),
-                (&["SYSUTCDATETIME()", "AS metadata_visibility"], vec![clock(AT)]),
-                (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),
-                (&[], vec![in_this_database(&rows::row(kind))]),
-            ]);
-            let session = ScriptedSession { objects: objects(kind), refuses, ..server.answering(answers) };
-            captured.push(play(read, kind, session, kind.source()).await);
-        }
-    }
-    captured
-}
-
-/// Too many for one statement. Another one is there when the parts have come.
-fn objects(kind: CatalogRead) -> VecDeque<Vec<Rec>> {
-    let one = known_objects([&in_this_database(&crate::telemetry::streamed::catalog_script::row(kind))]);
-    let first = crate::read::integer(&one[0], "object_id").unwrap();
-    [51, 52]
-        .map(|many| (first..first + many).map(|id| replace(&one[0], &[("object_id", Val::Int(id))])).collect())
-        .into()
 }
 
 pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> Vec<Captured> {

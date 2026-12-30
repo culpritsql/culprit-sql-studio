@@ -60,7 +60,26 @@ macro_rules! every_read {
                 MemoryFailures = point crate::memory_failures::reads::MemoryFailures
                     => MssqlOutOfMemory(crate::memory_failures::MssqlOutOfMemoryObservation);
             }
-            every_engine {}
+            every_engine {
+                Tables = paged crate::catalog::reads::tables::Tables
+                    => MssqlTable(crate::catalog::tables::MssqlTableSnapshot);
+                ForeignKeys = paged crate::catalog::reads::foreign_keys::ForeignKeys
+                    => MssqlForeignKey(crate::catalog::foreign_keys::MssqlForeignKey);
+                Columns = paged crate::catalog::reads::columns::Columns
+                    => MssqlColumn(crate::catalog::columns::MssqlColumnDefinition);
+                Statistics = paged crate::catalog::reads::statistics::Statistics
+                    => MssqlStatistics(crate::catalog::statistics::MssqlStatisticsSnapshot);
+                Indexes = paged crate::catalog::reads::indexes::Indexes
+                    => MssqlIndex(crate::catalog::indexes::MssqlIndexSnapshot);
+                CheckConstraints = paged crate::catalog::check_constraints::reads::CheckConstraints
+                    => MssqlCheckConstraint(crate::catalog::check_constraints::MssqlCheckConstraint);
+                Objects = paged crate::catalog::objects::reads::Objects
+                    => MssqlObject(crate::catalog::objects::MssqlCatalogObject);
+                Triggers = paged crate::catalog::reads::triggers::Triggers
+                    => MssqlDmlTrigger(crate::catalog::triggers::MssqlDmlTrigger);
+                Partitions = paged crate::catalog::reads::partitions::Partitions
+                    => MssqlPartitionBoundary(crate::catalog::partitions::MssqlPartitionBoundary);
+            }
             selected {
                 TableMemory = crate::catalog::reads::table_memory::TableMemory
                     => MssqlTableMemory(crate::operations::table_memory::MssqlTableMemory),
@@ -353,6 +372,11 @@ macro_rules! declare_reads {
             () => { $(MssqlDataset::$dataset)|* $(| MssqlDataset::$about)* $(| MssqlDataset::$own)* };
         }
         pub(crate) use datasets_of_reads;
+        /// The ones among those that every engine has.
+        macro_rules! common_datasets_of_reads {
+            () => { $(DatasetFields::$common)|* };
+        }
+        pub(crate) use common_datasets_of_reads;
 
         /// The facts of the table, for a `match` that also has others.
         macro_rules! facts_of_reads {

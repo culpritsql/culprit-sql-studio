@@ -17,14 +17,13 @@ use std::future::Future;
 pub mod native {
     pub use culprit_mssql_provider::{
         ActivityApproval, AgentJobsRequest, BackupHistory, BlockingRequest, CacheEntryMemoryFocus, CacheRead,
-        CacheRequest, CatalogRead, Census, CleanupRequest, DeadlockSelection, FrozenDeclaration, FrozenRequest,
-        GrantRequest, HeldRequest, HistorySelection, HolderRequest, LocalPoint, LogicalCapture, LogicalRead,
-        LogicalRequest, ManagedInstanceSelection, MssqlChangeCaptureFamily, MssqlColumnstoreTarget,
-        MssqlFullTextPopulationTarget, MssqlProvider, NativeExecutionFocus, NativeFailuresRequest, OperationalRequest,
-        PoolSettingsRequest, ProcessorRead, QueryPlanPoint, ReaderWork, RecoveryRequest, ReplicationRequest,
-        ResourceHistorySelection, SettingsRequest, StreamRequest, StreamedCapture, TaskSpaceRequest,
-        WaitCounterRequest, WriterRequest, capture_budgets, capture_recipes, component_version, request_work, safety,
-        sources,
+        CacheRequest, Census, CleanupRequest, DeadlockSelection, FrozenDeclaration, FrozenRequest, GrantRequest,
+        HeldRequest, HistorySelection, HolderRequest, LocalPoint, LogicalCapture, LogicalRead, LogicalRequest,
+        ManagedInstanceSelection, MssqlChangeCaptureFamily, MssqlColumnstoreTarget, MssqlFullTextPopulationTarget,
+        MssqlProvider, NativeExecutionFocus, NativeFailuresRequest, OperationalRequest, PoolSettingsRequest,
+        ProcessorRead, QueryPlanPoint, ReaderWork, RecoveryRequest, ReplicationRequest, ResourceHistorySelection,
+        SettingsRequest, StreamRequest, StreamedCapture, TaskSpaceRequest, WaitCounterRequest, WriterRequest,
+        capture_budgets, capture_recipes, component_version, request_work, safety, sources,
     };
 }
 

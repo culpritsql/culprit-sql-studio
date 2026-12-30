@@ -6,10 +6,12 @@ use crate::{
     test_support::{batch, config},
 };
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
-use culprit_mssql_knowledge::catalog::{
-    capture::{CatalogRead, CatalogRow},
-    reads::{capture::CatalogRecipe, indexes::Indexes, tables::Tables},
-    sql::CatalogWindow,
+use culprit_mssql_knowledge::{
+    catalog::{
+        reads::{capture::CatalogRecipe, indexes::Indexes, tables::Tables},
+        sql::CatalogWindow,
+    },
+    reads::{DatasetRead, DeclaredRead, Paged, PagedRead},
 };
 use culprit_protocol::{CollectionSubject, SnapshotScope, list_parts::NEW_PART};
 use futures_util::FutureExt;
@@ -91,10 +93,10 @@ END;"#
         expression_limit: MAX_CATALOG_EXPRESSION_BYTES,
     };
     let about = |read, window| match read {
-        CatalogRead::Tables => Tables::query(&tables, window),
+        DeclaredRead::Tables => Tables::query(&tables, window),
         _ => Indexes::query(&indexes, window),
     };
-    for (read, rows_of_a_table) in [(CatalogRead::Tables, 1), (CatalogRead::Indexes, 3)] {
+    for (read, rows_of_a_table) in [(DeclaredRead::Tables, 1), (DeclaredRead::Indexes, 3)] {
         let mut reader = session();
         let limit = (TABLES * rows_of_a_table) as i64 + 1;
         let ids =
@@ -122,25 +124,37 @@ END;"#
         assert!(reads * 2 < before, "{read:?}");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 
-        let mut whole = read.declare(opening(), OnSession(session()));
-        whole.describe().await.unwrap();
-        whole.begin().await.unwrap();
-        let mut ids = Vec::new();
-        loop {
-            let batch = whole.next_batch().await.unwrap();
-            ids.extend(batch.rows.iter().map(|row| match row {
-                CatalogRow::Table(table) => (table.identity.object_id, 0),
-                CatalogRow::Index(index) => (index.parent_object.object_id, index.index_id),
-                _ => panic!("not a table or an index"),
-            }));
-            if batch.complete {
-                break;
+        let ids = match read {
+            DeclaredRead::Tables => whole::<Tables>(opening(), session(), |table| (table.identity.object_id, 0)).await,
+            _ => {
+                let key = |index: &<Indexes as CatalogRecipe>::Row| (index.parent_object.object_id, index.index_id);
+                whole::<Indexes>(opening(), session(), key).await
             }
-        }
+        };
         assert!(ids.is_sorted_by(|before, after| before < after));
         assert_eq!(ids.len(), TABLES * rows_of_a_table);
-        let scopes = whole.recheck().await.unwrap().scopes;
-        assert!(matches!(scopes.as_slice(), [SnapshotScope::Available { complete: true, part: None, .. }]));
-        assert_eq!(whole.close().await, SourceShutdown::Quiescent);
     }
+}
+
+/// The keys of all rows, in the order in which they came.
+async fn whole<R: PagedRead<Header: 'static, Row: 'static>>(
+    opening: Opening,
+    session: ReadSession,
+    key: impl Fn(&<R as DatasetRead>::Row) -> (u32, u32),
+) -> Vec<(u32, u32)> {
+    let mut whole = Paged::<R>::default().declare(opening, OnSession(session));
+    whole.describe().await.unwrap();
+    whole.begin().await.unwrap();
+    let mut keys = Vec::new();
+    loop {
+        let batch = whole.next_batch().await.unwrap();
+        keys.extend(batch.rows.iter().map(&key));
+        if batch.complete {
+            break;
+        }
+    }
+    let scopes = whole.recheck().await.unwrap().scopes;
+    assert!(matches!(scopes.as_slice(), [SnapshotScope::Available { complete: true, part: None, .. }]));
+    assert_eq!(whole.close().await, SourceShutdown::Quiescent);
+    keys
 }

@@ -12,22 +12,19 @@ use culprit_protocol::CollectionStatus;
 use tokio_util::sync::CancellationToken;
 
 fn table(object: i64) -> NativeRow {
-    replace(
-        &native::row(CatalogRead::Tables),
-        &[("object_id", Val::Int(object)), ("full_text_object_id", Val::Int(object))],
-    )
+    replace(&DeclaredRead::Tables.row(), &[("object_id", Val::Int(object)), ("full_text_object_id", Val::Int(object))])
 }
 
 #[tokio::test]
 async fn a_catalog_over_the_row_limit_is_a_finished_capture_that_says_how_many_tables_it_lacks() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(catalog_dataset(CatalogRead::Tables)),
+        selection: CollectionSelection::plain_snapshot(catalog_dataset(DeclaredRead::Tables)),
         budget: CollectionBudget { page_rows: 2, max_snapshot_rows: 3, ..Default::default() },
     };
     let rows = (1..=5).map(table).collect();
-    let (source, trace) = azure_catalog_capture(CatalogRead::Tables, &request, rows, true, true);
-    let request = CollectionRequest { budget: bounded_budget(CatalogRead::Tables, &request.budget), ..request };
+    let (source, trace) = azure_catalog_capture(DeclaredRead::Tables, &request, rows, true, true);
+    let request = CollectionRequest { budget: bounded_budget(DeclaredRead::Tables, &request.budget), ..request };
     let root = tempfile::tempdir().unwrap();
     let manifest = collect_once(
         &SourceGate::default(),

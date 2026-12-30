@@ -3,7 +3,7 @@ use super::{MssqlBinding, activity_approval, recipes};
 use crate::SourceProfileAdmission;
 use crate::mssql::captures::{
     CacheBinding, CaptureBinding, DeadlockHistoryBinding, LogicalBinding, PagedBinding, QueryStoreHistoryBinding,
-    ResourceHistoryBinding, deadlock_record_size, prepare_catalog_capture, prepare_managed_instance_capture,
+    ResourceHistoryBinding, deadlock_record_size, prepare_managed_instance_capture,
 };
 use culprit_core::read_adapter::PageBinding;
 use culprit_core::telemetry::BuiltinCaptureFiles;
@@ -45,10 +45,6 @@ impl MssqlBinding {
             Reader::Cache(kind) => {
                 let (binding, focus) = CacheBinding::admit(request, kind)?;
                 self.streamed_source(read, CacheRequest { read: kind, focus }, binding, request, approval)
-            }
-            Reader::Catalog(kind) => {
-                let binding = prepare_catalog_capture(request, kind)?;
-                self.streamed_source(read, kind, binding, request, approval)
             }
             Reader::Logical(kind) => {
                 let (binding, focus) = LogicalBinding::admit(request, kind)?;

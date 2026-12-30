@@ -147,7 +147,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::QueryHistory => history::query_store(read).await,
         Reader::ResourceHistory => resources::resources(read, shared).await,
         Reader::Cache(kind) => streamed::cache(read, kind).await,
-        Reader::Catalog(kind) => streamed::catalog(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,
         Reader::CompilerAdmission => {
             held(read, async |server| {

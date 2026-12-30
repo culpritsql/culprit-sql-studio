@@ -14,29 +14,28 @@ use futures_util::future::join_all;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio_util::sync::CancellationToken;
 
-const READS: [Catalog; 10] = [
-    Catalog::Listed(CatalogRead::Tables),
-    Catalog::Listed(CatalogRead::Columns),
-    Catalog::Listed(CatalogRead::Indexes),
-    Catalog::IndexOperations,
-    Catalog::Listed(CatalogRead::Partitions),
-    Catalog::Listed(CatalogRead::Objects),
-    Catalog::Listed(CatalogRead::Triggers),
-    Catalog::Listed(CatalogRead::ForeignKeys),
-    Catalog::Listed(CatalogRead::CheckConstraints),
-    Catalog::Listed(CatalogRead::Statistics),
+const READS: [DeclaredRead; 10] = [
+    DeclaredRead::Tables,
+    DeclaredRead::Columns,
+    DeclaredRead::Indexes,
+    DeclaredRead::IndexOperations,
+    DeclaredRead::Partitions,
+    DeclaredRead::Objects,
+    DeclaredRead::Triggers,
+    DeclaredRead::ForeignKeys,
+    DeclaredRead::CheckConstraints,
+    DeclaredRead::Statistics,
 ];
 
 /// Discovery binds something different on each: in Azure a logical database, on a boxed server and a Managed Instance a
 /// member and its process.
 pub(crate) const EDITIONS: [i64; 3] = [5, 3, 8];
 
-fn catalogs() -> impl Iterator<Item = (Catalog, i64)> {
+fn catalogs() -> impl Iterator<Item = (DeclaredRead, i64)> {
     READS.into_iter().flat_map(|read| EDITIONS.map(|edition| (read, edition)))
 }
 
-pub(crate) fn script(read: impl Into<Catalog>, edition: i64, rows: Vec<NativeRow>) -> StreamScript {
-    let read = read.into();
+pub(crate) fn script(read: DeclaredRead, edition: i64, rows: Vec<NativeRow>) -> StreamScript {
     let replies = match edition {
         5 => azure_replies(read, true, true),
         _ => native_owner::replies(
@@ -51,7 +50,7 @@ pub(crate) fn script(read: impl Into<Catalog>, edition: i64, rows: Vec<NativeRow
 }
 
 /// The catalog's own row for as many objects.
-fn rows(read: Catalog, count: i64) -> Vec<NativeRow> {
+fn rows(read: DeclaredRead, count: i64) -> Vec<NativeRow> {
     let first = read.row();
     let object = culprit_mssql::row::integer(&first, "object_id").unwrap() as i64;
     let named = |name: &str| first.columns().any(|(column, _)| column == name);
@@ -69,7 +68,7 @@ enum Step {
 }
 
 struct Scheduled {
-    read: Catalog,
+    read: DeclaredRead,
     request: CollectionRequest,
     source: Box<TelemetrySource>,
     trace: Arc<ReadTrace>,
@@ -83,7 +82,7 @@ struct Answer {
 }
 
 impl Scheduled {
-    fn new(read: Catalog, script: StreamScript, limit: impl Fn(&mut CollectionBudget)) -> Self {
+    fn new(read: DeclaredRead, script: StreamScript, limit: impl Fn(&mut CollectionBudget)) -> Self {
         let selection = CollectionSelection::plain_snapshot(catalog_dataset(read));
         let mut request =
             CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };

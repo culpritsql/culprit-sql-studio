@@ -1,6 +1,5 @@
 //! Qualify current metadata against its own scan source before presenting any selection.
 use crate::catalog::{
-    capture::CatalogRead,
     indexes::{
         MssqlIndexConfiguration,
         configuration_report::{self as configuration, IndexConfigurationReport, invalid},
@@ -9,6 +8,7 @@ use crate::catalog::{
     tables::{TableFullTextReport, TableTemporalReport, full_text_report, temporal_report},
 };
 use crate::dataset::MssqlDataset;
+use crate::read_sources::catalog::{INDEXES, TABLES};
 use culprit_model::{
     EngineId, Result, SourceOutcome,
     catalog::{IndexStat, TableStat},
@@ -50,8 +50,7 @@ impl<'a> From<(&'a IndexStat, &'a MssqlIndexExt)> for Index<'a> {
 }
 
 impl CatalogScan<'_> {
-    fn source(&self, family: CatalogRead) -> Result<Option<&SourceOutcome>> {
-        let expected = family.source();
+    fn source(&self, expected: &'static str) -> Result<Option<&SourceOutcome>> {
         let source = self.sources.iter().find(|source| source.source == expected);
         if self.engine != &crate::ID || !consistent_source(source, [expected]) {
             return Err(locate_error!(invalid()));
@@ -85,7 +84,7 @@ impl CatalogScan<'_> {
         if entries.is_empty() {
             return Ok(None);
         }
-        Ok(Some(report(entries, self.source(CatalogRead::Tables)?, None)))
+        Ok(Some(report(entries, self.source(TABLES.id)?, None)))
     }
 
     pub fn indexes<'a>(&self, indexes: impl Iterator<Item = Index<'a>>) -> Result<Option<IndexConfigurationReport>> {
@@ -100,7 +99,7 @@ impl CatalogScan<'_> {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
-        self.configurations(CatalogRead::Indexes, DatasetFields::Indexes, &configurations)
+        self.configurations(INDEXES.id, DatasetFields::Indexes, &configurations)
     }
 
     pub fn heaps<'a>(&self, tables: impl Iterator<Item = Table<'a>>) -> Result<Option<IndexConfigurationReport>> {
@@ -115,18 +114,18 @@ impl CatalogScan<'_> {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
-        self.configurations(CatalogRead::Tables, DatasetFields::Tables, &configurations)
+        self.configurations(TABLES.id, DatasetFields::Tables, &configurations)
     }
 
     fn configurations(
         &self,
-        family: CatalogRead,
+        source: &'static str,
         dataset: DatasetFields<MssqlDataset>,
         configurations: &[(&MssqlIndexConfiguration, Option<&str>)],
     ) -> Result<Option<IndexConfigurationReport>> {
         if configurations.is_empty() {
             return Ok(None);
         }
-        configuration::render(dataset, configurations, self.source(family)?, None).map(Some)
+        configuration::render(dataset, configurations, self.source(source)?, None).map(Some)
     }
 }

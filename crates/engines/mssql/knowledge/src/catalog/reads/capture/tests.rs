@@ -5,7 +5,6 @@ use fixture::known_objects;
 
 #[test]
 fn only_retained_indexes_with_withheld_usage_report_the_pool_right() {
-    let read = CatalogRead::Indexes;
     let budget = CollectionBudget::upper_limits();
     let row = indexes::fixture::row();
     let objects = known_objects([&row]);
@@ -19,7 +18,7 @@ fn only_retained_indexes_with_withheld_usage_report_the_pool_right() {
             port: 1433,
             approval: None,
         };
-        let mut capture = CatalogCapture::<Indexes>::new(read.source(), opening);
+        let mut capture = CatalogCapture::<Indexes>::new(Indexes::SAVED.source, opening);
         capture.observed = Some(ObservedCatalog {
             authority: Authority::Azure {
                 database: DatabaseIdentity::server(crate::ID, "db", "fixture.invalid", 1433, None),

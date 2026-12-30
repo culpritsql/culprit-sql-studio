@@ -13,7 +13,6 @@ mod blocking_statements;
 mod cache;
 mod cache_entry;
 mod capture_binding;
-mod catalog;
 mod census;
 mod change_capture;
 mod cleanup;
@@ -56,7 +55,6 @@ pub(crate) use cache::CacheBinding;
 #[cfg(all(test, debug_assertions))]
 pub(crate) use cache::cache_dataset;
 pub(crate) use capture_binding::CaptureBinding;
-pub(crate) use catalog::prepare_catalog_capture;
 pub(crate) use census::activity_read_approval;
 #[cfg(test)]
 pub(crate) use census::bind_census;

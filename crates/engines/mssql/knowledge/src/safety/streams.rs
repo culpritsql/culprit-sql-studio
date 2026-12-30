@@ -1,5 +1,4 @@
 //! What the streamed reads send, in every layout that a server can report.
-use crate::catalog::{self, capture::CatalogRead, reads};
 use crate::plan_cache::reads::{
     actual,
     cached_definitions::{Limits, listed},
@@ -9,22 +8,6 @@ use crate::query_store::reads::{compilation, costs};
 use crate::resources::{hyperscale_log_components as hyperscale, instance::pressure, reads::sql as resources};
 use culprit_model::Result;
 use culprit_protocol::CollectionBudget;
-
-pub(crate) fn catalog(read: CatalogRead, budget: &CollectionBudget) -> Vec<String> {
-    match read {
-        CatalogRead::Tables => reads::capture::statements::<reads::tables::Tables>(budget),
-        CatalogRead::Indexes => reads::capture::statements::<reads::indexes::Indexes>(budget),
-        CatalogRead::Columns => reads::capture::statements::<reads::columns::Columns>(budget),
-        CatalogRead::CheckConstraints => {
-            reads::capture::statements::<catalog::check_constraints::reads::CheckConstraints>(budget)
-        }
-        CatalogRead::ForeignKeys => reads::capture::statements::<reads::foreign_keys::ForeignKeys>(budget),
-        CatalogRead::Statistics => reads::capture::statements::<reads::statistics::Statistics>(budget),
-        CatalogRead::Objects => reads::capture::statements::<catalog::objects::reads::Objects>(budget),
-        CatalogRead::Triggers => reads::capture::statements::<reads::triggers::Triggers>(budget),
-        CatalogRead::Partitions => reads::capture::statements::<reads::partitions::Partitions>(budget),
-    }
-}
 
 /// The load is checked again before the stream starts.
 fn admitted(mut statements: Vec<String>) -> Vec<String> {

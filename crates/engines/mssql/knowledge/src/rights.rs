@@ -124,6 +124,10 @@ pub const STATE_AND_DEFINITION: &[DeclaredRight] = rights!([boxed_2022 older_or_
 pub const SERVER_STATE_AND_DEFINITION: &[DeclaredRight] =
     rights!([boxed_2022 older_or_managed azure pooled] " + VIEW DEFINITION");
 
+/// How often each index was used. A database in a pool, or in one of the smallest tiers, shows it only with a right on the
+/// whole server. Every other one shows it with what a read of the indexes needs anyway.
+pub const INDEX_USE: &[DeclaredRight] = rights!([pooled] "");
+
 /// What a page in memory belongs to. Microsoft's page for `sys.dm_db_page_info` names a right on the database everywhere,
 /// but SQL Server 2019 and 2022 refuse that one, even for a page of the login's own database.
 pub const PAGE_OWNER: &[DeclaredRight] = &[

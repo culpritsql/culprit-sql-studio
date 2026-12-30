@@ -128,8 +128,7 @@ pub fn current(
     sources: &[SourceOutcome],
     catalog: &super::MssqlIndexedViewCatalog,
 ) -> Result<IndexedViewsReport> {
-    let mut matched =
-        sources.iter().filter(|source| source.source == crate::catalog::capture::CatalogRead::Indexes.source());
+    let mut matched = sources.iter().filter(|source| source.source == crate::read_sources::catalog::INDEXES.id);
     if engine != &crate::ID
         || !catalog.is_valid()
         || matched.next() != Some(&catalog.source)

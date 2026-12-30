@@ -43,15 +43,7 @@ use culprit_protocol::{
 };
 
 use crate::backup_history::MssqlBackupHistoryScope;
-use crate::catalog::check_constraints::MssqlCheckConstraint;
-use crate::catalog::columns::MssqlColumnDefinition;
-use crate::catalog::foreign_keys::MssqlForeignKey;
-use crate::catalog::indexes::{MssqlIndexSnapshot, MssqlIndexedViewCatalog};
-use crate::catalog::objects::MssqlCatalogObject;
-use crate::catalog::partitions::MssqlPartitionBoundary;
-use crate::catalog::statistics::MssqlStatisticsSnapshot;
-use crate::catalog::tables::MssqlTableSnapshot;
-use crate::catalog::triggers::MssqlDmlTrigger;
+use crate::catalog::indexes::MssqlIndexedViewCatalog;
 use crate::columnstore_rowgroups::{MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
 use crate::memory_failures::{MemoryFailureSnapshot, MssqlOutOfMemoryObservation};
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
@@ -187,9 +179,6 @@ macro_rules! declare_facts {
             MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
             MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
             MssqlCacheEntryMemory(Box<MssqlCacheEntryMemory>),
-            MssqlTable(Box<MssqlTableSnapshot>),
-            MssqlStatistics(Box<MssqlStatisticsSnapshot>),
-            MssqlIndex(Box<MssqlIndexSnapshot>),
             MssqlQueryCompilation(Box<MssqlQueryCompilation>),
             HyperscaleLogComponent(Box<HyperscaleLogComponent>),
             MssqlCachedRuntime(Box<CachedStatementRuntime>),
@@ -210,12 +199,6 @@ macro_rules! declare_facts {
             MssqlTuningRecommendation(Box<NativeTuningRecommendation>),
             MssqlTuningForcedPlan(Box<NativeForcedPlan>),
             MssqlTuningQueryHint(Box<NativeQueryHint>),
-            MssqlForeignKey(Box<MssqlForeignKey>),
-            MssqlColumn(Box<MssqlColumnDefinition>),
-            MssqlCheckConstraint(Box<MssqlCheckConstraint>),
-            MssqlObject(Box<MssqlCatalogObject>),
-            MssqlDmlTrigger(Box<MssqlDmlTrigger>),
-            MssqlPartitionBoundary(Box<MssqlPartitionBoundary>),
             MssqlCachedDefinition(Box<MssqlCachedDefinition>),
             MssqlStatementPlan(Box<MssqlStatementPlan>),
             MssqlRetainedPlan(Box<MssqlRetainedPlanDefinition>),
@@ -481,7 +464,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
-        use culprit_protocol::DefinitionContentKind::{Expression, Hint, Plan, Script, Sql};
+        use culprit_protocol::DefinitionContentKind::{Hint, Plan, Script, Sql};
         if let Some(row) = self.read_row() {
             return row.record_texts(fields);
         }
@@ -490,11 +473,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlCacheEntryMemory(entry) => {
                 for (index, statement) in entry.statements.iter().enumerate() {
                     fields.add(Sql, format_args!("statements/{index}/statement"), &statement.statement);
-                }
-            }
-            Self::MssqlIndex(index) => {
-                if let Some(filter) = &index.filter {
-                    fields.add(Expression, "filter/payload", &filter.payload);
                 }
             }
             Self::TaskSpace(point) => definitions::request(fields, point.request.as_ref()),
@@ -511,22 +489,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             }
             Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
             Self::MssqlQueryCompilation(compilation) => fields.add(Sql, "statement", &compilation.statement),
-            Self::MssqlColumn(column) => {
-                if let Some(default) = &column.default {
-                    fields.add(Expression, "default/payload", &default.payload);
-                }
-                if let Some(computed) = &column.computed {
-                    fields.add(Expression, "computed/payload", &computed.payload);
-                }
-            }
-            Self::MssqlCheckConstraint(check) => {
-                fields.add(Expression, "definition/payload", &check.definition.payload)
-            }
-            Self::MssqlPartitionBoundary(boundary) => {
-                if let Some(display) = &boundary.display_value {
-                    fields.add(Expression, "display_value/payload", &display.payload);
-                }
-            }
             Self::MssqlCachedDefinition(definition) => {
                 fields.add(Sql, "statement/payload", &definition.statement.payload);
                 fields.add(Plan, "estimated_plan/payload", &definition.estimated_plan.payload);
@@ -560,8 +522,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlTable(_)
-            | Self::MssqlStatistics(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
             | Self::ConfiguredLogRateLimits(_)
@@ -569,9 +529,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::FileIo(_)
             | Self::MssqlTuningAutomaticOption(_)
             | Self::MssqlTuningForcedPlan(_)
-            | Self::MssqlForeignKey(_)
-            | Self::MssqlObject(_)
-            | Self::MssqlDmlTrigger(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)
             | Self::HyperscaleReplica(_)
@@ -658,9 +615,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlAgentHistory(point) => point.key(),
             Self::MssqlAgentContext(point) => point.key(),
             Self::MssqlCacheEntryMemory(entry) => entry.key(),
-            Self::MssqlTable(table) => table.identity.key(),
-            Self::MssqlStatistics(statistics) => statistics.key(),
-            Self::MssqlIndex(index) => index.key(),
             Self::MssqlQueryCompilation(compilation) => compilation.key(),
             Self::MssqlDatabaseFile(file) => file.key(),
             Self::MssqlSuspectPages(sample) => Ok(sample.key.clone()),
@@ -718,12 +672,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlTuningRecommendation(_)
             | Self::MssqlTuningForcedPlan(_)
             | Self::MssqlTuningQueryHint(_)
-            | Self::MssqlForeignKey(_)
-            | Self::MssqlColumn(_)
-            | Self::MssqlCheckConstraint(_)
-            | Self::MssqlObject(_)
-            | Self::MssqlDmlTrigger(_)
-            | Self::MssqlPartitionBoundary(_)
             | Self::MssqlCachedDefinition(_)
             | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
@@ -819,9 +767,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
             | Self::MssqlCacheEntryMemory(_)
-            | Self::MssqlTable(_)
-            | Self::MssqlStatistics(_)
-            | Self::MssqlIndex(_)
             | Self::MssqlQueryCompilation(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
@@ -840,12 +785,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlTuningRecommendation(_)
             | Self::MssqlTuningForcedPlan(_)
             | Self::MssqlTuningQueryHint(_)
-            | Self::MssqlForeignKey(_)
-            | Self::MssqlColumn(_)
-            | Self::MssqlCheckConstraint(_)
-            | Self::MssqlObject(_)
-            | Self::MssqlDmlTrigger(_)
-            | Self::MssqlPartitionBoundary(_)
             | Self::MssqlCachedDefinition(_)
             | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
@@ -917,7 +856,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
                     observation.redact_for_grammar(grammar);
                 }
             }
-            Self::MssqlIndex(index) => index.redact(grammar),
             Self::MssqlExtendedEvent(obs) => obs.redact(),
             Self::MssqlCacheEntryMemory(entry) => entry.redact(grammar),
             Self::MssqlCurrentExecutionProfile(point) => point.redact(),
@@ -927,15 +865,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlTuningRecommendation(recommendation) => recommendation.redact_for_grammar(grammar),
             Self::MssqlTuningQueryHint(hint) => hint.redact_for_grammar(grammar),
             // The archive takes definitions as records of their own, which `redact_definition` masks.
-            Self::MssqlForeignKey(_)
-            | Self::MssqlColumn(_)
-            | Self::MssqlCheckConstraint(_)
-            | Self::MssqlObject(_)
-            | Self::MssqlDmlTrigger(_)
-            | Self::MssqlPartitionBoundary(_)
-            | Self::MssqlCachedDefinition(_)
-            | Self::MssqlStatementPlan(_)
-            | Self::MssqlRetainedPlan(_) => {}
+            Self::MssqlCachedDefinition(_) | Self::MssqlStatementPlan(_) | Self::MssqlRetainedPlan(_) => {}
             // Whole reads belong to a scan. The archive takes their rows one by one.
             Self::ManagedInstanceResources(_)
             | Self::PoolSettings(_)
@@ -1011,8 +941,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlTable(_)
-            | Self::MssqlStatistics(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
             | Self::ConfiguredLogRateLimits(_)
@@ -1315,9 +1243,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
             Self::MssqlPersistentVersionStore(store) => store.is_valid(),
             Self::MssqlCacheEntryMemory(entry) => entry.is_valid(),
-            Self::MssqlTable(table) => table.is_valid(),
-            Self::MssqlStatistics(statistics) => statistics.is_valid(),
-            Self::MssqlIndex(index) => index.is_valid(),
             Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),
             Self::HyperscaleLogComponent(point) => {
                 source == crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE
@@ -1375,12 +1300,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::MssqlTuningRecommendation(_)
             | Self::MssqlTuningForcedPlan(_)
             | Self::MssqlTuningQueryHint(_)
-            | Self::MssqlForeignKey(_)
-            | Self::MssqlColumn(_)
-            | Self::MssqlCheckConstraint(_)
-            | Self::MssqlObject(_)
-            | Self::MssqlDmlTrigger(_)
-            | Self::MssqlPartitionBoundary(_)
             | Self::MssqlCachedDefinition(_)
             | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)

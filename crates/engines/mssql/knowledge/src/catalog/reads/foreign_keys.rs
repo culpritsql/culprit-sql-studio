@@ -1,12 +1,21 @@
 //! Native foreign keys retain ordered column identities and flags before projection into app relationships.
-use super::capture::{CatalogRecipe, ObjectsOf};
-use crate::catalog::capture::CatalogRow;
+use super::capture::{CatalogRecipe, ObjectsOf, statements};
+use crate::capture_recipes::{CaptureLimit, limits};
+use crate::catalog::EDITIONS;
 use crate::catalog::foreign_keys::MssqlForeignKey;
 use crate::catalog::sql::{CatalogWindow, foreign_key_window};
+use crate::dataset::DatabaseAnalysis;
+use crate::reads::{
+    Cost, DatasetRead, DeclaredRecipe, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
+};
 use crate::row::{NativeRow, RowError};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::SqlServerSession;
-use culprit_model::{GrammarProfile, Result, catalog::ForeignKey};
-use culprit_protocol::CollectionBudget;
+use crate::{read_sources, rights};
+use culprit_model::{GrammarProfile, MeasurementScope, Result, catalog::ForeignKey};
+use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
+#[cfg(any(test, feature = "native-test-support"))]
+use {super::capture::fixture::recording, crate::reads::Answers};
 
 const MAX_APPLICATION_KEYS: usize = 10_000;
 
@@ -20,10 +29,60 @@ pub async fn application<R: SqlServerSession>(reader: &mut R) -> Result<Vec<Fore
     rows.iter().map(|row| MssqlForeignKey::decode(row).map(MssqlForeignKey::into_foreign_key)).collect()
 }
 
+/// Every foreign key with its columns, and whether the server trusts it.
 pub struct ForeignKeys;
+
+impl DeclaredRecipe for ForeignKeys {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.foreign-keys"),
+        version: 4,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: EDITIONS,
+        rights: rights::STATE_AND_DEFINITION,
+        without_rights: WithoutRights::ObjectsHidden,
+        parts: &[],
+        limit: CaptureLimit::List(limits::catalog_list),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::AsForEveryEngine,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(statements::<Self>(budget)),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![recording(fixture::row())]
+    }
+}
+
+impl DatasetRead for ForeignKeys {
+    type Row = MssqlForeignKey;
+    const SAVED: Saved = Saved {
+        source: read_sources::catalog::FOREIGN_KEYS.id,
+        capture: "foreign-key-state",
+        process: Process::IfKnown,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Shared;
+}
+
+impl ReadRow for MssqlForeignKey {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        self.identity.key()
+    }
+    fn is_valid(&self) -> bool {
+        MssqlForeignKey::is_valid(self)
+    }
+}
+
 impl CatalogRecipe for ForeignKeys {
     type Layout = ();
-    type Row = CatalogRow;
+    type Row = MssqlForeignKey;
     const LIST: Option<ObjectsOf> = Some(ObjectsOf::PARENT_TABLES);
     fn layouts(_: &CollectionBudget) -> Vec<()> {
         vec![()]
@@ -31,11 +90,11 @@ impl CatalogRecipe for ForeignKeys {
     fn query(_: &(), window: CatalogWindow) -> String {
         foreign_key_window(window)
     }
-    fn decode(row: &NativeRow, _: &(), _: &GrammarProfile) -> Result<CatalogRow, RowError> {
-        Ok(CatalogRow::ForeignKey(Box::new(MssqlForeignKey::decode(row)?)))
+    fn decode(row: &NativeRow, _: &(), _: &GrammarProfile) -> Result<MssqlForeignKey, RowError> {
+        Ok(MssqlForeignKey::decode(row)?)
     }
-    fn is_whole(row: &CatalogRow) -> bool {
-        row.complete_scope()
+    fn is_whole(_: &MssqlForeignKey) -> bool {
+        true
     }
 }
 

@@ -1,12 +1,21 @@
 //! One bounded native trigger reader for app metadata and background definitions. No trigger body is executed.
-use super::capture::{CatalogRecipe, ObjectsOf};
-use crate::catalog::capture::CatalogRow;
+use super::capture::{CatalogRecipe, ObjectsOf, statements};
+use crate::capture_recipes::{CaptureLimit, limits};
+use crate::catalog::EDITIONS;
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::triggers::MssqlDmlTrigger;
+use crate::dataset::DatabaseAnalysis;
+use crate::reads::{
+    Cost, DatasetRead, DeclaredRecipe, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
+};
 use crate::row::{NativeRow, RowError, invalid_data};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::SqlServerSession;
-use culprit_model::{GrammarProfile, Result};
-use culprit_protocol::CollectionBudget;
+use crate::{read_sources, rights};
+use culprit_model::{GrammarProfile, MeasurementScope, Result};
+use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
+#[cfg(any(test, feature = "native-test-support"))]
+use {super::capture::fixture::recording, crate::reads::Answers};
 
 pub const MAX_APPLICATION_TRIGGERS: usize = 20_000;
 pub use crate::catalog::sql::TriggerSelection as Selection;
@@ -24,10 +33,57 @@ pub async fn application(reader: &mut impl SqlServerSession) -> Result<Vec<Mssql
     Ok(triggers)
 }
 
+/// Every trigger of a table or a view, and what starts it.
 pub struct Triggers;
+
+impl DeclaredRecipe for Triggers {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.triggers"),
+        version: 4,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: EDITIONS,
+        rights: rights::STATE_AND_DEFINITION,
+        without_rights: WithoutRights::ObjectsHidden,
+        parts: &[],
+        limit: CaptureLimit::List(limits::catalog_list),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::AsForEveryEngine,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(statements::<Self>(budget)),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![recording(fixture::row())]
+    }
+}
+
+impl DatasetRead for Triggers {
+    type Row = MssqlDmlTrigger;
+    const SAVED: Saved =
+        Saved { source: read_sources::catalog::TRIGGERS.id, capture: "trigger-state", process: Process::IfKnown };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Shared;
+}
+
+impl ReadRow for MssqlDmlTrigger {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        self.identity.key()
+    }
+    fn is_valid(&self) -> bool {
+        self.identity.is_valid() && MssqlDmlTrigger::is_valid(self)
+    }
+}
+
 impl CatalogRecipe for Triggers {
     type Layout = ();
-    type Row = CatalogRow;
+    type Row = MssqlDmlTrigger;
     const LIST: Option<ObjectsOf> = Some(ObjectsOf::PARENT_TABLES_AND_VIEWS);
     fn layouts(_: &CollectionBudget) -> Vec<()> {
         vec![()]
@@ -35,11 +91,11 @@ impl CatalogRecipe for Triggers {
     fn query(_: &(), window: CatalogWindow) -> String {
         select_sql(Selection::AllDml(window))
     }
-    fn decode(row: &NativeRow, _: &(), _: &GrammarProfile) -> Result<CatalogRow, RowError> {
-        Ok(CatalogRow::Trigger(Box::new(MssqlDmlTrigger::decode(row)?)))
+    fn decode(row: &NativeRow, _: &(), _: &GrammarProfile) -> Result<MssqlDmlTrigger, RowError> {
+        Ok(MssqlDmlTrigger::decode(row)?)
     }
-    fn is_whole(row: &CatalogRow) -> bool {
-        row.complete_scope()
+    fn is_whole(row: &MssqlDmlTrigger) -> bool {
+        row.event_metadata_complete()
     }
 }
 

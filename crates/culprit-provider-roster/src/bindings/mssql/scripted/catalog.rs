@@ -4,14 +4,14 @@ use culprit_model::Counter;
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexUsage};
 
 use super::*;
-use crate::mssql::captures::{PagedBinding, prepare_catalog_capture};
+use crate::mssql::captures::PagedBinding;
 use culprit_model::{
     CaptureIdentity,
     catalog::CatalogExpression,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
 };
-use culprit_mssql::{catalog::reads::index_operations::IndexOperations, reads::Paged};
-use culprit_mssql_host::native::{CatalogRead, sources};
+use culprit_mssql::reads::{DeclaredRead, Paged, PagedRead, PointRead, ReadVisitor, SelectedRead};
+use culprit_mssql_host::native::sources;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::{ReadBatch, SnapshotSource};
 use native::Catalog;
@@ -38,43 +38,51 @@ fn identity() -> NativeRow {
 }
 
 /// `script` has the rows of the catalog.
-fn bind(read: Catalog, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
+fn bind(read: DeclaredRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let mut request = request.clone();
     request.budget = bounded_budget(read, &request.budget);
-    let (script, budget) = (script.with_known_objects(read), request.budget.clone());
-    match read {
-        Catalog::Listed(read) => {
-            let (capture, trace) = script.catalog(read, budget).unwrap();
-            let binding = prepare_catalog_capture(&request, read).unwrap();
-            (Box::new(SnapshotSource::new(capture, binding, &request).unwrap()), trace)
-        }
-        Catalog::IndexOperations => {
-            let (capture, trace) = script.catalog(Paged::<IndexOperations>::default(), budget).unwrap();
-            let binding = PagedBinding::<IndexOperations>::admit(&request).unwrap();
-            (Box::new(SnapshotSource::new(capture, binding, &request).unwrap()), trace)
-        }
+    read.visit(Bind { script: script.with_known_objects(read), request })
+}
+
+struct Bind {
+    script: StreamScript,
+    request: CollectionRequest,
+}
+
+impl ReadVisitor for Bind {
+    type Output = (Source, Arc<ReadTrace>);
+    fn point<R: PointRead>(self) -> Self::Output {
+        unreachable!("the catalog comes in pages")
+    }
+    fn paged<R: PagedRead>(self) -> Self::Output {
+        let Self { script, request } = self;
+        let (capture, trace) = script.catalog(Paged::<R>::default(), request.budget.clone()).unwrap();
+        let binding = PagedBinding::<R>::admit(&request).unwrap();
+        (Box::new(SnapshotSource::new(capture, binding, &request).unwrap()), trace)
+    }
+    fn selected<R: SelectedRead>(self) -> Self::Output {
+        unreachable!("the catalog comes in pages")
     }
 }
 
-fn bounded_budget(read: impl Into<Catalog>, caller: &CollectionBudget) -> CollectionBudget {
-    capture_budgets::bounded(read.into().recipe().id, caller)
+fn bounded_budget(read: DeclaredRead, caller: &CollectionBudget) -> CollectionBudget {
+    capture_budgets::bounded(read.recipe().id, caller)
 }
 
-fn catalog_dataset(read: impl Into<Catalog>) -> SnapshotDataset {
-    let id = read.into().recipe().id;
+fn catalog_dataset(read: DeclaredRead) -> SnapshotDataset {
+    let id = read.recipe().id;
     let recipe = crate::mssql::declaration().recipes.into_iter().find(|recipe| recipe.id == id).unwrap();
     let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = recipe.selector else { panic!("{id}") };
     dataset
 }
 
 fn azure_catalog_source(
-    read: impl Into<Catalog>,
+    read: DeclaredRead,
     row: NativeRow,
     visible: bool,
     final_visible: bool,
     budget: CollectionBudget,
 ) -> (Source, Arc<ReadTrace>) {
-    let read = read.into();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(catalog_dataset(read)),
@@ -84,13 +92,12 @@ fn azure_catalog_source(
 }
 
 fn azure_catalog_capture(
-    read: impl Into<Catalog>,
+    read: DeclaredRead,
     request: &CollectionRequest,
     rows: Vec<NativeRow>,
     visible: bool,
     final_visible: bool,
 ) -> (Source, Arc<ReadTrace>) {
-    let read = read.into();
     let batches = vec![Ok(ReadBatch { rows, complete: true })];
     bind(
         read,
@@ -99,7 +106,7 @@ fn azure_catalog_capture(
     )
 }
 
-fn azure_replies(read: Catalog, visible: bool, final_visible: bool) -> Replies {
+fn azure_replies(read: DeclaredRead, visible: bool, final_visible: bool) -> Replies {
     let metadata_at =
         |at, visible| replace(&native::clock(at), &[("metadata_visibility", Val::Int(i64::from(visible)))]);
     let mut replies = vec![
@@ -117,8 +124,13 @@ fn azure_replies(read: Catalog, visible: bool, final_visible: bool) -> Replies {
 
 #[tokio::test]
 async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
-    let (mut source, trace) =
-        azure_catalog_source(Catalog::IndexOperations, Catalog::IndexOperations.row(), true, true, Default::default());
+    let (mut source, trace) = azure_catalog_source(
+        DeclaredRead::IndexOperations,
+        DeclaredRead::IndexOperations.row(),
+        true,
+        true,
+        Default::default(),
+    );
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -148,8 +160,8 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
 async fn table_capture_shares_native_decoding_and_requires_full_metadata_visibility() {
     for visible in [true, false] {
         let (mut source, trace) = azure_catalog_source(
-            CatalogRead::Tables,
-            native::row(CatalogRead::Tables),
+            DeclaredRead::Tables,
+            DeclaredRead::Tables.row(),
             visible,
             visible,
             Default::default(),
@@ -195,7 +207,7 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         (3, MssqlCatalogAvailability::Unknown),
     ] {
         let (mut source, trace) = azure_catalog_source(
-            CatalogRead::Tables,
+            DeclaredRead::Tables,
             native::without_full_text(availability),
             true,
             true,
@@ -234,8 +246,8 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
 async fn foreign_key_versions_require_complete_metadata_and_seal_the_definition_stream() {
     for visible in [true, false] {
         let (mut source, trace) = azure_catalog_source(
-            CatalogRead::ForeignKeys,
-            native::row(CatalogRead::ForeignKeys),
+            DeclaredRead::ForeignKeys,
+            DeclaredRead::ForeignKeys.row(),
             visible,
             visible,
             Default::default(),
@@ -268,9 +280,8 @@ async fn foreign_key_versions_require_complete_metadata_and_seal_the_definition_
 async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_redacts_injected_text() {
     let roster = culprit_portable_roster::builtin_roster();
     let budget = CollectionBudget { max_sql_bytes: 1024, ..Default::default() };
-    let row =
-        replace(&native::row(CatalogRead::Columns), &[("default_bytes", Val::Int(2048)), ("default_value", Val::Null)]);
-    let (mut source, trace) = azure_catalog_source(CatalogRead::Columns, row, true, true, budget);
+    let row = replace(&DeclaredRead::Columns.row(), &[("default_bytes", Val::Int(2048)), ("default_value", Val::Null)]);
+    let (mut source, trace) = azure_catalog_source(DeclaredRead::Columns, row, true, true, budget);
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
         source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
@@ -324,7 +335,7 @@ async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_reda
 #[tokio::test]
 async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_stream_completion() {
     let row = replace(
-        &native::row(CatalogRead::Statistics),
+        &DeclaredRead::Statistics.row(),
         &[
             ("properties_available", Val::Int(0)),
             ("last_updated_without_offset", Val::Null),
@@ -336,7 +347,7 @@ async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_st
             ("modification_counter", Val::Null),
         ],
     );
-    let (mut source, _) = azure_catalog_source(CatalogRead::Statistics, row, true, true, Default::default());
+    let (mut source, _) = azure_catalog_source(DeclaredRead::Statistics, row, true, true, Default::default());
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -364,7 +375,7 @@ async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_st
 async fn index_capture_uses_native_column_identities_and_preserves_counter_availability() {
     let roster = culprit_portable_roster::builtin_roster();
     let (mut source, _) =
-        azure_catalog_source(CatalogRead::Indexes, native::row(CatalogRead::Indexes), true, true, Default::default());
+        azure_catalog_source(DeclaredRead::Indexes, DeclaredRead::Indexes.row(), true, true, Default::default());
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, .. } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -398,7 +409,7 @@ async fn index_capture_uses_native_column_identities_and_preserves_counter_avail
 #[tokio::test]
 async fn losing_metadata_visibility_prevents_a_drained_catalog_from_certifying_complete_scope() {
     let (mut source, _) =
-        azure_catalog_source(CatalogRead::Indexes, native::row(CatalogRead::Indexes), true, false, Default::default());
+        azure_catalog_source(DeclaredRead::Indexes, DeclaredRead::Indexes.row(), true, false, Default::default());
     let initial = source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
@@ -413,8 +424,8 @@ async fn losing_metadata_visibility_prevents_a_drained_catalog_from_certifying_c
 #[tokio::test]
 async fn check_definitions_keep_native_trust_and_body_availability_in_the_definition_stream() {
     let (mut source, _) = azure_catalog_source(
-        CatalogRead::CheckConstraints,
-        native::row(CatalogRead::CheckConstraints),
+        DeclaredRead::CheckConstraints,
+        DeclaredRead::CheckConstraints.row(),
         true,
         true,
         Default::default(),
@@ -445,11 +456,11 @@ async fn unknown_trigger_events_remain_definitions_with_partial_scope_after_the_
     let roster = culprit_portable_roster::builtin_roster();
     for known in [true, false] {
         let row = if known {
-            native::row(CatalogRead::Triggers)
+            DeclaredRead::Triggers.row()
         } else {
-            replace(&native::row(CatalogRead::Triggers), &[("insert_event", Val::Null)])
+            replace(&DeclaredRead::Triggers.row(), &[("insert_event", Val::Null)])
         };
-        let (mut source, _) = azure_catalog_source(CatalogRead::Triggers, row, true, true, Default::default());
+        let (mut source, _) = azure_catalog_source(DeclaredRead::Triggers, row, true, true, Default::default());
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()
@@ -487,8 +498,8 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
     let roster = culprit_portable_roster::builtin_roster();
     for final_visible in [true, false] {
         let (mut source, _) = azure_catalog_source(
-            CatalogRead::Objects,
-            native::row(CatalogRead::Objects),
+            DeclaredRead::Objects,
+            DeclaredRead::Objects.row(),
             true,
             final_visible,
             Default::default(),
@@ -538,7 +549,7 @@ async fn an_archived_partition_boundary_has_neither_its_value_nor_a_digest_of_it
     for typed in [true, false] {
         let value = "N'804512'";
         let row = replace(
-            &native::row(CatalogRead::Partitions),
+            &DeclaredRead::Partitions.row(),
             &[
                 ("parameter_type", Val::Text("int".into())),
                 ("native_value_type", if typed { Val::Text("int".into()) } else { Val::Null }),
@@ -546,7 +557,7 @@ async fn an_archived_partition_boundary_has_neither_its_value_nor_a_digest_of_it
                 ("boundary_value", Val::Text(value.into())),
             ],
         );
-        let (mut source, _) = azure_catalog_source(CatalogRead::Partitions, row, true, true, Default::default());
+        let (mut source, _) = azure_catalog_source(DeclaredRead::Partitions, row, true, true, Default::default());
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()

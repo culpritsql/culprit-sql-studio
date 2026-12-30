@@ -26,7 +26,7 @@ use crate::{
         compilation::{capture::EditableCompilationSample, saved},
     },
     read_sources::{activity::STATEMENT_GRANTS, catalog::SEQUENCE_CAPACITY, resources::FILE_LATENCY},
-    reads::DeclaredRead,
+    reads::{DeclaredRead, common_datasets_of_reads},
     request_work::page_waits::shared_thing,
     resources::{
         reads::storage_io,
@@ -162,11 +162,6 @@ where
             DatabaseAnalysis::Spills => ScanRead::WithStatements(spills),
             DatabaseAnalysis::DamagedPages => ScanRead::Rows(damaged_pages),
         };
-        if let SavedSource::Snapshot(dataset) = source
-            && let Some(read) = DeclaredRead::of(dataset)
-        {
-            return read.read_by().map(rows_for);
-        }
         match source {
             SavedSource::QueryHistory | SavedSource::DeadlockHistory => ScanUse::Shared,
             SavedSource::ResourceHistory => ScanUse::Read(ScanRead::Limits(limits_in_use)),
@@ -174,9 +169,11 @@ where
             SavedSource::Snapshot(dataset) => match dataset {
                 Operational => ScanUse::Read(ScanRead::Rows(operational)),
                 Cleanup => ScanUse::Read(ScanRead::Rows(cleanup)),
-                Settings | Tables | Indexes | Columns | Statistics | ForeignKeys | CheckConstraints | Triggers
-                | Partitions => ScanUse::Shared,
-                Objects | RetainedPlans => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
+                common_datasets_of_reads!() => {
+                    DeclaredRead::of(dataset).map_or(ScanUse::NotCollected, |read| read.read_by().map(rows_for))
+                }
+                Settings => ScanUse::Shared,
+                RetainedPlans => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
                 CurrentRequestWork | ReadableSecondaryRecovery | NativeFailures => {
                     ScanUse::EvidenceOnly(EvidenceUse::Incidents)
                 }

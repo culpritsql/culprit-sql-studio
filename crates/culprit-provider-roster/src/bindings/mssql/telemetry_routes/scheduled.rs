@@ -3,12 +3,12 @@
 //! every server collects nothing at all, and a test that opens the reader without a profile can't see that.
 
 use super::*;
-use crate::mssql::{activity_routes::replication, scripted::catalog::scheduled as catalog};
+use crate::mssql::activity_routes::replication;
 use culprit_core::telemetry::TelemetryCollection;
 use culprit_model::{Result, SharedResourceKind, error_detail::CollectionStop};
 use culprit_mssql_provider::{
     MssqlProvider,
-    capture_recipes::{DECLARED, Reader},
+    capture_recipes::DECLARED,
     native_test_support::{pool_operational_fixture, scripted::recorded::Recorded},
 };
 use culprit_protocol::{RecipePurpose, SourceDomain, recipes::RecipeSubject};
@@ -68,15 +68,8 @@ fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
         }
         id => {
             let read = DECLARED.iter().find(|read| read.id == id).unwrap();
-            return match read.reader() {
-                Reader::Catalog(read) => catalog::EDITIONS
-                    .map(|edition| catalog::script(read, edition, vec![]).provider("fixture.invalid", 1433).unwrap().0)
-                    .into(),
-                _ => {
-                    let servers = Recorded::of(read).into_iter().filter(|server| subject.accepts(&server.subject));
-                    servers.map(|server| server.provider(None).0).collect()
-                }
-            };
+            let servers = Recorded::of(read).into_iter().filter(|server| subject.accepts(&server.subject));
+            return servers.map(|server| server.provider(None).0).collect();
         }
     };
     let provider = |replies| scripted::provider("fixture.invalid", 1433, Some(1), replies).unwrap().0;

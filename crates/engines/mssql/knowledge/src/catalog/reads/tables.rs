@@ -1,15 +1,24 @@
 //! Table metadata and partition accounting share one native relation for scans and streamed capture.
-use super::capture::{CatalogRecipe, ObjectsOf};
-use crate::catalog::capture::CatalogRow;
+use super::capture::{CatalogRecipe, ObjectsOf, statements};
+use crate::capture_recipes::{CaptureLimit, limits};
+use crate::catalog::EDITIONS;
 use crate::catalog::projection::ProjectedTable;
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration};
+use crate::dataset::DatabaseAnalysis;
+use crate::reads::{
+    Cost, DatasetRead, DeclaredRecipe, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
+};
 use crate::row::{
     NativeRow, RowError, decode_rows, invalid_data, optional_boolean, optional_text, optional_text_count, text,
 };
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::SqlServerSession;
-use culprit_model::{GrammarProfile, Result, coverage::UnreadCount};
-use culprit_protocol::CollectionBudget;
+use crate::{read_sources, rights};
+use culprit_model::{GrammarProfile, MeasurementScope, Result, coverage::UnreadCount};
+use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
+#[cfg(any(test, feature = "native-test-support"))]
+use {super::capture::fixture::recording, crate::reads::Answers};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -116,10 +125,57 @@ pub fn project(value: MssqlTableSnapshot) -> Result<ProjectedTable> {
     value.into_table_stat().ok_or_else(crate::catalog::visibility::unavailable)
 }
 
+/// Every table with its size, its options, its partitions and its full-text index.
 pub struct Tables;
+
+impl DeclaredRecipe for Tables {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.tables"),
+        version: 11,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: EDITIONS,
+        rights: rights::STATE_AND_DEFINITION,
+        without_rights: WithoutRights::ObjectsHidden,
+        parts: &[],
+        limit: CaptureLimit::List(limits::catalog_list),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::AsForEveryEngine,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(statements::<Self>(budget)),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![recording(fixture::row())]
+    }
+}
+
+impl DatasetRead for Tables {
+    type Row = MssqlTableSnapshot;
+    const SAVED: Saved =
+        Saved { source: read_sources::catalog::TABLES.id, capture: "table-state", process: Process::IfKnown };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Shared;
+}
+
+impl ReadRow for MssqlTableSnapshot {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        self.identity.key()
+    }
+    fn is_valid(&self) -> bool {
+        MssqlTableSnapshot::is_valid(self)
+    }
+}
+
 impl CatalogRecipe for Tables {
     type Layout = Layout;
-    type Row = CatalogRow;
+    type Row = MssqlTableSnapshot;
     const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES);
     fn layouts(_: &CollectionBudget) -> Vec<Layout> {
         vec![Layout::new(true)]
@@ -127,11 +183,11 @@ impl CatalogRecipe for Tables {
     fn query(layout: &Layout, window: CatalogWindow) -> String {
         window_sql(layout, window)
     }
-    fn decode(row: &NativeRow, layout: &Layout, _: &GrammarProfile) -> Result<CatalogRow, RowError> {
-        Ok(CatalogRow::Table(Box::new(decode(row, layout)?)))
+    fn decode(row: &NativeRow, layout: &Layout, _: &GrammarProfile) -> Result<MssqlTableSnapshot, RowError> {
+        Ok(decode(row, layout)?)
     }
-    fn is_whole(row: &CatalogRow) -> bool {
-        row.complete_scope()
+    fn is_whole(row: &MssqlTableSnapshot) -> bool {
+        row.heap_configuration.as_ref().is_none_or(|configuration| configuration.partitions_complete)
     }
 }
 

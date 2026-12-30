@@ -126,7 +126,7 @@ pub use culprit_mssql_knowledge::{
     agent_jobs::reads::inventory::AgentJobsRequest,
     backup_history::reads::BackupHistory,
     capture_recipes,
-    catalog::{capture::CatalogRead, reads::settings::capture::SettingsRequest},
+    catalog::reads::settings::capture::SettingsRequest,
     columnstore_rowgroups::MssqlColumnstoreTarget,
     local_point::LocalPoint,
     native_failures::reads::NativeFailuresRequest,

@@ -182,15 +182,6 @@ pub enum LocalResourceRead {
 impl LocalResourceRead {
     pub fn for_dataset(dataset: DatasetFields<MssqlDataset>) -> Option<Self> {
         match dataset {
-            DatasetFields::Tables
-            | DatasetFields::Indexes
-            | DatasetFields::Partitions
-            | DatasetFields::Columns
-            | DatasetFields::Statistics
-            | DatasetFields::ForeignKeys
-            | DatasetFields::CheckConstraints
-            | DatasetFields::Objects
-            | DatasetFields::Triggers => Some(Self::Catalog),
             DatasetFields::Operational | DatasetFields::Cleanup => Some(Self::Measurement),
             DatasetFields::Native(native) => row(native).answered_by,
             _ => DeclaredRead::of(dataset)?.answered_by(),

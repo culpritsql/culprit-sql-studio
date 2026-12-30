@@ -167,7 +167,7 @@ pub(crate) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
 ///
 /// On an emulated SQL Server 2022, which is several times slower than an ordinary one, a part of 500 tables with 1,500
 /// indexes took 0.6 to 1.1 s of CPU for the indexes and 0.2 s for the tables.
-pub(super) fn catalog_list(requested: &CollectionBudget) -> CollectionBudget {
+pub(crate) fn catalog_list(requested: &CollectionBudget) -> CollectionBudget {
     requested.intersection(&CollectionBudget {
         page_rows: 250,
         page_bytes: 4 * 1024 * 1024,

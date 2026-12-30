@@ -2,7 +2,7 @@
 use crate::{
     capture_room::CaptureRoom,
     catalog::{
-        capture::{CatalogHeader, CatalogRead, CatalogRow},
+        capture::CatalogHeader,
         sql::{CatalogWindow, object_numbers},
     },
     database_identity::{GovernanceProjection, acquisition::DatabaseAcquisition, profile},
@@ -11,7 +11,7 @@ use crate::{
     reads::{DatasetRead, Listed, PagedRead, PagesOfOneOwner},
     resources::reads::admission::admit_resources,
     row::{NativeRow, RowError, decode_rows, invalid_data},
-    session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime, clock},
+    session::{Opening, ReadError, SqlServerSession, StreamQuery, StreamTime, clock},
     sql_parameter::limit_parameter,
 };
 use culprit_model::{
@@ -310,29 +310,6 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 unproven_right: None,
             }],
         })
-    }
-}
-
-impl StreamRequest for CatalogRead {
-    type Header = CatalogHeader;
-    type Row = CatalogRow;
-    fn declare<H: StreamHolder<CatalogHeader, CatalogRow>>(self, opening: Opening, holder: H) -> H::Held {
-        macro_rules! hold {
-            ($recipe:ty) => {
-                holder.hold(CatalogCapture::<$recipe>::new(self.source(), opening))
-            };
-        }
-        match self {
-            CatalogRead::Tables => hold!(super::tables::Tables),
-            CatalogRead::Indexes => hold!(super::indexes::Indexes),
-            CatalogRead::Statistics => hold!(super::statistics::Statistics),
-            CatalogRead::Columns => hold!(super::columns::Columns),
-            CatalogRead::CheckConstraints => hold!(crate::catalog::check_constraints::reads::CheckConstraints),
-            CatalogRead::ForeignKeys => hold!(super::foreign_keys::ForeignKeys),
-            CatalogRead::Objects => hold!(crate::catalog::objects::reads::Objects),
-            CatalogRead::Triggers => hold!(super::triggers::Triggers),
-            CatalogRead::Partitions => hold!(super::partitions::Partitions),
-        }
     }
 }
 
