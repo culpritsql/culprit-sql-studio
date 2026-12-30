@@ -234,12 +234,11 @@ fn sized(second: usize, block: i64, characters: usize, kind: &str) -> (i64, Stri
     (block, at.clone(), text)
 }
 
-/// Reads until nothing is left. Gives the times that each read brought, the place where it ended, and since when it says
-/// that the log is complete.
-async fn read_all(
-    events: Vec<(i64, String, String)>,
-    answer_bytes: u32,
-) -> Vec<(Vec<String>, (Option<i64>, i64), Option<String>)> {
+/// The times that one read brought, the place where it ended, and since when it says that the log is complete.
+type Told = (Vec<String>, (Option<i64>, i64), Option<String>);
+
+/// Reads until nothing is left.
+async fn read_all(events: Vec<(i64, String, String)>, answer_bytes: u32) -> Vec<Told> {
     let mut server = Server { events, answer_bytes, answers: 0 };
     let (mut after, mut told, mut ids) = (None, Vec::new(), std::collections::BTreeSet::new());
     loop {
@@ -280,9 +279,7 @@ async fn only_a_deadlock_that_fits_into_no_answer_of_its_own_is_left_out_and_nam
     let events =
         |characters| vec![sized(1, 512, 4_000, "x"), sized(2, 512, characters, "x"), sized(3, 512, 4_000, "x")];
     let all = |characters| read_all(events(characters), 256 * 1024);
-    let times = |told: &[(Vec<String>, (Option<i64>, i64), Option<String>)]| {
-        told.iter().map(|(times, ..)| times.join(" ")).collect::<Vec<_>>()
-    };
+    let times = |told: &[Told]| told.iter().map(|(times, ..)| times.join(" ")).collect::<Vec<_>>();
     // An answer has room for 85,712 characters of one.
     let told = all(85_000).await;
     assert_eq!(times(&told), ["12:00:01", "12:00:02", "12:00:03"]);
