@@ -98,7 +98,7 @@ pub(crate) const LEFT_OPEN_SESSIONS: &str = "left_open_sessions";
 /// The sessions of one kind, in the order in which the list keeps them.
 const EACH_KIND: &str = "each_kind";
 /// The kind of a session that runs nothing and has nothing open.
-const IDLE: u32 = 3;
+const IDLE: u32 = 4;
 /// Every count has to use this one window by its name. MySQL copies the whole list into a temporary table for each
 /// `OVER()`, although they're all the same. With 2,000 sessions, a poll with five of them took 95 ms CPU instead of 50
 /// on 8.0.
@@ -108,11 +108,12 @@ const EVERY_SESSION: &str = "every_session";
 /// does not make the census complete unless the host also proves process-wide visibility.
 ///
 /// With `transactions` the answer also says who waits for a row and who has a transaction open. That needs PROCESS. The
-/// sessions that explain a block come first, then those that have a transaction open, those that run something and the
-/// rest. In each kind it's the oldest transaction or the longest statement. The first of each kind that does something
-/// come before everybody else, so a crowd that waits for a lock doesn't hide who has it. MySQL 5.7 can't number the
-/// sessions of a kind, so there the kinds only follow each other. The server counts each kind before the limit, so an
-/// incident can also end if the poll had to leave sessions out.
+/// sessions that explain a block come first, then those that have a transaction open and run something, those that only
+/// have one open, those that only run something and the rest. In each kind it's the oldest transaction or the longest
+/// statement. A thousand forgotten transactions don't hide a long statement, because that is a kind of its own. The first
+/// of each kind that does something come before everybody else, so a crowd that waits for a lock doesn't hide who has it.
+/// MySQL 5.7 can't number the sessions of a kind, so there the kinds only follow each other. The server counts each kind
+/// before the limit, so an incident can also end if the poll had to leave sessions out.
 ///
 /// Both joined lists are read once, so don't join the tables themselves. MariaDB has no index on them, and reads each
 /// again for every session. With 3,000 open transactions a plain join took 1.4 to 2.7 s on average there and up to 3.9 s,
@@ -128,11 +129,11 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         columns = format!(", {}, {gaps}", innodb_transactions::columns());
         join = innodb_transactions::join("t.PROCESSLIST_ID", lists);
         waits = format!("trx.trx_state='{}' OR {waits}", innodb_transactions::LOCK_WAIT);
-        holds = "WHEN trx.trx_id IS NOT NULL THEN 1 ".into();
+        holds = "WHEN trx.trx_id IS NOT NULL THEN IF(t.PROCESSLIST_COMMAND<>'Sleep',1,2) ".into();
     } else {
         columns = format!(", {}", innodb_transactions::gaps::only_waits_now(flavor));
     }
-    let kind = format!("CASE WHEN {waits} THEN 0 {holds}WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE {IDLE} END");
+    let kind = format!("CASE WHEN {waits} THEN 0 {holds}WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 3 ELSE {IDLE} END");
     let oldest = if transactions { "trx.trx_started," } else { "" };
     let oldest = format!("{oldest}t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID");
     let (mut count, mut window, mut first) = (String::new(), String::new(), String::new());

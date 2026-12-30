@@ -581,12 +581,12 @@ fn a_limit_cuts_off_the_sessions_that_explain_a_block_last() {
     let kinds = [
         "CASE WHEN trx.trx_state='LOCK WAIT' OR t.PROCESSLIST_STATE IN (",
         "'Waiting for table metadata lock'",
-        "THEN 0 WHEN trx.trx_id IS NOT NULL THEN 1",
-        "WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END",
+        "THEN 0 WHEN trx.trx_id IS NOT NULL THEN IF(t.PROCESSLIST_COMMAND<>'Sleep',1,2)",
+        "WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 3 ELSE 4 END",
     ];
     let oldest = "trx.trx_started,t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID";
     let end = format!(",{oldest} LIMIT 501");
-    let first = "=3 OR ROW_NUMBER() OVER each_kind>50,";
+    let first = "=4 OR ROW_NUMBER() OVER each_kind>50,";
     for version in ["8.4.6", "8.0.46", "10.6.27-MariaDB", "11.8.9-MariaDB"] {
         sorted(&order(sql(version, true)), &[&kinds[..], &[first], &kinds, &[&end]].concat());
         // The window has the same order as the list. Otherwise its first 50 would be others.
@@ -594,7 +594,7 @@ fn a_limit_cuts_off_the_sessions_that_explain_a_block_last() {
     }
     // It can't number the sessions of a kind.
     sorted(&order(sql("5.7.44", true)), &[&kinds[..], &[&end]].concat());
-    let end = "THEN 0 WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END,t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID LIMIT 501";
+    let end = "THEN 0 WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 3 ELSE 4 END,t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID LIMIT 501";
     assert!(sql("8.4.6", false).ends_with(end), "without the right for the transactions: {}", sql("8.4.6", false));
 }
 
