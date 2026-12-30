@@ -490,6 +490,12 @@ impl Recorded {
     pub fn said(&self, text: &str) -> bool {
         self.answers.iter().any(|(_, rows)| format!("{rows:?}").contains(text))
     }
+
+    /// Everything that the server said in the recording, one value a line.
+    pub fn everything_said(&self) -> String {
+        let rows = self.answers.iter().flat_map(|(_, rows)| rows);
+        rows.flat_map(|row| row.columns().filter_map(|(name, _)| row.str(name))).collect::<Vec<_>>().join("\n")
+    }
 }
 
 /// Such a statement gets only the rows of the IDs that it lists.

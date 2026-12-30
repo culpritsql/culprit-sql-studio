@@ -56,6 +56,11 @@ impl FileRead for Statistics {
         INSERT INTO orders VALUES (1, 'open', 'Cluj'), (2, 'open', 'Iasi'), (3, 'lost', 'Iasi');
         INSERT INTO notes VALUES ('value of a customer');
         ANALYZE;";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        let estimates = [3, 2].map(|rows| serde_json::json!({ "value": { "value": rows.to_string() } }));
+        serde_json::json!({ "identity": { "id": r#"["orders","by_state"]"# }, "counters": estimates })
+    }
 }
 
 #[cfg(test)]

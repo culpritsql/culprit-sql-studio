@@ -74,6 +74,10 @@ impl DeclaredRecipe for Statistics {
     fn recordings() -> Vec<Answers> {
         vec![recording(fixture::row())]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "owner_statistics", "table_name": "Child", "rows_sampled": "2" })
+    }
 }
 
 impl DatasetRead for Statistics {

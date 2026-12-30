@@ -52,6 +52,12 @@ impl DeclaredRecipe for ChainStatements {
     fn recordings() -> Vec<Answers> {
         crate::activity::reads::held::blocking::fixture::recorded_statements()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "asked": { "members": [{ "key": { "session": { "id": "55" } }, "query_hash": "0123456789ABCDEF" }] },
+        })
+    }
 }
 
 fn statements() -> Vec<String> {

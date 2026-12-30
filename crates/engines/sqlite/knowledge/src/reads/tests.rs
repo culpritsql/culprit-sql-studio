@@ -27,6 +27,19 @@ fn the_read_of_the_trial_could_be_merged() {
     assert!(!matches!(<trial::ColumnDefaults as FileRead>::READ_BY, ScanUse::AwaitsCheck(_) | ScanUse::NotCollected));
 }
 
+/// No file is read here, so the test answers what SQLite says of the example.
+#[test]
+fn the_read_of_the_trial_saves_what_it_says() {
+    use culprit_protocol::declared_reads::test_support::Decisions;
+    let row = ["orders", "items", "1 + 1"].map(|value| Some(value.to_owned())).to_vec();
+    let rows = trial::ColumnDefaults::rows(&mut crate::session::Answers(vec![vec![row]])).unwrap();
+    let (id, saves, example) =
+        (trial::ColumnDefaults::READ.id, trial::ColumnDefaults::saves(), trial::ColumnDefaults::EXAMPLE);
+    let mut decisions = Decisions::default();
+    decisions.played(id, saves, example, vec![serde_json::to_value(rows).unwrap()]);
+    assert_eq!(decisions.broken([id]), [""; 0]);
+}
+
 /// The type decides, not what an example has there, so a place that is mostly empty counts too.
 /// `dev/generated_bindings.py` runs this, because only there the types say what they look like.
 #[ts_rs::writer]

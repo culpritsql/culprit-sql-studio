@@ -65,6 +65,10 @@ impl DeclaredRecipe for ReadableSecondaryRecovery {
     fn recordings() -> Vec<Answers> {
         crate::activity::reads::held::readable_secondary_recovery_fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "command": "DB STARTUP", "blocking_session_id": 42, "wait_type": "LCK_M_SCH_M" })
+    }
 }
 
 /// The replica that is behind, looked at twice with what its redo waits for.

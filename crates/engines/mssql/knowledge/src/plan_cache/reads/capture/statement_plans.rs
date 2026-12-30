@@ -62,6 +62,10 @@ impl DeclaredRecipe for StatementPlans {
     fn recordings() -> Vec<Answers> {
         statement_plans::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "plan": { "source_utf16_bytes": "1886" }, "statement": { "source_utf16_bytes": "142" } })
+    }
 }
 
 impl OwnRead for StatementPlans {

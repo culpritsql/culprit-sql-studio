@@ -11,6 +11,8 @@ use std::{
 
 #[ts_rs::writer]
 pub mod contracts;
+mod decides;
+pub use decides::Decisions;
 
 /// Every text of a customer in a recording has this value in it. The tests look for it where it must no longer be.
 pub const CUSTOMER_VALUE: &str = "value of a customer";

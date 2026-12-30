@@ -83,6 +83,14 @@ impl DeclaredRecipe for FullTextPopulations {
             (&["sys.fulltext_indexes"], vec![fixture::row()]),
         ]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "population_type_description": "Full population",
+            "range_count": 4,
+            "completed_range_count": 2,
+        })
+    }
 }
 
 impl DatasetRead for FullTextPopulations {

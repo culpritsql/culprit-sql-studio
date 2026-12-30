@@ -195,6 +195,10 @@ impl DeclaredRecipe for MissingIndexes {
     fn recordings() -> Vec<Answers> {
         vec![vec![(&["query_hash"], vec![fixture::link()]), (&["avg_user_impact"], vec![fixture::row()])]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "equality": ["owner, name"], "include": ["payload"], "estimated_impact_percent": 85.0 })
+    }
 }
 
 impl DatasetRead for MissingIndexes {

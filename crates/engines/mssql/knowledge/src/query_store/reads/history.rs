@@ -68,6 +68,10 @@ impl DeclaredRecipe for QueryHistory {
     fn recordings() -> Vec<Answers> {
         fixture::recorded::stores()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "key": { "kind": "duration" }, "average": 1000.0, "maximum": { "value": "1000" } })
+    }
 }
 
 impl OwnRead for QueryHistory {

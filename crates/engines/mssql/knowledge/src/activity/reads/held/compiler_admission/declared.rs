@@ -53,6 +53,14 @@ impl DeclaredRecipe for CompilerAdmission {
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "source": "compilation gateways", "target": { "scope": "database" } },
+            { "native_name": "max_count", "native_object": "sys.dm_exec_query_optimizer_memory_gateways" },
+            { "request": { "key": { "session": { "id": "42" } }, "request_counters": { "logical_reads": "20" } } },
+        ])
+    }
 }
 
 /// The same for a request of any database of the instance.
@@ -81,6 +89,14 @@ impl DeclaredRecipe for SharedCompilerAdmission {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings()
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "source": "compilation gateways", "target": { "scope": "shared" } },
+            { "native_name": "max_count", "native_object": "sys.dm_exec_query_optimizer_memory_gateways" },
+            { "request": { "key": { "session": { "id": "42" } }, "request_counters": { "logical_reads": "20" } } },
+        ])
     }
 }
 

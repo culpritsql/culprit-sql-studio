@@ -285,6 +285,15 @@ macro_rules! declare_reads {
                     $(Self::$own => <$own_read as FileRead>::EXAMPLE,)*
                 }
             }
+
+            /// What only this read makes of its example.
+            #[cfg(any(test, feature = "native-test-support"))]
+            pub fn saves(self) -> serde_json::Value {
+                match self {
+                    $(Self::$shared => <$shared_read as FileRead>::saves(),)*
+                    $(Self::$own => <$own_read as FileRead>::saves(),)*
+                }
+            }
         }
 
         $(

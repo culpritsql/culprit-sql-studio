@@ -48,6 +48,10 @@ impl DeclaredRecipe for DatabaseDeadlocks {
     fn recordings() -> Vec<Answers> {
         vec![fixture::recorded()]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "id": "p1", "host": "private-host", "session": "20" })
+    }
 }
 
 impl OwnRead for DatabaseDeadlocks {

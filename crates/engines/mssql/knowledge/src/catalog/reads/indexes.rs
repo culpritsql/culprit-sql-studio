@@ -251,6 +251,10 @@ impl DeclaredRecipe for Indexes {
         let filter = format!("([owner]=N'{CUSTOMER_VALUE}')");
         vec![recording(with_text(fixture::row(), "filter_value", "filter_bytes", &filter))]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "ix_child", "parent_name": "Child", "type_code": 2 })
+    }
 }
 
 impl DatasetRead for Indexes {

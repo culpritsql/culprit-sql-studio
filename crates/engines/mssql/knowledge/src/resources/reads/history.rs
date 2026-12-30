@@ -68,6 +68,10 @@ impl DeclaredRecipe for ResourceHistory {
     fn recordings() -> Vec<Answers> {
         vec![fixture::primary(), fixture::readable_member::recorded()]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "key": "log-write", "limit_basis": "database-limit", "value": 90.0 })
+    }
 }
 
 impl OwnRead for ResourceHistory {
@@ -100,6 +104,10 @@ impl DeclaredRecipe for PoolResourceHistory {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         vec![fixture::window_of(fixture::recorded_inventory(), fixture::RECORDED_AT.map(pool::fixture::row))]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "key": "instance_cpu", "value": 80.0 })
     }
 }
 

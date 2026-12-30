@@ -5,7 +5,7 @@ use culprit_core::{Observation, ObservationBody, facts::EngineFact, telemetry::*
 use culprit_model::{CaptureIdentity, Result, SourceState, error_detail::CollectionStop};
 use culprit_protocol::{
     CollectionSubject, DefinitionFields, SourceDomain, SourceShutdown,
-    declared_reads::test_support::{PlayedRow, Promises},
+    declared_reads::test_support::{Decisions, PlayedRow, Promises},
     own_rows::test_support::NoRows,
     required_answers::RequiredAnswers,
 };
@@ -71,7 +71,8 @@ fn own(record: &TelemetryRecord) -> Option<(&Observation, &culprit_sqlite_knowle
 }
 
 /// Everything that is wrong with the read.
-async fn play(read: &Read, example: &str) -> Vec<String> {
+async fn play(read: &'static Read, decisions: &mut Decisions) -> Vec<String> {
+    let example = read.dataset.example();
     let (mut promises, mut wrong) = (Promises::default(), Vec::new());
     let mut check = |holds: bool, what: &str| {
         if !holds {
@@ -98,6 +99,8 @@ async fn play(read: &Read, example: &str) -> Vec<String> {
     let has_source = sources.len() == 1 && sources[0].source == read.source;
     check(has_source, "its capture has another source");
     check(sources[0].state == SourceState::Collected, "its example has no such source");
+    let captured = serde_json::to_value((&capture, &records)).unwrap();
+    decisions.played(read.id, read.dataset.saves(), example, vec![captured]);
     let rows: Vec<_> = records.iter().map(|record| as_played(&capture, record)).collect();
     promises.capture(read.id, Ok(&rows), read.max_rows);
     for (row, fact) in records.iter().filter_map(own) {
@@ -118,9 +121,10 @@ async fn play(read: &Read, example: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn the_rows_of_a_declared_read_keep_their_promises() {
-    let mut wrong = Vec::new();
+    let (mut wrong, mut decisions) = (Vec::new(), Decisions::default());
     for read in READS {
-        wrong.extend(play(read, read.dataset.example()).await);
+        wrong.extend(play(read, &mut decisions).await);
     }
+    wrong.extend(decisions.broken(READS.iter().map(|read| read.id)));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

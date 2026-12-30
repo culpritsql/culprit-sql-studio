@@ -52,6 +52,10 @@ impl DeclaredRecipe for ProcessCpu {
             (&["AS cpu_record"], vec![history_row()]),
         ]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "process_utilization": "10", "system_idle": "50", "record_ms_ticks": "400" })
+    }
 }
 
 impl OwnRead for ProcessCpu {

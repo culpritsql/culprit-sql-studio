@@ -21,6 +21,10 @@ pub trait FileRead: Sized + 'static {
     /// tests read it. Each text of a customer has [`CUSTOMER_VALUE`](culprit_protocol::declared_reads::test_support) in it.
     #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str;
+    /// A part of what this read, and no other one, makes of its example: some fields of a saved row, and one of their values
+    /// is in the example itself. So a test fails when the read asks, decodes or saves something else.
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value;
 }
 
 /// What a read asks and how much it may answer.

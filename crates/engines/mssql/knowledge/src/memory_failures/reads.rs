@@ -66,6 +66,14 @@ impl DeclaredRecipe for MemoryFailures {
     fn recordings() -> Vec<Answers> {
         vec![vec![(&[super::NATIVE_OBJECT], vec![fixture::row()])]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "oom_cause_desc": "QUERY_MEMORY_GRANTS",
+            "committed_memory_mb": 950,
+            "committed_memory_target_mb": 900,
+        })
+    }
 }
 
 impl DatasetRead for MemoryFailures {

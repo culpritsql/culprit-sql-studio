@@ -59,6 +59,10 @@ impl DeclaredRecipe for DatabaseOperational {
     fn recordings() -> Vec<Answers> {
         super::fixture::databases()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "logical_name": "sample-data", "type_description": "ROWS", "size_pages": "128" })
+    }
 }
 
 impl OwnRead for DatabaseOperational {
@@ -138,6 +142,10 @@ impl DeclaredRecipe for InstanceOperational {
     fn recordings() -> Vec<Answers> {
         super::fixture::instances()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "native_name": "tempdb", "reuse_wait": "ACTIVE_TRANSACTION" })
+    }
 }
 
 impl OwnRead for InstanceOperational {
@@ -199,6 +207,10 @@ impl DeclaredRecipe for PoolOperational {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         super::fixture::pools()
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "native_name": "User Connections", "native_object": "SQLServer:General Statistics" })
     }
 }
 

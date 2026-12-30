@@ -69,6 +69,14 @@ impl DeclaredRecipe for WorkerStarvation {
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "scheduler_work_queue_count": "1",
+            "session_id": 42,
+            "worker": { "address": "0000000000000002", "created_ms_ticks": "10" },
+        })
+    }
 }
 
 fn statements() -> Vec<String> {

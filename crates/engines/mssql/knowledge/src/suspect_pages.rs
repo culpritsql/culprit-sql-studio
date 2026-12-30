@@ -93,6 +93,10 @@ impl DeclaredRecipe for SuspectPages {
             (&[WITHOUT_RIGHT, "msdb.dbo.suspect_pages"], here(refused)),
         ]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "active_rows": "2", "retained_rows": "3" })
+    }
 }
 
 impl crate::reads::OwnRead for SuspectPages {

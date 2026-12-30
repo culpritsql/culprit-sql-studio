@@ -43,6 +43,14 @@ impl DeclaredRecipe for CacheTotals {
     fn recordings() -> Vec<Answers> {
         vec![vec![(&["sys.dm_exec_cached_plans"], vec![fixture::row()])]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "native_name": "total_plans",
+            "native_object": "sys.dm_exec_cached_plans",
+            "value": { "value": "3" },
+        })
+    }
 }
 
 impl OwnRead for CacheTotals {

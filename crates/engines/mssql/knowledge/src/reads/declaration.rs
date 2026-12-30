@@ -24,6 +24,10 @@ pub trait DeclaredRecipe: Sized + Send + Sync + 'static {
     /// read against each of them, so a read without one doesn't compile there.
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers>;
+    /// A part of what this read, and no other one, makes of a recording: some fields of a saved row or of its capture, and
+    /// one of their values is in the recording itself. So a test fails when the read asks, decodes or saves something else.
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value;
 }
 
 /// A read that fills one dataset with one kind of row.

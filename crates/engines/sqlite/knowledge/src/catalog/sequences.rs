@@ -70,6 +70,10 @@ impl FileRead for Sequences {
     const EXAMPLE: &'static str = "CREATE TABLE orders(id INTEGER PRIMARY KEY AUTOINCREMENT);
         CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT);
         INSERT INTO orders VALUES (41); INSERT INTO items VALUES (7);";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "identity": { "id": "orders" }, "counters": [{ "value": { "value": "41" } }] })
+    }
 }
 
 #[cfg(test)]

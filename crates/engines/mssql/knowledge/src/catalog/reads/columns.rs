@@ -73,6 +73,10 @@ impl DeclaredRecipe for Columns {
         let computed = with_text(fixture::row(), "computed_value", "computed_bytes", &computed);
         [default, replace(&computed, &[("is_computed", Val::Int(1))])].map(recording).into()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "table_name": "Child", "column_id": 3, "type_name": "nvarchar", "max_length": 80 })
+    }
 }
 
 impl DatasetRead for Columns {

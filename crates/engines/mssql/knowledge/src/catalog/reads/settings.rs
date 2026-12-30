@@ -53,6 +53,10 @@ impl DeclaredRecipe for Settings {
     fn recordings() -> Vec<Answers> {
         vec![fixture::recorded()]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "compatibility_level", "value": "160" })
+    }
 }
 
 impl OwnRead for Settings {

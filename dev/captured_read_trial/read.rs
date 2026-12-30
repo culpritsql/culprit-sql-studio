@@ -91,6 +91,10 @@ impl DeclaredRecipe for SecurityPredicates {
     fn recordings() -> Vec<Answers> {
         vec![vec![(&["sys.security_predicates"], vec![recorded()])]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "policy_name": "tenants", "table": "orders", "predicate_type": "FILTER" })
+    }
 }
 
 impl DatasetRead for SecurityPredicates {

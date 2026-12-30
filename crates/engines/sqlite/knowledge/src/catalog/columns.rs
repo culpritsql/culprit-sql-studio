@@ -60,6 +60,10 @@ impl FileRead for Columns {
         "CREATE TABLE orders(id INTEGER PRIMARY KEY, state TEXT NOT NULL DEFAULT 'value of a customer',
         doubled INTEGER GENERATED ALWAYS AS (id * 2) STORED);
         CREATE TABLE notes(note);";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "doubled", "declared_type": "INTEGER", "hidden": "3", "ordinal": "2" })
+    }
 }
 
 #[cfg(test)]

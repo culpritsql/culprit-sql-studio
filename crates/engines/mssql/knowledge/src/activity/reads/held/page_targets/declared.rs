@@ -102,6 +102,13 @@ impl DeclaredRecipe for PageWaitTargets {
     fn recordings() -> Vec<Answers> {
         fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "original_activity": null, "database_writable": true },
+            { "request": { "key": { "session": { "id": "43" } } }, "task_wait": { "session_id": 43 } },
+        ])
+    }
 }
 
 /// The pages that the tasks of known requests wait for.
@@ -130,6 +137,13 @@ impl DeclaredRecipe for PageWaitTasks {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         fixture::recordings_of_tasks()
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "source": "page wait targets", "stopped": "source-unavailable" },
+            { "observed_address": { "database_id": 7, "page_id": 4144 } },
+        ])
     }
 }
 
@@ -160,6 +174,13 @@ impl DeclaredRecipe for SharedTempdbPageWaitTargets {
     fn recordings() -> Vec<Answers> {
         shared_tempdb::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "observed_address": { "database_id": 2, "page_id": 4144 },
+            "target": { "header": { "page_type": 11 } },
+        })
+    }
 }
 
 /// The page that one request waited for.
@@ -189,6 +210,14 @@ impl DeclaredRecipe for FocusedPageWait {
     fn recordings() -> Vec<Answers> {
         fixture::recordings_of_one_request()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "kind": "focused-page-wait-scope" },
+            { "source": "page wait targets", "target": { "scope": "database" } },
+            { "observed_address": { "database_id": 7, "page_id": 4144 } },
+        ])
+    }
 }
 
 /// The page of tempdb that one request waited for.
@@ -217,6 +246,14 @@ impl DeclaredRecipe for FocusedSharedTempdbPageWait {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         shared_tempdb::fixture::recordings_of_one_request()
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "kind": "focused-page-wait-scope" },
+            { "source": "page wait targets", "target": { "scope": "shared" } },
+            { "observed_address": { "database_id": 2, "page_id": 4144 } },
+        ])
     }
 }
 

@@ -236,6 +236,10 @@ impl DeclaredRecipe for StatementGrants {
         let row = fixture::with_text(&format!("SELECT '{CUSTOMER_VALUE}'"));
         vec![vec![(&["AS metadata_visibility"], vec![layout]), (&["qs.plan_handle"], vec![row])]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "last_grant_kibibytes": "12", "last_used_kibibytes": "6", "total_grant_kibibytes": "20" })
+    }
 }
 
 impl DatasetRead for StatementGrants {

@@ -55,6 +55,15 @@ impl DeclaredRecipe for ChangeDataCapture {
             (&[sql::ERRORS], vec![fixture::error_row()]),
         ]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "phase_number": 2,
+            "session_id": 7,
+            "start_lsn": "00000016:00000058:0001",
+            "error_number": 2628,
+        })
+    }
 }
 
 impl OwnRead for ChangeDataCapture {

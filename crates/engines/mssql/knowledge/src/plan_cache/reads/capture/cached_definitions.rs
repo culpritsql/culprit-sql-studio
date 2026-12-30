@@ -69,6 +69,10 @@ impl DeclaredRecipe for CachedDefinitions {
         let statement = recorded();
         vec![vec![(&["AS statements"], vec![ranked(&statement, 1)]), (&["JOIN @bodies b"], vec![statement])]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "query_plan_hash": "0x0000000000000009", "context": { "source_text_bytes": "232" } })
+    }
 }
 
 impl OwnRead for CachedDefinitions {

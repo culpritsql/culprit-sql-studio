@@ -61,6 +61,10 @@ impl FileRead for ForeignKeys {
     const EXAMPLE: &'static str = "CREATE TABLE shops(city TEXT, name TEXT, PRIMARY KEY (city, name));
         CREATE TABLE orders(id INTEGER PRIMARY KEY, city TEXT, shop TEXT, earlier INTEGER REFERENCES orders,
         FOREIGN KEY (city, shop) REFERENCES shops(city, name) ON DELETE CASCADE);";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "column": "shop", "parent_table": "shops", "parent_column": "name", "on_delete": "CASCADE" })
+    }
 }
 
 #[cfg(test)]

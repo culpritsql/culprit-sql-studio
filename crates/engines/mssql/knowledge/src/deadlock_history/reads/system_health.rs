@@ -51,6 +51,10 @@ impl DeclaredRecipe for SystemHealthDeadlocks {
     fn recordings() -> Vec<Answers> {
         vec![fixture::recorded()]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "id": "process6007a5c28", "application": "billing", "wait_mode": "X" })
+    }
 }
 
 impl OwnRead for SystemHealthDeadlocks {

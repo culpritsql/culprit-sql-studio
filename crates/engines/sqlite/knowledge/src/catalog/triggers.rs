@@ -56,6 +56,10 @@ impl FileRead for Triggers {
         CREATE TRIGGER no_loss BEFORE DELETE ON orders WHEN old.state = 'value of a customer'
         BEGIN SELECT raise(ABORT, 'value of a customer'); END;
         CREATE TRIGGER no_change BEFORE UPDATE ON orders BEGIN SELECT raise(IGNORE); END;";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "object_type": "trigger", "properties": { "name": "no_change", "table_name": "orders" } })
+    }
 }
 
 #[cfg(test)]

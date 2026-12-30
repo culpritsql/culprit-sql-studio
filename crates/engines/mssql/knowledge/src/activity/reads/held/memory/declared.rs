@@ -61,6 +61,14 @@ impl DeclaredRecipe for CurrentRequestMemory {
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "granted_kibibytes": "65536",
+            "maximum_used_kibibytes": "8192",
+            "native_properties": { "query_cost": "1.25" },
+        })
+    }
 }
 
 /// The same about one request that a poll saw, and about everybody who waits for the same memory.
@@ -95,6 +103,14 @@ impl DeclaredRecipe for FocusedRequestMemory {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings_of_one_request()
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "granted_kibibytes": "65536",
+            "maximum_used_kibibytes": "8192",
+            "native_properties": { "query_cost": "2.5" },
+        })
     }
 }
 

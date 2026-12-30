@@ -81,6 +81,10 @@ impl DeclaredRecipe for Partitions {
         let value = format!("N'{CUSTOMER_VALUE}'");
         vec![recording(with_text(fixture::row(), "boundary_value", "boundary_bytes", &value))]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "function_name": "pf_events", "fanout": 2, "parameter_type": "datetime2" })
+    }
 }
 
 impl DatasetRead for Partitions {

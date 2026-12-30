@@ -253,6 +253,20 @@ async fn a_point_read_counts_only_if_its_rows_are_from_the_owner_that_proved_its
     }
 }
 
+#[tokio::test]
+async fn the_read_of_the_trial_saves_what_it_says() {
+    use culprit_protocol::declared_reads::test_support::Decisions;
+    let next = CaptureRead::declared::<trial::SecurityPredicates>();
+    let mut decisions = Decisions::default();
+    let server = Recorded::as_tried(&next, &const { Tried::read::<trial::SecurityPredicates>() }).remove(0);
+    let (request, opening) =
+        (Point::<trial::SecurityPredicates>::default(), opening::<trial::SecurityPredicates>(&server));
+    let rows = take(request, opening, &mut Session::new(&server)).await.unwrap().frame.rows;
+    let captured = serde_json::to_value(rows).unwrap();
+    decisions.played(next.id, trial::SecurityPredicates::saves(), &server.everything_said(), vec![captured]);
+    assert_eq!(decisions.broken([next.id]), [""; 0]);
+}
+
 /// Plays each read about an object.
 struct Objects;
 

@@ -152,6 +152,10 @@ impl DeclaredRecipe for CachedRuntime {
         let of_a_server = |columns| vec![(COLUMNS_OF_SPILLS, columns), (STATEMENTS, vec![fixture::recorded()])];
         vec![of_a_server(vec![]), of_a_server(fixture::spill_columns())]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "elapsed-microseconds": { "total": "9007199254740993", "last": "9007199254740993" } })
+    }
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

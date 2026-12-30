@@ -50,6 +50,13 @@ impl DeclaredRecipe for HyperscaleLogComponents {
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "component_id": "00000001-2222-3333-4444-555555555555",
+            "catchup_distance_bytes": "9223372036854775807",
+        })
+    }
 }
 
 impl OwnRead for HyperscaleLogComponents {

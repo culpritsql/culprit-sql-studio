@@ -71,6 +71,13 @@ impl DeclaredRecipe for PageWaitWriters {
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "request": { "key": { "session": { "id": "42" } } },
+            "binding": { "accesses": [{ "operation": "insert" }] },
+        })
+    }
 }
 
 fn statements(admission: Admission) -> Vec<String> {

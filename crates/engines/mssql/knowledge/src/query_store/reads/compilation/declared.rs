@@ -60,6 +60,10 @@ impl DeclaredRecipe for QueryCompilation {
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "compilations": "9007199254740993", "average_duration_us": 1500.5 })
+    }
 }
 
 impl OwnRead for QueryCompilation {

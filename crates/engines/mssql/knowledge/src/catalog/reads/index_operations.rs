@@ -84,6 +84,10 @@ impl DeclaredRecipe for IndexOperations {
         };
         vec![with(true), with(false)]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "index": "ix_Orders", "object": "Orders" })
+    }
 }
 
 impl DatasetRead for IndexOperations {

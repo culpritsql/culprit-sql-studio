@@ -152,6 +152,10 @@ impl DeclaredRecipe for Tables {
     fn recordings() -> Vec<Answers> {
         vec![recording(fixture::row())]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "Orders", "data_bytes": "65536", "index_bytes": "16384" })
+    }
 }
 
 impl DatasetRead for Tables {

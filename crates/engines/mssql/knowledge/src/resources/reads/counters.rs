@@ -86,6 +86,10 @@ impl DeclaredRecipe for WaitCounters {
     fn recordings() -> Vec<Answers> {
         recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "scope": "database", "wait_type": "WRITELOG", "wait_time_ms": "9007199254740993" })
+    }
 }
 
 impl OwnRead for WaitCounters {
@@ -126,6 +130,10 @@ impl DeclaredRecipe for InstanceWaitCounters {
     fn recordings() -> Vec<Answers> {
         recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "scope": "server", "wait_type": "WRITELOG", "wait_time_ms": "9007199254740993" })
+    }
 }
 
 impl OwnRead for InstanceWaitCounters {
@@ -152,6 +160,10 @@ impl DeclaredRecipe for PoolWaitCounters {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         recordings()
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "scope": "pool", "wait_type": "WRITELOG", "wait_time_ms": "9007199254740993" })
     }
 }
 

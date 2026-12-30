@@ -66,6 +66,10 @@ impl DeclaredRecipe for CurrentExecutionProfile {
     fn recordings() -> Vec<Answers> {
         crate::activity::reads::held::current_execution_profile_fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "native_operator": "Table Scan", "object": "dbo.items" })
+    }
 }
 
 fn statements(budget: &CollectionBudget) -> Vec<String> {

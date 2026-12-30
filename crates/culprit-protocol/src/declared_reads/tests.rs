@@ -1,5 +1,5 @@
 use super::{
-    test_support::{CUSTOMER_VALUE, PlayedRow, Promises},
+    test_support::{CUSTOMER_VALUE, Decisions, PlayedRow, Promises},
     *,
 };
 use crate::{DefinitionContentKind, DefinitionFields};
@@ -8,6 +8,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 /// A row whose read makes one mistake. `MISTAKE` says which.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -246,4 +247,50 @@ fn an_approval_names_its_servers_and_a_read_without_one_says_why() {
     assert_eq!(Approval::Measured([14, 18]).servers(), Some([14, 18]));
     assert_eq!(Approval::WithoutNumbers([14], "approved before").servers(), Some([14]));
     assert_eq!(Approval::<[u32; 1]>::NotYet("not measured yet").servers(), None);
+}
+
+/// Two reads of one table. The second one also saves `shared`.
+fn decided(saves: Value, shared: Value) -> Vec<String> {
+    let mut decisions = Decisions::default();
+    let lock = json!({ "mode": "X", "granted": true });
+    let lock = json!({ "lock": lock, "session": 57, "ms": 58, "share": 12.0, "pages": [4144, 4145] });
+    let captures = vec![json!({ "source": "none" }), json!({ "source": "locks", "rows": [lock] })];
+    decisions.played("locks", saves, "session 57 has lock 580 on page 4145, 12 percent, granted: true", captures);
+    let captures = vec![json!({ "wait": "LCK_M_X", "rows": [shared] })];
+    decisions.played("waits", json!({ "wait": "LCK_M_X" }), "LCK_M_X", captures);
+    decisions.broken(["locks", "waits"])
+}
+
+#[test]
+fn a_read_says_what_only_its_own_recording_leads_to() {
+    let none = || json!({});
+    for saves in [
+        json!({ "session": 57, "lock": { "mode": "X" } }),
+        json!({ "lock": { "mode": "X" }, "pages": [4145] }),
+        json!([{ "source": "locks" }, { "session": 57 }]),
+        json!({ "share": 12.0 }),
+    ] {
+        assert_eq!(decided(saves, json!({ "session": 57 })), [""; 0]);
+    }
+    let broken = |saves, shared, why: &str| {
+        let broken = decided(saves, shared);
+        assert!(
+            matches!(&broken[..], [only] if only.starts_with("locks: ") && only.contains(why)),
+            "{why}: {broken:?}"
+        );
+    };
+    broken(json!({ "session": 57, "lock": { "mode": "S" } }), none(), "doesn't lead to");
+    broken(json!({ "session": 57, "blocker": 58 }), none(), "doesn't lead to");
+    broken(json!({ "session": 57, "pages": [4146] }), none(), "doesn't lead to");
+    // Both are there, but not in one capture.
+    broken(json!([{ "source": "none" }, { "session": 57 }]), none(), "doesn't lead to");
+    broken(json!({ "session": 57 }), json!([{ "session": 57 }]), "waits saves this too");
+    // The recording says `true`, but so do many others. And it has no 58, only a 580.
+    broken(json!({ "lock": { "mode": "X", "granted": true } }), none(), "has no value of");
+    broken(json!({ "ms": 58 }), none(), "has no value of");
+}
+
+#[test]
+fn a_read_that_nothing_played_is_named() {
+    assert_eq!(Decisions::default().broken(["locks"]), ["locks: nothing played it"]);
 }

@@ -51,6 +51,10 @@ impl FileRead for Objects {
         CREATE TRIGGER no_loss BEFORE DELETE ON orders WHEN old.state = 'value of a customer'
         BEGIN SELECT raise(ABORT, 'value of a customer'); END;
         CREATE VIRTUAL TABLE search USING fts5(title);";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "object_type": "view", "properties": { "name": "lost" } })
+    }
 }
 
 #[cfg(test)]

@@ -80,6 +80,10 @@ impl DeclaredRecipe for ColumnstoreRowgroups {
     fn recordings() -> Vec<Answers> {
         vec![vec![(&[TARGET], vec![fixture::target_row()]), (&[ROWGROUPS], vec![fixture::row()])]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "index_type": 5, "size_bytes": "9007199254740993", "total_rows": "2" })
+    }
 }
 
 impl DatasetRead for ColumnstoreRowgroups {

@@ -49,6 +49,13 @@ impl DeclaredRecipe for CurrentRequestWork {
     fn recordings() -> Vec<Answers> {
         crate::activity::reads::held::current_request_work_fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "actor": { "session": { "id": "42" } },
+            "work": { "cpu_ms": 3200, "elapsed_ms": 60000, "reads": "9007199254740993" },
+        })
+    }
 }
 
 fn statements() -> Vec<String> {

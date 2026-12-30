@@ -4,11 +4,10 @@
     python3 -B dev/declared_reads.py
     python3 -B dev/declared_reads.py --rows  # only whether the table has each read
 
-Each read that declares itself needs a row in the table, or no host would ever open it. It also needs a test in its own
-module or in the folder of that module, because the test that plays every recording knows nothing about what this one read
-decides. A module called `reads` belongs to the one that it's in. And nothing that a read has to say about itself may get a
-default. Then the compiler asks every new read for it: what is masked, who may see it, how long it's valid, what it costs,
-which rights it needs and what happens without them.
+Each read that declares itself needs a row in the table, or no host would ever open it. And nothing that a read has to say
+about itself may get a default. Then the compiler asks every new read for it: what is masked, who may see it, how long it's
+valid, what it costs, which rights it needs and what happens without them. It also asks for `saves`, a part of what only this
+read makes of its recording. The Provider Roster plays every read of a table by its ID and looks for that part.
 """
 from pathlib import Path
 import re
@@ -21,10 +20,9 @@ ENGINES = Path("crates/engines")
 # An engine has a table as soon as its reads declare themselves.
 TABLES = "*/knowledge/src/reads/declaration.rs"
 # `Dataset = form read => Fact(row)`, or the same without a form, a dataset or a fact.
-ROW = re.compile(r"^\s*(?:\w+\s*=\s*(?:\w+ )?)?crate::([\w:]+)::(\w+)\s*(?:=>|;)", re.MULTILINE)
+ROW = re.compile(r"^\s*(?:\w+\s*=\s*(?:\w+ )?)?crate::[\w:]+::(\w+)\s*(?:=>|;)", re.MULTILINE)
 # The trait with the recipe of a read. Each engine has its own.
 RECIPE = re.compile(r"\bpub trait (\w+)[^{]*\{[^}]*\bconst RECIPE\b")
-TEST = re.compile(r"#\[(?:tokio::)?test\b")
 # What a read and its rows say about themselves on every engine. The types beside them are in the folder of each table.
 SHARED = [Path("crates/culprit-protocol/src") / name for name in ("declared_reads.rs", "declared_reads/rows.rs")]
 DEFAULTED = re.compile(r"\b(?:const|fn|type) (\w+)[^;{}]*?(?:\{| = )")
@@ -40,22 +38,12 @@ def tables(root):
 
 
 def reads(root, knowledge):
-    """The module of each read of the table, by the name of its type."""
+    """The name of the type of each read of the table."""
     table = knowledge / "reads.rs"
-    found = {row[2]: row[1] for row in ROW.finditer(code_of(root / table))}
+    found = {row[1] for row in ROW.finditer(code_of(root / table))}
     if not found:
         raise ValueError(f"{table}: found no read in the table")
     return found
-
-
-def without_tests(root):
-    problems = []
-    for knowledge, (read, module) in ((folder, row) for folder in tables(root) for row in reads(root, folder).items()):
-        module = knowledge / module.removesuffix("::reads").replace("::", "/")
-        files = [root / f"{module}.rs", *(root / module).rglob("*.rs")]
-        if not any(file.is_file() and TEST.search(code_of(file)) for file in files):
-            problems.append(f"{read}: neither {module}.rs nor its folder has a test")
-    return problems
 
 
 def outside_the_table(root):
@@ -87,7 +75,7 @@ def with_defaults(root):
 
 
 def main():
-    rules = [outside_the_table] if sys.argv[1:] == ["--rows"] else [outside_the_table, without_tests, with_defaults]
+    rules = [outside_the_table] if sys.argv[1:] == ["--rows"] else [outside_the_table, with_defaults]
     if problems := [problem for rule in rules for problem in rule(ROOT)]:
         sys.exit("\n".join(problems))
     print(f"{sum(len(reads(ROOT, table)) for table in tables(ROOT))} reads in the tables")

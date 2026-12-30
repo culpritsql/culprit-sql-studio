@@ -55,6 +55,10 @@ impl DeclaredRecipe for ManagedInstanceResourceHistory {
             (&["AS started_at_ticks", "resource_type"], vec![fixture::frame(from, until)]),
         ]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "avg_cpu_percent": "12.34", "sku": "General Purpose", "virtual_core_count": "8" })
+    }
 }
 
 impl OwnRead for ManagedInstanceResourceHistory {

@@ -56,6 +56,13 @@ impl DeclaredRecipe for ForeignKeys {
     fn recordings() -> Vec<Answers> {
         vec![recording(fixture::row())]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "name": "FK_child_parent",
+            "columns": [{ "parent_column": "second", "referenced_column": "other", "ordinal": 2 }],
+        })
+    }
 }
 
 impl DatasetRead for ForeignKeys {

@@ -98,10 +98,13 @@ pub fn recordings() -> Vec<Answers> {
     recordings
 }
 
-/// The same after a poll that saw the request wait.
+/// The same after a poll that saw the request wait. Its query costs more, or nobody could tell the two reads apart.
 pub fn recordings_of_one_request() -> Vec<Answers> {
     let mut recordings = recordings();
     for answers in &mut recordings {
+        for (_, waits) in answers.iter_mut().filter(|(parts, _)| [QUEUE, OF_THIS_SESSION].contains(parts)) {
+            *waits = waits.iter().map(|row| replace(row, &[("grant_query_cost", Val::Float(2.5))])).collect();
+        }
         let waits = answers.iter().find(|(parts, _)| *parts == QUEUE).unwrap().1[..1].to_vec();
         let begins = usize::from(recorded_version(answers).is_some());
         answers.splice(begins..begins, poll(waits));
@@ -110,6 +113,7 @@ pub fn recordings_of_one_request() -> Vec<Answers> {
 }
 
 const QUEUE: &[&str] = &["FROM sys.dm_exec_query_memory_grants"];
+const OF_THIS_SESSION: &[&str] = &["CHARINDEX(CONCAT(',',mg.session_id"];
 
 fn queue_of(requests: usize, columns: &[NativeRow], in_procedure: bool) -> Answers {
     let sql = format!("SELECT * FROM dbo.orders WHERE customer='{CUSTOMER_VALUE}'");
@@ -124,7 +128,7 @@ fn queue_of(requests: usize, columns: &[NativeRow], in_procedure: bool) -> Answe
     }
     vec![
         (&["sys.dm_exec_sql_text("], vec![text]),
-        (&["CHARINDEX(CONCAT(',',mg.session_id"], vec![waits.clone()]),
+        (OF_THIS_SESSION, vec![waits.clone()]),
         (&["mg.resource_semaphore_id AS semaphore_id"], vec![listed(42, None, true)]),
         (QUEUE, vec![waits; requests]),
         (&["sys.dm_exec_query_memory_grants"], columns.to_vec()),

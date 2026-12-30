@@ -58,6 +58,10 @@ impl DeclaredRecipe for NumaNodes {
         };
         vec![server(true), server(false)]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "key": "online_scheduler_count", "value": { "value": "17" } })
+    }
 }
 
 impl OwnRead for NumaNodes {

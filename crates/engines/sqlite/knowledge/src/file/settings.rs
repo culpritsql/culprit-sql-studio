@@ -46,6 +46,10 @@ impl FileRead for Settings {
 
     #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = "PRAGMA auto_vacuum = INCREMENTAL; CREATE TABLE orders(id INTEGER PRIMARY KEY);";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "auto_vacuum", "value": "2" })
+    }
 }
 
 #[cfg(test)]

@@ -1204,12 +1204,13 @@ sources. Each [`Source`](../crates/culprit-model/src/coverage.rs) has a stable n
 capabilities it delivers. `Coverage::read` records a source failure as a note and explains which capabilities are
 unavailable. A failed detail read limits the claims a check can make.
 
-A new read of SQL Server is its own file with a `mod` line, and one row in
-[the table of reads](../crates/engines/mssql/knowledge/src/reads.rs). The file has the row type, the statements, their
-decoder and one recording of what a server answered. It also says what the read costs, how often it repeats, which rights
-it needs and what happens without them, what it masks and who may see it. None of this has a default, so a read that
-leaves one out doesn't compile. The dataset, the fact, the app's types, the recipe and the host's binding follow from the
-table. [The trial](../dev/captured_read_trial/read.rs) has a complete example.
+A new read of SQL Server is its own file with a `mod` line, and one row in [the table of
+reads](../crates/engines/mssql/knowledge/src/reads.rs). The file has the row type, the statements, their decoder and one
+recording of what a server answered. `saves` is a part of what only this read makes of the recording. The file also says
+what the read costs, how often it repeats, which rights it needs and what happens without them, what it masks and who
+may see it. None of this has a default, so a read that leaves one out doesn't compile. The dataset, the fact, the app's
+types, the recipe and the host's binding follow from the table. [The trial](../dev/captured_read_trial/read.rs) has a
+complete example.
 
 The other engines are moving to the same form. What a read and its rows say about themselves on every engine is in
 [Protocol](../crates/culprit-protocol/src/declared_reads.rs): the ID, how often it repeats, whether a collector may send it,
@@ -1224,11 +1225,12 @@ one. A dataset with a row in the table belongs to that read alone, and a recipe 
 A read has one of three forms. `point` gets all rows at once, `paged` gets them in pages, and `selected` asks about one
 object that the request names. Reads that fit none of them are `own`: they declare the same and keep their own capture.
 [The Provider Roster](../crates/culprit-provider-roster/src/bindings/mssql/telemetry_routes/recorded.rs) plays every
-recording on each product that the read admits. A recording can also belong to one version of SQL Server. The play fails if
-a row holds a text that isn't declared, if a declared place stays empty, or if a login without one of the rights doesn't
+recording on each product that the read admits. A recording can also belong to one version of SQL Server. The play fails
+if nothing that comes out has the part in `saves`, or if another read of the table gives the same. It also fails if a
+row holds a text that isn't declared, if a declared place stays empty, or if a login without one of the rights doesn't
 get a gap that names it. If only a part of the answer needs a right, such as the name of a procedure, the read declares
-that part under `parts`. Then the play also fails if anything else is missing without the right, or if the answer doesn't
-name it.
+that part under `parts`. Then the play also fails if anything else is missing without the right, or if the answer
+doesn't name it.
 
 The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case it
 lists the reads that it asks for, or says that the first report is the whole story, that another case asks, or why nobody

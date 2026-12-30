@@ -32,6 +32,7 @@ pub trait DatasetRead: Send {
     /// Nothing here has a default = none.
     const RECIPE: Recipe;
     fn recordings() -> Vec<Answers>;
+    fn saves() -> Value;
 }
 pub trait PagedRead {
     type Stream: Stream<Header = Self::Header> + 'static;
@@ -57,11 +58,6 @@ class DeclaredReadTests(unittest.TestCase):
         self.write("reads/declaration.rs", DECLARATION)
         for name in guard.SHARED:
             self.put(name, DECLARATION)
-        self.write("catalog/tables.rs", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn a() {}\n}\n")
-        self.write("plans.rs", "#[cfg(test)]\nmod tests;\n")
-        self.write("plans/tests.rs", "#[tokio::test]\nasync fn a() {}\n")
-        self.write("backups/tests.rs", "#[tokio::test]\nasync fn a() {}\n")
-        self.write("locks/tests.rs", "#[test]\nfn a() {}\n")
 
     def write(self, name, text):
         self.put(KNOWLEDGE / name, text)
@@ -71,15 +67,8 @@ class DeclaredReadTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def test_a_read_has_tests_in_its_file_or_its_folder(self):
-        read = {"Tables": "catalog::tables", "Plans": "plans", "Backups": "backups", "Locks": "locks::reads"}
-        self.assertEqual(guard.reads(self.root, KNOWLEDGE), read)
-        self.assertEqual(guard.without_tests(self.root), [])
-        self.write("plans/tests.rs", "// #[test]\nfn a() {}\n")
-        self.write("locks/tests.rs", "fn a() {}\n")
-        self.write("catalog/tables.rs", 'const A: &str = "#[test]";\n')
-        said = guard.without_tests(self.root)
-        self.assertEqual([line.split(":")[0] for line in said], ["Tables", "Plans", "Locks"])
+    def test_a_table_has_each_form_of_a_row(self):
+        self.assertEqual(guard.reads(self.root, KNOWLEDGE), {"Tables", "Plans", "Backups", "Locks"})
 
     def test_another_engine_is_looked_at_as_soon_as_its_reads_declare_themselves(self):
         other = guard.ENGINES / "sqlite/knowledge/src"
@@ -88,12 +77,13 @@ class DeclaredReadTests(unittest.TestCase):
                 Sequences = crate::sequences::Sequences;
             }
         """)
-        self.assertEqual(guard.without_tests(self.root), [])
+        self.put(other / "sequences.rs", "impl DatasetRead for Rows {}\n")
+        self.assertEqual(guard.outside_the_table(self.root), [])
         self.put(other / "reads/declaration.rs", DECLARATION)
-        self.assertEqual(guard.without_tests(self.root), [f"Sequences: neither {other}/sequences.rs nor its folder has a test"])
+        self.assertEqual(guard.outside_the_table(self.root), [f"Rows: {other}/reads.rs has no row for it"])
 
     def test_a_read_that_the_table_does_not_name_fails(self):
-        self.write("plans.rs", "impl DatasetRead for Plans {}\n#[cfg(test)]\nmod tests;\n")
+        self.write("plans.rs", "impl DatasetRead for Plans {}\n")
         self.assertEqual(guard.outside_the_table(self.root), [])
         self.write("catalog/keys.rs", "impl DatasetRead for Keys {}\nimpl Other for Doors {}\n// impl DatasetRead for Old\n")
         self.assertEqual(guard.outside_the_table(self.root), [f"Keys: {KNOWLEDGE}/reads.rs has no row for it"])
@@ -104,7 +94,7 @@ class DeclaredReadTests(unittest.TestCase):
     def test_a_table_that_the_guard_cannot_read_fails(self):
         self.write("reads.rs", "every_read! { a new form }\n")
         with self.assertRaisesRegex(ValueError, "found no read in the table"):
-            guard.without_tests(self.root)
+            guard.reads(self.root, KNOWLEDGE)
 
     def test_nothing_that_a_read_says_about_itself_has_a_default(self):
         self.assertEqual(guard.with_defaults(self.root), [])
@@ -112,6 +102,7 @@ class DeclaredReadTests(unittest.TestCase):
         for old, new, said in [
             ("const RECIPE: Recipe;", "const RECIPE: Recipe = Recipe::PLAIN;", "DatasetRead::RECIPE has a default"),
             ("Vec<Answers>;", "Vec<Answers> { vec![] }", "DatasetRead::recordings has a default"),
+            ("saves() -> Value;", "saves() -> Value { Value::Null }", "DatasetRead::saves has a default"),
             ("+ 'static;", "+ 'static = Whole;", "PagedRead::Stream has a default"),
             ("Clone, Copy", "Clone, Copy, Default", "a type has a default"),
         ]:

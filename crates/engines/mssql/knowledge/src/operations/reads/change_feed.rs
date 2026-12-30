@@ -57,6 +57,10 @@ impl DeclaredRecipe for ChangeFeed {
             (&[sql::ERRORS], vec![fixture::error_row()]),
         ]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "empty_scans": "2", "latency_seconds": "3", "transactions": "9007199254740993" })
+    }
 }
 
 impl OwnRead for ChangeFeed {

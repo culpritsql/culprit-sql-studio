@@ -13,12 +13,13 @@ pub struct Tried {
     pub repeats: Repeats,
     pub parts: &'static [PartWithRights],
     pub recordings: fn() -> Vec<Answers>,
+    pub saves: fn() -> serde_json::Value,
 }
 
 impl Tried {
     pub(crate) const fn read<R: DeclaredRecipe>() -> Self {
         let Recipe { id, cost, repeats, parts, .. } = R::RECIPE;
-        Self { id: id.name(), cost, repeats, parts, recordings: R::recordings }
+        Self { id: id.name(), cost, repeats, parts, recordings: R::recordings, saves: R::saves }
     }
 
     pub fn of(read: &CaptureRead) -> &'static Self {

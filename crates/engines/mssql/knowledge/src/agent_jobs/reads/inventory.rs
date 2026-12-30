@@ -47,6 +47,10 @@ impl DeclaredRecipe for AgentJobs {
     fn recordings() -> Vec<Answers> {
         vec![super::fixture::recorded()]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "current job", "job_id": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb" })
+    }
 }
 
 impl OwnRead for AgentJobs {

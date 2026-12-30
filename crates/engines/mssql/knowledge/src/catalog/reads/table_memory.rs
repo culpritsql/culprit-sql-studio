@@ -72,6 +72,10 @@ impl DeclaredRecipe for TableMemory {
     fn recordings() -> Vec<Answers> {
         vec![vec![(&["is_memory_optimized"], vec![fixture::target_row()])]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "allocated_table_kibibytes": "9007199254740993", "used_indexes_kibibytes": "4" })
+    }
 }
 
 impl DatasetRead for TableMemory {

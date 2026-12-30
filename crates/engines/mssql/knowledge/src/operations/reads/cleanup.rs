@@ -87,6 +87,13 @@ impl DeclaredRecipe for Cleanup {
             (&[persistent::STATISTICS], vec![persistent::fixture::row()]),
         ]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "dataset": "cleanup" },
+            { "oldest_confirmed": { "session": { "id": "42" }, "transaction": { "id": "9007199254740993" } } },
+        ])
+    }
 }
 
 impl OwnRead for Cleanup {

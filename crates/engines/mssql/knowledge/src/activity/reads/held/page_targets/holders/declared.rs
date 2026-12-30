@@ -58,6 +58,10 @@ impl DeclaredRecipe for PageTaskHolders {
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "after_task": { "blocking_session_id": 43, "wait_type": "PAGELATCH_EX" } })
+    }
 }
 
 fn statements(admission: Admission) -> Vec<String> {

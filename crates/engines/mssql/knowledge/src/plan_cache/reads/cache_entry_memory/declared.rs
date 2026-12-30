@@ -46,6 +46,10 @@ impl DeclaredRecipe for CacheEntryMemory {
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "cache_object_type": "Compiled Plan", "object_type": "Proc", "size_bytes": "32768" })
+    }
 }
 
 impl OwnRead for CacheEntryMemory {

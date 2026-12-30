@@ -53,6 +53,13 @@ impl DeclaredRecipe for TaskSpace {
     fn recordings() -> Vec<Answers> {
         super::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "internal_deallocated_pages": "9007199254740993",
+            "user_allocated_pages": "9223372036854775807",
+        })
+    }
 }
 
 fn statements() -> Vec<String> {

@@ -98,6 +98,11 @@ impl FileRead for Indexes {
         CREATE INDEX by_state ON orders(state COLLATE NOCASE DESC, code);
         CREATE INDEX lost_orders ON orders(lower(code)) WHERE state = 'value of a customer';
         CREATE TABLE codes(code TEXT PRIMARY KEY) WITHOUT ROWID;";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        let keys = r#"[["0","state","1","NOCASE","1","1"],["1","code","0","BINARY","2","1"]]"#;
+        serde_json::json!({ "name": "by_state", "table_name": "orders", "keys": keys })
+    }
 }
 
 #[cfg(test)]

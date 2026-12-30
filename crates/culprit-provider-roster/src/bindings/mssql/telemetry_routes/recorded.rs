@@ -28,7 +28,7 @@ use culprit_mssql_provider::{
 use culprit_protocol::{
     DefinitionFields, RecipePurpose, SampleHistoryHeader,
     collector_fleet::IntervalDiscoveryRequest,
-    declared_reads::test_support::{is_at, texts_in},
+    declared_reads::test_support::{Decisions, is_at, texts_in},
     own_rows::OwnStateRow,
 };
 use futures_util::FutureExt;
@@ -141,19 +141,20 @@ fn exported(on: &str, capture: &CollectionDescription, record: &TelemetryRecord)
 
 #[tokio::test]
 async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
-    let mut wrong = Vec::new();
+    let (mut wrong, mut decisions) = (Vec::new(), Decisions::default());
     for (read, servers) in recorded() {
         let id = read.id;
         let declared = read.sql.templates(&request(read, &servers[0]).await.budget).unwrap();
         let declared: Vec<_> = declared.iter().map(|sql| as_declared(sql)).collect();
         let (mut sent, mut filled, mut masked) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let all: BTreeSet<_> = read.sources.iter().copied().collect();
-        let mut reported = BTreeSet::new();
+        let (mut reported, mut captures) = (BTreeSet::new(), Vec::new());
         for (server, opened_by) in opened(read, &servers) {
             let on = format!("{id} on {:?} for {opened_by:?}", server.product);
             let request = request(read, server).await;
             let played = play(read, &request, (server, opened_by), None).await;
             let (capture, records) = played.answer.unwrap_or_else(|error| panic!("{on}: {error:?}"));
+            captures.push(serde_json::to_value((&capture, &records)).unwrap());
             let sources: BTreeSet<_> = sources(&capture).into_iter().map(|(source, _)| source.to_owned()).collect();
             // Each server has its own source for a history. A snapshot says also what it didn't get.
             let names_all = capture.observation.samples().is_none() && id != REPORTS_BY_PLATFORM;
@@ -220,7 +221,10 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
         for place in masked.difference(&filled) {
             wrong.push(format!("{id} masks {place}, and no recording has a text there"));
         }
+        let recorded: Vec<_> = servers.iter().map(Recorded::everything_said).collect();
+        decisions.played(id, (Tried::of(read).saves)(), &recorded.join("\n"), captures);
     }
+    wrong.extend(decisions.broken(DECLARED.iter().map(|read| read.id)));
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 

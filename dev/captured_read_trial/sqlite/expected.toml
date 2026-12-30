@@ -6,7 +6,9 @@ hand_edits = 3
 [outside]
 
 [noticed_by]
-"own tests" = "table of reads"
+# They try what the recording doesn't show, and nothing knows whether a read has that. What only this read makes of its
+# recording is in `saves`, and without that it doesn't compile.
+"own tests" = "UNNOTICED"
 "abandoned halfway" = "rows of the table"
 read = "compiler"
 module = "compiler"

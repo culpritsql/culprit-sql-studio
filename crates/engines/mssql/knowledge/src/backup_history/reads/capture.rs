@@ -104,6 +104,14 @@ impl DeclaredRecipe for BackupHistory {
             (&["msdb.dbo.backupset"], vec![msdb_row()]),
         ]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "backup_type": "database",
+            "initiator_user_name": "historical-user",
+            "size_bytes": "18446744073709551616",
+        })
+    }
 }
 
 impl OwnRead for BackupHistory {

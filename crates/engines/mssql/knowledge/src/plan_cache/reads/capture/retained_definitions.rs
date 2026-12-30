@@ -53,6 +53,10 @@ impl DeclaredRecipe for RetainedPlans {
     fn recordings() -> Vec<Answers> {
         retained_definitions::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "batch_plan": { "source_utf16_bytes": "314" } })
+    }
 }
 
 impl OwnRead for RetainedPlans {

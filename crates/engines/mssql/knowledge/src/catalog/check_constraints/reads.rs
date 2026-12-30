@@ -49,6 +49,10 @@ impl DeclaredRecipe for CheckConstraints {
         let definition = format!("([owner]<>N'{CUSTOMER_VALUE}')");
         vec![recording(with_text(super::fixture::row(), "definition_value", "definition_bytes", &definition))]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "CK_child_amount", "parent_table": "Child", "identity": { "object_id": 102 } })
+    }
 }
 
 impl DatasetRead for CheckConstraints {

@@ -52,6 +52,10 @@ impl DeclaredRecipe for PoolSettings {
             (&["@culprit_membership_visibility"], vec![super::fixture::settings_member(AT)]),
         ]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "max_cpu", "value": "80", "scope": "pool" })
+    }
 }
 
 impl OwnRead for PoolSettings {

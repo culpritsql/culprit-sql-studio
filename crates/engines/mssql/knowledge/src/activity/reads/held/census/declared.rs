@@ -66,6 +66,13 @@ impl DeclaredRecipe for DatabaseActivity {
     fn recordings() -> Vec<Answers> {
         fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "scope": "database", "coverage": { "source": "sessions" } },
+            { "key": { "session": { "id": "42" } }, "request_counters": { "logical_reads": "20" } },
+        ])
+    }
 }
 
 /// The same for all databases of a server that has more than one.
@@ -94,6 +101,13 @@ impl DeclaredRecipe for InstanceActivity {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         fixture::recordings_of_an_instance()
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "scope": "server", "coverage": { "source": "sessions" } },
+            { "key": { "session": { "id": "42" } }, "request_counters": { "logical_reads": "20" } },
+        ])
     }
 }
 

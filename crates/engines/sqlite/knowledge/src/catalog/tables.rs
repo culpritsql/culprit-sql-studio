@@ -75,6 +75,10 @@ impl FileRead for Tables {
         CREATE TABLE notes(note TEXT DEFAULT 'value of a customer');
         CREATE TABLE codes(code TEXT PRIMARY KEY) WITHOUT ROWID;
         CREATE VIRTUAL TABLE search USING fts5(title);";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "codes", "has_primary_key": "1", "without_rowid": "1" })
+    }
 }
 
 #[cfg(test)]

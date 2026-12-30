@@ -77,6 +77,10 @@ impl FileRead for ColumnDefaults {
     const EXAMPLE: &'static str =
         "CREATE TABLE orders(id INTEGER PRIMARY KEY, state TEXT DEFAULT 'value of a customer',
         note TEXT, items INTEGER DEFAULT (1 + 1));";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "table": "orders", "column": "items" })
+    }
 }
 
 fn decode(row: &[Option<String>]) -> Result<ColumnDefault> {

@@ -71,6 +71,10 @@ impl DeclaredRecipe for BlockingChain {
     fn recordings() -> Vec<Answers> {
         fixture::recorded_chain()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "native_type": "LCK_M_SCH_M", "owners": [{ "id": "66" }] })
+    }
 }
 
 /// Only an instance shows the output of its other sessions and its schema locks.

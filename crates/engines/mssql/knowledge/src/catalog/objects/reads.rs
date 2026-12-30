@@ -42,6 +42,10 @@ impl DeclaredRecipe for Objects {
     fn recordings() -> Vec<Answers> {
         vec![recording(super::fixture::row())]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "orders", "native_type": "U", "identity": { "object_id": 100 } })
+    }
 }
 
 impl DatasetRead for Objects {

@@ -62,6 +62,10 @@ impl DeclaredRecipe for Replication {
     fn recordings() -> Vec<Answers> {
         super::fixture::recorded()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "native_role": "PRIMARY", "partner_database": "shop", "lag_seconds": "3" })
+    }
 }
 
 /// What comes from the two catalog views. The rest comes from the state views, which want another right.

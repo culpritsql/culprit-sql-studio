@@ -78,6 +78,13 @@ impl DeclaredRecipe for NativeFailures {
     fn recordings() -> Vec<Answers> {
         vec![fixture::recorded_files()]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "target": { "scope": "shared" } },
+            { "event": "error-reported", "number": 1222, "severity": 16 },
+        ])
+    }
 }
 
 impl OwnRead for NativeFailures {
@@ -111,6 +118,13 @@ impl DeclaredRecipe for DatabaseNativeFailures {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         vec![fixture::recorded_ring()]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "target": { "scope": "database" } },
+            { "event": "error-reported", "number": 1222, "severity": 16 },
+        ])
     }
 }
 

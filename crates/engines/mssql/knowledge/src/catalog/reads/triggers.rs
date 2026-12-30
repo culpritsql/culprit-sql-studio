@@ -60,6 +60,10 @@ impl DeclaredRecipe for Triggers {
     fn recordings() -> Vec<Answers> {
         vec![recording(fixture::row())]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "tenant:audit", "parent_name": "items", "native_type": "TR" })
+    }
 }
 
 impl DatasetRead for Triggers {

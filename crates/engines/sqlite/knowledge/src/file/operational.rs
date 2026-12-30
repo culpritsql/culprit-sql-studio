@@ -76,7 +76,12 @@ impl FileRead for Operational {
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
-    const EXAMPLE: &'static str = "PRAGMA journal_mode = WAL; CREATE TABLE orders(id INTEGER PRIMARY KEY);";
+    const EXAMPLE: &'static str =
+        "PRAGMA page_size = 8192; PRAGMA journal_mode = WAL; CREATE TABLE orders(id INTEGER PRIMARY KEY);";
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "identity": { "id": "page_size" }, "counters": [{ "value": { "value": "8192" } }] })
+    }
 }
 
 #[cfg(test)]

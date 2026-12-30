@@ -49,6 +49,10 @@ impl DeclaredRecipe for Tuning {
     fn recordings() -> Vec<Answers> {
         super::native::fixture::recordings()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "FORCE_LAST_GOOD_PLAN", "desired": "ON", "actual": "OFF", "reason": "DISABLED" })
+    }
 }
 
 impl OwnRead for Tuning {

@@ -57,6 +57,14 @@ impl DeclaredRecipe for DatabasePerformanceCounters {
     fn recordings() -> Vec<Answers> {
         vec![vec![(&["sys.dm_os_performance_counters"], fixture::recorded())]]
     }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "native_name": "Log Bytes Flushed/sec",
+            "native_object": "SQLServer:Databases",
+            "native_instance": "shop",
+        })
+    }
 }
 
 impl OwnRead for DatabasePerformanceCounters {
