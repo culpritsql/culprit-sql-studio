@@ -3,7 +3,6 @@ import contextlib
 import io
 import json
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import tomllib
@@ -46,9 +45,10 @@ class Rules(unittest.TestCase):
 
     def test_a_test_only_item_hides_none_of_the_rules_after_it(self):
         for item in ("mod tests;", "pub(crate) use other::{\n    a,\n    b,\n};", "fn fixture() -> bool {\n    a > b\n}",
-                     "#[path = \"x.rs\"]\nmod other;"):
-            source = f"#[cfg(test)]\n{item}\n\nconst BAR: u32 = 2;\n"
-            self.assertEqual([change.new for change in mutation.changes("rule.rs", source)], ["7"], item)
+                     "#[path = \"x.rs\"]\nmod other;", "mod tests {\n    const LIMIT: u32 = 3;\n}"):
+            for only in ("test", 'any(test, feature = "test-support")', 'all(feature = "native-test-support", debug_assertions)'):
+                source = f"#[cfg({only})]\n{item}\n\nconst BAR: u32 = 2;\n"
+                self.assertEqual([change.new for change in mutation.changes("rule.rs", source)], ["7"], source)
 
     def test_a_report_can_be_limited_to_changed_lines(self):
         self.assertEqual(found({3, 12}), [(3, "20", "61")])
@@ -243,6 +243,14 @@ class ChangedRules(unittest.TestCase):
         self.assertEqual({change.text.split(":")[0]: outcome for change, outcome in tried},
                          {"const TESTED": "noticed", "const FREE": "passed", "const SIZE": "didn't compile"})
 
+    def test_a_file_has_rules_unless_only_tests_compile_it(self):
+        for name in ("shipped", "fixture", "recorded", "recorded/part"):
+            (path := self.rules.parent / f"{name}.rs").parent.mkdir(exist_ok=True)
+            path.write_text("mod part;\nconst LIMIT: u32 = 2;\n" if name == "recorded" else "const LIMIT: u32 = 2;\n")
+        self.commit('mod shipped;\nmod fixture;\n#[cfg(any(test, feature = "native-test-support"))]\n#[allow(unused)]\npub mod recorded;\n')
+        self.assertEqual([Path(change.path).name for change in mutation.candidates(None, None)["culprit-checks"]],
+                         ["fixture.rs", "shipped.rs"])
+
     def test_a_random_sample_only_reports(self):
         self.commit("const FREE: u32 = 5;\nconst TESTED: u32 = 1;\n")
         with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
@@ -348,14 +356,6 @@ class Answers(unittest.TestCase):
             self.assertEqual(mutation.nothing(answer), empty, answer)
         with self.assertRaises(KeyError):
             mutation.nothing("Verdict")
-
-    def test_a_file_that_is_left_out_as_a_fixture_is_only_built_for_tests(self):
-        fixture = re.compile(r"(#\[cfg\(.*\btest\b.*\)\]\n(?:#\[.*\n)*)?^(?:pub(?:\(.*\))? )?mod fixtures?;", re.MULTILINE)
-        guarded = [bool(found[1]) for path in mutation.git("ls-files", "crates").splitlines()
-                   if path.endswith(".rs") and not mutation.is_test(path) and mutation.package_of(path)
-                   for found in fixture.finditer((mutation.ROOT / path).read_text(encoding="utf-8"))]
-        self.assertGreater(len(guarded), 50)
-        self.assertTrue(all(guarded))
 
     def test_every_engine_in_core_has_answers_to_silence(self):
         core = [path.read_text(encoding="utf-8") for path in mutation.ROOT.glob("crates/culprit-core/src/**/*.rs")

@@ -30,7 +30,8 @@ import traceback
 from pathlib import Path
 from typing import NamedTuple
 
-from boundary_rust import mask_tokens
+from boundary_rust import mask_tokens, production_views
+from budgets import compiled
 from shared_check_trial import BUILT, workplace
 from signature_probes import run_child
 
@@ -68,9 +69,6 @@ FLIPS = ((" >= ", " < "), (" <= ", " > "), (" > ", " <= "), (" < ", " >= "), (" 
 NO_OPERAND = re.compile(r"(?:[(\[{,:;=|]|=>|\b(?:move|return))\s*$")
 CONSTANT = re.compile(r"\s*(?:pub(?:\([a-z]+\))? )?const \w+: (?:f64|u32|u64|i64|usize) = ([\d_]+(?:\.[\d_]+)?)")
 NOT_A_RULE = ("//", "#", "use ", "where", "impl", "assert", "debug_assert")
-TESTS_BEGIN = re.compile(r"^\s*#\[cfg\((?:all\()?test\b")
-TEST_MODULE = re.compile(r"^(?:pub(?:\([a-z]+\))? )?mod \w+ \{$")
-ITEM_ENDS = re.compile(r"^(?:\}|[^\s#/].*[;}]$)")
 
 AT_ONCE = 4  # CI has so many cores.
 COPIES = [f"copy-{number}/tree" for number in range(AT_ONCE)]
@@ -131,15 +129,10 @@ class Change(NamedTuple):
 
 
 def changes(path, source, lines=None):
-    """Every rule change to try in a file, or only those on the given line numbers."""
-    in_test_item, uncommented = False, mask_tokens(source).split("\n")
+    """Every rule change to try in a file, or only those on the given line numbers. What only tests compile has none."""
+    source = production_views(source).raw
+    uncommented = mask_tokens(source).split("\n")
     for number, (text, code) in enumerate(zip(source.split("\n"), mask_tokens(source, literals=True).split("\n")), 1):
-        if in_test_item or (TESTS_BEGIN.match(code) and not code.startswith(" ")):
-            if TEST_MODULE.match(code):
-                return
-            # A test-only declaration or function may come before the rules, so only skip as far as it goes.
-            in_test_item = not (ITEM_ENDS.match(text) and code.rstrip().endswith((";", "}")))
-            continue
         if (lines is not None and number not in lines) or not code.strip() or code.strip().startswith(NOT_A_RULE):
             continue
         if constant := CONSTANT.match(code):
@@ -170,7 +163,8 @@ def fixed_sample(package, rules):
 
 
 def is_test(path):
-    return "/tests/" in path or path.endswith(("tests.rs", "/fixture.rs", "/fixtures.rs")) or "/test_" in path
+    """Whether only tests compile a file. The `mod` lines that lead to it say so, not its name."""
+    return path not in compiled(ROOT)
 
 
 def git(*args):
