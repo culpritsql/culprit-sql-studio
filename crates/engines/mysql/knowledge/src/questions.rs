@@ -1,6 +1,6 @@
 //! What MySQL and MariaDB are asked about a case, and which of their reads no case asks for.
 use crate::diagnostic_incident::MysqlDiagnosticIncident;
-use culprit_protocol::recipes::{Asks, Questions, SharedTrigger};
+use culprit_protocol::recipes::{Asks, Opener, Questions, SharedTrigger};
 
 /// What a host registers for MySQL and MariaDB.
 pub const QUESTIONS: Questions = Questions {
@@ -43,5 +43,20 @@ pub const QUESTIONS: Questions = Questions {
                 "mysql.sequences",
             ],
         ),
+    ],
+    opened_by: &[
+        (Opener::Read("mysql.activity"), &["LockWait", "LongRequest", "ClientWait"]),
+        (Opener::Read("mysql.deadlock-history"), &["Deadlock"]),
+        (Opener::Read("mysql.native-failures"), &["LoggedFailure"]),
+        (Opener::Read("mysql.statement-counters"), &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"]),
+        (Opener::Read("mysql.replication"), &["ChannelStopped"]),
+        (Opener::Read("mysql.operational"), &["ConnectionRefusals", "InnodbPurgeBacklog", "InnodbWaits"]),
+        (Opener::Read("mysql.sequences"), &["AutoIncrementBoundary"]),
+        (
+            Opener::Read("mysql.group-replication"),
+            &["GroupMemberUnreachable", "GroupMemberError", "GroupMemberGone", "ReplicationMemberChange"],
+        ),
+        (Opener::Read("mariadb.galera"), &["GaleraNonPrimary", "GaleraDisconnected", "ReplicationMemberChange"]),
+        (Opener::Read("mariadb.thread-pool"), &["ThreadPoolGroupStalled"]),
     ],
 };

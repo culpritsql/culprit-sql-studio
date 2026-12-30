@@ -1,4 +1,4 @@
-use super::{Asks, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
+use super::{Asks, Opener, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
 use crate::RecipePurpose::{self, Baseline, Investigation};
 
 const RUST: OwnTrigger = ("Rust", Asks::Reads(&["ship.hull"]));
@@ -13,6 +13,15 @@ const GOOD: Questions = Questions {
     },
     own: &[&[RUST, FLOOD, NIGHT]],
     unasked: &[("only the harbour asks", &["ship.papers"])],
+    opened_by: &[
+        (Opener::Read("ship.log"), &["LockWait", "ClientWait", "Flood"]),
+        (Opener::Read("ship.pumps"), &["Rust"]),
+        (Opener::LogFile, &["LoggedFailure"]),
+        (
+            Opener::Nothing { reason: "it can't happen at sea" },
+            &["LongRequest", "Deadlock", "HeavyStatement", "FailingStatement", "Night"],
+        ),
+    ],
 };
 
 fn ship() -> Vec<RegisteredRead<'static>> {
@@ -72,4 +81,41 @@ fn a_new_read_has_to_be_asked_for_and_an_asked_one_approved() {
     assert_eq!(GOOD.mistakes(&reads), ["ship.doors: a case asks for it, and nobody has approved its cost"]);
     reads[1].purpose = Baseline;
     assert_eq!(GOOD.mistakes(&reads), ["ship.doors: the engine registers no such investigation"]);
+}
+
+#[test]
+fn every_kind_of_case_says_what_opens_it() {
+    let said = |opened_by| Questions { opened_by, ..GOOD }.mistakes(&ship());
+    let without_the_last: &'static [_] = GOOD.opened_by.split_last().unwrap().1;
+    let missing = said(without_the_last);
+    let forgotten = ["Deadlock", "FailingStatement", "HeavyStatement", "LongRequest", "Night"];
+    assert_eq!(missing, forgotten.map(|kind| format!("{kind}: nothing says what opens such a case")));
+    const NOTHING: (Opener, &[&str]) = (Opener::Nothing { reason: "calm" }, SharedTrigger::NAMES);
+    const WRONG: &[(Opener, &[&str])] = &[
+        NOTHING,
+        (Opener::Read("ship.radar"), &["Rust", "Flood", "Night", "Iceberg"]),
+        (Opener::LogFile, &["Deadlock"]),
+    ];
+    assert_eq!(
+        said(WRONG),
+        [
+            "Deadlock: a read opens it, and it is listed as never opened",
+            "Iceberg: the engine has no such kind of case",
+            "ship.radar: the engine registers no such read",
+        ]
+    );
+}
+
+#[test]
+fn a_kind_opens_by_itself_if_a_scheduled_read_or_the_answer_to_an_open_case_shows_it() {
+    let log = (Opener::LogFile, "LoggedFailure");
+    let rust = (Opener::Read("ship.pumps"), "Rust");
+    assert_eq!(GOOD.unopened(|id| id == "ship.log", |_| true), [log]);
+    assert_eq!(GOOD.unopened(|id| id == "ship.log", |id| id != "ship.pumps"), [rust, log], "a flood gets no answer");
+    let of_the_log = ["LockWait", "ClientWait", "Flood"].map(|kind| (Opener::Read("ship.log"), kind));
+    assert_eq!(
+        GOOD.unopened(|_| false, |_| true),
+        [&of_the_log[..], &[rust, log]].concat(),
+        "nobody asks without a case"
+    );
 }

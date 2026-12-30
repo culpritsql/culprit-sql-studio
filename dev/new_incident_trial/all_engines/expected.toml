@@ -1,6 +1,6 @@
 # What the trial of an incident for all engines finds today. It fails when a gap opens, and also when one closes: then name
 # the guard that notices it, so the gap can't come back.
-hand_edits = 13
+hand_edits = 18
 
 # Hand edits outside the package that decides about incidents.
 [outside]
@@ -8,8 +8,8 @@ hand_edits = 13
 "crates/culprit-model" = { now = 2 }
 # The name of the incident.
 "crates/culprit-protocol" = { now = 1 }
-# What each engine asks about it.
-"crates/engines" = { now = 5 }
+# What each engine asks about it, and which of its reads shows it.
+"crates/engines" = { now = 10 }
 # The test in which it happens.
 "crates/culprit-workspace" = { now = 1 }
 
@@ -23,6 +23,11 @@ mssql = "compiler"
 mysql = "compiler"
 postgres = "compiler"
 yugabyte = "compiler"
+clickhouse-opener = "openers"
+mssql-opener = "openers"
+mysql-opener = "openers"
+postgres-opener = "openers"
+yugabyte-opener = "openers"
 incident = "compiler"
 module = "compiler"
 registration = "compiler"

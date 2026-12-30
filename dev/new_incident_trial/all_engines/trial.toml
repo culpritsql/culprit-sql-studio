@@ -7,6 +7,7 @@ guards = ["catalog ownership", "stale translations"]
 # What CI has besides, for `--build`. The tests of a running collector exist only with this feature.
 builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-checks", "-p", "culprit-core", "-p", "culprit-workspace", "--features", "culprit-workspace/adapter-conformance", "--lib", "--tests", "--no-deps", "--", "-D", "warnings"]
 builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
+builds.openers = ["cargo", "test", "--locked", "-p", "culprit-workspace", "--lib", "a_case_asks_for_every_investigation"]
 builds."running collector" = ["cargo", "test", "--locked", "--config", ".cargo/simulated-days.toml", "-p", "culprit-workspace", "--features", "culprit-workspace/adapter-conformance", "--lib", "every_trouble"]
 owner = "crates/culprit-checks/"
 # What exists when the work stops halfway: the incident with its rule and texts, and no engine that says what it asks.
@@ -67,6 +68,37 @@ name = "yugabyte"
 file = "crates/engines/yugabyte/knowledge/src/questions.rs"
 after = "        SharedTrigger::LockWait | SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,"
 insert = '        SharedTrigger::LogHeavyStatement => Asks::Nothing { reason: "YugabyteDB has no such number for a statement." },'
+
+# The read that shows it on each engine. A test asks the standard schedule whether that read runs by itself.
+[[step]]
+name = "clickhouse-opener"
+file = "crates/engines/clickhouse/knowledge/src/questions.rs"
+after = '        (Opener::Nothing { reason: "ClickHouse has no row locks." }, &["LockWait", "Deadlock"]),'
+insert = '        (Opener::Nothing { reason: "ClickHouse has no such log." }, &["LogHeavyStatement"]),'
+
+[[step]]
+name = "mssql-opener"
+file = "crates/engines/mssql/knowledge/src/questions.rs"
+after = '        (Opener::Read("mssql.query-history"), &["HeavyStatement", "FailingStatement"]),'
+insert = '        (Opener::Read("mssql.query-history"), &["LogHeavyStatement"]),'
+
+[[step]]
+name = "mysql-opener"
+file = "crates/engines/mysql/knowledge/src/questions.rs"
+after = '        (Opener::Read("mysql.replication"), &["ChannelStopped"]),'
+insert = '        (Opener::Nothing { reason: "MySQL has no such number for a statement." }, &["LogHeavyStatement"]),'
+
+[[step]]
+name = "postgres-opener"
+file = "crates/engines/postgres/knowledge/src/questions.rs"
+after = '        (Opener::Read("postgres.statement-counters"), &["HeavyStatement"]),'
+insert = '        (Opener::Read("postgres.statement-counters"), &["LogHeavyStatement"]),'
+
+[[step]]
+name = "yugabyte-opener"
+file = "crates/engines/yugabyte/knowledge/src/questions.rs"
+after = '        (Opener::Read("yugabyte.statement-counters"), &["HeavyStatement"]),'
+insert = '        (Opener::Nothing { reason: "YugabyteDB has no such number for a statement." }, &["LogHeavyStatement"]),'
 
 [[step]]
 name = "incident"

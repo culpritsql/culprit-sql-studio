@@ -1,6 +1,6 @@
 //! What ClickHouse is asked about a case.
 use crate::evidence::ClickHouseIncident;
-use culprit_protocol::recipes::{Asks, Questions, SharedTrigger};
+use culprit_protocol::recipes::{Asks, Opener, Questions, SharedTrigger};
 
 /// The log of finished queries has the statements behind it.
 pub(crate) const RECORDED_EXECUTION: Asks = Asks::Reads(&["clickhouse.recorded-execution"]);
@@ -25,4 +25,57 @@ pub const QUESTIONS: Questions = Questions {
     },
     own: &[ClickHouseIncident::ASKS],
     unasked: &[],
+    opened_by: &[
+        (Opener::Read("clickhouse.activity"), &["LongRequest"]),
+        (
+            Opener::Read("clickhouse.node-health"),
+            &["SustainedCpu", "LowMemoryHeadroom", "GrowingMergeQueue", "GlobalWorkerQueueDelay"],
+        ),
+        (
+            Opener::Read("clickhouse.operational"),
+            &[
+                "HeavyStatement",
+                "MemoryLimit",
+                "PartsLimit",
+                "ConcurrencyLimit",
+                "TaskSchedulingFailure",
+                "DeadlockAvoided",
+                "Timeout",
+                "DiskSpace",
+                "Keeper",
+                "RejectedQuery",
+                "QueryLimit",
+                "ReplicaUnavailable",
+                "NetworkFailure",
+                "ReadOnlyWrite",
+                "MutationFailure",
+                "ReplicaReadOnly",
+                "ReplicaSessionExpired",
+                "ReplicationRetry",
+                "DistributedSendBlocked",
+                "ReplicaDelay",
+                "AsyncInsertFailure",
+                "MaterializedViewFailure",
+                "SlowMaterializedView",
+                "DistributedQueryRegression",
+                "ExternalSort",
+                "ExternalAggregation",
+                "ExternalJoin",
+                "ExternalDistinct",
+                "ExternalSet",
+                "PackedPartWriterSpill",
+                "MemoryOvercommitWait",
+                "WorkerQueueWait",
+                "CpuSlotWait",
+                "ThreadPoolLockWait",
+                "ReadWriteLockWait",
+            ],
+        ),
+        (Opener::Nothing { reason: "ClickHouse has no row locks." }, &["LockWait", "Deadlock"]),
+        (Opener::Nothing { reason: "ClickHouse doesn't show that a query waits for its client." }, &["ClientWait"]),
+        (
+            Opener::Nothing { reason: "ClickHouse's query log says for each kind of failure which runs had it." },
+            &["LoggedFailure", "FailingStatement"],
+        ),
+    ],
 };

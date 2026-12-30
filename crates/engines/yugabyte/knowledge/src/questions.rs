@@ -1,6 +1,6 @@
 //! What YugabyteDB is asked about a case, and which of its reads no case asks for.
 use crate::diagnostic_incident::YugabyteDiagnosticIncident;
-use culprit_protocol::recipes::{Asks, Questions, SharedTrigger};
+use culprit_protocol::recipes::{Asks, Opener, Questions, SharedTrigger};
 
 /// What a host registers for YugabyteDB.
 pub const QUESTIONS: Questions = Questions {
@@ -33,5 +33,18 @@ pub const QUESTIONS: Questions = Questions {
                 "yugabyte.statistics",
             ],
         ),
+    ],
+    opened_by: &[
+        (Opener::Read("yugabyte.activity"), &["LockWait", "LongRequest", "ClientWait"]),
+        (Opener::Read("yugabyte.statement-counters"), &["HeavyStatement"]),
+        (
+            Opener::Read("yugabyte.operational"),
+            &["YsqlStorageWait", "TserverMemoryLimit", "TempFileLimit", "YsqlTermination"],
+        ),
+        (
+            Opener::Nothing { reason: "Culprit doesn't read the log of a YugabyteDB node." },
+            &["Deadlock", "LoggedFailure"],
+        ),
+        (Opener::Nothing { reason: "YugabyteDB doesn't count the failed runs of a statement." }, &["FailingStatement"]),
     ],
 };

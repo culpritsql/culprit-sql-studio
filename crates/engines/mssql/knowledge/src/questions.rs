@@ -3,7 +3,7 @@ use crate::{
     diagnostic_incident::MssqlDiagnosticIncident,
     diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
 };
-use culprit_protocol::recipes::{Asks, Questions, SharedTrigger};
+use culprit_protocol::recipes::{Asks, Opener, Questions, SharedTrigger};
 
 const NOT_MEASURED: &str =
     "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.";
@@ -65,5 +65,47 @@ pub const QUESTIONS: Questions = Questions {
                 "mssql.full-text-populations",
             ],
         ),
+    ],
+    opened_by: &[
+        (
+            Opener::Read("mssql.activity"),
+            &[
+                "LockWait",
+                "LongRequest",
+                "ClientWait",
+                "RequestMemory",
+                "CompilationAdmission",
+                "WorkerStarvation",
+                "LogRateGovernance",
+                "PageWait",
+            ],
+        ),
+        (
+            Opener::Read("mssql.instance-activity"),
+            &[
+                "LockWait",
+                "LongRequest",
+                "ClientWait",
+                "RequestMemory",
+                "CompilationAdmission",
+                "WorkerStarvation",
+                "LogRateGovernance",
+                "PageWait",
+            ],
+        ),
+        (Opener::Read("mssql.page-wait-tasks"), &["PageTaskWait"]),
+        (Opener::Read("mssql.deadlock-history"), &["Deadlock"]),
+        (Opener::Read("mssql.system-health-deadlocks"), &["Deadlock"]),
+        (Opener::Read("mssql.query-history"), &["HeavyStatement", "FailingStatement"]),
+        (Opener::Read("mssql.native-failures"), &["LoggedFailure", "ExtendedEvent"]),
+        (Opener::Read("mssql.database-native-failures"), &["LoggedFailure", "ExtendedEvent"]),
+        (Opener::Read("mssql.operational"), &["WorkerQueue"]),
+        (Opener::Read("mssql.shared-operational"), &["WorkerQueue"]),
+        (Opener::Read("mssql.pool-operational"), &["WorkerQueue"]),
+        (Opener::Read("mssql.memory-failures"), &["OutOfMemory"]),
+        (Opener::Read("mssql.cleanup"), &["CleanupBoundary"]),
+        (Opener::Read("mssql.task-space"), &["TemporarySpace"]),
+        (Opener::Read("mssql.replication"), &["MovementSuspended"]),
+        (Opener::Read("mssql.agent-jobs"), &["AgentJobFailed"]),
     ],
 };

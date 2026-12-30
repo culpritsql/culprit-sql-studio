@@ -14,7 +14,7 @@ mod scope;
 #[cfg(test)]
 mod tests;
 pub use approval::BuiltinRecipeSafety;
-pub use asked::{Asks, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
+pub use asked::{Asks, Opener, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
 pub use cost::RecipeCostReceipt;
 pub use execution::RecipeExecutionAdmission;
 pub use read_use::ReadUse;

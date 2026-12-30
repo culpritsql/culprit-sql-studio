@@ -1,6 +1,6 @@
 # What the trial of an incident for one engine finds today. It fails when a gap opens, and also when one closes: then name
 # the guard that notices it, so the gap can't come back.
-hand_edits = 5
+hand_edits = 6
 
 # Shared code learns nothing about it. This has to stay empty.
 [outside]
@@ -11,5 +11,6 @@ incident = "compiler"
 module = "compiler"
 registration = "compiler"
 example = "test of every kind"
+opener = "openers"
 english = "message keys"
 generate = "catalog ownership"
