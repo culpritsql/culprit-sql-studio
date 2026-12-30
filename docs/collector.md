@@ -1828,7 +1828,7 @@ The following investigations can run while a single limit is active. All other r
 | Workers | `mssql.worker-starvation` | `mssql.worker-starvation` |
 | Data reads | No question: a cold read can need disk pages | No question: a cold read can need disk pages |
 | Writes to the log | `mssql.blocking-statements`, `mssql.hyperscale-log-components` | `mssql.current-request-work` |
-| Memory grants | No limit | `mssql.focused-request-memory` |
+| Memory grants | No limit | `mssql.focused-request-memory`, `mssql.blocking` |
 | Memory of the server | No limit | No question: every read needs some of it |
 
 When SQL Server compiles a query, it may refresh system statistics and write to the log. The full lock and

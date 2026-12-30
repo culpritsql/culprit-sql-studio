@@ -45,10 +45,13 @@ impl DeclaredRecipe for BlockingChain {
         limit: CaptureLimit::Source(blocking_budget),
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
-            // Compilation can refresh system statistics and write to the log on a cold server.
+            // The first statements that are compiled make SQL Server bring the statistics of its own catalog up to date, if they
+            // are due: it read all of sys.sysrowsets for that, 14 ms, and made new ones for sys.sysclsobjs. Both are written to
+            // the log of the database. The runs after it wrote nothing.
             data_reads: AtMost(766),
             log_writes: AtMost(242),
-            memory_grants: AtMost(1_456),
+            // Who waits for whom has to be known during a shortage of query memory too, so no statement here sorts or hashes.
+            memory_grants: AtMost(0),
             at_high_cpu: None,
         }),
         repeats: Repeats::WhenAsked,

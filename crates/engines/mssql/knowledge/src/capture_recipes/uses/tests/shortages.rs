@@ -62,7 +62,7 @@ const SHORTAGES: [Shortage; 6] = [
         resource: MemoryGrants,
         says: "Memory grants",
         on_azure: NoLimit,
-        on_own_server: By(&["mssql.focused-request-memory"]),
+        on_own_server: By(&["mssql.focused-request-memory", "mssql.blocking"]),
     },
     Shortage {
         resource: ServerMemory,
