@@ -137,7 +137,9 @@ fn a_busy_server_is_asked_once_a_minute_and_its_pool_catches_up_as_soon_as_it_ha
         let after = turns.iter().filter(|turn| turn.pool == "west" && turn.at >= BUSY.end).collect::<Vec<_>>();
         let back = |target| after.iter().find(|turn| turn.schedule == "deadlocks" && turn.target == target).unwrap().at;
         let (first, second) = (back("0").min(back("1")), back("0").max(back("1")));
-        assert!(first < BUSY.end + 60 + 15, "{case}: {first}");
+        // A restart can interrupt a read of this pool. Then it waits until that has ended for sure, and the poll comes first.
+        let waited = restarts.last().is_some_and(|at| after[0].at == first && first <= at + 200);
+        assert!(first < BUSY.end + 60 + 15 || waited, "{case}: {first}");
         assert!(second <= first + 15, "{case}: {second} after {first}");
         let others = after.iter().filter(|turn| !is_poll(turn)).collect::<Vec<_>>();
         assert!(others[0].at > second, "{case}: {:?} before {second}", others[0]);
@@ -156,9 +158,12 @@ fn a_busy_server_is_asked_once_a_minute_and_its_pool_catches_up_as_soon_as_it_ha
 #[test]
 fn a_busy_database_is_asked_once_a_minute_and_its_neighbour_does_not_wait() {
     let turns = replay(Busy { targets: &["0"], says: Some(Database) }, &[]);
-    // A read that waited for three periods goes out in the place of a try.
-    let tries = starts(&turns, |turn| turn.is_busy);
+    // Also when the poll has waited for three periods itself, so that it goes on although the load is too high.
+    let tries = starts(&turns, |turn| turn.is_busy && (turn.refused || turn.schedule == "deadlocks"));
     assert!(gaps(&tries).all(|gap| (60..=LONGEST_GAP).contains(&gap)), "{tries:?}");
+    // The others go anyway after three periods, and never sooner after the last time.
+    let history = starts(&turns, |turn| turn.is_busy && !turn.refused && turn.schedule == "history");
+    assert!(history.len() >= 2 && gaps(&history).all(|gap| gap >= 3 * 120), "{history:?}");
     let calm = replay(Busy { targets: &[], says: None }, &[]);
     let neighbours = |turns: &[Turn]| starts(turns, |turn| turn.target == "1" && BUSY.contains(&turn.at)).len();
     // One of its polls less, because the tries of the other one also take their time.
@@ -224,11 +229,15 @@ fn a_good_activity_poll_ends_no_rest_and_a_measured_load_ends_only_its_own() {
     while now < 1_000 {
         now = next_start(&scheduler, now);
         let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
-        assert_ne!((&*job.schedule.id, now > 300), ("history", true), "a background read at {now}");
+        // Nothing has room again. A read can only be three periods late.
+        let goes = scheduler.when_busy() == WhenBusy::GoesAnyway;
+        assert!(goes || now <= 300 || job.schedule.id != "history", "a background read at {now}");
         now += 1;
         if job.schedule.id == "live" {
             activity += 1;
             settle(&mut scheduler, &mut state, now, Outcome::Complete, &LoadCheck::default());
+        } else if goes {
+            settle(&mut scheduler, &mut state, now, Outcome::Complete, &still_too_high(Some(Server)));
         } else {
             settle(&mut scheduler, &mut state, now, Outcome::Pressure, &refused_by(Some(Server)));
         }
