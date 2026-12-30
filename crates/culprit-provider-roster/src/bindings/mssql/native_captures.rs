@@ -24,6 +24,7 @@ mod change_feed;
 mod cleanup;
 mod compilation_cost;
 mod current_work;
+mod every_read;
 mod full_text;
 mod history;
 mod holders;

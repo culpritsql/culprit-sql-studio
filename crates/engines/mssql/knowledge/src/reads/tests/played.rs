@@ -307,7 +307,7 @@ async fn rows_are_about_one_object_of_one_process<R: SelectedRead>(server: &Reco
     // time it has to find out that it's Azure.
     let proof = all - statements - 1 + usize::from(azure);
 
-    let has_asked = |view: &str| io.asked.sent.iter().any(|sql| sql.contains(view));
+    let has_asked = |view: &str| io.asked.sent.iter().any(|sent| sent.sql.contains(view));
     assert_eq!(
         [has_asked("sys.dm_db_resource_stats"), has_asked("scheduler_population_rows")],
         [azure, !azure],

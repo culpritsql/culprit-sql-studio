@@ -44,8 +44,10 @@ pub const PORT: u16 = 1433;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Product {
     SqlServer,
-    /// The oldest and the newest one. Only a recording that says so is played on them.
+    /// Other releases than the usual one. A recording is played on them if it says so, or if somebody asks for them.
     SqlServer2012,
+    SqlServer2017,
+    SqlServer2019,
     SqlServer2025,
     ManagedInstance,
     AzureDatabase,
@@ -58,10 +60,26 @@ pub enum Product {
     ElasticPool,
 }
 
+/// Every release that a recording can be played on.
+const RELEASES: [Product; 5] = [
+    Product::SqlServer2012,
+    Product::SqlServer2017,
+    Product::SqlServer2019,
+    Product::SqlServer,
+    Product::SqlServer2025,
+];
+
 impl Product {
+    fn of_release(major: i64) -> Self {
+        let release = RELEASES.into_iter().find(|release| release.major() == major);
+        release.unwrap_or_else(|| panic!("no server has the version {major}"))
+    }
+
     pub const fn edition(self) -> i64 {
         match self {
-            Self::SqlServer | Self::SqlServer2012 | Self::SqlServer2025 => 3,
+            Self::SqlServer | Self::SqlServer2012 | Self::SqlServer2017 | Self::SqlServer2019 | Self::SqlServer2025 => {
+                3
+            }
             Self::AzureDatabase
             | Self::Hyperscale
             | Self::HyperscaleWithoutPageReads
@@ -76,6 +94,8 @@ impl Product {
         match self {
             Self::SqlServer
             | Self::SqlServer2012
+            | Self::SqlServer2017
+            | Self::SqlServer2019
             | Self::SqlServer2025
             | Self::ManagedInstance
             | Self::AzureDatabase
@@ -90,6 +110,8 @@ impl Product {
         match self {
             Self::SqlServer => 16,
             Self::SqlServer2012 => 11,
+            Self::SqlServer2017 => 14,
+            Self::SqlServer2019 => 15,
             Self::SqlServer2025 => 17,
             _ => 12,
         }
@@ -98,22 +120,29 @@ impl Product {
     /// The server that a recording is about. None if it is about another one than this.
     fn of_recording(self, recording: &Answers) -> Option<Self> {
         let Some(major) = recorded_version(recording) else { return Some(self) };
-        let versions = [Self::SqlServer2012, Self::SqlServer, Self::SqlServer2025];
-        let version = versions.into_iter().find(|version| version.major() == major);
-        let version = version.unwrap_or_else(|| panic!("no server has the version {major}"));
-        (self == Self::SqlServer).then_some(version)
+        let release = Self::of_release(major);
+        (self == Self::SqlServer).then_some(release)
     }
 
     /// The one whose rights are declared. SQL Server has called them the same since 2022.
     pub fn with_the_same_rights(self) -> Self {
-        if self == Self::SqlServer2025 { Self::SqlServer } else { self }
+        match self {
+            Self::SqlServer2025 => Self::SqlServer,
+            Self::SqlServer2017 | Self::SqlServer2019 => Self::SqlServer2012,
+            _ => self,
+        }
+    }
+
+    /// A SQL Server, and no service in Azure.
+    pub fn is_own_server(self) -> bool {
+        RELEASES.contains(&self)
     }
 
     /// What the declared rights call it, the most exact name first.
     const fn platforms(self) -> &'static [Platform] {
         match self {
             Self::SqlServer | Self::SqlServer2025 => &[Platform::Since2022],
-            Self::SqlServer2012 => &[Platform::Before2022],
+            Self::SqlServer2012 | Self::SqlServer2017 | Self::SqlServer2019 => &[Platform::Before2022],
             Self::ManagedInstance => &[Platform::ManagedInstance],
             Self::AzureDatabase | Self::Hyperscale | Self::HyperscaleWithoutPageReads | Self::HiddenTier => {
                 &[Platform::Azure]
@@ -321,10 +350,19 @@ fn asked_role(sql: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// A statement as a server got it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sent {
+    pub sql: String,
+    pub parameters: Vec<SqlParameter>,
+    /// How many rows the read takes, for each result that it expects.
+    pub row_limits: Vec<usize>,
+}
+
 /// What a server was asked, and whether it kept something from the login.
 #[derive(Default)]
 pub struct Asked {
-    pub sent: Vec<String>,
+    pub sent: Vec<Sent>,
     pub withheld: bool,
     /// Each statement with its texts.
     questions: Vec<String>,
@@ -348,19 +386,34 @@ impl Recorded {
 
     /// The same for a read that the table doesn't have.
     pub(crate) fn as_tried(read: &CaptureRead, tried: &Tried) -> Vec<Self> {
+        let servers = Self::on_each(read, tried, Product::of_recording);
+        assert!(!servers.is_empty(), "no recording of {} is about a server that it admits", read.id);
+        servers
+    }
+
+    /// The SQL Server of this release, with each recording that isn't about another one. Nobody, if the read never asks a
+    /// SQL Server of its own.
+    pub fn of_release(read: &CaptureRead, major: i64) -> Vec<Self> {
+        let release = Product::of_release(major);
+        Self::on_each(read, Tried::of(read), |product, recording| {
+            let is_about_it = recorded_version(recording).is_none_or(|recorded| recorded == major);
+            (product == Product::SqlServer && is_about_it).then_some(release)
+        })
+    }
+
+    fn on_each(read: &CaptureRead, tried: &Tried, plays: impl Fn(Product, &Answers) -> Option<Product>) -> Vec<Self> {
         let recordings = (tried.recordings)();
         assert!(!recordings.is_empty(), "{} has no recording", read.id);
+        let (recordings, plays) = (&recordings, &plays);
         let servers = admitted(read, tried.parts).into_iter().flat_map(|(product, subject)| {
             recordings.iter().filter_map(move |recording| {
-                let product = product.of_recording(recording)?;
+                let product = plays(product, recording)?;
                 let answer = |(parts, rows): &Answer| (*parts, rows.iter().map(|row| on(product, row)).collect());
                 let answers = recording.iter().map(answer).collect();
                 Some(Self { product, subject: subject.clone(), proofs: proofs(product), answers, parts: tried.parts })
             })
         });
-        let servers: Vec<_> = servers.collect();
-        assert!(!servers.is_empty(), "no recording of {} is about a server that it admits", read.id);
-        servers
+        servers.collect()
     }
 
     /// Each part of what the read declares for this product, which a login can lack alone.
@@ -390,9 +443,9 @@ impl Recorded {
     }
 
     /// Each right that a statement asks for, although the read declares it neither for all of its answer nor for a part.
-    pub fn undeclared(&self, read: &CaptureRead, sent: &[String]) -> Vec<Lacks> {
+    pub fn undeclared(&self, read: &CaptureRead, sent: &[Sent]) -> Vec<Lacks> {
         let has: Vec<_> = self.rights(read).into_iter().map(|lacks| lacks.right).collect();
-        let asked = sent.iter().flat_map(|sql| asked_rights(sql)).map(|(right, _)| asked_for(right));
+        let asked = sent.iter().flat_map(|sent| asked_rights(&sent.sql)).map(|(right, _)| asked_for(right));
         let asked: BTreeSet<_> = asked.filter(|right| !STATE.contains(right) && !has.contains(right)).collect();
         let lacks = |right| Lacks { right, needed: Needed::ByParts(vec![]), has: has.clone() };
         asked.into_iter().map(lacks).collect()
@@ -425,7 +478,7 @@ impl Recorded {
         if sql.contains(LISTS_ITS_IDS) {
             results.iter_mut().for_each(|rows| rows.retain(|row| is_listed(row, parameters)));
         }
-        asked.sent.push(sql.to_owned());
+        asked.sent.push(Sent { sql: sql.to_owned(), parameters: parameters.to_vec(), row_limits: limits.to_vec() });
         let refused = results.iter().any(|rows| is_refusal(rows));
         let withheld = lacks.filter(|_| !refused).and_then(|lacks| {
             let recorded = self.without_right(&question, lacks.right.name()).filter(|_| !proof);

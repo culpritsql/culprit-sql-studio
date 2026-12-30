@@ -17,7 +17,7 @@ mod pool_settings;
 mod query_history;
 mod query_plan;
 mod readable_secondary_recovery;
-mod recorded;
+pub(super) mod recorded;
 mod request_memory;
 mod resources;
 mod scheduled;

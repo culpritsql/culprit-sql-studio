@@ -11,6 +11,44 @@ pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::
     culprit_protocol::confirm_shutdown(reader.close().await, result)
 }
 
+/// One statement of a read, sent as that read sends it. The answer is how many rows each result has.
+pub async fn ask(
+    provider: &crate::MssqlProvider,
+    sent: &scripted::recorded::Sent,
+) -> culprit_model::Result<Vec<usize>> {
+    let mut reader = patient_reader(provider);
+    let parameters = sent.parameters.clone();
+    let result = match sent.row_limits.as_slice() {
+        [rows] => reader.query(&sent.sql, parameters, *rows).await.map(|rows| vec![rows.len()]),
+        results => {
+            let results = reader.query_results(&sent.sql, parameters, results).await;
+            results.map(|results| results.iter().map(Vec::len).collect())
+        }
+    };
+    culprit_protocol::confirm_shutdown(reader.close().await, result.map_err(crate::read::ReadError::into_error))
+}
+
+/// The release of a server, such as 16 for SQL Server 2022, and the number of the database that the provider signs in to.
+pub async fn release_and_database(provider: &crate::MssqlProvider) -> culprit_model::Result<[i64; 2]> {
+    const SQL: &str = "SELECT /* culprit */ CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int) AS major,\
+                       CONVERT(int,DB_ID()) AS own_database";
+    let mut reader = patient_reader(provider);
+    let result = reader.query(SQL, vec![], 1).await.map_err(crate::read::ReadError::into_error);
+    let row = culprit_protocol::confirm_shutdown(reader.close().await, result)?;
+    let number = |name| crate::read::integer(&row[0], name);
+    Ok([number("major")?, number("own_database")?])
+}
+
+/// Whether a statement can be answered at all is another question than how long it takes on a busy machine.
+fn patient_reader(provider: &crate::MssqlProvider) -> crate::read::ReadSession {
+    let budget = culprit_protocol::CollectionBudget {
+        statement_timeout_ms: 30_000,
+        total_timeout_ms: 60_000,
+        ..culprit_protocol::CollectionBudget::ordinary_read()
+    };
+    crate::read::ReadSession::new(provider.pool.clone(), budget)
+}
+
 mod held_statement;
 pub mod replica_script;
 pub use held_statement::HeldStatement;

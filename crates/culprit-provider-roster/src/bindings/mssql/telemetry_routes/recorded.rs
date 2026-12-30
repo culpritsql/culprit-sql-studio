@@ -5,10 +5,10 @@ mod parts;
 
 use super::{scheduled::capture, *};
 use crate::mssql::MssqlFact;
-use asked::request;
+use asked::{request, request_if_any};
 use culprit_core::facts::EngineFact;
 use culprit_model::{
-    Error, Source, SourceState, StateSourceCoverage,
+    Error, ErrorCode, Source, SourceState, StateSourceCoverage,
     coverage::MissingRight,
     error::{DatabaseFailure, SourceRefusal},
 };
@@ -23,7 +23,7 @@ use culprit_mssql::{
 };
 use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
-    native_test_support::scripted::recorded::{Asked, Lacks, Needed, Product, Recorded, provider},
+    native_test_support::scripted::recorded::{Asked, Lacks, Needed, Product, Recorded, Sent, provider},
 };
 use culprit_protocol::{
     DefinitionFields, RecipePurpose, SampleHistoryHeader,
@@ -114,9 +114,37 @@ fn recorded() -> impl Iterator<Item = (&'static CaptureRead, Vec<Recorded>)> {
     DECLARED.iter().map(|read| (read, Recorded::of(read)))
 }
 
+/// The statements that every read sends to a SQL Server of this release while its recordings are played, each with the values
+/// of a recording and with the reads that send it. Some are for a login that lacks a right.
+pub(in crate::bindings::mssql) async fn statements_for(major: i64) -> Vec<(Sent, BTreeSet<&'static str>)> {
+    let mut statements = Vec::<(Sent, BTreeSet<_>)>::new();
+    for read in DECLARED {
+        let servers = Recorded::of_release(read, major);
+        for (server, opened_by) in opened(read, &servers) {
+            let request = match request_if_any(read, server).await {
+                // The read that this question starts from has no answer on this release, so nobody ever asks it there.
+                Err(error) if error.code == ErrorCode::Unsupported => continue,
+                request => request.unwrap_or_else(|error| panic!("{} on {:?}: {error:?}", read.id, server.product)),
+            };
+            let lacks = server.rights(read);
+            for lacks in std::iter::once(None).chain(lacks.iter().map(Some)) {
+                for sent in play(read, &request, (server, opened_by), lacks).await.asked.sent {
+                    match statements.iter_mut().find(|(known, _)| *known == sent) {
+                        Some((_, reads)) => _ = reads.insert(read.id),
+                        None => statements.push((sent, BTreeSet::from([read.id]))),
+                    }
+                }
+            }
+        }
+    }
+    statements
+}
+
 /// The sources of an answer. A read of sessions has one. A history that says nothing about its source has all that it was
 /// asked for.
-fn sources(capture: &CollectionDescription) -> Vec<(&str, Option<&StateSourceCoverage>)> {
+pub(in crate::bindings::mssql) fn sources(
+    capture: &CollectionDescription,
+) -> Vec<(&str, Option<&StateSourceCoverage>)> {
     fn named(source: &StateSourceCoverage) -> (&str, Option<&StateSourceCoverage>) {
         (source.source.as_str(), Some(source))
     }
@@ -167,7 +195,7 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             for lacks in &server.rights(read) {
                 asked.extend(play(read, &request, (server, opened_by), Some(lacks)).await.asked.sent);
             }
-            let asked: Vec<_> = asked.iter().map(|sql| as_declared(sql)).collect();
+            let asked: Vec<_> = asked.iter().map(|sent| as_declared(&sent.sql)).collect();
             for statement in asked.iter().filter(|statement| !declared.contains(statement)) {
                 wrong.push(format!("{on} gets a statement that isn't declared:\n{statement}"));
             }
@@ -227,6 +255,30 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
     wrong.extend(decisions.broken(DECLARED.iter().map(|read| read.id)));
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
+
+/// A live test sends the statements for the release of its server. None may be missing there that a recording sends to a SQL
+/// Server of its own.
+#[tokio::test]
+async fn a_live_server_gets_every_statement_that_is_for_a_sql_server_of_its_own() {
+    let mut live = BTreeSet::new();
+    for major in LIVE_RELEASES {
+        let statements = statements_for(major).await;
+        live.extend(statements.into_iter().map(|(sent, _)| as_declared(&sent.sql)));
+    }
+    let mut missing = Vec::new();
+    for (read, servers) in recorded() {
+        for server in servers.iter().filter(|server| server.product.is_own_server()) {
+            let request = request(read, server).await;
+            let sent = play(read, &request, (server, OpenedBy::Somebody), None).await.asked.sent;
+            let unseen = sent.iter().map(|sent| as_declared(&sent.sql)).filter(|sql| !live.contains(sql));
+            missing.extend(unseen.map(|sql| format!("{} on {:?}:\n{sql}", read.id, server.product)));
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n\n"));
+}
+
+/// The releases of the servers that the live jobs start.
+const LIVE_RELEASES: [i64; 4] = [14, 15, 16, 17];
 
 /// Its snapshot names only the sources of its own platform, so its servers report them together.
 const REPORTS_BY_PLATFORM: &str = "mssql.replication";

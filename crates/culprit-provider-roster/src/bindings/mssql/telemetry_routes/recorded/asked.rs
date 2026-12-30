@@ -14,6 +14,14 @@ use culprit_protocol::DatasetFields;
 
 /// What a collector without a budget of its own asks this read.
 pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> CollectionRequest {
+    let request = request_if_any(read, server).await;
+    request.unwrap_or_else(|error| {
+        panic!("{} on {:?}: the recording leads to no question: {error:?}", read.id, server.product)
+    })
+}
+
+/// The same for a server of which a case may not get as far as this question.
+pub(super) async fn request_if_any(read: &CaptureRead, server: &Recorded) -> culprit_model::Result<CollectionRequest> {
     let recipe = crate::mssql::declaration().recipes.into_iter().find(|recipe| recipe.id == read.id).unwrap();
     let subject = server.subject.clone();
     let mut request = match (read.selects, read.reader()) {
@@ -25,10 +33,10 @@ pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> Collection
             | Selects::CurrentRequestWork
             | Selects::Dataset(DatasetFields::ReadableSecondaryRecovery),
             _,
-        ) => asked_after_a_poll(&recipe, server).await,
+        ) => asked_after_a_poll(&recipe, server).await?,
         // Somebody can also ask for the plans of all statements.
         (Selects::Dataset(DatasetFields::RetainedPlans), _) if server.has_a_poll() => {
-            asked_after_a_poll(&recipe, server).await
+            asked_after_a_poll(&recipe, server).await?
         }
         (Selects::Dataset(DatasetFields::Native(MssqlDataset::QueryCompilation)), _) if server.has_a_poll() => {
             let mut case = OwnedCaptures::new(provider(server, None).0).unwrap();
@@ -39,7 +47,7 @@ pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> Collection
         _ => scheduled::request(&recipe, subject),
     };
     request.budget.page_rows = server.page_rows().unwrap_or(request.budget.page_rows);
-    request
+    Ok(request)
 }
 
 struct Question<'a> {
@@ -67,16 +75,13 @@ impl ReadVisitor for Question<'_> {
     }
 }
 
-async fn asked_after_a_poll(recipe: &RecipeDescriptor, server: &Recorded) -> CollectionRequest {
+async fn asked_after_a_poll(recipe: &RecipeDescriptor, server: &Recorded) -> culprit_model::Result<CollectionRequest> {
     let connected = || provider(server, None).0;
     let whole = match &server.subject {
-        CollectionSubject::Shared { .. } => Some(this_server(connected).await.unwrap()),
+        CollectionSubject::Shared { .. } => Some(this_server(connected).await?),
         _ => None,
     };
     let mut case = OwnedCaptures::new(connected()).unwrap();
-    let asked = question(&mut case, recipe, whole.as_ref(), &Value::Null).await;
-    let (subject, selection) = asked.unwrap_or_else(|error| {
-        panic!("{} on {:?}: the recording leads to no question: {error:?}", recipe.id, server.product)
-    });
-    CollectionRequest { subject, selection, budget: CollectionBudget::default().intersection(&recipe.budget) }
+    let (subject, selection) = question(&mut case, recipe, whole.as_ref(), &Value::Null).await?;
+    Ok(CollectionRequest { subject, selection, budget: CollectionBudget::default().intersection(&recipe.budget) })
 }
