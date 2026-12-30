@@ -125,15 +125,33 @@ class Server(postgres.Server):
         self.log, self.from_byte = self.sql("SELECT pg_current_logfile('csvlog')", database="yugabyte"), 0
         self.join_others()
 
+    def cluster(self):
+        """The name that the first node gave to its cluster. The master takes a node that doesn't know it for a read replica."""
+        groups = f"import json, urllib.request as web; print(*json.load(web.urlopen('http://{self.name}:7000/api/v1/tablet-servers')))"
+        return self.inside("python3", "-c", groups, check=True).stdout.strip()
+
     def join_others(self):
-        """Other nodes in the same container. They only store, because a node asks the others for their processor and memory without SQL."""
+        """Other nodes in the same container. They only store, because a node asks the others for their processor and memory without SQL.
+        Each has a rack of its own, so new tables stay on the first one."""
+        if self.size["nodes"] == 1:
+            return
+        cluster = self.cluster()
         for i in range(2, self.size["nodes"] + 1):
             address, folder = f"127.0.0.{i}", f"/tmp/node{i}"
             self.inside("sh", "-ec", f"mkdir -p {folder}; {HOME}/bin/yb-tserver --tserver_master_addrs={self.name}:7100 --fs_data_dirs={folder} "
                         f"--log_dir={folder} --rpc_bind_addresses={address}:9100 --server_broadcast_addresses={address}:9100 --webserver_interface={address} "
-                        "--webserver_port=9000 --enable_ysql=false --start_cql_proxy=false --start_redis_proxy=false --memory_limit_hard_bytes=134217728 "
+                        f"--webserver_port=9000 --placement_uuid={cluster} --placement_zone=rack{i} --enable_ysql=false --start_cql_proxy=false "
+                        "--start_redis_proxy=false --memory_limit_hard_bytes=134217728 "
                         f"> {folder}/said 2>&1 &", check=True)
-        self.wait_for(lambda: self.sql("SELECT count(*) FROM yb_servers()", database="yugabyte") == str(self.size["nodes"]), "all nodes")
+        self.wait_for_all_nodes()
+
+    def wait_for_all_nodes(self):
+        """A read replica never leads a tablet, so with one among them this isn't the cluster that the numbers are about."""
+        kinds = lambda: self.sql("SELECT node_type || ' ' || count(*) FROM yb_servers() GROUP BY node_type ORDER BY 1", database="yugabyte")
+        try:
+            self.wait_for(lambda: kinds() == f"primary {self.size['nodes']}", "all nodes")
+        except TimeoutError as error:
+            raise TimeoutError(f"{error}: the cluster has {kinds()}") from None
 
     def grow(self):
         """Bring the server to its size. One storage unit has all tables, or each of them would need two of its own."""

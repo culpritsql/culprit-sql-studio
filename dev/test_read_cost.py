@@ -230,10 +230,21 @@ class YugabyteDB(unittest.TestCase):
 
     def test_each_other_node_has_an_address_of_its_own(self):
         server = yugabyte.Server("an-image", yugabyte.SIZES["cluster"])
-        with patch.object(server, "inside") as inside, patch.object(server, "wait_for"):
+        with patch.object(server, "inside") as inside, patch.object(server, "wait_for"), patch.object(server, "cluster", return_value="its-cluster"):
             server.join_others()
         scripts = [call.args[2] for call in inside.call_args_list]
         self.assertEqual(len({re.search(r"--rpc_bind_addresses=(\S+):9100", script)[1] for script in scripts}), 17)
+        self.assertEqual({re.search(r"--placement_uuid=(\S+)", script)[1] for script in scripts}, {"its-cluster"})
+
+    def test_a_cluster_with_a_read_replica_is_not_measured(self):
+        server = yugabyte.Server("an-image", yugabyte.SIZES["cluster"])
+        for kinds, good in (("primary 18", True), ("primary 1\nread_replica 17", False), ("primary 17", False)):
+            with patch.object(server, "sql", return_value=kinds), patch.object(yugabyte.read_cost, "STARTUP_TIMEOUT_SECONDS", -1):
+                if good:
+                    server.wait_for_all_nodes()
+                else:
+                    with self.assertRaisesRegex(TimeoutError, f"the cluster has {kinds}"):
+                        server.wait_for_all_nodes()
 
     def test_a_node_works_for_others_too_and_only_the_rest_is_the_read_s(self):
         server = yugabyte.Server("an-image", yugabyte.SIZES["small"])
