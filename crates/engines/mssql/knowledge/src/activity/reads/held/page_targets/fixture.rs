@@ -272,6 +272,13 @@ pub fn without_object(header: &NativeRow) -> NativeRow {
     replace(header, &hidden.map(|name| (name, Val::Null)))
 }
 
+/// The same answers for a login that may not see the objects of pages.
+pub fn without_objects(replies: Vec<ReadResult<Vec<NativeRow>>>) -> Vec<ReadResult<Vec<NativeRow>>> {
+    let is_a_page = |row: &NativeRow| row.columns().any(|(name, _)| name == "catalog_object_id");
+    let hide = |row: NativeRow| if is_a_page(&row) { without_object(&row) } else { row };
+    replies.into_iter().map(|reply| reply.map(|rows| rows.into_iter().map(hide).collect())).collect()
+}
+
 /// What one look at a page reads, if its waiter can't be followed to it.
 pub fn one_look(header: NativeRow) -> [ReadResult<Vec<NativeRow>>; 2] {
     [Ok(vec![healthy_resources()]), Ok(vec![header])]

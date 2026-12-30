@@ -116,10 +116,12 @@ impl<Request: RequestObservation> PageWaitWriterCandidate<Request> {
                     && self.plan_identity.is_none())
             && (self.plan.is_available() || self.plan_identity.is_none() && self.binding.is_none())
             && (self.binding.is_none() || self.plan.is_available() && self.plan_identity.is_some())
-            && (!matches!(self.relation, PageWriterRelation::ReadOnlyPlan | PageWriterRelation::OtherTarget)
-                || self.plan.is_available()
-                    && self.plan_identity.is_some()
-                    && self.request.as_ref().is_some_and(|request| request.has_statement()))
+            && (!matches!(
+                self.relation,
+                PageWriterRelation::ReadOnlyPlan | PageWriterRelation::OtherTarget | PageWriterRelation::UnnamedTarget
+            ) || self.plan.is_available()
+                && self.plan_identity.is_some()
+                && self.request.as_ref().is_some_and(|request| request.has_statement()))
     }
 
     fn redact(&mut self) {

@@ -24,6 +24,8 @@ pub enum PageWriterRelation {
     TargetObjectWrite,
     ReadOnlyPlan,
     OtherTarget,
+    /// It writes. The login can't see the name of the page's object, so nobody can tell whether it writes to that one.
+    UnnamedTarget,
     Unsupported,
     Unavailable,
 }

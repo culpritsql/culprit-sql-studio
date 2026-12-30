@@ -15,7 +15,7 @@ impl PageWaitAddress {
             && resource.kind == WaitResourceKind::MemoryPage
             && Self::parse_sql_server_resource(&resource.native.id) == Some(*self)
             && self.matches_header(&target.header)
-            && target.writer_target_key().is_ok()
+            && target.is_identified()
     }
 
     /// Only the coordinates identify the physical page within its separately qualified native source.

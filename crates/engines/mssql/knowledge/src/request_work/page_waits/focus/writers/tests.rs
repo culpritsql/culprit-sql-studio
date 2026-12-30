@@ -5,7 +5,7 @@ use crate::request_work::page_waits::writers::{
     MAX_PAGE_WAIT_WRITE_ACCESSES, MssqlPageWriteAccess, MssqlPageWritePlanProof, NativeWriterObservation,
     PageWaitWriterRequest, PageWriteOperation, PageWriterTargetState,
 };
-use crate::test_support::page_waits::{shared_target, writer as fixture};
+use crate::test_support::page_waits::{hide_object, shared_target, writer as fixture};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner, activity::ACTIVITY_SESSIONS_SOURCE};
@@ -296,6 +296,39 @@ fn proof_node_bound_and_exact_coverage_do_not_silently_drop_writers() {
     let mut missing = row;
     missing.candidates.clear();
     assert!(!focus.accepts_observation(&context, &missing));
+}
+
+/// A login without VIEW DEFINITION reads the header too. Its numbers are enough to ask on, and enough to see a change.
+#[test]
+fn a_page_without_a_name_is_told_by_its_numbers() {
+    let (mut focus, context, mut row) = fixture();
+    let mut named = focus.target.clone();
+    hide_object(&mut focus.target);
+    named.header = focus.target.header.clone();
+    hide_object(row.page.as_mut().unwrap().target.as_mut().unwrap());
+    let candidate = &mut row.candidates[0];
+    (candidate.relation, candidate.binding) = (PageWriterRelation::UnnamedTarget, None);
+    row.focus_key = focus.key().unwrap();
+    assert!(focus.is_valid() && focus.accepts_observation(&context, &row));
+
+    let hidden = &focus.target;
+    assert!(hidden.writer_target_key().is_err() && hidden.is_identified());
+    assert_eq!(hidden.is_still(hidden), Some(true));
+    let right_came_or_went = [hidden.is_still(&named), named.is_still(hidden)];
+    assert_eq!(right_came_or_went, [Some(true); 2], "the numbers are the same, whoever sees the name");
+    let changed = |change: fn(&mut MappedPageTarget)| {
+        let mut later = *hidden.clone();
+        change(&mut later);
+        [later.is_still(hidden), later.is_still(&named)]
+    };
+    assert_eq!(changed(|page| page.header.object_id = Some("129".into())), [Some(false); 2]);
+    assert_eq!(changed(|page| page.header.index_id = Some("2".into())), [Some(false); 2]);
+    assert_eq!(changed(|page| page.header.partition_id = Some("129".into())), [Some(false); 2]);
+    assert_eq!(changed(|page| page.header.allocation_unit_id = Some("129".into())), [Some(false); 2]);
+    assert_eq!(changed(|page| page.header.lsn = Some("00000002:00000030:0002".into())), [Some(true); 2]);
+    assert_eq!(changed(|page| page.header.partition_id = None), [None; 2], "a number is missing");
+    assert_eq!(changed(|page| page.header.page_type = Some(11)), [None; 2], "it maps free space and is of no table");
+    assert_eq!(changed(|page| page.object_lookup = None), [None; 2], "nobody said why it has no name");
 }
 
 #[test]

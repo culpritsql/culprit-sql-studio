@@ -46,7 +46,9 @@ where
     {
         return Err(locate_error!(invalid()));
     }
-    Ok(render_report(focus.page.clone(), focus.key()?, observation, source))
+    let mut report = render_report(focus.page.clone(), focus.key()?, observation, source);
+    report.limitations.extend(super::known_by_numbers(&focus.target, report.target_state));
+    Ok(report)
 }
 
 pub(super) fn contribution_unknown() -> Message {

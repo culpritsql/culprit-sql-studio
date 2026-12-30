@@ -7,6 +7,8 @@ use crate::request_work::page_waits::{
     holders::{PageTaskHolderObservation, PageTaskHolderRelation},
     writers::{PageWaitWriterObservation, PageWriterTargetState},
 };
+use crate::rights;
+use culprit_model::error::SourceRefusal;
 use culprit_mssql_portable::reports::{focus::FocusSourceState, page_writers::PageWriterRelation};
 use culprit_protocol::{
     DiagnosticEvidenceRef, StateSnapshotDescription,
@@ -109,6 +111,13 @@ impl<Row> PageWaitWriterFocus<Row> {
             PageWriterTargetState::ChangedTarget => FocusResult::unresolved(Some(report), Issue::SourceChanged),
             PageWriterTargetState::NoLongerObserved | PageWriterTargetState::Unavailable => {
                 FocusResult::unresolved(Some(report), Issue::EvidenceUnavailable)
+            }
+            // A read of pages never covers the whole server, so this reason has to come before that one.
+            PageWriterTargetState::CurrentMapped
+                if point.candidates.iter().any(|candidate| candidate.relation == PageWriterRelation::UnnamedTarget) =>
+            {
+                let refusal = SourceRefusal::missing_right(rights::DEFINITION);
+                FocusResult::partial(Some(report), Issue::Refused { refusal })
             }
             PageWriterTargetState::CurrentMapped
                 if snapshot.sources.iter().any(|source| !source.complete_scope)

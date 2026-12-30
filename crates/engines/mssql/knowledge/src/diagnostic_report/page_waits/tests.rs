@@ -2,13 +2,14 @@
 use super::*;
 use crate::{
     operations::compiler_receipts::CompilationAdmissionReport,
+    read_sources::activity::PAGE_WAIT_TARGETS,
     request_work::page_waits::{NativePageWait, PageReadOnce, PageWaitObject, PageWaitRecheck},
     test_support::{
         activity::ActivitySource,
-        page_waits::{observation, writer},
+        page_waits::{hide_object, observation, writer},
     },
 };
-use culprit_model::NativeIdentity;
+use culprit_model::{NativeIdentity, StateSourceCoverage};
 use culprit_protocol::own_focus::OwnAnswer;
 
 /// The table of page 42, as one check of the request found it.
@@ -69,6 +70,34 @@ fn only_a_page_that_was_read_after_its_wait_leaves_the_question_open() {
         assert!(page.is_valid());
         assert_eq!(result.mapped_page(&source, &writers.page, &page, vec![]), said);
     }
+}
+
+/// The incident says which right is missing, and not only that something is.
+#[test]
+fn writers_to_a_page_without_a_name_name_the_right_that_shows_it() {
+    let (mut focus, context, mut row) = writer();
+    let read = StateSourceCoverage::observed(PAGE_WAIT_TARGETS.id.into(), 1, false);
+    let moments = [context.observed_from, context.observed_until];
+    let snapshot = StateSnapshotDescription::of_rows((), moments, 1, vec![read]).unwrap();
+    let issue = |focus: &PageWaitWriterFocus<_>, row: &PageWaitWriterObservation<_>| {
+        let receipt = focus.page.clone();
+        let report = MssqlDiagnosticReport::PageWaitWriters {
+            observation: receipt.clone(),
+            page: Box::new(receipt.clone()),
+            candidates: focus.candidates.iter().map(|candidate| candidate.parent.clone()).collect(),
+            blocking_contexts: vec![],
+        };
+        (focus.writer_analysis(&snapshot, Some((&receipt, row))), report)
+    };
+    let (named, report) = issue(&focus, &row);
+    assert_eq!(named, FocusResult::partial(Some(report), Issue::EvidenceUnavailable));
+
+    hide_object(&mut focus.target);
+    hide_object(row.page.as_mut().unwrap().target.as_mut().unwrap());
+    (row.candidates[0].relation, row.candidates[0].binding) = (PageWriterRelation::UnnamedTarget, None);
+    let (unnamed, report) = issue(&focus, &row);
+    let refusal = SourceRefusal::missing_right(rights::DEFINITION);
+    assert_eq!(unnamed, FocusResult::partial(Some(report), Issue::Refused { refusal }));
 }
 
 /// All of them rest on the same row here, so the row alone can't tell which one is about a page. What a page belonged to

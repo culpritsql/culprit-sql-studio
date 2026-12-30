@@ -118,7 +118,7 @@ impl<'a> MappedWait<'a> {
     }
 
     fn matches_target(&self, current: &MappedPageTarget) -> bool {
-        current.writer_target_key().is_ok_and(|key| self.target.writer_target_key().ok() == Some(key))
+        current.is_still(self.target) == Some(true)
     }
 
     fn in_original_database<Request: PageWaitRequest>(&self, page: &PageWaitObservation<Request>) -> bool {

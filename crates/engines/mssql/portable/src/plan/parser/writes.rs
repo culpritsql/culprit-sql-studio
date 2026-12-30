@@ -7,6 +7,11 @@ use std::collections::BTreeSet;
 
 pub struct WriteTarget<'a> {
     pub database: &'a str,
+    /// Missing if the login can't see its name.
+    pub object: Option<WrittenObject<'a>>,
+}
+
+pub struct WrittenObject<'a> {
     pub schema: &'a str,
     pub table: &'a str,
     pub index: Option<&'a str>,
@@ -16,7 +21,16 @@ pub struct WriteTarget<'a> {
 pub enum PlannedWrites {
     ReadOnly,
     OtherTarget,
+    /// It writes to the database of a target without a name, so nobody can tell whether it writes to that one.
+    Unnamed,
     Target(Vec<MssqlPageWriteAccess>),
+}
+
+/// What one operator writes to, compared with the target.
+enum Written {
+    Target,
+    Other,
+    Unnamed,
 }
 
 /// A missing or ambiguous identity, unsupported operator or exceeded bound prevents classification.
@@ -59,7 +73,7 @@ fn classify(
 ) -> Option<PlannedWrites> {
     let mut ids = BTreeSet::new();
     let mut writes = Vec::new();
-    let mut other = false;
+    let (mut other, mut unnamed) = (false, false);
     for relop in query.descendants().filter(|node| node.has_tag_name_local("RelOp")) {
         let id = relop.attribute("NodeId")?.parse::<u32>().ok()?;
         if !ids.insert(id) {
@@ -81,13 +95,11 @@ fn classify(
         if logical != expected {
             return None;
         }
-        if matches_object(relop, target)? {
-            if writes.len() >= maximum {
-                return None;
-            }
-            writes.push(MssqlPageWriteAccess { node_id: id, operation });
-        } else {
-            other = true;
+        match written(relop, target)? {
+            Written::Target if writes.len() >= maximum => return None,
+            Written::Target => writes.push(MssqlPageWriteAccess { node_id: id, operation }),
+            Written::Other => other = true,
+            Written::Unnamed => unnamed = true,
         }
     }
     if ids.is_empty() {
@@ -96,6 +108,9 @@ fn classify(
     if !writes.is_empty() {
         writes.sort_by_key(|access| access.node_id);
         return Some(PlannedWrites::Target(writes));
+    }
+    if unnamed {
+        return Some(PlannedWrites::Unnamed);
     }
     if other {
         return Some(PlannedWrites::OtherTarget);
@@ -116,7 +131,7 @@ fn modifying(value: &str) -> bool {
     value.split_ascii_whitespace().any(|word| matches!(word, "Insert" | "Update" | "Delete" | "Merge"))
 }
 
-fn matches_object(relop: Node<'_, '_>, target: &WriteTarget<'_>) -> Option<bool> {
+fn written(relop: Node<'_, '_>, target: &WriteTarget<'_>) -> Option<Written> {
     let operator = operator_element(relop)?;
     let mut objects = operator.children().filter(|node| node.has_tag_name_local("Object"));
     let object = objects.next()?;
@@ -127,14 +142,18 @@ fn matches_object(relop: Node<'_, '_>, target: &WriteTarget<'_>) -> Option<bool>
     let schema = identifier(object.attribute("Schema")?)?;
     let table = identifier(object.attribute("Table")?)?;
     let index = optional_identifier(object, "Index")?;
-    if database != target.database || schema != target.schema || table != target.table {
-        return Some(false);
+    if database != target.database {
+        return Some(Written::Other);
     }
-    match (target.index, index) {
-        (Some(expected), Some(actual)) => Some(expected == actual),
-        (Some(_), None) => None,
-        (None, actual) => Some(actual.is_none()),
-    }
+    let Some(target) = &target.object else { return Some(Written::Unnamed) };
+    let is_target = schema == target.schema
+        && table == target.table
+        && match (target.index, index) {
+            (Some(expected), Some(actual)) => expected == actual,
+            (Some(_), None) => return None,
+            (None, actual) => actual.is_none(),
+        };
+    Some(if is_target { Written::Target } else { Written::Other })
 }
 
 fn top_level(statement: Node<'_, '_>) -> bool {

@@ -12,7 +12,7 @@ use crate::{
         },
     },
     test_support::{
-        page_waits::{reference, waiting as observation},
+        page_waits::{hide_object, reference, waiting as observation},
         request_memory::access,
         restore_raw_statement,
     },
@@ -204,6 +204,35 @@ fn target_writing_plan_is_actionable_context_without_latch_owner_or_cost_attribu
     for private in ["private-writer-value", "ShowPlanXML"] {
         assert!(!public.contains(private), "{private}");
     }
+}
+
+#[test]
+fn a_login_that_sees_no_names_learns_who_writes_and_which_right_names_the_table() {
+    let (mut focus, context, mut row) = fixture();
+    hide_object(&mut focus.target);
+    hide_object(row.page.as_mut().unwrap().target.as_mut().unwrap());
+    let candidate = &mut row.candidates[0];
+    (candidate.relation, candidate.binding) = (PageWriterRelation::UnnamedTarget, None);
+    row.focus_key = focus.key().unwrap();
+    let outcome = source(SourceState::Partial);
+    let report = explain_writers(&focus, &context, Some(&row), Some(&outcome), access().resolved()).unwrap();
+    let unknown = "Statements that write: 1. Original requests checked: 1. It isn't known which of them write to the page's \
+        table, because the login can't see its name.";
+    assert!(report.summary.ends_with(unknown), "{}", report.summary);
+    let entry = &report.entries[0];
+    assert_eq!(entry.explanation, t!("view.page_writers.relation.unnamed"));
+    assert!(entry.sql.as_ref().unwrap().is_available());
+    let lookup = focus.target.object_lookup.as_ref().unwrap();
+    let limits: Vec<_> = report.limitations.iter().map(|text| text.as_str()).collect();
+    let numbers = limits.iter().find(|text| text.starts_with("Culprit recognized the page by its numbers")).unwrap();
+    let header = &focus.target.header;
+    assert!(
+        numbers.contains(header.object_id.as_deref().unwrap()) && numbers.contains(header.index_id.as_deref().unwrap())
+    );
+    assert!(
+        limits.iter().any(|text| text.contains(&*lookup.command) && text.contains("VIEW DEFINITION")),
+        "{limits:?}"
+    );
 }
 
 #[test]

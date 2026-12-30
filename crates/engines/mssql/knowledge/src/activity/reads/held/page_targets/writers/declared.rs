@@ -31,16 +31,15 @@ use culprit_protocol::{
     saved_scan::ScanUse,
 };
 
-/// The question names the object of the page. Without the right to see it, nobody can tell whether the page still belongs to it,
-/// so nobody asks what the others run.
+/// The page still belongs to the object with the same number, and which statements write is known all the same. Whether they
+/// write to this object needs its name. If the question has none either, their relation is
+/// [`PageWriterRelation::UnnamedTarget`](culprit_mssql_portable::reports::page_writers::PageWriterRelation::UnnamedTarget).
 const PAGE: PartWithRights = PartWithRights {
     lacks: &[
         Lacking::Field("object"),
         Lacking::Field("object_lookup"),
         Lacking::Field("kind"),
         Lacking::Field("index_operations"),
-        Lacking::Field("target_state"),
-        Lacking::Field("candidates"),
     ],
     ..OBJECTS
 };
@@ -51,7 +50,7 @@ pub struct PageWaitWriters;
 impl DeclaredRecipe for PageWaitWriters {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-page-wait-writers"),
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],

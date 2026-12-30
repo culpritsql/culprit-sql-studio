@@ -335,6 +335,16 @@ pub fn identified_request() -> ActivityRequestFocus<MssqlActivityPoint> {
 }
 
 /// Session 43 inserts into the index whose page session 42 waits for.
+/// The same page for a login that may not see its object. Only all of its numbers together tell it apart from others.
+pub fn hide_object(target: &mut MappedPageTarget) {
+    target.header.partition_id.get_or_insert_with(|| "72057594000000002".into());
+    target.header.allocation_unit_id.get_or_insert_with(|| "72057594000000001".into());
+    let id = target.header.object_id.clone().unwrap();
+    target.object = None;
+    target.object_lookup = Some(crate::request_work::object_lookup(id, target.header.database_id));
+    target.kind = PageWaitTargetKind::Unclassified;
+}
+
 pub fn writer() -> (PageWaitWriterFocus<MssqlActivityPoint>, NativeReadContext, NativeWriterObservation) {
     let mut page = observation();
     let target = page.target.as_mut().unwrap();

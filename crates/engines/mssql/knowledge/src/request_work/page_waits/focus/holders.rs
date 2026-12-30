@@ -9,7 +9,7 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
         self.task_wait.as_ref().is_some_and(|task| task.resource.kind == WaitResourceKind::MemoryPage)
             && target.database().is_some()
             && self.resolution == PageWaitResolution::ObservedAtBothBounds
-            && self.target.as_ref().is_some_and(|target| target.writer_target_key().is_ok())
+            && self.target.as_ref().is_some_and(|target| target.is_identified())
     }
 }
 
@@ -70,7 +70,7 @@ impl TaskSelection<'_> {
     }
 
     fn changed_target(&self, current: &MappedPageTarget) -> bool {
-        current.writer_target_key().is_ok_and(|key| self.wait.target.writer_target_key().ok() != Some(key))
+        current.is_still(self.wait.target) == Some(false)
     }
 
     fn matches_current_page<Request: PageWaitRequest>(&self, row: &PageTaskHolderObservation<Request>) -> bool {

@@ -14,8 +14,9 @@ use culprit_model::{
     Error, Result, SourceOutcome, SourceState, format, key, locate_error, t, wait_resources::WaitResourceKind,
 };
 
+use super::writers::PageWriterTargetState;
 use super::{
-    MAX_PAGE_WAIT_OBSERVATIONS, MssqlPageTaskWait, PageIndexOperationRelation, PageIndexOperations,
+    MAX_PAGE_WAIT_OBSERVATIONS, MappedPageTarget, MssqlPageTaskWait, PageIndexOperationRelation, PageIndexOperations,
     PageTargetIdentityBasis, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
     PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, busy_page::PageContent,
 };
@@ -457,6 +458,23 @@ fn object_detail(object: &culprit_mssql_portable::reports::page_waits::PageWaitO
 /// What a login learns that may not see the object of the page.
 fn unnamed_object(lookup: &NameLookup) -> [Message; 2] {
     [message!("view.page_waits.page.unknown"), how_to_find_the_name(lookup)]
+}
+
+/// How anybody knew that it's still the same page, if the login sees no more of its object than its number.
+fn known_by_numbers(
+    target: &MappedPageTarget,
+    found: Option<PageWriterTargetState>,
+) -> impl Iterator<Item = ReportText> {
+    let said = target.object_lookup.as_ref().filter(|_| found == Some(PageWriterTargetState::CurrentMapped));
+    let said = said.and_then(|lookup| {
+        let numbers = message!(
+            "view.page_waits.page.numbers",
+            object = MessageValue::Digits(target.header.object_id.as_deref()?.into()),
+            index = MessageValue::Digits(target.header.index_id.as_deref()?.into())
+        );
+        Some([numbers, how_to_find_the_name(lookup)])
+    });
+    said.into_iter().flatten().map(ReportText::from)
 }
 
 fn kind_message(kind: PageWaitTargetKind) -> &'static str {

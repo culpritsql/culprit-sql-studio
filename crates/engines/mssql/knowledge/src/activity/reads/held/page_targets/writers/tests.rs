@@ -1,7 +1,7 @@
 use super::fixture::{STATEMENT, payload, plan_xml, replies, write_plan};
 use super::*;
 use crate::activity::reads::held::page_targets::fixture::{
-    context, header, page_wait, participant, reader, successful_replies,
+    context, header, page_wait, participant, reader, successful_replies, without_objects,
 };
 use crate::activity::reads::held::page_targets::writers::plan;
 use crate::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation, PageWriterTargetState};
@@ -9,6 +9,7 @@ use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
+use crate::test_support::page_waits::hide_object;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{CaptureIdentity, CaptureRevision, Result};
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
@@ -102,6 +103,21 @@ async fn writer_investigation_reads_only_original_handles_and_keeps_waiters_sepa
     assert_eq!(owner.query_count(), 17);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     assert_eq!(owner.session().closed, 1);
+}
+
+#[tokio::test]
+async fn a_login_that_sees_no_objects_learns_who_writes_but_not_whether_to_this_page() {
+    let mut focus = writer_lookup().await;
+    hide_object(&mut focus.target);
+    let mut owner = reader(without_objects(replies()));
+    let observation = owner.read_page_wait_writers(&focus, native_wire_size).await.unwrap().read.observation;
+    assert!(observation.is_valid());
+    assert_eq!(observation.target_state, PageWriterTargetState::CurrentMapped);
+    let writer = &observation.candidates[0];
+    assert_eq!((writer.relation, &writer.binding), (PageWriterRelation::UnnamedTarget, &None));
+    assert!(writer.plan.is_available() && writer.request.as_ref().unwrap().statement.is_available());
+    assert!(observation.page.unwrap().target.unwrap().object_lookup.is_some(), "the answer names the right");
+    assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]

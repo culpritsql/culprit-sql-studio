@@ -28,7 +28,7 @@ mod statement_input;
 mod statistics;
 mod writes;
 pub use resource_need::{KeepingStep, ResourceNeed, resource_need};
-pub use writes::{PlannedWrites, WriteTarget, planned_writes};
+pub use writes::{PlannedWrites, WriteTarget, WrittenObject, planned_writes};
 
 #[cfg(any(feature = "native-profile", test))]
 pub use parameters::restore as restore_parameter_context;

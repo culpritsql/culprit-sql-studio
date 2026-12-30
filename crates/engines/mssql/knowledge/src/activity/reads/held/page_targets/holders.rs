@@ -237,15 +237,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(invalid_data());
         }
         let current = mapped_target(&guard.0, header)?;
-        let Ok(key) = current.writer_target_key() else {
-            return Ok((PageWriterTargetState::Unavailable, Some(current), header.observed_at.clone()));
-        };
-        let state = if focus.target.writer_target_key()? == key {
-            PageWriterTargetState::CurrentMapped
-        } else {
-            PageWriterTargetState::ChangedTarget
-        };
-        Ok((state, Some(current), header.observed_at.clone()))
+        Ok((current.state_since(&focus.target), Some(current), header.observed_at.clone()))
     }
 }
 
@@ -282,11 +274,7 @@ fn validate_original_context(focus: &HolderLookup, initial: &context::LookupCont
 fn target_state(focus: &HolderLookup, page: Option<&NativePageWait>) -> PageWriterTargetState {
     let Some(page) = page else { return PageWriterTargetState::NoLongerObserved };
     let Some(target) = &page.target else { return PageWriterTargetState::Unavailable };
-    match target.writer_target_key() {
-        Ok(key) if focus.target.writer_target_key().as_ref().ok() == Some(&key) => PageWriterTargetState::CurrentMapped,
-        Ok(_) => PageWriterTargetState::ChangedTarget,
-        Err(_) => PageWriterTargetState::Unavailable,
-    }
+    target.state_since(&focus.target)
 }
 
 fn final_target_state(mapped: PageWriterTargetState, check: &PageWaitRecheck) -> PageWriterTargetState {

@@ -1,7 +1,7 @@
 use super::fixture::{point, replies, task_row};
 use super::*;
 use crate::activity::reads::held::fixture::metadata;
-use crate::activity::reads::held::page_targets::fixture::{context, header, reader};
+use crate::activity::reads::held::page_targets::fixture::{context, header, reader, without_objects};
 use crate::request_work::page_waits::holders::PageTaskHolderRelation;
 use crate::request_work::page_waits::writers::PageWriterTargetState;
 use crate::request_work::page_waits::{MappedPageIdentity, PageWaitRelation, PageWaitRequestState, PageWaitResolution};
@@ -9,6 +9,7 @@ use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
+use crate::test_support::page_waits::hide_object;
 use culprit_model::Result;
 use culprit_model::time::ObservationBounds;
 use culprit_protocol::request_work::RequestOrigin;
@@ -261,6 +262,31 @@ async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamp
     assert_eq!(bounded.page_bytes, 1024);
     assert_eq!(bounded.max_sql_bytes, 1024);
     assert_eq!(bounded_budget(&CollectionBudget::upper_limits()).max_queries, 28);
+}
+
+#[tokio::test]
+async fn a_login_that_sees_no_objects_still_learns_who_holds_the_page() {
+    let mut focus = holder_lookup().await;
+    hide_object(&mut focus.target);
+    let mut native = reader(without_objects(replies()));
+    let observation = native.read_page_task_holders(&focus, native_wire_size).await.unwrap().read.observation;
+    assert!(observation.is_valid());
+    assert_eq!(observation.target_state, PageWriterTargetState::CurrentMapped);
+    for point in [&observation.before, &observation.after] {
+        assert_eq!(point.holder.relation, PageTaskHolderRelation::QualifiedRequest);
+        assert!(point.holder.request.as_ref().unwrap().statement.is_available());
+    }
+    assert!(observation.final_target.unwrap().target.object_lookup.is_some(), "the answer names the right");
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+
+    let mut moved = without_objects(replies());
+    for row in moved[12].as_mut().unwrap() {
+        *row = replace(row, &[("object_id", Val::Int(9007200))]);
+    }
+    let mut native = reader(moved);
+    let observation = native.read_page_task_holders(&focus, native_wire_size).await.unwrap().read.observation;
+    assert_eq!(observation.target_state, PageWriterTargetState::ChangedTarget, "another object has the page now");
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]

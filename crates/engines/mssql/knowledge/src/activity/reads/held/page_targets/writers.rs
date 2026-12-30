@@ -140,7 +140,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         {
             observation.target_state = PageWriterTargetState::NoLongerObserved;
         } else {
-            observation.target_state = target_state(focus, &current_target);
+            observation.target_state = current_target.state_since(&focus.target);
         }
         observation.observed_until = context.observed_until.clone();
         if observation.target_state == PageWriterTargetState::CurrentMapped {
@@ -298,17 +298,7 @@ fn initial_target_state(focus: &WriterLookup, page: Option<&NativePageWait>) -> 
     }) {
         return PageWriterTargetState::NoLongerObserved;
     }
-    page.target.as_deref().map_or(PageWriterTargetState::Unavailable, |target| target_state(focus, target))
-}
-
-fn target_state(focus: &WriterLookup, target: &MappedPageTarget) -> PageWriterTargetState {
-    match target.writer_target_key() {
-        Err(_) => PageWriterTargetState::Unavailable,
-        Ok(current) if Some(&current) != focus.target.writer_target_key().ok().as_ref() => {
-            PageWriterTargetState::ChangedTarget
-        }
-        Ok(_) => PageWriterTargetState::CurrentMapped,
-    }
+    page.target.as_deref().map_or(PageWriterTargetState::Unavailable, |target| target.state_since(&focus.target))
 }
 
 pub fn unverified(original: &PageWaitWriterRequest) -> WriterCandidate<MssqlActivityPoint> {

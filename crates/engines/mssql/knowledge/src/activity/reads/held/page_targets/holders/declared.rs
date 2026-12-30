@@ -13,8 +13,8 @@ use crate::{
     local_source::Detail,
     read_sources::activity::PAGE_WAIT_TARGETS,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Lacking, NestedTexts, OwnRead, PartWithRights,
-        ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OwnRead, ReadId, ReadRow, Recipe,
+        Repeats, Shared, Texts, WithoutRights,
     },
     request_work::page_waits::holders::PageTaskHolderObservation,
     rights,
@@ -29,36 +29,21 @@ use culprit_protocol::{
     saved_scan::ScanUse,
 };
 
-/// The question names the object of the page. Without the right to see it, nobody can tell whether the page still belongs to it,
-/// so nobody asks what the task runs.
-const PAGE: PartWithRights = PartWithRights {
-    lacks: &[
-        Lacking::Field("object"),
-        Lacking::Field("object_lookup"),
-        Lacking::Field("kind"),
-        Lacking::Field("index_operations"),
-        Lacking::Field("target_state"),
-        Lacking::Field("final_target"),
-        // Nobody asks what the holder runs as long as it isn't sure that the page still belongs to the same object.
-        Lacking::Field("statement"),
-        Lacking::Field("statement_maintenance"),
-    ],
-    ..OBJECTS
-};
-
 /// Which task holds the page that a task waits for.
 pub struct PageTaskHolders;
 
 impl DeclaredRecipe for PageTaskHolders {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-page-task-holders"),
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
         rights: rights::SERVER_STATE,
         without_rights: WithoutRights::Refused,
-        parts: &[MODULE_NAMES, PAGE],
+        // Without the name of the page's object, its number still tells whether the page belongs to the same one. So the holder and
+        // what it runs are known all the same.
+        parts: &[MODULE_NAMES, OBJECTS],
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,

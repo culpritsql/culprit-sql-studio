@@ -10,7 +10,10 @@ use crate::request_work::page_waits::{
     report::{holders::explain_task_holders, incident},
     writers::PageWriterTargetState,
 };
-use crate::{activity::MssqlActivityPoint, test_support::page_waits::reference};
+use crate::{
+    activity::MssqlActivityPoint,
+    test_support::page_waits::{hide_object, reference},
+};
 use culprit_model::{
     NativeIdentity, SourceState,
     derived_diagnosis::DerivedParticipantRole as Role,
@@ -216,6 +219,28 @@ fn native_task_holder_is_an_exact_point_request_without_contribution_or_continuo
     }
     assert_eq!(report.entries[0].investigation, t!("view.page_holders.investigate.request"));
     assert!(!serde_json::to_string(&report).unwrap().contains("private-writer-value"));
+}
+
+/// Without the right nobody can say how the table is called, but who holds its page is known all the same.
+#[test]
+fn a_login_that_sees_no_names_learns_who_held_the_page_and_which_right_names_the_table() {
+    let (mut focus, context, mut row) = fixture();
+    hide_object(&mut focus.target);
+    hide_object(row.page.as_mut().unwrap().target.as_mut().unwrap());
+    hide_object(&mut row.final_target.as_mut().unwrap().target);
+    row.focus_key = focus.key().unwrap();
+    let explained = |row: &NativeHolderObservation| {
+        explain_task_holders(&focus, &context, Some(row), Some(&source(SourceState::Partial))).unwrap()
+    };
+    let report = explained(&row);
+    assert_eq!(report.summary, t!("view.page_holders.summary.same"));
+    let limits: Vec<_> = report.limitations.iter().map(|text| text.as_str()).collect();
+    let [.., numbers, lookup] = limits[..] else { panic!("{limits:?}") };
+    assert!(numbers.starts_with("Culprit recognized the page by its numbers"), "{numbers}");
+    assert!(lookup.contains("VIEW DEFINITION"), "{lookup}");
+    assert!(limits.len() <= crate::presentation::page_task_holders::MAX_HOLDER_LIMITATIONS);
+    row.target_state = PageWriterTargetState::Unavailable;
+    assert!(!explained(&row).limitations.iter().any(|text| text.as_str() == numbers), "it wasn't recognized");
 }
 
 /// Who held the page and for how long somebody had waited for it are measured. Since when it was held isn't.

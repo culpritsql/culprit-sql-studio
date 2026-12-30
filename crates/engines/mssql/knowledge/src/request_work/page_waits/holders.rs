@@ -337,13 +337,10 @@ impl<Request: PageWaitRequest> PageTaskHolderObservation<Request> {
             && (self.target_state != PageWriterTargetState::NoLongerObserved || self.after.original_wait_not_observed())
             && (self.target_state != PageWriterTargetState::CurrentMapped
                 || self.page.as_ref().is_some_and(|page| {
-                    page.target.as_ref().is_some_and(|target| {
-                        target.writer_target_key().is_ok_and(|key| {
-                            self.final_target
-                                .as_ref()
-                                .is_some_and(|check| check.target.writer_target_key().ok() == Some(key))
-                        })
-                    })
+                    page.target
+                        .as_ref()
+                        .zip(self.final_target.as_ref())
+                        .is_some_and(|(target, check)| check.target.is_still(target) == Some(true))
                 }))
     }
 

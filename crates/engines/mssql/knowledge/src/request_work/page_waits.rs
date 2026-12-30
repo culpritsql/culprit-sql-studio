@@ -104,6 +104,7 @@ pub enum PageWaitResolution {
     ReadOnce,
 }
 
+use culprit_mssql_portable::reports::page_holders::PageWriterTargetState;
 pub use culprit_mssql_portable::reports::page_holders::{PageWaitRelation, PageWaitRequestState};
 
 pub trait RequestPageEvidence: Sized {
@@ -348,11 +349,43 @@ impl PageIndexOperations {
     }
 }
 
-pub trait MappedPageIdentity {
+pub trait MappedPageIdentity: Sized {
     fn is_valid(&self) -> bool;
     /// A stable catalog/file relation at checked bounds, not proof of uninterrupted physical page identity.
     /// LSNs and next-page links may change during legitimate writes and do not supply an incarnation.
     fn writer_target_key(&self) -> Result<String>;
+    /// Whether anybody can tell later that the page still belongs to the same table or index.
+    fn is_identified(&self) -> bool;
+    /// Whether the page still belongs to what it belonged to. `None` if nobody can tell.
+    fn is_still(&self, original: &Self) -> Option<bool>;
+    /// The same as the answer to a question about the page says it.
+    fn state_since(&self, original: &Self) -> PageWriterTargetState {
+        match self.is_still(original) {
+            Some(true) => PageWriterTargetState::CurrentMapped,
+            Some(false) => PageWriterTargetState::ChangedTarget,
+            None => PageWriterTargetState::Unavailable,
+        }
+    }
+}
+
+/// What the header of a page says about where it belongs. Everybody who may read a page sees these numbers.
+fn numbers_key(target: &MappedPageTarget) -> Option<String> {
+    let header = &target.header;
+    let belongs_to = (
+        header.object_id.as_deref()?,
+        header.index_id.as_deref()?,
+        header.partition_id.as_deref()?,
+        header.allocation_unit_id.as_deref()?,
+    );
+    let is_of_a_table = matches!(
+        classify_sql_server_page_header(header),
+        PageWaitTargetKind::IndexLeaf | PageWaitTargetKind::IndexBranch | PageWaitTargetKind::HeapData
+    );
+    if !is_of_a_table || !target.is_valid() || !matches!(target.scope, PageTargetScope::RequestDatabase) {
+        return None;
+    }
+    let place = (&target.database, &target.file, header.database_id, header.file_id, header.page_id);
+    hash(&("mssql-page-numbers-v1", place, header.page_type, header.level, belongs_to)).ok()
 }
 
 impl MappedPageIdentity for MappedPageTarget {
@@ -416,6 +449,20 @@ impl MappedPageIdentity for MappedPageTarget {
             &self.header.allocation_unit_id,
             object,
         ))
+    }
+    fn is_identified(&self) -> bool {
+        // Without a name there has to be a reason for it. Otherwise the catalog and the header contradict each other.
+        self.writer_target_key().is_ok() || self.object_lookup.is_some() && numbers_key(self).is_some()
+    }
+    fn is_still(&self, original: &Self) -> Option<bool> {
+        if !self.is_identified() || !original.is_identified() {
+            return None;
+        }
+        // The names and dates of the catalog say more, and a login without VIEW DEFINITION sees neither.
+        match (self.writer_target_key(), original.writer_target_key()) {
+            (Ok(now), Ok(before)) => Some(now == before),
+            _ => Some(numbers_key(self)? == numbers_key(original)?),
+        }
     }
 }
 
