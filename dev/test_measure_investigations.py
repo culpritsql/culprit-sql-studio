@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import measure_investigations as costs
 
@@ -55,6 +55,44 @@ class MeasurementServer(unittest.TestCase):
         with costs.Server("existing", costs.IMAGE):
             self.assertEqual(self.removed(), [])
         self.assertEqual(self.removed(), [])
+
+
+class SchemaLocks(unittest.TestCase):
+    """One read lists them, so its measurement needs sessions that wait for one. They would change the numbers of every other read."""
+
+    def stages(self, reads):
+        """Each stage of a measurement with its reads and the sessions beside them."""
+        beside, seen = [], []
+
+        class Load:
+            def __init__(self, _server, _program, sessions):
+                self.names = [name for name, *_ in sessions]
+
+            def __enter__(self):
+                beside.extend(self.names)
+
+            def __exit__(self, *_):
+                del beside[-len(self.names):]
+
+        def run(_, name, chosen, _rounds, **_options):
+            seen.append((name, {read for read, wanted in chosen.items() if wanted}, set(beside)))
+
+        self.enterContext(patch.object(costs, "Load", Load))
+        self.enterContext(patch.object(costs, "Watch"))
+        self.enterContext(patch.object(costs, "work_per_statement"))
+        self.enterContext(patch.object(costs.time, "sleep"))
+        self.enterContext(patch.object(costs.Stages, "run", run))
+        costs.measure(MagicMock(), None, None, costs.SIZES["small"], reads, 5, True, lambda _: None)
+        return seen
+
+    def test_only_the_read_that_lists_schema_locks_meets_them(self):
+        mine = {name for name, *_ in costs.schema_locks()}
+        met = [(name, reads) for name, reads, beside in self.stages(["mssql.blocking", "mssql.page-writers"]) if beside & mine]
+        self.assertEqual(met, [("schema_locks", {"mssql.blocking"}), ("detail_schema_locks", {"mssql.blocking"})])
+
+    def test_a_measurement_of_other_reads_never_opens_them(self):
+        mine = {name for name, *_ in costs.schema_locks()}
+        self.assertFalse([name for name, _, beside in self.stages(["mssql.page-writers"]) if beside & mine])
 
 
 class RecordedNumbers(unittest.TestCase):

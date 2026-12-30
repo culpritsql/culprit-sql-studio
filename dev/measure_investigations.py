@@ -457,6 +457,14 @@ def compilations():
     return [("measured compiler", 4, "loop", f"{text} OPTION (RECOMPILE)"), ("measured new text", 4, "loop", text)]
 
 
+def schema_locks():
+    """Somebody changes a table that a transaction still uses, and the next request for this table waits behind them. Each one begins
+    after the one before it has its lock."""
+    return [("measured user", 1, "once", "BEGIN TRAN; SELECT COUNT(*) FROM app.hot WITH (HOLDLOCK)"),
+            ("measured change", 1, "once", "WAITFOR DELAY '00:00:01'; ALTER TABLE app.hot REBUILD"),
+            ("measured late", 1, "once", "WAITFOR DELAY '00:00:02'; SELECT COUNT(*) FROM app.hot WITH (NOLOCK)")]
+
+
 def targets(server):
     identity = """(SELECT DB_ID() AS database_id, t.object_id, CONVERT(varchar(40), t.create_date, 126) AS created_without_offset
       FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)"""
@@ -644,8 +652,9 @@ COLD = 2
 def worst(stages):
     """The dearest run of one read at one size, or nothing if it was never sent. A showplan costs time, so the stage that
     records them says nothing about time."""
-    timed = [stage for name, stage in stages.items() if name != "detail" and not name.startswith("rights_")]
-    seen = [*timed, *([stages["detail"]] if "detail" in stages else [])]
+    timed = [stage for name, stage in stages.items() if not name.startswith(("detail", "rights_"))]
+    detailed = [stage for name, stage in stages.items() if name.startswith("detail")]
+    seen = timed + detailed
     asked = [[run for run in stage["runs"] if run["statements"]] for stage in timed]
     cold = [run for own in asked for run in own[:COLD]]
     warm = [run for own in asked for run in own[COLD:]]
@@ -654,11 +663,11 @@ def worst(stages):
         return None
     most = lambda field, of=runs: max((run[field] for run in of), default=0)
     grants = [grant for stage in seen for grant in stage["grants"]]
-    calm = [answer for name, stage in stages.items() if name in ("quiet", "beside", "busy", "calm") for answer in stage["answers"]]
+    calm = [answer for name, stage in stages.items() if name in ("quiet", "beside", "busy", "calm", "schema_locks") for answer in stage["answers"]]
     let_in = [answer for answer in calm if "not_asked" not in answer and not was_refused(answer)]
     used = [stage["workers"] for stage in seen if stage["workers"] is not None]
     # Without the plans of all statements nobody knows whether one of them ran in parallel.
-    all_plans = bool(stages.get("detail", {"plans": 0})["plans"])
+    all_plans = bool(detailed) and all(stage["plans"] for stage in detailed)
     return {"statements": most("statements"), "cpu_ms": round(most("cpu_time") / 1000), "duration_ms": round(most("duration") / 1000),
             "logical_reads": most("logical_reads"), "physical_reads": most("physical_reads", warm), "cold_physical_reads": most("physical_reads", cold),
             "log_bytes": most("log_bytes", warm), "cold_log_bytes": most("log_bytes", cold), "tempdb_log_bytes": most("tempdb_log_bytes"),
@@ -827,6 +836,12 @@ def measure(server, harness, program, size, reads, rounds, measured_rights, keep
             stages.run("rights_quiet", ordinary, 1, login="reader")
         with Load(server, program, light(size)):
             stages.remember(stages.run("beside", ordinary, rounds))
+        # Only one read lists the locks of such a chain. The others never have these sessions beside them.
+        chains = {read: True for read in reads if read == "mssql.blocking"}
+        if chains:
+            with Load(server, program, schema_locks()):
+                stages.run("schema_locks", chains, rounds)
+                stages.run("detail_schema_locks", chains, 1, detail=True)
         with Load(server, program, light(size) + incident()):
             before = server.value(WORK)
             time.sleep(30)
