@@ -12,6 +12,7 @@ mod output_consumer;
 pub use output_consumer::OutputConsumerFixture;
 mod readable_secondary;
 mod row_wait;
+pub mod troubles;
 mod txmeta_interventions;
 #[cfg(debug_assertions)]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> culprit_model::Result<&'static str> {

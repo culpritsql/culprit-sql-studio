@@ -34,7 +34,7 @@ use culprit_mysql_knowledge::{
         session::{QueryRead, Rec, Scope, SessionHost, Target, Value},
         testing::{
             Read,
-            server::{BUSY_APPLICATION, IDLE_SESSION, Moment, READS, Server},
+            server::{BUSY_APPLICATION, IDLE_SESSION, Moment, READS, Server, Troubles},
         },
     },
     resource_discovery::InstanceRead,
@@ -120,7 +120,7 @@ struct Session {
 impl Session {
     fn new(host: &Host, read: u64) -> Self {
         let accounts = ReadMetricsRecorder::with_grammar(host.owner().grammar());
-        Self { server: host.server, sent: Read::with(vec![]), accounts, at: Moment { read, is_over: false } }
+        Self { server: host.server, sent: Read::with(vec![]), accounts, at: Moment::of_read(read) }
     }
 }
 
@@ -130,6 +130,8 @@ impl QueryRead for Session {
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, limit: usize) -> Result<Vec<Rec>> {
         let answer = self.server.answer(sql, self.at);
+        let answer = answer.unwrap_or_else(|| panic!("nobody has said what the server answers to this:\n{sql}"));
+        let answer = if parameters.is_empty() { answer.into_iter().map(Rec::sent_as_text).collect() } else { answer };
         self.sent.replies.push_back(Ok(answer));
         let counted = self.accounts.begin(sql);
         let rows = self.sent.read(sql, parameters, limit).await;
@@ -182,7 +184,7 @@ impl NativePagedCapture for Pages {
         }
     }
     async fn recheck(&mut self) -> Result<SnapshotRecheck<MysqlSettingsFrame>> {
-        self.session.at.is_over = true;
+        self.session.at.millisecond = 800;
         let verified = self.read.recheck(&mut self.session, &self.host).await?;
         if let Some(read) = self.read.remembered().filter(|_| verified.unchanged) {
             self.last.set(read);
@@ -222,7 +224,7 @@ impl<C: InstanceQuery> NativeFrozenCapture for Instance<C> {
         Ok(frame)
     }
     async fn verify(&mut self) -> Result<bool> {
-        self.session.at.is_over = true;
+        self.session.at.millisecond = 800;
         C::verify(&mut self.session, self.context.as_ref().expect("the read is over")).await
     }
     fn query_count(&self) -> u32 {
@@ -297,7 +299,7 @@ async fn the_collector_keeps_the_answer_of_every_read_in_pages_with_and_without_
                 if is_approved && !covered {
                     continue;
                 }
-                let server = Server { version, is_replica, in_trouble: false };
+                let server = Server { version, is_replica, troubles: Troubles::None };
                 let host = Host { server, is_approved };
                 let label = format!("{} on {version}, approved: {is_approved}, replica: {is_replica}", declared.id);
                 let reads = Reads { host, kind: declared.kind, last: LastRead::default() };
@@ -346,7 +348,7 @@ const ONLY_IN: [(&str, Flavor); 4] = [
 #[tokio::test]
 async fn an_open_incident_asks_what_its_engine_declares_for_it() {
     let declared = DECLARED.iter().find(|declared| declared.id == "mysql.group-replication").unwrap();
-    let server = Server { version: "8.4.13", is_replica: false, in_trouble: true };
+    let server = Server { version: "8.4.13", is_replica: false, troubles: Troubles::Every };
     let (request, mut captures) = (request(declared, &server), OwnedCaptures::new().unwrap());
     let reads = Reads { host: Host { server, is_approved: true }, kind: declared.kind, last: LastRead::default() };
     let mut asked = BTreeSet::new();
@@ -390,7 +392,7 @@ fn kinds_of(incidents: &[DiagnosticEpisode]) -> BTreeSet<&'static str> {
 async fn refused_connections_and_a_held_up_purge_name_who_is_responsible() {
     let declared = DECLARED.iter().find(|declared| declared.id == "mysql.operational").unwrap();
     for version in VERSIONS {
-        let server = Server { version, is_replica: false, in_trouble: true };
+        let server = Server { version, is_replica: false, troubles: Troubles::Every };
         let incidents = opened(declared, Host { server, is_approved: false }).await.unwrap();
         let responsible = |incident: &DiagnosticEpisode| {
             let CounterIncidentInterval::Mysql(MysqlChange::Operational(change)) =
@@ -421,7 +423,8 @@ async fn every_trouble_of_a_server_opens_its_incident_and_none_opens_just_below_
         let only = ONLY_IN.iter().find(|(read, _)| read == id).map(|(_, flavor)| *flavor);
         for version in VERSIONS {
             for in_trouble in [true, false] {
-                let server = Server { version, is_replica: false, in_trouble };
+                let troubles = if in_trouble { Troubles::Every } else { Troubles::None };
+                let server = Server { version, is_replica: false, troubles };
                 let is_approved = check_release(declared.approved, server.flavor(), version).is_ok();
                 let opened = opened(declared, Host { server, is_approved }).await;
                 let label = format!("{id} on {version}, in trouble: {in_trouble}");

@@ -36,6 +36,8 @@ mod progress;
 mod read;
 #[cfg(test)]
 mod scripted_server;
+#[cfg(any(test, feature = "native-test-support"))]
+mod scripted_wire;
 use culprit_mysql_knowledge::reads::acquire::recorded;
 mod rows;
 #[cfg(test)]
@@ -44,6 +46,8 @@ mod sessions;
 use culprit_mysql_knowledge::reads::acquire::slowlog;
 pub mod sources;
 mod telemetry;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod troubles;
 
 use std::sync::Arc;
 

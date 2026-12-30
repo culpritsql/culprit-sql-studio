@@ -983,8 +983,8 @@ fn an_approved_read_that_opens_incidents_covers_every_release_that_has_what_it_a
             let (numbers, version) = first.rsplit_once('.').unwrap();
             let suffix = version.trim_start_matches(|letter: char| letter.is_ascii_digit());
             let version: &'static str = format!("{numbers}.99{suffix}").leak();
-            let server = server::Server { version, is_replica: false, in_trouble: false };
-            let answer = server.answer(crate::instance::PLATFORM_SQL, server::Moment::default());
+            let server = server::Server { version, is_replica: false, troubles: server::Troubles::None };
+            let answer = server.answer(crate::instance::PLATFORM_SQL, server::Moment::default()).unwrap();
             let platform = complete(native::instance::platform(&mut Read::with(vec![Ok(answer)]))).unwrap();
             let is_there = match read.kind {
                 Instance(kind) => instance_reads(&platform).contains(&kind),
@@ -994,6 +994,24 @@ fn an_approved_read_that_opens_incidents_covers_every_release_that_has_what_it_a
             assert_eq!(is_approved, is_there, "{id} on {version}, which opens {kinds:?}");
         }
     }
+}
+
+/// Else a read of the scripted server finds nothing, and nobody sees that it's the script that has nothing.
+#[test]
+fn the_scripted_server_answers_every_statement_of_the_reads_that_a_schedule_can_have() {
+    let mut unanswered = std::collections::BTreeMap::<_, BTreeSet<_>>::new();
+    for read in DECLARED.iter().filter(|read| read.purpose == RecipePurpose::Baseline) {
+        for release in measured::EVERY {
+            let version: &'static str = release.first_version().leak();
+            let server = server::Server { version, is_replica: false, troubles: server::Troubles::None };
+            for sql in read.statements(Server { flavor: release.flavor(), version }).unwrap() {
+                if server.answer(&sql, server::Moment::default()).is_none() {
+                    unanswered.entry(sql).or_default().insert(read.id);
+                }
+            }
+        }
+    }
+    assert!(unanswered.is_empty(), "nobody has said what the server answers to {unanswered:#?}");
 }
 
 /// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.

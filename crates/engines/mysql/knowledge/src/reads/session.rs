@@ -236,6 +236,20 @@ impl Rec {
         }
     }
 
+    /// Each column with its value, as a server sends them.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn cells(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.columns.iter().map(String::as_str).zip(&self.values)
+    }
+
+    /// The row as it arrives if its statement has no parameters: then a server sends numbers as text, too.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn sent_as_text(mut self) -> Self {
+        let numbers = self.values.iter_mut().filter(|value| !matches!(value, Value::Null | Value::Bytes(_)));
+        numbers.for_each(|value| *value = value_text(value).into());
+        self
+    }
+
     /// A server sends only the columns that a query selects. Commands such as `SHOW` name their columns themselves.
     #[cfg(any(test, feature = "native-test-support"))]
     pub fn selected_by(mut self, sql: &str) -> Self {

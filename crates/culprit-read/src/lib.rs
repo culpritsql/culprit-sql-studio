@@ -31,6 +31,8 @@ mod read_time;
 pub use read_time::ReadTime;
 #[cfg(any(test, feature = "test-support"))]
 pub use read_time::slow_record;
+#[cfg(any(test, feature = "test-support"))]
+pub mod scripted_trouble;
 #[cfg(test)]
 mod session;
 mod settle;

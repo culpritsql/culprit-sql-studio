@@ -1,0 +1,262 @@
+//! The kinds of incidents that a read of MySQL or MariaDB opens, each with a server that has its trouble. A test of the whole
+//! collector causes them all.
+use crate::{
+    read::AUTOCOMMIT,
+    scripted_wire::{self, Wire},
+};
+use culprit_model::SharedResourceIdentity;
+use culprit_mysql_knowledge::{
+    instance,
+    reads::{
+        session::Rec,
+        testing::server::{Moment, Server, Troubles},
+    },
+};
+use culprit_protocol::CollectionSubject;
+use culprit_read::scripted_trouble::{self, Clock, HeldClock, Running, Trouble, UnknownStatements};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{net::TcpListener, task::JoinHandle};
+
+mod asked;
+pub use asked::asks_of_release;
+
+/// The newest release of each product that the reads have numbers for. The others differ in statements and answers, not in
+/// the way through the collector, and a test of the reads goes through all of them.
+const MYSQL: &str = "8.4.13";
+const MARIADB: &str = "11.8.9-MariaDB-ubu2404";
+const MINUTE: Duration = Duration::from_secs(60);
+const HOUR: Duration = Duration::from_secs(3_600);
+/// What a statement did in an hour is compared with the three hours before, and three quiet ones end it. The first and the
+/// last of them have to be read in full.
+const ONE_OF_SEVEN_HOURS: [Duration; 3] =
+    [Duration::from_secs(3 * 3_600 + 600), HOUR, Duration::from_secs(3 * 3_600 + 600)];
+/// How long a server has run when its trouble begins.
+const UP_BEFORE: u64 = 7_300;
+const SYNTAX_ERROR: u16 = 1064;
+
+pub fn troubles() -> Vec<Trouble> {
+    vec![
+        Trouble {
+            title: "Channel orders has a stopped applier. Its last SQL error was 1062.",
+            who: &["The channel and its error are known. Which change or setting led to the error isn't confirmed."],
+            ..trouble("ChannelStopped", "mysql.replication", MYSQL)
+        },
+        Trouble {
+            title: "Query digest 123456789abcdef0123456789abcdef0 recorded 40 ms per call, up from 1 ms",
+            who: &["SELECT `name` FROM `orders` WHERE `id` = ?"],
+            ..trouble("MysqlDigestRegression", "mysql.statement-counters", MYSQL)
+        },
+        Trouble {
+            title: "One statement had ",
+            who: &["This statement is responsible.\n\nUPDATE `orders` SET `state` = ? WHERE `id` = ?"],
+            stages: ONE_OF_SEVEN_HOURS,
+            ..trouble("HeavyStatement", "mysql.statement-counters", MYSQL)
+        },
+        Trouble {
+            title: "One statement failed in ",
+            who: &["This statement waited, failed or was slow.\n\nINSERT INTO `orders` ( `id` , `name` ) VALUES (...)"],
+            stages: ONE_OF_SEVEN_HOURS,
+            ..trouble("FailingStatement", "mysql.statement-counters", MYSQL)
+        },
+        of_a_whole_server(Trouble {
+            title: "Failure in the server’s log",
+            who: &[
+                "MY-010584",
+                "The error says what failed. It doesn't say whether the statement, its values or something else",
+            ],
+            ..trouble("LoggedFailure", "mysql.native-failures", MYSQL)
+        }),
+        Trouble {
+            title: "This instance recorded at least 10 connection refusals at its connection limit between",
+            who: &["Setting max_connections is responsible."],
+            ..trouble("ConnectionRefusals", "mysql.operational", MYSQL)
+        },
+        Trouble {
+            title: "InnoDB undo history grew from 1000000 to 1000001 committed undo logs between",
+            who: &["The server counts old row versions. No reading shows the transaction that keeps them."],
+            ..trouble("InnodbPurgeBacklog", "mysql.operational", MYSQL)
+        },
+        Trouble {
+            title: "InnoDB waited for redo-log buffer space 10 times between",
+            who: &["Setting innodb_log_buffer_size is responsible."],
+            ..trouble("InnodbWaits", "mysql.operational", MYSQL)
+        },
+        Trouble {
+            title: "At the captured increment, only 10000 steps remain from the next AUTO_INCREMENT value for shop.orders.id",
+            who: &["shop.orders.id"],
+            // The collector reads them once an hour.
+            stages: [65 * MINUTE; 3],
+            ..trouble("AutoIncrementBoundary", "mysql.sequences", MYSQL)
+        },
+        of_a_whole_server(Trouble {
+            title: "The observing server could not reach Group Replication member db-1:3306.",
+            who: &["A member lost its connection to the others."],
+            ..trouble("GroupMemberUnreachable", "mysql.group-replication", MYSQL)
+        }),
+        of_a_whole_server(Trouble {
+            title: "The group membership view lists member db-0:3306 in ERROR.",
+            who: &["A member lost its connection to the others."],
+            ..trouble("GroupMemberError", "mysql.group-replication", MYSQL)
+        }),
+        of_a_whole_server(Trouble {
+            title: "Member db-2:3306 has been missing from its group since a time between",
+            who: &["Nobody knows yet why the member is missing.", "The group took db-2:3306 out at"],
+            asks: &["mysql.group-member-log"],
+            ..trouble("GroupMemberGone", "mysql.group-replication", MYSQL)
+        }),
+        of_a_whole_server(Trouble {
+            title: "Group Replication rolled back at least 10 transactions originating on",
+            who: &["Two members changed the same rows at the same time, and one of the changes was given up."],
+            ..trouble("ReplicationMemberChange", "mysql.group-replication", MYSQL)
+        }),
+        of_a_whole_server(Trouble {
+            title: "Galera rejected at least 10 local transactions during certification on",
+            who: &["Two members changed the same rows at the same time, and one of the changes was given up."],
+            ..trouble("ReplicationMemberChange", "mariadb.galera", MARIADB)
+        }),
+        of_a_whole_server(Trouble {
+            title: "The Galera member reported a non-primary component.",
+            who: &["A member lost its connection to the others."],
+            ..trouble("GaleraNonPrimary", "mariadb.galera", MARIADB)
+        }),
+        of_a_whole_server(Trouble {
+            title: "The Galera member lost its connection to the cluster.",
+            who: &["A member lost its connection to the others."],
+            ..trouble("GaleraDisconnected", "mariadb.galera", MARIADB)
+        }),
+        of_a_whole_server(Trouble {
+            title: "Requests were waiting for MariaDB thread group 1 while a worker exceeded its stall limit",
+            who: &["The group is known. The server doesn't say which of its statements keeps the others waiting."],
+            ..trouble("ThreadPoolGroupStalled", "mariadb.thread-pool", MARIADB)
+        }),
+    ]
+}
+
+/// The product with the one trouble. Each of its others stays just below its limit.
+fn server(kind: &'static str, version: &'static str) -> Server {
+    Server { version, is_replica: false, troubles: Troubles::One(kind) }
+}
+
+fn of_a_whole_server(trouble: Trouble) -> Trouble {
+    let version = if trouble.shown_by.starts_with("mariadb.") { MARIADB } else { MYSQL };
+    let resource = resource(&server(trouble.kind, version));
+    Trouble { subject: CollectionSubject::Shared { resource }, ..trouble }
+}
+
+fn resource(server: &Server) -> SharedResourceIdentity {
+    instance::decode_member(server.flavor(), &server.member()).unwrap()
+}
+
+fn trouble(kind: &'static str, shown_by: &'static str, version: &'static str) -> Trouble {
+    Trouble {
+        kind,
+        shown_by,
+        subject: CollectionSubject::Database,
+        options: vec![("ssl-mode", "DISABLED".into())],
+        title: "",
+        who: &[],
+        left_out: None,
+        asks: &[],
+        // Some of them begin a quarter of an hour late, because the others lead to them.
+        stages: [30 * MINUTE; 3],
+        start: Box::new(move |clock| Box::pin(start(server(kind, version), clock))),
+    }
+}
+
+async fn start(server: Server, clock: Clock) -> Running {
+    let unknown = UnknownStatements::default();
+    let (refused, answered) = (unknown.clone(), Answered::default());
+    let answers = answered.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let last_session = AtomicU32::default();
+    let accepts = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let id = last_session.fetch_add(1, Ordering::Relaxed) + 1;
+            let (clock, unknown, answered) = (Arc::clone(&clock), refused.clone(), answers.clone());
+            let session = Session { id, server, clock, unknown, answered, statements: 0 };
+            // The driver forgets how it was dialled after the login, and its statements need the clock to stand still too.
+            let held = HeldClock::default();
+            tokio::spawn(async move {
+                // The client can leave at any time.
+                drop(scripted_wire::serve(socket, id, server.version, session).await);
+                drop(held);
+            });
+        }
+    });
+    Running { port, unknown, server: Box::new(Scripted { accepts, answered }) }
+}
+
+/// A server that has a trouble. A test on a real server compares what this one answered with what a real one has.
+struct Scripted {
+    accepts: JoinHandle<()>,
+    answered: Answered,
+}
+/// Each statement, with its last answer.
+pub type Answers = BTreeMap<String, Vec<Rec>>;
+type Answered = Arc<Mutex<Answers>>;
+
+impl Drop for Scripted {
+    fn drop(&mut self) {
+        self.accepts.abort();
+    }
+}
+
+struct Session {
+    id: u32,
+    server: Server,
+    clock: Clock,
+    unknown: UnknownStatements,
+    answered: Answered,
+    statements: u32,
+}
+
+impl Session {
+    /// The clock of a test stands still during a read, but a server needs a moment for each statement.
+    fn now(&self) -> Moment {
+        let scripted_trouble::Moment { now, lasts_from, over_from } = (self.clock)();
+        let now = now + self.statements * Duration::from_millis(1);
+        let second = |at: scripted_trouble::ServerTime| u64::try_from(at.timestamp()).unwrap();
+        let started = second(lasts_from) - UP_BEFORE;
+        Moment {
+            started,
+            up: second(now) - started,
+            lasts_from: UP_BEFORE,
+            over_from: second(over_from) - started,
+            millisecond: now.timestamp_subsec_millis().into(),
+        }
+    }
+}
+
+impl scripted_wire::Session for Session {
+    async fn answer(&mut self, wire: &mut Wire, sql: &str, prepared: bool) -> std::io::Result<()> {
+        // Each read has its template in front of its statement.
+        let sql = sql
+            .split_once("/* culprit:template:")
+            .and_then(|(_, rest)| rest.split_once(" */ "))
+            .map_or(sql, |(_, sql)| sql);
+        if sql == AUTOCOMMIT || ["SET SESSION ", "START TRANSACTION", "ROLLBACK"].iter().any(|own| sql.starts_with(own))
+        {
+            return wire.ok().await;
+        }
+        self.statements += 1;
+        let Some(rows) = self.server.answer(sql, self.now()) else {
+            self.unknown.note(sql);
+            return wire.error(SYNTAX_ERROR).await;
+        };
+        let same = rows.iter().map(|row| row.with_fields(&[])).collect();
+        self.answered.lock().unwrap().insert(sql.to_owned(), same);
+        // The driver has the number of its session from the login.
+        let own = [("connection_id", u64::from(self.id).into())];
+        let is_own = |row: &Rec| row.cells().any(|(column, _)| column == own[0].0);
+        let rows: Vec<_> = rows.into_iter().map(|row| if is_own(&row) { row.with_fields(&own) } else { row }).collect();
+        wire.rows(&rows, prepared).await
+    }
+}
