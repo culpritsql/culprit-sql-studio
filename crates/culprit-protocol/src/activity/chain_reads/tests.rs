@@ -133,6 +133,7 @@ fn said(answers: Vec<ChainAnswer>, missing: &[(AnswerPart, MissingReason)]) -> S
             max_lookups: 1,
             max_depth: 1,
             max_participants: 2,
+            missing: None,
         },
     }
 }

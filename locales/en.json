@@ -11338,6 +11338,7 @@
   "view.blocking.investigation.proven": "The statement took the lock, and its transaction kept it. Commit right after this statement, and move everything that doesn't need the lock out of the transaction. If the statement itself takes long, make it faster or let it change fewer rows at a time.",
   "view.blocking.limit.bounds": "The native traversal reached a limit: at most {lookups} owner lookups, {depth} levels, and {participants} participants. Unreached owners remain unknown.",
   "view.blocking.limit.current_scope": "The current read could not establish native member continuity; session details cannot explain an unresolved owner.",
+  "view.blocking.limit.missing": "{count, plural, one {This chain has one more session, which isn’t shown here.} other {This chain has # more sessions, which aren’t shown here.}}",
   "view.blocking.limit.original_scope": "The original capture did not establish the same native member and process generation. This current frame cannot be attributed to that original incident with certainty.",
   "view.blocking.limit.owner_context": "Some reported owners have no generation-matched participant context; their SQL and client identity remain unknown.",
   "view.blocking.limit.point": "These native observations cover one bounded lookup, not a history of every lock acquisition.",

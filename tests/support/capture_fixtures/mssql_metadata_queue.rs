@@ -238,6 +238,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
                 max_lookups: MAX_BLOCKING_LOOKUPS,
                 max_depth: MAX_BLOCKING_DEPTH,
                 max_participants: MAX_BLOCKING_PARTICIPANTS,
+                missing: None,
             },
         }),
         None,

@@ -475,6 +475,7 @@ pub(crate) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
             max_lookups: 1,
             max_depth: 1,
             max_participants: 2,
+            missing: None,
         },
     }
 }

@@ -228,6 +228,7 @@ pub fn metadata_lock_context_result(
                             max_lookups: MAX_BLOCKING_LOOKUPS,
                             max_depth: 1,
                             max_participants: MAX_BLOCKING_PARTICIPANTS,
+                            missing: None,
                         },
                     },
                     cohort: rows.iter().map(|row| row.key.clone()).collect(),

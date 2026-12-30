@@ -208,7 +208,22 @@ async fn a_chain_with_more_sessions_than_may_be_read_begins_at_the_request_and_s
     let seen = follow_up(&with(&chain, pool()), &chain, &chain[..2], 2).await.unwrap();
     assert_eq!((&seen.asked[..], &seen.sessions()[..]), (&[42, 43][..], &["42", "43"][..]));
     assert_eq!(seen.read.closure.status, BlockingClosureStatus::ParticipantLimit);
+    assert_eq!(seen.read.closure.missing, Some(1), "the one that holds the lock");
     assert_eq!(seen.read.frame.snapshot.cut_off(), Some((2, POOLED as u32 + 3)));
+}
+
+/// Every one of 1,200 waits for the next. The answer follows eight of them and counts the others.
+#[tokio::test]
+async fn a_chain_of_1200_sessions_says_how_many_of_them_the_answer_leaves_out() {
+    const FIRST: i64 = 1_000;
+    let number = |place: i64| if place == 0 { 42 } else { FIRST + place };
+    let mut chain: Vec<_> = (0..1_199).map(|place| waits(number(place), number(place + 1), 10)).collect();
+    chain.push(replace(&owner(), &[("session_id", Val::Int(number(1_199)))]));
+    let shown = &chain[..500];
+    let seen = follow_up(&chain, shown, &shown[..9], MOST).await.unwrap();
+    assert_eq!((seen.asked.len(), seen.sessions().len()), (500, 9));
+    assert_eq!(seen.read.closure.status, BlockingClosureStatus::DepthLimit);
+    assert_eq!(seen.read.closure.missing, Some(1_191));
 }
 
 /// A lock that is released goes to the next one that waits, and that can happen between the two statements.
@@ -225,6 +240,7 @@ async fn a_chain_that_changes_before_the_details_are_read_is_the_new_one_or_says
     let seen = follow_up(&listed, &by_now, &by_now[..1], MOST).await.unwrap();
     assert_eq!((&seen.asked[..], &seen.sessions()[..]), (&[42, 43, 55][..], &["42"][..]));
     assert_eq!(seen.read.closure.status, BlockingClosureStatus::ParticipantLimit);
+    assert_eq!(seen.read.closure.missing, None, "nobody has counted the new chain");
 }
 
 #[tokio::test]

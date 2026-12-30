@@ -175,6 +175,8 @@ pub struct ActivityBaseline {
     pub reservations: Reservations,
     /// Those that belong to this poll and have no row here.
     left_out: BTreeSet<SessionNumber>,
+    /// Who stood in the chain that this poll was asked about, in the list of everybody.
+    chain: BTreeSet<SessionNumber>,
     restriction: Option<Error>,
 }
 impl ActivityBaseline {
@@ -187,6 +189,7 @@ impl ActivityBaseline {
             coverage: StateSourceCoverage::observed(blocking::SOURCE.into(), 0, false),
             reservations: Reservations::default(),
             left_out: BTreeSet::new(),
+            chain: BTreeSet::new(),
             restriction: None,
         }
     }
@@ -215,7 +218,8 @@ impl ActivityBaseline {
             coverage.stopped = Some(CollectionStop::RowLimit);
         }
         let (counted, reservations) = (CountedSessions::default(), Reservations::default());
-        Ok(Self { frame, native_rows, counted, coverage, reservations, left_out: BTreeSet::new(), restriction })
+        let (left_out, chain) = (BTreeSet::new(), BTreeSet::new());
+        Ok(Self { frame, native_rows, counted, coverage, reservations, left_out, chain, restriction })
     }
 
     pub fn into_complete(self) -> Result<ActivityFrame> {
@@ -433,6 +437,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         baseline.coverage = baseline.coverage.with_unread_transactions(unread);
         baseline.counted = chosen.counted;
         baseline.left_out = chosen.left_out;
+        baseline.chain = chosen.chain;
         baseline.reservations = roster.reservations();
         Ok(baseline)
     }

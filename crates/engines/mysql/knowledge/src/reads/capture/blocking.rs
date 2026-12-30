@@ -210,6 +210,7 @@ impl Observation {
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: crate::blocking_capture::MAX_NATIVE_DEPTH,
             max_participants: budget.max_snapshot_rows,
+            missing: None,
         };
         let count = u32::try_from(self.frame.rows.len()).map_err(|_| native::invalid())?;
         if !closure.is_valid() || count > closure.max_participants {

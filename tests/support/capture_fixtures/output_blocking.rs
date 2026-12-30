@@ -301,6 +301,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                     max_lookups: MAX_BLOCKING_LOOKUPS,
                     max_depth: MAX_BLOCKING_DEPTH,
                     max_participants: MAX_BLOCKING_PARTICIPANTS,
+                    missing: None,
                 },
             }),
             None,

@@ -179,6 +179,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: MAX_BLOCKING_DEPTH,
             max_participants: budget.max_snapshot_rows,
+            missing: None,
         },
         detail: maintenance_progress,
     })

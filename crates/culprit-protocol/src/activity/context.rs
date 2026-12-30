@@ -38,6 +38,11 @@ pub struct BlockingClosureDescription {
     pub max_lookups: u32,
     pub max_depth: u32,
     pub max_participants: u32,
+    /// How many more sessions the chain has than the answer shows, if it stopped at a limit and the server's list of
+    /// sessions tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing: Option<u32>,
 }
 
 impl BlockingClosureDescription {
@@ -45,6 +50,7 @@ impl BlockingClosureDescription {
         (1..=MAX_BLOCKING_LOOKUPS).contains(&self.max_lookups)
             && (1..=MAX_BLOCKING_DEPTH).contains(&self.max_depth)
             && (1..=MAX_BLOCKING_PARTICIPANTS).contains(&self.max_participants)
+            && self.missing.is_none_or(|missing| missing > 0 && self.is_limited())
     }
 
     pub fn is_limited(&self) -> bool {
@@ -120,6 +126,7 @@ fn bounded<Row: ActivityFrameEntry>(
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: MAX_BLOCKING_DEPTH,
             max_participants,
+            missing: None,
         },
     }
 }

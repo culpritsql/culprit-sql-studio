@@ -51,6 +51,8 @@ pub struct Chosen<'a> {
     pub counted: CountedSessions,
     /// Those that belong to this poll and that it doesn't show.
     pub left_out: BTreeSet<SessionNumber>,
+    /// The session that a question is about and everybody that it waits for, whether this poll shows them or not.
+    pub chain: BTreeSet<SessionNumber>,
     /// Whether somebody is missing whom this poll has to show.
     pub is_cut_off: bool,
 }
@@ -93,7 +95,8 @@ impl Roster {
         wanted.sort_by_key(|(_, (_, actor))| place_in_chain(actor));
         let wanted: BTreeSet<_> = wanted.into_iter().take(most).map(|(place, _)| place).collect();
         let chosen = self.chosen(everybody, |place| wanted.contains(&place));
-        Chosen { is_cut_off: self.is_cut_off || chosen.left_out.contains(&asked), ..chosen }
+        let is_cut_off = self.is_cut_off || chosen.left_out.contains(&asked);
+        Chosen { is_cut_off, chain: chain.into_keys().collect(), ..chosen }
     }
 
     /// Everybody that this session waits for, directly or through others, and the place of each of them in that chain.
@@ -124,7 +127,8 @@ impl Roster {
                 left_out.insert(actor.session.number);
             }
         }
-        Chosen { roster: self, actors: shown, in_scope, counted, left_out, is_cut_off: self.is_cut_off }
+        let (chain, is_cut_off) = (BTreeSet::new(), self.is_cut_off);
+        Chosen { roster: self, actors: shown, in_scope, counted, left_out, chain, is_cut_off }
     }
 
     fn in_scope(&self) -> InScope<'_> {

@@ -120,6 +120,7 @@ fn fixture_from(
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: MAX_BLOCKING_DEPTH,
             max_participants: MAX_BLOCKING_PARTICIPANTS,
+            missing: None,
         },
     };
     let source = CollectionDescription {

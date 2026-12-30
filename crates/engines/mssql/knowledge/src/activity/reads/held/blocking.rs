@@ -203,6 +203,8 @@ impl BlockingSelection {
                         context.closure.status = BlockingClosureStatus::DepthLimit;
                     }
                 }
+                context.closure.missing =
+                    context.closure.is_limited().then(|| missing_from_chain(poll, &context.keys)).flatten();
                 context
             } else {
                 not_read(roots, max_participants)
@@ -322,6 +324,20 @@ fn binding(focus: &BlockingLookup, rows: &[ActivityRecord]) -> Result<FocusedReq
         Some(_) => FocusedRequestBinding::ParticipantChanged,
     })
 }
+/// How many sessions of the chain are not shown. Nobody knows if one of those shown waits for a session that had no part in
+/// the chain when everybody was listed, because it is another chain by now.
+fn missing_from_chain(poll: &ActivityBaseline, shown: &BTreeSet<ActivityKey>) -> Option<u32> {
+    let number = |session: &NativeActivityIdentity| session.id.parse().ok();
+    let mut missing = poll.chain.clone();
+    for row in poll.frame.records.iter().map(|record| &record.facts).filter(|row| shown.contains(&row.key)) {
+        let mut owners = row.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session);
+        if owners.any(|owner| number(&owner).is_some_and(|owner| !poll.chain.contains(&owner))) {
+            return None;
+        }
+        missing.remove(&number(&row.key.session)?);
+    }
+    u32::try_from(missing.len()).ok().filter(|missing| *missing > 0)
+}
 fn not_read(keys: BTreeSet<ActivityKey>, max_participants: u32) -> BlockingContextSelection {
     BlockingContextSelection {
         keys,
@@ -330,6 +346,7 @@ fn not_read(keys: BTreeSet<ActivityKey>, max_participants: u32) -> BlockingConte
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: MAX_BLOCKING_DEPTH,
             max_participants,
+            missing: None,
         },
     }
 }
