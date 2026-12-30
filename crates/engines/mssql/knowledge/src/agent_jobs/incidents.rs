@@ -37,7 +37,7 @@ pub struct FailedRun {
 }
 
 impl DeclaredCase for FailedRun {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read("mssql.agent-jobs", First::Sorted("first_ones.place"))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the job's own retries are over"),
@@ -51,7 +51,7 @@ impl DeclaredCase for FailedRun {
             next_step: |_| message!("incident.native.agent.next"),
             verify: |_| message!("incident.native.job.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for FailedRun {

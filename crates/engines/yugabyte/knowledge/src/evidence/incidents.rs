@@ -37,7 +37,7 @@ pub struct FullNode {
 }
 
 impl DeclaredCase for FullNode {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read(
             "yugabyte.operational",
             First::Sorted("CASE WHEN (metrics->>'tserver_root_memory_consumption')"),
@@ -53,7 +53,7 @@ impl DeclaredCase for FullNode {
             next_step: |_| message!("incident.native.tserver.next"),
             verify: |_| message!("incident.native.tserver.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for FullNode {

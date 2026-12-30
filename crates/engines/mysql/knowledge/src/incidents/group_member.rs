@@ -85,7 +85,7 @@ failed_members!(
 );
 
 impl DeclaredCase for MemberUnreachable {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[crate::questions::GROUP_REPLICATION],
         asks: Asks::OwnReport,
         limit: ONE_LESS,
@@ -97,11 +97,11 @@ impl DeclaredCase for MemberUnreachable {
             next_step: |_| message!("incident.native.group.reachability"),
             verify: |_| message!("incident.native.group.verify"),
         },
-    }];
+    };
 }
 
 impl DeclaredCase for MemberError {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[crate::questions::GROUP_REPLICATION],
         asks: Asks::OwnReport,
         limit: ONE_LESS,
@@ -113,7 +113,7 @@ impl DeclaredCase for MemberError {
             next_step: |_| message!("incident.native.group.next"),
             verify: |_| message!("incident.native.group.verify"),
         },
-    }];
+    };
 }
 
 /// `members` is how many the whole list has, with this one. `None` if the read doesn't have all of it.

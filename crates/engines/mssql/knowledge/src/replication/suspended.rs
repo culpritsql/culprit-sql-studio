@@ -28,7 +28,7 @@ pub struct SuspendedCopy {
 }
 
 impl DeclaredCase for SuspendedCopy {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read(
             "mssql.replication",
             First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
@@ -48,7 +48,7 @@ impl DeclaredCase for SuspendedCopy {
             next_step: |_| message!("incident.native.ag.next"),
             verify: |_| message!("incident.native.ag.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for SuspendedCopy {
@@ -109,7 +109,7 @@ mod tests {
         let shown = |group: &str, reason: Option<&str>| {
             let [database, replica] = ["2", "3"].map(|digit| ORDERS.replace('1', digit));
             let case = SuspendedCopy { group: group.into(), database, replica, reason: reason.map(Into::into) };
-            (SuspendedCopy::KINDS[0].shown_by)(&case).is_some()
+            (SuspendedCopy::KIND.shown_by)(&case).is_some()
         };
         assert!(shown(ORDERS, Some("SUSPEND_FROM_USER")) && shown(ORDERS, None));
         assert!(!shown(ORDERS, Some("")) && !shown("", None) && !shown("", Some("SUSPEND_FROM_USER")));

@@ -70,8 +70,9 @@ const TRANSACTION_METADATA_WAIT: SignalKind<PostgresDiagnosticSignal> = SignalKi
 };
 
 impl PostgresDiagnosticSignal {
-    /// What the collector asks about a case of each kind.
-    pub const CASES: &'static [OwnCase] = &[("TransactionMetadataWait", TRANSACTION_METADATA_WAIT.reads())];
+    const NAME: &'static str = "TransactionMetadataWait";
+    /// What opens a case of each kind, and what the collector asks about it.
+    pub const CASES: &'static [OwnCase] = &[(Self::NAME, TRANSACTION_METADATA_WAIT.reads())];
 
     fn mechanism(&self) -> TransactionMetadataWait {
         let Self::TransactionMetadataWait { mechanism, .. } = self;
@@ -131,7 +132,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay, S, L> SeesSignals<ActivityP
 impl DeclaredSignal for PostgresDiagnosticSignal {
     fn kind(&self) -> (&'static str, &'static SignalKind<Self>) {
         let Self::TransactionMetadataWait { .. } = self;
-        ("TransactionMetadataWait", &TRANSACTION_METADATA_WAIT)
+        (Self::NAME, &TRANSACTION_METADATA_WAIT)
     }
 }
 

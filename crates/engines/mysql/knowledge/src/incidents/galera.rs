@@ -23,7 +23,7 @@ const RESTARTED: AfterRestart = AfterRestart::GoesOn;
 pub struct NonPrimary;
 
 impl DeclaredCase for NonPrimary {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[crate::questions::GALERA],
         asks: Asks::OwnReport,
         limit: NO_QUERIES,
@@ -35,14 +35,14 @@ impl DeclaredCase for NonPrimary {
             next_step: |_| message!("incident.native.galera.next"),
             verify: |_| message!("incident.native.galera.verify"),
         },
-    }];
+    };
 }
 
 /// It reaches no other node.
 pub struct Disconnected;
 
 impl DeclaredCase for Disconnected {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[crate::questions::GALERA],
         asks: Asks::OwnReport,
         limit: NO_QUERIES,
@@ -54,7 +54,7 @@ impl DeclaredCase for Disconnected {
             next_step: |_| message!("incident.native.galera.next"),
             verify: |_| message!("incident.native.galera.verify"),
         },
-    }];
+    };
 }
 
 macro_rules! happens_to_the_node {

@@ -38,7 +38,7 @@ pub struct ChecksumFailure {
 }
 
 impl DeclaredCase for ChecksumFailure {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the data may be damaged"),
@@ -53,7 +53,7 @@ impl DeclaredCase for ChecksumFailure {
             next_step: |_| message!("incident.native.checksum.next"),
             verify: |_| message!("incident.native.checksum.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for ChecksumFailure {
@@ -87,7 +87,7 @@ pub struct ArchiveFailure {
 }
 
 impl DeclaredCase for ArchiveFailure {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read("postgres.instance-operational", First::All("The server has one archiver."))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("without its archive the server fills its disk"),
@@ -105,7 +105,7 @@ impl DeclaredCase for ArchiveFailure {
             next_step: |_| message!("incident.native.archive.next"),
             verify: |_| message!("incident.native.archive.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for ArchiveFailure {

@@ -30,7 +30,7 @@ pub struct TooLargeFiles {
 const ENDED_QUERIES: &[Opener] = &[Opener::Read("yugabyte.operational", First::Sorted("query_end_time DESC"))];
 
 impl DeclaredCase for TooLargeFiles {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: ENDED_QUERIES,
         asks: Asks::OwnReport,
         limit: IncidentLimit::SAME_EVENT,
@@ -47,7 +47,7 @@ impl DeclaredCase for TooLargeFiles {
             next_step: |_| next_step(TerminationReason::TempFileLimit),
             verify: |_| message!("incident.native.ysql.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for TooLargeFiles {
@@ -82,7 +82,7 @@ pub struct EndedProcess {
 }
 
 impl DeclaredCase for EndedProcess {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: ENDED_QUERIES,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("a process of the server was killed or crashed"),
@@ -98,7 +98,7 @@ impl DeclaredCase for EndedProcess {
             next_step: |case| next_step(case.reason),
             verify: |_| message!("incident.native.ysql.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for EndedProcess {

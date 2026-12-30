@@ -26,7 +26,7 @@ pub struct LateMaterialization {
 }
 
 impl DeclaredCase for LateMaterialization {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read(
             "postgres.timescale-jobs",
             First::Sorted("pg_catalog.jsonb_build_array(c.view_schema,c.view_name)=ANY($1::text[]::jsonb[]) DESC"),
@@ -48,7 +48,7 @@ impl DeclaredCase for LateMaterialization {
             next_step: |_| message!("incident.timescale.freshness.action"),
             verify: |_| message!("incident.timescale.freshness.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for LateMaterialization {
@@ -86,7 +86,7 @@ pub struct FailedJob {
 }
 
 impl DeclaredCase for FailedJob {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[
             // The jobs say which one failed last. The runs also have the failures before a later success.
             Opener::Read(
@@ -116,7 +116,7 @@ impl DeclaredCase for FailedJob {
             next_step: |_| message!("incident.native.timescale.next"),
             verify: |_| message!("incident.native.job.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for FailedJob {

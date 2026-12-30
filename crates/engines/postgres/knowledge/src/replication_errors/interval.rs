@@ -52,7 +52,7 @@ pub struct PostgresErrorInterval {
 }
 
 impl DeclaredCase for PostgresErrorInterval {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,
@@ -61,7 +61,7 @@ impl DeclaredCase for PostgresErrorInterval {
         over: IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
         shown_by: |interval| interval.increase().map(Extent::times),
         words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::guidance },
-    }];
+    };
 }
 
 impl IncidentCase for PostgresErrorInterval {

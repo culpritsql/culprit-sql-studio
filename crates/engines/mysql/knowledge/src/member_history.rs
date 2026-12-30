@@ -1,6 +1,6 @@
 //! Exact native member histories for MySQL Group Replication and MariaDB Galera.
 use culprit_check_kit::{
-    declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase},
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase, OtherTrouble},
     incident_limit::{Extent, IncidentLimit},
 };
 use culprit_model::{Counter, ObservationBounds, ids::valid_evidence_key as valid_key};
@@ -224,36 +224,25 @@ pub struct ReplicationMemberInterval {
 // The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
 const ONLY_COUNTED: IncidentRecovery<HappenedAt<ReplicationMemberInterval>> =
     IncidentRecovery::Moment(OldMoment::OnlyInAnIncident);
-const WORDS: CaseWords<ReplicationMemberInterval> = CaseWords {
-    title: ReplicationMemberInterval::title,
-    next_step: ReplicationMemberInterval::guidance,
-    verify: ReplicationMemberInterval::verification,
-};
 
 impl DeclaredCase for ReplicationMemberInterval {
-    const KINDS: &'static [CaseKind<Self>] = &[
-        CaseKind {
-            opened_by: &[crate::questions::GROUP_REPLICATION, crate::questions::GALERA],
-            asks: Asks::OwnReport,
-            limit: IncidentLimit::COUNTER,
-            responsible: crate::who::MEMBER_CHANGE,
-            over: ONLY_COUNTED,
-            shown_by: |interval| interval.conflicts().map(Extent::times),
-            words: WORDS,
+    const KIND: CaseKind<Self> = CaseKind {
+        opened_by: &[crate::questions::GROUP_REPLICATION, crate::questions::GALERA],
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::COUNTER,
+        responsible: crate::who::MEMBER_CHANGE,
+        over: ONLY_COUNTED,
+        shown_by: |interval| interval.conflicts().map(Extent::times),
+        words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::verification },
+    };
+    const OTHERS: &'static [OtherTrouble<Self>] = &[OtherTrouble {
+        limit: IncidentLimit::Decided("the cluster stopped writes for a part of the time"),
+        over: ONLY_COUNTED,
+        shown_by: |interval| {
+            let paused = matches!(interval.increase()?, MemberImpact::FlowControl { .. });
+            paused.then(Extent::default)
         },
-        CaseKind {
-            opened_by: &[crate::questions::GROUP_REPLICATION, crate::questions::GALERA],
-            asks: Asks::OwnReport,
-            limit: IncidentLimit::Decided("the cluster stopped writes for a part of the time"),
-            responsible: crate::who::MEMBER_CHANGE,
-            over: ONLY_COUNTED,
-            shown_by: |interval| {
-                let paused = matches!(interval.increase()?, MemberImpact::FlowControl { .. });
-                paused.then(Extent::default)
-            },
-            words: WORDS,
-        },
-    ];
+    }];
 }
 
 impl IncidentCase for ReplicationMemberInterval {

@@ -146,7 +146,7 @@ pub fn channel_is_running(data: &impl ChannelMeasurements) -> bool {
 }
 
 impl DeclaredCase for MysqlChannelFailure {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read("mysql.replication", First::All("The server shows every channel that it has."))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the replica gets no more changes"),
@@ -159,7 +159,7 @@ impl DeclaredCase for MysqlChannelFailure {
             next_step: Self::next_step,
             verify: |_| message!("incident.native.channel.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for MysqlChannelFailure {

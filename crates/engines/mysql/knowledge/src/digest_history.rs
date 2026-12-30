@@ -128,7 +128,7 @@ impl DigestWork {
 }
 
 impl DeclaredCase for MysqlDigestRegression {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: crate::questions::STATEMENT_COUNTERS,
         asks: Asks::OwnReport,
         limit: IncidentLimit::SLOWER,
@@ -137,7 +137,7 @@ impl DeclaredCase for MysqlDigestRegression {
         over: IncidentRecovery::Compared(AfterRestart::GoesOn),
         shown_by: |regression| regression.windows().map(|_| regression.more_time()),
         words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::verification },
-    }];
+    };
 }
 
 impl IncidentCase for MysqlDigestRegression {

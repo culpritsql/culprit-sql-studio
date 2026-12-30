@@ -10,7 +10,7 @@ use crate::{
     incident_history::PostgresIncidentFamily,
 };
 use culprit_check_kit::{
-    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase, OtherTrouble},
     incident_limit::{Extent, IncidentLimit},
 };
 use culprit_model::{
@@ -40,9 +40,10 @@ pub struct PostgresCleanupPin {
     pub native_xid: String,
 }
 
-/// A session and its transaction end with the server. A slot and a prepared transaction are saved.
-const fn held(over: AfterRestart, shown_by: fn(&PostgresCleanupPin) -> Option<Extent>) -> CaseKind<PostgresCleanupPin> {
-    CaseKind {
+const TOO_LONG: IncidentLimit = IncidentLimit::Decided("how long and how far it holds cleanup back");
+
+impl DeclaredCase for PostgresCleanupPin {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read(
             "postgres.cleanup",
             First::Sorted(
@@ -50,25 +51,23 @@ const fn held(over: AfterRestart, shown_by: fn(&PostgresCleanupPin) -> Option<Ex
             ),
         )],
         asks: Asks::OwnReport,
-        limit: IncidentLimit::Decided("how long and how far it holds cleanup back"),
+        limit: TOO_LONG,
         responsible: crate::who::OLD_ROWS,
-        over: IncidentRecovery::Listed(over),
-        shown_by,
+        // A session and its transaction end with the server.
+        over: IncidentRecovery::Listed(AfterRestart::Over),
+        shown_by: |pin| (pin.is_valid() && pin.holder == CleanupHolder::Session).then(Extent::default),
         words: CaseWords {
-            title: PostgresCleanupPin::title,
-            next_step: PostgresCleanupPin::guidance,
+            title: Self::title,
+            next_step: Self::guidance,
             verify: |_| message!("incident.pg_cleanup.verify"),
         },
-    }
-}
-
-impl DeclaredCase for PostgresCleanupPin {
-    const KINDS: &'static [CaseKind<Self>] = &[
-        held(AfterRestart::Over, |pin| (pin.is_valid() && pin.holder == CleanupHolder::Session).then(Extent::default)),
-        held(AfterRestart::GoesOn, |pin| {
-            (pin.is_valid() && pin.holder != CleanupHolder::Session).then(Extent::default)
-        }),
-    ];
+    };
+    const OTHERS: &'static [OtherTrouble<Self>] = &[OtherTrouble {
+        limit: TOO_LONG,
+        // A slot and a prepared transaction are saved.
+        over: IncidentRecovery::Listed(AfterRestart::GoesOn),
+        shown_by: |pin| (pin.is_valid() && pin.holder != CleanupHolder::Session).then(Extent::default),
+    }];
 }
 
 impl IncidentCase for PostgresCleanupPin {

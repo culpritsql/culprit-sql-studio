@@ -62,7 +62,7 @@ pub struct InnodbPurgeBacklog {
 }
 
 impl DeclaredCase for InnodbPurgeBacklog {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the limit that the server is configured with"),
@@ -71,7 +71,7 @@ impl DeclaredCase for InnodbPurgeBacklog {
         over: IncidentRecovery::Compared(AfterRestart::GoesOn),
         shown_by: |crossing| crossing.exceeded_limit().then(Extent::default),
         words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::verification },
-    }];
+    };
 }
 
 impl IncidentCase for InnodbPurgeBacklog {

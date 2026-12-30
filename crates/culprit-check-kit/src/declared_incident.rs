@@ -104,15 +104,36 @@ pub trait IncidentCase {
     }
 }
 
+/// Another trouble that the record of a case can show, and what is different about it.
+pub struct OtherTrouble<Case: IncidentCase + ?Sized> {
+    pub limit: IncidentLimit,
+    pub over: IncidentRecovery<HappenedAt<Case>>,
+    pub shown_by: fn(&Case) -> Option<Extent>,
+}
+
 /// A case with the declaration of its kind.
 pub trait DeclaredCase: IncidentCase + Sized + 'static {
-    /// Nearly always one. Where one record can show several troubles, the first one that it shows is its kind. All of them
-    /// have the same openers and ask the same, because the case has one name for what opened it.
-    const KINDS: &'static [CaseKind<Self>];
+    /// It is there once for each name that a case can have, and so are the reads that open it and what it asks.
+    const KIND: CaseKind<Self>;
+    /// Nearly always none. If the record doesn't show the trouble of `KIND`, the first one here that it shows is the one.
+    const OTHERS: &'static [OtherTrouble<Self>] = &[];
 
-    /// The kind of a record that shows nothing doesn't matter, because `is_valid` refuses it.
-    fn kind(&self) -> &'static CaseKind<Self> {
-        Self::KINDS.iter().find(|kind| (kind.shown_by)(self).is_some()).unwrap_or(&Self::KINDS[0])
+    /// The one that this record shows, if it isn't the trouble of `KIND`.
+    fn other(&self) -> Option<&'static OtherTrouble<Self>> {
+        if (Self::KIND.shown_by)(self).is_some() {
+            return None;
+        }
+        Self::OTHERS.iter().find(|other| (other.shown_by)(self).is_some())
+    }
+
+    /// How far the trouble goes. `None` if the record shows none.
+    fn shown(&self) -> Option<Extent> {
+        let shown_by = self.other().map_or(Self::KIND.shown_by, |other| other.shown_by);
+        shown_by(self)
+    }
+
+    fn recovery(&self) -> &'static IncidentRecovery<HappenedAt<Self>> {
+        self.other().map_or(&Self::KIND.over, |other| &other.over)
     }
 }
 
@@ -163,46 +184,46 @@ pub trait KnownCase: IncidentCase {
 
 impl<Case: DeclaredCase> KnownCase for Case {
     fn is_valid(&self) -> bool {
-        (self.kind().shown_by)(self).is_some()
+        self.shown().is_some()
     }
 
     fn extent(&self) -> Extent {
-        (self.kind().shown_by)(self).unwrap_or_default()
+        self.shown().unwrap_or_default()
     }
 
     fn asks(&self) -> Asks {
-        self.kind().asks
+        Self::KIND.asks
     }
 
     fn limit(&self) -> IncidentLimit {
-        self.kind().limit
+        self.other().map_or(Self::KIND.limit, |other| other.limit)
     }
 
     fn responsible(&self) -> Responsibility {
-        self.kind().responsible
+        Self::KIND.responsible
     }
 
     fn over(&self) -> IncidentRecovery {
-        self.kind().over.policy()
+        self.recovery().policy()
     }
 
     fn moment(&self, row: Option<&DatedRowOf<Self>>) -> Option<Moment> {
-        match self.kind().over.when()? {
+        match self.recovery().when()? {
             HappenedAt::Kept(moment) => Some(moment(self)),
             HappenedAt::OnItsRow(moment) => moment(row?),
         }
     }
 
     fn title(&self) -> Message {
-        (self.kind().words.title)(self)
+        (Self::KIND.words.title)(self)
     }
 
     fn next_step(&self) -> Message {
-        (self.kind().words.next_step)(self)
+        (Self::KIND.words.next_step)(self)
     }
 
     fn verify(&self) -> Message {
-        (self.kind().words.verify)(self)
+        (Self::KIND.words.verify)(self)
     }
 }
 
@@ -233,7 +254,7 @@ macro_rules! own_incidents {
             pub const CASES: &'static [::culprit_protocol::recipes::OwnCase] = &[
                 $((
                     stringify!($variant),
-                    <$($case)? $($boxed)? $($empty)? as $crate::declared_incident::DeclaredCase>::KINDS[0].reads(),
+                    <$($case)? $($boxed)? $($empty)? as $crate::declared_incident::DeclaredCase>::KIND.reads(),
                 )),+
             ];
 

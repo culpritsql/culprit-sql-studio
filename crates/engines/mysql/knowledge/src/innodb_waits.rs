@@ -110,7 +110,7 @@ pub struct InnodbWaitInterval {
     pub after: InnodbWaitReading,
 }
 impl DeclaredCase for InnodbWaitInterval {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,
@@ -123,7 +123,7 @@ impl DeclaredCase for InnodbWaitInterval {
             next_step: |interval| interval.wait.guidance(),
             verify: |interval| interval.wait.verification(),
         },
-    }];
+    };
 }
 
 impl IncidentCase for InnodbWaitInterval {

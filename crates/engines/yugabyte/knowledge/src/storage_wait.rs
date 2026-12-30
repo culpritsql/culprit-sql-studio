@@ -67,7 +67,7 @@ pub struct YsqlStorageRequest {
 }
 
 impl DeclaredCase for YsqlStorageRequest {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read("yugabyte.operational", First::Sorted("sample_time DESC"))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Lasts(Duration::from_millis(BLOCKED_AFTER_MS as u64)),
@@ -80,7 +80,7 @@ impl DeclaredCase for YsqlStorageRequest {
             next_step: |_| message!("incident.ysql.storage.action"),
             verify: |_| message!("incident.ysql.storage.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for YsqlStorageRequest {

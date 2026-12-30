@@ -33,7 +33,7 @@ pub struct LastNumbers {
 }
 
 impl DeclaredCase for LastNumbers {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read(
             "postgres.sequences",
             First::Sorted("listed.used / nullif(listed.max_value::numeric - listed.min_value::numeric, 0) DESC"),
@@ -52,7 +52,7 @@ impl DeclaredCase for LastNumbers {
             next_step: |_| message!("incident.native.sequence.next"),
             verify: |_| message!("incident.native.sequence.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for LastNumbers {

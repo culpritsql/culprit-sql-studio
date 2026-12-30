@@ -168,7 +168,7 @@ pub struct StalledGroup {
 }
 
 impl DeclaredCase for StalledGroup {
-    const KINDS: &'static [CaseKind<Self>] = &[CaseKind {
+    const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read(
             "mariadb.thread-pool",
             First::Sorted("IS_STALLED AND QUEUE_LENGTH > 0 DESC, QUEUE_LENGTH DESC"),
@@ -185,7 +185,7 @@ impl DeclaredCase for StalledGroup {
             next_step: |_| message!("incident.mariadb.thread_pool.action"),
             verify: |_| message!("incident.mariadb.thread_pool.verify"),
         },
-    }];
+    };
 }
 
 impl IncidentCase for StalledGroup {
