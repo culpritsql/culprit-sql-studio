@@ -59,8 +59,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 | MssqlDataset::HyperscaleLogComponents
                 | MssqlDataset::PlanCacheSummary
                 | MssqlDataset::Tuning
-                | MssqlDataset::QueryCompilation
-                | MssqlDataset::CachedDefinitions,
+                | MssqlDataset::QueryCompilation,
                 _,
             ) => false,
         }

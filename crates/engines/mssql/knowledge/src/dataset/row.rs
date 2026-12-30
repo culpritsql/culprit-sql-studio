@@ -107,13 +107,5 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             answered_by: None,
             read_by: ScanUse::Read(DatabaseAnalysis::Tuning),
         },
-        MssqlDataset::CachedDefinitions => DatasetFacts {
-            streams: &[TelemetryStream::ObjectDefinitions],
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::Standard),
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
-        },
     }
 }

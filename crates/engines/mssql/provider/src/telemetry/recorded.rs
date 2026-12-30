@@ -236,7 +236,7 @@ fn mentions(text: &str, name: &str) -> bool {
 
 /// Each right that a statement asks for with `HAS_PERMS_BY_NAME`, and the column that says whether the login has it. A right
 /// that only decides which rows there are has no column.
-fn asked_rights(sql: &str) -> impl Iterator<Item = (&str, &str)> {
+fn asked_rights<'a>(sql: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
     sql.match_indices("HAS_PERMS_BY_NAME(").filter_map(move |(at, question)| {
         let (before, after) = (&sql[..at], &sql[at + question.len()..]);
         let after = after.split(" UNION ").next()?;
@@ -246,7 +246,11 @@ fn asked_rights(sql: &str) -> impl Iterator<Item = (&str, &str)> {
             // The first name after a cast's own `AS bit`.
             None => after.split(" AS ").skip(1).find(|name| !name.starts_with("bit)"))?,
         };
-        Some((right, column.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_').next()?))
+        let name = |text: &'a str| text.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_').next();
+        let column = name(column)?;
+        // An inner statement asks, and the outer one can give the answer another name.
+        let renamed = sql.split_once(&format!(".{column} AS ")).and_then(|(_, after)| name(after));
+        Some((right, renamed.unwrap_or(column)))
     })
 }
 

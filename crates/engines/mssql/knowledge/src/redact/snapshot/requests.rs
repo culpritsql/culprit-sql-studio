@@ -124,7 +124,6 @@ where
             | Self::MssqlTuningRecommendation(_)
             | Self::MssqlTuningForcedPlan(_)
             | Self::MssqlTuningQueryHint(_)
-            | Self::MssqlCachedDefinition(_)
             | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
             | Self::AvailabilityGroup(_)

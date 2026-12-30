@@ -109,6 +109,8 @@ macro_rules! every_read {
             own {
                 BackupHistory = crate::backup_history::reads::BackupHistory
                     => MssqlBackupHistory(crate::backup_history::MssqlBackupHistoryObservation);
+                CachedDefinitions = crate::plan_cache::reads::capture::cached_definitions::CachedDefinitions
+                    => MssqlCachedDefinition(crate::plan_cache::definitions::MssqlCachedDefinition);
                 WorkerStarvation = crate::activity::reads::held::worker_starvation::WorkerStarvation
                     => MssqlWorkerStarvation(crate::request_work::workers::MssqlWorkerStarvationPoint<Request>);
                 CurrentExecutionProfile = crate::activity::reads::held::current_execution_profile::CurrentExecutionProfile
@@ -358,6 +360,14 @@ macro_rules! declare_reads {
                     $($(Self::$own_fact(_) => Some(<$own_read as OwnRead>::SOURCES),)*)*
                     $($(Self::$shared_fact(_) => Some(<$shared_read as OwnRead>::SOURCES),)*)*
                     _ => None,
+                }
+            }
+
+            /// What the archive takes the row as, if its read alone fills a dataset.
+            pub(crate) fn read_stream(&self) -> Option<TelemetryStream> {
+                match self {
+                    $($(Self::$own_fact(_) => Some(<$own_read as FillsDataset>::CAPTURES.streams[0]),)*)*
+                    _ => self.declared_read().map(DeclaredRead::stream),
                 }
             }
 

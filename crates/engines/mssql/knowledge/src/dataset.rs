@@ -40,7 +40,6 @@ macro_rules! declare_datasets {
             PlanCacheSummary,
             Tuning,
             QueryCompilation,
-            CachedDefinitions,
             // The reads of the table.
             $($dataset,)*
             $($about,)*

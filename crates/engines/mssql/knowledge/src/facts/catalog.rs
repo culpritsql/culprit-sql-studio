@@ -20,7 +20,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     }
 
     fn is_a_definition(&self) -> bool {
-        self.declared_read().is_some_and(|read| read.stream() == TelemetryStream::ObjectDefinitions)
+        self.read_stream() == Some(TelemetryStream::ObjectDefinitions)
     }
 
     /// Retained structural assessments do not consume native operation counters.
@@ -45,7 +45,6 @@ impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<Request
             return row.row_key();
         }
         match self {
-            Self::MssqlCachedDefinition(definition) => definition.context.identity.row_name().map(RowName::into_text),
             Self::MssqlRetainedPlan(definition) => definition.context.identity.row_name().map(RowName::into_text),
             Self::MssqlStatementPlan(named) => named.key(),
             _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
@@ -56,7 +55,6 @@ impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<Request
             return row.is_valid_row();
         }
         match self {
-            Self::MssqlCachedDefinition(definition) => definition.is_valid(),
             Self::MssqlRetainedPlan(definition) => definition.is_valid(),
             Self::MssqlStatementPlan(named) => named.is_valid(),
             _ => false,
@@ -70,7 +68,6 @@ impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<Request
             return Ok(());
         }
         match self {
-            Self::MssqlCachedDefinition(definition) => definition.redact(),
             Self::MssqlRetainedPlan(definition) => definition.redact(),
             Self::MssqlStatementPlan(named) => named.redact(),
             _ => return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),

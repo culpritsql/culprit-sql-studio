@@ -287,9 +287,10 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
         assert!(!encoded.contains(private), "{private}");
     }
     let before = original.clone();
-    original.redact();
-    assert_eq!(original, before);
-    assert!(original.is_valid());
+    let mut masked = crate::facts::MssqlFact::MssqlCachedDefinition(Box::new(original));
+    masked.redact_definition(culprit_mssql_portable::PROFILE.grammar()).unwrap();
+    assert_eq!(masked, crate::facts::MssqlFact::MssqlCachedDefinition(Box::new(before)));
+    assert!(masked.is_valid_definition());
 }
 
 #[test]

@@ -63,7 +63,6 @@ fn export_engine_declarations() {
     crate::activity::session_context::MssqlIdleSessionConnection::export(&config).unwrap();
     crate::operations::change_capture::ChangeCaptureReports::export(&config).unwrap();
     crate::plan_cache::retained::RetainedPlanProvenance::export(&config).unwrap();
-    crate::plan_cache::definitions::MssqlCachedDefinition::export(&config).unwrap();
     crate::plan_cache::definitions::FinishedRuns::export(&config).unwrap();
     crate::plan_cache::definitions::LastRun::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlStatementPlan::export(&config).unwrap();
@@ -201,7 +200,6 @@ fn export_engine_declarations() {
     crate::plan_cache::runtime::read::CachedRuntimeReadOrigin::export(&config).unwrap();
     crate::plan_cache::runtime::CachedRuntimeMetric::export(&config).unwrap();
     crate::plan_cache::runtime::CachedCounterDistribution::export(&config).unwrap();
-    crate::plan_cache::runtime::CachedStatementRuntime::export(&config).unwrap();
     crate::resources::pool::MssqlPoolCurrentAuthority::export(&config).unwrap();
     crate::resources::pool::MssqlPoolCurrentPoint::export(&config).unwrap();
     crate::resources::pool::MssqlPoolNativeMember::export(&config).unwrap();

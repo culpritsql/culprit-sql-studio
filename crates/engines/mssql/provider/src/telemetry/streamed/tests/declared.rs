@@ -83,12 +83,11 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
         let selections: &[bool] = match kind {
             CacheRead::RetainedPlans => &[false, true],
             CacheRead::StatementDefinitions => &[true],
-            _ => &[false],
+            CacheRead::Definitions => unreachable!("the Provider Roster plays what it recorded"),
         };
         for &selected in selections {
             let mut answers = admitted();
-            answers.extend::<[Answer; 5]>([
-                (&["AS statements"], rows::ranking(&named)),
+            answers.extend::<[Answer; 4]>([
                 (&["@plans xml"], vec![rows::binding_row(named.clone())]),
                 (&["AS last_actual"], vec![rows::feature(1, 1)]),
                 (&["LAST_QUERY_PLAN_STATS"], vec![Rec::of(&[("value", Val::Int(1))])]),
