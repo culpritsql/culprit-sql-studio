@@ -5,6 +5,7 @@ import csv
 import io
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from unittest.mock import patch
 
 import postgres_read_cost as postgres
 import read_cost
+import yugabyte_read_cost as yugabyte
 
 STATISTICS = ("! system usage stats:\n!\t{user:.6f} s user, 0.001000 s system, {elapsed:.6f} s elapsed\n"
               "!\t[{total:.6f} s user, 0.002000 s system total]\n!\t{memory} kB max resident size\n!\t0/0 [0/16] filesystem blocks in/out")
@@ -142,6 +144,56 @@ class TheServersContainer(unittest.TestCase):
         self.assertFalse(any(secret in " ".join(docker.call_args.args[0]) for secret in server.secrets))
         self.assertEqual(docker.call_args.kwargs["env"]["POSTGRES_PASSWORD"], server.password)
         self.assertEqual(server.redacted(f"a {server.password} b {server.reader_password}"), "a [redacted] b [redacted]")
+
+
+class YugabyteDB(unittest.TestCase):
+    def started(self, size):
+        """What the script says to Docker when it starts such a server, and the server."""
+        server = yugabyte.Server("an-image", yugabyte.SIZES[size])
+        with patch.object(read_cost.subprocess, "run") as docker:
+            server.start()
+        return server, docker.call_args
+
+    def test_every_read_has_something_to_show_at_every_size(self):
+        for size in yugabyte.SIZES.values():
+            for stage in ("cold", "quiet", *yugabyte.BUSY, "waits_for_a_change"):
+                read_cost.expect_something(yugabyte.READS, yugabyte.planted(size, stage))
+
+    def test_a_node_that_has_just_started_knows_no_statement_and_no_session(self):
+        least = lambda stage: {part.what or part.source: part.least for parts in yugabyte.planted(yugabyte.SIZES["crowd"] | {"costliest": "7"}, stage).values() for part in parts}
+        cold, busy = least("cold"), least("beside")
+        own = ("sessions", "statements", "statements that took the most time", "ended queries")
+        self.assertEqual([cold[name] for name in own], [0] * 4)
+        self.assertEqual([busy[name] for name in own], [1301, 300, 1, 2])
+        self.assertEqual((cold["tables"], cold["nodes"], busy["sessions that wait"]), (100, 1, 200))
+
+    def test_one_size_has_more_sessions_than_an_answer_and_one_more_nodes_than_culprit_asks_one_by_one(self):
+        self.assertGreater(yugabyte.SIZES["crowd"]["sessions"], 1000)
+        self.assertGreater(yugabyte.SIZES["cluster"]["nodes"], 16)
+
+    def test_the_server_keeps_the_numbers_that_the_script_reads_and_no_secret_is_an_argument(self):
+        server, call = self.started("small")
+        words = call.args[0]
+        [flags] = [word for word in words if word.startswith("--tserver_flags=")]
+        for setting in ("auto_explain.log_format=json", "log_destination=csvlog", "pg_stat_statements.max=20000"):
+            self.assertRegex(flags, rf"ysql_pg_conf_csv={{[^}}]*{setting}")
+        self.assertFalse(any(secret in " ".join(words) for secret in server.secrets))
+
+    def test_each_other_node_has_an_address_of_its_own(self):
+        server = yugabyte.Server("an-image", yugabyte.SIZES["cluster"])
+        with patch.object(server, "inside") as inside, patch.object(server, "wait_for"):
+            server.join_others()
+        scripts = [call.args[2] for call in inside.call_args_list]
+        self.assertEqual(len({re.search(r"--rpc_bind_addresses=(\S+):9100", script)[1] for script in scripts}), 17)
+
+    def test_a_node_works_for_others_too_and_only_the_rest_is_the_read_s(self):
+        server = yugabyte.Server("an-image", yugabyte.SIZES["small"])
+        with patch.object(postgres.Server, "counted", return_value={"cpu_ms": 9}), patch.object(server, "processor_seconds", return_value=14.0), \
+                patch.object(yugabyte.time, "monotonic", return_value=110.0):
+            server.began = 10.0, 100.0
+            self.assertEqual(server.counted(), {"cpu_ms": 9}, "beside others nobody can tell")
+            server.usual_rate = 0.3
+            self.assertEqual(server.counted(), {"cpu_ms": 9, "node_cpu_ms": 1000})
 
 
 # Stands in for the compiled test: it says what the real one says and waits for the same answers.

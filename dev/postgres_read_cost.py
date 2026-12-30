@@ -75,6 +75,15 @@ LAST_VIEW = "zz_late"
 COSTLIEST = "SELECT /* takes the most time */ pg_sleep(5)"
 
 
+def statements(source, least, costliest=None):
+    """What a read of the statement counters has to show. One that lists only some says how many there are, and has the costliest one."""
+    listed = lambda records: [statement for record in records for part in lists(record, "statements") for statement in part]
+    everyone = lambda records: [body["data"]["statements"] for record in records if (body := record["data"].get("body", {})).get("kind") == "statement-population"]
+    return [Planted(source, least, "statements", lambda records: max([len(listed(records)), *everyone(records)])),
+            Planted(source, int(bool(costliest)), "statements that took the most time",
+                    lambda records: sum(statement[0] == costliest for statement in listed(records)), even_if_cut=True)]
+
+
 def planted(size, release, stage, member=True):
     """What each read has to show in a stage, because this script put it there. `member` says whether the login belongs to the owner of the
     jobs, which the guide leaves to its reader."""
@@ -82,11 +91,6 @@ def planted(size, release, stage, member=True):
     standby, busy, tables = stage == "standby", stage in BUSY, size["tables"]
     slots, prepared = (0, 0) if standby else (size["slots"], size["prepared"])
     sessions = lambda waiting: lambda records: len({record["data"]["key"]["session"]["id"] for record in records if record["data"]["waiting_on_lock"] or not waiting})
-    listed = lambda records: [statement for record in records for part in lists(record, "statements") for statement in part]
-    # A read that lists only some says how many there are.
-    everyone = lambda records: [body["data"]["statements"] for record in records if (body := record["data"].get("body", {})).get("kind") == "statement-population"]
-    known = lambda records: max([len(listed(records)), *everyone(records)])
-    costliest = size.get("costliest")
     owned = lambda source, least, what, seen=None, **more: Planted(source, least, what, seen, optional_right=not member, **more)
     return {
         "postgres.activity": [
@@ -94,10 +98,7 @@ def planted(size, release, stage, member=True):
             Planted("pg_stat_activity", 0 if stage == "cold" else 2 if stage in CROWDED else size["sessions"] + busy * (size["waiting"] + 1),
                     "sessions", sessions(False)),
             Planted("pg_stat_activity", busy * size["waiting"], "sessions that wait", sessions(True), even_if_cut=True)],
-        "postgres.statement-counters": [
-            Planted("pg_stat_statements", 1 if standby else tables * size["shapes"], "statements", known),
-            Planted("pg_stat_statements", int(bool(costliest) and not standby), "statements that took the most time",
-                    lambda records: sum(statement[0] == costliest for statement in listed(records)), even_if_cut=True)],
+        "postgres.statement-counters": statements("pg_stat_statements", 1 if standby else tables * size["shapes"], None if standby else size.get("costliest")),
         # Those that the script sets itself.
         "postgres.settings": [Planted("pg_settings", 4, "settings", read_cost.names(r'"(?:shared_buffers|max_connections|track_io_timing|pg_stat_statements\.max)"'))],
         "postgres.tables": [Planted("pg_stat_user_tables", tables, "tables", read_cost.names(r'"t_\d+"'))],
@@ -222,6 +223,8 @@ class Server(read_cost.Container):
         self.watching, self.from_byte = None, 0
         # How often the session beside the reads had taken its locks before the run.
         self.locked_before = None
+        # The ID of the statement that took the most time, once this script has sent it.
+        self.costliest = None
         self.log = f"{LOG}/measured.csv"
 
     def client(self):

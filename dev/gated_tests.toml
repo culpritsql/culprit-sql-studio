@@ -13,8 +13,9 @@
 "culprit-provider-roster bindings::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source" = "dev/measure_investigations.py runs it on a server of its own"
 "culprit-provider-roster bindings::mssql::native_captures::mars_census::owned_census_idle_connections_measure_small_medium_and_require_real_mars_and_foreign_request_witnesses" = "It needs a .NET client that downloads a package"
 "culprit-workspace collected_evidence::vendor_conformance::export_vendor_field_conformance_from_canonical_original_evidence" = "It writes a file for a person who asks for it"
-"culprit-workspace registry::read_cost::every_chosen_read_is_sent_as_the_collector_sends_it" = "dev/postgres_read_cost.py and dev/mysql_read_cost.py run it on servers of their own"
+"culprit-workspace registry::read_cost::every_chosen_read_is_sent_as_the_collector_sends_it" = "dev/postgres_read_cost.py, dev/mysql_read_cost.py and dev/yugabyte_read_cost.py run it on servers of their own"
 "culprit-workspace source_host::tests::startup::real_trouble::a_controlled_wait_is_told_with_the_statement_that_the_server_recorded_or_with_none" = "It needs somebody who makes the wait on the server, and no script does yet"
+"culprit-yugabyte-knowledge reads::recipes::tests::measured_cost::says_what_each_read_sends" = "dev/yugabyte_read_cost.py asks it for the statements of each read"
 
 # full-suite.yml runs this before a release. A pull request runs the same with a queue a sixteenth as large.
 [scheduled]
