@@ -57,7 +57,8 @@ SIZES = {
     "sequences": dict(tables=20000, shapes=0, databases=1, slots=0, senders=0, prepared=0, subscriptions=0, sessions=20, waiting=4,
                       connections=100, jobs=1, runs=10, aggregates=0, memory_gb=4),
 }
-STATEMENTS_KEPT = 20000
+# More than the script sends. A server whose list is full throws out a twentieth of it.
+STATEMENTS_KEPT = 25000
 # The stages in which other sessions work and wait.
 BUSY = ("beside", "detail")
 # The stages in which the server has hardly any place for another lock. In the first one that is so from the start, and in the second one
