@@ -19,7 +19,7 @@ use culprit_protocol::{
 };
 use scripted::compilation::{self, FIRST, LAST, Script, authority};
 mod after_a_wait;
-mod selected;
+pub(in crate::bindings::mssql) mod selected;
 
 pub(super) fn original_focus() -> ActivityRequestFocus {
     original_wait().focus

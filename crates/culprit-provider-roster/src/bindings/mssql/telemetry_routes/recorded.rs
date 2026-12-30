@@ -3,11 +3,16 @@
 mod asked;
 mod incidents;
 mod parts;
+mod query_store;
 
 use super::{scheduled::capture, *};
 use crate::{mssql::MssqlFact, searched::is_searched_for_incidents};
 use asked::{asks_about_a_poll, question_of, request};
-use culprit_core::facts::EngineFact;
+use culprit_core::{
+    facts::EngineFact,
+    retained_synthesis::{collected_evidence::analyze_records, operational_reports::explain_records},
+    telemetry::counter_history_source,
+};
 use culprit_model::{
     Error, ErrorCode, SourceState, StateSourceCoverage,
     coverage::MissingRight,
@@ -24,7 +29,7 @@ use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
     native_test_support::scripted::recorded::{
         Asked, Lacks, Needed,
-        OnlyRead::{IsACopy, IsSetSo},
+        OnlyRead::{IsACopy, IsASnapshot, IsSetSo},
         Product, RealColumns, Recorded, Sent, asks_for_columns, elastic_pool, provider,
     },
 };
@@ -268,8 +273,30 @@ fn is_kept(capture: &CollectionDescription, record: &TelemetryRecord) -> culprit
     export(capture, record).map(|_| ())
 }
 
+/// Why the checks can't use this capture once it's saved, if they read such captures at all.
+fn unreadable_for_the_checks(capture: &CollectionDescription, records: &[TelemetryRecord]) -> Option<String> {
+    let records: Vec<_> = records.iter().map(|record| export(capture, record)).collect::<Result<_, _>>().unwrap();
+    Some(format!("{:?}", analyze_records((capture, &records), None)?.err()?))
+}
+
+/// The reports that the app and the archive offer for a capture, and that this one can't make, each with the reason. The
+/// findings of the checks count as one of them.
+fn unreadable(capture: &CollectionDescription, records: &[TelemetryRecord]) -> BTreeMap<String, String> {
+    let reports = explain_records(capture, records).into_iter();
+    let reports = reports.filter_map(|(kind, report)| Some((format!("{kind:?}"), format!("{:?}", report.err()?))));
+    let findings = unreadable_for_the_checks(capture, records).map(|error| ("Findings".to_owned(), error));
+    reports.chain(findings).collect()
+}
+
+/// The reports that only the copy can't make. What its primary can't make either isn't about copies.
+fn lost_on_the_copy(on: &str, [here, there]: &[BTreeMap<String, String>; 2]) -> Vec<String> {
+    let lost = there.iter().filter(|(kind, _)| !here.contains_key(*kind));
+    lost.map(|(kind, error)| format!("{on} makes no report {kind}, and its primary does: {error}")).collect()
+}
+
 fn export(capture: &CollectionDescription, record: &TelemetryRecord) -> culprit_model::Result<ExportedRecord> {
-    let identity = CaptureIdentity { observation_id: "a-recorded-read".into(), revision: None };
+    let revision = CaptureRevision { outbox_id: "a-test".into(), owner_epoch: "1".into(), sequence: "1".into() };
+    let identity = CaptureIdentity { observation_id: "a-recorded-read".into(), revision: Some(revision) };
     ExportedRecord::new(capture, &identity, record.clone())
 }
 
@@ -313,6 +340,8 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
                 _ => {}
             }
             captures.push(serde_json::to_value((&capture, &records)).unwrap());
+            let unused = unreadable_for_the_checks(&capture, &records);
+            wrong.extend(unused.map(|error| format!("{on} has an answer that the checks can't read: {error}")));
             let sources: BTreeSet<_> = sources(&capture).into_iter().map(|(source, _)| source.to_owned()).collect();
             // Each server has its own source for a history. A snapshot says also what it didn't get.
             let names_all = capture.observation.samples().is_none() && id != REPORTS_BY_PLATFORM;
@@ -325,6 +354,10 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             for lacks in &server.rights(read) {
                 asked.extend(play(read, &request, (server, opened_by), Some(lacks)).await.asked.sent);
             }
+            // Only a copy of the database has to say which one it is.
+            let copy = server.read_only(IsACopy);
+            let of_a_copy = self::request(read, &copy).await;
+            asked.extend(play(read, &of_a_copy, (&copy, opened_by), None).await.asked.sent);
             let asked: Vec<_> = asked.iter().map(|sent| as_declared(&sent.sql)).collect();
             for statement in asked.iter().filter(|statement| !declared.contains(statement)) {
                 wrong.push(format!("{on} gets a statement that isn't declared:\n{statement}"));
@@ -449,20 +482,27 @@ async fn a_text_depends_on_the_columns_that_the_server_itself_has() {
 /// The releases of the servers that the live jobs start.
 const LIVE_RELEASES: [i64; 4] = [14, 15, 16, 17];
 
-/// A copy of the database and one that somebody set to read-only have their own sessions, memory and tempdb. What only the
-/// primary has is in the declaration of the read, with the reason.
+/// A copy of the database, a snapshot and one that somebody set to read-only have their own sessions, memory and tempdb.
+/// What only the primary has is in the declaration of the read, with the reason.
 #[tokio::test]
 async fn a_database_that_only_can_be_read_answers_as_its_reads_declare() {
     let mut wrong = Vec::new();
     for (read, servers) in recorded() {
         let mut promises = Promises::default();
-        for ((server, opened_by), why) in
-            opened(read, &servers).into_iter().flat_map(|one| [(one, IsACopy), (one, IsSetSo)])
-        {
-            let on = format!("{} on {:?} for {opened_by:?}, {why:?}", read.id, server.product);
-            let (writable, copy) = (server.clone(), server.read_only(why));
-            let mut said = Vec::new();
-            for server in [&writable, &copy] {
+        let of_one = |(server, opened_by): (&Recorded, OpenedBy)| {
+            let on = format!("{} on {:?} for {opened_by:?}", read.id, server.product);
+            let nameless = (server.product.edition() == 5).then(|| server.without_replica_id());
+            let nameless = nameless.map(|server| (format!("{on}, a tier without IDs"), server, opened_by, IsACopy));
+            // Azure has no snapshots of a database.
+            let snapshot = (server.product.edition() != 5).then_some(IsASnapshot);
+            let all = [IsACopy, IsSetSo].into_iter().chain(snapshot);
+            let all = all.map(|why| (format!("{on}, {why:?}"), server.clone(), opened_by, why));
+            all.chain(nameless).collect::<Vec<_>>()
+        };
+        for (on, writable, opened_by, why) in opened(read, &servers).into_iter().flat_map(of_one) {
+            let copy = writable.read_only(why);
+            let (mut said, mut no_reports) = (Vec::new(), [const { BTreeMap::new() }; 2]);
+            for (server, no_reports) in [&writable, &copy].into_iter().zip(&mut no_reports) {
                 let request = request(read, server).await;
                 let answer = play(read, &request, (server, opened_by), None).await.answer;
                 said.push(answer.map(|(capture, records)| {
@@ -471,15 +511,80 @@ async fn a_database_that_only_can_be_read_answers_as_its_reads_declare() {
                         assert!(archived.is_ok(), "{on}: the archive refuses its own row: {archived:?}");
                         exported(&on, &capture, record);
                     }
+                    *no_reports = unreadable(&capture, &records);
                     Answered::new(sources(&capture).into_iter().filter_map(|(_, coverage)| coverage), &records)
                 }));
             }
+            wrong.extend(lost_on_the_copy(&on, &no_reports));
             let [here, there] = [&said[0], &said[1]].map(Result::as_ref);
             promises.on_standby(&on, read.on_standby, here, there);
         }
         wrong.extend(promises.broken);
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// Their numbers go up from the start of the server. So somebody who doesn't know the start can't compare two answers.
+const COUNT_FROM_THE_START: [&str; 4] =
+    ["mssql.operational", "mssql.plan-cache-summary", "mssql.query-compilation", "mssql.wait-counters"];
+
+/// Whether a collector would compare this capture with the one before.
+fn is_compared(capture: &CollectionDescription) -> bool {
+    let context = capture.observation.snapshot_acquisition_context().cloned();
+    let context = context.or_else(|| capture.source_read_context().ok());
+    counter_history_source(capture) || context.is_some_and(|context| context.has_qualified_local_owner())
+}
+
+/// A login without a role on the server is the usual one in Azure SQL Database, and a pool hides from it when the server was
+/// started. A copy still tells it what the primary does. Its rows count for their own time, and each source says which role
+/// shows the start.
+#[tokio::test]
+async fn a_copy_in_a_pool_tells_a_login_without_a_role_as_much_as_the_primary() {
+    let (mut wrong, mut needs_the_role, mut counted) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
+    for (read, servers) in recorded() {
+        let mut promises = Promises::default();
+        for (server, opened_by) in opened(read, &servers) {
+            let rights = server.rights(read).into_iter();
+            for lacks in rights.filter(|lacks| matches!(lacks.needed, Needed::InAPool { .. })) {
+                let on = format!("{} for {opened_by:?}", read.id);
+                let (mut said, mut no_reports) = (Vec::new(), [const { BTreeMap::new() }; 2]);
+                for (server, no_reports) in [server, &server.read_only(IsACopy)].into_iter().zip(&mut no_reports) {
+                    let answer = match question_of(read, server, Some(&lacks)).await {
+                        Ok(request) => play(read, &request, (server, opened_by), Some(&lacks)).await.answer,
+                        Err(no_question) => Err(no_question),
+                    };
+                    let is_copy = !said.is_empty();
+                    said.push(answer.map(|(capture, records)| {
+                        if is_copy && COUNT_FROM_THE_START.contains(&read.id) {
+                            counted.insert(read.id);
+                            let mut all = sources(&capture).into_iter().filter_map(|(_, source)| source);
+                            let is_compared = is_compared(&capture) || all.any(|source| source.complete_scope);
+                            wrong.extend(
+                                is_compared.then(|| format!("{on} is compared without the start: {capture:?}")),
+                            );
+                        }
+                        let refused = records.iter().find_map(|record| is_kept(&capture, record).err());
+                        wrong.extend(refused.map(|error| format!("{on} has a row that nobody keeps: {error:?}")));
+                        *no_reports = unreadable(&capture, &records);
+                        let sources: Vec<_> = sources(&capture).into_iter().filter_map(|(_, source)| source).collect();
+                        let hidden = sources.iter().filter_map(|source| source.hidden_from());
+                        let unnamed = hidden.filter(|hidden| hidden.right.as_deref() != Some(lacks.right.name()));
+                        wrong.extend(unnamed.map(|hidden| format!("{on} doesn't name the role: {hidden:?}")));
+                        Answered::new(sources, &records)
+                    }));
+                }
+                wrong.extend(lost_on_the_copy(&on, &no_reports));
+                match [&said[0], &said[1]].map(Result::as_ref) {
+                    [Ok(_), Err(error)] if names(error, &lacks) => _ = needs_the_role.insert(read.id),
+                    [here, there] => promises.on_standby(&on, read.on_standby, here, there),
+                }
+            }
+        }
+        wrong.extend(promises.broken);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+    assert_eq!(needs_the_role, BTreeSet::new(), "only the primary answers these without the role");
+    assert!(counted.into_iter().eq(COUNT_FROM_THE_START), "each of these answers on a copy");
 }
 
 #[tokio::test]

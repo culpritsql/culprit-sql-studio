@@ -45,6 +45,77 @@ pub fn analyze_operational_original_in(
     analyze_operational_original_registered(original, Beside::default(), catalogs, pipeline, roster, owner)
 }
 
+/// What the checks make of a read's answer once it's saved, maybe with a query history beside it. `None` if they don't use
+/// this kind.
+#[cfg(any(test, feature = "test-support"))]
+pub fn analyze_records(
+    capture: Records<'_>,
+    history: Option<Records<'_>>,
+) -> Option<Result<RetainedOperationalAnalysis>> {
+    let coverage = Default::default();
+    let original = match as_saved(capture, &coverage) {
+        Ok(original) if supports_operational(&original) => original,
+        Ok(_) => return None,
+        Err(error) => return Some(Err(error)),
+    };
+    let history = match history.map(|history| as_saved(history, &coverage)).transpose() {
+        Ok(history) => history,
+        Err(error) => return Some(Err(error)),
+    };
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let owner = crate::telemetry::fixture::fixture_engine(original.source().target.engine());
+    let (roster, catalogs) = (culprit_portable_roster::builtin_roster(), Default::default());
+    let beside = Beside::with_history(history.as_ref());
+    Some(analyze_operational_original_registered(&original, beside, &catalogs, &pipeline, &roster, owner))
+}
+
+/// What a test holds of one capture.
+#[cfg(any(test, feature = "test-support"))]
+pub type Records<'a> = (&'a crate::telemetry::CollectionDescription, &'a [crate::telemetry::ExportedRecord]);
+
+#[cfg(any(test, feature = "test-support"))]
+fn as_saved<'a>(
+    (source, records): Records<'a>,
+    coverage: &'a culprit_protocol::ReferenceCoverage,
+) -> Result<NativeProjection<'a>> {
+    use culprit_evidence::original_projection::{OriginalProjection, OriginalProjectionRecord};
+    let read = &source.observation;
+    let (collected_from, collected_until) = if let Some(read) = read.snapshot() {
+        (read.observed_from.as_str(), read.observed_until.as_str())
+    } else if let Some(poll) = read.activity() {
+        (poll.at.as_str(), poll.observed_until.as_str())
+    } else if let Some(events) = read.events() {
+        (events.from.as_str(), events.until.as_str())
+    } else if let Some(samples) = read.samples() {
+        (samples.from(), samples.until())
+    } else {
+        let history = source.query_history().ok_or_else(|| locate_error!(invalid()))?;
+        (history.interval.from.as_str(), history.interval.until.as_str())
+    };
+    let mut streams: Vec<_> = source.observation.collection().streams().iter().map(|kind| (*kind, 0)).collect();
+    let mut rows = Vec::new();
+    for row in records {
+        let stream = streams.iter_mut().find(|(kind, _)| *kind == row.record.stream());
+        let (_, ordinal) = stream.ok_or_else(|| locate_error!(invalid()))?;
+        rows.push(OriginalProjectionRecord::new(row, *ordinal, row.payload_sha256()?));
+        *ordinal += 1;
+    }
+    let of_a_test = || culprit_model::CaptureIdentity {
+        observation_id: "an-empty-read".into(),
+        revision: Some(culprit_model::CaptureRevision {
+            outbox_id: "a-test".into(),
+            owner_epoch: "1".into(),
+            sequence: "1".into(),
+        }),
+    };
+    let receipt = culprit_protocol::DiagnosticCaptureRef {
+        capture: records.first().map_or_else(of_a_test, |row| row.capture.clone()),
+        manifest_sha256: culprit_model::plan::digest(source.source.as_bytes()).into(),
+        source_scope_id: source.captured_range()?.scope_id,
+    };
+    Ok(OriginalProjection { source, receipt, rows, coverage, streams, collected_from, collected_until, gaps: &[] })
+}
+
 pub(crate) fn analyze_operational_original_registered(
     original: &NativeProjection<'_>,
     beside: Beside<'_>,

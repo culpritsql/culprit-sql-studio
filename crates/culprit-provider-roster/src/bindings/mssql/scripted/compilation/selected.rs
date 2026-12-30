@@ -13,7 +13,7 @@ use super::*;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     error_detail::CollectionStop,
-    identity::{NativeIdentity, NativePlanIdentity},
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
     plan::digest,
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     time::{SourceContinuity, TelemetryInterval},
@@ -22,7 +22,7 @@ use culprit_mssql::query_store::compilation::Compilation;
 use culprit_mssql::sql_parameter::SqlParameter as Parameter;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, QueryHistoryDescription,
-    QueryHistoryPopulationBinding, SourcePartition, SourceShutdown, TelemetryStream,
+    QueryHistoryPopulationBinding, QueryIdGeneration, SourcePartition, SourceShutdown, TelemetryStream,
 };
 use culprit_read::ReadBatch;
 
@@ -32,86 +32,116 @@ struct OriginalQuery {
     request: CollectionRequest,
 }
 fn original_query(query_id: &str) -> OriginalQuery {
-    let roster = culprit_portable_roster::builtin_roster();
     let mut request = request();
-    let CollectionSelection::SourceRead { focus, execution } = &mut request.selection else { panic!() };
     let mut query = Compilation::decode(&compilation::row()).unwrap().identity;
     query.query_id = query_id.into();
-    let plan = NativePlanIdentity {
-        plan_id: "7".into(),
-        query: query.clone(),
-        qualifiers: [("initial_compile_at".into(), query.qualifiers["initial_compile_at"].clone())].into(),
-    };
-    let source = CollectionDescription {
+    let CollectionSelection::SourceRead { focus, execution } = &request.selection else { panic!() };
+    let reader = NativeReadContext {
         target: focus.target.clone(),
-        partition: SourcePartition::Target,
-        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::QueryHistory(QueryHistoryDescription {
-            interval: TelemetryInterval {
-                native_id: "11".into(),
-                from: "2020-01-01T07:00:00Z".into(),
-                until: "2020-01-01T08:00:00Z".into(),
-            },
-            recording: culprit_protocol::IntervalRecording::Throughout,
-            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
-            acquisition_owner: Some(Box::new(NativeReadContext {
-                target: focus.target.clone(),
-                partition: execution.partition().clone(),
-                database_writable: execution.database_writable(),
-                observed_from: "2020-01-01T08:00:00Z".into(),
-                observed_until: FIRST.into(),
-            })),
-            population_catalog: None,
-            population_binding: QueryHistoryPopulationBinding::Unknown,
-            waits: None,
-            dimensions: Default::default(),
-            native_properties: Default::default(),
-        }),
+        partition: execution.partition().clone(),
+        database_writable: execution.database_writable(),
+        observed_from: "2020-01-01T08:00:00Z".into(),
+        observed_until: FIRST.into(),
     };
-    let row = ExportedRecord::new_in(
-        &source,
-        &CaptureIdentity {
-            observation_id: "selected-query-original".into(),
-            revision: Some(CaptureRevision {
-                outbox_id: "protocol-fixture".into(),
-                owner_epoch: "1".into(),
-                sequence: "1".into(),
+    let hour = ["2020-01-01T07:00:00Z", "2020-01-01T08:00:00Z"];
+    let FailedRun { source, row } = FailedRun::of(query, QueryIdGeneration::InTarget, hour, reader);
+    ask_about(&source, &row, &mut request);
+    OriginalQuery { source, row, request }
+}
+
+/// A run that Query Store saved as failed, and the capture of its hour.
+pub(in crate::bindings::mssql) struct FailedRun {
+    pub source: CollectionDescription,
+    pub row: ExportedRecord,
+}
+impl FailedRun {
+    /// The hour belongs to the database, and `reader` says on which server somebody read it.
+    pub fn of(
+        query: NativeQueryIdentity,
+        query_ids: QueryIdGeneration,
+        [from, until]: [&str; 2],
+        reader: NativeReadContext,
+    ) -> Self {
+        let roster = culprit_portable_roster::builtin_roster();
+        let plan = NativePlanIdentity {
+            plan_id: "7".into(),
+            query: query.clone(),
+            qualifiers: [("initial_compile_at".into(), query.qualifiers["initial_compile_at"].clone())].into(),
+        };
+        let source = CollectionDescription {
+            target: reader.target.clone(),
+            partition: SourcePartition::Target,
+            source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+                interval: TelemetryInterval { native_id: "11".into(), from: from.into(), until: until.into() },
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids,
+                acquisition_owner: Some(Box::new(reader)),
+                population_catalog: None,
+                population_binding: QueryHistoryPopulationBinding::Unknown,
+                waits: None,
+                dimensions: Default::default(),
+                native_properties: Default::default(),
             }),
-        },
-        TelemetryRecord::QueryRuntime(RuntimeMeasurement {
-            key: NativeMeasurementKey {
-                native: NativeIdentity::new("101").qualified("plan_id", "7").qualified("execution_type", "4"),
-                references: StatementReferences {
-                    query: Some(NativeDefinitionReference {
-                        native: query.native(),
-                        definition_id: Some(query.definition_id(&source).unwrap()),
-                    }),
-                    plan: Some(NativeDefinitionReference {
-                        native: plan.native(),
-                        definition_id: Some(plan.definition_id(&source).unwrap()),
-                    }),
-                },
-                cohort: Some(NativeIdentity::new("query-store-execution-population").qualified("execution_type", "4")),
+        };
+        let row = ExportedRecord::new_in(
+            &source,
+            &CaptureIdentity {
+                observation_id: "selected-query-original".into(),
+                revision: Some(CaptureRevision {
+                    outbox_id: "protocol-fixture".into(),
+                    owner_epoch: "1".into(),
+                    sequence: "1".into(),
+                }),
             },
-            executions: culprit_model::Counter::new(1),
-            metrics: vec![],
-            page_server_reads: None,
-            is_forced: None,
-            first_execution_at: None,
-            last_execution_at: None,
-        }),
-        roster.require(&source.target.engine()).unwrap(),
-    )
-    .unwrap();
+            TelemetryRecord::QueryRuntime(RuntimeMeasurement {
+                key: NativeMeasurementKey {
+                    native: NativeIdentity::new("101").qualified("plan_id", "7").qualified("execution_type", "4"),
+                    references: StatementReferences {
+                        query: Some(NativeDefinitionReference {
+                            native: query.native(),
+                            definition_id: Some(query.definition_id(&source).unwrap()),
+                        }),
+                        plan: Some(NativeDefinitionReference {
+                            native: plan.native(),
+                            definition_id: Some(plan.definition_id(&source).unwrap()),
+                        }),
+                    },
+                    cohort: Some(
+                        NativeIdentity::new("query-store-execution-population").qualified("execution_type", "4"),
+                    ),
+                },
+                executions: culprit_model::Counter::new(1),
+                metrics: vec![],
+                page_server_reads: None,
+                is_forced: None,
+                first_execution_at: None,
+                last_execution_at: None,
+            }),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
+        Self { source, row }
+    }
+}
+/// The question that the collector derives from this run.
+pub(in crate::bindings::mssql) fn ask_about(
+    source: &CollectionDescription,
+    row: &ExportedRecord,
+    request: &mut CollectionRequest,
+) {
+    let CollectionSelection::SourceRead { focus, .. } = &mut request.selection else { panic!() };
+    let TelemetryRecord::QueryRuntime(run) = &row.record else { panic!("a run of a query") };
+    let query = run.key.references.query.as_ref().unwrap().native.clone();
+    let query = NativeQueryIdentity { query_id: query.id, qualifiers: query.qualifiers };
     *focus.basis =
-        DiagnosticEvidenceRef::from_export(&source, &digest(b"selected-query-original-manifest"), &row, 0).unwrap();
+        DiagnosticEvidenceRef::from_export(source, &digest(b"selected-query-original-manifest"), row, 0).unwrap();
     focus.prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure {
         query,
         query_ids: source.query_history().unwrap().query_ids.clone(),
     });
     request.validate().unwrap();
-    OriginalQuery { source, row, request }
 }
 type Batch = std::result::Result<ReadBatch<NativeRow>, ScriptError>;
 fn batch(row: NativeRow, complete: bool) -> Batch {
@@ -137,7 +167,7 @@ fn answer(
     *answer
 }
 /// The answer that the collector takes out of the stored rows.
-pub(super) fn stored_answer(
+pub(in crate::bindings::mssql) fn stored_answer(
     (parent, original): (&CollectionDescription, &ExportedRecord),
     request: &CollectionRequest,
     source: &CollectionDescription,

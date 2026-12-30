@@ -51,10 +51,10 @@ pub use catalog_findings::RetainedCatalogAnalysis;
 #[cfg(any(test, feature = "test-support"))]
 pub use catalog_findings::analyze_catalog_originals_in;
 pub use index_reads::other_members;
-#[cfg(any(test, feature = "test-support"))]
-pub use operational::analyze_operational_original_in;
 pub(crate) use operational::analyze_operational_original_registered;
 pub use operational::{RetainedOperationalAnalysis, supports_operational};
+#[cfg(any(test, feature = "test-support"))]
+pub use operational::{analyze_operational_original_in, analyze_records};
 pub use own::{
     captures_of, catalog_policy, every_engine, is_shared, needs_statements, server_of, shows_kept_plans, supplied,
 };

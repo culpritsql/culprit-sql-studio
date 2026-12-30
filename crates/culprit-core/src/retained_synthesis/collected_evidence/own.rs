@@ -124,6 +124,11 @@ impl<'a> Beside<'a> {
     ) -> Result<Self> {
         Ok(Self { before: preceding_replication(selection)?, history: history_beside(selection)?, earlier })
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn with_history(history: Option<&'a NativeProjection<'a>>) -> Self {
+        Self { history, ..Self::default() }
+    }
 }
 
 /// An engine's saved captures, without the type of its facts.
