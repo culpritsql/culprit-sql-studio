@@ -165,7 +165,20 @@ async fn a_wait_for_more_sessions_than_fit_keeps_those_that_the_view_shows() {
         assert_eq!(frame.records.len(), 65, "each of them is in the view");
         assert_eq!((walk.status, waiter.blocking_status), expected, "{readers} readers");
         assert_eq!((walk.asked.len(), walk.not_asked), (1, 0));
+        assert_eq!(walk.left_out, readers as usize - 64);
     }
+}
+
+/// In a queue, everybody ahead is in the way of the last one. The server names them all, however few may have a row.
+#[tokio::test]
+async fn a_long_queue_counts_everybody_that_has_no_row() {
+    let blocked_by = (1..=1_200).map(|pid| (pid, (pid + 1..=1_200).collect())).collect();
+    let mut server = Server { blocked_by, ..Server::default() };
+    let options = BlockingReadOptions { max_snapshot_rows: 65, ..OPTIONS };
+    let mut frame = activity_frame(vec![wait(1, "row 1", 9_000)]);
+    let walk = observe_blocking(&mut server, &mut frame, options).await.unwrap();
+    assert_eq!(walk.status, BlockingClosureStatus::LookupLimit);
+    assert_eq!((frame.records.len(), walk.left_out), (65, 1_200 - 65));
 }
 
 /// The server names whoever blocks also if the login may see nothing else of that session. So the answer names it too.
@@ -173,7 +186,7 @@ async fn a_wait_for_more_sessions_than_fit_keeps_those_that_the_view_shows() {
 async fn a_blocker_that_the_login_may_not_see_keeps_its_number() {
     let mut server = Server { blocked_by: [(1, vec![900])].into(), hidden: [900].into(), ..Server::default() };
     let (walk, frame) = walk(&mut server, vec![wait(1, "row 1", 9_000)]).await;
-    assert_eq!((walk.status, walk.not_asked), (BlockingClosureStatus::Observed, 0));
+    assert_eq!((walk.status, walk.not_asked, walk.left_out), (BlockingClosureStatus::Observed, 0, 0));
     let waiter = facts_of(&frame, 1);
     assert_eq!(waiter.blocking_status, ActivityBlockingStatus::Known);
     let nobody_saw_when_it_began = ActivityWaitOwner::Session { id: "900".into(), generation: None };

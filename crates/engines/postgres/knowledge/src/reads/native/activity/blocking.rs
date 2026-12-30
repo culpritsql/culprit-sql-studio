@@ -44,6 +44,8 @@ pub struct BlockingWalk {
     pub asked: BTreeSet<usize>,
     /// So many others wait as well, and nobody asked for whom.
     pub not_asked: usize,
+    /// So many others are in the way too and have no row, because the walk had reached a limit.
+    pub left_out: usize,
 }
 
 struct Closure {
@@ -53,6 +55,8 @@ struct Closure {
     postponed: BTreeSet<usize>,
     visited: BTreeSet<usize>,
     looked_up: BTreeSet<u32>,
+    /// Everybody that the server named.
+    named: BTreeSet<u32>,
     status: BlockingClosureStatus,
 }
 struct OwnerContext {
@@ -61,8 +65,8 @@ struct OwnerContext {
 }
 struct Owners {
     pids: BTreeSet<u32>,
-    /// The session doesn't wait for more than these.
-    all: bool,
+    /// The session waits for these too, but one wait has no room for them.
+    others: BTreeSet<u32>,
 }
 type Edges = BTreeMap<u32, Owners>;
 
@@ -100,6 +104,7 @@ impl Closure {
             postponed: BTreeSet::new(),
             visited: BTreeSet::new(),
             looked_up: BTreeSet::new(),
+            named: BTreeSet::new(),
             status: BlockingClosureStatus::Observed,
         })
     }
@@ -133,6 +138,9 @@ impl Closure {
 
     /// Whose sessions to read. Those that block most of the others come first if there isn't room for all.
     fn select(&mut self, frame: &ActivityFrame, edges: &Edges, max_rows: usize) -> BTreeSet<u32> {
+        for owners in edges.values() {
+            self.named.extend(owners.pids.iter().chain(&owners.others).filter(|pid| **pid != 0));
+        }
         let mut blocked = BTreeMap::<u32, usize>::new();
         for owner in edges.values().flat_map(|owners| &owners.pids).filter(|pid| **pid != 0) {
             *blocked.entry(*owner).or_default() += 1;
@@ -200,7 +208,7 @@ impl Closure {
                 waits.push(ActivityWaitOwner::Session { id: owner.to_string(), generation });
             }
             if let Some(facts) = frame.records[index].facts.as_mut() {
-                if owners.all {
+                if owners.others.is_empty() {
                     facts.blocking_status = ActivityBlockingStatus::Known;
                 } else {
                     self.limit(BlockingClosureStatus::LookupLimit);
@@ -258,9 +266,11 @@ pub async fn observe_blocking<R: QueryRead, D: DatabaseOid + ?Sized>(
         closure.limit(BlockingClosureStatus::DepthLimit);
     }
     culprit_protocol::activity::ActivityIndex::new(&frame.observations())?;
+    let has_no_row = |pid: &&u32| !closure.by_pid.contains_key(pid) && !closure.looked_up.contains(pid);
     Ok(BlockingWalk {
         status: closure.status,
         not_asked: closure.pending.len() + closure.postponed.len(),
+        left_out: closure.named.iter().filter(has_no_row).count(),
         asked: closure.visited,
     })
 }
@@ -299,11 +309,11 @@ fn decode_edges(rows: Vec<Row>, expected: &BTreeSet<u32>, known: &BTreeMap<u32, 
     for row in rows {
         let waiter = pid(&row)?;
         let owners: BTreeSet<u32> = serde_json::from_str(&text(&row, "owners")?).map_err(|_| invalid())?;
-        let all = owners.len() <= MAX_BLOCKING_LOOKUPS as usize;
         let (first, others): (Vec<_>, Vec<_>) =
             owners.into_iter().partition(|owner| *owner == 0 || known.contains_key(owner));
-        let pids = first.into_iter().chain(others).take(MAX_BLOCKING_LOOKUPS as usize).collect();
-        if !expected.contains(&waiter) || edges.insert(waiter, Owners { pids, all }).is_some() {
+        let mut owners = first.into_iter().chain(others);
+        let pids = owners.by_ref().take(MAX_BLOCKING_LOOKUPS as usize).collect();
+        if !expected.contains(&waiter) || edges.insert(waiter, Owners { pids, others: owners.collect() }).is_some() {
             return Err(invalid());
         }
     }
