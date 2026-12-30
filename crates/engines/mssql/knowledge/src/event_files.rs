@@ -1,6 +1,7 @@
 //! The files that an event session of SQL Server writes. Its configuration names one file, and SQL Server makes a new one
 //! from that name whenever a file is full.
 use culprit_model::{Error, ErrorCode, Result, t};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The files of the session. SQL Server puts the time of its creation in the name of each file, so the names are in the
 /// order of time. If a server doesn't list them, one pattern stands for all of them: the same events for more work.
@@ -60,6 +61,30 @@ pub(crate) fn folder_and_name(pattern: &str) -> (&str, &str) {
 
 pub(crate) fn unavailable() -> Error {
     Error::new(ErrorCode::Unsupported, t!("provider.mssql.deadlocks.configured_file_unavailable"))
+}
+
+/// Where in the files a read goes on: behind one buffer of one file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilePlace {
+    pub file: String,
+    pub after: i64,
+}
+
+/// The place that the last read reached. All reads of one provider share it, and it's only kept in memory: a new provider
+/// begins without one. It belongs to one run of one server and one configuration of the session, because another server,
+/// or the same one after a restart, can have files with the same names.
+#[derive(Clone, Default)]
+pub struct KeptPlace(Arc<Mutex<Option<(String, FilePlace)>>>);
+
+impl KeptPlace {
+    pub(crate) fn of(&self, epoch: &str) -> Option<FilePlace> {
+        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.as_ref().filter(|(of, _)| of == epoch).map(|(_, place)| place.clone())
+    }
+
+    pub(crate) fn keep(&self, epoch: &str, place: Option<FilePlace>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = place.map(|place| (epoch.to_owned(), place));
+    }
 }
 
 #[cfg(test)]

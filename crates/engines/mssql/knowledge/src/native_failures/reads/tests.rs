@@ -33,7 +33,7 @@ async fn identical_events_of_one_buffer_stay_distinct_and_a_filtered_session_is_
         let replies = vec![Ok(vec![config.clone()]), Ok(vec![newest_events(4)]), Ok(rows.clone())];
         let mut io = FakeRead::new(replies);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, room(limit)).await.unwrap();
+        let batch = target.failures(&mut io, room(limit), &mut None).await.unwrap();
         assert!(io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
         batch
     };
@@ -53,7 +53,7 @@ async fn identical_events_of_one_buffer_stay_distinct_and_a_filtered_session_is_
     let predicated_config = replace(&config, &[("has_event_predicate", Val::Int(1))]);
     let mut io_pred = FakeRead::new(vec![Ok(vec![predicated_config]), Ok(vec![newest_events(0)])]);
     let predicated_target = SystemHealthEventTarget::read(&mut io_pred).await.unwrap();
-    let empty_predicated = predicated_target.failures(&mut io_pred, room(10)).await.unwrap();
+    let empty_predicated = predicated_target.failures(&mut io_pred, room(10), &mut None).await.unwrap();
     assert!(!empty_predicated.complete_scope, "filtered system_health must never claim complete absence");
 }
 
@@ -74,7 +74,7 @@ async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
         let border = newest_events(events.len() as i64);
         let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent)]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, room(limit)).await.unwrap();
+        let batch = target.failures(&mut io, room(limit), &mut None).await.unwrap();
         let kept: Vec<_> = batch.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
         let expected: Vec<_> = seconds.iter().map(|second| format!("2026-10-11T12:00:0{second}.0000000Z")).collect();
         assert_eq!(kept, expected, "{limit}");
@@ -123,7 +123,7 @@ async fn many_failures_with_long_statements_leave_out_the_oldest_and_say_since_w
         let replies = vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent(&events, room))];
         let mut io = FakeRead::new(replies).with_answer_limit(budget.page_bytes);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, room).await.unwrap();
+        let batch = target.failures(&mut io, room, &mut None).await.unwrap();
         let kept = batch.observations.len();
         assert!((100..MAX_EVENT_ROWS).contains(&kept), "{character}: {kept}");
         let expected: Vec<_> = events[..kept].iter().rev().map(time).collect();
@@ -154,7 +154,7 @@ async fn a_failure_whose_statement_is_too_long_stays_in_the_list_without_it() {
         let replies = vec![Ok(vec![sys_health_config()]), Ok(vec![newest_events(4)]), Ok(sent(&events, room(10)))];
         let mut io = FakeRead::new(replies);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, room(10)).await.unwrap();
+        let batch = target.failures(&mut io, room(10), &mut None).await.unwrap();
         let mut found = batch.observations.clone();
         found.sort_by_key(|event| std::cmp::Reverse(event.timestamp.clone()));
         let times: Vec<_> = found.iter().map(|event| event.timestamp.clone().unwrap()).collect();
@@ -252,7 +252,7 @@ async fn a_flooded_server_gives_its_newest_failures_and_says_how_far_back_they_g
         let sent = vec![event.clone(); events];
         let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent)]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, room(1)).await.unwrap();
+        let batch = target.failures(&mut io, room(1), &mut None).await.unwrap();
         assert_eq!(batch.unread, unread);
         assert_eq!(batch.observations.len(), events.min(1));
         assert_eq!((batch.truncated, batch.complete_scope), (unread.is_some(), unread.is_none()));
@@ -270,7 +270,7 @@ async fn a_flooded_server_gives_its_newest_failures_and_says_how_far_back_they_g
     let unknown = replace(&newest_events(0), &[("unread_file", Val::Text("/log/system_health_*.xel".into()))]);
     let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![unknown])]);
     let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-    let error = target.failures(&mut io, room(1)).await.err().unwrap();
+    let error = target.failures(&mut io, room(1), &mut None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
 }
 
@@ -319,22 +319,27 @@ fn the_newest_events_are_found_without_query_memory() {
 fn a_flooded_file_is_read_from_its_end_and_every_step_of_that_looks_at_the_clock() {
     let times = newest_events_sql();
     let read = "FROM sys.fn_xe_file_target_read_file(";
-    // From the front it reads only a few events of each kind, and the first event that a file still has.
-    assert_eq!(times.matches(&format!("{read}@path,NULL,NULL,NULL)")).count(), 1, "{times}");
-    assert_eq!(times.matches(&format!("{read}@first,NULL,NULL,NULL)")).count(), 1, "{times}");
-    // Once for a jump, and once for each kind of failure in the part at the end.
-    assert_eq!(
-        times.matches(&format!("{read}@path,NULL,CASE WHEN @after IS NOT NULL THEN @path END,@after)")).count(),
-        4
-    );
+    // Once for a few events of each kind, once for a step, and once for each kind of failure in the parts at the end. All of
+    // them go on from the place that they reached, and never begin at the front of a file that an earlier read went through.
+    let on = |path: &str, after: &str| {
+        format!("{read}@{path},NULL,CASE WHEN @{after} IS NOT NULL THEN @{path} END,@{after})")
+    };
+    assert_eq!(times.matches(&on("path", "after")).count(), 5, "{times}");
+    // The time of the first event since when the list is complete.
+    assert_eq!(times.matches(&on("first", "from")).count(), 1, "{times}");
     assert_eq!(times.matches(read).count(), 6, "{times}");
     let loops: Vec<_> = times.lines().filter(|line| line.contains("WHILE ")).collect();
-    let [_, of_kinds, of_jumps, of_parts] = loops.as_slice() else { panic!("{loops:?}") };
-    for steps in [of_kinds, of_jumps, of_parts] {
+    let [_, of_kinds, of_steps, of_parts] = loops.as_slice() else { panic!("{loops:?}") };
+    for steps in [of_kinds, of_steps, of_parts] {
         assert!(steps.contains("SYSUTCDATETIME()") && steps.contains(",@started)"), "{steps}");
     }
-    // The next part takes about four times as long as the one before it.
-    assert!(of_parts.contains("DATEADD(ms,5*DATEDIFF(ms,@asked,SYSUTCDATETIME()),SYSUTCDATETIME())"), "{of_parts}");
+    // Many small steps take a busy server longer than a few large ones, and a step that is too large takes all the time.
+    assert!(times.contains("@jump=1+CASE WHEN @took<=12 THEN 8*@jump ELSE 100*@jump/@took END"), "{times}");
+    // An earlier part is read up to the end of the file, so it takes as long as all the parts behind it.
+    assert!(
+        of_parts.contains("DATEADD(ms,3*(SELECT SUM(took) FROM @parts WHERE part>=@part),SYSUTCDATETIME())"),
+        "{of_parts}"
+    );
 }
 
 #[tokio::test]
@@ -348,8 +353,9 @@ async fn the_files_of_a_new_server_are_found_by_their_bare_name() {
         let config = replace(&sys_health_config(), &[("file_path", Val::Text(configured.into()))]);
         let mut io = FakeRead::new(vec![Ok(vec![config]), Ok(vec![newest_events(0)])]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        target.failures(&mut io, room(3)).await.unwrap();
-        let [_, SqlParameter::Text(sent_folder), SqlParameter::Text(sent_pattern)] = io.calls[1].parameters.as_slice()
+        target.failures(&mut io, room(3), &mut None).await.unwrap();
+        let [_, SqlParameter::Text(sent_folder), SqlParameter::Text(sent_pattern), ..] =
+            io.calls[1].parameters.as_slice()
         else {
             panic!("{:?}", io.calls[1].parameters)
         };

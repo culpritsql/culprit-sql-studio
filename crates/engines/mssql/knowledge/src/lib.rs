@@ -36,7 +36,7 @@ pub mod declared_read;
 pub mod diagnostic_incident;
 pub mod diagnostic_report;
 pub mod diagnostic_signal;
-mod event_files;
+pub mod event_files;
 pub mod focused_recipe;
 pub mod heap_table;
 pub mod host_ext;

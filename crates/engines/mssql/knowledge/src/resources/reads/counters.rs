@@ -231,7 +231,7 @@ pub struct Capture {
 }
 impl FrozenRequest for WaitCounterRequest {
     type Capture = Capture;
-    fn capture(self, Opening { subject, budget, host, port, approval }: Opening) -> Result<Capture> {
+    fn capture(self, Opening { subject, budget, host, port, approval, .. }: Opening) -> Result<Capture> {
         subject::is_shared(&subject)?;
         let max_rows = budget.max_snapshot_rows as usize;
         Ok(Capture { subject, max_rows, host, port, profile: approval, observed: None })

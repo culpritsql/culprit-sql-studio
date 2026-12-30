@@ -2,7 +2,7 @@
 //! `culprit_events` ring buffers. Never queries `sys.dm_xe_session_targets` on server sessions, never touches Azure's
 //! internal `dl` session, and never starts or alters an Extended Events session.
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
-use crate::event_files::{self, FILES};
+use crate::event_files::{self, FILES, FilePlace, KeptPlace};
 use crate::native_failures::extended_events::{
     ExtendedEventsFrame, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,
 };
@@ -201,14 +201,20 @@ fn named_events(columns: &str, files: &str) -> String {
 /// room and time.
 ///
 /// Few events of a kind are found at once. A flood of errors fills whole files, whose newest events come last, and nobody
-/// knows a place near the end of a file. So the read goes through such a file in jumps: one event says where its buffer
-/// is, and the next jump begins after that buffer. Then it reads the last megabyte, and four times as much as before
-/// while there is room and time. What it has read stays, with the time of its first event. A file without a known end
-/// counts as unread. `file_offset` names a buffer. Only a pattern, which has no offsets of a single file, is read at once.
+/// knows a place near the end of a file. So the read goes through such a file in steps: the last event of a step says
+/// which buffer it is in, and the next step begins after that buffer. On a busy server each call has to wait for its turn
+/// on the processor, so many small steps take longer than all of their work. A step therefore grows until it takes a tenth
+/// of a second. One that finds fewer events than it may has reached the end. Then the read takes the steps in turn, the
+/// last one first, while there is room and time. `file_offset` names a buffer. Only a pattern, which has no offsets of a single file, is read at once.
 ///
 /// It looks at the clock between its steps and starts none that would take too long, so it ends by itself within the
-/// second that a statement has. The keys of its table keep the events in both orders that it needs. So the server never
-/// sorts, and the read doesn't wait for query memory.
+/// second that a statement has. It then says how far it got in a file whose end it didn't reach, and the next read goes on
+/// there: from the file `@P4` after the buffer `@P5`. After a full answer that is the place where its oldest failure begins,
+/// so the next answer has all the newest ones again, however large the file is by then. A file that begins after that place
+/// is read as a whole, and the rest of the older one after it.
+///
+/// The keys of its table keep the events in both orders that it needs. So the server never sorts, and the read doesn't
+/// wait for query memory.
 pub fn newest_events_sql() -> String {
     let from = "@path,NULL,CASE WHEN @after IS NOT NULL THEN @path END,@after";
     let each_kind = [(1, "error_reported"), (2, "attention"), (3, "xml_deadlock_report")].map(|(kind, name)| {
@@ -221,61 +227,77 @@ pub fn newest_events_sql() -> String {
         r"DECLARE /* culprit */ @started datetime2=SYSUTCDATETIME(),{FILES}
 DECLARE @events TABLE(path nvarchar(260) NOT NULL,kind tinyint NOT NULL,file_offset bigint NOT NULL,timestamp_utc datetime2(7) NOT NULL,
  event int IDENTITY,PRIMARY KEY(path,kind,file_offset,event),UNIQUE(timestamp_utc,event));
-DECLARE @parts TABLE(part int PRIMARY KEY,after bigint,began datetime2(7) NOT NULL);
-DECLARE @path nvarchar(260)=(SELECT MAX(path) FROM @files),@first nvarchar(260),@kind tinyint,@name nvarchar(60);
+DECLARE @parts TABLE(part int PRIMARY KEY,after bigint,took int NOT NULL);
+DECLARE @path nvarchar(260)=(SELECT MAX(path) FROM @files),@first nvarchar(260),@from bigint,@is_part bit=0,@kind tinyint,@name nvarchar(60);
 DECLARE @step bigint=CASE WHEN CHARINDEX(N'*',@path)=0 THEN 250 ELSE 9223372036854775807 END,@every bigint=9223372036854775807;
-DECLARE @part int,@parted int,@taken int,@jump bigint,@next bigint,@after bigint,@until bigint,@from bigint,@began datetime2(7),@asked datetime2;
-DECLARE @oldest datetime2(7),@offset bigint,@since datetime2(7);
-WHILE @path IS NOT NULL AND @since IS NULL AND (SELECT COUNT(*) FROM @events)<@P1
+DECLARE @kept bigint,@found bigint,@part int,@parted int,@took int,@jump bigint,@next bigint,@after bigint,@until bigint,@asked datetime2;
+DECLARE @oldest datetime2(7),@offset bigint,@since datetime2(7),@next_file nvarchar(260),@next_after bigint;
+WHILE @path IS NOT NULL AND @is_part=0 AND (SELECT COUNT(*) FROM @events)<@P1
 BEGIN
- SELECT @kind=1,@from=NULL;
+ SELECT @kind=1,@found=0,@kept=(SELECT @P5 FROM @files WHERE path=@path AND path=@P4 AND bytes>@P5);
+ SET @after=@kept;
  WHILE @kind<=3 AND SYSUTCDATETIME()<DATEADD(ms,700,@started)
  BEGIN
-  SET @name=CHOOSE(@kind,N'error_reported',N'attention',N'xml_deadlock_report');
+  SELECT @name=CHOOSE(@kind,N'error_reported',N'attention',N'xml_deadlock_report'),@asked=SYSUTCDATETIME();
   INSERT @events SELECT TOP (@step) @path,@kind,file_offset,timestamp_utc
-   FROM sys.fn_xe_file_target_read_file(@path,NULL,NULL,NULL)
+   FROM sys.fn_xe_file_target_read_file({from})
    WHERE object_name=@name OPTION(MAXDOP 1,OPTIMIZE FOR(@step=1));
-  IF @@ROWCOUNT=@step BREAK;
+  SET @found=@@ROWCOUNT;
+  IF @found=@step BREAK;
   SET @kind+=1;
  END;
- IF @kind<=3
+ IF @kind>3 SELECT @first=@path,@from=@kept;
+ ELSE
  BEGIN
+  SET @took=DATEDIFF(ms,@asked,SYSUTCDATETIME());
+  SELECT @next=MAX(file_offset) FROM @events WHERE path=@path AND kind=@kind;
   DELETE @events WHERE path=@path;
-  DELETE @parts;
-  SELECT @parted=0,@jump=1,@next=0,@after=NULL;
-  WHILE @next IS NOT NULL AND SYSUTCDATETIME()<DATEADD(ms,500,@started)
+  IF @found<@step
   BEGIN
-   SELECT @next=MAX(file_offset),@began=MIN(timestamp_utc) FROM (SELECT TOP (@jump) file_offset,timestamp_utc
+   SELECT @next_file=@P4,@next_after=@P5;
+   BREAK;
+  END;
+  DELETE @parts;
+  INSERT @parts VALUES(1,@kept,@took);
+  SELECT @parted=1,@jump=@step,@after=@next;
+  WHILE @found=@jump AND SYSUTCDATETIME()<DATEADD(ms,500,@started)
+  BEGIN
+   SELECT @jump=1+CASE WHEN @took<=12 THEN 8*@jump ELSE 100*@jump/@took END,@asked=SYSUTCDATETIME();
+   SELECT @next=MAX(file_offset),@found=COUNT_BIG(*) FROM (SELECT TOP (@jump) file_offset
     FROM sys.fn_xe_file_target_read_file({from})
     WHERE object_name=@name) listed OPTION(MAXDOP 1,OPTIMIZE FOR(@jump=1));
-   IF @next IS NOT NULL
+   IF @found>0
    BEGIN
-    SET @parted+=1;
-    INSERT @parts VALUES(@parted,@after,@began);
-    SET @jump=CASE WHEN @next-ISNULL(@after,0)<1048576 THEN 2*@jump ELSE (@jump+1)/2 END;
+    SELECT @parted+=1,@took=DATEDIFF(ms,@asked,SYSUTCDATETIME());
+    INSERT @parts VALUES(@parted,@after,@took);
     SET @after=@next;
    END;
   END;
-  IF @next IS NOT NULL OR @parted=0 BREAK;
-  SELECT @taken=1,@until=@every,@part=0;
-  WHILE @part<>1 AND (SELECT COUNT(*) FROM @events)<@P1 AND (@part=0 OR DATEADD(ms,5*DATEDIFF(ms,@asked,SYSUTCDATETIME()),SYSUTCDATETIME())<DATEADD(ms,700,@started))
+  SELECT @next_file=@path,@next_after=CASE WHEN @found<@jump AND @parted>1 THEN after ELSE @after END FROM @parts WHERE part=@parted;
+  IF @found=@jump BREAK;
+  SELECT @part=@parted,@until=@every;
+  WHILE @part>0 AND (SELECT COUNT(*) FROM @events)<@P1 AND DATEADD(ms,3*(SELECT SUM(took) FROM @parts WHERE part>=@part),SYSUTCDATETIME())<DATEADD(ms,800,@started)
   BEGIN
-   SET @part=CASE WHEN @parted>@taken THEN @parted-@taken+1 ELSE 1 END;
-   SELECT @after=after,@began=began,@asked=SYSUTCDATETIME() FROM @parts WHERE part=@part;
+   SELECT @after=after FROM @parts WHERE part=@part;
    INSERT @events SELECT TOP (@every) @path,kind,file_offset,timestamp_utc FROM (
    {each_kind}) listed WHERE file_offset+0<=@until OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
-   SELECT @from=@after,@until=@after,@since=CASE WHEN @part>1 THEN @began END,@taken*=4;
+   SELECT @first=@path,@from=@after,@until=@after,@part-=1;
   END;
+  IF @part=@parted BREAK;
  END;
- SET @first=@path;
- IF @since IS NULL SET @path=(SELECT MAX(path) FROM @files WHERE path<@first);
+ SELECT @is_part=CASE WHEN @from IS NOT NULL THEN 1 ELSE 0 END,@path=(SELECT MAX(path) FROM @files WHERE path<@first);
 END;
 SELECT @oldest=timestamp_utc FROM @events ORDER BY timestamp_utc DESC
  OFFSET @P1-1 ROWS FETCH NEXT 1 ROWS ONLY OPTION(MAXDOP 1);
 IF @oldest IS NULL
 BEGIN
- IF @since IS NULL SELECT TOP (1) @since=timestamp_utc
-  FROM sys.fn_xe_file_target_read_file(@first,NULL,NULL,NULL) WHERE @path IS NOT NULL AND @first IS NOT NULL OPTION(MAXDOP 1);
+ IF @is_part=1 SELECT @next_file=@first,@next_after=@from;
+ IF @first IS NOT NULL AND (@is_part=1 OR @path IS NOT NULL)
+ BEGIN
+  SET @since=@started;
+  SELECT TOP (1) @since=timestamp_utc
+   FROM sys.fn_xe_file_target_read_file(@first,NULL,CASE WHEN @from IS NOT NULL THEN @first END,@from) OPTION(MAXDOP 1);
+ END;
 END;
 ELSE
 BEGIN
@@ -283,11 +305,13 @@ BEGIN
  SET @first=(SELECT MIN(path) FROM @events WHERE timestamp_utc>=@oldest);
  IF @path<>@first SET @from=NULL;
  SET @offset=(SELECT MIN(file_offset) FROM @events WHERE path=@first AND timestamp_utc>=@oldest);
+ SET @from=ISNULL((SELECT MAX(file_offset) FROM @events WHERE path=@first AND file_offset<@offset AND CHARINDEX(N'*',@first)=0),@from);
+ SELECT @next_file=@first,@next_after=@from;
 END;
-SELECT (SELECT COUNT(*) FROM @events) AS found,@first AS path,CONVERT(varchar(40),@oldest,126) AS oldest,
- ISNULL((SELECT MAX(file_offset) FROM @events WHERE path=@first AND file_offset<@offset AND CHARINDEX(N'*',@first)=0),@from) AS buffer_before,
- CASE WHEN @oldest IS NULL THEN CONVERT(varchar(40),@since,127)+'Z' END AS read_since,CASE WHEN @oldest IS NULL AND @since IS NULL THEN @path END AS unread_file,
- (SELECT bytes FROM @files WHERE @oldest IS NULL AND @since IS NULL AND path=@path) AS unread_bytes;"
+SELECT (SELECT COUNT(*) FROM @events) AS found,@first AS path,CONVERT(varchar(40),@oldest,126) AS oldest,@from AS buffer_before,
+ CONVERT(varchar(40),@since,127)+'Z' AS read_since,CASE WHEN @oldest IS NULL AND @since IS NULL THEN @path END AS unread_file,
+ (SELECT bytes FROM @files WHERE @oldest IS NULL AND @since IS NULL AND path=@path) AS unread_bytes,
+ @next_file AS next_file,@next_after AS next_after;"
     )
 }
 
@@ -474,8 +498,14 @@ impl SystemHealthEventTarget {
         self.has_error_reported && self.has_attention && self.has_deadlock_report && !self.has_event_predicate
     }
 
-    /// The newest events with their text, and what of the files wasn't read.
-    async fn newest<R: SqlServerSession>(&self, io: &mut R, room: Room) -> Result<(Vec<NativeRow>, Option<UnreadLog>)> {
+    /// The newest events with their text, and what of the files wasn't read. It goes on from `place`, and leaves there
+    /// where the next read begins.
+    async fn newest<R: SqlServerSession>(
+        &self,
+        io: &mut R,
+        room: Room,
+        place: &mut Option<FilePlace>,
+    ) -> Result<(Vec<NativeRow>, Option<UnreadLog>)> {
         let most = room.events + 1;
         let (folder, name) = event_files::folder_and_name(&self.pattern);
         let mut parameters = vec![
@@ -483,8 +513,20 @@ impl SystemHealthEventTarget {
             SqlParameter::Text(folder.to_owned()),
             SqlParameter::Text(name.to_owned()),
         ];
-        let rows = io.query(&newest_events_sql(), parameters.clone(), 1).await.map_err(source_error)?;
+        let began = [
+            SqlParameter::Text(place.as_ref().map(|place| place.file.clone()).unwrap_or_default()),
+            SqlParameter::Integer(place.as_ref().map_or(-1, |place| place.after)),
+        ];
+        let began = parameters.iter().cloned().chain(began).collect();
+        let rows = io.query(&newest_events_sql(), began, 1).await.map_err(source_error).inspect_err(|error| {
+            // The next read can go on where this one ran out of time. Anything else can be wrong with the place itself.
+            if CollectionStop::from_error(error) != CollectionStop::TimedOut {
+                *place = None;
+            }
+        })?;
         let [border] = rows.as_slice() else { return Err(invalid_data()) };
+        let next = optional_text(border, "next_file")?.zip(optional_integer(border, "next_after")?);
+        *place = next.filter(|(_, after)| *after >= 0).map(|(file, after)| FilePlace { file, after });
         if let Some(file) = optional_text(border, "unread_file")? {
             // Without a list of the files only their pattern is known, and it has no size.
             let bytes = optional_integer(border, "unread_bytes")?.ok_or_else(|| CollectionStop::TimedOut.error())?;
@@ -507,12 +549,17 @@ impl SystemHealthEventTarget {
         Ok((rows, unread))
     }
 
-    /// The newest failures that fit.
-    pub async fn failures<R: SqlServerSession>(&self, io: &mut R, room: Room) -> Result<XelEventBatch> {
+    /// The newest failures that fit, on from `place`.
+    pub async fn failures<R: SqlServerSession>(
+        &self,
+        io: &mut R,
+        room: Room,
+        place: &mut Option<FilePlace>,
+    ) -> Result<XelEventBatch> {
         if room.events == 0 {
             return Err(CollectionStop::RowLimit.error());
         }
-        let (rows, mut unread) = self.newest(io, room).await?;
+        let (rows, mut unread) = self.newest(io, room, place).await?;
         let mut rows = rows
             .into_iter()
             .map(|row| {
@@ -576,6 +623,7 @@ pub struct Capture {
     room: Room,
     host: String,
     port: u16,
+    reached: KeptPlace,
     state: Option<VerifiedOwner>,
 }
 
@@ -585,7 +633,7 @@ pub struct NativeFailuresRequest;
 
 impl FrozenRequest for NativeFailuresRequest {
     type Capture = Capture;
-    fn capture(self, Opening { subject, budget, host, port, .. }: Opening) -> Result<Capture> {
+    fn capture(self, Opening { subject, budget, host, port, reached, .. }: Opening) -> Result<Capture> {
         subject.validate()?;
         match &subject {
             CollectionSubject::Database => {}
@@ -593,7 +641,7 @@ impl FrozenRequest for NativeFailuresRequest {
                 if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance => {}
             _ => return Err(unsupported()),
         }
-        Ok(Capture { subject, room: Room::of(&budget), host, port, state: None })
+        Ok(Capture { subject, room: Room::of(&budget), host, port, reached, state: None })
     }
 }
 
@@ -617,8 +665,11 @@ impl crate::session::FrozenDeclaration for Capture {
                 if ObservationBounds::new(&at, target.observed_at()).is_none() {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                let batch = target.failures(io, self.room).await?;
                 let epoch = target.capture_epoch(&instance)?;
+                let mut place = self.reached.of(&epoch);
+                let batch = target.failures(io, self.room, &mut place).await;
+                self.reached.keep(&epoch, place);
+                let batch = batch?;
                 let frame = ExtendedEventsFrame {
                     partition: SourcePartition::InstanceLocal {
                         member: Some(instance.identity.clone()),
@@ -826,7 +877,7 @@ pub async fn collect_staged<R: SqlServerSession>(
         return Err(unsupported());
     }
     let before_target = SystemHealthEventTarget::read(io).await?;
-    let batch = before_target.failures(io, room).await?;
+    let batch = before_target.failures(io, room, &mut None).await?;
     let after_target = SystemHealthEventTarget::read(io).await?;
     let (after_instance, observed_until) = instance::read(io).await?;
     if before_instance != after_instance

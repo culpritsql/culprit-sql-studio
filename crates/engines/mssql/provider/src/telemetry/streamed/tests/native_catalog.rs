@@ -85,6 +85,7 @@ fn capture<D: CatalogRecipe>(source: &'static str, budget: CollectionBudget) -> 
         host: "fixture.invalid".into(),
         port: 1433,
         approval: None,
+        reached: Default::default(),
     };
     CatalogDeclaration::new(source, opening)
 }

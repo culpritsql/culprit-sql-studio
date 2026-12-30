@@ -38,6 +38,8 @@ pub fn newest_events(found: i64) -> NativeRow {
         ("read_since", Val::Null),
         ("unread_file", Val::Null),
         ("unread_bytes", Val::Null),
+        ("next_file", Val::Null),
+        ("next_after", Val::Null),
     ])
 }
 

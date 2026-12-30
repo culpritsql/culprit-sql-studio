@@ -57,7 +57,7 @@ pub fn replies(edition: i64, rows: Vec<NativeRow>, observed_at: &str, final_auth
 
 /// An unprofiled read of a server at the address that the fixtures' identities name.
 pub fn opening(subject: CollectionSubject, budget: CollectionBudget) -> Opening {
-    Opening { subject, budget, host: "fixture.invalid".into(), port: 1433, approval: None }
+    Opening { subject, budget, host: "fixture.invalid".into(), port: 1433, approval: None, reached: Default::default() }
 }
 
 pub async fn instance() -> SharedResourceIdentity {

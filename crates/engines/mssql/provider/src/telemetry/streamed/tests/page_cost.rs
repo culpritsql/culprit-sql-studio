@@ -86,6 +86,7 @@ END;"#
         host: "127.0.0.1".into(),
         port,
         approval: None,
+        reached: Default::default(),
     };
     let tables = crate::tables::Layout::new(true);
     let indexes = crate::indexes::Layout {

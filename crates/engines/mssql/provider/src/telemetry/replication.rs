@@ -19,7 +19,14 @@ fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
 #[cfg(any(test, feature = "native-test-support"))]
 fn declaration(budget: CollectionBudget, host: &str, port: u16) -> Result<Capture> {
     let subject = CollectionSubject::Database;
-    ReplicationRequest.capture(Opening { subject, budget, host: host.into(), port, approval: None })
+    ReplicationRequest.capture(Opening {
+        subject,
+        budget,
+        host: host.into(),
+        port,
+        approval: None,
+        reached: Default::default(),
+    })
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

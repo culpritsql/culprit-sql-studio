@@ -137,7 +137,7 @@ pub struct Rows<R> {
 
 impl<R: PointRead> FrozenRequest for Point<R> {
     type Capture = PointCapture<Rows<R>>;
-    fn capture(self, Opening { subject, budget, host, port, approval }: Opening) -> Result<Self::Capture> {
+    fn capture(self, Opening { subject, budget, host, port, approval, .. }: Opening) -> Result<Self::Capture> {
         if is_shared(&subject)? != matches!(R::PROOF, Proof::Server) {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
         }

@@ -51,7 +51,7 @@ pub struct OperationalRequest;
 
 impl FrozenRequest for OperationalRequest {
     type Capture = Capture;
-    fn capture(self, Opening { subject, budget, host, port, approval }: Opening) -> Result<Capture> {
+    fn capture(self, Opening { subject, budget, host, port, approval, .. }: Opening) -> Result<Capture> {
         subject::is_shared(&subject)?;
         Ok(Capture { subject, budget, host, port, profile: approval, observed: None })
     }

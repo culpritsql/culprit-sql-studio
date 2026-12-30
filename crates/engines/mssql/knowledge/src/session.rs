@@ -49,6 +49,8 @@ pub struct Opening {
     pub host: String,
     pub port: u16,
     pub approval: Option<crate::activity::profile::ActivityBinding>,
+    /// Where the last read of the server's event files ended.
+    pub reached: crate::event_files::KeptPlace,
 }
 
 /// A question that one frozen capture answers.

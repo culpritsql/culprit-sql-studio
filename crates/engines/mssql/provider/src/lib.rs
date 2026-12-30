@@ -328,6 +328,7 @@ impl MssqlProvider {
             host: self.endpoint_host.clone(),
             port: self.endpoint_port,
             approval: approval.as_ref().map(ActivityApproval::binding),
+            reached: self.pool.reached.clone(),
         };
         let guard = approval.map(|approval| approval.guard().clone());
         telemetry::frozen::open(self.pool.clone(), read, request, requested, guard)
@@ -347,6 +348,7 @@ impl MssqlProvider {
             host: self.endpoint_host.clone(),
             port: self.endpoint_port,
             approval: None,
+            reached: self.pool.reached.clone(),
         };
         telemetry::open_streamed(self.pool.clone(), read, request, requested, guard)
     }

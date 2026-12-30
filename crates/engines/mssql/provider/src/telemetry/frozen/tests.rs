@@ -12,6 +12,7 @@ mod backup_history;
 pub(in crate::telemetry) mod cache_entry;
 mod change_capture;
 mod cleanup;
+mod event_files;
 mod full_text;
 mod pool_settings;
 mod tuning;

@@ -145,6 +145,7 @@ async fn stopped_as<D: StreamRequest<Header: 'static, Row: 'static>>(
         host: "fixture.invalid".into(),
         port: 1433,
         approval: None,
+        reached: Default::default(),
     };
     let session = ReadSession::new(provider.pool.clone(), budget);
     let mut reader = request.declare(opening, OnSession(session));
