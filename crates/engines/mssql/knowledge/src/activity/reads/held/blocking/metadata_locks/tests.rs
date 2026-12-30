@@ -221,6 +221,35 @@ async fn permission_denial_and_a_native_prefix_remain_original_gaps_instead_of_h
     }
 }
 
+/// So the statement doesn't list them. A job with a lock on every table would leave no room for the wait and its blocker.
+#[tokio::test]
+async fn locks_on_other_tables_say_nothing_about_the_chain() {
+    let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
+    let budget = CollectionBudget::default();
+    let mut points = Vec::new();
+    for others in [0, 3] {
+        let mut locks = entries();
+        locks.extend((0..others).map(|other| {
+            let mut lock = native_lock(66, "X", "GRANT", 1000 + other);
+            lock.resource.associated_entity_id = (20_000 + other).to_string();
+            NativeEntry::Lock(Box::new(lock))
+        }));
+        let mut current = reader(replies(endpoint(locks.clone()), endpoint(locks)), budget.clone());
+        let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert!(qualified_cascade(&observed.frame.rows));
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+        let of = |session| object_points(&observed.frame.rows, session).into_iter().cloned().collect::<Vec<_>>();
+        points.push([of("42"), of("55")].concat());
+    }
+    let [alone, beside] = &points[..] else { panic!("two looks") };
+    assert_eq!(beside[0].snapshot_rows, alone[0].snapshot_rows + 3);
+    let without_count = |point: &MssqlObjectLockPoint| MssqlObjectLockPoint { snapshot_rows: 0, ..point.clone() };
+    assert_eq!(
+        beside.iter().map(without_count).collect::<Vec<_>>(),
+        alone.iter().map(without_count).collect::<Vec<_>>()
+    );
+}
+
 /// A distributed transaction can keep its locks after its last session has left. SQL Server calls its holder session -2.
 #[tokio::test]
 async fn a_transaction_that_no_session_has_keeps_the_answer_open_and_the_other_holder_named() {

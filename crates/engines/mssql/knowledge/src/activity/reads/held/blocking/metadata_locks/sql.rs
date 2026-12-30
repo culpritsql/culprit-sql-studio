@@ -85,7 +85,8 @@ BEGIN
  mode nvarchar(60),status nvarchar(60),owner_type nvarchar(60),owner_id bigint,owner_guid uniqueidentifier,
  owner_address varchar(16),request_id int,execution_context_id int);
 {LISTED}
- -- TOP bounds retained rows. It does not bound lock-manager work or qualify the source's native cost.
+ -- A job can hold a lock on each of thousands of tables. The answer is about the ones that somebody of the cohort waits for, and
+ -- the others would only push these out of the list. TOP bounds what is kept, not the work of SQL Server.
  INSERT @locks SELECT TOP(@limit+1) l.session_id,N'OBJECT',l.subtype,DB_ID(),
  l.description,CONVERT(varchar(20),l.object_id),l.lock_partition,CONVERT(varchar(40),CAST(o.create_date AS datetime2),126),
  CASE WHEN o.object_id IS NOT NULL THEN QUOTENAME(SCHEMA_NAME(o.schema_id))+N'.'+QUOTENAME(o.name) END,
@@ -93,6 +94,8 @@ BEGIN
  FROM @on_objects l JOIN @selected a ON l.session_id=a.session_id
  JOIN sys.dm_exec_sessions s ON s.session_id=a.session_id AND CONVERT(datetime2(7),s.login_time)=a.login_time
  LEFT JOIN sys.objects o ON o.object_id=l.object_id
+ WHERE EXISTS(SELECT 1 FROM @on_objects w JOIN @selected c ON c.session_id=w.session_id WHERE w.status IN(N'WAIT',N'CONVERT')
+ AND w.object_id=l.object_id AND w.subtype=l.subtype AND w.lock_partition=l.lock_partition)
  ORDER BY l.session_id,l.object_id,l.lock_partition,l.owner_address;
  DECLARE @transactions table(session_id int,transaction_id bigint,begun_without_offset varchar(40),is_local bit);
  INSERT @transactions SELECT st.session_id,st.transaction_id,
@@ -176,6 +179,16 @@ mod tests {
         assert!(sql.contains("IF @visible=1"));
         assert_eq!(sql.matches("SELECT /* culprit */ a.*").count(), 1);
         assert!(!sql.contains("sql_text(") && !sql.contains("DBCC") && !sql.contains("sp_executesql"));
+    }
+
+    #[test]
+    fn only_locks_on_what_the_cohort_waits_for_are_listed() {
+        let sql = query();
+        let locks = sql.split_once("INSERT @locks").unwrap().1.split_once(';').unwrap().0;
+        assert!(locks.contains(
+            "WHERE EXISTS(SELECT 1 FROM @on_objects w JOIN @selected c ON c.session_id=w.session_id WHERE w.status IN(N'WAIT',N'CONVERT')
+ AND w.object_id=l.object_id AND w.subtype=l.subtype AND w.lock_partition=l.lock_partition)"
+        ));
     }
 
     /// Whoever holds the object counts, also outside of the cohort. Otherwise the list of blockers would look complete.
