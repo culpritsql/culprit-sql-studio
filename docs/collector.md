@@ -2754,7 +2754,7 @@ has one incident together. It names all of them, and it ends when no complete po
 | A deadlock, damaged data, a crash, no memory, no space, a replica that stopped | Each one |
 | Aborted or failed runs of a query on ClickHouse | 5 in the window that was read, and 1 % of its runs |
 | The same in SQL Server's Query Store | 5 in an hour and 1 % of its runs, and [twice as many as before](#a-statement-that-needs-much-more-than-usual) |
-| An error in a server's log that says nothing alone, such as a client that gave up | 5 of the same error of the same statement in one read |
+| An error in a server's log that says nothing alone, such as a client that gave up | 5 of the same error of the same statement within an hour, also if several reads bring them. The report lists the others with how often they happened |
 | A counter of errors, conflicts or refused connections | 10 new ones between two reads |
 | A statement that got slower | Twice the time of each run, and 6 minutes more in an hour for all of them |
 | Temporary space that one request holds | 1 GB |

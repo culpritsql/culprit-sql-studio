@@ -3,6 +3,7 @@
 use super::*;
 use crate::capture_fixtures::MssqlFact;
 use culprit_core::{ObservationBody, telemetry::DiagnosticEpisode};
+use culprit_model::UtcInstant;
 use culprit_protocol::diagnostic_revision::{MomentTime, Moments};
 
 const FIRST: &str = "2020-01-01T10:30:00.003";
@@ -208,6 +209,15 @@ type MssqlFactRow = culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 
 /// The server ran out of memory at these times, as its event files say it. `since` is how far one read got back in them.
 fn logged_shortage(times: &[&str], since: Option<&str>, second: u32) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    logged_errors((701, 17), times, since, second)
+}
+
+fn logged_errors(
+    (number, severity): (u32, u8),
+    times: &[&str],
+    since: Option<&str>,
+    second: u32,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
     use culprit_model::coverage::UnreadLog;
     use culprit_mssql_portable::plan::MssqlExtendedEventKind::ErrorReported;
     let (mut source, rows) = logged(Case::MssqlExtendedEvent, second, |_| {});
@@ -220,7 +230,7 @@ fn logged_shortage(times: &[&str], since: Option<&str>, second: u32) -> (Collect
             let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlExtendedEvent(event))) = &mut row.body else {
                 panic!("an event")
             };
-            event.kind = ErrorReported { number: 701, severity: 17, state: 123, intercepted: None, user_defined: None };
+            event.kind = ErrorReported { number, severity, state: 123, intercepted: None, user_defined: None };
             event.position = position as u32;
             (event.timestamp, event.timestamp_utc) = (Some((*time).into()), Some((*time).into()));
             row.key = event.key().unwrap();
@@ -274,6 +284,50 @@ fn a_flood_between_two_reads_counts_only_what_was_read_and_says_that_older_ones_
     let (source, rows) = logged_shortage(&[&at_minute(20), &at_minute(21)], Some(&at_minute(20)), 8);
     let opened = observe(&source, &rows, None, "a-first-read-in-a-flood");
     assert_eq!((said(only(&opened)).0, said(only(&opened)).1), (2, Some(at_minute(20))));
+}
+
+/// Every busy server closes a connection now and then, because its client is gone. That says something only when it goes on.
+/// A read goes on where the last one ended, so each of them can bring only a few.
+#[test]
+fn five_errors_within_an_hour_open_one_incident_however_many_reads_bring_them() {
+    let closed = |minutes: &[u32], second| {
+        let times: Vec<_> = minutes.iter().map(|minute| at_minute(*minute)).collect();
+        let times: Vec<_> = times.iter().map(String::as_str).collect();
+        logged_errors((4014, 20), &times, None, second)
+    };
+    let mut before = None;
+    // The second read shows two of the first one again. They stay two.
+    for (second, minutes) in [(0, &[1, 2][..]), (2, &[1, 2, 11]), (4, &[21])] {
+        let (source, rows) = closed(minutes, second);
+        let update = observe(&source, &rows, before.as_ref(), &format!("few-{second}"));
+        assert!(update.revisions.is_empty() && update.refusals.is_empty(), "{minutes:?}");
+        before = Some(update.checkpoint);
+    }
+    let (source, rows) = closed(&[31], 6);
+    let fifth = observe(&source, &rows, before.as_ref(), "the-fifth");
+    let opened = only(&fifth);
+    assert_eq!(counted(opened).0, 5);
+    assert_eq!(moments(opened).first.at, Some(MomentTime::Utc(UtcInstant::parse(&at_minute(1)).unwrap())));
+    let (source, rows) = closed(&[31, 41], 8);
+    let sixth = observe(&source, &rows, Some(&fifth.checkpoint), "the-sixth");
+    assert_eq!((&only(&sixth).id, counted(only(&sixth)).0), (&opened.id, 6));
+}
+
+#[test]
+fn five_errors_in_a_day_open_no_incident() {
+    let times: Vec<_> =
+        [6, 9, 12, 15, 18].iter().map(|hour| format!("2019-12-31T{hour:02}:00:00.000000000Z")).collect();
+    let times: Vec<_> = times.iter().map(String::as_str).collect();
+    let (source, rows) = logged_errors((4014, 20), &times, None, 0);
+    let whole = observe(&source, &rows, None, "one-read");
+    assert!(whole.revisions.is_empty() && whole.refusals.is_empty());
+    let mut before = None;
+    for (at, time) in times.iter().enumerate() {
+        let (source, rows) = logged_errors((4014, 20), &[time], None, at as u32 * 2);
+        let update = observe(&source, &rows, before.as_ref(), &format!("read-{at}"));
+        assert!(update.revisions.is_empty() && update.refusals.is_empty(), "{time}");
+        before = Some(update.checkpoint);
+    }
 }
 
 /// In each deadlock others take part, so one that is missing says nothing about how often this one happened.

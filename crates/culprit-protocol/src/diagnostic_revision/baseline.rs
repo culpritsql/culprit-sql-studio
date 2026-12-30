@@ -1,8 +1,9 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
     DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EarlierIncident, EndedStatement, EpisodeHistory,
-    FailedWork, GroupReport, HistoryOf, Miss, NativeAnswer, OriginalGroups, Recorded, Recurrence, RevisionEpisode,
-    RevisionSignal, StatementRecurrence, history::episode_id, moments, recurrence, runs::Runs,
+    FailedWork, GroupReport, HistoryOf, Miss, NativeAnswer, Often, OriginalGroups, Recorded, Recurrence,
+    RevisionEpisode, RevisionSignal, Seldom, StatementRecurrence, history::episode_id, moments, recorded::Parted,
+    recurrence, runs::Runs,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
@@ -45,10 +46,8 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     watch: Option<PollWatch>,
     /// The statements whose incident ended last, the newest at the end.
     ended: Vec<EndedStatement>,
-    /// What many waited for at once in the last complete read of each scope.
-    recorded: Vec<RecordedCrowd>,
-    /// The work that failed a short time ago.
-    failed: Vec<FailedWork>,
+    /// What the reads that only a schedule makes leave to the next ones.
+    recorded: Parted,
     revisions: Vec<DiagnosticRevision<Episode, Episode::Intent>>,
     /// One for each incident that didn't take its step.
     refusals: Vec<DiagnosisRefusal>,
@@ -102,7 +101,6 @@ where
             }
         }
         let recorded = previous.map(|checkpoint| checkpoint.recorded.clone()).unwrap_or_default();
-        let (recorded, failed) = Recorded::parted(recorded);
         Ok(Self {
             input,
             scope,
@@ -117,8 +115,7 @@ where
             watch: None,
             watches: previous.map(|checkpoint| checkpoint.watches.clone()).unwrap_or_default(),
             ended: previous.map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
-            recorded,
-            failed,
+            recorded: Recorded::parted(recorded),
             revisions: Vec::new(),
             refusals: Vec::new(),
         })
@@ -361,11 +358,11 @@ where
         }
         groups.check_history(self.historical, self.scope)?;
         for group in groups.reports() {
-            let GroupReport { key, signal, opens_a_case, least_times, sampled, moments, read_back_to, report } = group;
+            let GroupReport { key, signal, opens_a_case, often, sampled, moments, read_back_to, report } = group;
             if signal.is_moment() {
                 let went_well = groups.work(key).map_or(&[][..], |work| &work.went_well);
                 let runs = Runs { failed: moments, went_well };
-                self.happen(key, signal, (opens_a_case, least_times), (runs, read_back_to), report)?;
+                self.happen(key, signal, (opens_a_case, often), (runs, read_back_to), report)?;
                 continue;
             }
             let before = self.active.get(key).copied();
@@ -396,17 +393,21 @@ where
         for (work, listed_in, failed) in groups.failed_work() {
             let (scope, work, listed_in) = (records.clone(), work.to_owned(), listed_in.to_owned());
             let (failed, read_at) = (failed.clone(), self.at.clone());
-            FailedWork::fail(&mut self.failed, FailedWork { scope, work, listed_in, failed, went_well: None, read_at });
+            FailedWork::fail(
+                &mut self.recorded.failed,
+                FailedWork { scope, work, listed_in, failed, went_well: None, read_at },
+            );
         }
         let has_all_of = |source: &str| groups.has_all_of(source);
-        FailedWork::follow(&mut self.failed, &records, self.at, has_all_of, |work| groups.work(work));
+        FailedWork::follow(&mut self.recorded.failed, &records, self.at, has_all_of, |work| groups.work(work));
+        Seldom::follow(&mut self.recorded.seldom, self.at);
         let (scope, at) = (scope.key()?, self.at);
         let crowds = groups.crowds().map(|(source, key)| RecordedCrowd {
             scope: scope.clone(),
             source: source.into(),
             crowd: WaitCrowd { trouble: key.into(), at: at.clone() },
         });
-        RecordedCrowd::remember(&mut self.recorded, &scope, |source| groups.has_all_of(source), crowds);
+        RecordedCrowd::remember(&mut self.recorded.crowds, &scope, |source| groups.has_all_of(source), crowds);
         self.finish()
     }
 
@@ -415,19 +416,26 @@ where
         &mut self,
         key: &str,
         signal: &Episode::Signal,
-        (opens_a_case, least_times): (bool, usize),
+        (opens_a_case, often): (bool, Option<Often>),
         (runs, read_back_to): (Runs<'_>, Option<&UtcInstant>),
         report: DiagnosticReport<Verdict, Native>,
     ) -> Result<()>
     where
         Episode: RevisionEpisode<Report = DiagnosticReport<Verdict, Native>>,
     {
+        // A read can bring only what is new in the log.
+        let records = self.scope.records_key()?;
+        let (failed, may_lack_some) = match often {
+            Some(_) => Seldom::joined(&self.recorded.seldom, &records, key, runs.failed),
+            None => (runs.failed.to_vec(), true),
+        };
+        let runs = Runs { failed: &failed, ..runs };
         let before = self.happened.get(key).copied();
         let known = before.and_then(|episode| episode.history().moments.as_ref());
         let later = known.map_or(runs.failed, |known| known.later(runs.failed));
         let after_success = match known {
             Some(known) if signal.failed_run().is_some() => {
-                let repaired = FailedWork::repaired(&self.failed, &self.scope.records_key()?, key, &known.last);
+                let repaired = FailedWork::repaired(&self.recorded.failed, &records, key, &known.last);
                 runs.fail_after_a_success(&known.last, repaired, later)
             }
             _ => Some(false),
@@ -436,11 +444,20 @@ where
             .filter(|episode| after_success != Some(true) && episode.history().can_happen_again(self.scope, self.at));
         let later = if same.is_some() { later } else { moments::news(later, signal.old_moment(), self.at) };
         // What an earlier incident has already counted opens no second one.
-        if later.is_empty() || same.is_none() && !(opens_a_case && later.len() >= least_times) {
+        if later.is_empty() || same.is_none() && !opens_a_case {
             return Ok(());
         }
+        if let Some(often) = often {
+            if same.is_none() && !often.is_reached_by(later) {
+                let (moments, read_at) = (later.to_vec(), self.at.clone());
+                let seldom = Seldom { scope: records, trouble: key.to_owned(), moments, read_at };
+                Seldom::remember(&mut self.recorded.seldom, often, seldom);
+                return Ok(());
+            }
+            Seldom::forget(&mut self.recorded.seldom, &records, key);
+        }
         // A log that still shows one that was known, or one that is old, was read back far enough.
-        let missing_before = read_back_to.filter(|_| later.len() == runs.failed.len());
+        let missing_before = read_back_to.filter(|_| may_lack_some && later.len() == runs.failed.len());
         let id = self.incident_of(same, signal, report.evidence())?;
         let next = match same {
             Some(same) => {
@@ -554,7 +571,7 @@ where
             self.input,
             self.watches,
             self.ended,
-            Recorded::joined(self.recorded, self.failed),
+            Recorded::joined(self.recorded),
             episodes,
             self.revisions,
         )?;

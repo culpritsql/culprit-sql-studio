@@ -520,6 +520,7 @@ fn export_protocol_declarations() {
     diagnostic_revision::EndedStatement::export(&config).unwrap();
     diagnostic_revision::Recorded::export(&config).unwrap();
     diagnostic_revision::FailedWork::export(&config).unwrap();
+    diagnostic_revision::Seldom::export(&config).unwrap();
     collector_fleet::DiagnosticAttemptReceipt::export(&config).unwrap();
     collector_fleet::DiagnosticAnalysisIssue::export(&config).unwrap();
     collector_fleet::MissingIdentity::export(&config).unwrap();

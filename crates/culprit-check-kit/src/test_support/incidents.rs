@@ -270,6 +270,7 @@ fn around(limit: IncidentLimit) -> Result<[Extent; 2], &'static str> {
     Ok(match limit {
         IncidentLimit::Once(why) | IncidentLimit::Decided(why) => return Err(why),
         IncidentLimit::Repeats(least) => [least - 1, least].map(Extent::times),
+        IncidentLimit::Often(often) => [often.times() - 1, often.times()].map(|times| Extent::times(times as u64)),
         IncidentLimit::Bytes(least) => [least - 1, least].map(|bytes| Extent::of_bytes(Some(bytes))),
         IncidentLimit::Lasts(least) => {
             [least - Duration::from_nanos(1), least].map(|lasts| Extent::lasting(Some(lasts)))
@@ -297,6 +298,10 @@ pub fn opens_from_its_limit_on<'a>(
         let events = |number| (1..number).fold(extent.clone(), |all, _| all.and(extent.clone()));
         let extents = match limit {
             IncidentLimit::Repeats(least) if extent.count == Some(1) => vec![events(least - 1), events(least)],
+            IncidentLimit::Often(often) if extent.count == Some(1) => {
+                let times = often.times() as u64;
+                vec![events(times - 1), events(times)]
+            }
             _ => vec![extent],
         };
         let [below, enough] = sides.entry(kind).or_default();

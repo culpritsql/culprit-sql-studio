@@ -12,7 +12,7 @@ use culprit_protocol::{
     activity::{ActivityCounters, ActivityProgress},
     blocking::{Contended, SampledWait},
     derived_diagnosis::responsibility::Responsibility,
-    diagnostic_revision::{IncidentRecovery, OldMoment},
+    diagnostic_revision::{IncidentRecovery, Often, OldMoment},
     recipes::{SharedTrigger, Trigger},
 };
 use std::{borrow::Cow, time::Duration};
@@ -34,6 +34,8 @@ pub enum IncidentLimit {
     Once(&'static str),
     /// So many of the same: in one read of events, or new ones between two reads of a counter.
     Repeats(u64),
+    /// So many entries of a log that say the same, all of them within a time. Several reads can bring them.
+    Often(Often),
     Failures(FailureLimit),
     /// It has gone on for so long.
     Lasts(Duration),
@@ -48,6 +50,9 @@ impl IncidentLimit {
     pub const COUNTER: Self = Self::Repeats(NEW_ERRORS);
     /// So many of the same error of the same statement in one read, if nobody knows how often the statement ran.
     pub const SAME_EVENT: Self = Self::Repeats(5);
+    /// The same in a log, which goes back for days. Five in two days are nothing: a connection breaks now and then. Chosen,
+    /// not measured.
+    pub const SAME_ENTRY: Self = Self::Often(Often::new(5, 1));
     /// So many wait at once where the server itself has already measured that it takes too long.
     pub const CROWD: Self = Self::Repeats(AT_ONCE as u64);
     /// A statement that got slower and so takes so much more time in an hour.
@@ -68,6 +73,8 @@ impl IncidentLimit {
             Self::Wait(limit) => limit.is_long(seen.lasts.and_then(milliseconds)),
             Self::Once(_) | Self::Decided(_) => true,
             Self::Repeats(least) => seen.count.is_some_and(|count| count >= least),
+            // Whether they lie close enough together takes their times, which the host has.
+            Self::Often(often) => seen.count.is_some_and(|count| count >= often.times() as u64),
             Self::Failures(limit) => seen.failures.is_some_and(|counted| {
                 // Counts beyond 2^53 lose their last digits here, which changes no share.
                 limit.is_reached_by(counted.failed as f64, counted.runs as f64)
@@ -77,13 +84,17 @@ impl IncidentLimit {
         }
     }
 
-    /// So many it takes, if it counts them one by one.
-    pub fn least_times(self) -> Option<usize> {
+    /// How many entries of a log it takes, if their times decide it.
+    pub fn often(self) -> Option<Often> {
         match self {
-            Self::Repeats(least) => Some(usize::try_from(least).unwrap_or(usize::MAX)),
-            Self::Wait(_) | Self::Once(_) | Self::Failures(_) | Self::Lasts(_) | Self::Bytes(_) | Self::Decided(_) => {
-                None
-            }
+            Self::Often(often) => Some(often),
+            Self::Wait(_)
+            | Self::Once(_)
+            | Self::Repeats(_)
+            | Self::Failures(_)
+            | Self::Lasts(_)
+            | Self::Bytes(_)
+            | Self::Decided(_) => None,
         }
     }
 
@@ -214,7 +225,7 @@ pub struct RepeatedFailure {
 impl RepeatedFailure {
     pub const INCIDENT: SharedIncident = SharedIncident {
         trigger: SharedTrigger::LoggedFailure,
-        limit: IncidentLimit::SAME_EVENT,
+        limit: IncidentLimit::SAME_ENTRY,
         responsible: crate::who::FAILED_STATEMENT,
         over: LOGGED,
         name: NameInHistory::Kind("failure"),
@@ -458,6 +469,7 @@ mod tests {
             (IncidentLimit::Wait(WaitLimit::WAIT), Extent::lasting(Some(Duration::from_millis(999))), seconds(1)),
             (IncidentLimit::COUNTER, Extent::times(9), Extent::times(10)),
             (IncidentLimit::SAME_EVENT, Extent::times(4), Extent::times(5)),
+            (IncidentLimit::SAME_ENTRY, Extent::times(4), Extent::times(5)),
             (IncidentLimit::HOLDS_CLEANUP_BACK, seconds(1_799), seconds(1_800)),
             (IncidentLimit::Bytes(1 << 30), Extent::of_bytes(Some((1 << 30) - 1)), Extent::of_bytes(Some(1 << 30))),
             (IncidentLimit::Failures(FailureLimit::STATEMENT), Extent::failed(5, 501), Extent::failed(5, 500)),

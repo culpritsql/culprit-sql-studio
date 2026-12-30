@@ -1,7 +1,7 @@
 //! The original stream fixes the primary row, peer order and lifetime of a grouped observation.
 use super::{
-    DiagnosticReport, EpisodeHistory, GoodRun, Miss, Moment, OriginalAcquisition, RevisionEpisode, RevisionSignal,
-    WorkRow, history::observed_lifecycle, moments, runs::Work,
+    DiagnosticReport, EpisodeHistory, GoodRun, Miss, Moment, Often, OriginalAcquisition, RevisionEpisode,
+    RevisionSignal, WorkRow, history::observed_lifecycle, moments, runs::Work,
 };
 use crate::{
     DiagnosticCaptureRef, DiagnosticRecoveryProof,
@@ -122,8 +122,8 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
     pub key: &'a str,
     pub signal: &'a Signal,
     pub opens_a_case: bool,
-    /// How many new moments it takes.
-    pub least_times: usize,
+    /// How many new moments it takes, and within which time. `None` if one is enough.
+    pub often: Option<Often>,
     pub sampled: &'a [Option<SampledWait>],
     /// When it happened, the earliest first. Empty for everything that lasts.
     pub moments: &'a [Moment],
@@ -136,9 +136,9 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
 pub struct GroupExtent {
     /// It reaches the limit of its trigger. Below it a group only goes on with a case that is already open.
     pub opens_a_case: bool,
-    /// Each row is a moment of its own, also at the same time, and it takes so many new ones. `None` if one is enough: rows
-    /// of the same time then describe the same moment.
-    pub least_times: Option<usize>,
+    /// Each row is a moment of its own, also at the same time, and it takes so many new ones within a time. `None` if one is
+    /// enough: rows of the same time then describe the same moment.
+    pub often: Option<Often>,
     /// Its time belongs to its name, as with a deadlock. So none that happened before is the same trouble.
     pub is_named_by_its_time: bool,
     /// Many wait for the same thing at once. That opens a case only if the complete read before showed it too.
@@ -154,7 +154,7 @@ struct Group<Signal, Verdict> {
     left_out: u32,
     verdict: Option<Verdict>,
     opens_a_case: bool,
-    least_times: usize,
+    often: Option<Often>,
     /// The source that shows many who wait at once, if the read has all of it.
     crowd_in: Option<String>,
     sampled: Vec<Option<SampledWait>>,
@@ -173,7 +173,7 @@ impl<Signal, Verdict: Copy> Group<Signal, Verdict> {
             left_out: 0,
             verdict: None,
             opens_a_case,
-            least_times: 1,
+            often: None,
             crowd_in: None,
             sampled: Vec::new(),
             moments: Vec::new(),
@@ -297,14 +297,10 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 peers: listed.map(|(_, row)| row.reference.clone()).collect(),
                 left_out,
                 opens_a_case: extent.opens_a_case,
-                least_times: extent.least_times.unwrap_or(1),
+                often: extent.often,
                 crowd_in,
                 sampled: extent.sampled,
-                moments: if extent.least_times.is_some() {
-                    moments::one_by_one(moments)
-                } else {
-                    moments::in_order(moments)
-                },
+                moments: if extent.often.is_some() { moments::one_by_one(moments) } else { moments::in_order(moments) },
                 read_back_to,
                 compared_with: None,
             };
@@ -505,7 +501,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             key,
             signal: &group.signal,
             opens_a_case: group.opens_a_case,
-            least_times: group.least_times,
+            often: group.often,
             sampled: &group.sampled,
             moments: &group.moments,
             read_back_to: group.read_back_to.as_ref(),

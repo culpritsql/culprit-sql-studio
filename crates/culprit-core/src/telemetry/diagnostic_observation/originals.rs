@@ -67,17 +67,19 @@ impl DiagnosticOriginalEvidence {
                 let DiagnosticSignal::OriginalObservation { condition, .. } = signal else {
                     return GroupExtent {
                         opens_a_case: false,
-                        least_times: None,
+                        often: None,
                         is_named_by_its_time: false,
                         is_crowd: false,
                         sampled: vec![],
                     };
                 };
                 let (limit, seen) = (condition.incident_limit(), classifier.extent(records));
+                // The next read can bring the ones that are still missing, so its times decide it and not this count.
+                let often = limit.often();
                 let moment = records.first().and_then(|row| condition.moment(source, row));
                 GroupExtent {
-                    opens_a_case: limit.is_reached_by(&seen),
-                    least_times: limit.least_times(),
+                    opens_a_case: often.is_some() || limit.is_reached_by(&seen),
+                    often,
                     is_named_by_its_time: moment.is_some_and(|moment| condition.is_named_by(&moment)),
                     is_crowd: limit.is_crowd(&seen),
                     sampled: seen.sampled,
