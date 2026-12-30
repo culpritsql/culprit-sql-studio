@@ -343,12 +343,11 @@ fn a_failed_job_of_timescale_has_an_incident_even_if_the_login_may_not_see_its_r
     let (mut server, mut archive) = (Server::default(), Archive::new());
     let first = server.read(&mut archive, without_runs((15, 3), None, 15, 3, "first")).unwrap();
     assert_eq!(counted(&first).0, 1);
-    for (hour, started) in [(4, "first"), (5, "second")] {
-        let same = without_runs((15, 3), None, 15, hour, started);
-        assert_eq!(server.read(&mut archive, same), None, "the same failure is no news, not even after a restart");
-    }
-    let again = server.read(&mut archive, without_runs((15, 9), None, 15, 9, "second")).unwrap();
+    assert_eq!(server.read(&mut archive, without_runs((15, 3), None, 15, 4, "first")), None);
+    let again = server.read(&mut archive, without_runs((15, 5), None, 15, 5, "first")).unwrap();
     assert_eq!((is_new(&again, &first), counted(&again).0), (false, 2));
+    let same = without_runs((15, 5), None, 15, 9, "second");
+    assert_eq!(server.read(&mut archive, same), None, "the same failure is no news, not even after a restart");
     let next = server.read(&mut archive, without_runs((16, 3), Some((15, 12)), 16, 3, "second")).unwrap();
     assert!(is_new(&next, &first), "somebody repaired it");
 }

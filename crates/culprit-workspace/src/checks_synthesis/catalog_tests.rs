@@ -1588,13 +1588,18 @@ async fn evaluated_settings_and_job_runs_share_one_order_without_losing_an_empty
         let reply =
             policy().synthesize_captures(&jobs, &[&later, &earlier], "2026-11-22T10:01:00Z", &display()).unwrap();
         reply.validate().unwrap();
-        assert!(matches!(
-            reply.description.change_evaluations.as_slice(),
-            [
-                DerivedChangeEvaluation::Settings { previous_input: 2, current_input: 1, .. },
-                DerivedChangeEvaluation::JobExecutions { input: 0, .. }
-            ]
-        ));
+        let evaluated = reply.description.change_evaluations.as_slice();
+        assert!(
+            matches!(
+                evaluated,
+                [
+                    DerivedChangeEvaluation::Settings { previous_input: 2, current_input: 1, .. },
+                    DerivedChangeEvaluation::JobExecutions { input: 0, .. }
+                ]
+            ),
+            "{evaluated:?} {:?}",
+            reply.description
+        );
         let mut rows = reply.changes.iter();
         if changed {
             let setting = rows.next().unwrap();
