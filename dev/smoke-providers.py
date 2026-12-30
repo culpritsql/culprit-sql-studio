@@ -137,6 +137,7 @@ OPTIONAL_NATIVE_MODULES = {
         "telemetry::native_tests::jobs::",
         "telemetry::native_tests::maintenance_waits::",
         "telemetry::native_tests::metadata_queue::",
+        "telemetry::native_tests::scripted_rows::",
         "telemetry::native_tests::short_blocker::",
         "telemetry::native_tests::subscription::",
         "telemetry::native_tests::cleanup::",
@@ -149,6 +150,7 @@ OPTIONAL_NATIVE_MODULES = {
 }
 # These need PostgreSQL 18, which the plain fixture is.
 POSTGRES_18_TESTS = (
+    "telemetry::native_tests::scripted_rows::a_server_of_the_scripted_version_",
     "telemetry::native_tests::maintenance_waits::",
     "telemetry::native_tests::metadata_queue::",
     "telemetry::transaction_metadata::native_tests::",
@@ -1307,7 +1309,8 @@ def parts(fixture):
         if fixture.name == "timescale":
             return {"all tests": [*reads, (PROVIDER_ROSTER, "scan::timescale::live_"),
                                   (PROVIDER_ROSTER, "telemetry::native_tests::jobs::compatibility::"),
-                                  (PROVIDER_ROSTER, "telemetry::native_tests::jobs::limits::"), restart]}
+                                  (PROVIDER_ROSTER, "telemetry::native_tests::jobs::limits::"),
+                                  (PROVIDER_ROSTER, "telemetry::native_tests::scripted_rows::timescaledb_"), restart]}
         reads += [(provider, POSTGRES_HYPOTHETICAL_INDEX_TESTS),
                   (PROVIDER_ROSTER, "telemetry::native_tests::jobs::absent::"),
                   *((PROVIDER_ROSTER, selection) for selection in POSTGRES_18_TESTS)]

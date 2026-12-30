@@ -25,6 +25,8 @@ mod locked_tables;
 mod purge_backlog;
 #[path = "row_queues.rs"]
 mod row_queues;
+#[path = "scripted_rows.rs"]
+mod scripted_rows;
 
 /// As many new errors between two reads as an incident needs.
 const NEW_ERRORS: u32 = 10;

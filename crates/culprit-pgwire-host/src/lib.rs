@@ -12,6 +12,8 @@ pub mod read;
 pub mod results;
 pub mod rows;
 pub mod safety;
+#[cfg(feature = "native-test-support")]
+pub mod scripted_rows;
 pub mod trust;
 
 pub use connect::{COLLECTOR, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state};

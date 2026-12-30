@@ -1323,6 +1323,7 @@ class NativeSelection(unittest.TestCase):
         native = prefix + "native_tests::"
         optional = {native + name + "::" for name in (
             "replication", "jobs", "maintenance_waits", "metadata_queue", "short_blocker", "subscription", "cleanup", "standby_errors",
+            "scripted_rows",
         )} | {prefix + "transaction_metadata::native_tests::"}
         cases = [(native, None), ("native_tests::", None), ("", None)]
         cases += [(name, name) for name in optional]
