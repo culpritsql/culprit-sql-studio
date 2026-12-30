@@ -328,7 +328,9 @@ impl IncidentFamily {
             SharedResourceKind::Instance => true,
             SharedResourceKind::Pool => matches!(self, Self::MemoryFailures | Self::WorkerQueues),
             SharedResourceKind::Node if self == Self::WorkerQueues => true,
-            SharedResourceKind::Node if self == Self::Cleanup => crate::replica::is_database_copy(target, partition),
+            SharedResourceKind::Node if matches!(self, Self::Cleanup | Self::TaskSpace) => {
+                crate::replica::is_database_copy(target, partition)
+            }
             _ => false,
         })?;
         Ok(measurement)
@@ -429,6 +431,30 @@ mod tests {
         assert!(!measurement.accepts_partition(&CollectionTarget::Shared(member(instance)), &on(instance)));
         for (member, epoch) in [(None, Some("start".into())), (Some(member(instance)), None)] {
             assert!(!measurement.accepts_partition(&database, &SourcePartition::InstanceLocal { member, epoch }));
+        }
+    }
+
+    #[test]
+    fn what_a_request_holds_on_azure_belongs_to_the_copy_of_the_database_that_was_asked() {
+        use crate::replica::{LOGICAL_DATABASE, member};
+        use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity};
+        let mut database = DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None);
+        database.incarnation = Some("logical-guid".into());
+        let target = CollectionTarget::from(database);
+        let copy_of = |logical: &str| SourcePartition::InstanceLocal {
+            member: Some(SharedResourceIdentity {
+                engine: crate::ID,
+                kind: SharedResourceKind::Node,
+                namespace: NativeIdentity::new(logical).qualified("kind", LOGICAL_DATABASE),
+                native: member(None, Some("GeneralPurpose"), Some(true)).unwrap(),
+            }),
+            epoch: Some("start".into()),
+        };
+        for family in [IncidentFamily::Cleanup, IncidentFamily::TaskSpace] {
+            let of = |partition| family.qualify(&target, &partition);
+            assert_eq!(of(copy_of("logical-guid")), Ok(MeasurementScope::Database), "{family:?}");
+            let foreign = of(copy_of("another-guid"));
+            assert_eq!(foreign, Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable), "{family:?}");
         }
     }
 
