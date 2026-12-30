@@ -35,7 +35,7 @@ use crate::{
             selected_columns::take_never_selected,
         },
         sources,
-        testing::{Read, complete},
+        testing::{Read, complete, server},
     },
     session_memory, workload,
 };
@@ -47,6 +47,7 @@ use culprit_protocol::{
         TransactionWaitOwner,
     },
     list_parts::Took,
+    recipes::Opener,
     request_work::RequestOrigin,
 };
 use std::{collections::BTreeSet, slice::from_ref, sync::Arc, time::Duration};
@@ -907,6 +908,32 @@ fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
     for (kind, queries) in [(ReadKind::Blocking, 45), (ReadKind::MetadataLocks, 49)] {
         assert!(kind.declared().is_guarded() && !kind.declared().is_profiled_baseline());
         assert_eq!(kind.declared().budget().max_queries, queries);
+    }
+}
+
+/// The shared check of all engines only sees that a read has an approval. With one for MySQL alone, the incidents of MariaDB
+/// would never open by themselves, and nobody would notice.
+#[test]
+fn an_approved_read_that_opens_incidents_covers_every_release_that_has_what_it_asks_for() {
+    for (opener, kinds) in DECLARED_READS.questions.opened_by {
+        let Opener::Read(id, _) = opener else { continue };
+        let read = DECLARED.iter().find(|read| read.id == *id).unwrap_or_else(|| panic!("nobody declares {id}"));
+        for release in measured::EVERY.iter().filter(|_| read.is_guarded()) {
+            let first = release.first_version();
+            // A release that got something in one of its versions has it.
+            let (numbers, version) = first.rsplit_once('.').unwrap();
+            let suffix = version.trim_start_matches(|letter: char| letter.is_ascii_digit());
+            let version: &'static str = format!("{numbers}.99{suffix}").leak();
+            let server = server::Server { version, is_replica: false, in_trouble: false };
+            let answer = server.answer(crate::instance::PLATFORM_SQL, server::Moment::default());
+            let platform = complete(native::instance::platform(&mut Read::with(vec![Ok(answer)]))).unwrap();
+            let is_there = match read.kind {
+                Instance(kind) => instance_reads(&platform).contains(&kind),
+                _ => true,
+            };
+            let is_approved = check_release(read.approved, release.flavor(), version).is_ok();
+            assert_eq!(is_approved, is_there, "{id} on {version}, which opens {kinds:?}");
+        }
     }
 }
 
