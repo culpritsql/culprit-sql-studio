@@ -337,8 +337,13 @@ async fn ask_both(
                 None => asked.wrong.push(format!("{id} has nothing from {source}: {coverage:?}")),
             }
         }
-        let rows = sources(whole).into_iter().filter_map(|(_, coverage)| coverage).map(|coverage| coverage.records);
-        if FINDS_ROWS.contains(&id) && rows.sum::<u32>() == 0 {
+        let rows: Vec<_> = sources(whole)
+            .into_iter()
+            .filter_map(|(source, coverage)| Some((source, coverage?.records)))
+            .filter(|(_, rows)| *rows > 0)
+            .collect();
+        println!("release {release}: {id} has {rows:?}");
+        if FINDS_ROWS.contains(&id) && rows.is_empty() {
             asked.wrong.push(format!("{id} finds nothing, although this case has something for it"));
         }
         let partial = Box::pin(ask_as(&login, &recipe, &request)).await;
