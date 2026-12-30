@@ -181,6 +181,91 @@ async fn the_history_is_looked_through_only_as_far_as_there_is_time() {
     assert!(captured.sources[1].missing_right.is_some() && !captured.sources[1].complete_scope);
 }
 
+/// One connection for all statements, unless it ends with the call of this number.
+struct Held {
+    io: crate::reads::progress::test_support::Reader,
+    ends_with: Option<usize>,
+}
+
+#[async_trait::async_trait]
+impl QueryRead for Held {
+    fn connection_generation(&self) -> Option<u64> {
+        self.ends_with.is_none_or(|last| self.io.calls.len() < last).then_some(1)
+    }
+    async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
+        self.io.query(sql, limit).await
+    }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: culprit_protocol::text_query::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.io.query_array_rows(sql, values, limit).await
+    }
+}
+
+/// What the server answers to a statement that it ended at its own time limit.
+fn out_of_time() -> Error {
+    use culprit_model::error::{DatabaseCode, DatabaseFailure};
+    Error::database(ErrorCode::Timeout, DatabaseFailure::Other, DatabaseCode::sql_state("57014"))
+}
+
+/// The history takes by far the longest. Without it the list of the jobs still says which one failed last.
+#[tokio::test]
+async fn a_history_that_takes_too_long_is_missing_alone_and_the_failed_job_still_opens_its_incident() {
+    const HISTORY: usize = 4;
+    let ended = "2026-11-15T09:00:30.000001Z";
+    let failed = state_with(&[
+        ("runs_shown", Some("t")),
+        ("stats_last_run_started_at", Some("2026-11-15T08:59:00Z")),
+        ("stats_last_run_finished_at", Some(ended)),
+    ]);
+    let held = |ends_with| {
+        let mut io = reader_of(false, vec![failed.clone()], true);
+        io.replies[HISTORY] = Err(out_of_time());
+        Held { io, ends_with }
+    };
+    let mut io = held(None);
+    let captured = capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap();
+    assert!(captured.is_valid());
+    let [states, runs, _] = captured.sources.as_slice() else { panic!("three lists") };
+    assert_eq!((states.records, states.stopped, states.error_code), (1, None, None));
+    assert_eq!((runs.state, runs.stopped), (culprit_model::SourceState::Unavailable, Some(CollectionStop::TimedOut)));
+    assert_eq!(runs.time_limit_ms, Some(LIMIT.statement_timeout_ms));
+    let says = runs.failure_message(|_| unreachable!("the time limit says more")).unwrap().render();
+    assert!(says.contains(TIMESCALE_JOB_RUNS_SOURCE) && says.contains("1.0 s"), "{says}");
+    assert_eq!(opened(&captured), [ended]);
+    assert_eq!(io.io.calls.len(), 8, "the questions whose database this is came after it");
+
+    // If the connection ended with it, nobody can prove that the rest comes from the same server.
+    let mut io = held(Some(HISTORY + 1));
+    let error = capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(io.io.calls.len(), HISTORY + 1);
+}
+
+#[tokio::test]
+async fn each_list_that_takes_too_long_leaves_the_others_there() {
+    use continuous_aggregates::tests::{aggregate, reader_with_aggregates};
+    for (late, source) in
+        [(3, TIMESCALE_JOBS_SOURCE), (4, TIMESCALE_JOB_RUNS_SOURCE), (5, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE)]
+    {
+        let mut io = reader_with_aggregates(vec![aggregate(None)], false);
+        io.replies[late] = Err(out_of_time());
+        let captured = capture(&mut Held { io, ends_with: None }, "fixture.invalid", 9, &LIMIT).await.unwrap();
+        for one in &captured.sources {
+            let expected = (one.source == source).then_some(CollectionStop::TimedOut);
+            assert_eq!(one.stopped, expected, "{} without {source}", one.source);
+            assert_eq!(one.records == 0, one.source == source, "{} without {source}", one.source);
+        }
+    }
+    // Only its own time limit leaves a gap. A server that lost the view, for example, ends the read.
+    let mut io = reader();
+    io.replies[4] = Err(Error::new(ErrorCode::QueryFailed, "fixture"));
+    assert!(capture(&mut Held { io, ends_with: None }, "fixture.invalid", 9, &LIMIT).await.is_err());
+}
+
 #[tokio::test]
 async fn caller_row_limit_retains_original_positions_and_marks_both_truncation_and_skipped_runs() {
     let mut io = reader();

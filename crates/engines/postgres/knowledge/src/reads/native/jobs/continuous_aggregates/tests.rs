@@ -28,7 +28,7 @@ fn catalog_with_aggregates(granular: bool) -> Vec<Row> {
     result[4] = replace(&current, "can_select", Some("t"));
     result
 }
-fn aggregate(granular: Option<&str>) -> Row {
+pub(in crate::reads::native::jobs) fn aggregate(granular: Option<&str>) -> Row {
     aggregate_with_frontier(granular, None)
 }
 
@@ -56,7 +56,7 @@ fn aggregate_with_frontier(granular: Option<&str>, frontier: Option<[&str; 3]>) 
     }
     row(&fields)
 }
-fn reader_with_aggregates(rows: Vec<Row>, granular: bool) -> Reader {
+pub(in crate::reads::native::jobs) fn reader_with_aggregates(rows: Vec<Row>, granular: bool) -> Reader {
     let mut io = reader();
     let catalog = catalog_with_aggregates(granular);
     io.replies[2] = Ok(catalog.clone());

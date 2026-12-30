@@ -2,6 +2,7 @@
 #[cfg(test)]
 use super::Row;
 use super::{QueryRead, invalid, local_context, metadata};
+use crate::family::session::refused_only_this_statement;
 use crate::reads::recipes::{Releases, TELEMETRY, check_release};
 #[cfg(test)]
 use crate::timescale::jobs::evidence::{
@@ -19,13 +20,15 @@ use crate::timescale::jobs::{
     },
 };
 use culprit_model::{
-    Result, StateSourceCoverage,
+    Error, Result, StateSourceCoverage,
     coverage::{HiddenRows, SourcePart},
     error::{DeclaredRight, Held},
 };
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, NativeRow, list_parts::places_of_each, text_query::ReadBinding,
+    CollectionBudget, CollectionStop, NativeRow, activity::MissingReason, list_parts::places_of_each, slow_source,
+    text_query::ReadBinding,
 };
+use std::time::Duration;
 
 #[cfg(test)]
 use std::collections::BTreeMap;
@@ -78,22 +81,31 @@ pub async fn capture_with_objectives<R: QueryRead>(
     let mut observations = Vec::new();
     let mut sources = Vec::new();
     let places = Places::within(budget.max_snapshot_rows);
-    let (states, shown) = read_states(reader, &catalog, places.states, &mut observations).await?;
+    let connection = reader.connection_generation();
+    let time_limit = Duration::from_millis(budget.statement_timeout_ms.into());
+    // The history of a busy server takes much longer than the other two lists, and they say most without it.
+    let gap = |source, now, error| gap_of(source, slow_source::is_same_session(connection, now), time_limit, error);
+    let states = read_states(reader, &catalog, places.states, &mut observations).await;
+    let (states, shown) = match states {
+        Ok(read) => read,
+        Err(error) => {
+            let states = gap(TIMESCALE_JOBS_SOURCE, reader.connection_generation(), error)?;
+            (states, Shown::without_the_jobs(&catalog))
+        }
+    };
     sources.push(states);
-    sources.push(read_runs(reader, &catalog, shown, places.runs, &mut observations).await?);
+    let runs = read_runs(reader, &catalog, shown, places.runs, &mut observations).await;
+    sources.push(runs.or_else(|error| gap(TIMESCALE_JOB_RUNS_SOURCE, reader.connection_generation(), error))?);
+    let materialization = continuous_aggregates::MaterializationRead {
+        available: materialization_catalog.is_some() && budget.max_queries >= LIMIT.max_queries,
+        objectives: freshness,
+        server_started_at: &before.started_at,
+    };
+    let aggregates =
+        continuous_aggregates::read(reader, &catalog, places.aggregates, &mut observations, materialization).await;
     sources.push(
-        continuous_aggregates::read(
-            reader,
-            &catalog,
-            places.aggregates,
-            &mut observations,
-            continuous_aggregates::MaterializationRead {
-                available: materialization_catalog.is_some() && budget.max_queries >= LIMIT.max_queries,
-                objectives: freshness,
-                server_started_at: &before.started_at,
-            },
-        )
-        .await?,
+        aggregates
+            .or_else(|error| gap(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, reader.connection_generation(), error))?,
     );
     let completion = local_context::complete(reader, host, port, &before, owner.as_ref()).await?;
     let (final_catalog, final_materialization_catalog) = discovery::read(reader, &database_oid, &before.at).await?;
@@ -119,6 +131,12 @@ pub async fn capture_with_objectives<R: QueryRead>(
         return Err(invalid());
     }
     Ok(snapshot)
+}
+
+/// A list whose statement ran out of time is missing alone. Any other error ends the whole read.
+fn gap_of(source: &str, session_goes_on: bool, time_limit: Duration, error: Error) -> Result<StateSourceCoverage> {
+    let reason = MissingReason::of(error.clone(), refused_only_this_statement);
+    slow_source::gap(source, &reason, time_limit, session_goes_on).ok_or(error)
 }
 
 /// How many rows each list may have, so that a long one never takes the places of the others.
@@ -152,8 +170,7 @@ async fn read_states<R: QueryRead>(
     limit: u32,
     output: &mut Vec<JobRow>,
 ) -> Result<(StateSourceCoverage, Shown)> {
-    let owns_the_database = catalog.metadata(None).run_visibility == TimescaleJobRunVisibility::DatabaseOwner;
-    let without_jobs = if owns_the_database { Shown::All } else { Shown::NotKnown };
+    let without_jobs = Shown::without_the_jobs(catalog);
     let Some(view) = catalog.available(TimescaleJobViewKind::Jobs) else {
         return Ok((catalog.unavailable(TIMESCALE_JOBS_SOURCE, TimescaleJobViewKind::Jobs), without_jobs));
     };
@@ -162,7 +179,7 @@ async fn read_states<R: QueryRead>(
     }
     let stats = catalog.available(TimescaleJobViewKind::Statistics);
     let mut rows = reader.query(&sql::states(view, stats, limit + 1), limit as usize + 1).await?;
-    let shown = if owns_the_database { Shown::All } else { Shown::of(&rows)? };
+    let shown = if without_jobs == Shown::All { Shown::All } else { Shown::of(&rows)? };
     let part = first_rows(&mut rows, limit);
     let count = rows.len() as u32;
     for (position, row) in rows.iter().enumerate() {
@@ -188,6 +205,12 @@ enum Shown {
 }
 
 impl Shown {
+    /// Whoever owns the database sees all runs, also if nobody can read the list of the jobs.
+    fn without_the_jobs(catalog: &Discovery) -> Self {
+        let owns_the_database = catalog.metadata(None).run_visibility == TimescaleJobRunVisibility::DatabaseOwner;
+        if owns_the_database { Self::All } else { Self::NotKnown }
+    }
+
     /// Every row has the numbers of all jobs, so a list that stops at its limit doesn't look like a missing right.
     fn of(jobs: &[impl NativeRow]) -> Result<Self> {
         let Some(first) = jobs.first() else { return Ok(Self::All) };

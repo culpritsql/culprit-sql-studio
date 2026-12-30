@@ -351,3 +351,47 @@ fn a_failed_job_of_timescale_has_an_incident_even_if_the_login_may_not_see_its_r
     let next = server.read(&mut archive, without_runs((16, 3), Some((15, 12)), 16, 3, "second")).unwrap();
     assert!(is_new(&next, &first), "somebody repaired it");
 }
+
+/// The history of the runs takes the longest of the three lists. If it isn't there in time, the list of the jobs still says
+/// which one failed last, and the same run from the history is no news later.
+#[test]
+fn a_failed_job_of_timescale_has_one_incident_even_if_its_history_takes_too_long() {
+    let late = |hour| {
+        let (mut source, mut rows) = without_runs((15, 3), None, 15, hour, "first");
+        let SourceObservation::Snapshot { scope: Some(scope), snapshot, .. } = &mut source.observation else {
+            panic!("a scope")
+        };
+        let EngineFact::Postgres(PostgresFact::TimescaleJobsScope { metadata }) = scope else {
+            panic!("the scope of the jobs")
+        };
+        metadata.run_visibility = TimescaleJobRunVisibility::DatabaseOwner;
+        let runs = snapshot.sources.iter_mut().find(|coverage| coverage.source == TIMESCALE_JOB_RUNS_SOURCE).unwrap();
+        let reason = Ok(culprit_protocol::activity::MissingReason::NotInTime);
+        let limit = std::time::Duration::from_secs(1);
+        *runs = culprit_protocol::slow_source::gap(&runs.source, &reason, limit, true).unwrap();
+        for record in &mut rows {
+            let TelemetryRecord::Operational(row) = record else { panic!("a row of the read") };
+            if let ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobState(job))) = &mut row.body {
+                job.runs_shown = true;
+                row.key = job.key().unwrap();
+            }
+        }
+        (source, rows)
+    };
+    let (mut server, mut archive) = (Server::default(), Archive::new());
+    let first = server.read(&mut archive, late(3)).unwrap();
+    assert_eq!(counted(&first).0, 1);
+    assert_eq!(server.read(&mut archive, late(4)), None);
+    // The next history comes in time, and has the run of the same failure.
+    let (mut source, mut rows) = timescale(&[(15, 3)], None, 15, 5);
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!("one server") };
+    *epoch = Some(digest(b"first"));
+    for record in &mut rows {
+        let TelemetryRecord::Operational(row) = record else { panic!("a row of the read") };
+        if let ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobRun(run))) = &mut row.body {
+            run.finished_at = Some("2026-11-15T03:01:00Z".into());
+            row.key = run.key().unwrap();
+        }
+    }
+    assert_eq!(server.read(&mut archive, (source, rows)), None);
+}

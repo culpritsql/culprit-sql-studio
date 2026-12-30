@@ -89,4 +89,4 @@ fn missing_catalog(error: &culprit_model::Error) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
