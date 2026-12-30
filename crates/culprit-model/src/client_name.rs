@@ -54,7 +54,7 @@ impl<T: AsRef<str>> From<T> for ClientName {
     fn from(name: T) -> Self {
         // A cut can take away what shows that a password stands before it, and `…` can be longer than the password. So the
         // name is cut after the passwords are out.
-        let mut name = without_secrets(name.as_ref()).into_owned();
+        let mut name = hidden(name.as_ref(), Text::Name).into_owned();
         if name.len() > Self::MOST_BYTES {
             name.truncate(name.floor_char_boundary(Self::MOST_BYTES - CUT.len_utf8()));
             name.push(CUT);
@@ -117,12 +117,31 @@ pub fn hide_secrets<'a>(names: impl IntoIterator<Item = &'a mut String>) {
 /// `name` with `…` in place of each password or key: in an address, after `password=` and the like, and after a flag
 /// such as `--password`. The rest stays, so a reader can still tell which client it is.
 pub fn without_secrets(name: &str) -> Cow<'_, str> {
+    hidden(name, Text::Any)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Text {
+    /// A client chose it, and its server kept only so much of it.
+    Name,
+    Any,
+}
+
+/// The least that a server keeps of a name is 63 bytes. It cuts between two characters, so a cut name has 60 or more.
+const SHORTEST_CUT_BYTES: usize = 60;
+
+/// Whether the end of `text` can be missing.
+fn may_be_cut(text: &str) -> bool {
+    text.len() >= SHORTEST_CUT_BYTES || text.ends_with(CUT) || text.ends_with("...")
+}
+
+fn hidden(name: &str, kind: Text) -> Cow<'_, str> {
     if !name.contains(['@', '=', ':', '-']) {
         return Cow::Borrowed(name);
     }
     // Each search goes on after what it found and never looks back, so a long name takes no longer than its length.
     let mut secrets = Vec::new();
-    find_in_addresses(name, &mut secrets);
+    find_in_addresses(name, kind, &mut secrets);
     find_assigned(name, &mut secrets);
     find_after_flags(name, &mut secrets);
     secrets.retain(|secret| !secret.is_empty());
@@ -157,16 +176,28 @@ fn is_number(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// `scheme://user:password@host` and `user:password@host`.
-fn find_in_addresses(name: &str, secrets: &mut Vec<Range<usize>>) {
+/// `scheme://user:password@host` and `user:password@host`. If a name can be cut before the `@`, nobody can tell a host from
+/// the beginning of a token or of a password, so everything after `scheme://` goes. Without a scheme, `user:pass` looks like
+/// any other two words with a colon and stays.
+fn find_in_addresses(name: &str, kind: Text, secrets: &mut Vec<Range<usize>>) {
     let mut from = 0;
     while let Some(found) = name[from..].find("://") {
-        let scheme = &name[from..from + found];
+        let scheme = name[from..from + found].to_ascii_lowercase();
+        // The user of a web address can be a token.
+        let is_web = scheme.ends_with("http") || scheme.ends_with("https");
+        let user_can_be_secret = is_web || kind == Text::Name;
         let start = from + found + "://".len();
         let rest = &name[start..];
         let until = |end: fn(char) -> bool| rest.find(end).unwrap_or(rest.len());
         let authority = &rest[..until(|c| c.is_whitespace() || matches!(c, '/' | '?' | '#'))];
+        let ends_here = authority.len() == rest.len();
+        // An address in brackets has colons of its own, and only a port behind it.
+        let can_be_open = may_be_cut(name) && !authority.starts_with('[');
         from = start + authority.len();
+        if can_be_open && ends_here && kind == Text::Name && !authority.contains('@') {
+            secrets.push(start..name.len());
+            break;
+        }
         if let Some((user, port)) = authority.split_once(':') {
             // A password can hold a slash or a space. Only a port in this place ends the address earlier.
             let end = if is_number(port) { until(char::is_whitespace) } else { rest.len() };
@@ -177,13 +208,15 @@ fn find_in_addresses(name: &str, secrets: &mut Vec<Range<usize>>) {
                     from = at;
                     continue;
                 }
+                _ if can_be_open && !is_number(port) && (ends_here || kind == Text::Name) => {
+                    secrets.push(if user_can_be_secret { start } else { password }..name.len());
+                    break;
+                }
                 _ => from = start + end,
             }
         }
-        // The user of a web address can be a token.
-        let scheme = scheme.to_ascii_lowercase();
         if let Some(at) = authority.rfind('@')
-            && (scheme.ends_with("http") || scheme.ends_with("https"))
+            && is_web
         {
             secrets.push(start..start + at);
         }
@@ -316,6 +349,63 @@ mod tests {
             assert_eq!(without_secrets(shown), shown, "a second pass changes nothing");
             assert_eq!(&*ClientName::from(name), shown);
         }
+    }
+
+    /// A server keeps 63 bytes of a name, 128 characters or 255. The address in it can end anywhere.
+    #[test]
+    fn a_password_whose_address_was_cut_is_hidden_too() {
+        for limit in [63, 128, 255] {
+            for (kept, secret) in [
+                ("postgres://reader:pa55wo", "reader:pa55wo"),
+                ("mysql://reader:55", "reader:55"),
+                ("postgres://reader:", "reader:"),
+                ("https://token-of-som", "token-of-som"),
+                ("amqp://reader:pa/5 5w", "reader:pa/5 5w"),
+                ("https://token:pa/55w", "token:pa/55w"),
+                ("a:one@host https://tok", "tok"),
+            ] {
+                let name = format!("{}{kept}", "report ".repeat(40).split_at(limit - kept.len()).0);
+                assert_eq!(name.len(), limit);
+                let shown = ClientName::from(&name);
+                let expected = name.strip_suffix(secret).unwrap().replace("a:one@", "a:…@");
+                assert_eq!(shown.strip_suffix('…'), Some(expected.as_str()), "{limit}");
+                assert_eq!(shown.shown(), shown, "a second pass changes nothing");
+            }
+        }
+        // Names in other letters are cut a little earlier, between two characters.
+        let name = format!("{}://a:ф", "報".repeat(18));
+        assert_eq!(name.len(), 61);
+        assert!(!ClientName::from(name).contains('ф'));
+        for name in ["postgres://reader:pa55…", "postgres://reader:pa55...", "postgres://rea…"] {
+            assert_eq!(&*ClientName::from(name), "postgres://…", "it says itself that it's cut");
+        }
+    }
+
+    #[test]
+    fn a_port_stays_where_nothing_can_be_missing() {
+        for whole in [
+            "http://host.example:5432",
+            "billing for tcp://host.example:5432",
+            "scheme://host:name",
+            "reports of https://host.example",
+        ] {
+            assert_eq!(&*ClientName::from(whole), whole);
+        }
+        let long = "x".repeat(60);
+        for name in [
+            "http://host.example:5432/orders",
+            "http://host.example/orders",
+            "http://host.example:5432 is slow",
+            "tcp://[::1]:5432",
+            "https://…@host.example",
+        ] {
+            let name = format!("{long} {name}");
+            assert_eq!(*ClientName::from(&name), *name);
+        }
+        // The addresses of servers are no names that a client chose, and nobody cuts them.
+        let endpoint = format!("TCP://{long}.example:5022");
+        assert_eq!(without_secrets(&endpoint), endpoint);
+        assert_eq!(without_secrets(&format!("postgres://{long}:pa55")), format!("postgres://{long}:…"));
     }
 
     #[test]
