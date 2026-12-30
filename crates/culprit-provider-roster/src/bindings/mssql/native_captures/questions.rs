@@ -20,7 +20,7 @@ use culprit_mssql::{
         named_statement::fixture::{asked_after_answer, held_by},
     },
 };
-use culprit_protocol::{NativeReadContext, SourcePartition, secondary_recovery::SecondaryReader};
+use culprit_protocol::{NativeReadContext, SourcePartition, activity::AskedChain, secondary_recovery::SecondaryReader};
 use serde_json::Value;
 
 pub(crate) fn missing(what: &str) -> Error {
@@ -142,9 +142,9 @@ pub(crate) async fn question(
             Box::pin(followup(captures, &activity, MssqlQuestion::RelationalInputContext)).await?
         }
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
-            CollectionSelection::focused_blocking(request(&activity, |focus| {
-                focus.original.waiting_on_lock == Some(true)
-            })?)
+            let focus = request(&activity, |focus| focus.original.waiting_on_lock == Some(true))?;
+            let chain = rest_of_the_chain(&activity, &focus)?;
+            CollectionSelection::blocking_chain(focus, chain)
         }
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
             CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, running(&activity)?)
@@ -214,22 +214,16 @@ pub(crate) async fn question(
     Ok((subject, selection))
 }
 
-/// Waiter and observed owners, including the last batch of an idle holder when the poll recorded it.
+/// Everybody else that the poll saw in the chain. The collector always asks about them too.
+fn rest_of_the_chain(activity: &Captured, focus: &ActivityRequestFocus) -> Result<AskedChain> {
+    activity.with_activity_frame(|frame| {
+        Ok(culprit_checks::blocking::rest_of_the_chain(&frame.into(), &focus.original.key, None))
+    })
+}
+
 fn blocking_statements(activity: &Captured) -> Result<CollectionSelection> {
-    use culprit_protocol::activity::{AskedChain, ChainMember};
     let focus = request(activity, ActivityRequestFocus::is_blocking_focus)?;
-    let held = |row: &ActivityObservation| {
-        focus
-            .original
-            .wait
-            .iter()
-            .flat_map(|wait| &wait.owners)
-            .any(|owner| owner.session().as_ref() == Some(&row.key.session))
-    };
-    let chain = AskedChain::of(activity.records.iter().filter_map(|record| {
-        let TelemetryRecord::Activity(row) = &record.record else { return None };
-        (row.key != focus.original.key && held(row)).then(|| ChainMember::of(row.as_ref()))
-    }));
+    let chain = rest_of_the_chain(activity, &focus)?;
     DiagnosticFocus::own(MssqlDiagnosticFocus::BlockingStatements { focus: Box::new(focus), chain })
         .activity_selection()
         .ok_or_else(|| missing("no request for the statements of this chain"))

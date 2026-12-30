@@ -3,7 +3,10 @@ use crate::activity::blocking::tests::unconfirmed_reader;
 use crate::read::ReadSession;
 use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
-use culprit_mssql_knowledge::activity::reads::held::blocking::fixture::{bound, owner, reader, replies, waiter};
+use culprit_mssql_knowledge::activity::reads::held::blocking::fixture::{
+    asked, bound, locked_object, owner, reader, replies, waiter,
+};
+use culprit_mssql_knowledge::activity::reads::held::blocking::{ChainEnd, RecordedWork, WantedName};
 use culprit_mssql_knowledge::activity::reads::held::fixture::{details, procedure};
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
 use culprit_mssql_knowledge::activity::reads::roster::fixture::position;
@@ -194,15 +197,25 @@ fn locks() -> Vec<Rec> {
     list
 }
 
-/// What the server says about a request that waits for a schema lock whose owner waits too, which is when the locks
-/// themselves are read.
-pub(super) fn answers(server: Server) -> Vec<Answer> {
-    let member = [("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))];
+/// A request waits for a schema lock whose owner waits too, which is when the locks themselves are read.
+fn sessions() -> Vec<Rec> {
     let mut sessions = culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::actors();
-    sessions[1] = replace(&sessions[1], &[("sql_handle", procedure())]);
-    let sessions = sessions.iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
+    let waits_for = Val::Text("OBJECT: 7:245575913:0 ".into());
+    sessions[1] = replace(&sessions[1], &[("sql_handle", procedure()), ("wait_resource", waits_for)]);
+    sessions
+}
+
+pub(super) fn answers(server: Server) -> Vec<Answer> {
+    use culprit_mssql_knowledge::request_work::lock_proof::recorded::{recorded, row};
+    let member = [("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))];
+    let sessions = sessions().iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
+    // The lock belongs to the transaction in which the poll saw the idle session.
+    let mut taken = recorded("8v");
+    taken["locks"][0]["owner_id"] = "1066".into();
     vec![
         server.load(),
+        (&["has_service_broker"], vec![row(0, &taken)]),
+        (&["@name table("], vec![locked_object(0, "dbo.close_day", None, "P")]),
         (&["@locks table"], locks()),
         (&["sys.dm_exec_sql_text("], vec![details(1, "SELECT id FROM dbo.orders")]),
         (&["sys.dm_exec_sessions", "@targets xml"], vec![participant(position(&sessions, "42"), &sessions[0])]),
@@ -214,7 +227,15 @@ pub(super) fn answers(server: Server) -> Vec<Answer> {
 pub(super) async fn question(server: Server) -> BlockingRequest {
     let options = ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint };
     let census = ActivityReader::new(server.answering(answers(server)), options, HOST.into(), PORT);
-    BlockingRequest { lookup: seen_by(census).await.0, profile: None }
+    // The collector always asks about everybody that the poll saw in the chain.
+    let chain = asked(sessions()).await;
+    let lookup = BlockingLookup {
+        recorded: chain.iter().filter_map(RecordedWork::of).collect(),
+        ends: ChainEnd::all_in(&chain),
+        locks: chain.iter().filter_map(WantedName::of).collect(),
+        ..seen_by(census).await.0
+    };
+    BlockingRequest { lookup, profile: None }
 }
 
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
@@ -227,7 +248,6 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
 }
 
 pub(super) async fn statement_question(server: Server) -> StatementRequest {
-    use culprit_mssql_knowledge::activity::reads::held::blocking::RecordedWork;
     use culprit_protocol::activity::ChainMember;
     let mut lookup = question(server).await.lookup;
     let client = crate::activity::rows::record(&server.reports(&waiter())).unwrap().unwrap().facts;

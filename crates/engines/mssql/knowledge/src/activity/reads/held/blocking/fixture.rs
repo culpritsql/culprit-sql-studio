@@ -144,6 +144,17 @@ pub async fn poll(sessions: Vec<NativeRow>) -> ActivityFrame<MssqlActivityPoint>
     poll_of((3, 16, None), sessions).await
 }
 
+/// What the catalog calls the object of the lock at this place.
+pub fn locked_object(ordinal: i64, name: &str, index: Option<&str>, kind: &str) -> NativeRow {
+    NativeRow::of(&[
+        ("ordinal", Val::Int(ordinal)),
+        ("name", Val::Text(name.into())),
+        ("index_name", index.map_or(Val::Null, |index| Val::Text(index.into()))),
+        ("type", Val::Text(kind.into())),
+        ("read_at", Val::Text("2026-11-13T11:00:02.1234567Z".into())),
+    ])
+}
+
 /// What a question about all of them says.
 pub async fn asked(sessions: Vec<NativeRow>) -> Vec<ChainMember> {
     poll(sessions).await.rows.iter().map(ChainMember::of).collect()

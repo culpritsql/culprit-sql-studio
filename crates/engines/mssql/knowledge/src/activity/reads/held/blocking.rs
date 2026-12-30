@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 mod last_change;
-mod locked_objects;
+pub(crate) mod locked_objects;
 pub mod metadata_locks;
 pub mod output_context;
 mod recall;

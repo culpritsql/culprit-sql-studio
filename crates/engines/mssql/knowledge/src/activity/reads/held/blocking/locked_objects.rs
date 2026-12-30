@@ -89,7 +89,7 @@ impl WantedName {
 
 // The names are of the moment when this runs. Nothing here waits for a lock: a session that changes the table can have
 // one on the rows of the catalog, and then the names stay unknown.
-fn query() -> String {
+pub(crate) fn query() -> String {
     let names = alone(
         concat!(
             "INSERT @name SELECT l.ordinal,",

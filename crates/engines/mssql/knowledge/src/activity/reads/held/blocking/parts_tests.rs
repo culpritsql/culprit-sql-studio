@@ -1,5 +1,5 @@
 //! A question after the graph costs only its own part. A second time limit ends the questions, and never the answer.
-use super::fixture::{asked, lookup_of, reader};
+use super::fixture::{asked, locked_object, lookup_of, reader};
 use super::metadata_locks::fixture as schema_locks;
 use super::*;
 use crate::request_work::lock_proof::recorded::{recorded, row};
@@ -38,13 +38,7 @@ fn everything_arrives() -> (Vec<NativeRow>, Vec<ReadResult<Vec<NativeRow>>>) {
     let mut proof = recorded("8v");
     proof["locks"][0]["owner_id"] = "1066".into();
     replies.push(Ok(vec![row(0, &proof)]));
-    replies.push(Ok(vec![NativeRow::of(&[
-        ("ordinal", Val::Int(0)),
-        ("name", Val::Text("dbo.close_day".into())),
-        ("index_name", Val::Null),
-        ("type", Val::Text("P".into())),
-        ("read_at", Val::Text("2026-11-13T11:00:02.1234567Z".into())),
-    ])]));
+    replies.push(Ok(vec![locked_object(0, "dbo.close_day", None, "P")]));
     (sessions, replies)
 }
 

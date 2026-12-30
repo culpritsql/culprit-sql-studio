@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod recorded;
-mod sql;
+pub(crate) mod sql;
 #[cfg(test)]
 mod tests;
 

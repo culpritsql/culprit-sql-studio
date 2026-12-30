@@ -2,7 +2,7 @@
 //! such as session IDs stay bound parameters and never participate in a declaration.
 use super::Admission;
 use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, query_memory, roster, sql};
-use crate::statement_texts;
+use crate::{request_work::lock_proof, statement_texts};
 use held::{blocking, participants};
 
 pub(crate) fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<String> {
@@ -54,6 +54,8 @@ pub(crate) fn blocking(admission: Admission) -> Vec<String> {
         participants::participants_sql(),
         statement_texts::client_query(),
         statement_texts::query(),
+        lock_proof::sql::query(),
+        blocking::locked_objects::query(),
     ]);
     statements
 }

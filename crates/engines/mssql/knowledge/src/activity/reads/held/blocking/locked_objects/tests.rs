@@ -1,4 +1,4 @@
-use super::super::fixture::{asked, lookup_of, owner, reader, replies, waiter};
+use super::super::fixture::{asked, locked_object, lookup_of, owner, reader, replies, waiter};
 use super::super::metadata_locks::fixture as schema_locks;
 use super::super::{BlockingRead, ChainEnd, RecordedWork};
 use super::*;
@@ -27,16 +27,6 @@ fn waiting(session: i64, blocker: i64, wait_type: &str, resource: &str) -> Nativ
             ("wait_resource", Val::Text(resource.into())),
         ],
     )
-}
-
-fn name(ordinal: i64, name: &str, index: Option<&str>, kind: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("ordinal", Val::Int(ordinal)),
-        ("name", Val::Text(name.into())),
-        ("index_name", index.map_or(Val::Null, |index| Val::Text(index.into()))),
-        ("type", Val::Text(kind.into())),
-        ("read_at", Val::Text("2026-11-13T11:00:02.1234567Z".into())),
-    ])
 }
 
 /// The whole follow-up, with a lock that the session at the end of the chain has in this mode.
@@ -106,7 +96,7 @@ async fn everybody_who_waits_for_a_procedure_that_is_being_changed_gets_its_name
     let mut sessions = vec![waiting(42, 55, "LCK_M_SCH_S", PROCEDURE)];
     sessions.extend((60..63).map(|session| waiting(session, 42, "LCK_M_SCH_S", PROCEDURE)));
     sessions.push(owner());
-    let (read, queries) = follow_up(sessions, "Sch-M", vec![Ok(vec![name(0, "dbo.place_order", None, "P")])]).await;
+    let (read, queries) = follow_up(sessions, "Sch-M", vec![Ok(vec![locked_object(0, "dbo.place_order", None, "P")])]).await;
     let read = read.unwrap();
     assert_eq!(queries, 11, "one for the lock and one for the name");
     for session in ["42", "60", "61", "62"] {
@@ -124,7 +114,7 @@ async fn everybody_who_waits_for_a_procedure_that_is_being_changed_gets_its_name
 #[tokio::test]
 async fn a_lock_on_rows_names_the_table_and_the_index_and_changes_neither() {
     let sessions = vec![waiting(42, 55, "LCK_M_X", "KEY: 5:72057594047234048 (8194443284a0)"), owner()];
-    let named = name(0, "dbo.orders", Some("by_customer"), "U");
+    let named = locked_object(0, "dbo.orders", Some("by_customer"), "U");
     let (read, _) = follow_up(sessions, "X", vec![Ok(vec![named])]).await;
     let read = read.unwrap();
     let object = about(&read, "42").waited_for.as_ref().unwrap();
@@ -141,7 +131,7 @@ async fn a_name_that_is_missing_costs_nothing_else() {
     let refused = Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.unsupported"));
     for names in [
         Ok(vec![]),
-        Ok(vec![name(7, "dbo.another", None, "P")]),
+        Ok(vec![locked_object(7, "dbo.another", None, "P")]),
         Err(ReadError::Source(refused)),
         Err(ReadError::Stopped(CollectionStop::TimedOut)),
     ] {
@@ -203,7 +193,7 @@ async fn a_follow_up_that_needs_every_question_sends_exactly_as_many_queries_as_
             [Err(refusal(ErrorCode::Timeout, 1222)), Err(ReadError::Stopped(CollectionStop::TimedOut))],
         );
         values.push(Ok(vec![row(0, &recorded("8v"))]));
-        values.push(Ok(vec![name(0, "dbo.close_day", None, "P ")]));
+        values.push(Ok(vec![locked_object(0, "dbo.close_day", None, "P ")]));
         let mut current = reader(values, CollectionBudget::default())
             .map_fixture_session(|session| session.with_binding(Pinned).with_query_limit(most));
         let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
