@@ -58,7 +58,7 @@
     "continuity": "unverified"
   },
   {
-    "format_version": 99,
+    "format_version": 100,
     "representation_version": 8,
     "capture": {
       "observation_id": "native-observation",
@@ -174,7 +174,7 @@
       },
       "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
       "record_id": "e2917cf02ac9b70aa7e29ce9a95be3c30792eda5e63909ee5d1c56af978e2279",
-      "payload_sha256": "4a424e196d38b41c8d0a5d4ec6efd46d0ef7de0dda49c0ce120dc05f7596bf12",
+      "payload_sha256": "9240b52e032ac1ebccf40a455fc5603d9ca767e967d9790490318943b549db9d",
       "representation_version": 8,
       "row_ordinal": 0
     },
