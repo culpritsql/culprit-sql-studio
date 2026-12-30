@@ -1800,7 +1800,9 @@ share it wait.
   group.
 - All other reads and investigations wait 60 seconds, and twice as long after each further refusal, up to 15 minutes.
   A refusal more than 15 minutes after the last wait ended counts as the first one again.
-- Activity polls don't ask for the load. They go on every minute, and a good one ends no wait.
+- Activity polls don't ask for the load. They go on every minute, and a good one ends no wait. On a test server with up
+  to 1,000 sessions to show, one took up to 56 ms of CPU, and up to 144 ms the first time. It read nothing from disk,
+  wrote no log and reserved no query memory.
 - A limit belongs to one resource: CPU, workers, data reads, writes to the log, memory grants or the memory of the
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read

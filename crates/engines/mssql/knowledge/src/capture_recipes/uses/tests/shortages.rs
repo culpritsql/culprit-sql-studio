@@ -101,8 +101,17 @@ fn wrong(shortage: &Shortage, answer: &Answer, edition: i64, is_measured: bool) 
 #[test]
 fn cold_costs_gate_data_reads_and_the_full_lock_and_worker_queries_also_wait_for_the_log() {
     let measured: super::Measured = serde_json::from_str(super::MEASURED).unwrap();
-    for id in measured.reads.keys() {
-        assert!(question(id).uses.added().waits_for(DataReads), "{id}");
+    for (id, read) in &measured.reads {
+        let from_disk = read.sizes.values().any(|cost| cost.physical_reads.max(cost.cold_physical_reads) > 0);
+        assert_eq!(question(id).uses.added().waits_for(DataReads), from_disk, "{id}");
+    }
+    // Whoever causes one of these shortages is found through these two, so they may not add to it.
+    for id in ["mssql.activity", "mssql.instance-activity"] {
+        let load = question(id).uses.added();
+        assert!(
+            [Workers, DataReads, LogWrites, MemoryGrants].iter().all(|resource| !load.waits_for(*resource)),
+            "{id}"
+        );
     }
     assert!(question("mssql.blocking").uses.added().waits_for(LogWrites));
     assert!(question("mssql.worker-starvation").uses.added().waits_for(LogWrites));
