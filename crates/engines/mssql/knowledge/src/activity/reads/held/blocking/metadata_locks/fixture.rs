@@ -67,17 +67,19 @@ pub fn entries() -> Vec<NativeEntry> {
         NativeEntry::Lock(Box::new(native_lock(55, "Sch-M", "WAIT", 55))),
         NativeEntry::Lock(Box::new(native_lock(66, "IX", "GRANT", 66))),
     ];
-    for (waiter, blocker) in [(42, 55), (55, 66)] {
-        entries.push(NativeEntry::Task(NativeTask {
-            task_address: format!("000000000000FF{waiter}"),
-            session_id: waiter,
-            execution_context_id: 0,
-            owner_address: Some(format!("{:016X}", waiter as u64)),
-            blocking_session_id: Some(blocker),
-            blocker_execution_context_id: Some(0),
-        }));
-    }
+    entries.extend([waits_for(42, 55), waits_for(55, 66)]);
     entries
+}
+
+pub fn waits_for(waiter: i32, blocker: i32) -> NativeEntry {
+    NativeEntry::Task(NativeTask {
+        task_address: format!("000000000000FF{waiter}"),
+        session_id: waiter,
+        execution_context_id: 0,
+        owner_address: Some(format!("{:016X}", waiter as u64)),
+        blocking_session_id: Some(blocker),
+        blocker_execution_context_id: Some(0),
+    })
 }
 
 pub fn fields(row: &NativeRow, changes: &[(&str, Val)]) -> NativeRow {
@@ -91,6 +93,11 @@ pub fn fields(row: &NativeRow, changes: &[(&str, Val)]) -> NativeRow {
 }
 
 pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
+    endpoint_of(&actors(), entries)
+}
+
+/// The locks of these sessions, and what each of them does at that moment.
+pub fn endpoint_of(actors: &[NativeRow], entries: Vec<NativeEntry>) -> Vec<NativeRow> {
     let mut rows = vec![NativeRow::of(&[
         ("ordinal", Val::Int(-1)),
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
@@ -99,10 +106,10 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
         ("locks_held", Val::Int(43)),
         ("lock_payload", Val::Text(serde_json::to_string(&entries).unwrap())),
     ])];
-    let actors = actors();
-    for (row, session) in actors.iter().zip([42, 55, 66]) {
-        let checked = participant(position(&actors, &session.to_string()), row);
-        let is_idle = session == 66;
+    for row in actors {
+        let Some(Val::Int(session)) = row.get("session_id") else { panic!("{row:?} is no session") };
+        let checked = participant(position(actors, &session.to_string()), row);
+        let is_idle = row.get("request_id") == Some(&Val::Null);
         let checked = if is_idle {
             fields(
                 &checked,
@@ -127,7 +134,7 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
         rows.push(fields(
             &checked,
             &[
-                ("native_session_id", Val::Int(session)),
+                ("native_session_id", Val::Int(*session)),
                 ("native_login", Val::Text("2020-01-01T07:00:00.1533333".into())),
                 ("current_requests", Val::Int(if is_idle { 0 } else { 1 })),
                 ("request_transaction_id", if is_idle { Val::Null } else { Val::Int(1000 + session) }),

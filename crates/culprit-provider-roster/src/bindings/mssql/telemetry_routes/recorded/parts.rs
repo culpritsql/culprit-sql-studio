@@ -14,7 +14,7 @@ pub(super) struct Seen {
     rows: BTreeMap<(String, String), Value>,
 }
 
-/// Where the rows have what the capture found out about its question. It isn't a row, and a report shows it as well.
+/// Where the rows have what the capture found out about its question.
 const FOUND_OUT: &str = "what the question found out";
 
 impl Seen {
@@ -24,14 +24,19 @@ impl Seen {
             let row = row(capture, record);
             ((row.source.to_owned(), row.key), saved(record))
         });
-        let answer = capture.observation.engine_scope();
-        let answer = answer.map(|answer| ((FOUND_OUT.to_owned(), String::new()), saved(answer)));
+        let answer = found_out(capture).map(|answer| ((FOUND_OUT.to_owned(), String::new()), answer));
         Self { sources: sources.collect(), rows: rows.chain(answer).collect() }
     }
 
     fn has_rows(&self) -> bool {
         self.rows.keys().any(|(source, _)| source != FOUND_OUT)
     }
+}
+
+/// What the capture says about the request that it was asked about. It isn't a row, and a report shows it as well.
+pub(super) fn found_out(capture: &CollectionDescription) -> Option<Value> {
+    let of_a_chain = capture.observation.focused_blocking_result().map(|(_, chain)| saved(chain));
+    of_a_chain.or_else(|| capture.observation.engine_scope().map(saved))
 }
 
 fn saved(value: impl serde::Serialize) -> Value {

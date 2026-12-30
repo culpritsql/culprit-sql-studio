@@ -5,8 +5,6 @@
 use super::limits;
 use super::uses::Most::{AtMost, StatedNone};
 use super::{CaptureLimit, Uses};
-use crate::activity::blocking;
-use crate::activity::reads::held::telemetry::participants;
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
 use crate::catalog::reads::{columnstore_rowgroups, full_text_populations};
@@ -36,7 +34,7 @@ use crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use crate::resources::reads::numa_nodes;
 use crate::rights;
 use crate::safety::streams;
-use crate::safety::{Admission, DeclaredSql, Owner, activity, history, snapshot};
+use crate::safety::{Admission, DeclaredSql, Owner, history, snapshot};
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
@@ -847,32 +845,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::replication()),
         },
         reader: Reader::Replication,
-    },
-    CaptureRead {
-        id: "mssql.blocking",
-        version: 6,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Blocking,
-        subjects: &[RecipeSubject::Database],
-        editions: platform::CATALOG_EDITIONS,
-        sources: &[blocking::SOURCE],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(participants::blocking_budget),
-        uses: Uses {
-            workers: AtMost(1),
-            // Compilation can refresh system statistics and write to the log on a cold server.
-            data_reads: AtMost(766),
-            log_writes: AtMost(242),
-            memory_grants: AtMost(1_456),
-            at_high_cpu: None,
-        },
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Activity),
-            statements: |admission, _| Ok(activity::blocking(admission)),
-        },
-        reader: Reader::Blocking,
     },
     CaptureRead {
         id: "mssql.cached-runtime",

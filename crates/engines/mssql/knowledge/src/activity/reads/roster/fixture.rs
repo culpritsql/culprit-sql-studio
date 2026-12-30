@@ -28,8 +28,11 @@ pub fn answer(sql: &str, next: Option<&ReadResult<Vec<NativeRow>>>) -> Option<Ve
         return query_memory::fixture::nobody(sql);
     }
     let rows = next.filter(|_| asks_who_is_there(sql))?.as_ref().ok()?;
-    let is_its_own = rows.first().is_some_and(|row| row.get(SESSIONS).is_some());
-    (!is_its_own).then(|| vec![of(rows)])
+    (!is_roster(rows)).then(|| vec![of(rows)])
+}
+
+fn is_roster(rows: &[NativeRow]) -> bool {
+    rows.first().is_some_and(|row| row.get(SESSIONS).is_some())
 }
 
 /// What the three statements of a poll get, if these rows are its sessions and nobody has memory for a query.
@@ -55,7 +58,11 @@ pub fn position(rows: &[NativeRow], session: &str) -> usize {
     shown.iter().position(|(row, _)| number(row).as_deref() == Some(session)).expect("the poll shows this session")
 }
 
+/// A roster that a recording already has stays as it is.
 pub fn of(rows: &[NativeRow]) -> NativeRow {
+    if is_roster(rows) {
+        return rows[0].clone();
+    }
     let number = |row: &NativeRow, name| optional_signed_integer(row, name).ok().flatten();
     let words = |row: &NativeRow, name| optional_text(row, name).ok().flatten();
     let (mut sessions, mut requests) = (Vec::<(i64, String)>::new(), String::new());

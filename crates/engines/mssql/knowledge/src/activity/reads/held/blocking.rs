@@ -16,14 +16,16 @@ use culprit_protocol::activity::{
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;
 
+mod declared;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 mod last_change;
-pub(crate) mod locked_objects;
+mod locked_objects;
 pub mod metadata_locks;
 pub mod output_context;
 mod recall;
 mod takers;
+pub use declared::BlockingChain;
 pub use locked_objects::WantedName;
 pub use recall::RecordedWork;
 pub use takers::ChainEnd;

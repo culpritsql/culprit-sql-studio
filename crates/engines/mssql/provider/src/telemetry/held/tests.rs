@@ -85,15 +85,6 @@ async fn instance(server: Server) -> (SharedResourceIdentity, SourcePartition) {
     (instance.identity.clone(), SourcePartition::InstanceLocal { member: Some(instance.identity), epoch })
 }
 
-/// Run a held read's script on every server that the row admits.
-async fn held(read: &CaptureRead, script: impl AsyncFn(Server) -> Vec<Captured>) -> Vec<Captured> {
-    let mut captured = Vec::new();
-    for &server in Server::admitted_by(read.sql.admission) {
-        captured.extend(script(server).await);
-    }
-    captured
-}
-
 /// Each native request has its script here, so a recipe with a new one doesn't compile without it.
 async fn run(read: &CaptureRead) -> Vec<Captured> {
     use capture_recipes::Reader;
@@ -102,6 +93,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::Declared(_) => unreachable!("the Provider Roster plays what it recorded"),
         Reader::AgentJobs => frozen::agent_jobs(read).await,
         Reader::BackupHistory
+        | Reader::Blocking
         | Reader::BlockingStatements
         | Reader::CacheEntryMemory
         | Reader::Census
@@ -120,7 +112,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::Replication => frozen::replication(read).await,
         Reader::ColumnstoreRowgroups => frozen::objects::columnstore(read).await,
         Reader::FullTextPopulations => frozen::objects::full_text(read).await,
-        Reader::Blocking => held(read, async |server| vec![blocking::script(read, server).await]).await,
         Reader::Cleanup => frozen::cleanup(read).await,
         Reader::Deadlocks => history::deadlocks(read, shared).await,
         Reader::ManagedInstanceHistory => resources::managed_instance(read).await,

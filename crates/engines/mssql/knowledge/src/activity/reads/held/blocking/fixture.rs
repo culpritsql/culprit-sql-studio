@@ -1,7 +1,7 @@
 use crate::activity::MssqlActivityPoint;
 use crate::activity::blocking::BlockingLookup;
 use crate::activity::reads::held::database_context::fixture::row as authority;
-use crate::activity::reads::held::fixture::{details, metadata, with_session};
+use crate::activity::reads::held::fixture::{details, metadata, of_procedure, procedure, with_session};
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::activity::reads::roster::fixture::position;
@@ -47,6 +47,56 @@ pub fn recorded_statements() -> Vec<crate::reads::Answers> {
     let mut answers = crate::activity::reads::roster::fixture::poll(sessions.into());
     answers.push((&["sys.dm_exec_sql_text("], vec![details(0, &format!("SELECT '{CUSTOMER_VALUE}'"))]));
     vec![answers]
+}
+
+/// A module waits to change a table. A session that is idle in its transaction holds a lock on it.
+pub fn chain() -> Vec<NativeRow> {
+    let changes = [
+        ("sql_handle", procedure()),
+        ("wait_type", Val::Text("LCK_M_SCH_M".into())),
+        ("wait_resource", Val::Text("OBJECT: 7:245575913:0 ".into())),
+        ("blocking_session_id", Val::Int(66)),
+    ];
+    let idle = [("session_id", Val::Int(66)), ("transaction_id", Val::Int(1066))];
+    // Only Azure SQL Database names a replica.
+    let replica = ("replica_id", metadata(42).get("replica_id").unwrap().clone());
+    let sessions = [(waiter(), &changes[..], "suspended"), (owner(), &idle[..], "sleeping")];
+    sessions.map(|(row, own, state)| replace(&with_session(&replace(&row, own), state), &[replica.clone()])).into()
+}
+
+/// The polls that see this chain, and everything that the follow-up asks about it. SQL Server is asked for the texts in
+/// another way if nobody in the chain runs a module.
+pub fn recorded_chain() -> Vec<crate::reads::Answers> {
+    let sql = format!("SELECT '{CUSTOMER_VALUE}'");
+    let of_a_module = chain();
+    let of_the_client = of_a_module.iter().map(|row| match row.get("request_id") {
+        Some(&Val::Null) => row.clone(),
+        _ => replace(row, &[("sql_handle", metadata(42).get("sql_handle").unwrap().clone())]),
+    });
+    let of_the_client = of_the_client.collect();
+    vec![seen_as(of_a_module, of_procedure(0, &sql)), seen_as(of_the_client, details(0, &sql))]
+}
+
+fn seen_as(sessions: Vec<NativeRow>, text: NativeRow) -> crate::reads::Answers {
+    use super::metadata_locks::{
+        data::NativeEntry::Lock,
+        fixture::{endpoint_of, native_lock, waits_for},
+    };
+    use crate::request_work::lock_proof::recorded::{recorded, row};
+    let [wanted, held] = [native_lock(42, "Sch-M", "WAIT", 42), native_lock(66, "IX", "GRANT", 66)];
+    let locks = endpoint_of(&sessions, vec![Lock(wanted.into()), Lock(held.into()), waits_for(42, 66)]);
+    // The last request took its lock in the transaction in which the poll saw the idle session.
+    let mut taken = recorded("8v");
+    taken["locks"][0]["owner_id"] = "1066".into();
+    let mut answers: crate::reads::Answers = vec![
+        (&["has_service_broker"], vec![row(0, &taken)]),
+        (&["@name table("], vec![locked_object(0, "dbo.close_day", None, "P")]),
+        (&["@locks table"], locks),
+        (&["sys.dm_exec_sql_text("], vec![text]),
+        (&["@targets xml=CAST(@P1 AS xml)"], vec![participant(position(&sessions, "42"), &sessions[0])]),
+    ];
+    answers.extend(crate::activity::reads::roster::fixture::poll(sessions));
+    answers
 }
 
 pub fn bound() -> Vec<ReadResult<Vec<NativeRow>>> {

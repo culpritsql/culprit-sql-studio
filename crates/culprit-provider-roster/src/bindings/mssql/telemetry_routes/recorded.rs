@@ -18,7 +18,7 @@ use culprit_mssql_provider::{
 };
 use culprit_protocol::{DefinitionFields, activity::ACTIVITY_TEXTS};
 use futures_util::FutureExt;
-use parts::Seen;
+use parts::{Seen, found_out};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -83,7 +83,12 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
                 wrong.push(format!("{on} gets a statement that isn't declared:\n{statement}"));
             }
             sent.extend(asked);
-            assert!(!records.is_empty() || answers_the_poll(&capture), "{on}: a recording without a row shows nothing");
+            let found_out = found_out(&capture).unwrap_or_default();
+            // The read masks these texts before anybody else gets them.
+            assert!(!found_out.to_string().contains(CUSTOMER_VALUE), "{on} shows a customer's value: {found_out}");
+            // It needs no rows of its own if it has the texts of the requests that the earlier poll saw.
+            let answers_the_poll = texts_in(&found_out).values().any(|text| text["state"] == "available");
+            assert!(!records.is_empty() || answers_the_poll, "{on}: a recording without a row shows nothing");
             let mut keys = BTreeSet::new();
             for record in &records {
                 let row = row(&capture, record);
@@ -112,13 +117,6 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
-}
-
-/// Whether the capture has the texts of the requests that the earlier poll saw. Then it needs no rows of its own. The read
-/// masks them before anybody else gets them.
-fn answers_the_poll(capture: &CollectionDescription) -> bool {
-    let scope = serde_json::to_value(capture.observation.engine_scope()).unwrap();
-    !scope.to_string().contains(CUSTOMER_VALUE) && texts_in(&scope).values().any(|text| text["state"] == "available")
 }
 
 struct Row<'a> {
