@@ -73,31 +73,31 @@ insert = '        SharedTrigger::LogHeavyStatement => Asks::Nothing { reason: "Y
 [[step]]
 name = "clickhouse-opener"
 file = "crates/engines/clickhouse/knowledge/src/questions.rs"
-after = '        (Opener::Nothing { reason: "ClickHouse has no row locks." }, &["LockWait", "Deadlock"]),'
+after = '    opened_by: &['
 insert = '        (Opener::Nothing { reason: "ClickHouse has no such log." }, &["LogHeavyStatement"]),'
 
 [[step]]
 name = "mssql-opener"
 file = "crates/engines/mssql/knowledge/src/questions.rs"
-after = '        (Opener::Read("mssql.query-history"), &["HeavyStatement", "FailingStatement"]),'
-insert = '        (Opener::Read("mssql.query-history"), &["LogHeavyStatement"]),'
+after = '    opened_by: &['
+insert = '        (Opener::Read("mssql.query-history", First::All("The trial cuts nothing.")), &["LogHeavyStatement"]),'
 
 [[step]]
 name = "mysql-opener"
 file = "crates/engines/mysql/knowledge/src/questions.rs"
-after = '        (Opener::Read("mysql.replication"), &["ChannelStopped"]),'
+after = '    opened_by: &['
 insert = '        (Opener::Nothing { reason: "MySQL has no such number for a statement." }, &["LogHeavyStatement"]),'
 
 [[step]]
 name = "postgres-opener"
 file = "crates/engines/postgres/knowledge/src/questions.rs"
-after = '        (Opener::Read("postgres.statement-counters"), &["HeavyStatement"]),'
-insert = '        (Opener::Read("postgres.statement-counters"), &["LogHeavyStatement"]),'
+after = '    opened_by: &['
+insert = '        (Opener::Read("postgres.statement-counters", First::All("The trial cuts nothing.")), &["LogHeavyStatement"]),'
 
 [[step]]
 name = "yugabyte-opener"
 file = "crates/engines/yugabyte/knowledge/src/questions.rs"
-after = '        (Opener::Read("yugabyte.statement-counters"), &["HeavyStatement"]),'
+after = '    opened_by: &['
 insert = '        (Opener::Nothing { reason: "YugabyteDB has no such number for a statement." }, &["LogHeavyStatement"]),'
 
 [[step]]

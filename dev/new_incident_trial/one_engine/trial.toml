@@ -49,8 +49,8 @@ insert = '{"saved":{"kind":"mssql-kept-log"},"dataset":"operational","rows":[{"k
 [[step]]
 name = "opener"
 file = "crates/engines/mssql/knowledge/src/questions.rs"
-after = '        (Opener::Read("mssql.memory-failures"), &["OutOfMemory"]),'
-insert = '        (Opener::Read("mssql.operational"), &["KeptLog"]),'
+after = '    opened_by: &['
+insert = '        (Opener::Read("mssql.operational", First::All("One database has one log.")), &["KeptLog"]),'
 
 [[step]]
 name = "english"
