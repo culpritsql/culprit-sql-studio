@@ -99,6 +99,8 @@ struct Observation {
     gap: Option<ListGap>,
     /// Whether the locks were read without the whole list.
     gap_of_locks: Option<ListGap>,
+    /// At least so many more transactions were in front, before and after the sessions were read.
+    left_out: u64,
 }
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
@@ -210,7 +212,7 @@ impl Observation {
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: crate::blocking_capture::MAX_NATIVE_DEPTH,
             max_participants: budget.max_snapshot_rows,
-            missing: None,
+            missing: u32::try_from(self.left_out).ok().filter(|missing| *missing > 0 && self.status.is_limited()),
         };
         let count = u32::try_from(self.frame.rows.len()).map_err(|_| native::invalid())?;
         if !closure.is_valid() || count > closure.max_participants {
@@ -339,6 +341,7 @@ async fn observe<R: QueryRead>(
             unnamed: None,
             gap: None,
             gap_of_locks: None,
+            left_out: 0,
         });
     }
     if !metadata_locks && root.rows.iter().any(waits_for_metadata) {
@@ -357,6 +360,7 @@ async fn observe<R: QueryRead>(
     let request_end = participants::request_state(&end, focus);
     let unnamed = missing_holder([&rosters.before, &rosters.after], [&root, &end], focus);
     let gap_of_locks = rosters.before.gap().or(rosters.after.gap());
+    let left_out = rosters.before.left_out().min(rosters.after.left_out());
     let (frame, status) =
         edges::correlate(root, first.clone(), &end, rosters, selection.limited, focus, budget.max_snapshot_rows)?;
     let gap = participants::missing_transactions([&first, &end], &frame);
@@ -366,6 +370,7 @@ async fn observe<R: QueryRead>(
         unnamed,
         gap,
         gap_of_locks,
+        left_out,
         request_end,
         binding: FocusedRequestBinding::Matched,
         membership: FocusedRequestMembership::Observed,

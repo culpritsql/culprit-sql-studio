@@ -474,6 +474,27 @@ fn somebody_whom_a_cut_list_lacks_is_named_by_the_lock_and_the_answer_says_that_
     assert_eq!(ended.missing(None), [], "it has its lock by now, and the list is whole");
 }
 
+/// Everybody ahead in the queue is in the way of the last one, and the answer has room for 64 of them.
+#[test]
+fn a_long_queue_says_how_many_transactions_it_leaves_out() {
+    let ahead = |counted: Value| {
+        let edge = move |session: u64| {
+            row_edge(session, 100 + session).with_fields(&[
+                ("blocking_transaction_id", (1_940 + session).into()),
+                ("waits_too", u64::from(session > 2).into()),
+                ("transactions_ahead", counted.clone()),
+            ])
+        };
+        let sessions = || std::iter::once(updating()).chain((2..=65).map(|id| row(id, "Query", true))).collect();
+        let seen = waits_for_a_row(|| (2..=66).map(&edge).collect(), sessions, vec![vec![]]);
+        assert!(seen.status.is_limited(), "{:?}", seen.status);
+        assert_eq!(seen.frame.rows.len(), 65);
+        seen.left_out
+    };
+    assert_eq!(ahead(1_199u64.into()), 1_199 - 64);
+    assert_eq!(ahead(Value::Null), 0, "MariaDB and MySQL 5.7 don't count them");
+}
+
 #[test]
 fn a_question_that_did_without_the_list_says_that_nobody_knows_who_has_the_row() {
     let reason = MissingReason::LongQueue { waiting: 1_001 };

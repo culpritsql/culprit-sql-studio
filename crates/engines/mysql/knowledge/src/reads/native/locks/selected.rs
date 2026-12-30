@@ -3,7 +3,7 @@ pub use crate::lock_capture::{
     InFront, METADATA_INSTRUMENT_SQL, Proof, SelectedLockEdge as Edge, SelectedLockFamily as Family,
     decode_instrument_enabled, decode_selected_edge, has_edge, proofs, selected_lock_query,
 };
-use crate::reads::session::Value;
+use crate::reads::session::{Rec, Value};
 use crate::{
     application_locks::{AwaitedLock, in_front_query},
     innodb_transactions::gaps::ListGap,
@@ -11,6 +11,7 @@ use crate::{
     reads::session::QueryRead,
 };
 use culprit_model::{GrammarProfile, Result};
+use std::collections::BTreeSet;
 
 /// The server keeps the first 1,024 bytes of a statement unless somebody raised that.
 const MAX_STATEMENT_BYTES: usize = 8 * 1024;
@@ -25,6 +26,8 @@ pub struct Edges {
     pub has_row_wait: bool,
     /// Whether InnoDB's list of the transactions lacks some of them.
     pub gap: Option<ListGap>,
+    /// How many transactions that are in front of the session have no edge here, because the answer has no room for them.
+    pub left_out: u64,
 }
 
 pub async fn instrumented<R: QueryRead>(reader: &mut R) -> Result<bool> {
@@ -102,5 +105,20 @@ async fn read<R: QueryRead>(
         }
     }
     let gap = rows.first().map(ListGap::of).transpose()?.flatten();
-    Ok(Edges { edges, limited, unnamed, has_row_wait, gap })
+    let left_out = match (rows.first(), family) {
+        (Some(row), Family::Data) if limited => {
+            transactions_ahead(row)?.map_or(0, |ahead| ahead - named(&edges).min(ahead))
+        }
+        _ => 0,
+    };
+    Ok(Edges { edges, limited, unnamed, has_row_wait, gap, left_out })
+}
+
+/// `None` if the server doesn't count them.
+fn transactions_ahead(row: &Rec) -> Result<Option<u64>> {
+    row.unsigned("transactions_ahead")
+}
+
+fn named(edges: &[Edge]) -> u64 {
+    edges.iter().filter_map(|edge| edge.owner_transaction.as_deref()).collect::<BTreeSet<_>>().len() as u64
 }
