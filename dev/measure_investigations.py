@@ -339,10 +339,17 @@ END;""")
         return reads
 
 
+# The load program puts its own numbers in place of `@n` and `@i`, also where a text declares such a name or one that begins like it.
+TAKEN_NAME = re.compile(r"@[ni](?:\w+|\s+(?:AS\s+)?\w*(?:int|char|table|date|time|bit)\w*\b)", re.IGNORECASE)
+
+
 class Load:
     """Sessions of the incident, held open by the `mssql_workload` example until the block ends."""
 
     def __init__(self, server, program, sessions):
+        for application, _, _, sql in sessions:
+            if taken := TAKEN_NAME.search(sql):
+                raise ValueError(f"{application}: the load program would replace the beginning of {taken[0]!r} with a number")
         self.server, self.program, self.sessions, self.running = server, program, sessions, []
 
     def __enter__(self):
@@ -770,6 +777,22 @@ def worst(stages):
             "answered": bool(let_in) and not any(answer.get("error") or answer.get("stopped") for answer in let_in)}
 
 
+def needless_waits(result):
+    """The reads that were put off because others wait for query memory, although no statement of theirs ever reserved any. In a memory
+    incident such a read could answer, so its approval says too much. The numbers of an earlier run count for the sizes that this one left out."""
+    kept, found = json.loads(RECORD.read_text())["reads"], []
+    for read, statements in result["statements"].items():
+        measured = {size: of["reads"][read] for size, of in result["sizes"].items() if read in of["reads"]}
+        costs = [cost for cost in map(worst, measured.values()) if cost]
+        if kept.get(read, {}).get("statements") == statements:
+            costs += [cost for size, cost in kept[read].get("sizes", {}).items() if size not in measured]
+        put_off = any(was_refused(answer) and answer["error"]["pressure"]["metric"] == "grant_waiters"
+                      for stages in measured.values() for stage in stages.values() for answer in stage["answers"])
+        if put_off and costs and not any(cost["grant_kb"] for cost in costs):
+            found.append(read)
+    return found
+
+
 def told(stage):
     """One read in one state: how often it was asked and had no answer, its first run, and the lowest and the worst of the others."""
     asked = [answer for answer in stage["answers"] if "not_asked" not in answer]
@@ -1065,8 +1088,13 @@ def main():
                 else:
                     keep(measure(server, harness, program, sizes[name], reads, chosen.rounds, name == "small", keep))
                 print(f"{name}: measured after {time.monotonic() - started:.0f} s", flush=True)
+    problems = []
     if chosen.record and (without_answer := record(result)):
-        sys.exit(f"nothing was recorded for {', '.join(without_answer)}, because not each run that got past its check had an answer, or none got past it")
+        problems.append(f"nothing was recorded for {', '.join(without_answer)}, because not each run that got past its check had an answer, or none got past it")
+    if needless := needless_waits(result):
+        problems.append(f"{', '.join(needless)} waited behind others for query memory and never reserved any: its approval should say so")
+    if problems:
+        sys.exit("\n".join(problems))
 
 
 if __name__ == "__main__":

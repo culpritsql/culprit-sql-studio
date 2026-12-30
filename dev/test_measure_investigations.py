@@ -244,6 +244,43 @@ class Answers(unittest.TestCase):
         self.assertEqual(costs.why_not({"error": {"message": "refused", "detail": "permission-denied"}}), "refused")
 
 
+class NeedlessWaits(unittest.TestCase):
+    """Who waits for whom has to be known during a shortage of query memory too."""
+
+    def found(self, metric, grants, recorded=None):
+        put_off = {"error": {"message": "stopped", "pressure": {"metric": metric, "value": 6.0}}}
+        run = {"statements": 3} | dict.fromkeys(("cpu_time", "duration", "logical_reads", "physical_reads", "log_bytes", "tempdb_log_bytes"), 1)
+        stage = {"runs": [run], "answers": [{"rows": 3}], "spills": 0, "tempdb_kb": 0, "workers": 1, "plans": 1, "table_locks": []}
+        stages = {"quiet": {**stage, "grants": grants}, "busy": {**stage, "grants": [], "answers": [put_off]}}
+        kept = {"asked": {"statements": "a1", "sizes": {"medium": {"grant_kb": recorded or 0}}}}
+        with tempfile.TemporaryDirectory() as folder, patch.object(costs, "RECORD", Path(folder) / "measured_cost.json") as file:
+            file.write_text(json.dumps({"reads": kept}))
+            return costs.needless_waits({"statements": {"asked": "a1", "other": "b1"}, "sizes": {"small": {"reads": {"asked": stages}}}})
+
+    def test_a_read_without_a_grant_never_waits_behind_those_who_want_one(self):
+        self.assertEqual(self.found("grant_waiters", []), ["asked"])
+        self.assertEqual(self.found("grant_waiters", [["SELECT 1", 1056, 56, 0, 0.5, 1056, 1]]), [])
+        self.assertEqual(self.found("grant_waiters", [], recorded=1056), [], "it reserves memory on a larger server")
+
+    def test_the_other_reasons_to_step_back_stay(self):
+        for metric in ("process_physical_low", "runnable_tasks"):
+            self.assertEqual(self.found(metric, []), [])
+
+
+class LoadTexts(unittest.TestCase):
+    """The load program replaces `@n` and `@i`. A server refuses what is left of a text that declares one of them, and then there is no load."""
+
+    def test_a_text_that_declares_a_replaced_name_is_refused_before_anything_starts(self):
+        for sql in ("DECLARE @i int = 0", "DECLARE @k int, @n AS bigint", "DECLARE @name sysname", "SELECT @ids = 1"):
+            with self.assertRaises(ValueError, msg=sql):
+                costs.Load(None, None, [("measured", 1, "once", sql)])
+
+    def test_the_loads_of_the_measurement_use_them_only_as_numbers(self):
+        size = costs.SIZES["small"]
+        every = [*costs.light(size), *costs.incident(), *costs.schema_locks(), *costs.compilations(), costs.large_grants(), costs.small_grants(), costs.paced(), costs.endless()]
+        self.assertEqual(costs.Load(None, None, every).sessions, every)
+
+
 class Memory(unittest.TestCase):
     def test_each_size_has_its_own_and_an_argument_replaces_it(self):
         memory = lambda *options: [size["memory_gb"] for size in costs.with_memory(["small", "medium", "large"], *options).values()]
