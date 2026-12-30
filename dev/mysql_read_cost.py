@@ -78,6 +78,8 @@ ONLY_ONCE = "MY-012899"
 # More than the ten new ones from which on an incident opens, and more than the tenth of an hour for a heavy statement.
 FAILED_RUNS, REFUSED = 12, 12
 HEAVY_RUNS, HEAVY_SECONDS = 8, 50
+# The server may keep so many old row versions. It only looks for whoever keeps them when there are more.
+KEPT_VERSIONS = 100
 # Between the statements of a read, and as much as anybody needs of each answer.
 NEXT_STATEMENT, KEPT_ROWS, KEPT_CHARACTERS = "next_statement", 40, 20_000
 STALLED_QUEUE = 6
@@ -126,7 +128,9 @@ def planted(size, stage):
             Planted(digests, late, "heavy statement", lambda records: sum(map(is_heavy, bodies(records, "statement-counter-block"))), even_if_cut=True)],
         "mysql.operational": [
             Planted("global-status", 1), Planted("information_schema.innodb_metrics", 1), Planted("performance_schema.file_summary_by_instance", 1),
-            Planted("performance_schema.table_io_waits_summary_by_table", used, "used tables")],
+            Planted("performance_schema.table_io_waits_summary_by_table", used, "used tables"),
+            Planted("connections-by-client", late, "login with the most connections", rows_with("connections-by-client", '"login": "idle"'), even_if_cut=True),
+            Planted("oldest-read-view", int(crowd), "session that holds up the purge", rows_with("oldest-read-view", '"login": "root".*"surely": "1"'), even_if_cut=True)],
         "mysql.replication": [Planted("replication-channels", size["channels"], "channels")],
         # Those that the script sets itself.
         "mysql.settings": [Planted("global-variables", 4, "settings", names(r'"(?:max_connections|innodb_buffer_pool_size|innodb_flush_log_at_trx_commit|'
@@ -462,6 +466,15 @@ SET GLOBAL innodb_lock_wait_timeout = 1000000;""")
                 self.sql(f"SET GLOBAL max_connections = {self.size['connections']};")
         if not all("Too many connections" in error for error in refused):
             raise RuntimeError(f"the server refused no connection: {self.redacted(' '.join(refused))}")
+
+    def fall_behind_with_the_purge(self):
+        """More old row versions than the server is configured to keep, while an open transaction needs them. By itself the server then holds
+        up every change more and more, so it gets a limit for that."""
+        self.sql(f"SET GLOBAL innodb_max_purge_lag_delay = 1; SET GLOBAL innodb_max_purge_lag = {KEPT_VERSIONS};")
+        self.sql("UPDATE hot SET changes = changes + 1 WHERE id = 61;\n" * (2 * KEPT_VERSIONS))
+        kept = self.number("SELECT COUNT FROM information_schema.INNODB_METRICS WHERE NAME = 'trx_rseg_history_len'")
+        if kept <= KEPT_VERSIONS:
+            raise RuntimeError(f"the server keeps only {kept} old row versions")
 
     def have_a_deadlock(self):
         """Two sessions want the row that the other one has. The server ends one of them, and remembers the latest such case."""
@@ -998,11 +1011,13 @@ def measure(server, harness, reads, rounds, keep):
         table, new_table, in_use, renames = changes_of_tables(server)
         with table, new_table, in_use, renames:
             stage("waits_for_a_change", reads, 1)
-    if "mysql.activity" in reads:
+    if crowded := [read for read in ("mysql.activity", "mysql.operational") if read in reads]:
         crowd = Sessions(server, "idle", f"BEGIN;SELECT changes FROM {DATABASE}.hot WHERE id = 64;SELECT SLEEP(86400)", server.size["sessions"])
         left_open = Statement(server, "START TRANSACTION WITH CONSISTENT SNAPSHOT;\n", name="left open")
         with left_open, crowd, Statement(server, "SELECT SLEEP(86400) AS runs_for_long;\n", runs="SELECT SLEEP(86400) AS runs_for_long"):
-            stage("open_transactions", ["mysql.activity"], rounds, answers=True)
+            server.fall_behind_with_the_purge()
+            stage("open_transactions", crowded, rounds, answers=True)
+        server.sql("SET GLOBAL innodb_max_purge_lag = 0;")
     if "mariadb.thread-pool" in reads and "groups" in server.size:
         with StalledGroup(server):
             stage("stalled", ["mariadb.thread-pool"], 1, answers=True)

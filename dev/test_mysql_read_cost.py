@@ -233,6 +233,25 @@ class WhatTheScriptPutThere(unittest.TestCase):
         self.assertEqual(len(lost([*crowd, left_open], **cut)), 1, "a thousand open transactions hide a long statement")
         self.assertEqual(len(lost([*crowd, long], **cut)), 1, "they hide who left a transaction open")
 
+    def test_whoever_has_the_connections_or_holds_up_the_purge_is_expected_by_the_login(self):
+        row = lambda source, login, surely: {"stream": "operational-samples", "data": {"source": source, "body": {"kind": "counters", "data": {"properties": {"login": login, "surely": surely}}}}}
+        rows = [row("connections-by-client", "idle", "0"), row("oldest-read-view", "root", "0"), row("oldest-read-view", "idle", "1")]
+        for stage, least in (("before", [0, 0]), ("quiet", [1, 0]), ("open_transactions", [1, 1])):
+            clients, holder = mysql.planted(mysql.SIZES["small"], stage)["mysql.operational"][-2:]
+            self.assertEqual([clients.least, holder.least], least)
+            self.assertEqual([one.seen(rows) for one in (clients, holder)], [1, 0], "another session, or one that only may hold it up")
+            self.assertEqual(holder.seen([*rows, row("oldest-read-view", "root", "1")]), 1)
+            self.assertTrue(clients.even_if_cut and holder.even_if_cut)
+
+    def test_a_server_without_a_backlog_is_no_place_to_measure_who_holds_up_the_purge(self):
+        for kept, fails in ((mysql.KEPT_VERSIONS, True), (mysql.KEPT_VERSIONS + 1, False)):
+            one = server()
+            with patch.object(one, "sql"), patch.object(one, "number", return_value=kept):
+                if fails:
+                    self.assertRaisesRegex(RuntimeError, "old row versions", one.fall_behind_with_the_purge)
+                else:
+                    one.fall_behind_with_the_purge()
+
     def test_only_tables_that_a_migration_has_locked_may_be_missing(self):
         row = lambda number: {"stream": "operational-samples", "data": {"identity": f'["t_{number}"]', "body": {"kind": "catalog-counters", "data": {}}}}
         answer = {"sources": [{"source": "information_schema.tables", "state": "collected", "records": 0}]}
