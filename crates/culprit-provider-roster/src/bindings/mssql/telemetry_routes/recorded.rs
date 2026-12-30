@@ -547,10 +547,10 @@ async fn a_read_declares_the_rights_that_the_server_does_not_refuse() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Whether it says only that the server refused something. Nobody knows then what to do about it.
-pub(in crate::bindings::mssql) fn is_bare(error: &Error) -> bool {
-    let native_code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
-    error.message == Error::database(error.code, DatabaseFailure::Permission, native_code).message
+/// Whether Culprit refused by itself and says only that something was refused. Nobody knows then what to do about it. If the
+/// server refused, its error number stays in the message and the hint names the right.
+fn is_bare(error: &Error) -> bool {
+    error.message == Error::database(error.code, DatabaseFailure::Permission, None).message
 }
 
 fn names(error: &Error, lacks: &Lacks) -> bool {

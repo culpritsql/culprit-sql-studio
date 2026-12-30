@@ -2,7 +2,7 @@
 use super::database_context::Context;
 use super::{ActivityBaseline, ActivityFrame, ActivityReader, database_context};
 use crate::{activity::reads::query_memory::Reservations, rights};
-use culprit_model::{Error, ErrorCode, MeasurementScope, Result, SourceFailure, error::DatabaseFailure};
+use culprit_model::{ErrorCode, MeasurementScope, Result, SourceFailure, error::SourceRefusal};
 use culprit_protocol::activity::ActivityPopulation;
 use culprit_protocol::{ActivitySnapshotDescription, CollectionStop, NativeReadContext, SourcePartition};
 
@@ -331,7 +331,7 @@ impl AuthorityRead {
         let is_refused = self.failure.as_ref().map(SourceFailure::code) == Some(ErrorCode::PermissionDenied);
         self.context.as_ref().ok_or_else(|| {
             if is_refused {
-                Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None)
+                SourceRefusal::missing_right(rights::SERVER_STATE).into_error()
             } else {
                 CollectionStop::SourceUnavailable.error()
             }
@@ -381,12 +381,13 @@ mod tests {
     fn a_question_about_a_server_that_refused_to_say_who_it_is_ends_with_the_refusal() {
         let answer = |code: ErrorCode| {
             let error = AuthorityRead { context: None, failure: Some(code.into()) }.required().err().unwrap();
-            (error.code, error.detail)
+            (error.code, error.message, error.detail)
         };
-        let refused = Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None);
-        assert_eq!(answer(ErrorCode::PermissionDenied), (refused.code, refused.detail));
+        let refused = SourceRefusal::missing_right(rights::SERVER_STATE).into_error();
+        assert!(refused.message.contains("VIEW DATABASE STATE"), "{}", refused.message);
+        assert_eq!(answer(ErrorCode::PermissionDenied), (refused.code, refused.message, refused.detail));
         let unavailable = CollectionStop::SourceUnavailable.error();
-        assert_eq!(answer(ErrorCode::Timeout), (unavailable.code, unavailable.detail));
+        assert_eq!(answer(ErrorCode::Timeout), (unavailable.code, unavailable.message, unavailable.detail));
     }
 
     #[test]
