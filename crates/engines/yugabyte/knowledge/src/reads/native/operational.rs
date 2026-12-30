@@ -34,11 +34,7 @@ pub async fn read(
             }
         }
         Kind::Resources => {
-            let reading = crate::reads::resources::read_native(
-                io,
-                crate::reads::global::MAX_FANOUT_NODES.min(budget.max_snapshot_rows as usize),
-            )
-            .await?;
+            let reading = crate::reads::resources::read_native(io, budget.max_snapshot_rows as usize).await?;
             complete = !reading.view.partial;
             for mut counters in reading.counters {
                 counters.properties.insert("observed-from".into(), reading.view.observed_from.clone());

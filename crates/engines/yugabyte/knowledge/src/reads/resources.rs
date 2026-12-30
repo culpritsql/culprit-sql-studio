@@ -12,7 +12,9 @@ use culprit_yugabyte_portable::reports::MemoryLimit;
 use culprit_yugabyte_portable::reports::{NodeResource, NodeResources};
 use std::collections::BTreeMap;
 
-const MAX_NODES: usize = 1000;
+/// One statement lists all nodes, and the node that answers asks the others for it whatever the limit is. So this isn't the
+/// limit of a read that asks each node itself.
+pub(crate) const MAX_NODES: usize = 1000;
 
 pub(super) async fn collect(
     driver: &impl super::ScanDriver,
@@ -49,7 +51,7 @@ pub async fn read_from(session: &mut impl NoticeRead, maximum: usize) -> Result<
 pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -> Result<ResourceReading> {
     let maximum = maximum.clamp(1, MAX_NODES);
     let notices = session.notices();
-    let before = Ok::<_, culprit_model::Error>(global::nodes_from(session).await?);
+    let before = global::at_most(session, maximum).await?;
     let observed_from = clock(session).await?;
     // The native function fans out independently of global-view configuration. Project only known scalars;
     // do not transfer the full JSON object, node addresses or free-form RPC errors.
@@ -64,7 +66,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
     let truncated = rows.len() > maximum;
     let rows = rows.into_iter().take(maximum);
     let observed_until = clock(session).await?;
-    let after = global::nodes_from(session).await;
+    let after = global::at_most(session, maximum).await;
     let mut partial = truncated || session.notices() != notices;
     partial |=
         culprit_model::format::epoch_seconds(&observed_until) < culprit_model::format::epoch_seconds(&observed_from);
@@ -91,16 +93,16 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
             partial = true;
         }
     }
-    let nodes_expected = match before.ok().zip(after.ok()) {
-        Some((a, b)) if a == b => {
-            partial |= a.len() != nodes.len() || nodes.keys().any(|n| !a.contains(n));
-            for node in &a {
+    let nodes_expected = match after {
+        Ok(after) if after == before => {
+            partial |= before.len() != nodes.len() || nodes.keys().any(|n| !before.contains(n));
+            for node in &before {
                 if nodes.len() >= maximum {
                     break;
                 }
                 nodes.entry(node.clone()).or_insert_with(|| crate::evidence::unavailable_node(node.clone()));
             }
-            Some(a.len())
+            Some(before.len())
         }
         _ => {
             partial = true;
@@ -138,6 +140,43 @@ pub(crate) fn reading(observed_from: String, observed_until: String, nodes: Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reads::fixture::{NOW, Reader, row};
+    use culprit_protocol::text_query::Row;
+
+    /// A read that asks each node stops at 16. This one asks the cluster once, so the full node of a large one is listed.
+    #[tokio::test]
+    async fn a_cluster_with_more_nodes_than_a_read_may_ask_still_lists_the_one_without_memory() {
+        let ids: Vec<_> = (1..=40).map(|nth| format!("{nth:032x}")).collect();
+        let inventory = || Ok(ids.iter().map(|id| row(&[("node", Some(id))])).collect::<Vec<Row>>());
+        let clock = || Ok(vec![row(&[("at", Some(NOW))])]);
+        let measured = |id: &String| {
+            let tracked = if *id == ids[39] { "1000" } else { "10" };
+            let known = [("cpu_user", "0.1"), ("cpu_system", "0.1"), ("total", "4000"), ("available", "2000")];
+            let memory = [("free", "1000"), ("tracked", tracked), ("hard_limit", "1000"), ("soft_limit", "850")];
+            let named = [("uuid", id.as_str()), ("status", "OK")];
+            row(&[&named[..], &known, &memory]
+                .concat()
+                .iter()
+                .map(|(name, value)| (*name, Some(*value)))
+                .collect::<Vec<_>>())
+        };
+        let measurements = Ok(ids.iter().map(measured).collect());
+        let replies = [inventory(), clock(), measurements, clock(), inventory()];
+        let mut reader = Reader { replies: replies.into(), ..Default::default() };
+        let reading = read_native(&mut reader, 1_000).await.unwrap();
+        assert_eq!(
+            (reading.view.nodes.len(), reading.view.nodes_expected, reading.view.partial),
+            (40, Some(40), false)
+        );
+        let full =
+            reading.view.nodes.iter().filter(|node| {
+                node.process_memory.as_ref().is_some_and(|memory| memory.tracked_bytes == Some(1_000.0))
+            });
+        assert_eq!(full.count(), 1);
+        let mut small = Reader { replies: [inventory()].into(), ..Default::default() };
+        assert!(global::nodes_from(&mut small).await.is_err());
+    }
+
     #[test]
     fn invalid_resource_values_stay_unknown_and_unlimited_is_not_zero_or_missing() {
         let mut partial = false;

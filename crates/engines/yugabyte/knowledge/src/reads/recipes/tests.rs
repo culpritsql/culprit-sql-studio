@@ -6,7 +6,7 @@ use crate::{
     docdb::clock_sql,
     family::{activity::ActivityRow, activity_point::BackendPoint, catalog::withheld_sql, statement_texts},
     paged_capture::PageRead,
-    probe::{AshRequests, decode_probe, nodes_sql},
+    probe::{AshRequests, decode_probe},
     reads::{
         approval::Approval,
         fixture::{BACKEND, NODE, NOW, REQUEST, probe, row},
@@ -96,7 +96,7 @@ impl Session {
             _ if sql == probe_sql() => vec![self.probe.clone()],
             _ if sql == identity_sql() => vec![named(&self.probe)],
             _ if sql.starts_with("WITH k AS ") => vec![survey(self.crowded)],
-            _ if sql == nodes_sql() => one("node", NODE),
+            _ if sql.starts_with("SELECT uuid::text AS node FROM pg_catalog.yb_servers()") => one("node", NODE),
             _ if sql == clock_sql() => one("at", NOW),
             _ if sql == withheld_sql() => {
                 vec![row(&["tables", "filtered", "sequences"].map(|kind| (kind, Some("f"))))]

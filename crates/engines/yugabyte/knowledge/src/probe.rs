@@ -72,8 +72,9 @@ pub fn require_all_stats_sql() -> String {
     format!("SELECT {ALL_STATS} AS allowed")
 }
 
-pub fn nodes_sql() -> String {
-    format!("SELECT uuid::text AS node FROM pg_catalog.yb_servers() LIMIT {}", MAX_FANOUT_NODES + 1)
+/// One more than so many nodes, always the same ones.
+pub fn nodes_sql(most: usize) -> String {
+    format!("SELECT uuid::text AS node FROM pg_catalog.yb_servers() ORDER BY uuid LIMIT {}", most + 1)
 }
 
 /// Older releases have a session history with fewer columns.
@@ -321,7 +322,7 @@ mod tests {
             assert!(sql.contains(guard), "missing guard {guard}");
         }
         assert!(CONFIGURED_GLOBAL_VIEW_SQL.contains("($1::text[])[1]"));
-        assert!(nodes_sql().ends_with("LIMIT 17"));
+        assert!(nodes_sql(MAX_FANOUT_NODES).ends_with("LIMIT 17"));
     }
 
     #[test]

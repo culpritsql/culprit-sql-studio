@@ -21,7 +21,7 @@ pub(super) fn statements(read: &Registration, server: &crate::probe::Probe) -> R
     let requests = server.ash_requests;
     Ok(vec![
         docdb::database_counters_sql(server.oid),
-        crate::probe::nodes_sql(),
+        crate::probe::nodes_sql((rows as usize).min(super::resources::MAX_NODES)),
         docdb::clock_sql(),
         docdb::resources_sql(rows),
         docdb::activity_sql(Population::Local(None), visibility, server.oid, &window, requests, rows).0,

@@ -24,10 +24,19 @@ pub(crate) async fn configured_name(client: &mut impl QueryRead, base: &str) -> 
     Ok(rows.first().map(decode_configured_global_view))
 }
 
+/// For a read that asks each of them. It stops if they are too many for that.
 pub async fn nodes_from(reader: &mut impl culprit_protocol::text_query::NoticeRead) -> Result<BTreeSet<String>> {
+    at_most(reader, MAX_FANOUT_NODES).await
+}
+
+/// All nodes of the cluster, or an error if there are more.
+pub(crate) async fn at_most(
+    reader: &mut impl culprit_protocol::text_query::NoticeRead,
+    most: usize,
+) -> Result<BTreeSet<String>> {
     let before = reader.notices();
-    let rows = reader.query(&nodes_sql(), MAX_FANOUT_NODES + 1).await?;
-    if rows.len() > MAX_FANOUT_NODES {
+    let rows = reader.query(&nodes_sql(most), most + 1).await?;
+    if rows.len() > most {
         return Err(culprit_protocol::CollectionStop::RowLimit.error());
     }
     decode_nodes(&rows)

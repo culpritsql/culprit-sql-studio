@@ -178,7 +178,7 @@ const STATS_AND_CLUSTER: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read
 reads! {
     "yugabyte.activity", 9, Baseline, [Route::Activity], measured::NEWEST, activity::LIMIT, STATS_AND_CLUSTER, activity::statements;
     "yugabyte.maintenance-progress", 2, Investigation, [Route::MaintenanceProgress], measured::NONE, progress::LIMIT, ALL_STATS, progress::statements;
-    "yugabyte.operational", 4, Baseline, [Route::Operational], measured::NONE, PAGES, STATS_AND_CLUSTER, operational::statements;
+    "yugabyte.operational", 5, Baseline, [Route::Operational], measured::NONE, PAGES, STATS_AND_CLUSTER, operational::statements;
     "yugabyte.statement-counters", 5, Baseline, [Route::Snapshot(Statements)], measured::NEWEST, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
     "yugabyte.statement-definitions", 1, Investigation, [Route::Snapshot(Definitions)], measured::NONE, PAGES, ALL_STATS, paged::statements;
     "yugabyte.retained-plans", 1, Investigation, [Route::Snapshot(Plans)], measured::NONE, PAGES, ALL_STATS, paged::statements;
