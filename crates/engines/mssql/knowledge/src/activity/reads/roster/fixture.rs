@@ -2,7 +2,7 @@
 //!
 //! These rows carry a few columns more than SQL Server returns, for what only the roster knows: `scope_basis` and
 //! `no_current_request`, the oldest transaction and the connection of an idle session.
-use super::{AT, DATABASE, REQUESTS, Roster, SESSIONS};
+use super::{AT, DATABASE, MOST_ENTRIES, REQUESTS, Roster, SESSIONS, SessionNumber};
 use crate::activity::reads::{query_memory, session_context::RESERVED_PAGES};
 use crate::reads::Answers;
 use crate::row::{NativeRow, Val, optional_counter, optional_signed_integer, optional_text};
@@ -48,6 +48,14 @@ pub fn poll(rows: Vec<NativeRow>) -> Answers {
 pub fn without_transactions(roster: &NativeRow) -> NativeRow {
     let lists = ["session_transactions", "begun_transactions", "database_transactions"].map(|list| (list, Val::Null));
     crate::row::replace(&crate::row::replace(roster, &lists), &[("refused_transactions", Val::Int(300))])
+}
+
+/// The same roster after its list of requests has reached the limit.
+pub fn cut_off(roster: &NativeRow) -> NativeRow {
+    let known = optional_text(roster, REQUESTS).unwrap().unwrap_or_default();
+    let request = |id| format!("{},{id},{OWN_DATABASE},0,,0,0,2020-01-01T07:58:00,running,0,;", SessionNumber::MAX);
+    let requests = (0..=MOST_ENTRIES).map(request).fold(known, |list, entry| list + &entry);
+    crate::row::replace(roster, &[(REQUESTS, Val::Text(requests))])
 }
 
 /// At which position a poll of the login's own database shows this session. The poll decides the order itself.

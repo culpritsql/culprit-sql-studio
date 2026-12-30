@@ -48,7 +48,7 @@ use std::collections::BTreeSet;
 
 const DETAIL_METADATA_ALLOWANCE: u32 = 4096;
 use crate::activity::reads::query_memory::{self, Reservations};
-use crate::activity::reads::roster::{self, Roster};
+use crate::activity::reads::roster::{self, Roster, SessionNumber};
 pub use crate::activity::reads::{ActivityContext, IdentityDetail, page_server_reads, sql};
 pub use crate::activity::reads::{CURRENT_DATABASE_SCOPE, census_scope, session_context, visibility};
 pub struct ReadOptions {
@@ -173,6 +173,8 @@ pub struct ActivityBaseline {
     pub coverage: StateSourceCoverage,
     /// Also of those who have no row here.
     pub reservations: Reservations,
+    /// Those that belong to this poll and have no row here.
+    left_out: BTreeSet<SessionNumber>,
     restriction: Option<Error>,
 }
 impl ActivityBaseline {
@@ -184,6 +186,7 @@ impl ActivityBaseline {
             counted: CountedSessions::default(),
             coverage: StateSourceCoverage::observed(blocking::SOURCE.into(), 0, false),
             reservations: Reservations::default(),
+            left_out: BTreeSet::new(),
             restriction: None,
         }
     }
@@ -212,7 +215,7 @@ impl ActivityBaseline {
             coverage.stopped = Some(CollectionStop::RowLimit);
         }
         let (counted, reservations) = (CountedSessions::default(), Reservations::default());
-        Ok(Self { frame, native_rows, counted, coverage, reservations, restriction })
+        Ok(Self { frame, native_rows, counted, coverage, reservations, left_out: BTreeSet::new(), restriction })
     }
 
     pub fn into_complete(self) -> Result<ActivityFrame> {
@@ -348,11 +351,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
     }
     pub async fn observe_census_baseline(&mut self) -> Result<ActivityBaseline> {
         let details = sql::chosen_sessions(self.options.identity, self.request_fields());
-        self.observe_sessions(Some(self.options.identity), &details, None).await
+        self.observe_sessions(Some(self.options.identity), &details, None, None).await
     }
     pub async fn observe_baseline(&mut self) -> Result<ActivityBaseline> {
         let details = sql::chosen_sessions(self.options.identity, self.request_fields());
-        self.observe_sessions(None, &details, None).await
+        self.observe_sessions(None, &details, None, None).await
     }
     /// Each optional investigation checks the current load on its own verified connection.
     async fn admit_investigation(&mut self, owner: &crate::local_source::Context) -> Result<()> {
@@ -376,24 +379,32 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !focus.waits_for_lock {
             return Ok(ActivityBaseline::of_nobody(owner));
         }
+        let asked = super::session_id(&focus.origin.as_origin().actor.session.id, invalid_data)?;
+        let asked = Some(SessionNumber::try_from(asked).map_err(|_| invalid_data())?);
+        let (identity, fields) = (self.options.identity, self.request_fields());
         if let blocking::BlockingScope::AzureDatabase = scope {
-            return self.observe_baseline().await;
+            return self.observe_sessions(None, &sql::chosen_sessions(identity, fields), asked, None).await;
         }
-        let (details, cohort) = blocking::output_context::query(focus, self.options.identity, self.request_fields())?;
-        self.observe_sessions(None, &details, Some(SqlParameter::Text(cohort))).await
+        let (details, cohort) = blocking::output_context::query(focus, identity, fields)?;
+        self.observe_sessions(None, &details, asked, Some(SqlParameter::Text(cohort))).await
     }
 
-    /// Asks who is there, picks the sessions that matter most, and asks for their details.
+    /// Asks who is there, picks the sessions that matter most, and asks for their details. For a question about the chain
+    /// in front of one session, those that matter are the ones that can take part in it.
     async fn observe_sessions(
         &mut self,
         connections: Option<IdentityDetail>,
         details: &str,
+        asked: Option<SessionNumber>,
         cohort: Option<SqlParameter>,
     ) -> Result<ActivityBaseline> {
         let (limit, scope) = (self.options.budget.max_snapshot_rows as usize, self.census_scope.native_parameter());
         let everybody = self.ask(&roster::query(connections), vec![SqlParameter::Integer(scope)], 1).await?;
         let roster = Roster::read(everybody.first().ok_or_else(invalid_data)?, self.census_scope.is_database())?;
-        let chosen = roster.choose(limit);
+        let chosen = match asked {
+            Some(session) => roster.choose_chain(session, limit),
+            None => roster.choose(limit),
+        };
         // Some of them can have begun another request by now, and the limit must not cut off what was asked for.
         let most = 2 * limit;
         let whom = SqlParameter::Text(chosen.parameter());
@@ -415,9 +426,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.census_scope.validate_rows(records.iter().map(|record| &record.facts.scope))?;
         let native_rows = chosen.in_scope.min(culprit_protocol::activity::MAX_ACTIVITY_NATIVE_ROWS as usize) as u32;
         let unread = roster.unread_transactions().filter(|_| !records.is_empty()).cloned();
-        let mut baseline = ActivityBaseline::observed(context, records, native_rows, chosen.is_cut_off(), restriction)?;
+        let mut baseline = ActivityBaseline::observed(context, records, native_rows, chosen.is_cut_off, restriction)?;
         baseline.coverage = baseline.coverage.with_unread_transactions(unread);
         baseline.counted = chosen.counted;
+        baseline.left_out = chosen.left_out;
         baseline.reservations = roster.reservations();
         Ok(baseline)
     }

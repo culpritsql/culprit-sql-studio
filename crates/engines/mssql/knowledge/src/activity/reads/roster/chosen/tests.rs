@@ -153,7 +153,7 @@ fn the_poll_of_a_database_shows_everybody_who_has_to_do_with_it() {
         (57, TransactionDatabase),
     ];
     assert_eq!(shown, expected);
-    assert_eq!((chosen.in_scope, chosen.is_cut_off()), (5, false));
+    assert_eq!((chosen.in_scope, chosen.is_cut_off), (5, false));
     let counted =
         CountedSessions { waiting_for_lock: None, waiting: Some(1), running: Some(1), idle_in_transaction: Some(2) };
     assert_eq!(chosen.counted, counted);
@@ -170,9 +170,9 @@ fn the_second_statement_gets_a_one_for_each_chosen_session() {
     let read = Roster::read(&answer(&sessions, &[], &[]), true).unwrap();
     assert_eq!(read.choose(100).parameter(), "101001");
     let cut = read.choose(2);
-    assert_eq!((cut.parameter().as_str(), cut.in_scope, cut.is_cut_off()), ("101", 3, true));
+    assert_eq!((cut.parameter().as_str(), cut.in_scope, cut.is_cut_off), ("101", 3, true));
     let nobody = Roster::read(&answer(&[], &[], &[]), true).unwrap();
-    assert_eq!((nobody.choose(100).parameter().as_str(), nobody.choose(100).is_cut_off()), ("", false));
+    assert_eq!((nobody.choose(100).parameter().as_str(), nobody.choose(100).is_cut_off), ("", false));
 }
 
 /// SQL Server has no more sessions than that, but one of them can have several requests.
@@ -183,7 +183,7 @@ fn a_list_that_reached_its_limit_is_named_as_incomplete() {
         |count| (0..count).map(|id| format!("50,{id},{HERE},0,,0,5,{STARTED},running,0,2")).collect::<Vec<_>>();
     for (count, is_cut_off) in [(MOST_ENTRIES, false), (MOST_ENTRIES + 1, true)] {
         let read = Roster::read(&answer(&sessions, &requests(count), &[]), true).unwrap();
-        assert_eq!(read.choose(count).is_cut_off(), is_cut_off);
+        assert_eq!(read.choose(count).is_cut_off, is_cut_off);
     }
 }
 

@@ -13,7 +13,7 @@ use culprit_model::{ActivityScopeBasis, Result};
 use culprit_protocol::activity::CountedSessions;
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
 };
 
 /// So many of those with the most memory for queries are never cut off while somebody waits for some. An incident lists no
@@ -42,9 +42,19 @@ struct Actor<'a> {
 pub struct Chosen<'a> {
     roster: &'a Roster,
     actors: Vec<Actor<'a>>,
-    /// How many it would show without a limit.
+    /// How many belong to this poll, also those that it doesn't show.
     pub in_scope: usize,
     pub counted: CountedSessions,
+    /// Those that belong to this poll and that it doesn't show.
+    pub left_out: BTreeSet<SessionNumber>,
+    /// Whether somebody is missing whom this poll has to show.
+    pub is_cut_off: bool,
+}
+
+/// Everybody that belongs to a poll, in the order in which it keeps them.
+struct InScope<'a> {
+    actors: Vec<(Matters, Actor<'a>)>,
+    counted: CountedSessions,
 }
 
 impl Roster {
@@ -56,6 +66,60 @@ impl Roster {
     /// those that wait for something else, those that run, those that only have a transaction open, the oldest first, and
     /// at last everybody else.
     pub fn choose(&self, most: usize) -> Chosen<'_> {
+        let everybody = self.in_scope();
+        let is_cut_off = self.is_cut_off || everybody.actors.len() > most;
+        Chosen { is_cut_off, ..self.chosen(everybody, |place| place < most) }
+    }
+
+    /// The sessions that a question about a chain of locks needs: the one that it asks about, and all that wait, run
+    /// something, have a transaction open or hold somebody up.
+    ///
+    /// Only the chain in front of that session ends up in the answer, so it never makes room for anybody. The others are
+    /// there because the chain can change before the second statement: a lock that is released goes to one of them.
+    /// Whoever is only connected takes no part, so a full pool of idle connections costs nothing here.
+    pub fn choose_chain(&self, asked: SessionNumber, most: usize) -> Chosen<'_> {
+        let everybody = self.in_scope();
+        let chain = self.chain_of(asked);
+        let place_in_chain = |actor: &Actor<'_>| chain.get(&actor.session.number).copied().unwrap_or(usize::MAX);
+        let mut wanted: Vec<_> = everybody.actors.iter().enumerate().collect();
+        wanted.retain(|(_, (matters, actor))| *matters != Matters::Nothing || actor.session.number == asked);
+        wanted.sort_by_key(|(_, (_, actor))| place_in_chain(actor));
+        let wanted: BTreeSet<_> = wanted.into_iter().take(most).map(|(place, _)| place).collect();
+        let chosen = self.chosen(everybody, |place| wanted.contains(&place));
+        Chosen { is_cut_off: self.is_cut_off || chosen.left_out.contains(&asked), ..chosen }
+    }
+
+    /// Everybody that this session waits for, directly or through others, and the place of each of them in that chain.
+    fn chain_of(&self, asked: SessionNumber) -> BTreeMap<SessionNumber, usize> {
+        let mut chain = BTreeMap::from([(asked, 0)]);
+        let mut next = VecDeque::from([asked]);
+        while let Some(session) = next.pop_front() {
+            for request in self.requests.get(&session).into_iter().flatten() {
+                let Ok(blocker) = SessionNumber::try_from(request.waits_for) else { continue };
+                if blocker != 0 && !chain.contains_key(&blocker) {
+                    chain.insert(blocker, chain.len());
+                    next.push_back(blocker);
+                }
+            }
+        }
+        chain
+    }
+
+    fn chosen<'a>(&'a self, everybody: InScope<'a>, is_shown: impl Fn(usize) -> bool) -> Chosen<'a> {
+        let InScope { actors, counted } = everybody;
+        let in_scope = actors.len();
+        let (mut shown, mut left_out) = (Vec::new(), BTreeSet::new());
+        for (place, (_, actor)) in actors.into_iter().enumerate() {
+            if is_shown(place) {
+                shown.push(actor);
+            } else {
+                left_out.insert(actor.session.number);
+            }
+        }
+        Chosen { roster: self, actors: shown, in_scope, counted, left_out, is_cut_off: self.is_cut_off }
+    }
+
+    fn in_scope(&self) -> InScope<'_> {
         let blockers: BTreeSet<_> = self.requests.values().flatten().map(|request| request.waits_for).collect();
         let here = self.sessions.keys().flat_map(|session| self.requests_here(*session));
         let blockers_here: BTreeSet<_> = here.map(|request| request.waits_for).collect();
@@ -97,9 +161,7 @@ impl Roster {
             let matters = if session.open_transactions > 0 { Matters::HasATransaction } else { Matters::Nothing };
             actors.push((place(matters, None, None), Actor { session, request: None, scope }));
         }
-        let in_scope = actors.len();
         actors.sort_by_key(|(place, _)| *place);
-        actors.truncate(most);
         let counted = CountedSessions {
             // A request can wait for another reason than a lock, so that kind has no count of its own.
             waiting_for_lock: None,
@@ -108,7 +170,7 @@ impl Roster {
             // Without its transactions the roster also leaves out sessions that have one here and are in another database.
             idle_in_transaction: self.transactions.is_ok().then_some(idle_in_transaction),
         };
-        Chosen { roster: self, actors: actors.into_iter().map(|(_, actor)| actor).collect(), in_scope, counted }
+        InScope { actors: actors.into_iter().map(|((matters, ..), actor)| (matters, actor)).collect(), counted }
     }
 
     /// Those that have the most memory for their queries. Nobody, if no request here waits for some.
@@ -130,11 +192,6 @@ const WHO: [&str; 6] =
     ["program_name", "login_name", "host_name", "client_interface_name", "host_process_id", "client_version"];
 
 impl Chosen<'_> {
-    /// Whether the server has more sessions than these.
-    pub fn is_cut_off(&self) -> bool {
-        self.roster.is_cut_off || self.in_scope > self.actors.len()
-    }
-
     /// The parameter that names these sessions for the second statement: a 1 at the position of each number, and a 0 for
     /// everybody else. With a list of numbers the server would go through the whole list for each of its sessions.
     pub fn parameter(&self) -> String {

@@ -1,7 +1,9 @@
 //! A focused closure reuses the held Activity reader; selected native details keep its original lifecycle.
 use super::capture::{CompletedActivityFrame, PendingActivityFrame};
 use super::participants::RequestState;
-use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants};
+use super::{
+    ActivityBaseline, ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants,
+};
 use crate::activity::{MssqlActivityPoint, reads::ActivityContext};
 use crate::platform::BLOCKING_RELEASES;
 use crate::session::missing_reason;
@@ -48,12 +50,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
             Some(profile) => PendingActivityFrame::begin_profiled_blocking(self, focus, profile).await?,
             None => PendingActivityFrame::begin_blocking(self, focus).await?,
         };
-        // A truncated/hidden census cannot prove that the original native request is absent.
+        // Only a complete list of everybody proves that the request is gone. Whoever has no row here isn't missing from it.
         pending.require_complete()?;
         let connection_generation = pending.native_authority()?.connection_generation();
         self.require_blocking_connection(connection_generation)?;
         let selected = if focus.waits_for_lock {
-            BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?
+            BlockingSelection::from_poll(&pending.baseline, focus, &self.options.budget)?
         } else {
             BlockingSelection::of_nobody(&self.options.budget)
         };
@@ -170,7 +172,8 @@ impl BlockingSelection {
         Self { binding: FocusedRequestBinding::Matched, context }
     }
 
-    fn from_frame(frame: &ActivityFrame, focus: &BlockingLookup, budget: &CollectionBudget) -> Result<Self> {
+    fn from_poll(poll: &ActivityBaseline, focus: &BlockingLookup, budget: &CollectionBudget) -> Result<Self> {
+        let (frame, left_out) = (&poll.frame, &poll.left_out);
         let actor = focus.origin.as_origin().actor;
         let binding = binding(focus, &frame.records)?;
         let max_participants = budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);
@@ -184,8 +187,20 @@ impl BlockingSelection {
                 let goes_on = |row: &MssqlActivityPoint| {
                     row.blocking_status == ActivityBlockingStatus::Unknown && context.keys.contains(&row.key)
                 };
-                if context.closure.status == BlockingClosureStatus::Observed && facts().any(goes_on) {
-                    context.closure.status = BlockingClosureStatus::DepthLimit;
+                // By now one of them waits for a session that had no part in the chain before. Or the chain has more sessions
+                // than this read may have rows.
+                let waits_for_an_unread_one = |row: &MssqlActivityPoint| {
+                    let mut owners =
+                        row.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session);
+                    context.keys.contains(&row.key)
+                        && owners.any(|owner| owner.id.parse().is_ok_and(|number| left_out.contains(&number)))
+                };
+                if context.closure.status == BlockingClosureStatus::Observed {
+                    if facts().any(waits_for_an_unread_one) {
+                        context.closure.status = BlockingClosureStatus::ParticipantLimit;
+                    } else if facts().any(goes_on) {
+                        context.closure.status = BlockingClosureStatus::DepthLimit;
+                    }
                 }
                 context
             } else {
@@ -319,6 +334,8 @@ fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 
+#[cfg(test)]
+mod crowd_tests;
 #[cfg(test)]
 mod parts_tests;
 #[cfg(test)]

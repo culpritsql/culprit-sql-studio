@@ -118,10 +118,10 @@ async fn missing_reused_and_changed_statement_participants_never_acquire_replace
 #[tokio::test]
 async fn an_incomplete_census_cannot_become_original_absence_or_an_owner_context_claim() {
     let lookup = native_lookup().await;
-    let mut current = reader(
-        replies(vec![waiter(), owner()], false, false),
-        CollectionBudget { max_snapshot_rows: 1, ..Default::default() },
-    );
+    let everybody = [waiter(), owner()];
+    let mut values = replies(everybody.to_vec(), false, false);
+    values.insert(SESSIONS, Ok(vec![roster::fixture::cut_off(&roster::fixture::of(&everybody))]));
+    let mut current = reader(values, CollectionBudget::default());
     let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
     assert_eq!(current.query_count(), 6);
