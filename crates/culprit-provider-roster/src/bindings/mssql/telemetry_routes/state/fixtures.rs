@@ -629,7 +629,6 @@ pub(super) fn cache_summary_row() -> NativeRow {
 
 pub(super) fn tuning_layout_row() -> NativeRow {
     NativeRow::of(&[
-        ("metadata_visibility", Val::Bool(true)),
         ("automatic_tuning", Val::Int(1)),
         ("recommendations", Val::Int(1)),
         ("query_store", Val::Int(1)),

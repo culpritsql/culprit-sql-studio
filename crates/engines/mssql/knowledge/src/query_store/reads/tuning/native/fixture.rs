@@ -3,7 +3,6 @@ use crate::row::{NativeRow, Val, replace};
 
 pub fn layout_row() -> NativeRow {
     NativeRow::of(&[
-        ("metadata_visibility", Val::Bool(true)),
         ("automatic_tuning", Val::Int(1)),
         ("recommendations", Val::Int(1)),
         ("query_store", Val::Int(1)),
@@ -81,8 +80,7 @@ pub fn layout() -> Layout {
     Layout::decode(&layout_row()).unwrap()
 }
 
-pub fn partial_layout(hidden: bool, absent: &[&str]) -> Layout {
-    let mut changes = absent.iter().map(|name| (*name, Val::Int(0))).collect::<Vec<_>>();
-    changes.push(("metadata_visibility", Val::Bool(!hidden)));
+pub fn partial_layout(absent: &[&str]) -> Layout {
+    let changes = absent.iter().map(|name| (*name, Val::Int(0))).collect::<Vec<_>>();
     Layout::decode(&replace(&layout_row(), &changes)).unwrap()
 }

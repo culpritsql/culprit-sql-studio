@@ -1,5 +1,4 @@
 use super::Kind;
-use crate::rights::database_right;
 use crate::row::{
     NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_boolean, optional_integer, optional_text,
     optional_text_count, text,
@@ -17,11 +16,9 @@ use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
 use culprit_protocol::CollectionStop;
 
-pub const LAYOUT: &str = concat!(
-    r#"SELECT
- "#,
-    database_right!("'VIEW DEFINITION'"),
-    r#" AS metadata_visibility,
+/// SQL Server hides the names of objects from a login without VIEW DEFINITION, but not those of its own views. So a view
+/// that isn't found here isn't there. No server has confirmed that yet: the live test for such a login still has to run.
+pub const LAYOUT: &str = r#"SELECT
  CASE WHEN OBJECT_ID(N'sys.database_automatic_tuning_options') IS NOT NULL THEN 1 ELSE 0 END AS automatic_tuning,
  CASE WHEN OBJECT_ID(N'sys.dm_db_tuning_recommendations') IS NOT NULL THEN 1 ELSE 0 END AS recommendations,
  CASE WHEN OBJECT_ID(N'sys.query_store_plan') IS NOT NULL THEN 1 ELSE 0 END AS query_store,
@@ -29,14 +26,12 @@ pub const LAYOUT: &str = concat!(
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_plan') AND name=N'plan_forcing_type_desc') THEN 1 ELSE 0 END AS forcing_type,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_runtime_stats') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS runtime_replica,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS hint_replica,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source"#
-);
+ CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source"#;
 const OPTIONS: &str = "SELECT TOP (@P1) name,desired_state_desc,actual_state_desc,reason_desc FROM sys.database_automatic_tuning_options ORDER BY name OPTION(MAXDOP 1)";
 pub const PAYLOAD_NATIVE_BYTES: i64 = 256 * 1024;
 
 #[derive(Clone)]
 pub struct Layout {
-    metadata_visible: bool,
     automatic_tuning: bool,
     recommendations: bool,
     query_store: bool,
@@ -61,7 +56,6 @@ impl Layout {
             }
         };
         Ok(Self {
-            metadata_visible: crate::row::optional_boolean(row, "metadata_visibility")? == Some(true),
             automatic_tuning: flag("automatic_tuning")?,
             recommendations: flag("recommendations")?,
             query_store: flag("query_store")?,
@@ -73,28 +67,20 @@ impl Layout {
         })
     }
     pub fn plan_scope(&self) -> crate::workload_advice::QueryStoreScope {
-        if self.metadata_visible && self.query_store && !self.runtime_replica {
+        if self.query_store && !self.runtime_replica {
             crate::workload_advice::QueryStoreScope::Local
         } else {
             // The global is_forced_plan flag does not identify a replica group. No forcing-location read is implied.
             crate::workload_advice::QueryStoreScope::Unknown
         }
     }
-    pub fn available(&self, kind: Kind) -> Result<bool> {
-        let supported = match kind {
+    pub fn available(&self, kind: Kind) -> bool {
+        match kind {
             Kind::Options => self.automatic_tuning,
             Kind::Recommendations => self.recommendations,
             Kind::ForcedPlans => self.query_store,
             Kind::Hints => self.query_store && self.hints,
-        };
-        if !self.metadata_visible && !supported {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::PermissionDenied,
-                culprit_model::t!("provider.mssql.tuning.metadata_unavailable"),
-            )
-            .with_hint("GRANT VIEW DEFINITION TO [<user>];"));
         }
-        Ok(supported)
     }
 }
 pub async fn read_kind<R: SqlServerSession>(
@@ -103,7 +89,7 @@ pub async fn read_kind<R: SqlServerSession>(
     layout: &Layout,
     limit: usize,
 ) -> Result<Option<TuningRows>> {
-    if !layout.available(kind)? {
+    if !layout.available(kind) {
         return Ok(None);
     }
     if limit == 0 || limit > 10_000 {

@@ -197,7 +197,6 @@ async fn tuning_capture_redacts_driver_decoded_query_hints_through_binding() {
         Ok(vec![clock_row(true, "2020-01-01T06:00:00Z")]),
         Ok(vec![instance_pressure()]),
         Ok(vec![NativeRow::of(&[
-            ("metadata_visibility", Val::Bool(true)),
             ("automatic_tuning", Val::Int(1)),
             ("recommendations", Val::Int(1)),
             ("query_store", Val::Int(1)),

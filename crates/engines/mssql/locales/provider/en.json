@@ -294,7 +294,6 @@
   "provider.mssql.tempdb_log.visibility": "Reading the shared tempdb log needs native monitoring permission and visible tempdb metadata.",
   "provider.mssql.transaction.age_unavailable": "The oldest transaction's age is unavailable; its duration cannot be assessed.",
   "provider.mssql.transaction.versioning_scope_unknown": "Some transactions participate in row versioning, but their cleanup impact cannot be attributed to this database.",
-  "provider.mssql.tuning.metadata_unavailable": "Native tuning features cannot be established without database metadata visibility.",
   "provider.mssql.tuning.not_applicable": "This tuning source does not apply to the database or its current configuration.",
   "provider.mssql.tuning.partial": "Some tuning sources could not be read. Available evidence is retained.",
   "provider.mssql.variant_family.unavailable": "Native relationships between query variants could not be verified. Runtime statistics remain available; missing relationship metadata does not establish that the query has no variants.",

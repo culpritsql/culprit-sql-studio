@@ -83,15 +83,10 @@ async fn forced_plans_are_ordered_by_their_number_here_and_not_on_the_server() {
 }
 #[tokio::test]
 async fn absent_features_do_not_execute_queries_and_failed_or_oversized_sources_do_not_report_empty_success() {
-    let missing = partial_layout(false, &["hints"]);
+    let missing = partial_layout(&["hints"]);
     let mut reader = FakeRead::new(vec![]);
     assert!(read_kind(&mut reader, Kind::Hints, &missing, 3).await.unwrap().is_none());
     assert!(reader.calls.is_empty());
-    let missing = partial_layout(true, &["hints"]);
-    let error = read_kind(&mut reader, Kind::Hints, &missing, 3).await.err().unwrap();
-    assert_eq!(error.code, culprit_model::ErrorCode::PermissionDenied);
-    assert!(error.hint.as_ref().is_some_and(|hint| hint.contains("VIEW DEFINITION")));
-    assert!(reader.calls.is_empty(), "hidden metadata must not establish feature absence");
     for reply in [Err(ReadError::Stopped(CollectionStop::TimedOut)), Ok(vec![forced_row(), forced_row()])] {
         let mut reader = FakeRead::new(vec![reply]);
         assert!(read_kind(&mut reader, Kind::ForcedPlans, &layout(), 1).await.is_err());
@@ -134,18 +129,10 @@ async fn application_tuning_keeps_successful_siblings_and_discards_all_results_i
 }
 
 #[tokio::test]
-async fn application_plan_scope_requires_visible_positively_unpartitioned_native_layout() {
-    for (metadata, partitioned, expected) in [
-        (true, false, QueryStoreScope::Local),
-        (true, true, QueryStoreScope::Unknown),
-        (false, false, QueryStoreScope::Unknown),
-        (false, true, QueryStoreScope::Unknown),
-    ] {
+async fn application_plan_scope_requires_a_positively_unpartitioned_native_layout() {
+    for (partitioned, expected) in [(false, QueryStoreScope::Local), (true, QueryStoreScope::Unknown)] {
         let mut reader = FakeRead::new(vec![
-            Ok(vec![replace(
-                &layout_row(),
-                &[("metadata_visibility", Val::Bool(metadata)), ("runtime_replica", Val::Int(i64::from(partitioned)))],
-            )]),
+            Ok(vec![replace(&layout_row(), &[("runtime_replica", Val::Int(i64::from(partitioned)))])]),
             Ok(vec![]),
             Ok(vec![recommendation_row()]),
             Ok(vec![forced_row()]),
@@ -160,9 +147,10 @@ async fn application_plan_scope_requires_visible_positively_unpartitioned_native
         assert_eq!(advice.forced_plans.len(), 1, "unknown scope must not erase independently measured facts");
         assert_eq!(reader.calls.len(), 5, "scope qualification shares the existing native layout read");
     }
-    let absent = partial_layout(false, &["query_store", "runtime_replica"]);
+    let absent = partial_layout(&["query_store", "runtime_replica"]);
     assert_eq!(absent.plan_scope(), QueryStoreScope::Unknown);
     assert!(LAYOUT.contains("sys.query_store_runtime_stats"));
+    assert!(!LAYOUT.contains("HAS_PERMS_BY_NAME"), "a missing view is no missing right");
     assert!(!forced_plans_sql(true).contains("query_store_plan_forcing_locations"));
 }
 

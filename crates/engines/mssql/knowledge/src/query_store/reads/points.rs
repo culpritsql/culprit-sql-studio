@@ -73,10 +73,8 @@ impl QueryPlanRead {
             Ok(layout) => layout,
             Err(error) => return source_failure(source, error.clone(), rights::OPEN),
         };
-        match layout.available(kind) {
-            Ok(false) => return Ok(StateSourceCoverage::not_applicable(source)),
-            Err(error) => return source_failure(source, error, rights::DEFINITION),
-            Ok(true) => {}
+        if !layout.available(kind) {
+            return Ok(StateSourceCoverage::not_applicable(source));
         }
         let remaining = self.admit(io, owner, rows.len()).await?;
         match read_kind(io, kind, layout, remaining).await {

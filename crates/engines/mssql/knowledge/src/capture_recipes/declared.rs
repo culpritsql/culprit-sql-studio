@@ -217,7 +217,7 @@ pub const DECLARED: &[CaptureRead] = &{
 
 const WRITTEN: &[CaptureRead] = &[CaptureRead {
     id: "mssql.tuning",
-    version: 5,
+    version: 6,
     purpose: RecipePurpose::Investigation,
     selects: Selects::Dataset(Native(MssqlDataset::Tuning)),
     subjects: &[RecipeSubject::Database],
@@ -228,7 +228,7 @@ const WRITTEN: &[CaptureRead] = &[CaptureRead {
         sources::FORCED_PLANS.name,
         sources::QUERY_HINTS.name,
     ],
-    rights: rights::STATE_AND_DEFINITION,
+    rights: rights::STATE,
     limit: CaptureLimit::Source(limits::query_tuning),
     uses: Uses::UNMEASURED,
     builtin_safety: false,
