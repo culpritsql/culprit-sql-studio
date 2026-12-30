@@ -2,18 +2,22 @@
 """Measure what each SQL Server investigation costs the server, at three sizes, on a disposable server of its own.
 
 usage: python3 -B dev/measure_investigations.py OUTPUT.json [--sizes small,medium,large] [--rounds 5] [--reads ID,...] [--record]
+       [--memory-gb N]
        ... --states calm,cpu_60,cpu_85,cpu_100,no_free_workers,query_memory_full,log_full --rounds 16 --reads ID,...
 
 The reads go through Culprit's own reader (`investigation_cost.rs` in SQL Server's host package), and the numbers are the server's own:
 an Extended Events session records each statement that Culprit sent. Nothing here judges a number: `--record` writes the worst
-ones to `measured_cost.json`, and the test beside that file holds each approval against them.
+ones to `measured_cost.json`, and the test beside that file holds each approval against them. A read that gave no answer has no cost,
+so nothing is recorded for it.
 
 With `--states` the reads are asked during one shortage after the other instead. The result has the lowest and the worst run of each
 state, and how often a read got no answer. The first run of a stage finds no page in memory and is told apart from the others.
 """
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
+from itertools import groupby
 import json
 import os
 import platform
@@ -41,14 +45,16 @@ BUDGET = {name: int(value) for name, value in re.findall(
     r"^      (\w+): (\d+)$", (ROOT / "deploy/helm/culprit-collector/values.yaml").read_text(), re.M)
     if name in ("page_rows", "max_snapshot_rows", "page_bytes", "total_bytes", "max_sql_bytes", "max_plan_bytes",
                 "max_pages", "max_queries", "statement_timeout_ms", "total_timeout_ms")}
+# With 4 GB the server of the largest size has no memory left for the script's own statements, and with 8 GB it still says that its memory
+# is low. The numbers of the other sizes were measured with 4 GB.
 SIZES = {
     "small": dict(tables=100, partitions=10, rowgroups=10, in_memory=5, captured=1, searched=5, jobs=5, outcomes=100, backups=500, suspects=10,
-                  databases=5, pools=2, plans=300, sessions=20, waiting=4, health_mb=1),
+                  databases=5, pools=2, plans=300, sessions=20, waiting=4, health_mb=1, memory_gb=4),
     "medium": dict(tables=2000, partitions=1000, rowgroups=500, in_memory=25, captured=10, searched=50, jobs=50, outcomes=10000, backups=20000,
-                   suspects=100, databases=25, pools=10, plans=5000, sessions=200, waiting=40, health_mb=50),
+                   suspects=100, databases=25, pools=10, plans=5000, sessions=200, waiting=40, health_mb=50, memory_gb=4),
     "large": dict(tables=10000, partitions=10000, rowgroups=5000, in_memory=100, captured=50, searched=300, jobs=500, outcomes=100000,
                   backups=300000, suspects=1000, databases=100, pools=40, plans=30000, sessions=1000, waiting=200,
-                  health_mb=500),
+                  health_mb=500, memory_gb=12),
 }
 RECORD = ROOT / "crates/engines/mssql/knowledge/src/capture_recipes/measured_cost.json"
 COMPILATION = ("mssql.focused-compiler-admission", "mssql.focused-shared-compiler-admission")
@@ -100,15 +106,20 @@ BEFORE_THE_LOGIN = ("Client unable to establish connection", "while establishing
 # Through this port the server lets in one administrator, with a worker and memory that it keeps for that.
 KEPT_FREE = "127.0.0.1,1434"
 # How many workers and how much memory the server has left, and who has 50 MB of it or more. Nothing here is sorted or grouped, because
-# during a shortage of query memory this would wait too.
+# during a shortage of query memory this would wait too. What SQL Server calls its physical memory in use says 4096 MB on Linux with a limit
+# of 3 GB and with one of 6 GB, so this shows what it has committed instead.
 ROOM = """SET NOCOUNT ON; SET LOCK_TIMEOUT 2000; SELECT CONCAT(
  (SELECT SUM(current_workers_count) FROM sys.dm_os_schedulers WHERE status = N'VISIBLE ONLINE'), ' of ', i.max_workers_count, ' workers, ',
  (SELECT SUM(work_queue_count) FROM sys.dm_os_schedulers WHERE status = N'VISIBLE ONLINE'), ' tasks wait for one, ',
- (SELECT COUNT(*) FROM sys.dm_exec_connections), ' connections, SQL Server has ', p.physical_memory_in_use_kb / 1024, ' MB and may commit ',
- i.committed_target_kb / 1024, ' MB', CASE WHEN p.process_physical_memory_low = 1 THEN ', and its memory is low' END, ': ',
+ (SELECT COUNT(*) FROM sys.dm_exec_connections), ' connections, SQL Server has committed ', i.committed_kb / 1024, ' MB and wants ',
+ i.committed_target_kb / 1024, ' MB', CASE WHEN p.process_physical_memory_low = 1 THEN ', and its memory is low' END, '. It sees ',
+ m.total_physical_memory_kb / 1024, ' MB with ', m.available_physical_memory_kb / 1024, ' MB free',
+ CASE WHEN m.system_low_memory_signal_state = 1 THEN ', and that is low' END, ': ',
  (SELECT STRING_AGG(CONCAT(REPLACE(type, N'MEMORYCLERK_', N''), ' ', (pages_kb + virtual_memory_committed_kb) / 1024), ', ')
   FROM sys.dm_os_memory_clerks WHERE pages_kb + virtual_memory_committed_kb >= 51200))
-FROM sys.dm_os_sys_info i CROSS JOIN sys.dm_os_process_memory p OPTION (MAXDOP 1)"""
+FROM sys.dm_os_sys_info i CROSS JOIN sys.dm_os_process_memory p CROSS JOIN sys.dm_os_sys_memory m OPTION (MAXDOP 1)"""
+# What the container has used of its memory. `anon` belongs to its programs, and `file` is the cache of its files.
+CONTAINER = "cd /sys/fs/cgroup && head -n 20 memory.max memory.current memory.peak memory.events pids.current pids.max && grep -E '^(anon|file) ' memory.stat"
 
 
 class Server:
@@ -197,7 +208,7 @@ class Server:
 
         told = []
         for ask in (lambda: self.sql(ROOM, check=False, at=KEPT_FREE, timeout=60),
-                    lambda: of_docker("exec", self.name, "sh", "-c", "cd /sys/fs/cgroup && head -n 20 memory.max memory.current memory.peak memory.events pids.current pids.max"),
+                    lambda: of_docker("exec", self.name, "sh", "-c", CONTAINER),
                     lambda: of_docker("logs", "--tail", "60", self.name)):
             try:
                 told.append(ask() or "no answer")
@@ -207,6 +218,12 @@ class Server:
 
     def value(self, text, **options):
         return self.sql(f"SET NOCOUNT ON; {text}", **options).strip()
+
+    def room(self):
+        """What is left after a stage, as the server and its container say it."""
+        said = subprocess.run(["docker", "exec", self.name, "cat", "/sys/fs/cgroup/memory.stat"], check=False, capture_output=True, text=True).stdout
+        container = [f"{name} {int(used) >> 20} MB" for name, used in re.findall(r"^(anon|file) (\d+)$", said, re.M)]
+        return ". Its container has ".join(filter(None, [self.value(ROOM), " and ".join(container)]))
 
     def processor_seconds(self):
         """What the whole container has used so far."""
@@ -694,6 +711,26 @@ def was_refused(answer):
     return bool((answer.get("error") or {}).get("pressure"))
 
 
+def why_not(answer):
+    """Why this run has no answer, or nothing if it has one."""
+    error = answer.get("error") or {}
+    if was_refused(answer):
+        return f"put off by {error['pressure']['metric']} {error['pressure']['value']:g}"
+    detail = error.get("detail")
+    stop = detail.get("collection-stopped") if isinstance(detail, dict) else None
+    return answer.get("not_asked") or stop or error.get("message") or (str(answer["stopped"]) if answer.get("stopped") else None)
+
+
+def answered(answers):
+    """How many of these runs have an answer and how many rows it has, and why the others have none."""
+    if not answers:
+        return "sent again past its check, so nobody read the answers"
+    rows = sorted({answer.get("rows", 0) for answer in answers if not why_not(answer)})
+    none = Counter(filter(None, map(why_not, answers)))
+    return ", ".join([f"{len(answers) - none.total()} of {len(answers)} runs answered" + (f" with {' or '.join(map(str, rows))} rows" if rows else ""),
+                      *(f"{count} {why}" for why, count in none.items())])
+
+
 # The first run of a stage compiles its statements and reads its pages again. If a column has no statistics yet, the server creates them
 # then, and that is written to the log. The second run can still meet a few pages of a system table that the first one didn't need.
 COLD = 2
@@ -753,12 +790,17 @@ def told(stage):
 def record(result):
     """Put the numbers of this run in place of the recorded ones, and keep those of the reads and sizes that it left out. Each number
     says itself where and when it was measured, because a later run measures only some of them again. If a read sends other statements
-    now, its older numbers say nothing about them."""
-    kept = json.loads(RECORD.read_text())
-    origin = {name: result[name] for name in ("server", "measured_on", "emulated_cpu")}
+    now, its older numbers say nothing about them.
+
+    Returns what wasn't recorded: a read that stops early costs less than one that answers, so such a number would only mislead."""
+    kept, without_answer = json.loads(RECORD.read_text()), []
     for size, measured in result["sizes"].items():
+        origin = {name: result[name] for name in ("server", "measured_on", "emulated_cpu")} | {"memory_gb": measured["size"]["memory_gb"]}
         for read, stages in measured["reads"].items():
             cost = worst(stages)
+            if cost and not cost["answered"]:
+                without_answer.append(f"{read} at {size}")
+                cost = None
             busy = [told(stages[state]) for state in ("cpu_60", "cpu_85", "cpu_100") if state in stages]
             busy = busy if all(state["worst"] for state in busy) else []
             if not cost and not busy:
@@ -774,6 +816,7 @@ def record(result):
                                          "cpu_ms": round(state["worst"]["cpu_ms"]), **origin} for state in busy]
     lines = [f'  {json.dumps(read)}: {json.dumps(kept["reads"][read])}' for read in sorted(kept["reads"])]
     RECORD.write_text('{"reads": {\n' + ",\n".join(lines) + "\n}}\n")
+    return without_answer
 
 
 def tempdb_kb(server, templates):
@@ -841,7 +884,7 @@ class Stages:
         with server.processors(busy := {}):
             answers = again(server, {read: self.sent[read] for read in chosen}, rounds) or [] if past_the_check else send(server, self.harness, chosen, rounds, login)
         server.sql("ALTER EVENT SESSION measured ON SERVER STATE = STOP;")
-        print(f"  {name}: {server.value(ROOM)}", flush=True)
+        print(f"  {name}: {server.room()}", flush=True)
         kept = kept_of_each(server)
         of = {read: [row["answer"] for row in answers if row["read"] == read] for read, wanted in chosen.items() if wanted}
         for read, own in of.items():
@@ -858,9 +901,10 @@ class Stages:
 
     def read_stage(self, name, file, answers, kept, busy):
         server, events = self.server, self.server.recorded(file)
-        for read, answered in answers.items():
+        for read, said in answers.items():
+            print(f"  {name}: {read}: {answered(said)}", flush=True)
             own = [events[key] for key in sorted(events) if key[0] == read]
-            stage = summary(own, answered, server.tables, kept)
+            stage = summary(own, said, server.tables, kept)
             self.found[read][name] = {**stage, **busy, "tempdb_kb": tempdb_kb(server, stage["templates"])}
         self.keep({"reads": self.found})
         print(f"  {name}: {sum(len(events[key]) for key in events)} events of {len(events)} runs, processors {busy['cpu_percent']} percent busy", flush=True)
@@ -951,6 +995,11 @@ INSERT tempdb.dbo.measured_pace VALUES('00:00:00.999');""", database="measured")
             "told": {read: {state: told(stage) for state, stage in found.items() if state != "detail"} for read, found in stages.found.items()}}
 
 
+def with_memory(names, memory_gb, attached):
+    """The chosen sizes with the memory of their container. Those with the same one after the other share it, and a running container keeps its own."""
+    return {name: SIZES[name] | ({"memory_gb": None} if attached else {"memory_gb": memory_gb} if memory_gb else {}) for name in names}
+
+
 def built(arguments):
     """The native test and the load program, as Cargo builds them."""
     done = subprocess.run(["cargo", *arguments, "--message-format=json"], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
@@ -967,7 +1016,7 @@ def main():
     parser.add_argument("--states", type=lambda text: text.split(","), help=f"ask the reads during these shortages instead: {', '.join(STATES)}")
     parser.add_argument("--record", action="store_true", help="write the worst numbers to the file that the approvals are held against")
     parser.add_argument("--image", default=IMAGE)
-    parser.add_argument("--memory-gb", type=int, default=4, help="of the container. SQL Server may use three quarters of it")
+    parser.add_argument("--memory-gb", type=int, help="of the container at every size, instead of its own. SQL Server may use three quarters of it")
     parser.add_argument("--attach", help="a running container, with its password in CULPRIT_COST_SA_PASSWORD")
     parser.add_argument("--harness", help="the built test program of culprit-provider-roster")
     parser.add_argument("--sessions", help="the built mssql_workload example")
@@ -984,31 +1033,32 @@ def main():
         reads = [read for _, read, _ in declared if read in chosen.reads.split(",")]
     else:
         reads = [read for kind, read, _ in declared if kind == "INVESTIGATION"]
-    with Server(chosen.attach, chosen.image, chosen.memory_gb) as server:
-        server.prepare()
-        result = {"server": server.value("SELECT CONCAT(CONVERT(varchar(40), SERVERPROPERTY('ProductVersion')), ' ', CONVERT(varchar(60), SERVERPROPERTY('Edition')))"),
-                  "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": platform.machine() != "x86_64",
-                  "memory_gb": None if chosen.attach else chosen.memory_gb, "budget": BUDGET,
-                  "statements": {read: statements for _, read, statements in declared}, "sizes": {}}
-        for name in chosen.sizes.split(","):
-            def keep(measured):
-                result["sizes"][name] = {"size": SIZES[name], **measured}
-                chosen.output.write_text(json.dumps(result, indent=1) + "\n")
+    sizes = with_memory(chosen.sizes.split(","), chosen.memory_gb, chosen.attach)
+    result = {"measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": platform.machine() != "x86_64", "budget": BUDGET,
+              "statements": {read: statements for _, read, statements in declared}, "sizes": {}}
+    for memory_gb, names in groupby(sizes, key=lambda name: sizes[name]["memory_gb"]):
+        with Server(chosen.attach, chosen.image, memory_gb) as server:
+            server.prepare()
+            result["server"] = server.value("SELECT CONCAT(CONVERT(varchar(40), SERVERPROPERTY('ProductVersion')), ' ', CONVERT(varchar(60), SERVERPROPERTY('Edition')))")
+            for name in names:
+                def keep(measured):
+                    result["sizes"][name] = {"size": sizes[name], **measured}
+                    chosen.output.write_text(json.dumps(result, indent=1) + "\n")
 
-            started = time.monotonic()
-            print(f"{name}: growing", flush=True)
-            server.grow(SIZES[name])
-            print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)
-            nobody_costs_nothing(server)
-            if chosen.states:
-                # What a read sends is learned on the calm server, and nothing empties a full log.
-                states = [state for state in STATES if state == "calm" or state in chosen.states]
-                keep(measure_states(server, harness, program, SIZES[name], reads, states, chosen.rounds, keep))
-            else:
-                keep(measure(server, harness, program, SIZES[name], reads, chosen.rounds, name == "small", keep))
-            print(f"{name}: measured after {time.monotonic() - started:.0f} s", flush=True)
-        if chosen.record:
-            record(result)
+                started = time.monotonic()
+                print(f"{name}: growing, with {memory_gb or 'its own number of'} GB of memory", flush=True)
+                server.grow(sizes[name])
+                print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)
+                nobody_costs_nothing(server)
+                if chosen.states:
+                    # What a read sends is learned on the calm server, and nothing empties a full log.
+                    states = [state for state in STATES if state == "calm" or state in chosen.states]
+                    keep(measure_states(server, harness, program, sizes[name], reads, states, chosen.rounds, keep))
+                else:
+                    keep(measure(server, harness, program, sizes[name], reads, chosen.rounds, name == "small", keep))
+                print(f"{name}: measured after {time.monotonic() - started:.0f} s", flush=True)
+    if chosen.record and (without_answer := record(result)):
+        sys.exit(f"nothing was recorded for {', '.join(without_answer)}, because not each run that got past its check had an answer, or none got past it")
 
 
 if __name__ == "__main__":

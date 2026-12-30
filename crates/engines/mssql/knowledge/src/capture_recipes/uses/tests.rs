@@ -70,6 +70,8 @@ struct Cost {
     log_bytes: u32,
     cold_log_bytes: u32,
     grant_kb: u32,
+    /// A read that stops early costs less than one that answers.
+    answered: bool,
 }
 
 /// What is wrong with one number of a row.
@@ -102,6 +104,10 @@ fn wrong(id: &str, uses: Uses, statements: &str, read: Option<&Read>) -> Vec<Str
     }
     if has_numbers && read.statements.as_deref() != Some(statements) {
         return vec![format!("{id} sends other statements than those that were measured. Its own are {statements}")];
+    }
+    let without: Vec<_> = read.sizes.iter().filter(|(_, cost)| !cost.answered).map(|(size, _)| size.as_str()).collect();
+    if !without.is_empty() {
+        return vec![format!("{id} gave no answer at {}, so its numbers are no cost", without.join(" and "))];
     }
     let worst = |used: fn(&Cost) -> u32| read.sizes.values().map(used).max();
     let numbers = [
@@ -139,8 +145,15 @@ fn every_number_says_where_and_when_it_was_measured() {
 
 #[test]
 fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
-    let small =
-        Cost { workers: 1, physical_reads: 0, cold_physical_reads: 0, log_bytes: 0, cold_log_bytes: 0, grant_kb: 512 };
+    let small = Cost {
+        workers: 1,
+        physical_reads: 0,
+        cold_physical_reads: 0,
+        log_bytes: 0,
+        cold_log_bytes: 0,
+        grant_kb: 512,
+        answered: true,
+    };
     let large = Cost { grant_kb: 1_024, ..small };
     let sizes = [("small".to_owned(), small), ("large".to_owned(), large)];
     let read = |statements: &str| Read {
@@ -165,6 +178,9 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
     assert_eq!(of(Uses::UNMEASURED, Some(&read("now"))).len(), 4);
     assert_eq!(of(honest, Some(&read("before"))).len(), 1);
     assert_eq!(of(honest, None), ["a isn't in measured_cost.json"]);
+    let stopped = [("small".to_owned(), small), ("large".to_owned(), Cost { answered: false, ..large })];
+    let stopped = Read { sizes: stopped.into(), ..read("now") };
+    assert_eq!(of(honest, Some(&stopped)), ["a gave no answer at large, so its numbers are no cost"]);
     let unmeasured = |reason: Option<&str>| Read {
         statements: None,
         sizes: BTreeMap::new(),
@@ -188,8 +204,15 @@ fn the_higher_storage_cost_wins_even_when_the_other_run_finds_every_page_in_memo
         memory_grants: AtMost(0),
         at_high_cpu: None,
     };
-    let idle =
-        Cost { workers: 1, physical_reads: 0, cold_physical_reads: 0, log_bytes: 0, cold_log_bytes: 0, grant_kb: 0 };
+    let idle = Cost {
+        workers: 1,
+        physical_reads: 0,
+        cold_physical_reads: 0,
+        log_bytes: 0,
+        cold_log_bytes: 0,
+        grant_kb: 0,
+        answered: true,
+    };
     let compare = |cost| {
         let read = Read {
             statements: Some("plan".into()),

@@ -106,6 +106,12 @@ class LostConnections(unittest.TestCase):
         self.assertEqual(started["env"]["MSSQL_MEMORY_LIMIT_MB"], "6144")
 
 
+    def test_after_a_stage_the_container_says_what_it_has_used_beside_the_server(self):
+        used = MagicMock(stdout="anon 3221225472\nfile 1048576\nfile_mapped 7\n")
+        with patch.object(costs.Server, "value", return_value="230 of 512 workers"), patch.object(costs.subprocess, "run", return_value=used):
+            self.assertEqual(self.server.room(), "230 of 512 workers. Its container has anon 3072 MB and file 1 MB")
+
+
 class SchemaLocks(unittest.TestCase):
     """One read lists them, so its measurement needs sessions that wait for one. They would change the numbers of every other read."""
 
@@ -160,11 +166,12 @@ class RecordedNumbers(unittest.TestCase):
     STATEMENTS = {"asked": "a1", "left_out": "b1", "never": "c1"}
     BEFORE = {"server": "16.0.1", "measured_on": "2026-12-27", "emulated_cpu": True}
     NOW = {"server": "16.0.2", "measured_on": "2026-12-31", "emulated_cpu": False}
+    ORIGIN = NOW | {"memory_gb": 4}
 
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.file = self.enterContext(patch.object(costs, "RECORD", Path(folder) / "measured_cost.json"))
-        self.enterContext(patch.object(costs, "worst", side_effect=lambda stages: {"cpu_ms": stages["quiet"]}))
+        self.enterContext(patch.object(costs, "worst", side_effect=lambda stages: {"cpu_ms": stages["quiet"], "answered": stages.get("answered", True)}))
         busy = {"server_cpu_percent": 85, "first_cpu_ms": 9, "cpu_ms": 5}
         self.old = {"cpu_ms": 1} | self.BEFORE
         self.file.write_text(json.dumps({"reads": {
@@ -176,13 +183,14 @@ class RecordedNumbers(unittest.TestCase):
         return json.loads(self.file.read_text())["reads"]
 
     def record(self, read, stages, **now):
-        costs.record(self.NOW | {"statements": self.STATEMENTS | now, "sizes": {"small": {"reads": {read: stages}}}})
+        sizes = {"small": {"size": {"memory_gb": 4}, "reads": {read: stages}}}
+        return costs.record(self.NOW | {"statements": self.STATEMENTS | now, "sizes": sizes})
 
     def test_recording_one_read_leaves_the_origin_of_all_other_numbers(self):
         before = self.reads()
         self.record("asked", {"quiet": 2})
         after = self.reads()
-        self.assertEqual(after["asked"]["sizes"], {"small": {"cpu_ms": 2} | self.NOW, "large": self.old})
+        self.assertEqual(after["asked"]["sizes"], {"small": {"cpu_ms": 2, "answered": True} | self.ORIGIN, "large": self.old})
         self.assertEqual(after["asked"]["at_high_cpu"], before["asked"]["at_high_cpu"])
         self.assertEqual({read: after[read] for read in ("left_out", "never")}, {read: before[read] for read in ("left_out", "never")})
 
@@ -194,8 +202,36 @@ class RecordedNumbers(unittest.TestCase):
         measured = self.reads()["never"]
         self.assertNotIn("not_measured", measured)
         self.assertEqual(measured["statements"], "c1")
-        self.assertEqual(measured["at_high_cpu"], [{"server_cpu_percent": 90, "first_cpu_ms": 7, "cpu_ms": 7} | self.NOW] * 3)
+        self.assertEqual(measured["at_high_cpu"], [{"server_cpu_percent": 90, "first_cpu_ms": 7, "cpu_ms": 7} | self.ORIGIN] * 3)
 
     def test_numbers_of_other_statements_are_dropped(self):
         self.record("asked", {"quiet": 2}, asked="a2")
-        self.assertEqual(self.reads()["asked"], {"statements": "a2", "sizes": {"small": {"cpu_ms": 2} | self.NOW}})
+        self.assertEqual(self.reads()["asked"], {"statements": "a2", "sizes": {"small": {"cpu_ms": 2, "answered": True} | self.ORIGIN}})
+
+    def test_a_read_without_an_answer_has_no_cost_and_is_named(self):
+        before = self.reads()
+        self.assertEqual(self.record("asked", {"quiet": 2, "answered": False}), ["asked at small"])
+        self.assertEqual(self.reads(), before)
+        self.assertEqual(self.record("asked", {"quiet": 2}), [])
+
+
+class Answers(unittest.TestCase):
+    PUT_OFF = {"error": {"message": "stopped", "detail": {"collection-stopped": "pressure"}, "pressure": {"metric": "runnable_tasks", "value": 5.0}}}
+    CUT_OFF = {"error": {"message": "stopped", "detail": {"collection-stopped": "row-limit"}, "pressure": None}, "rows": 0}
+
+    def test_a_stage_says_how_many_runs_answered_and_why_the_others_did_not(self):
+        self.assertEqual(costs.answered([{"rows": 3}, {"rows": 3}, self.PUT_OFF, self.CUT_OFF, self.CUT_OFF]),
+                         "2 of 5 runs answered with 3 rows, 1 put off by runnable_tasks 5, 2 row-limit")
+        self.assertEqual(costs.answered([{"rows": 0}]), "1 of 1 runs answered with 0 rows")
+        self.assertEqual(costs.answered([{"not_asked": "no request is in this state now"}]), "0 of 1 runs answered, 1 no request is in this state now")
+
+    def test_an_error_whose_detail_is_only_a_word_is_told_too(self):
+        self.assertEqual(costs.why_not({"error": {"message": "refused", "detail": "permission-denied"}}), "refused")
+
+
+class Memory(unittest.TestCase):
+    def test_each_size_has_its_own_and_an_argument_replaces_it(self):
+        memory = lambda *options: [size["memory_gb"] for size in costs.with_memory(["small", "medium", "large"], *options).values()]
+        self.assertEqual(memory(None, None), [4, 4, 12])
+        self.assertEqual(memory(8, None), [8, 8, 8])
+        self.assertEqual(memory(None, "existing"), [None] * 3, "nobody knows how much a container has that somebody else started")
