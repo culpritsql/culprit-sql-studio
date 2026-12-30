@@ -19,10 +19,8 @@ use culprit_protocol::CollectionStop;
 
 /// SQL Server hides the names of objects from a login without VIEW DEFINITION, but not those of its own views. So a view
 /// that isn't found here isn't there. No server has confirmed that yet: the live test for such a login still has to run.
-///
-/// Only a database in an availability group has readable secondaries on a server of one's own. Azure has them without such a
-/// group, so nothing follows from its absence there.
-pub const LAYOUT: &str = r#"SELECT
+pub const LAYOUT: &str = concat!(
+    r#"SELECT
  CASE WHEN OBJECT_ID(N'sys.database_automatic_tuning_options') IS NOT NULL THEN 1 ELSE 0 END AS automatic_tuning,
  CASE WHEN OBJECT_ID(N'sys.dm_db_tuning_recommendations') IS NOT NULL THEN 1 ELSE 0 END AS recommendations,
  CASE WHEN OBJECT_ID(N'sys.query_store_plan') IS NOT NULL THEN 1 ELSE 0 END AS query_store,
@@ -31,7 +29,9 @@ pub const LAYOUT: &str = r#"SELECT
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_runtime_stats') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS runtime_replica,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS hint_replica,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source,
- CASE WHEN CONVERT(int,SERVERPROPERTY(N'EngineEdition')) IN (2,3,4) AND EXISTS(SELECT 1 FROM sys.databases WHERE database_id=DB_ID() AND group_database_id IS NULL) THEN 1 ELSE 0 END AS no_secondary"#;
+ "#,
+    replicas::no_secondary!()
+);
 const OPTIONS: &str = "SELECT TOP (@P1) name,desired_state_desc,actual_state_desc,reason_desc FROM sys.database_automatic_tuning_options ORDER BY name OPTION(MAXDOP 1)";
 pub const PAYLOAD_NATIVE_BYTES: i64 = 256 * 1024;
 

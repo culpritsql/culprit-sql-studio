@@ -11,6 +11,15 @@ use culprit_model::Result;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 
+/// Only a database in an availability group has readable secondaries on a server of one's own. Azure has them without such a
+/// group, so nothing follows from its absence there.
+macro_rules! no_secondary {
+    () => {
+        "CASE WHEN CONVERT(int,SERVERPROPERTY(N'EngineEdition')) IN (2,3,4) AND EXISTS(SELECT 1 FROM sys.databases WHERE database_id=DB_ID() AND group_database_id IS NULL) THEN 1 ELSE 0 END AS no_secondary"
+    };
+}
+pub(super) use no_secondary;
+
 pub fn population_sql(population: Population) -> crate::query_store::sql::PopulationSql {
     crate::query_store::sql::PopulationSql {
         predicate: population.predicate("rs"),

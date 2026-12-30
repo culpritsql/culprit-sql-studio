@@ -29,6 +29,7 @@ pub fn layout_row() -> NativeRow {
         ("variants", Val::Int(1)),
         ("page_server_read_availability", Val::Int(0)),
         ("replicas", Val::Int(0)),
+        ("no_secondary", Val::Int(0)),
         ("actual_state_desc", Val::Text("READ_WRITE".into())),
     ])
 }

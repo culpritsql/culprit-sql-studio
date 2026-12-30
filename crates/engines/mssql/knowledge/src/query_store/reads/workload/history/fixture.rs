@@ -50,6 +50,7 @@ pub fn runtime_replies(summary: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>
             ("engine_edition", Val::Int(3)),
             ("tempdb", Val::Int(0)),
             ("replicas", Val::Int(0)),
+            ("no_secondary", Val::Int(0)),
             ("actual_state_desc", Val::Text("READ_WRITE".into())),
             ("log_bytes", Val::Int(0)),
             ("waits", Val::Int(0)),

@@ -1,5 +1,5 @@
 //! Native discovery, observed population membership and final evidence carry different authority.
-use super::{NativeIdentity, NativeLayout, NativeRow, Result, RuntimePopulationCatalog, invalid_data};
+use super::{NativeIdentity, NativeLayout, NativeRow, Result, RuntimePopulationCatalog, integer, invalid_data};
 use crate::{
     database_identity::GovernanceProjection,
     query_store::{
@@ -11,19 +11,20 @@ use crate::{
 
 pub(super) enum Profile {
     Requested(GovernanceProjection),
-    Read { layout: NativeLayout, projection: Result<GovernanceProjection> },
+    Read { layout: NativeLayout, no_secondary: bool, projection: Result<GovernanceProjection> },
 }
 
 impl Profile {
     pub(super) fn observe(&mut self, row: &NativeRow) -> Result<NativeLayout> {
         let Self::Requested(request) = *self else { return Err(invalid_data()) };
         let layout = NativeLayout::decode(row)?;
+        let no_secondary = integer(row, "no_secondary")? == 1;
         let projection = match request {
             GovernanceProjection::Identity => Ok(GovernanceProjection::Identity),
             GovernanceProjection::ConfiguredLogRates => crate::resources::log_rates::capability(row)
                 .map(|available| if available { request } else { GovernanceProjection::Identity }),
         };
-        *self = Self::Read { layout, projection };
+        *self = Self::Read { layout, no_secondary, projection };
         Ok(layout)
     }
 
@@ -32,6 +33,10 @@ impl Profile {
             Self::Requested(_) => None,
             Self::Read { layout, .. } => Some(*layout),
         }
+    }
+
+    pub(super) fn has_no_secondary(&self) -> bool {
+        matches!(self, Self::Read { no_secondary: true, .. })
     }
 
     /// Failure of an optional projection must not discard an otherwise usable identity.

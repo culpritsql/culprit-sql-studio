@@ -73,6 +73,11 @@ impl<R: SqlServerSession> Reader<R> {
         if self.membership.relies_on_summaries() {
             // Failed observed membership cannot authorize a later dataset or an independent fallback read.
             self.retire(error);
+        } else if self.chooses_by_rows() && self.profile.has_no_secondary() {
+            // Without a secondary there's nothing to choose. Then the user has to see the failure, not a question.
+            if let Err(error) = self.membership.choose_by(std::iter::empty(), None) {
+                self.retire(&error);
+            }
         }
     }
 

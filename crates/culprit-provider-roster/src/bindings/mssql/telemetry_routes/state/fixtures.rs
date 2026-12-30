@@ -402,6 +402,7 @@ pub(super) fn query_store_options_row() -> NativeRow {
         ("tempdb", Val::Int(1)),
         ("log_bytes", Val::Int(1)),
         ("replicas", Val::Int(0)),
+        ("no_secondary", Val::Int(0)),
         ("waits", Val::Int(1)),
         ("metadata_visibility", Val::Int(1)),
         ("variants", Val::Int(1)),

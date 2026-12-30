@@ -460,6 +460,7 @@ pub fn profile_row(at: &str) -> NativeRow {
         &crate::query_store::reads::window_sql::fixture::layout_row(),
         &[
             ("replicas", Val::Int(1)),
+            ("no_secondary", Val::Int(0)),
             ("culprit_profile_marker", Val::Int(1)),
             ("profile_observed_at", Val::Text(at.into())),
             ("profile_major", Val::Int(16)),
