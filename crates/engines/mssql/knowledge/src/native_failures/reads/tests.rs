@@ -7,7 +7,7 @@ use crate::native_failures::extended_events::MssqlExtendedEventKind;
 use crate::row::{Val, replace};
 use crate::scan::areas::native_failures::collect_from;
 use crate::session::SqlServerSession;
-use crate::session::scripted::FakeRead;
+use crate::session::scripted::{FakeRead, refusal};
 use culprit_model::{SourceState, coverage::UnreadLog};
 
 fn attention_xml(at: &str, sql: &str) -> String {
@@ -391,6 +391,24 @@ async fn a_scan_of_a_server_with_failures_stays_within_the_limit_of_its_statemen
     .with_query_limit(limit);
     let (found, coverage) = collect_from(&mut io, "sql.fixture.invalid", 1433).await;
     assert_eq!(found.map(|found| found.observations.len()), Some(1), "{:?}", coverage.outcomes());
+}
+
+/// "Permission denied (code 300)" helps nobody. Somebody can only give a right whose name they read.
+#[tokio::test]
+async fn a_login_without_the_right_reads_its_name_and_never_the_number_of_the_error() {
+    let refused = || Err(refusal(ErrorCode::PermissionDenied, 300));
+    for before in [vec![], vec![Ok(vec![epoch(100)])]] {
+        let answers = [Ok(vec![metadata()])].into_iter().chain(before).chain([refused()]);
+        let (found, coverage) = collect_from(&mut FakeRead::new(answers.collect()), "sql.fixture.invalid", 1433).await;
+        assert!(found.is_none());
+        let outcomes = coverage.outcomes();
+        let outcome = outcomes.iter().find(|it| it.source == sources::NATIVE_FAILURES.name).unwrap();
+        assert_eq!(outcome.state, SourceState::Unavailable);
+        let words = outcome.reason_text().unwrap();
+        assert!(words.contains("VIEW SERVER PERFORMANCE STATE") && words.contains("VIEW SERVER STATE"), "{words}");
+        let everything = format!("{coverage:?}");
+        assert!(!everything.contains("code 300") && !everything.contains("Permission denied"), "{everything}");
+    }
 }
 
 #[tokio::test]
