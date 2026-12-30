@@ -11,13 +11,17 @@ BEGIN TRY INSERT @files EXEC sys.sp_executesql N'SELECT /* culprit */ full_files
  N'@folder nvarchar(260),@name nvarchar(260)',@folder,@P3; END TRY BEGIN CATCH END CATCH;
 IF NOT EXISTS(SELECT * FROM @files) INSERT @files VALUES(@P2+@P3,NULL,NULL);";
 
+/// What an answer needs for an event beside its text: up to three paths of 260 characters, and a few numbers.
+const BESIDE_ITS_TEXT: u32 = 2_500;
+
+/// The same as so many bytes of text, for a statement that adds up what it sends.
+pub(crate) const EVENT_AS_TEXT: u32 = BESIDE_ITS_TEXT.div_ceil(3) * 2;
+
 /// How many bytes of text SQL Server may send in one answer with so many events. The driver drops an answer above its
 /// limit as a whole, so a statement has to leave out the texts that don't fit.
 ///
 /// SQL Server counts two bytes for a character, and the limit up to three.
 pub(crate) fn text_bytes(answer_bytes: u32, events: usize) -> u32 {
-    // Up to three paths of 260 characters, and a few numbers.
-    const BESIDE_ITS_TEXT: u32 = 2_500;
     let events = u32::try_from(events).unwrap_or(u32::MAX);
     answer_bytes.saturating_sub(BESIDE_ITS_TEXT.saturating_mul(events)) / 3 * 2
 }

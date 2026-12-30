@@ -30,7 +30,7 @@ pub struct SystemHealthDeadlocks;
 impl DeclaredRecipe for SystemHealthDeadlocks {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.system-health-deadlocks"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: INSTANCE_RESOURCE_EDITIONS,

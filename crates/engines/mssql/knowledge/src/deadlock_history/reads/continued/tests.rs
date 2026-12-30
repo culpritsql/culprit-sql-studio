@@ -3,6 +3,7 @@ use crate::deadlock_history::reads::fixture::{FILE, file_end, file_row};
 use crate::plan_capture::fixture::{event, event_of, whole_graph};
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
+use culprit_protocol::recipes::ReadUse;
 
 const PATTERN: &str = "/var/opt/mssql/log/system_health_*.xel";
 const NAME: &str = "system_health_0_134388425128000000.xel";
@@ -29,6 +30,11 @@ struct Poll<'a> {
 
 impl<'a> Poll<'a> {
     fn new(answer: Vec<NativeRow>, after: Option<&'a str>, window: (&'a str, &'a str)) -> Self {
+        let numbered = (1..).zip(answer).map(|(number, row)| match optional_text(&row, "event_path").unwrap() {
+            Some(_) => replace(&row, &[("event_number", Val::Int(number))]),
+            None => row,
+        });
+        let answer = numbered.collect();
         Self { answer, epoch: "first start", after, window, deadlocks: 50, answer_bytes: 8 * 1024 * 1024 }
     }
 
@@ -129,14 +135,219 @@ async fn two_deadlocks_of_the_same_sessions_a_minute_apart_both_arrive() {
 
 /// The driver drops an answer above its own limit as a whole, however many bytes the read may take in all.
 #[tokio::test]
-async fn the_server_sends_no_more_text_than_the_driver_takes_in_one_answer() {
-    for (answer_bytes, text) in
-        [(8 * 1024 * 1024, 1024 * 1024), (1024 * 1024, event_files::text_bytes(1024 * 1024, 102))]
+async fn one_event_may_take_all_of_an_answer_but_the_place_of_the_next_one() {
+    for (answer_bytes, all) in [(8 * 1024 * 1024, 1024 * 1024), (1024 * 1024, event_files::text_bytes(1024 * 1024, 0))]
     {
         let poll = Poll::new(vec![file_end(Some(512), None)], None, ("11:56:00", "12:01:50"));
         let (_, asked) = Poll { answer_bytes, ..poll }.run().await;
-        assert_eq!(asked[7], SqlParameter::Integer(text.into()));
+        let (largest, room) = (all - 2 * EVENT_AS_TEXT, all - EVENT_AS_TEXT);
+        assert_eq!(asked[7..], [largest, 0, room].map(|bytes| SqlParameter::Integer(bytes.into())));
     }
+}
+
+/// A server with one file that nobody writes any more, read again and again. It gives out the room of an answer as the
+/// statement does.
+struct Server {
+    /// The block, the time and the text of each deadlock.
+    events: Vec<(i64, String, String)>,
+    answer_bytes: u32,
+    answers: u32,
+}
+
+#[async_trait::async_trait]
+impl SqlServerSession for Server {
+    fn engine(&self) -> culprit_model::Engine {
+        crate::test_support::engine()
+    }
+    fn declared_use(&self) -> ReadUse {
+        ReadUse::EVERYTHING
+    }
+    async fn query(
+        &mut self,
+        _: &str,
+        asked: Vec<SqlParameter>,
+        most: usize,
+    ) -> std::result::Result<Vec<NativeRow>, ReadError> {
+        let [
+            SqlParameter::Integer(rows),
+            _,
+            _,
+            _,
+            SqlParameter::Text(file),
+            SqlParameter::Integer(after),
+            _,
+            SqlParameter::Integer(largest),
+            SqlParameter::Integer(done),
+            SqlParameter::Integer(room),
+        ] = asked.as_slice()
+        else {
+            panic!("{asked:?}")
+        };
+        let (after, done) = if file.is_empty() { (-1, 0) } else { (*after, *done) };
+        let behind = (1..).zip(self.events.iter().filter(|(block, ..)| *block > after));
+        let mut until = 0;
+        let mut waiting: Option<&String> = None;
+        let mut sent = Vec::new();
+        for (number, (block, at, xml)) in behind.filter(|(number, _)| *number > done).take(*rows as usize) {
+            let bytes = xml.encode_utf16().count() as i64 * 2;
+            let begins = until;
+            until += i64::from(EVENT_AS_TEXT) + if bytes <= *largest { bytes } else { 0 };
+            if until > *room {
+                waiting = Some(waiting.map_or(at, |before| before.min(at)));
+            }
+            if begins > *room {
+                continue;
+            }
+            let text = if bytes <= *largest && until <= *room { Val::Text(xml.clone()) } else { Val::Null };
+            let start = if after < 0 { Val::Null } else { Val::Int(after) };
+            let own = [("event_number", Val::Int(number)), ("file_offset", Val::Int(*block)), ("event_start", start)];
+            sent.push(replace(&replace(&file_row(at, xml), &own), &[("event_xml", text)]));
+        }
+        let ends = ("end_offset", Val::Int(self.events.last().unwrap().0));
+        let waiting = ("waiting_from", waiting.map_or(Val::Null, |at| Val::Text(at.clone())));
+        if sent.is_empty() {
+            sent.push(file_end(None, None));
+        }
+        let sent: Vec<_> = sent.iter().map(|row| replace(row, &[ends.clone(), waiting.clone()])).collect();
+        let bytes: usize = sent.iter().map(NativeRow::value_bytes).sum();
+        assert!(bytes <= self.answer_bytes as usize && sent.len() <= most, "the driver would drop {bytes} bytes");
+        self.answers += 1;
+        Ok(sent)
+    }
+    fn queries(&self) -> u32 {
+        self.answers
+    }
+    async fn close(&mut self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
+}
+
+/// The deadlock of this second. Its text has about so many characters of this kind.
+fn sized(second: usize, block: i64, characters: usize, kind: &str) -> (i64, String, String) {
+    let clock = format!("{:02}:{:02}", second / 60, second % 60);
+    let at = format!("2026-10-11T12:{clock}Z");
+    let event = |value: &str| {
+        event_of(&at, &whole_graph(value).replace("2026-10-11T12:04:5", &format!("2026-10-11T11:{clock}.5")))
+    };
+    // The graph has the value six times.
+    let text = event(&kind.repeat(characters.saturating_sub(event("").len()) / 6));
+    (block, at.clone(), text)
+}
+
+/// Reads until nothing is left. Gives the times that each read brought, the place where it ended, and since when it says
+/// that the log is complete.
+async fn read_all(
+    events: Vec<(i64, String, String)>,
+    answer_bytes: u32,
+) -> Vec<(Vec<String>, (Option<i64>, i64), Option<String>)> {
+    let mut server = Server { events, answer_bytes, answers: 0 };
+    let (mut after, mut told, mut ids) = (None, Vec::new(), std::collections::BTreeSet::new());
+    loop {
+        let request = Request {
+            pattern: PATTERN,
+            epoch: "first start",
+            after: after.as_deref(),
+            window: (day("11:56:00"), day("12:59:59")),
+            limits: Limits { deadlocks: 50, bytes: 8 * 1024 * 1024, answer_bytes },
+        };
+        let covered = read(&mut server, &request).await.unwrap();
+        assert!(covered.events.iter().flat_map(Event::ids).all(|id| ids.insert(id.to_owned())), "one came twice");
+        let position: Position = serde_json::from_str(covered.next.as_deref().unwrap()).unwrap();
+        let times: Vec<_> = times(&covered).into_iter().map(str::to_owned).collect();
+        told.push((times, (position.after, position.done), covered.retained_from.clone()));
+        assert!(told.len() <= server.events.len() + 1, "a read that brings nothing new has to end: {told:?}");
+        if covered.read_until.is_none() {
+            assert_eq!(ids.len(), told.iter().map(|(times, ..)| times.len()).sum::<usize>());
+            return told;
+        }
+        after = covered.next;
+    }
+}
+
+#[tokio::test]
+async fn a_small_deadlock_fits_into_a_small_answer() {
+    for answer_bytes in [32 * 1024, 128 * 1024, 256 * 1024, 4 * 1024 * 1024] {
+        for kind in ["x", "漢"] {
+            let told = read_all(vec![sized(1, 512, 8 * 1024, kind)], answer_bytes).await;
+            assert_eq!(told, [(vec!["12:00:01".to_owned()], (Some(512), 0), None)], "{answer_bytes}");
+        }
+    }
+}
+
+/// Whoever comes behind it must not wait forever.
+#[tokio::test]
+async fn only_a_deadlock_that_fits_into_no_answer_of_its_own_is_left_out_and_named() {
+    let events =
+        |characters| vec![sized(1, 512, 4_000, "x"), sized(2, 512, characters, "x"), sized(3, 512, 4_000, "x")];
+    let all = |characters| read_all(events(characters), 256 * 1024);
+    let times = |told: &[(Vec<String>, (Option<i64>, i64), Option<String>)]| {
+        told.iter().map(|(times, ..)| times.join(" ")).collect::<Vec<_>>()
+    };
+    // An answer has room for 85,712 characters of one.
+    let told = all(85_000).await;
+    assert_eq!(times(&told), ["12:00:01", "12:00:02", "12:00:03"]);
+    assert_eq!([told[0].1, told[1].1, told[2].1], [(None, 1), (None, 2), (Some(512), 0)]);
+    assert!(told.iter().all(|(.., missing)| missing.is_none()));
+
+    let told = all(87_000).await;
+    assert_eq!(times(&told), ["12:00:01 12:00:03"]);
+    assert_eq!((told[0].1, &told[0].2), ((Some(512), 0), &Some((day("12:00:02") + TICK).to_rfc3339())));
+}
+
+/// The answer ends with it, so nothing says where the event behind it is.
+#[tokio::test]
+async fn the_deadlock_behind_one_that_is_too_large_is_read_although_the_answer_was_full() {
+    let events = vec![sized(1, 512, 85_600, "x"), sized(2, 512, 87_000, "x"), sized(3, 512, 4_000, "x")];
+    let told = read_all(events, 256 * 1024).await;
+    let read: Vec<_> = told.iter().map(|(times, place, _)| (times.join(" "), *place)).collect();
+    assert_eq!(read, [("12:00:01".to_owned(), (None, 2)), ("12:00:03".to_owned(), (Some(512), 0))]);
+    assert_eq!(told[0].2, Some((day("12:00:02") + TICK).to_rfc3339()));
+}
+
+#[tokio::test]
+async fn each_read_of_a_crowded_file_begins_with_the_first_deadlock_that_had_no_room() {
+    let blocks = [512, 512, 512, 1024, 1024];
+    let events = blocks.iter().enumerate().map(|(index, block)| sized(index + 1, *block, 60_000, "x")).collect();
+    let told = read_all(events, 256 * 1024).await;
+    let expected = [("12:00:01", (None, 1)), ("12:00:02", (None, 2)), ("12:00:03", (Some(512), 0))];
+    let expected = expected.into_iter().chain([("12:00:04", (Some(512), 1)), ("12:00:05", (Some(1024), 0))]);
+    let expected: Vec<_> = expected.map(|(time, place)| (vec![time.to_owned()], place, None)).collect();
+    assert_eq!(told, expected);
+}
+
+/// The IDs that a read remembers once took the room of a large one, so a storm of deadlocks lost it for good.
+#[tokio::test]
+async fn a_large_deadlock_still_fits_after_a_storm_of_small_ones() {
+    let mut events: Vec<_> = (0..600).map(|second| sized(second, 512, 0, "x")).collect();
+    events.push(sized(600, 512, 600_000, "x"));
+    let told = read_all(events, 4 * 1024 * 1024).await;
+    let number: usize = told.iter().map(|(times, ..)| times.len()).sum();
+    assert_eq!((number, told.last().unwrap().0.last().unwrap().as_str()), (601, "12:10:00"));
+    assert!(told.iter().all(|(.., missing)| missing.is_none()));
+    let places: Vec<_> = told.iter().map(|(_, place, _)| *place).collect();
+    assert_eq!((places[0], places.last()), ((None, 50), Some(&(Some(512), 0))), "within one block it counts them");
+}
+
+/// An event that is too old for the answer still counts for the place, because the next read finds it again.
+#[test]
+fn a_place_behind_a_block_is_only_taken_if_no_other_event_is_between() {
+    let found = |number, offset| Found {
+        path: FILE.into(),
+        start: Some(256),
+        number,
+        offset,
+        at: day("12:00:00"),
+        content: Content::NoRoom,
+    };
+    let place = |next, events: &[(i64, i64)]| {
+        let events: Vec<_> = events.iter().map(|(number, offset)| found(*number, *offset)).collect();
+        in_front_of(next, &events.iter().collect::<Vec<_>>())
+    };
+    assert_eq!(place(3, &[(1, 512), (2, 512), (3, 1024)]), (Some(512), 0));
+    assert_eq!(place(4, &[(1, 512), (2, 1024), (3, 1024)]), (Some(512), 2), "all of them are done");
+    assert_eq!(place(4, &[(1, 512), (2, 512), (4, 1024)]), (Some(256), 3), "nobody knows the block of the third");
+    assert_eq!(place(7, &[(5, 512), (7, 1024)]), (Some(256), 6));
+    assert_eq!(place(5, &[(5, 512)]), (Some(256), 4));
 }
 
 /// The server has thrown away the file with the position, or never opened an older one.
@@ -236,6 +447,10 @@ fn two_files_are_opened_at_most_and_only_the_last_written_one_when_their_order_i
     assert!(order.contains("w.written>DATEADD(minute,5,n.written)"));
     assert!(order.contains("ORDER BY written DESC") && !order.contains("fn_xe_file_target_read_file"));
     assert!(!rest.contains("FROM @files WHERE path="), "a file is chosen once");
+    // How many are done only counts behind the place that the read got.
+    assert!(order.contains("@start=NULLIF(@P6,-1),@skip=@P9"));
+    assert_eq!((sql.matches("@start=NULL,@skip=0;").count(), sql.matches("@start=NULL;").count()), (2, 0), "{sql}");
+    assert!(rest.contains("WHERE number>@skip AND at>=@from"));
     assert_eq!(sql.matches("fn_xe_file_target_read_file(").count(), 5, "each read names one file");
     for read in sql.split("fn_xe_file_target_read_file(").skip(1) {
         assert!(read.starts_with("@path,NULL,"), "{read}");

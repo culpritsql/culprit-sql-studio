@@ -5,11 +5,11 @@
 //! has started again or the file is gone, the read goes back to the time that it is asked for. What it delivered shortly
 //! before is part of the position, so no deadlock counts twice then.
 use super::native::{self, Covered, Event};
-use crate::event_files::{self, FILES};
+use crate::event_files::{self, EVENT_AS_TEXT, FILES};
 use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use crate::sql_time::UtcPredicate;
+use crate::sql_time::{TICK, UtcPredicate};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{Result, parse_utc_instant, time::canonical_time};
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,8 @@ struct Position {
     file: Option<String>,
     /// The last block of the file that was read. Absent at the beginning of the file.
     after: Option<i64>,
+    /// How many deadlocks behind that block are done, because an answer can end within a block.
+    done: i64,
     /// When each deadlock happened that the next read could find again, and its short name.
     delivered: Vec<(String, String)>,
 }
@@ -43,6 +45,7 @@ pub(super) struct Request<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct Limits {
     pub deadlocks: usize,
+    /// All texts together.
     pub bytes: u32,
     /// What the driver takes in one answer.
     pub answer_bytes: u32,
@@ -60,21 +63,28 @@ fn short(id: &str) -> &str {
 /// found by the next read. It ends by the clock, and then the part before it counts as unread.
 ///
 /// Names are in the order of time, unless somebody set the clock back. Then only the file that was written last is read.
+///
+/// Each event takes its share of the answer from what is left of it, so the first one has all of the answer. The first
+/// that finds no room comes without its text and says where the next read begins. None behind it is sent.
 pub fn events_sql() -> String {
+    let shared_out = format!(
+        "SELECT *,SUM(share) OVER(ORDER BY n ROWS UNBOUNDED PRECEDING) AS until FROM (
+ SELECT *,{EVENT_AS_TEXT}+CASE WHEN DATALENGTH(event_xml)<=@P8 THEN DATALENGTH(event_xml) ELSE 0 END AS share FROM @found) sized"
+    );
     format!(
         r"DECLARE /* culprit */ @started datetime2=SYSUTCDATETIME(),{FILES}
 DECLARE @from datetime2(7)=CONVERT(datetime2(7),@P4,127),@newest nvarchar(260)=(SELECT MAX(path) FROM @files),@older nvarchar(260);
-DECLARE @path nvarchar(260),@start bigint,@first datetime2(7),@missing datetime2(7),@at datetime2(7),@done bit,@end bigint,@before bigint,@next bigint;
-DECLARE @found TABLE(n int IDENTITY PRIMARY KEY,path nvarchar(260),start bigint,file_name nvarchar(260),file_offset bigint,at datetime2(7),event_xml nvarchar(max));
+DECLARE @path nvarchar(260),@start bigint,@first datetime2(7),@missing datetime2(7),@at datetime2(7),@done bit,@skip bigint=0,@waiting datetime2(7),@end bigint,@before bigint,@next bigint;
+DECLARE @found TABLE(n int IDENTITY PRIMARY KEY,path nvarchar(260),start bigint,number bigint,file_name nvarchar(260),file_offset bigint,at datetime2(7),event_xml nvarchar(max));
 IF TRY_CONVERT(bigint,SUBSTRING(@newest,LEN(@newest)-21,18))>DATEDIFF_BIG(ms,'2020-01-01',@started)*10000+132223104000000000
  OR EXISTS(SELECT * FROM @files n JOIN @files w ON n.path=@newest AND w.written>DATEADD(minute,5,n.written))
  SELECT TOP(1) @newest=path FROM @files ORDER BY written DESC,path DESC;
 ELSE SET @older=(SELECT MAX(path) FROM @files WHERE path<@newest);
-SELECT @path=path,@start=NULLIF(@P6,-1) FROM @files WHERE path=@folder+@P5 AND path IN(@newest,@older);
+SELECT @path=path,@start=NULLIF(@P6,-1),@skip=@P9 FROM @files WHERE path=@folder+@P5 AND path IN(@newest,@older);
 IF @start IS NOT NULL
 BEGIN
  BEGIN TRY SELECT TOP(1) @next=file_offset FROM sys.fn_xe_file_target_read_file(@path,NULL,@path,@start) OPTION(MAXDOP 1); END TRY
- BEGIN CATCH SELECT @path=NULL,@start=NULL; END CATCH;
+ BEGIN CATCH SELECT @path=NULL,@start=NULL,@skip=0; END CATCH;
 END;
 IF @path IS NULL
 BEGIN
@@ -103,19 +113,21 @@ BEGIN
   SELECT @end=@before,@missing=CASE WHEN ISNULL(@at,@started)>@from THEN ISNULL(@at,@started) ELSE @missing END;
   BREAK;
  END;
- INSERT @found(path,start,file_name,file_offset,at,event_xml)
-  SELECT TOP(@P1) @path,@start,file_name,file_offset,CAST(timestamp_utc AS datetime2(7)),CAST(event_data AS nvarchar(max))
-  FROM sys.fn_xe_file_target_read_file(@path,NULL,CASE WHEN @start IS NOT NULL THEN @path END,@start)
-  WHERE object_name=N'xml_deadlock_report' AND CAST(timestamp_utc AS datetime2(7))>=@from OPTION(MAXDOP 1);
+ INSERT @found(path,start,number,file_name,file_offset,at,event_xml)
+  SELECT TOP(@P1) @path,@start,number,file_name,file_offset,at,CAST(event_data AS nvarchar(max)) FROM (
+   SELECT ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) AS number,file_name,file_offset,CAST(timestamp_utc AS datetime2(7)) AS at,event_data
+   FROM sys.fn_xe_file_target_read_file(@path,NULL,CASE WHEN @start IS NOT NULL THEN @path END,@start)
+   WHERE object_name=N'xml_deadlock_report') listed
+  WHERE number>@skip AND at>=@from OPTION(MAXDOP 1);
  IF @@ROWCOUNT=@P1 OR @path=@newest BREAK;
- SELECT @path=@newest,@start=NULL;
+ SELECT @path=@newest,@start=NULL,@skip=0;
 END;
-SELECT s.*,f.path AS event_path,f.start AS event_start,f.file_name,f.file_offset,CONVERT(varchar(40),f.at,127)+'Z' AS at,
- DATALENGTH(f.event_xml) AS event_bytes,
- CASE WHEN DATALENGTH(f.event_xml)<=@P8 AND SUM(CASE WHEN DATALENGTH(f.event_xml)<=@P8 THEN DATALENGTH(f.event_xml) ELSE 0 END)
-  OVER(ORDER BY f.n ROWS UNBOUNDED PRECEDING)<=@P8 THEN f.event_xml END AS event_xml
-FROM (SELECT @path AS end_path,@end AS end_offset,CONVERT(varchar(40),@missing,127)+'Z' AS missing_until) s
-LEFT JOIN @found f ON 1=1 ORDER BY f.n OPTION(MAXDOP 1);"
+SELECT @waiting=MIN(at) FROM ({shared_out}) f WHERE until>@P10 OPTION(MAXDOP 1);
+SELECT s.*,f.path AS event_path,f.start AS event_start,f.number AS event_number,f.file_name,f.file_offset,CONVERT(varchar(40),f.at,127)+'Z' AS at,
+ DATALENGTH(f.event_xml) AS event_bytes,CASE WHEN DATALENGTH(f.event_xml)<=@P8 AND f.until<=@P10 THEN f.event_xml END AS event_xml
+FROM (SELECT @path AS end_path,@end AS end_offset,CONVERT(varchar(40),@missing,127)+'Z' AS missing_until,
+ CONVERT(varchar(40),@waiting,127)+'Z' AS waiting_from) s
+LEFT JOIN ({shared_out}) f ON f.until-f.share<=@P10 ORDER BY f.n OPTION(MAXDOP 1);"
     )
 }
 
@@ -123,17 +135,20 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
     let (from, until) = request.window;
     let before = request.after.and_then(|position| serde_json::from_str::<Position>(position).ok());
     let (folder, name) = event_files::folder_and_name(request.pattern);
-    let (file, offset) = match &before {
-        Some(Position { epoch, file: Some(file), after, .. }) if epoch == request.epoch => {
-            (file.as_str(), after.unwrap_or(-1))
+    let (file, offset, done) = match &before {
+        Some(Position { epoch, file: Some(file), after, done, .. }) if epoch == request.epoch => {
+            (file.as_str(), after.unwrap_or(-1), *done)
         }
-        _ => ("", -1),
+        _ => ("", -1, 0),
     };
     let delivered = before.as_ref().map(|position| position.delivered.as_slice()).unwrap_or_default();
     let rows = request.limits.deadlocks + delivered.len() + 1;
     // The older file ends the read when it is full, so the newest one adds at most as many rows again.
     let most = 2 * rows;
-    let bytes = request.limits.bytes.min(event_files::text_bytes(request.limits.answer_bytes, most));
+    // The first event without room still says where it is.
+    let all = event_files::text_bytes(request.limits.answer_bytes, 0).min(request.limits.bytes);
+    let room = all.saturating_sub(EVENT_AS_TEXT);
+    let largest = room.saturating_sub(EVENT_AS_TEXT);
     let parameters = vec![
         SqlParameter::Integer(crate::row::narrow(rows)?),
         SqlParameter::Text(folder.into()),
@@ -142,26 +157,29 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
         SqlParameter::Text(file.into()),
         SqlParameter::Integer(offset),
         SqlParameter::Integer(request.after.is_some().into()),
-        SqlParameter::Integer(i64::from(bytes)),
+        SqlParameter::Integer(largest.into()),
+        SqlParameter::Integer(done),
+        SqlParameter::Integer(room.into()),
     ];
     let answer = io.query(&events_sql(), parameters, most).await.map_err(ReadError::into_error)?;
     let end = answer.first().ok_or_else(invalid_data)?;
     let mut found = Vec::new();
     for row in &answer {
         if let Some(path) = optional_text(row, "event_path")? {
-            found.push(Found::decode(row, path, bytes)?);
+            found.push(Found::decode(row, path, largest)?);
         }
     }
 
     let mut missing = optional_text(end, "missing_until")?.map(|at| instant(&at)).transpose()?;
     let mut events = Vec::new();
     let mut deadlocks = 0;
-    // Where the first event is that waits for the next read, and the earliest time of those that found no room.
+    // The first event that waits for the next read, and the earliest time of those that found no room.
     let mut waiting = None;
-    let mut stopped: Option<DateTime<Utc>> = None;
+    let no_room_from = optional_text(end, "waiting_from")?.map(|at| instant(&at)).transpose()?;
+    let mut stopped = no_room_from.filter(|at| *at < until);
     for (index, row) in found.iter_mut().enumerate() {
         if row.at >= until {
-            waiting.get_or_insert(index);
+            waiting.get_or_insert((index, row.number));
             continue;
         }
         match std::mem::replace(&mut row.content, Content::NoRoom) {
@@ -170,36 +188,36 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
                 deadlocks += event.graphs.len();
                 events.push(event);
             }
-            Content::Read(event) if event.graphs.len() <= request.limits.deadlocks => {
-                waiting.get_or_insert(index);
-                stopped = Some(stopped.map_or(row.at, |before| before.min(row.at)));
-            }
-            Content::NoRoom => {
-                waiting.get_or_insert(index);
-                stopped = Some(stopped.map_or(row.at, |before| before.min(row.at)));
-            }
             // It would stop every read from now on. So it counts as unread, and the read goes on behind it.
-            Content::Read(_) | Content::TooLarge => missing = missing.max(Some(row.at + TICK)),
+            Content::Read(event) if event.graphs.len() > request.limits.deadlocks => {
+                missing = missing.max(Some(row.at + TICK));
+            }
+            Content::TooLarge => missing = missing.max(Some(row.at + TICK)),
+            Content::Read(_) | Content::NoRoom => {
+                waiting.get_or_insert((index, row.number));
+                stopped = Some(stopped.map_or(row.at, |before| before.min(row.at)));
+            }
         }
     }
 
-    // A file that filled its rows can hold more. The next read finds the last of them again and goes on from there.
+    // A file that filled its rows can hold more, and an event that is too large can be the last that an answer names. The
+    // next read begins behind it.
     let full = |row: &Found| found.iter().filter(|other| other.path == row.path).count() == rows;
     if waiting.is_none()
-        && let Some(last) = found.last().filter(|row| full(row))
+        && let Some(last) = found.last().filter(|row| no_room_from.is_some() || full(row))
     {
-        waiting = Some(found.len() - 1);
-        stopped = Some(last.at);
+        waiting = Some((found.len() - 1, last.number + 1));
+        stopped = Some(stopped.map_or(last.at, |before| before.min(last.at)));
     }
 
-    let (path, after) = match waiting {
-        // The block before the one of that event, because the offset names the last block that is done.
-        Some(index) => {
-            let next = &found[index];
-            let done = found[..index].iter().filter(|row| row.path == next.path && row.offset < next.offset);
-            (next.path.clone(), done.map(|row| row.offset).max().or(next.start))
+    let (path, after, done) = match waiting {
+        Some((index, next)) => {
+            let path = &found[index].path;
+            let of_the_file: Vec<_> = found[..=index].iter().filter(|row| row.path == *path).collect();
+            let (after, done) = in_front_of(next, &of_the_file);
+            (path.clone(), after, done)
         }
-        None => (text(end, "end_path")?, optional_integer(end, "end_offset")?),
+        None => (text(end, "end_path")?, optional_integer(end, "end_offset")?, 0),
     };
     // Without a list of files, the path is a pattern, and an offset doesn't say in which file.
     let file = (!path.contains('*')).then(|| event_files::folder_and_name(&path).1.to_owned());
@@ -209,8 +227,8 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
         .extend(events.iter().flat_map(|event: &Event| event.ids().map(|id| (event.at.clone(), short(id).to_owned()))));
     remembered.retain(|(at, _)| instant(at).is_ok_and(|at| at >= again));
     remembered.drain(..remembered.len().saturating_sub(REMEMBERED));
-    let next =
-        Position { epoch: request.epoch.into(), after: after.filter(|_| file.is_some()), file, delivered: remembered };
+    let after = after.filter(|_| file.is_some());
+    let next = Position { epoch: request.epoch.into(), after, done, file, delivered: remembered };
     events.sort_by(|a, b| (&a.at, a.offset.len(), &a.offset).cmp(&(&b.at, b.offset.len(), &b.offset)));
     Ok(Covered {
         events,
@@ -220,14 +238,24 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
     })
 }
 
-/// The smallest step of a time in SQL Server.
-const TICK: TimeDelta = TimeDelta::nanoseconds(100);
+/// The last block that is done before the event with the number `next`, and how many events behind that block are done too.
+/// `of_the_file` has at least one event, and `next` isn't in front of the last of them.
+fn in_front_of(next: i64, of_the_file: &[&Found]) -> (Option<i64>, i64) {
+    // An event that is too old isn't in the answer. If one is missing between two others, nobody knows its block.
+    let begins_a_block = |pair: &&[&Found]| pair[0].offset < pair[1].offset && pair[0].number + 1 == pair[1].number;
+    match of_the_file.windows(2).rev().find(begins_a_block) {
+        Some([before, first]) => (Some(before.offset), next - first.number),
+        _ => (of_the_file[0].start, next - 1),
+    }
+}
 
 /// One event of the answer.
 struct Found {
     path: String,
     /// Where the read of this file began.
     start: Option<i64>,
+    /// The how manieth deadlock it is behind that place, counted from 1.
+    number: i64,
     offset: i64,
     at: DateTime<Utc>,
     content: Content,
@@ -237,13 +265,13 @@ enum Content {
     Read(Event),
     /// The events before it filled the answer.
     NoRoom,
-    /// It fits into no answer at all.
+    /// It wouldn't even fit into an answer of its own.
     TooLarge,
 }
 
 impl Found {
-    fn decode(row: &NativeRow, path: String, bytes: u32) -> Result<Self> {
-        let content = if integer(row, "event_bytes")? > i64::from(bytes) {
+    fn decode(row: &NativeRow, path: String, largest: u32) -> Result<Self> {
+        let content = if integer(row, "event_bytes")? > i64::from(largest) {
             Content::TooLarge
         } else if optional_text(row, "event_xml")?.is_none() {
             Content::NoRoom
@@ -253,6 +281,7 @@ impl Found {
         Ok(Self {
             path,
             start: optional_integer(row, "event_start")?,
+            number: integer(row, "event_number")?,
             offset: integer(row, "file_offset")?,
             at: instant(&text(row, "at")?)?,
             content,

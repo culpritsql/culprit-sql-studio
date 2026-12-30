@@ -4,6 +4,8 @@ use crate::{row::invalid_data, sql_parameter::SqlParameter};
 use chrono::{DateTime, Datelike, NaiveDateTime, TimeDelta, Timelike, Utc};
 
 const NANOS_PER_NATIVE_TICK: u32 = 100;
+/// The smallest step of a time in SQL Server.
+pub(crate) const TICK: TimeDelta = TimeDelta::nanoseconds(NANOS_PER_NATIVE_TICK as i64);
 
 /// Compare a SQL Server datetime2(7) or datetimeoffset(7) column to an admitted UTC instant.
 /// Only bound parameters use this projection. Receipts and cursors retain their original clocks.
