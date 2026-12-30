@@ -1,0 +1,103 @@
+//! A question about an open case. The script makes the trouble, and the reads that show it first run until the diagnosis
+//! has opened a case and says what to ask about it, as the collector does.
+use super::{Settings, Way, needs_another_release};
+use culprit_collector_host::fleet::enrollment::preferred_period;
+use culprit_core::telemetry::{
+    BuiltinCaptureFiles, CollectionRequest, RecipeDescriptor, RecipeSelector, TelemetryCollection, TelemetrySource,
+};
+use culprit_model::{Result, Roster};
+use culprit_native_collector::collector::{
+    analytical::test_support::native_capture::{CaseQuestion, OwnedCaptures},
+    capture::{CaptureAdmission, SourceFactory},
+};
+use culprit_protocol::{CollectionSubject, collector_fleet::ScheduledCollection, recipes::RecipeSubject};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
+
+/// Some troubles need three reads, with the time between them that the collector leaves.
+const MOST_POLLS: usize = 4;
+const CONNECTION: &str = "measured";
+
+struct Opens<F>(F);
+
+#[async_trait::async_trait]
+impl<F> SourceFactory<BuiltinCaptureFiles> for Opens<F>
+where
+    F: Fn(&CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync,
+{
+    fn capture_admission(&self) -> Arc<dyn CaptureAdmission<BuiltinCaptureFiles>> {
+        Arc::<Roster>::new(culprit_portable_roster::builtin_roster())
+    }
+
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+        (self.0)(request)
+    }
+}
+
+/// A read that opens such a case, what the collector asks for with it, and how often.
+struct Poll<'a> {
+    recipe: &'a RecipeDescriptor,
+    request: CollectionRequest,
+    every: Duration,
+}
+
+impl<'a> Poll<'a> {
+    fn of(recipe: &'a RecipeDescriptor, subject: &CollectionSubject, settings: &Settings) -> Option<Self> {
+        let is_whole_server = |of: &RecipeSubject| matches!(of, RecipeSubject::Shared(_));
+        let RecipeSelector::Collection(collection) = &recipe.selector else { return None };
+        if !recipe.subjects.iter().any(|of| is_whole_server(of) == (*subject != CollectionSubject::Database)) {
+            return None;
+        }
+        let scheduled = match *collection {
+            TelemetryCollection::Activity => ScheduledCollection::Activity { policy: Default::default() },
+            TelemetryCollection::Snapshot(dataset) => ScheduledCollection::Snapshot { dataset },
+            _ => return None,
+        };
+        let budget = settings.budget.intersection(&recipe.budget);
+        let every = Duration::from_secs(preferred_period(&scheduled, &budget).into());
+        let request = CollectionRequest { subject: subject.clone(), selection: settings.selection(recipe)?, budget };
+        Some(Self { recipe, request, every })
+    }
+}
+
+/// What a case asks for with this read. `openers` are the reads that open such a case.
+pub(super) async fn question<'a>(
+    settings: &Settings,
+    wanted: &RecipeDescriptor,
+    openers: impl Iterator<Item = &'a RecipeDescriptor>,
+    subject: &CollectionSubject,
+    open: impl Fn(Way, &RecipeDescriptor, &CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync,
+) -> Result<CaseQuestion> {
+    let polls: Vec<_> = openers.filter_map(|recipe| Poll::of(recipe, subject, settings)).collect();
+    assert!(!polls.is_empty(), "no scheduled read opens a case that asks for {}", wanted.id);
+    let (mut captures, mut seen) = (OwnedCaptures::new()?, BTreeSet::new());
+    for number in 0..MOST_POLLS {
+        if number > 0 {
+            // The slowest one has to have its turn too.
+            tokio::time::sleep(polls.iter().map(|poll| poll.every).max().unwrap_or_default()).await;
+        }
+        for Poll { recipe, request, .. } in &polls {
+            let nobody_stops_it = CancellationToken::new();
+            let mut way = Way::of(recipe);
+            let captured = loop {
+                let open = &open;
+                let source = move |_: &_| Opens(move |request: &CollectionRequest| open(way, recipe, request));
+                let read = captures.capture(CONNECTION, request.clone(), &nobody_stops_it, source);
+                match Box::pin(read).await {
+                    Err(error) if way == Way::Approved && needs_another_release(Some(&error)) => {
+                        way = Way::WithoutApprovalForThisRelease;
+                    }
+                    captured => break captured?,
+                }
+            };
+            for incident in captures.open_incidents(CONNECTION, request.subject.clone()).await? {
+                seen.insert(incident.trigger().name());
+                let asked = captured.questions(&incident)?;
+                if let Some(question) = asked.into_iter().find(|question| question.selector == wanted.selector) {
+                    return Ok(question);
+                }
+            }
+        }
+    }
+    panic!("no case asked for {} after {MOST_POLLS} polls. Cases: {seen:?}", wanted.id);
+}

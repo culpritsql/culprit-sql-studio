@@ -4,15 +4,17 @@
 //!
 //! A read goes the way that the collector sends it, with the approval that it has. The records of its answer go into a file
 //! of the script, which knows what it put on the server and has to find it there.
+//!
+//! Some reads answer a question about an open case. The script makes the trouble and says so, and then the reads that show
+//! it first have to open the case that asks.
 use super::*;
 use culprit_core::telemetry::{
-    CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, RecipeAdmission, RecipeDescriptor,
-    RecipeSelector, SourceCompletion, SourceObservation, TelemetryCollection, TelemetrySource,
+    CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, RecipeAdmission, RecipeCostScope,
+    RecipeDescriptor, RecipeSelector, SourceCompletion, SourceObservation, TelemetryCollection, TelemetrySource,
 };
 use culprit_model::{StateSourceCoverage, error::SourceRefusal, plan::digest};
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, CollectionSubject, RecipePurpose, ResourceDiscoveryRequest,
-    recipes::RecipeSubject,
+    CollectionBudget, CollectionStop, CollectionSubject, ResourceDiscoveryRequest, recipes::RecipeSubject,
 };
 use culprit_provider_roster::{SourceProfileAdmission, TelemetryRequest};
 use serde::Deserialize;
@@ -23,6 +25,8 @@ use std::{
     path::PathBuf,
     time::Instant,
 };
+
+mod open_case;
 
 /// What the script passes. The password comes in a variable of its own.
 #[derive(Deserialize)]
@@ -40,6 +44,9 @@ struct Settings {
     /// The time that a read of a history asks for.
     from: String,
     until: String,
+    /// The script has made a trouble that opens a case, and the case asks for these reads.
+    #[serde(default)]
+    has_case: bool,
 }
 
 impl Settings {
@@ -84,29 +91,30 @@ enum Way {
     Approved,
     WithoutApproval,
     WithoutApprovalForThisRelease,
-    WithoutItsCase,
 }
 
 impl Way {
     fn of(recipe: &RecipeDescriptor) -> Self {
-        match (&recipe.admission, recipe.purpose) {
-            (RecipeAdmission::BuiltinSafety(_), RecipePurpose::Baseline) => Self::Approved,
-            (RecipeAdmission::BuiltinSafety(_), RecipePurpose::Investigation) => Self::WithoutItsCase,
+        match &recipe.admission {
+            RecipeAdmission::BuiltinSafety(_) => Self::Approved,
             _ => Self::WithoutApproval,
         }
     }
 
+    /// The approval of an answer to a case is for the `scope` that the case names.
     fn open(
         self,
         registration: &ProviderRegistration,
         provider: &dyn Provider,
         recipe: &RecipeDescriptor,
         request: &CollectionRequest,
+        scope: Option<&RecipeCostScope>,
     ) -> Result<Box<TelemetrySource>> {
         let source = match (&recipe.admission, self) {
             (RecipeAdmission::BuiltinSafety(policy), Self::Approved) => {
                 let (route, budget) = (digest(b"the measured server"), request.budget.clone());
-                let profile = SourceProfileAdmission::for_builtin(route, *policy.clone(), None, budget, || true)?;
+                let profile =
+                    SourceProfileAdmission::for_builtin(route, *policy.clone(), scope.cloned(), budget, || true)?;
                 registration.profile_source(provider, request, &profile)
             }
             _ => provider.telemetry()?.telemetry_source(TelemetryRequest::Ordinary(request)),
@@ -242,15 +250,30 @@ async fn every_chosen_read_is_sent_as_the_collector_sends_it() {
     let known: BTreeSet<_> = recipes.iter().map(|recipe| recipe.id.clone()).collect();
     assert!(settings.reads.is_subset(&known), "the engine has no such read: {:?}", settings.reads.difference(&known));
     for recipe in recipes.iter().filter(|recipe| settings.reads.contains(&recipe.id)) {
-        let Some(selection) = settings.selection(recipe) else {
+        let selection = settings.selection(recipe);
+        if selection.is_none() && !settings.has_case {
             println!("SKIP {}", json!({"read": recipe.id, "why": "only an open case says what it is about"}));
             continue;
-        };
+        }
         let subjects = subjects(&settings, recipe).await.unwrap();
         assert!(!subjects.is_empty(), "{} fits nothing at this address", recipe.id);
         for subject in subjects {
+            let (selection, scope) = match &selection {
+                Some(selection) => (selection.clone(), None),
+                None => {
+                    let provider = provider(&settings.connection()).unwrap();
+                    let openers = registration.questions().openers_of(&recipe.id);
+                    let openers = recipes.iter().filter(|recipe| openers.contains(recipe.id.as_str()));
+                    let open = |way: Way, recipe: &RecipeDescriptor, request: &CollectionRequest| {
+                        way.open(&registration, provider.as_ref(), recipe, request, None)
+                    };
+                    let asked = open_case::question(&settings, recipe, openers, &subject, open);
+                    let asked = Box::pin(asked).await.unwrap();
+                    (asked.selection, Some(asked.scope))
+                }
+            };
             let budget = settings.budget.intersection(&recipe.budget);
-            let request = CollectionRequest { subject, selection: selection.clone(), budget };
+            let request = CollectionRequest { subject, selection, budget };
             let (mut way, mut round) = (Way::of(recipe), 0);
             while round < settings.rounds {
                 let named = json!({"read": recipe.id, "whole_server": request.subject != CollectionSubject::Database, "round": round});
@@ -258,10 +281,11 @@ async fn every_chosen_read_is_sent_as_the_collector_sends_it() {
                 // The collector's next read comes minutes later, on a connection of its own.
                 let provider = provider(&settings.connection()).unwrap();
                 let started = Instant::now();
-                let (mut told, error) = match way.open(&registration, provider.as_ref(), recipe, &request) {
-                    Ok(mut source) => Box::pin(answer(&mut source, &request, &settings.records)).await,
-                    Err(error) => (json!({"error": {"message": error.message, "hint": error.hint}}), Some(error)),
-                };
+                let (mut told, error) =
+                    match way.open(&registration, provider.as_ref(), recipe, &request, scope.as_ref()) {
+                        Ok(mut source) => Box::pin(answer(&mut source, &request, &settings.records)).await,
+                        Err(error) => (json!({"error": {"message": error.message, "hint": error.hint}}), Some(error)),
+                    };
                 if way == Way::Approved && needs_another_release(error.as_ref()) {
                     // Nothing was read yet. The script starts to count anew with the next READY.
                     way = Way::WithoutApprovalForThisRelease;

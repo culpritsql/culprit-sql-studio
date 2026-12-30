@@ -193,6 +193,12 @@ impl Questions {
         missing.flat_map(|(opener, kinds)| kinds.iter().map(|kind| (*opener, *kind))).collect()
     }
 
+    /// The reads that open a case which asks for this one.
+    pub fn openers_of(&self, asked: &str) -> BTreeSet<&'static str> {
+        let asks = |kinds: &[&str]| kinds.iter().any(|kind| self.asked_by(kind).contains(&asked));
+        self.opened_by.iter().filter(|(_, kinds)| asks(kinds)).filter_map(|(opener, _)| opener.read()).collect()
+    }
+
     /// What a case of this kind asks for.
     fn asked_by(&self, kind: &str) -> &'static [&'static str] {
         let shared = SharedTrigger::ALL.iter().find(|trigger| trigger.name() == kind).map(|one| (self.shared)(*one));

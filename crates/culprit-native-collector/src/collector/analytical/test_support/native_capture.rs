@@ -48,6 +48,14 @@ pub struct Captured {
     pub capture_export_ms: f64,
 }
 
+/// What the collector asks about an incident.
+pub struct CaseQuestion {
+    pub selector: RecipeSelector,
+    pub selection: CollectionSelection,
+    /// An approval of its read has to be for exactly this.
+    pub scope: RecipeCostScope,
+}
+
 impl OwnedCaptures {
     pub fn new() -> Result<Self> {
         let directory = tempfile::tempdir().map_err(|_| invalid("owned artifact directory could not be created"))?;
@@ -313,6 +321,48 @@ impl Captured {
             })
             .collect::<Result<Vec<_>>>()?;
         inspect(&ActivityFrameEvidence::new(self.source()?, &rows, true)?)
+    }
+
+    /// The questions about an incident that start from this read. Another read may have the start of the others.
+    pub fn questions(&self, incident: &DiagnosticEpisode) -> Result<Vec<CaseQuestion>> {
+        let source = self.source()?;
+        let references = (0..self.records.len()).map(|index| self.reference(index)).collect::<Result<Vec<_>>>()?;
+        let row = |wanted: &DiagnosticEvidenceRef| {
+            references.iter().position(|reference| reference == wanted).map(|index| &self.records[index])
+        };
+        let mut questions = vec![];
+        for selector in incident.primary_questions() {
+            let plan = match incident.question_start(&selector) {
+                QuestionStart::WholePoll(reference) if row(reference).is_some() => {
+                    self.with_activity_frame(|poll| incident.plan_from_poll(&selector, poll))?
+                }
+                QuestionStart::OneRow(reference) => match row(reference).map(|row| &row.record) {
+                    Some(TelemetryRecord::Activity(original)) => incident.plan_focus(source, original, reference)?,
+                    _ => continue,
+                },
+                QuestionStart::WholePoll(_) | QuestionStart::LaterRow(_) => continue,
+            };
+            if let DiagnosticFocusPlan::Ready(focus) = plan
+                && let Some(selection) = focus.activity_selection()
+            {
+                let scope = RecipeCostScope::from_diagnostic(&incident.scope, &selector);
+                questions.push(CaseQuestion { selector, selection, scope });
+            }
+        }
+        for stage in incident.source_reads.iter() {
+            let Some(row) = row(&stage.focus.basis) else { continue };
+            let question = stage.focus.question;
+            let execution = SourceReadExecutionScope::from_context(question, &source.source_read_context()?)?;
+            let plan = incident.plan_source_read_for_execution(&stage.focus, source, row, &execution)?;
+            if let DiagnosticFocusPlan::Ready(focus) = plan
+                && let DiagnosticFocus::SourceRead { focus } = *focus
+            {
+                let (scope, execution) = (RecipeCostScope::NativeRead(execution.clone()), Box::new(execution));
+                let selection = CollectionSelection::SourceRead { focus, execution };
+                questions.push(CaseQuestion { selector: question.selector(), selection, scope });
+            }
+        }
+        Ok(questions)
     }
 
     pub fn reference(&self, index: usize) -> Result<DiagnosticEvidenceRef> {

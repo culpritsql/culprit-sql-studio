@@ -1,6 +1,9 @@
 //! The collector's own capture gets the answers of a server and keeps them, both as a schedule sends the read after its
 //! approval and as somebody sends it who has none. Then the diagnosis has to open what the server has.
-use super::captures::{MysqlPageBinding, bind_mysql_frozen};
+use super::{
+    captures::{MysqlPageBinding, bind_mysql_frozen},
+    recipe_catalog,
+};
 use crate::replay::{captured, is_searched_for_incidents};
 use culprit_core::telemetry::{CollectionRequest, CollectionSelection, TelemetrySource};
 use culprit_model::{Engine, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind};
@@ -331,6 +334,28 @@ const ONLY_IN: [(&str, Flavor); 4] = [
     ("mariadb.galera", Flavor::Mariadb),
     ("mariadb.thread-pool", Flavor::Mariadb),
 ];
+
+/// The script that measures what a question costs gets it the same way.
+#[tokio::test]
+async fn an_open_incident_asks_what_its_engine_declares_for_it() {
+    let declared = DECLARED.iter().find(|declared| declared.id == "mysql.group-replication").unwrap();
+    let server = Server { version: "8.4.13", is_replica: false, in_trouble: true };
+    let (request, mut captures) = (request(declared, &server), OwnedCaptures::new().unwrap());
+    let reads = Reads { host: Host { server, is_approved: true }, kind: declared.kind, last: LastRead::default() };
+    let mut asked = BTreeSet::new();
+    for number in 0..READS {
+        let source = |request: &CollectionRequest| open(&reads, number, request);
+        let captured = captured(&mut captures, "replay", request.clone(), source).await.unwrap();
+        for incident in captures.open_incidents("replay", request.subject.clone()).await.unwrap() {
+            for question in captured.questions(&incident).unwrap() {
+                let recipe = recipe_catalog().into_iter().find(|recipe| recipe.selector == question.selector).unwrap();
+                assert!(question.scope.is_valid(), "{}", recipe.id);
+                asked.insert((incident.trigger().name(), recipe.id));
+            }
+        }
+    }
+    assert_eq!(asked, [("GroupMemberGone", "mysql.group-member-log".into())].into());
+}
 
 /// The kinds of incidents that open with these reads, or why there is no answer.
 async fn opened(declared: &'static ReadDeclaration, host: Host) -> Result<BTreeSet<&'static str>> {

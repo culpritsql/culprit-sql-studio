@@ -122,3 +122,10 @@ fn a_kind_opens_by_itself_if_a_scheduled_read_or_the_answer_to_an_open_case_show
         "nobody asks without a case"
     );
 }
+
+#[test]
+fn a_question_names_the_reads_that_open_a_case_for_it() {
+    assert_eq!(GOOD.openers_of("ship.doors"), ["ship.log"].into());
+    assert_eq!(GOOD.openers_of("ship.hull"), ["ship.log", "ship.pumps"].into(), "a flood asks for it, and rust too");
+    assert!(GOOD.openers_of("ship.papers").is_empty());
+}
