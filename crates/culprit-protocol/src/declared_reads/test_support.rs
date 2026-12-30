@@ -1,0 +1,128 @@
+//! What the tests of every engine ask a read of its table. So a new read needs no test for any of this.
+use super::RowsOfReads;
+use crate::{DefinitionFields, activity::ACTIVITY_TEXTS};
+use culprit_model::plan::DefinitionPayload;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[ts_rs::writer]
+pub mod contracts;
+
+/// Every text of a customer in a recording has this value in it. The tests look for it where it must no longer be.
+pub const CUSTOMER_VALUE: &str = "value of a customer";
+
+/// Follows the rows of one read through all of its recordings.
+#[derive(Default)]
+pub struct Promises {
+    /// The places that a row declares for a text of the customer.
+    masked: BTreeSet<&'static str>,
+    /// Those of them where a recording has one.
+    filled: BTreeSet<&'static str>,
+    pub broken: Vec<String>,
+}
+
+impl Promises {
+    /// `recorded` are the texts that the host finds in the row, and `mask` is what it does with a row before anybody else
+    /// gets it.
+    pub fn keeps<Facts: RowsOfReads + Serialize + DeserializeOwned>(
+        &mut self,
+        on: &str,
+        key: &str,
+        fact: &Facts,
+        recorded: DefinitionFields<'_, '_>,
+        mask: impl FnOnce(&mut Facts),
+    ) {
+        let mut broken = |what: String| self.broken.push(format!("{on}: {what}"));
+        let Some(row) = fact.read_row() else { return broken("the table doesn't have its row".into()) };
+        if !row.is_valid_row() {
+            broken("its own row is invalid".into());
+        }
+        if row.row_key().ok().as_deref() != Some(key) {
+            broken(format!("the row says that its key is {:?}, and the capture says {key:?}", row.row_key().ok()));
+        }
+        let saved = serde_json::to_value(fact).unwrap();
+        let texts = texts_in(&saved["data"]);
+        let declared: BTreeSet<_> = recorded.into_references().into_iter().map(|at| at.pointer.to_string()).collect();
+        if !declared.iter().eq(texts.keys()) {
+            broken(format!("the row declares its texts at {declared:?}, and has them at {:?}", texts.keys()));
+        }
+        let (places, asked) = (row.places(), row.asked_places());
+        for at in texts.keys().filter(|at| !places.iter().any(|place| is_at(place, at))) {
+            broken(format!("the row has a text at {at}, and its read declares none there"));
+        }
+        for place in places.iter().filter(|place| !asked.contains(place)) {
+            self.masked.insert(place);
+            if texts.iter().any(|(at, text)| is_at(place, at) && text["state"] == "available") {
+                self.filled.insert(place);
+            }
+        }
+        // The decoder can have masked a text already. So each mask gets one that nobody has masked.
+        let mut raw = saved.clone();
+        let unmasked = DefinitionPayload::from_redacted_text(format!("'{CUSTOMER_VALUE}'"));
+        for at in texts.iter().filter(|(_, text)| text["state"] == "available").map(|(at, _)| at) {
+            *raw.pointer_mut(&format!("/data{at}")).unwrap() = serde_json::to_value(&unmasked).unwrap();
+        }
+        let mut shown: Facts = match serde_json::from_value(raw) {
+            Ok(shown) => shown,
+            Err(error) => return broken(format!("a saved row can't be read again: {error}")),
+        };
+        mask(&mut shown);
+        let shown = serde_json::to_string(&shown).unwrap();
+        if shown.contains(CUSTOMER_VALUE) {
+            broken(format!("a masked row still shows a customer's value: {shown}"));
+        }
+    }
+
+    /// Everything that is wrong with the read, once all of its recordings were played.
+    pub fn finish(mut self, read: &str) -> Vec<String> {
+        for place in self.masked.difference(&self.filled) {
+            self.broken.push(format!("{read} masks {place}, and no recording has a text there"));
+        }
+        self.broken
+    }
+}
+
+/// Whether the declared place is this one. [`NestedTexts`](super::NestedTexts) says what the stars in it are.
+pub fn is_at(place: &str, pointer: &str) -> bool {
+    let mut found = pointer.split('/').skip(1);
+    for part in place.split('/') {
+        if part == "**" {
+            return ACTIVITY_TEXTS.contains(&found.collect::<Vec<_>>().join("/").as_str());
+        }
+        let fits = |at: &str| part == at || part == "*" && at.bytes().all(|digit| digit.is_ascii_digit());
+        if !found.next().is_some_and(fits) {
+            return false;
+        }
+    }
+    found.next().is_none()
+}
+
+/// Every text of the customer in the saved row. Each one says in its state whether it's there.
+pub fn texts_in(row: &Value) -> BTreeMap<String, &Value> {
+    fn walk<'a>(value: &'a Value, at: String, found: &mut BTreeMap<String, &'a Value>) {
+        match value {
+            Value::Object(fields) => {
+                let available = fields.contains_key("sha256") && fields.contains_key("redaction_version");
+                let unavailable = fields.len() == 2
+                    && fields.get("state").is_some_and(|state| state == "unavailable")
+                    && fields.contains_key("reason");
+                if available || unavailable {
+                    found.insert(at.clone(), value);
+                }
+                for (name, value) in fields {
+                    walk(value, format!("{at}/{name}"), found);
+                }
+            }
+            Value::Array(values) => {
+                for (position, value) in values.iter().enumerate() {
+                    walk(value, format!("{at}/{position}"), found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = BTreeMap::new();
+    walk(row, String::new(), &mut found);
+    found
+}
