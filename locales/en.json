@@ -3636,6 +3636,7 @@
   "collection.only_live.no_saved_audit_trail": "This check needs to know whether the server keeps an audit trail. The collector doesn't read that setting, so only a scan can run this check.",
   "collection.only_live.no_saved_index_reads": "This check needs to know how often each index is read. The captures of this engine don't say it, so only a scan can run it.",
   "collection.only_live.no_saved_plans": "This check reads execution plans. The captures of this engine have none, so only a scan can run it.",
+  "collection.partial.filtered_log": "The server doesn't write everything into {source}, because its settings leave some entries out. So something may have happened that isn't there.",
   "collection.partial.kept_history": "{source} has only the entries that the server still keeps. Older ones can be missing.",
   "collection.partial.left_out": "The server didn't return everything that belongs to {source}. What is here is right, and the rest is unknown.",
   "collection.partial.one_moment": "{source} shows only what waited at the moment of the read. Others can have waited before or after it.",

@@ -3548,6 +3548,7 @@ keys = [
   "collection.cancelled",
   "collection.no_connection",
   "collection.not_in_time",
+  "collection.partial.filtered_log",
   "collection.partial.kept_history",
   "collection.partial.left_out",
   "collection.partial.one_moment",

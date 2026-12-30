@@ -943,6 +943,8 @@ pub enum WhyPartial {
     OneReplica,
     /// The server, or somebody who tidies up there, deletes old entries.
     KeptHistory,
+    /// The server's own settings keep some entries out of its log.
+    FilteredLog,
     /// The answer lacks something that such a server normally returns.
     LeftOut,
     /// The server doesn't say for every entry to which database it belongs.
@@ -963,6 +965,7 @@ impl WhyPartial {
             Self::OnlyAsked => crate::message!("collection.partial.only_asked", source = source),
             Self::OneReplica => crate::message!("collection.partial.one_replica", source = source),
             Self::KeptHistory => crate::message!("collection.partial.kept_history", source = source),
+            Self::FilteredLog => crate::message!("collection.partial.filtered_log", source = source),
             Self::LeftOut => crate::message!("collection.partial.left_out", source = source),
             Self::UnknownDatabase => crate::message!("collection.partial.unknown_database", source = source),
             Self::UnknownCopies => crate::message!("collection.partial.unknown_copies", source = source),
@@ -1754,6 +1757,14 @@ impl StateSourceCoverage {
         }
         self.unread_log = unread;
         self
+    }
+
+    /// The time since when this capture has every entry of a log that it didn't read to its beginning.
+    pub fn read_back_to(&self) -> Option<&str> {
+        match self.unread_log.as_ref()? {
+            UnreadLog::Before { time } => Some(time),
+            UnreadLog::BeforeOnTheServersClock { .. } | UnreadLog::NewestFile { .. } => None,
+        }
     }
 
     /// What `error` says about the answer that kept this source from being read.
@@ -2557,6 +2568,7 @@ mod tests {
             (WhyPartial::OnlyAsked, "only what this question asked for"),
             (WhyPartial::OneReplica, "this copy of the database knows"),
             (WhyPartial::KeptHistory, "that the server still keeps"),
+            (WhyPartial::FilteredLog, "may have happened that isn't there"),
             (WhyPartial::LeftOut, "didn't return everything"),
             (WhyPartial::UnknownDatabase, "to which database"),
             (WhyPartial::UnknownCopies, "for which copies of the database"),

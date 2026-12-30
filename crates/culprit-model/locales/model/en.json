@@ -44,6 +44,7 @@
   "collection.no_connection.unanswered_hint": "Either the server can't be reached, or it is too busy or too full to answer. Check the host, the port, and any firewall or VPN in between, and whether other applications still get a connection.",
   "collection.not_a_replica": "This connection asks for a read-only replica, but the server connected it to the primary, so these are the sessions of the primary. Check that the database has a replica and that the server routes read-only connections to it.",
   "collection.not_in_time": "The server needed more than {limit} for {source}. That's the longest that this read may take, so nothing of it was read.",
+  "collection.partial.filtered_log": "The server doesn't write everything into {source}, because its settings leave some entries out. So something may have happened that isn't there.",
   "collection.partial.kept_history": "{source} has only the entries that the server still keeps. Older ones can be missing.",
   "collection.partial.left_out": "The server didn't return everything that belongs to {source}. What is here is right, and the rest is unknown.",
   "collection.partial.one_moment": "{source} shows only what waited at the moment of the read. Others can have waited before or after it.",

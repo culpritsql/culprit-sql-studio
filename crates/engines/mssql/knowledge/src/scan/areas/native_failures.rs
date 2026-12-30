@@ -21,16 +21,12 @@ pub async fn collect_from<R: SqlServerSession>(
     let outcome = collect_staged(io, host, port).await;
     let outcome = crate::session::finish(io, outcome).await;
     match outcome {
-        Ok((snapshot, complete_scope, unread)) => {
-            if complete_scope {
+        Ok((snapshot, read)) => {
+            if read.complete_scope {
                 coverage.completed(&sources::NATIVE_FAILURES, snapshot.observations.len());
             } else {
-                let partial = culprit_model::message!("provider.mssql.native_failures.partial");
-                let left_out = unread.map(|log| log.message(sources::NATIVE_FAILURES.name));
-                coverage.partial(
-                    &sources::NATIVE_FAILURES,
-                    culprit_model::i18n::Message::paragraph(left_out.into_iter().chain([partial]).collect::<Vec<_>>()),
-                );
+                let unknown = || culprit_model::message!("provider.mssql.native_failures.partial");
+                coverage.partial(&sources::NATIVE_FAILURES, read.missing_rows_message().unwrap_or_else(unknown));
             }
             (Some(snapshot), coverage)
         }

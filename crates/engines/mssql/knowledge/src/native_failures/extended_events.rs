@@ -12,7 +12,7 @@ use culprit_check_kit::{
 use culprit_model::SharedResourceIdentity;
 use culprit_model::{
     DatabaseIdentity, Result, UtcInstant,
-    coverage::{StateSourceCoverage, UnreadLog},
+    coverage::{SourcePart, StateSourceCoverage, UnreadLog, WhyPartial},
     i18n::MessageValue,
     ids::valid_evidence_key,
     message,
@@ -174,6 +174,8 @@ pub struct ExtendedEventsFrame {
     pub observed_from: String,
     pub observed_until: String,
     pub complete_scope: bool,
+    /// The event session leaves some failures out.
+    pub is_filtered: bool,
     pub unread: Option<UnreadLog>,
     pub observations: Vec<MssqlExtendedEventObservation>,
 }
@@ -193,6 +195,7 @@ impl ExtendedEventsFrame {
         let source = crate::read_sources::native_failures::NATIVE_FAILURES.id.into();
         StateSourceCoverage::observed(source, self.observations.len() as u32, self.complete_scope)
             .with_unread_log(self.unread.clone())
+            .with_part(self.is_filtered.then_some(SourcePart::Because(WhyPartial::FilteredLog)))
     }
 
     pub fn redact_statements(&mut self, grammar: &culprit_model::GrammarProfile) {
@@ -306,6 +309,7 @@ mod tests {
                 observed_from: "2026-10-11T12:01:00Z".into(),
                 observed_until: "2026-10-11T12:01:01Z".into(),
                 complete_scope: true,
+                is_filtered: false,
                 unread: unread.clone(),
                 observations: Vec::new(),
             }
@@ -324,6 +328,7 @@ mod tests {
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:01:00Z".into(),
             complete_scope: true,
+            is_filtered: false,
             unread: None,
             observations: vec![],
         };

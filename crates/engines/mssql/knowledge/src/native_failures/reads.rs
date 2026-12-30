@@ -21,10 +21,12 @@ use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::{database_identity, instance, sources};
-use culprit_model::coverage::UnreadLog;
+use culprit_model::coverage::{SourcePart, UnreadLog, WhyPartial};
 use culprit_model::plan::{DefinitionPayload, NativeLogLimits, PayloadUnavailable, digest};
 use culprit_model::time::{ObservationBounds, canonical_time};
-use culprit_model::{Error, ErrorCode, MeasurementScope, Result, SharedResourceKind, UtcInstant, t};
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, Result, SharedResourceKind, StateSourceCoverage, UtcInstant, t,
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DefinitionContentKind,
     RecipePurpose, SourcePartition, recipes::RecipeSubject,
@@ -371,6 +373,7 @@ pub struct XelEventBatch {
     pub truncated: bool,
     pub has_row_gap: bool,
     pub complete_scope: bool,
+    pub is_filtered: bool,
     pub unread: Option<UnreadLog>,
 }
 
@@ -542,8 +545,9 @@ impl SystemHealthEventTarget {
             }
         }
         let truncated = unread.is_some();
-        let complete_scope = !truncated && !has_row_gap && self.covers_unfiltered_event_set();
-        Ok(XelEventBatch { observations, truncated, has_row_gap, complete_scope, unread })
+        let is_filtered = !self.covers_unfiltered_event_set();
+        let complete_scope = !truncated && !has_row_gap && !is_filtered;
+        Ok(XelEventBatch { observations, truncated, has_row_gap, complete_scope, is_filtered, unread })
     }
 }
 
@@ -624,6 +628,7 @@ impl crate::session::FrozenDeclaration for Capture {
                     observed_from: at,
                     observed_until: target.observed_at().to_owned(),
                     complete_scope: batch.complete_scope,
+                    is_filtered: batch.is_filtered,
                     unread: batch.unread,
                     observations: batch.observations,
                 };
@@ -764,13 +769,8 @@ pub async fn read_database_session<R: SqlServerSession>(
     for (position, row) in observations.iter_mut().enumerate() {
         row.position = crate::row::narrow::<u32>(position)?;
     }
-    let complete_scope = parsed.stopped.is_none()
-        && has_every_event
-        && left_out == 0
-        && has_error_reported
-        && has_attention
-        && has_deadlock_report
-        && !has_event_predicate;
+    let is_filtered = !(has_error_reported && has_attention && has_deadlock_report) || has_event_predicate;
+    let complete_scope = parsed.stopped.is_none() && has_every_event && left_out == 0 && !is_filtered;
     let physical = database.physical_incarnation().ok_or_else(invalid_data)?;
     let epoch = digest(
         &serde_json::to_vec(&("mssql-database-events-epoch-v1", physical, DATABASE_SESSION, session_id, &generation))
@@ -784,6 +784,7 @@ pub async fn read_database_session<R: SqlServerSession>(
             observed_until,
             observations,
             complete_scope,
+            is_filtered,
             unread,
         },
         session_id,
@@ -795,7 +796,7 @@ pub async fn collect_staged<R: SqlServerSession>(
     io: &mut R,
     host: &str,
     port: u16,
-) -> Result<(MssqlExtendedEventsSnapshot, bool, Option<UnreadLog>)> {
+) -> Result<(MssqlExtendedEventsSnapshot, StateSourceCoverage)> {
     let room = Room::of(&bounded_budget(&CollectionBudget::default()));
     // The edition comes with the server. A statement of its own would be one more than this source may send.
     let platform = instance::observe(io).await?;
@@ -806,6 +807,7 @@ pub async fn collect_staged<R: SqlServerSession>(
         if before != after {
             return Err(CollectionStop::SourceChanged.error());
         }
+        let coverage = captured.frame.coverage();
         let snapshot = MssqlExtendedEventsSnapshot {
             source: sources::NATIVE_FAILURES.name.into(),
             observed_from: captured.frame.observed_from,
@@ -816,7 +818,7 @@ pub async fn collect_staged<R: SqlServerSession>(
         if !snapshot.is_valid() {
             return Err(invalid_data());
         }
-        return Ok((snapshot, captured.frame.complete_scope, captured.frame.unread));
+        return Ok((snapshot, coverage));
     }
     let before_instance = platform.context(io).await?.ok_or_else(unsupported)?;
     let observed_from = platform.observed_at;
@@ -843,7 +845,10 @@ pub async fn collect_staged<R: SqlServerSession>(
     if !snapshot.is_valid() {
         return Err(invalid_data());
     }
-    Ok((snapshot, batch.complete_scope, batch.unread))
+    let read = snapshot.observations.len() as u32;
+    let coverage = StateSourceCoverage::observed(sources::NATIVE_FAILURES.name.into(), read, batch.complete_scope);
+    let filtered = batch.is_filtered.then_some(SourcePart::Because(WhyPartial::FilteredLog));
+    Ok((snapshot, coverage.with_unread_log(batch.unread).with_part(filtered)))
 }
 
 /// An event of the files, or the beginning of one.
