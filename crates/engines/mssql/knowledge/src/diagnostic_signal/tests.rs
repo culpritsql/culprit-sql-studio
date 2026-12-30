@@ -456,3 +456,48 @@ fn every_trouble_in_a_row_keeps_its_saved_form_and_opens_from_its_limit_on() {
     };
     saved_conditions(MssqlOriginalCondition::ASKS, include_str!("original/saved.jsonl"), shown_by, &others);
 }
+
+#[test]
+fn a_row_ends_only_a_trouble_that_it_can_show() {
+    use crate::{
+        dataset::IncidentFamily::{Cleanup, MemoryFailures},
+        memory_failures::OutOfMemory,
+        recorded_troubles::{all_over, is_over_by},
+        test_support::memory_failures::observation,
+    };
+    let failure: Fact = MssqlFact::MssqlOutOfMemory(Box::new(observation()));
+    assert_eq!(is_over_by::<OutOfMemory, _, _, _>(MemoryFailures, &failure), Some(false));
+    assert_eq!(is_over_by::<OutOfMemory, _, _, _>(Cleanup, &failure), None);
+
+    let (over, goes_on) = (Some(true), Some(false));
+    for (kinds, is_over) in [
+        ([None, None], false),
+        ([over, None], true),
+        ([None, goes_on], false),
+        ([over, goes_on], false),
+        ([over, over], true),
+    ] {
+        assert_eq!(all_over(kinds), is_over, "{kinds:?}");
+    }
+}
+
+#[test]
+fn a_task_ends_its_trouble_once_it_holds_no_space() {
+    use crate::{dataset::MssqlDataset, test_support::task_space::keeping};
+    let source = Source::new(context(), MssqlDataset::TaskSpace, "the server's own rows", 1);
+    let read = IncidentRead { source: &source, dataset: source.snapshot.dataset, recorded: Recorded::Nothing };
+    let mut unknown = keeping(0, 0);
+    unknown.user_allocated_pages = None;
+    for (task, is_over, holds) in [
+        (keeping(1, 0), false, "a temporary table"),
+        (keeping(0, 1), false, "a sort"),
+        (unknown, false, "nobody knows what"),
+        (keeping(0, 0), true, "nothing"),
+    ] {
+        let fact: Fact = MssqlFact::TaskSpace(Box::new(task));
+        let row = source.row("row", fact.clone());
+        let row = RowView { own: Some(&fact), row: &row };
+        let family = <Fact as OwnConditions<_, Row>>::family(&read).unwrap();
+        assert_eq!(<Fact as OwnConditions<_, _>>::is_over(family, &read, &row), is_over, "it holds {holds}");
+    }
+}

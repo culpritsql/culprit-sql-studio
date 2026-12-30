@@ -70,6 +70,22 @@ pub(crate) fn shown_by<Case: ShownByRow, Request, Source, Row>(
     Some((Case::kept(row)?, extent))
 }
 
+/// Whether the row shows that this kind of trouble is over. `None` if it can't show one, or none of this family.
+pub(crate) fn is_over_by<Case: ShownByRow, Request, Source, Row>(
+    family: IncidentFamily,
+    fact: &MssqlFact<Request, Source, Row>,
+) -> Option<bool> {
+    if Case::FAMILY != Some(family) {
+        return None;
+    }
+    Case::row(fact).map(Case::is_over)
+}
+
+/// Whether a row can show a trouble, and shows that each one is over that it can show.
+pub(crate) fn all_over<const KINDS: usize>(kinds: [Option<bool>; KINDS]) -> bool {
+    kinds.iter().any(Option::is_some) && kinds.into_iter().flatten().all(|over| over)
+}
+
 /// When a row says that this kind of trouble happened. `seen` is the part of it that the rule looks at.
 pub(crate) fn moment_in<Case: RecordedCase, Request, Source, Row>(
     fact: &MssqlFact<Request, Source, Row>,
@@ -209,14 +225,9 @@ macro_rules! recorded_troubles {
                 family: $crate::dataset::IncidentFamily,
                 fact: &$crate::facts::MssqlFact<Request, Source, Row>,
             ) -> bool {
-                use $crate::recorded_troubles::{RecordedCase, ShownByRow};
-                let kinds = [$(
-                    (<$($row_case)? $($row_empty)? as RecordedCase>::FAMILY == Some(family))
-                        .then(|| <$($row_case)? $($row_empty)? as ShownByRow>::row(fact))
-                        .flatten()
-                        .map(<$($row_case)? $($row_empty)? as ShownByRow>::is_over)
-                ),+];
-                kinds.iter().any(Option::is_some) && kinds.into_iter().flatten().all(|over| over)
+                $crate::recorded_troubles::all_over([
+                    $($crate::recorded_troubles::is_over_by::<$($row_case)? $($row_empty)?, _, _, _>(family, fact)),+
+                ])
             }
 
             /// When the row says that this trouble happened.

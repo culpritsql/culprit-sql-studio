@@ -2,6 +2,7 @@
 use super::*;
 use crate::session::FrozenRequest;
 
+mod played;
 #[ts_rs::writer]
 mod texts;
 #[path = "../../../../../../dev/captured_read_trial/read.rs"]
@@ -32,4 +33,28 @@ fn the_read_of_the_trial_is_a_whole_read() {
 #[test]
 fn the_read_of_the_trial_could_be_merged() {
     assert!(!matches!(trial::SecurityPredicates::READ_BY, ScanUse::AwaitsCheck(_) | ScanUse::NotCollected));
+}
+
+#[test]
+fn a_proof_covers_only_subjects_of_its_own_kind() {
+    use culprit_model::SharedResourceKind::Instance;
+    use culprit_protocol::recipes::RecipeSubject::{Database, Shared};
+    let of_database = Proof::Database(crate::subject::DatabaseAuthority::Catalog);
+    for (subjects, database, server) in [
+        (&[Database][..], true, false),
+        (&[Shared(Instance)], false, true),
+        (&[Shared(Instance), Database], false, false),
+    ] {
+        assert_eq!((of_database.covers(subjects), Proof::Server.covers(subjects)), (database, server), "{subjects:?}");
+    }
+}
+
+/// The archive has a place for a source, or the list of the others names it once.
+#[test]
+fn no_source_of_the_table_is_forgotten_or_named_twice() {
+    let others = crate::sources::SCAN_SOURCES.others;
+    let times = |source: &str| others.iter().filter(|other| **other == source).count();
+    let is_wrong = |source: &&&str| times(source) != usize::from(!crate::sources::ARCHIVE.accounts_for(source));
+    let wrong: Vec<_> = RECIPES.iter().flat_map(|read| read.sources).filter(is_wrong).collect();
+    assert!(wrong.is_empty(), "{wrong:?} in {others:?}");
 }

@@ -129,8 +129,9 @@ impl<Target> AskedAbout<'_, Target> {
     }
 }
 
-pub(super) const fn is_sound<R: SelectedRead>() -> bool {
-    matches!(R::RECIPE.subjects, [RecipeSubject::Database]) && matches!(R::RECIPE.repeats, Repeats::WhenAsked)
+pub(super) const fn assert_sound<R: SelectedRead>() {
+    assert!(matches!(R::RECIPE.subjects, [RecipeSubject::Database]), "the object of a selected read is in a database");
+    assert!(matches!(R::RECIPE.repeats, Repeats::WhenAsked), "only a request names the object of a selected read");
 }
 
 pub(super) fn facts<R: SelectedRead>() -> DatasetFacts {
@@ -174,8 +175,8 @@ impl<R: SelectedRead> SelectedCapture<R> {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
         }
         owner.require_server()?;
-        if !owner.is_qualified()
-            || !owner.source_partition()?.is_qualified()
+        // The partition has an epoch only if the server proved itself.
+        if !owner.source_partition()?.is_qualified()
             || owner.connection_generation().is_none_or(|generation| generation == 0)
         {
             return Err(CollectionStop::SourceUnavailable.error());

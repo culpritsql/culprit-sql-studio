@@ -22,10 +22,12 @@ pub trait PagesOfOneOwner {
     const LOOKS_FOR_HIDDEN_OBJECTS: bool;
 }
 
-/// Every body proves a database.
-pub(super) const fn is_sound<R: PagedRead>() -> bool {
-    matches!(R::RECIPE.subjects, [RecipeSubject::Database])
-        && (R::Stream::LOOKS_FOR_HIDDEN_OBJECTS || matches!(R::RECIPE.without_rights, WithoutRights::Refused))
+pub(super) const fn assert_sound<R: PagedRead>() {
+    assert!(matches!(R::RECIPE.subjects, [RecipeSubject::Database]), "every body of a paged read proves a database");
+    assert!(
+        R::Stream::LOOKS_FOR_HIDDEN_OBJECTS || matches!(R::RECIPE.without_rights, WithoutRights::Refused),
+        "the body of this read doesn't look for the objects that a login can't see",
+    );
 }
 
 pub(super) fn answered_by<R: PagedRead>() -> Option<LocalResourceRead> {

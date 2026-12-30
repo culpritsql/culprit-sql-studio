@@ -298,11 +298,11 @@ macro_rules! declare_reads {
 
         const _: () = {
             $(<$read as DeclaredRecipe>::RECIPE.is_sound(Selects::Dataset(<$read as Listed>::DATASET));)*
-            $(assert!($form::is_sound::<$read>(), "its form can't read what the recipe asks for");)*
+            $($form::assert_sound::<$read>();)*
             $(<$common_read as DeclaredRecipe>::RECIPE.is_sound(Selects::Dataset(<$common_read as Listed>::DATASET));)*
-            $(assert!($common_form::is_sound::<$common_read>(), "its form can't read what the recipe asks for");)*
+            $($common_form::assert_sound::<$common_read>();)*
             $(<$about_read as DeclaredRecipe>::RECIPE.is_sound(Selects::Focused(<$about_read as ListedAbout>::KIND));)*
-            $(assert!(selected::is_sound::<$about_read>(), "its form can't read what the recipe asks for");)*
+            $(selected::assert_sound::<$about_read>();)*
             $(<$own_read as DeclaredRecipe>::RECIPE.is_sound(<$own_read as OwnRead>::SELECTS);)*
             $(<$shared_read as DeclaredRecipe>::RECIPE.is_sound(<$shared_read as OwnRead>::SELECTS);)*
         };

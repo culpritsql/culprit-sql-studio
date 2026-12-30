@@ -59,7 +59,7 @@ pub enum Product {
 }
 
 impl Product {
-    const fn edition(self) -> i64 {
+    pub const fn edition(self) -> i64 {
         match self {
             Self::SqlServer | Self::SqlServer2012 | Self::SqlServer2025 => 3,
             Self::AzureDatabase

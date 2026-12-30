@@ -37,7 +37,7 @@ pub enum Proof {
 
 impl Proof {
     /// Whether it proves every subject that the read names.
-    const fn covers(self, subjects: &[RecipeSubject]) -> bool {
+    pub(super) const fn covers(self, subjects: &[RecipeSubject]) -> bool {
         let mut at = 0;
         while at < subjects.len() {
             if matches!(self, Self::Database(_)) != matches!(subjects[at], RecipeSubject::Database) {
@@ -59,8 +59,8 @@ impl Proof {
     }
 }
 
-pub(super) const fn is_sound<R: PointRead>() -> bool {
-    R::PROOF.covers(R::RECIPE.subjects)
+pub(super) const fn assert_sound<R: PointRead>() {
+    assert!(R::PROOF.covers(R::RECIPE.subjects), "the read has another proof than its subjects need");
 }
 
 pub(super) fn answered_by<R: PointRead>() -> Option<LocalResourceRead> {

@@ -284,3 +284,14 @@ fn a_suspect_page_snapshot_can_only_publish_its_own_writable_database_and_source
     header.sources[0].source = "different-source".into();
     assert!(selected.published_snapshot(&header).is_err());
 }
+
+/// One row too many is refused before anybody looks at the first.
+#[test]
+fn a_read_keeps_as_many_rows_as_it_declares() {
+    let stopped = |rows: u32| {
+        let samples = (0..rows).map(|_| Err(CollectionStop::TimedOut.error()));
+        CollectionStop::from_error(&READ.retain(read().description, samples, true).err().unwrap())
+    };
+    assert_eq!(stopped(READ.max_rows), CollectionStop::TimedOut);
+    assert_eq!(stopped(READ.max_rows + 1), CollectionStop::InvalidPage);
+}
