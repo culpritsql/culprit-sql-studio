@@ -73,6 +73,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.pool-operational", 3),
             ("mssql.memory-failures", 4),
             ("mssql.native-failures", 3),
+            ("mssql.database-native-failures", 2),
             ("mssql.plan-cache-summary", 2),
             ("mssql.missing-indexes", 3),
             ("mssql.tuning", 6),
