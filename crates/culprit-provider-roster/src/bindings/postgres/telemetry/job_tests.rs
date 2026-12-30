@@ -54,8 +54,8 @@ async fn unconfirmed_close_never_publishes_positive_or_empty_job_evidence() {
         let mut io = test_support::reader();
         io.unconfirmed = true;
         if empty {
-            io.replies[2] = Ok(vec![]);
             io.replies[3] = Ok(vec![]);
+            io.replies[4] = Ok(vec![]);
         }
         let (snapshot, coverage) =
             collect_from(&mut io, "fixture.invalid", 9, &Route::Jobs.bounded(&CollectionBudget::default()))
@@ -70,14 +70,14 @@ async fn unconfirmed_close_never_publishes_positive_or_empty_job_evidence() {
 async fn source_failure_survives_shutdown_failure_without_a_success_or_reconnect() {
     let mut io = test_support::reader();
     io.unconfirmed = true;
-    io.replies[2] = Err(CollectionStop::Cancelled.error());
+    io.replies[3] = Err(CollectionStop::Cancelled.error());
     let (snapshot, coverage) =
         collect_from(&mut io, "fixture.invalid", 9, &Route::Jobs.bounded(&CollectionBudget::default()))
             .await
             .bind(crate::postgres::captures::bind_timescale_job_read);
     assert!(snapshot.is_none());
     assert!(io.closed);
-    assert_eq!(io.calls.len(), 3);
+    assert_eq!(io.calls.len(), 4);
     for source in coverage.outcomes() {
         assert_eq!(source.state, culprit_model::SourceState::Unavailable);
         let reason = source.reason.unwrap();

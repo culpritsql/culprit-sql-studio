@@ -97,7 +97,11 @@ impl ReadProfile {
     }
 }
 
-pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+pub(super) fn job_source(
+    driver: &PostgresProvider,
+    request: &CollectionRequest,
+    profile: Option<ReadProfile>,
+) -> Result<Box<TelemetrySource>> {
     use crate::postgres::captures::bind_postgres_jobs;
     use culprit_read::FrozenSource;
     request.validate()?;
@@ -107,7 +111,8 @@ pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest)
     }
     let mut request = request.clone();
     request.budget = Route::Jobs.bounded(&request.budget);
-    let reader = driver.read_jobs(request.budget.clone());
+    let (guard, approved) = ReadProfile::into_reader(profile);
+    let reader = driver.read_jobs(request.budget.clone(), guard, approved?);
     Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request)?))
 }
 

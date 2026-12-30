@@ -89,7 +89,7 @@ fn source(rows: &[crate::Observation]) -> CollectionDescription {
             None,
         )
         .into(),
-        partition: SourcePartition::Target,
+        partition: SourcePartition::InstanceLocal { member: None, epoch: Some("run-of-the-server".into()) },
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
@@ -298,6 +298,7 @@ fn state() -> TimescaleJobState {
         job_id: "1000".into(),
         procedure: TimescaleJobProcedure { schema: "public".into(), name: "/private/job-procedure-canary".into() },
         owner: "private-job-owner-canary".into(),
+        runs_shown: true,
         scheduled: true,
         schedule_interval: "1 mon".into(),
         max_runtime: "01:00:00".into(),
@@ -316,6 +317,7 @@ fn state() -> TimescaleJobState {
             last_run_status: None,
             last_run_started_at: None,
             last_successful_finish: None,
+            last_run_finished_at: None,
             last_run_duration: None,
             next_start: None,
             total_runs: Some("9007199254740993".into()),

@@ -79,9 +79,10 @@ pub fn timescale_measurement(
     partition: &SourcePartition,
     source: &str,
 ) -> Option<MeasurementScope> {
-    (source == crate::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE
+    use crate::timescale::jobs::evidence::{TIMESCALE_JOBS_SOURCE, names_its_server};
+    (source == TIMESCALE_JOBS_SOURCE
         && target.database().is_some_and(|db| db.engine == crate::ID)
-        && *partition == SourcePartition::Target)
+        && names_its_server(partition))
         .then_some(MeasurementScope::Database)
 }
 

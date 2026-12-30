@@ -48,20 +48,25 @@ fn open_profile(
 ) -> Result<Box<TelemetrySource>> {
     match route {
         Route::Activity => activity::profile_source(driver, request, profile),
-        Route::Snapshot(recipe) => {
-            request.subject.require_database()?;
+        Route::Jobs | Route::Snapshot(_) => {
             if route.bounded(&request.budget) != request.budget {
                 return Err(invalid());
             }
-            let guard = ReadProfile::bind(request, profile)?;
-            snapshot_source_with_profile(driver, request, recipe, Some(guard))
+            let guard = Some(ReadProfile::bind(request, profile)?);
+            match route {
+                Route::Snapshot(recipe) => {
+                    request.subject.require_database()?;
+                    snapshot_source_with_profile(driver, request, recipe, guard)
+                }
+                _ => job_source(driver, request, guard),
+            }
         }
         _ => Err(unsupported()),
     }
 }
 fn open_route(route: Route, driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     match route {
-        Route::Jobs => job_source(driver, request),
+        Route::Jobs => job_source(driver, request, None),
         Route::Activity => activity::source(driver, request),
         Route::TransactionMetadata => transaction_metadata::source(driver, request),
         Route::ReadableSecondaryRecovery => readable_secondary_recovery::source(driver, request),

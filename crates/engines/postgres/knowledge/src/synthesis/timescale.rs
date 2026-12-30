@@ -7,9 +7,9 @@ use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::In
 use std::collections::BTreeMap;
 
 use crate::timescale::jobs::evidence::{
-    SchedulerIncident, SchedulerRow, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOBS_SOURCE,
+    FailedJobRun, SchedulerIncident, SchedulerRow, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOBS_SOURCE,
     TimescaleContinuousAggregate, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobProcedureOrigin,
-    TimescaleJobRun, TimescaleJobState, TimescaleOriginal, TimescaleReportedJobProcedure,
+    TimescaleJobState, TimescaleOriginal, TimescaleReportedJobProcedure,
 };
 
 struct Definition<'a> {
@@ -25,7 +25,7 @@ struct Aggregate<'a> {
 /// The index belongs to one admitted scheduler snapshot. A duplicate key
 /// withholds the ambiguous definition without losing historical run details.
 pub struct TimescalePolicyCatalog<'a> {
-    failed: BTreeMap<usize, &'a TimescaleJobRun>,
+    failed: BTreeMap<usize, FailedJobRun<'a>>,
     definitions: BTreeMap<&'a str, Option<Definition<'a>>>,
     aggregates: BTreeMap<(&'a str, &'a str), Option<Aggregate<'a>>>,
 }
@@ -44,7 +44,7 @@ impl<'a> TimescaleOriginal<'a> {
         let definitions_complete = read_complete && self.collected(TIMESCALE_JOBS_SOURCE);
         let aggregates_complete = definitions_complete && self.collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE);
         for (position, row) in rows {
-            if let Some(SchedulerIncident::JobFailed { run, .. }) = self.incident(row) {
+            if let Some(SchedulerIncident::JobFailed(run)) = self.incident(row) {
                 catalog.failed.insert(position, run);
             }
             match self.accepted(row) {
@@ -77,11 +77,11 @@ impl CaptureContext for TimescalePolicyCatalog<'_> {
         reference: &dyn Fn(usize) -> Result<DiagnosticEvidenceRef>,
     ) -> Result<()> {
         let Some(run) = self.failed.get(&position) else { return Ok(()) };
-        let historical_advice = run.procedure.as_ref().and_then(|reported| {
+        let historical_advice = run.procedure.and_then(|reported| {
             out.claim(DerivedClaimKind::Observed, reported_procedure(reported));
             (reported.origin == TimescaleJobProcedureOrigin::Stored).then(|| policy(&reported.label)).flatten()
         });
-        let current = self.definitions.get(run.job_id.as_str()).and_then(Option::as_ref);
+        let current = self.definitions.get(run.job).and_then(Option::as_ref);
         let current_advice = if let Some(definition) = current {
             definition.attach(out, reference(definition.position)?);
             if is_refresh(&definition.state.procedure)

@@ -145,6 +145,11 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
         let request = request(registration, maximum.clone());
         let bounded = bounded_request(registration, &request);
         bounded.validate().unwrap();
+        let descriptor = bind_descriptor(registration);
+        assert_eq!(descriptor.purpose, registration.purpose);
+        if request.selection.requires_authenticated_parent() {
+            assert_eq!(descriptor.purpose, RecipePurpose::Investigation, "a schedule has no case to ask about");
+        }
         if matches!(registration.route, Route::Activity) {
             assert_eq!(bounded.budget.max_queries, 8);
             assert_eq!(bounded.budget.max_snapshot_rows, culprit_protocol::activity::MOST_SESSIONS);
@@ -159,7 +164,6 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget.statement_timeout_ms, 1000);
             assert_eq!(bounded.budget.total_timeout_ms, 5000);
         } else if matches!(registration.route, Route::Snapshot(Recipe::Definitions)) {
-            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
             assert!(matches!(bind_descriptor(registration).admission, RecipeAdmission::Unqualified));
             assert_eq!(bounded.budget.max_queries, 6);
             assert_eq!(bounded.budget.max_snapshot_rows, 5000);
@@ -179,9 +183,8 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert!(bounded.budget.max_snapshot_rows < maximum.max_snapshot_rows);
             assert_eq!(bounded.budget.page_bytes, bounded.budget.total_bytes);
         } else if matches!(registration.route, Route::Jobs) {
-            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
             assert_eq!(bounded.budget.max_snapshot_rows, MAX_TIMESCALE_JOB_OBSERVATIONS as u32);
-            assert_eq!(bounded.budget.max_queries, 9);
+            assert_eq!(bounded.budget.max_queries, 11);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else if matches!(registration.route, Route::CurrentRequestWork) {
@@ -191,7 +194,6 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget.max_sql_bytes, MAX_CURRENT_REQUEST_WORK_SQL_BYTES as u32);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
-            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
         } else if matches!(registration.route, Route::ReadableSecondaryRecovery) {
             assert_eq!(bounded.budget.max_queries, 9);
             assert_eq!((bounded.budget.max_snapshot_rows, bounded.budget.page_rows), (1, 1));
@@ -199,7 +201,6 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget.total_bytes, 256 * 1024);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
-            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
         } else if matches!(registration.route, Route::TransactionMetadata) {
             assert_eq!(bounded.budget.max_queries, 12);
             assert_eq!(bounded.budget.max_snapshot_rows, MAX_TRANSACTION_METADATA_BACKENDS as u32);
@@ -208,7 +209,6 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget.total_bytes, 1024 * 1024);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
-            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
         } else if matches!(registration.route, Route::MaintenanceProgress) {
             assert_eq!(bounded.budget.max_queries, 11);
             assert_eq!(bounded.budget.max_snapshot_rows, 1);

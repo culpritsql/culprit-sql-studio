@@ -15,7 +15,19 @@ pub struct TimescaleOriginal<'a> {
 
 pub enum SchedulerIncident<'a> {
     MaterializationLate { point: &'a TimescaleContinuousAggregate, max_lag_minutes: u32 },
-    JobFailed { run: &'a TimescaleJobRun, extension: String, finished_at: &'a str },
+    JobFailed(FailedJobRun<'a>),
+}
+
+/// A run that failed, as its own row says it. If the server shows no runs, the list of the jobs still says when the last one
+/// of each job failed.
+pub struct FailedJobRun<'a> {
+    pub job: &'a str,
+    pub started_at: &'a str,
+    pub finished_at: &'a str,
+    pub sql_state: Option<&'a str>,
+    pub native_run_id: Option<&'a str>,
+    pub procedure: Option<&'a TimescaleReportedJobProcedure>,
+    pub extension: String,
 }
 
 impl TimescaleJobsMetadata {
@@ -24,7 +36,7 @@ impl TimescaleJobsMetadata {
             && source.target.engine() == ID
             && source.target.database().is_some()
             && source.partition.is_valid_for(source.target)
-            && *source.partition == SourcePartition::Target
+            && names_its_server(source.partition)
             && self.matches_population(source.observed_from, source.records, source.coverage))
         .then_some(TimescaleOriginal {
             metadata: self,
@@ -66,14 +78,54 @@ impl TimescaleOriginal<'_> {
             TimescaleJobPoint::Run(run) if run.succeeded == Some(false) => {
                 let finished_at = run.finished_at.as_deref()?;
                 ObservationBounds::new(finished_at, &run.observed_at)?;
-                Some(SchedulerIncident::JobFailed {
-                    run,
-                    extension: self.metadata.extension.as_ref()?.key().ok()?,
+                Some(SchedulerIncident::JobFailed(FailedJobRun {
+                    job: &run.job_id,
+                    started_at: &run.started_at,
                     finished_at,
-                })
+                    sql_state: run.sql_state.as_deref(),
+                    native_run_id: run.native_run_id.as_deref(),
+                    procedure: run.procedure.as_ref(),
+                    extension: self.metadata.extension.as_ref()?.key().ok()?,
+                }))
+            }
+            TimescaleJobPoint::State(state) if !self.shows_runs_of(state) => {
+                self.last_failure(state).map(SchedulerIncident::JobFailed)
             }
             _ => None,
         }
+    }
+
+    /// One failure must not open an incident from both lists.
+    fn shows_runs_of(&self, state: &TimescaleJobState) -> bool {
+        let was_read = |row: &StateSourceCoverage| {
+            row.source == TIMESCALE_JOB_RUNS_SOURCE && row.state != SourceState::Unavailable
+        };
+        self.metadata.shows_runs_of(state) && self.coverage.iter().any(was_read)
+    }
+
+    /// The server keeps the last run of a job for as long as the job exists. Only as old a run counts as in the list of runs.
+    fn last_failure<'row>(&self, state: &'row TimescaleJobState) -> Option<FailedJobRun<'row>> {
+        let statistics = state.statistics.as_ref()?;
+        let (
+            Some(TimescaleJobLastRun::Failed),
+            Some(TimescaleJobTimestamp::Finite { at: started_at }),
+            Some(TimescaleJobTimestamp::Finite { at: finished_at }),
+        ) = (&statistics.last_run_status, &statistics.last_run_started_at, &statistics.last_run_finished_at)
+        else {
+            return None;
+        };
+        ObservationBounds::new(started_at, finished_at)?;
+        ObservationBounds::new(finished_at, &state.observed_at)?;
+        Some(FailedJobRun {
+            job: &state.job_id,
+            started_at,
+            finished_at,
+            sql_state: None,
+            native_run_id: None,
+            procedure: None,
+            extension: self.metadata.extension.as_ref()?.key().ok()?,
+        })
+        .filter(|run| self.metadata.run_window.contains(run.started_at))
     }
 
     /// The list has every job, and its statistics say when the job went well the last time. The history of the runs has only

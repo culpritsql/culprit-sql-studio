@@ -148,7 +148,7 @@ const PAGES: CollectionBudget = CollectionBudget::upper_limits();
 recipes! {
     "postgres.readable-secondary-recovery", 2, Investigation, Database, [Route::ReadableSecondaryRecovery], measured::ONLY_18, native::readable_secondary_recovery::acquire::LIMIT, ALL_STATS, statements::recovery;
     "postgres.transaction-metadata", 4, Investigation, Database, [Route::TransactionMetadata], measured::SINCE_16, native::transaction_metadata::LIMIT, ALL_STATS, statements::transactions;
-    "postgres.timescale-jobs", 5, Baseline, Database, [Route::Jobs], measured::NONE, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;
+    "postgres.timescale-jobs", 6, Baseline, Database, [Route::Jobs], measured::NONE, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;
     "postgres.activity", 10, Baseline, Database, [Route::Activity], measured::EVERY, activity::LIMIT, ALL_STATS, statements::activity;
     "postgres.maintenance-progress", 2, Investigation, Database, [Route::MaintenanceProgress], measured::EVERY, progress::LIMIT, ALL_STATS, statements::maintenance;
     "postgres.current-request-work", 2, Investigation, Database, [Route::CurrentRequestWork], measured::EVERY, progress::CURRENT_WORK_LIMIT, ALL_STATS, statements::current_work;

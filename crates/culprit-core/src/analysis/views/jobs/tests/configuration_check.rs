@@ -14,6 +14,7 @@ fn with_state(check: Option<TimescaleJobProcedure>) -> TimescaleJobsSnapshot<cra
         procedure: TimescaleJobProcedure { schema: "public".into(), name: "executed_procedure".into() },
         configuration_check: check,
         owner: "current_owner".into(),
+        runs_shown: true,
         scheduled: true,
         schedule_interval: "01:00:00".into(),
         max_runtime: "00:10:00".into(),

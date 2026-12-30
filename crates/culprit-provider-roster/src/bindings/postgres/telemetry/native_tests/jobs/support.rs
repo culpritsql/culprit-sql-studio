@@ -133,8 +133,8 @@ pub(super) async fn capture_with_cancellation(
     let snapshot = *snapshot;
     assert!(snapshot.is_valid());
     assert_eq!(snapshot.context.target, source.target);
-    assert_eq!(snapshot.context.partition, SourcePartition::Target);
-    assert!(!snapshot.context.has_qualified_local_owner());
+    assert_eq!(snapshot.context.partition, source.partition);
+    assert!(snapshot.context.has_qualified_local_owner());
     assert_eq!(source.continuity, SourceContinuity::Unverified);
     assert_eq!(snapshot.sources, source.observation.snapshot().unwrap().sources);
     Captured { manifest: captured.manifest, snapshot }

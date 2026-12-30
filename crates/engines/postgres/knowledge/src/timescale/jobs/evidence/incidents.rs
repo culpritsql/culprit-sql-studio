@@ -111,11 +111,12 @@ impl IncidentCase for FailedJob {
         PostgresIncidentFamily::TimescaleJobs
     }
 
+    /// The runs, or the list of the jobs if the login may not see them.
     fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
-        identity.is_operational_from(TIMESCALE_JOB_RUNS_SOURCE)
+        [TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE].iter().any(|source| identity.is_operational_from(source))
     }
 
-    /// The key of a run has its place in the read, which the case doesn't keep.
+    /// The key of a row has its place in the read, which the case doesn't keep.
     fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
         self.accepts_identity(identity)
     }
@@ -143,16 +144,14 @@ impl SchedulerIncident<'_> {
                 let view = point.view.clone();
                 PostgresDiagnosticIncident::TimescaleMaterializationLate(LateMaterialization { view, max_lag_minutes })
             }
-            Self::JobFailed { run, extension, finished_at } => {
-                PostgresDiagnosticIncident::TimescaleJobFailed(FailedJob {
-                    job: run.job_id.clone(),
-                    started_at: UtcInstant::parse(&run.started_at).ok()?,
-                    finished_at: UtcInstant::parse(finished_at).ok()?,
-                    sql_state: run.sql_state.clone(),
-                    extension: extension.try_into().ok()?,
-                    native_run_id: run.native_run_id.clone(),
-                })
-            }
+            Self::JobFailed(run) => PostgresDiagnosticIncident::TimescaleJobFailed(FailedJob {
+                job: run.job.into(),
+                started_at: UtcInstant::parse(run.started_at).ok()?,
+                finished_at: UtcInstant::parse(run.finished_at).ok()?,
+                sql_state: run.sql_state.map(str::to_owned),
+                extension: run.extension.try_into().ok()?,
+                native_run_id: run.native_run_id.map(str::to_owned),
+            }),
         })
     }
 }

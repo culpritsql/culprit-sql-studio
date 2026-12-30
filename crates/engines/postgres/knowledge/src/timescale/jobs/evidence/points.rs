@@ -92,6 +92,7 @@ pub struct TimescaleJobStatistics {
     pub reported_job_state: Option<TimescaleReportedJobState>,
     pub last_run_status: Option<TimescaleJobLastRun>,
     pub last_run_started_at: Option<TimescaleJobTimestamp>,
+    pub last_run_finished_at: Option<TimescaleJobTimestamp>,
     pub last_successful_finish: Option<TimescaleJobTimestamp>,
     pub last_run_duration: Option<String>,
     pub next_start: Option<TimescaleJobTimestamp>,
@@ -103,7 +104,7 @@ impl TimescaleJobStatistics {
     fn is_valid(&self) -> bool {
         self.reported_job_state.as_ref().is_none_or(TimescaleReportedJobState::is_valid)
             && self.last_run_status.as_ref().is_none_or(TimescaleJobLastRun::is_valid)
-            && [&self.last_run_started_at, &self.last_successful_finish, &self.next_start]
+            && [&self.last_run_started_at, &self.last_run_finished_at, &self.last_successful_finish, &self.next_start]
                 .into_iter()
                 .flatten()
                 .all(TimescaleJobTimestamp::is_valid)
@@ -126,6 +127,8 @@ pub struct TimescaleJobState {
     pub job_id: String,
     pub procedure: TimescaleJobProcedure,
     pub owner: String,
+    /// Whether the login belongs to the owner. Only then does the server show it the runs of this job.
+    pub runs_shown: bool,
     pub scheduled: bool,
     pub schedule_interval: String,
     pub max_runtime: String,

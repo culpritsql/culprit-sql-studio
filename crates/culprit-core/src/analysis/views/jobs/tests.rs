@@ -29,7 +29,7 @@ fn input() -> TimescaleJobsSnapshot<crate::Observation> {
             None,
         )
         .into(),
-        partition: SourcePartition::Target,
+        partition: SourcePartition::InstanceLocal { member: None, epoch: Some("run-of-the-server".into()) },
         observed_from: "2020-01-02T12:00:00Z".into(),
         observed_until: "2020-01-02T12:00:01Z".into(),
         database_writable: Some(true),

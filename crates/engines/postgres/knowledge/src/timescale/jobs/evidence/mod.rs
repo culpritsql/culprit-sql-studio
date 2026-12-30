@@ -23,7 +23,7 @@ pub use continuous_aggregates::{
     TimescaleMaterialization, TimescaleRelationLabel,
 };
 pub use freshness::TimescaleMaterializationObjective;
-pub use original::{SchedulerIncident, TimescaleOriginal};
+pub use original::{FailedJobRun, SchedulerIncident, TimescaleOriginal};
 pub use points::{
     TimescaleJobLastRun, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobState,
     TimescaleJobStatistics, TimescaleJobTimestamp, TimescaleReportedJobProcedure, TimescaleReportedJobState,
@@ -169,6 +169,10 @@ impl TimescaleJobsMetadata {
     pub fn available(&self, kind: TimescaleJobViewKind) -> bool {
         self.view(kind).is_some_and(|view| view.state == TimescaleJobViewState::Available)
     }
+    /// The server shows the runs of a job to its owner and to the owner of the database.
+    pub fn shows_runs_of(&self, state: &TimescaleJobState) -> bool {
+        self.run_visibility == TimescaleJobRunVisibility::DatabaseOwner || state.runs_shown
+    }
     pub fn is_valid(&self) -> bool {
         if self.views.len() != 5 || ObservationBounds::new(&self.run_window.from, &self.run_window.until).is_none() {
             return false;
@@ -255,6 +259,11 @@ impl TimescaleJobsMetadata {
     }
 }
 
+/// The scheduler runs in one server process, so its rows belong to that run of the server.
+pub(crate) fn names_its_server(partition: &SourcePartition) -> bool {
+    matches!(partition, SourcePartition::InstanceLocal { epoch: Some(_), .. })
+}
+
 /// The host identifies the original row and supplies the already validated native point.
 pub trait SchedulerRow {
     fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)>;
@@ -284,7 +293,7 @@ impl<Row: SchedulerRow> culprit_protocol::scheduler::SchedulerMetadata<Row> for 
         if !snapshot.context.is_valid()
             || snapshot.context.target.engine() != ID
             || snapshot.context.target.database().is_none()
-            || snapshot.context.partition != SourcePartition::Target
+            || !names_its_server(&snapshot.context.partition)
             || snapshot.context.database_writable != snapshot.metadata.database_writable
             || snapshot.context.observed_from.len() > 64
             || snapshot.context.observed_until.len() > 64

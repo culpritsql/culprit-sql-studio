@@ -18,6 +18,8 @@ pub(crate) async fn captured() -> JobRead {
         9,
         &CollectionBudget::default(),
         &Default::default(),
+        None,
+        None,
     )
     .await
     .unwrap()

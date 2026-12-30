@@ -31,11 +31,14 @@ pub const JOBS: Source = Source {
     delivers: &[],
     needs: &[DeclaredRight::everywhere("SELECT ON timescaledb_information.jobs + job_stats")],
 };
+/// The views leave out the runs of every other job without a word.
+pub(crate) const EVERY_RUN: &str = "MEMBER of the job owner or the database owner";
 pub const JOB_RUNS: Source = Source {
     name: "timescale-job-runs",
     reads: catalog_key!("provider.postgres.source.job_runs"),
     delivers: &[],
-    needs: &[DeclaredRight::everywhere("SELECT ON timescaledb_information.job_history + job_errors")],
+    needs: &[DeclaredRight::everywhere("SELECT ON timescaledb_information.job_history + job_errors")
+        .shows_every_row_with(EVERY_RUN)],
 };
 pub const CONTINUOUS_AGGREGATES: Source = Source {
     name: "timescale-continuous-aggregates",
@@ -99,10 +102,12 @@ fn timestamp(view: &Columns, alias: &str, column: &str) -> String {
     if !view.contains_key(column) {
         return "NULL::text".into();
     }
-    let expression = format!("{alias}.{column}");
+    moment(&format!("{alias}.{column}"))
+}
+fn moment(expression: &str) -> String {
     format!(
         "CASE WHEN {expression}='infinity'::timestamptz THEN 'infinity' WHEN {expression}='-infinity'::timestamptz THEN '-infinity' ELSE {} END",
-        iso_micros(&expression)
+        iso_micros(expression)
     )
 }
 const JOB_FIELDS: [&str; 14] = [
@@ -161,6 +166,14 @@ pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> Strin
         let value = statistics.map_or_else(|| "NULL::text".into(), |view| timestamp(view, "s", column));
         columns.push(format!("{value} AS stats_{column}"));
     }
+    let has_the_end =
+        |view: &&Columns| ["last_run_started_at", "last_run_duration"].iter().all(|column| view.contains_key(*column));
+    let ended = match statistics.filter(has_the_end) {
+        Some(_) => moment("(s.last_run_started_at + s.last_run_duration)"),
+        None => "NULL::text".into(),
+    };
+    columns.push(format!("{ended} AS stats_last_run_finished_at"));
+    columns.push("COALESCE(pg_catalog.pg_has_role(j.owner,'MEMBER'),false)::text AS runs_shown".into());
     let join =
         if statistics.is_some() { "LEFT JOIN timescaledb_information.job_stats s ON s.job_id=j.job_id" } else { "" };
     format!(

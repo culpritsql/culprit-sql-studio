@@ -34,7 +34,14 @@ CREATE EXTENSION IF NOT EXISTS hypopg;
 
 - **Non-intrusive discovery**: Culprit inspects the existing `timescaledb` extension and its schema; if a view or size function is restricted, only that TimescaleDB capability is marked unavailable with a clear note. Culprit never installs extensions, alters compression/retention policies, or triggers background jobs.
 - **Sequences and column statistics**: PostgreSQL hides them without an error from a login that may not read the sequence or the table. Culprit says so and names the right. The [PostgreSQL guide](postgres.md#permissions-and-setup) has the two optional grants for that.
-- **Job history visibility**: Note that PostgreSQL's `pg_monitor` / `pg_read_all_stats` roles alone do not bypass TimescaleDB's owner filtering on some job history views—partial visibility is labeled explicitly rather than reported as zero failures.
+- **Job history visibility**: TimescaleDB shows the runs of a job only to members of the role that owns the job or the database, and [leaves them out without an error](https://github.com/timescale/timescaledb/blob/2.31.0/sql/views.sql) for everybody else. `pg_monitor` and `pg_read_all_stats` don't change that. Culprit then says that runs are hidden and names what is missing. It still opens an incident when a job fails, because the list of the jobs has the last run of each of them.
+- **Optional membership**: To see every run and the error code of a failed one, make the login a member of the role that owns the jobs, or of the owner of the database. On PostgreSQL 16 and later the membership can come without any other right of that role. On older releases the login gets all rights of the role with it, so leave it out if it mustn't have them.
+
+  ```sql
+  -- PostgreSQL 16 and later: only a member, without the rights of the role
+  GRANT job_owner TO culprit_reader WITH INHERIT FALSE;
+  GRANT job_owner TO culprit_reader WITH SET FALSE;
+  ```
 
 ## Workload and plans
 

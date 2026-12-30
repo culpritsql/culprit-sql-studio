@@ -104,23 +104,27 @@ pub fn catalog() -> Vec<Row> {
     result
 }
 pub fn state() -> Row {
-    state_with_configuration_check(Some("public"), Some("validate_owned_configuration"))
+    state_with(&[])
 }
 pub fn state_with_configuration_check(schema: Option<&str>, name: Option<&str>) -> Row {
-    row(&[
+    state_with(&[("check_schema", schema), ("check_name", name)])
+}
+pub fn state_with(changes: &[(&str, Option<&str>)]) -> Row {
+    let mut fields = [
         ("observed_at", Some(AT)),
         ("job_id", Some("1000")),
         ("proc_schema", Some("public")),
         ("proc_name", Some("refresh_owned")),
         ("owner", Some("owned_role")),
+        ("runs_shown", Some("t")),
         ("scheduled", Some("t")),
         ("schedule_interval", Some("1 mon")),
         ("max_runtime", Some("01:00:00")),
         ("max_retries", Some("-1")),
         ("retry_period", Some("00:05:00")),
         ("fixed_schedule", Some("t")),
-        ("check_schema", schema),
-        ("check_name", name),
+        ("check_schema", Some("public")),
+        ("check_name", Some("validate_owned_configuration")),
         ("initial_start", Some("-infinity")),
         ("next_start", Some("infinity")),
         ("hypertable_schema", None),
@@ -129,13 +133,18 @@ pub fn state_with_configuration_check(schema: Option<&str>, name: Option<&str>) 
         ("stats_job_status", Some("Running")),
         ("stats_last_run_status", Some("Failed")),
         ("stats_last_run_started_at", Some("2026-11-14T09:00:00Z")),
+        ("stats_last_run_finished_at", Some("2026-11-14T09:01:30.000001Z")),
         ("stats_last_successful_finish", None),
         ("stats_last_run_duration", Some("00:01:30.000001")),
         ("stats_next_start", None),
         ("stats_total_runs", Some("9007199254740993")),
         ("stats_total_successes", Some("0")),
         ("stats_total_failures", Some("9007199254740993")),
-    ])
+    ];
+    for (name, value) in changes {
+        fields.iter_mut().find(|(field, _)| field == name).unwrap().1 = *value;
+    }
+    row(&fields)
 }
 pub fn run() -> Row {
     row(&[
@@ -174,10 +183,12 @@ pub fn reader() -> Reader {
     Reader {
         replies: std::collections::VecDeque::from([
             Ok(vec![progress::metadata_with("f", "2026-11-14T00:00:00Z")]),
+            Ok(vec![progress::member("192.0.2.9")]),
             Ok(catalog()),
             Ok(vec![state()]),
             Ok(vec![run()]),
             Ok(vec![progress::metadata_with("f", "2026-11-14T00:00:00Z")]),
+            Ok(vec![progress::member("192.0.2.9")]),
             Ok(catalog()),
         ]),
         ..Default::default()

@@ -427,7 +427,9 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
                 if matches!(read.route, Route::MaintenanceProgress) { Mode::Retained } else { Mode::CurrentWork };
             progress::capture(session, (HOST, PORT), 42, Some(seen.origin()), &budget, mode, grammar).await.map(drop)
         }
-        Route::Jobs => jobs::capture_with_objectives(session, HOST, PORT, &budget, &Default::default()).await.map(drop),
+        Route::Jobs => {
+            jobs::capture_with_objectives(session, HOST, PORT, &budget, &Default::default(), None, None).await.map(drop)
+        }
         Route::Blocking => {
             let selection = locks::BlockingSelection {
                 origin: seen.origin(),
@@ -550,8 +552,8 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
             }
             Route::Snapshot(Statements) => 7,
             Route::Activity | Route::CurrentRequestWork => 8,
-            Route::ReadableSecondaryRecovery | Route::Jobs => 9,
-            Route::MaintenanceProgress => 11,
+            Route::ReadableSecondaryRecovery => 9,
+            Route::MaintenanceProgress | Route::Jobs => 11,
             Route::TransactionMetadata => 12,
             Route::Blocking => 27,
             Route::Snapshot(_) => {

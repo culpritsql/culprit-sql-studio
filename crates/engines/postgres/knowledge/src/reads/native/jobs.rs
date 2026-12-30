@@ -1,23 +1,28 @@
 //! One installed-view acquisition for scans and retained job diagnostics. No job or policy is executed.
 #[cfg(test)]
 use super::Row;
-use super::{QueryRead, invalid, metadata};
-use crate::reads::recipes::TELEMETRY;
+use super::{QueryRead, invalid, local_context, metadata};
+use crate::reads::recipes::{Releases, TELEMETRY, check_release};
 #[cfg(test)]
 use crate::timescale::jobs::evidence::{
-    SchedulerRow, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRunVisibility,
-    TimescaleJobState, TimescaleJobTimestamp, TimescaleJobViewCapability,
+    TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRunVisibility, TimescaleJobState,
+    TimescaleJobTimestamp, TimescaleJobViewCapability,
 };
 use crate::timescale::jobs::{
+    JOB_RUNS,
     acquisition::{JobRead, JobRow, JobValue},
     evidence::{
-        self, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_OBSERVATIONS,
-        TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+        self, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_OBSERVATIONS, SchedulerRow,
+        TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobPoint,
         TimescaleJobRunWindow, TimescaleJobViewKind, TimescaleJobViewState, TimescaleMaterializationObjective,
     },
 };
-use culprit_model::{Result, StateSourceCoverage, error::DeclaredRight};
-use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
+use culprit_model::{
+    Result, StateSourceCoverage,
+    coverage::HiddenRows,
+    error::{DeclaredRight, Held},
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, text_query::ReadBinding};
 
 #[cfg(test)]
 use std::collections::BTreeMap;
@@ -30,7 +35,7 @@ pub(in crate::reads) use sql::statements;
 
 pub(crate) const MAX_JOB_STATE_ROWS: u32 = 256;
 pub(crate) const MAX_JOB_RUN_ROWS: u32 = 256;
-// Eight native statements suffice normally. Reserve the ninth for public configuration if
+// Ten native statements suffice normally. Reserve the eleventh for public configuration if
 // privileges on the optional materialization tables change after discovery.
 pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
     max_snapshot_rows: MAX_TIMESCALE_JOB_OBSERVATIONS as u32,
@@ -38,7 +43,7 @@ pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
     page_bytes: 512 * 1024,
     total_bytes: 4 * 1024 * 1024,
     max_pages: 16,
-    max_queries: 9,
+    max_queries: 11,
     ..TELEMETRY
 };
 
@@ -53,18 +58,35 @@ pub async fn capture_with_objectives<R: QueryRead>(
     port: u16,
     budget: &CollectionBudget,
     freshness: &crate::reads::freshness::FreshnessObjectives,
+    profile: Option<&dyn ReadBinding>,
+    approved: Option<Releases>,
 ) -> Result<JobRead> {
     budget.validate()?;
+    if let Some(profile) = profile {
+        profile.ensure_active()?;
+    }
     let before = metadata::activity(reader, host, port).await?;
+    check_release(approved, before.version)?;
+    let owner = local_context::Context::observe(reader, &before).await?;
+    if let Some(profile) = profile {
+        let owner = owner.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
+        profile.bind_native(&owner.read_context()?, reader.connection_generation())?;
+    }
     let database_oid = before.database_oid_string();
     let (catalog, materialization_catalog) = discovery::read(reader, &database_oid, &before.at).await?;
     let mut observations = Vec::new();
     let mut sources = Vec::new();
     let state_limit = budget.max_snapshot_rows.min(MAX_JOB_STATE_ROWS);
     let states = read_states(reader, &catalog, state_limit, &mut observations).await?;
+    let metadata = catalog.metadata(None);
+    let shows = |row: &JobRow| match row.scheduler_point() {
+        Some((_, _, TimescaleJobPoint::State(state))) => metadata.shows_runs_of(state),
+        _ => true,
+    };
+    let shown = states.complete_scope && observations.iter().all(shows);
     sources.push(states);
     let remaining = budget.max_snapshot_rows.saturating_sub(observations.len() as u32).min(MAX_JOB_RUN_ROWS);
-    sources.push(read_runs(reader, &catalog, remaining, &mut observations).await?);
+    sources.push(read_runs(reader, &catalog, shown, remaining, &mut observations).await?);
     let remaining =
         budget.max_snapshot_rows.saturating_sub(observations.len() as u32).min(MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS);
     sources.push(
@@ -81,10 +103,7 @@ pub async fn capture_with_objectives<R: QueryRead>(
         )
         .await?,
     );
-    let after = metadata::activity(reader, host, port).await?;
-    if !before.same_activity_source(&after) || before.full_visibility != after.full_visibility {
-        return Err(CollectionStop::SourceChanged.error());
-    }
+    let completion = local_context::complete(reader, host, port, &before, owner.as_ref()).await?;
     let (final_catalog, final_materialization_catalog) = discovery::read(reader, &database_oid, &before.at).await?;
     if catalog != final_catalog {
         return Err(CollectionStop::SourceChanged.error());
@@ -94,16 +113,13 @@ pub async fn capture_with_objectives<R: QueryRead>(
             observation.forget_materialization()?;
         }
     }
-    let database_writable = Some(before.writable_role());
+    let context = completion.context;
+    if let Some(profile) = profile {
+        profile.verify_final(&context, reader.connection_generation())?;
+    }
     let snapshot = evidence::TimescaleJobsSnapshot {
-        context: NativeReadContext {
-            target: before.database.into(),
-            partition: SourcePartition::Target,
-            observed_from: before.at,
-            observed_until: after.at,
-            database_writable,
-        },
-        metadata: catalog.metadata(database_writable),
+        metadata: catalog.metadata(context.database_writable),
+        context,
         sources,
         observations,
     };
@@ -147,6 +163,7 @@ async fn read_states<R: QueryRead>(
 async fn read_runs<R: QueryRead>(
     reader: &mut R,
     catalog: &Discovery,
+    shown: bool,
     limit: u32,
     output: &mut Vec<JobRow>,
 ) -> Result<StateSourceCoverage> {
@@ -172,8 +189,9 @@ async fn read_runs<R: QueryRead>(
         let point = decode::run(row, position as u32 + 1, catalog.procedure_origin())?;
         output.push(JobRow::new(JobValue::Run(Box::new(point)))?);
     }
-    // Public history is retention-, logging- and owner-filtered even when this selected response drained.
-    let mut coverage = StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), count, false);
+    let hidden = HiddenRows::of(JOB_RUNS.needs, &[], |_| if shown { Held::Yes } else { Held::No });
+    let mut coverage =
+        StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), count, !truncated).without_hidden(hidden);
     if truncated {
         coverage.stopped = Some(CollectionStop::RowLimit);
     }
@@ -190,7 +208,7 @@ fn exhausted(source: &str) -> StateSourceCoverage {
 pub mod test_support;
 #[cfg(test)]
 async fn capture<R: QueryRead>(reader: &mut R, host: &str, port: u16, budget: &CollectionBudget) -> Result<JobRead> {
-    capture_with_objectives(reader, host, port, budget, &Default::default()).await
+    capture_with_objectives(reader, host, port, budget, &Default::default(), None, None).await
 }
 
 #[cfg(test)]

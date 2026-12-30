@@ -55,8 +55,13 @@ impl PostgresProvider {
     ) -> Result<ProgressReader> {
         ProgressReader::new(self.connector.clone(), mode, origin, budget, guard, approved)
     }
-    pub fn read_jobs(&self, budget: CollectionBudget) -> JobReader {
-        jobs::JobReader::new(self.connector.clone(), budget, self.freshness.clone())
+    pub fn read_jobs(
+        &self,
+        budget: CollectionBudget,
+        guard: Option<NativeProfileGuard>,
+        approved: Option<Releases>,
+    ) -> JobReader {
+        jobs::JobReader::new(self.connector.clone(), budget, self.freshness.clone(), guard, approved)
     }
     pub fn read_focused<Q>(
         &self,
