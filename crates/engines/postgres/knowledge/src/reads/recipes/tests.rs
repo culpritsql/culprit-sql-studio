@@ -600,8 +600,9 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
             Route::Snapshot(Cleanup) => {
                 // One row says what the read covers.
                 assert_eq!(read.limit.max_snapshot_rows as usize, crate::retention::MAX_RETENTION_HOLDERS + 1);
-                continue;
+                8
             }
+            Route::Snapshot(Operational | InstanceOperational | Replication) => 8,
             Route::Snapshot(_) => {
                 assert_eq!(read.limit, CollectionBudget::upper_limits());
                 continue;
@@ -648,7 +649,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
 #[test]
 fn a_read_without_a_policy_is_approved_for_no_release() {
     assert_eq!(approved("postgres.transaction-metadata"), &[16, 17, 18]);
-    for read in ["postgres.sequences", "postgres.unknown"] {
+    for read in ["postgres.columns", "postgres.unknown"] {
         assert!(approved(read).is_empty(), "{read}");
     }
 }

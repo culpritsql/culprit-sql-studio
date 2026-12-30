@@ -129,12 +129,8 @@ async fn real_streaming_sender_receiver_and_slot_share_native_identity_across_sc
                         .all(|counter| counter.reset == culprit_model::time::ResetMarker::Unknown)
                 );
             }
-            assert!(
-                crate::postgres::recipes::declarations()
-                    .iter()
-                    .any(|recipe| recipe.id == "postgres.replication"
-                        && recipe.admission == RecipeAdmission::Unqualified)
-            );
+            assert!(crate::postgres::recipes::declarations().iter().any(|recipe| recipe.id == "postgres.replication"
+                && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))));
         }
         .boxed_local()
     })

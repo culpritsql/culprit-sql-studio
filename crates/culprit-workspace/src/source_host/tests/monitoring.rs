@@ -1314,7 +1314,7 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
 
 #[cfg(feature = "postgres")]
 #[test]
-fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disabled_statement_counters() {
+fn standard_builtin_pg_profile_selectors_enroll_every_approved_baseline_of_a_database() {
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
     config.inventory.targets[0].schedules.clear();
@@ -1355,7 +1355,11 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
         enrolled,
         [
             "postgres.activity",
+            "postgres.cleanup",
             "postgres.indexes",
+            "postgres.operational",
+            "postgres.replication",
+            "postgres.sequences",
             "postgres.settings",
             "postgres.statement-counters",
             "postgres.tables"

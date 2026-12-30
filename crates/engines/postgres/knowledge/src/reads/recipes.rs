@@ -162,9 +162,16 @@ macro_rules! recipes {
 }
 
 const PAGES: CollectionBudget = CollectionBudget::upper_limits();
+/// A short list that a schedule reads. On PostgreSQL 14 to 18 none of them took more than 0.3 s in all.
+const SHORT_LIST: CollectionBudget = CollectionBudget {
+    statement_timeout_ms: TELEMETRY.statement_timeout_ms,
+    total_timeout_ms: TELEMETRY.total_timeout_ms,
+    max_queries: 8,
+    ..PAGES
+};
 /// The row that says what the read covers, and as many holders as one answer can have.
 const CLEANUP: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: MAX_RETENTION_HOLDERS as u32 + 1, ..CollectionBudget::upper_limits() };
+    CollectionBudget { max_snapshot_rows: MAX_RETENTION_HOLDERS as u32 + 1, ..SHORT_LIST };
 
 // Recipe ID and version, purpose, subject, read, the releases that the built-in safety policy covers, budget, rights, statements.
 recipes! {
@@ -177,14 +184,14 @@ recipes! {
     "postgres.blocking", 9, Investigation, Database, [Route::Blocking], measured::EVERY, native::activity::blocking::capture::LIMIT, ALL_STATS, statements::blocking;
     "postgres.statement-counters", 5, Baseline, Database, [Route::Snapshot(Statements)], measured::EVERY, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
     "postgres.statement-definitions", 3, Investigation, Database, [Route::Snapshot(Definitions)], measured::NONE, paged::DEFINITIONS_LIMIT, ALL_STATS, paged::statements;
-    "postgres.operational", 3, Baseline, Database, [Route::Snapshot(Operational)], measured::NONE, PAGES, OPEN, paged::statements;
-    "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], measured::NONE, PAGES, ALL_STATS, paged::statements;
+    "postgres.operational", 3, Baseline, Database, [Route::Snapshot(Operational)], measured::EVERY, SHORT_LIST, OPEN, paged::statements;
+    "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], measured::EVERY, SHORT_LIST, ALL_STATS, paged::statements;
     "postgres.settings", 3, Baseline, Database, [Route::Snapshot(Settings)], measured::EVERY, paged::SETTINGS_LIMIT, OPEN, paged::statements;
     "postgres.tables", 4, Baseline, Database, [Route::Snapshot(Tables)], measured::EVERY, paged::CATALOG_LIMIT, OPEN, paged::statements;
     "postgres.indexes", 4, Baseline, Database, [Route::Snapshot(Indexes)], measured::EVERY, paged::CATALOG_LIMIT, ALL_STATS, paged::statements;
-    "postgres.replication", 2, Baseline, Database, [Route::Snapshot(Replication)], measured::NONE, PAGES, ALL_STATS, paged::statements;
-    "postgres.sequences", 2, Baseline, Database, [Route::Snapshot(Sequences)], measured::NONE, paged::SEQUENCES_LIMIT, SEQUENCES, paged::statements;
-    "postgres.cleanup", 2, Baseline, Database, [Route::Snapshot(Cleanup)], measured::NONE, CLEANUP, ALL_STATS, paged::statements;
+    "postgres.replication", 2, Baseline, Database, [Route::Snapshot(Replication)], measured::EVERY, SHORT_LIST, ALL_STATS, paged::statements;
+    "postgres.sequences", 2, Baseline, Database, [Route::Snapshot(Sequences)], measured::EVERY, paged::SEQUENCES_LIMIT, SEQUENCES, paged::statements;
+    "postgres.cleanup", 2, Baseline, Database, [Route::Snapshot(Cleanup)], measured::EVERY, CLEANUP, ALL_STATS, paged::statements;
     "postgres.columns", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Columns))], measured::NONE, PAGES, OPEN, paged::statements;
     "postgres.foreign-keys", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::ForeignKeys))], measured::NONE, PAGES, OPEN, paged::statements;
     // Only a scan asks for the unvalidated constraints alone.

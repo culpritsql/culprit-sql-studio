@@ -38,7 +38,7 @@ fn only_the_exact_reader_policies_are_source_validated_and_neither_is_measured()
                     ))
                 }
                 "version" => changed.version += 1,
-                "recipe" => changed.recipe_id = "postgres.timescale-jobs".into(),
+                "recipe" => changed.recipe_id = "postgres.columns".into(),
                 _ => unreachable!(),
             }
             assert!(!verify(&changed).unwrap(), "{fault}");

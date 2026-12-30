@@ -225,6 +225,15 @@ fn reader_for(
         active,
     )
 }
+/// What a collector in Standard uses. It keeps the server that the read finds first.
+fn builtin_profile(read: &str, request: &CollectionRequest) -> culprit_read::NativeProfileGuard {
+    let recipe = declarations().into_iter().find(|recipe| recipe.id == read).unwrap();
+    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!("{read} has no policy") };
+    let route = culprit_model::plan::digest(b"saved route");
+    let budget = request.budget.clone();
+    let admission = crate::SourceProfileAdmission::for_builtin(route, *policy, None, budget, || true).unwrap();
+    admission.open_guard(request).unwrap()
+}
 async fn read_all(source: &mut impl CaptureSource<BuiltinCaptureFiles>) -> Result<Vec<TelemetryRecord>> {
     read_stream(source, TelemetryStream::SettingObservations).await
 }
@@ -541,6 +550,7 @@ async fn a_tighter_row_cap_never_passes_the_first_settings_off_as_all_of_them() 
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
+mod scheduled_lists;
 mod statement_counters;
 mod stream;
 

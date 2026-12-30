@@ -1,6 +1,7 @@
 //! Source-neutral native acceptance reuses the SAME Outbox/archive EOF and installed Gold synthesis owners.
 use super::*;
 use crate::{NewConnection, secrets::Memory};
+use culprit_collector_host::fleet::enrollment::SEQUENCES_PERIOD_SECONDS;
 use culprit_model::{AuthKind, Environment};
 use culprit_protocol::{FleetCollectionEvent, collector_fleet::MonitoringPolicy, connection::ConnectionSpec};
 use std::{path::Path, sync::Arc, time::Duration};
@@ -59,6 +60,7 @@ pub(super) fn default_period(schedule: &str) -> u32 {
     match schedule.split_once('.') {
         Some((_, "activity" | "deadlock-history")) => MIN_ACTIVITY_POLL_SECONDS,
         Some((_, "tables" | "indexes")) => CATALOG_PERIOD_SECONDS,
+        Some((_, "sequences")) => SEQUENCES_PERIOD_SECONDS,
         _ => STANDARD_PERIOD_SECONDS,
     }
 }

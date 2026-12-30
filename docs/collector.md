@@ -1371,13 +1371,31 @@ another release is refused, and the refusal names these:
 | `postgres.current-request-work` | yes | yes | yes | yes | yes |
 | `postgres.blocking` | yes | yes | yes | yes | yes |
 | `postgres.statement-counters` | yes | yes | yes | yes | yes |
+| `postgres.operational` | yes | yes | yes | yes | yes |
+| `postgres.instance-operational` | yes | yes | yes | yes | yes |
 | `postgres.settings` | yes | yes | yes | yes | yes |
 | `postgres.tables` | yes | yes | yes | yes | yes |
 | `postgres.indexes` | yes | yes | yes | yes | yes |
+| `postgres.replication` | yes | yes | yes | yes | yes |
+| `postgres.sequences` | yes | yes | yes | yes | yes |
+| `postgres.cleanup` | yes | yes | yes | yes | yes |
 
 Two reads leave out older releases. `postgres.readable-secondary-recovery` needs `stats_fetch_consistency`, which came
 with PostgreSQL 15, and it hasn't been run on 15 to 17 yet. `postgres.transaction-metadata` needs
 `pg_stat_get_backend_subxact` from PostgreSQL 16.
+
+Those that were measured last cost a server this much, at most. The smallest server had 100 tables and the largest 20,000,
+and a read that the server had to answer from its disk counts too:
+
+| Read | Processor time | Time in all |
+|---|---|---|
+| `postgres.sequences` | 1.9 s | 4 s |
+| `postgres.cleanup` | 0.05 s | 0.3 s |
+| `postgres.replication` | 0.05 s | 0.05 s |
+| `postgres.operational` | 0.05 s | 0.1 s |
+| `postgres.instance-operational` | 0.05 s | 0.1 s |
+
+Only `postgres.sequences` needs that much because of the tables, and the collector reads it once an hour.
 
 `postgres.statement-counters` needs version 1.9, 1.10, 1.11 or 1.12 of `pg_stat_statements` with all of its columns.
 PostgreSQL 14 to 18 bring one of these, and an upgraded server that still has an older one of them is read as well.
