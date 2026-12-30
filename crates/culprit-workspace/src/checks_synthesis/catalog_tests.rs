@@ -1499,26 +1499,29 @@ fn work_mem(kilobytes: &str) -> PostgresSetting<'_> {
     ("work_mem", MeasurementScope::Session, kilobytes)
 }
 
+fn a_postgres_server() -> SourcePartition {
+    use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
+    let member = SharedResourceIdentity {
+        engine: engine_ids::POSTGRES,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("pg_control_system"),
+        native: NativeIdentity::new("pg-sys-1"),
+    };
+    SourcePartition::InstanceLocal { member: Some(member), epoch: Some("boot-1".into()) }
+}
+
 async fn postgres_setting(
-    target: CollectionTarget,
+    (target, partition): (CollectionTarget, SourcePartition),
     seq: u64,
     from: &str,
     until: &str,
     (name, scope, kilobytes): PostgresSetting<'_>,
 ) -> EvidenceCapture {
     use culprit_core::telemetry::*;
-    use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
     use culprit_protocol::NativeReadContext;
-    let pg_member = SharedResourceIdentity {
-        engine: engine_ids::POSTGRES,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("pg_control_system"),
-        native: NativeIdentity::new("pg-sys-1"),
-    };
-    let pg_part = SourcePartition::InstanceLocal { member: Some(pg_member), epoch: Some("boot-1".into()) };
     let exec = NativeReadContext {
         target: target.clone(),
-        partition: pg_part,
+        partition,
         observed_from: from.into(),
         observed_until: until.into(),
         database_writable: Some(true),
@@ -1575,9 +1578,10 @@ async fn evaluated_settings_and_job_runs_share_one_order_without_losing_an_empty
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.incarnation = Some("16384".into());
     let jobs = capture(source, records, 875, "2026-11-15T12:00:02Z", EvidenceFamily::OperationalSamples).await;
-    let target = &jobs.source().target;
+    // The settings of the same server. Those of another one say nothing about these jobs.
+    let server = &(jobs.source().target.clone(), jobs.source().partition.clone());
     let read =
-        async |seq, from, until, value| postgres_setting(target.clone(), seq, from, until, work_mem(value)).await;
+        async |seq, from, until, value| postgres_setting(server.clone(), seq, from, until, work_mem(value)).await;
     let earlier = read(876, "2026-11-15T10:00:00Z", "2026-11-15T10:00:01Z", "4096").await;
     for (value, changed) in [("16384", true), ("4096", false)] {
         let later = read(877, "2026-11-15T11:00:00Z", "2026-11-15T11:00:01Z", value).await;
@@ -1623,8 +1627,9 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
 
     // 1. PostgreSQL SnapshotAcquisition Settings comparison + companion CatalogContext
     let pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "pg.example.invalid", 5432, None);
-    let read =
-        async |seq, from, until, setting| postgres_setting(pg_db.clone().into(), seq, from, until, setting).await;
+    let read = async |seq, from, until, setting| {
+        postgres_setting((pg_db.clone().into(), a_postgres_server()), seq, from, until, setting).await
+    };
     let pg_s1 = read(400, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z", work_mem("4096")).await;
     let pg_s2 = read(401, "2020-01-01T11:00:00Z", "2020-01-01T11:00:01Z", work_mem("16384")).await;
     let pg_gold = policy().synthesize_captures(&pg_s2, &[&pg_s1], "2020-01-01T12:02:00Z", &display()).unwrap();

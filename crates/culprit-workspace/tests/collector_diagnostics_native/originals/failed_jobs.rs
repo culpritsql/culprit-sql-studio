@@ -15,7 +15,8 @@ use culprit_mssql::agent_jobs::{HISTORY, JOBS};
 use culprit_postgres_knowledge::{
     facts::PostgresFact,
     timescale::jobs::evidence::{
-        TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobLastRun, TimescaleJobTimestamp,
+        TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobLastRun, TimescaleJobRunVisibility,
+        TimescaleJobTimestamp,
     },
 };
 use std::collections::BTreeMap;
@@ -315,6 +316,11 @@ fn without_runs(failure: (u32, u32), last_good: Option<(u32, u32)>, day: u32, ho
     let (mut source, mut rows) = timescale(&[], last_good, day, hour);
     let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!("one server") };
     *epoch = Some(digest(started.as_bytes()));
+    let SourceObservation::Snapshot { scope: Some(scope), .. } = &mut source.observation else { panic!("a scope") };
+    let EngineFact::Postgres(PostgresFact::TimescaleJobsScope { metadata }) = scope else {
+        panic!("the scope of the jobs")
+    };
+    metadata.run_visibility = TimescaleJobRunVisibility::JobOwners;
     for record in &mut rows {
         let TelemetryRecord::Operational(row) = record else { panic!("a row of the read") };
         let ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobState(job))) = &mut row.body else {
