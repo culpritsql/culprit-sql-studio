@@ -69,6 +69,7 @@ async fn fail(outbox: &mut Outbox, server: &str) {
         timestamp: Some(at.into()),
         timestamp_utc: MssqlExtendedEventObservation::qualified_timestamp(at),
         event_sequence: None,
+        is_told_elsewhere: false,
         session_id: Some("61".into()),
         request_id: None,
         transaction_id: None,

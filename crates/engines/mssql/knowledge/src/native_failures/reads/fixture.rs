@@ -109,10 +109,22 @@ pub fn recorded_files() -> Answers {
 
 /// A database whose own event session kept one failure in its memory.
 pub fn recorded_ring() -> Answers {
+    ring_with(&recorded_error())
+}
+
+/// A database that also has the session for the history of its deadlocks.
+pub fn recorded_ring_with_a_deadlock() -> Answers {
+    use crate::deadlock_history::reads::database::fixture::{configuration, recorded_event};
+    let mut answers = ring_with(&recorded_event());
+    answers.push((&["AS session_key"], vec![configuration()]));
+    answers
+}
+
+fn ring_with(event: &str) -> Answers {
     let session = [("generation", Val::Text("2020-01-01T05:55:00.0000000".into()))];
     let ring = [("observed_until", Val::Text("2020-01-01T06:00:00Z".into()))];
     vec![
         (&["AS generation"], vec![replace(&database_session(), &session)]),
-        (&["AS target_xml"], vec![replace(&ring_of(&recorded_error()), &ring)]),
+        (&["AS target_xml"], vec![replace(&ring_of(event), &ring)]),
     ]
 }

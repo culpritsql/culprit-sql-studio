@@ -234,6 +234,7 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
         timestamp: Some("2026-10-25T03:30:00".into()),
         timestamp_utc: None,
         event_sequence: None,
+        is_told_elsewhere: false,
         session_id: Some("59".into()),
         request_id: None,
         transaction_id: None,

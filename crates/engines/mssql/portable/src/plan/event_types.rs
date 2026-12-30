@@ -72,6 +72,10 @@ pub struct MssqlExtendedEventObservation {
     pub client: Option<ActivityClient>,
     /// The event's captured sql_text action, not the statement that acquired a resource or caused this event.
     pub statement: DefinitionPayload,
+    /// Another record of the same deadlock opens the incident: its graph, or the deadlock history of the same server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub is_told_elsewhere: bool,
 }
 impl culprit_model::native_failures::NativeFailureEvent for MssqlExtendedEventObservation {
     fn position(&self) -> u32 {
@@ -86,6 +90,13 @@ impl culprit_model::native_failures::NativeFailureEvent for MssqlExtendedEventOb
 }
 
 impl MssqlExtendedEventObservation {
+    /// The error of the session whose work the server ended.
+    pub fn is_deadlock_error(&self) -> bool {
+        matches!(self.kind, MssqlExtendedEventKind::ErrorReported { number: 1205, .. })
+    }
+    pub fn is_deadlock_graph(&self) -> bool {
+        matches!(self.kind, MssqlExtendedEventKind::DeadlockReport { .. })
+    }
     pub fn qualified_timestamp(value: &str) -> Option<String> {
         canonical_time(value).ok()
     }
@@ -135,9 +146,10 @@ impl MssqlExtendedEventObservation {
             database,
             client,
             statement,
+            is_told_elsewhere,
         } = self;
         public((position, kind, timestamp, timestamp_utc, event_sequence, session_id, request_id, transaction_id));
-        public((database_id, database));
+        public((database_id, database, is_told_elsewhere));
         statement.redact_for_grammar(&crate::GRAMMAR);
         if let Some(client) = client {
             client.hide_secrets();

@@ -2,9 +2,10 @@
 //! `culprit_events` ring buffers. Never queries `sys.dm_xe_session_targets` on server sessions, never touches Azure's
 //! internal `dl` session, and never starts or alters an Extended Events session.
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::deadlock_history::reads::database as deadlock_session;
 use crate::event_files::{self, FILES, FilePlace, KeptPlace};
 use crate::native_failures::extended_events::{
-    ExtendedEventsFrame, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,
+    ExtendedEventsFrame, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot, mark_deadlocks,
 };
 use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, INSTANCE_RESOURCE_EDITIONS};
 #[cfg(any(test, feature = "native-test-support"))]
@@ -117,13 +118,19 @@ impl DeclaredRecipe for DatabaseNativeFailures {
         sql: DeclaredSql {
             admission: Admission::State(&[Owner::AzureIdentity]),
             statements: |_, _| {
-                Ok(vec![PLATFORM_EDITION.to_owned(), DATABASE_CONFIGURATION.to_owned(), database_target_sql()])
+                let deadlocks = deadlock_session::CONFIGURATION;
+                Ok(vec![
+                    PLATFORM_EDITION.to_owned(),
+                    DATABASE_CONFIGURATION.to_owned(),
+                    database_target_sql(),
+                    deadlocks.to_owned(),
+                ])
             },
         },
     };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
-        vec![fixture::recorded_ring()]
+        vec![fixture::recorded_ring(), fixture::recorded_ring_with_a_deadlock()]
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
@@ -591,6 +598,8 @@ impl SystemHealthEventTarget {
                 None => has_row_gap = true,
             }
         }
+        // `mssql.system-health-deadlocks` reads the same files.
+        mark_deadlocks(&mut observations, true, true);
         let truncated = unread.is_some();
         let is_filtered = !self.covers_unfiltered_event_set();
         let complete_scope = !truncated && !has_row_gap && !is_filtered;
@@ -819,6 +828,11 @@ pub async fn read_database_session<R: SqlServerSession>(
     let unread = oldest.filter(|_| left_out > 0).map(|time| UnreadLog::Before { time });
     for (position, row) in observations.iter_mut().enumerate() {
         row.position = crate::row::narrow::<u32>(position)?;
+    }
+    if observations.iter().any(|event| event.is_deadlock_graph() || event.is_deadlock_error()) {
+        // The session `culprit_deadlocks` is optional too, and only one that Culprit can read has them.
+        let history_has_them = matches!(deadlock_session::ConfiguredSession::probe(io).await, Ok(Some(_)));
+        mark_deadlocks(&mut observations, history_has_them, has_deadlock_report && !has_event_predicate);
     }
     let is_filtered = !(has_error_reported && has_attention && has_deadlock_report) || has_event_predicate;
     let complete_scope = parsed.stopped.is_none() && has_every_event && left_out == 0 && !is_filtered;

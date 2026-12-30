@@ -172,6 +172,7 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
         timestamp: Some("2020-01-01T12:00:00.1234567Z".into()),
         timestamp_utc: Some("2020-01-01T12:00:00.123456700Z".into()),
         event_sequence: Some(u64::MAX.to_string()),
+        is_told_elsewhere: false,
         session_id: Some("59".into()),
         request_id: None,
         transaction_id: Some("0".into()),

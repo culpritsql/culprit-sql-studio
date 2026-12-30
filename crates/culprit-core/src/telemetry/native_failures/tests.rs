@@ -282,6 +282,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
         timestamp: Some("2026-11-13T12:00:00Z".into()),
         timestamp_utc: MssqlExtendedEventObservation::qualified_timestamp("2026-11-13T12:00:00Z"),
         event_sequence: None,
+        is_told_elsewhere: false,
         session_id: None,
         request_id: None,
         transaction_id: None,

@@ -56,11 +56,15 @@ pub fn target_xml(xml: &str) -> NativeRow {
     ])
 }
 
-/// A ring with one deadlock, half a minute before the recording's clock.
-pub fn recorded() -> Answers {
-    let event = event(1)
+/// A deadlock half a minute before the recording's clock.
+pub fn recorded_event() -> String {
+    event(1)
         .replace("2020-01-01T06:00:30.1533333Z", "2020-01-01T05:59:30.1533333Z")
-        .replace("private-deadlock-canary", CUSTOMER_VALUE);
+        .replace("private-deadlock-canary", CUSTOMER_VALUE)
+}
+
+/// A ring with one deadlock.
+pub fn recorded() -> Answers {
     let server = NativeRow::of(&[
         ("edition", Val::Int(5)),
         ("db", Val::Text("shop".into())),
@@ -69,6 +73,6 @@ pub fn recorded() -> Answers {
     vec![
         (&[native::SERVER], vec![server]),
         (&["AS session_key"], vec![configuration()]),
-        (&["AS target_xml"], vec![target(&[event])]),
+        (&["AS target_xml"], vec![target(&[recorded_event()])]),
     ]
 }

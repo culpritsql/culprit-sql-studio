@@ -61,8 +61,12 @@ pub fn permits_unidentified_member(target: &CollectionTarget, partition: &Source
 const FIRST_NUMBER_OF_AN_APPLICATION: u32 = 50_000;
 
 /// Whether this event is a trouble, and whether one of its kind is enough for an incident. `None` for an error that the
-/// application handled, and for one that says something about a statement and nothing about the server.
+/// application handled, for one that says something about a statement and nothing about the server, and for a deadlock that
+/// another record tells about.
 pub fn incident_weight(row: &MssqlExtendedEventObservation) -> Option<FailureWeight> {
+    if row.is_told_elsewhere {
+        return None;
+    }
     let (number, severity) = match row.kind {
         MssqlExtendedEventKind::DeadlockReport { .. } => return Some(deadlock(row)),
         // The client gave up: it was cancelled, or its own limit was over.
@@ -134,6 +138,15 @@ fn deadlock(row: &MssqlExtendedEventObservation) -> FailureWeight {
         error: "1205".into(),
         only_at: Some(moment(row).mark),
     })
+}
+
+/// Each deadlock opens one incident. The deadlock history has the graph and names both sides, so it comes first. Then comes
+/// the graph in this log, and at last the error of the session that lost its work.
+pub fn mark_deadlocks(events: &mut [MssqlExtendedEventObservation], history_has_them: bool, log_has_graphs: bool) {
+    for event in events {
+        event.is_told_elsewhere = history_has_them && event.is_deadlock_graph()
+            || (history_has_them || log_has_graphs) && event.is_deadlock_error();
+    }
 }
 
 /// When the server recorded the event. Its place in a read is another one each time.
@@ -361,6 +374,7 @@ mod tests {
             timestamp: Some("2026-10-25T03:30:00".into()),
             timestamp_utc: None,
             event_sequence: None,
+            is_told_elsewhere: false,
             session_id: Some("59".into()),
             request_id: Some("0".into()),
             transaction_id: None,
@@ -447,6 +461,30 @@ mod tests {
         }
         assert_eq!(weight(MssqlExtendedEventKind::DeadlockReport { graphs: 1 }), Some(true));
         assert_eq!(weight(MssqlExtendedEventKind::Attention { native_duration: None }), Some(false));
+    }
+
+    #[test]
+    fn a_deadlock_with_several_records_opens_one_incident() {
+        let error = MssqlExtendedEventKind::ErrorReported {
+            number: 1205,
+            severity: 13,
+            state: 51,
+            intercepted: None,
+            user_defined: None,
+        };
+        let kinds = [MssqlExtendedEventKind::DeadlockReport { graphs: 1 }, error];
+        let opens = |history_has_them, log_has_graphs| {
+            let mut events = kinds.clone().map(|kind| MssqlExtendedEventObservation { kind, ..event_row() });
+            mark_deadlocks(&mut events, history_has_them, log_has_graphs);
+            events.map(|event| incident_weight(&event).is_some())
+        };
+        assert_eq!(opens(true, true), [false, false], "the deadlock history opens it");
+        assert_eq!(opens(true, false), [false, false]);
+        assert_eq!(opens(false, true), [true, false], "the graph opens it");
+        assert_eq!(opens(false, false), [true, true], "nothing else tells about the error");
+        let mut others = [event_row()];
+        mark_deadlocks(&mut others, true, true);
+        assert!(incident_weight(&others[0]).is_some(), "only deadlocks have other records");
     }
 
     #[test]

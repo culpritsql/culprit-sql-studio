@@ -202,6 +202,57 @@ async fn a_long_statement_in_the_ring_of_a_database_costs_no_failure() {
     assert!(frame.complete_scope);
 }
 
+/// `mssql.system-health-deadlocks` reads the same files and opens the incident, with both sides.
+#[tokio::test]
+async fn a_deadlock_in_the_files_of_a_server_is_listed_and_opens_no_second_incident() {
+    use crate::{deadlock_history::reads::database::fixture::event, native_failures::extended_events::incident_weight};
+    let file = "/var/opt/mssql/log/system_health_0_100.xel";
+    let [graph_at, error_at, memory_at] =
+        ["1533333", "1600000", "1700000"].map(|at| format!("2020-01-01T06:00:30.{at}Z"));
+    let graph = event(1).replace("database_xml_deadlock_report", "xml_deadlock_report");
+    let (error, memory) = (error_xml(&error_at, 1205, 13, false), error_xml(&memory_at, 701, 17, false));
+    let events = [(&graph_at, &graph), (&error_at, &error), (&memory_at, &memory)];
+    let rows = events.map(|(at, xml)| xel_row(file, 512, at, xml)).into();
+    let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![newest_events(3)]), Ok(rows)]);
+    let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
+    let batch = target.failures(&mut io, room(10), &mut None).await.unwrap();
+    assert_eq!(batch.observations.len(), 3, "the report lists all of them");
+    let opens: Vec<_> = batch.observations.iter().map(|event| incident_weight(event).is_some()).collect();
+    assert_eq!(opens, [false, false, true]);
+}
+
+/// The session `culprit_deadlocks` is optional too, so its place is empty, taken by one that Culprit can't read, or good.
+#[tokio::test]
+async fn a_deadlock_of_a_database_opens_its_incident_once() {
+    use crate::deadlock_history::reads::database::fixture::{configuration, event};
+    use crate::native_failures::extended_events::incident_weight;
+    let lost = error_xml("2020-01-01T06:00:30.1600000Z", 1205, 13, false);
+    let ring = format!(
+        "<RingBufferTarget truncated=\"0\" eventCount=\"2\" droppedCount=\"0\">{}{lost}</RingBufferTarget>",
+        event(1)
+    );
+    let bytes = ("target_bytes", Val::Int(ring.len() as i64 * 2));
+    let ring = replace(&database_ring(), &[bytes, ("target_xml", Val::Text(ring))]);
+    let too_large = replace(&configuration(), &[("memory_kib", Val::Int(4_096))]);
+    let without_graphs = replace(&database_session(), &[("has_deadlock_report", Val::Int(0))]);
+    for (session, others, opens) in [
+        (database_session(), Ok(vec![configuration()]), [false, false]),
+        (database_session(), Ok(vec![]), [true, false]),
+        (database_session(), Ok(vec![too_large]), [true, false]),
+        (database_session(), Err(refusal(ErrorCode::PermissionDenied, 300)), [true, false]),
+        // Nothing says that this session records the graph of every deadlock.
+        (without_graphs, Ok(vec![]), [true, true]),
+    ] {
+        let mut io = FakeRead::new(vec![Ok(vec![azure_database()]), Ok(vec![session]), Ok(vec![ring.clone()]), others]);
+        let database = database_identity::read_azure(&mut io).await.unwrap();
+        let read = read_database_session(&mut io, &database, "azure.fixture.invalid", 1433, room(10)).await;
+        let events = read.unwrap().frame.observations;
+        assert_eq!(events.len(), 2, "the report lists both");
+        assert_eq!([0, 1].map(|at| incident_weight(&events[at]).is_some()), opens);
+        assert_eq!(io.calls.len(), 4);
+    }
+}
+
 #[tokio::test]
 async fn the_ring_of_a_database_keeps_its_newest_failures() {
     let budget = bounded_budget(&CollectionBudget::default());
