@@ -1,16 +1,31 @@
 //! What the tests of every engine ask a read of its table. So a new read needs no test for any of this.
 use super::RowsOfReads;
 use crate::{DefinitionFields, activity::ACTIVITY_TEXTS};
-use culprit_model::plan::DefinitionPayload;
+use culprit_model::{Error, plan::DefinitionPayload};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Debug,
+};
 
 #[ts_rs::writer]
 pub mod contracts;
 
 /// Every text of a customer in a recording has this value in it. The tests look for it where it must no longer be.
 pub const CUSTOMER_VALUE: &str = "value of a customer";
+
+/// A row of any form, as the host has it in its capture.
+pub struct PlayedRow<'a, Record> {
+    /// The archive finds the row again by it.
+    pub key: String,
+    pub record: &'a Record,
+    pub is_valid: bool,
+    /// Whether the archive takes the row.
+    pub is_kept: bool,
+    /// What an export and every report have of it. `None` if it can't be exported.
+    pub exported: Option<Record>,
+}
 
 /// Follows the rows of one read through all of its recordings.
 #[derive(Default)]
@@ -23,6 +38,58 @@ pub struct Promises {
 }
 
 impl Promises {
+    /// What holds for the rows of every read, also for those in the form that every engine has. `most` is how many rows the
+    /// read can have at most.
+    pub fn capture<Record: Serialize + DeserializeOwned>(
+        &mut self,
+        on: &str,
+        rows: Result<&[PlayedRow<'_, Record>], &Error>,
+        most: u32,
+    ) {
+        let mut broken = |what: String| self.broken.push(format!("{on}: {what}"));
+        let rows = match rows {
+            Ok(rows) => rows,
+            Err(error) => return broken(format!("its example can't be read: {error:?}")),
+        };
+        if rows.len() < most.min(2) as usize {
+            broken(format!("its example has to show how two rows differ, and has {}", rows.len()));
+        }
+        let mut keys = BTreeSet::new();
+        for row in rows {
+            if !keys.insert(&row.key) {
+                broken(format!("two rows have the key {:?}", row.key));
+            }
+            if !row.is_valid {
+                broken("its own row is invalid".into());
+            }
+            if !row.is_kept {
+                broken("the archive refuses its own row".into());
+            }
+            let saved = serde_json::to_value(row.record).unwrap();
+            let again = serde_json::from_value::<Record>(saved.clone());
+            if !again.is_ok_and(|again| serde_json::to_value(again).unwrap() == saved) {
+                broken("a saved row comes back as another one".into());
+            }
+            match row.exported.as_ref().map(|exported| serde_json::to_string(exported).unwrap()) {
+                None => broken("its row can't be exported".into()),
+                Some(shown) if shown.contains(CUSTOMER_VALUE) => {
+                    broken(format!("an exported row shows a customer's value: {shown}"));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// The declaration of a read names each statement that it can send, and no other one.
+    pub fn statements<Sql: Ord + Debug>(&mut self, read: &str, declared: &BTreeSet<Sql>, sent: &BTreeSet<Sql>) {
+        let sends =
+            sent.difference(declared).map(|sql| format!("{read} sends a statement that it doesn't declare: {sql:?}"));
+        self.broken.extend(sends);
+        let keeps =
+            declared.difference(sent).map(|sql| format!("{read} declares a statement that it never sends: {sql:?}"));
+        self.broken.extend(keeps);
+    }
+
     /// `recorded` are the texts that the host finds in the row, and `mask` is what it does with a row before anybody else
     /// gets it.
     pub fn keeps<Facts: RowsOfReads + Serialize + DeserializeOwned>(
