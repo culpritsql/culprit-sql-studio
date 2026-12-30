@@ -15,11 +15,12 @@
 //! of a hosted database and at nothing on a server of its own.
 //!
 //! No scheduled read waits for a busy server without an end. One that a load puts off goes out when it is
-//! [`PERIODS_PUT_OFF`] of its own periods late, whatever the load is then. That is so whichever read was refused, because
-//! the polls keep a rest going and the others never get a try. The read keeps its limits. So a server that is always busy
-//! still gets a read of every five minutes about every twenty minutes, and no incident stays unseen. A restart doesn't
-//! begin that anew, but only a refusal after it shows that the server is still busy. A question isn't sent that way, and a
-//! read that the server itself refuses rests like before.
+//! [`PERIODS_PUT_OFF`] of its own periods late, whatever the load is then. That is so whichever read was refused,
+//! because the polls keep a rest going and the others never get a try. It is also so if nobody was refused since the
+//! read was due: where no poll asks for the load, all reads rest up to 15 minutes after the last refusal. The read
+//! keeps its limits. So a server that is always busy still gets a read of every five minutes about every twenty
+//! minutes, and no incident stays unseen. A restart doesn't begin that anew, but only a refusal after it shows that the
+//! server is still busy. A question isn't sent that way, and a read that the server itself refuses rests like before.
 //!
 //! After an hour of load every read is late, and all of them at once would be the worst thing for such a server. So only
 //! one of a pool goes past a load: the one that is late by the most of its own periods. The next one waits until that one
@@ -218,6 +219,13 @@ impl Pressure {
     /// When a read was last refused for a load that this one waits for too.
     fn refused_at(&self, read: AskedRead<'_>) -> Duration {
         self.latest(read, |rest| rest.refused_at)
+    }
+
+    /// Until when this read rests because one was refused in this run, itself or another one. In all that time nobody has
+    /// to be refused again. A poll doesn't rest, it goes on asking.
+    fn rests_after_refusal_until(&self, read: AskedRead<'_>) -> Duration {
+        let makes_it_rest = |rest: &Rest| !read.is_poll && !rest.refused_at.is_zero();
+        self.latest(read, |rest| if makes_it_rest(rest) { rest.until } else { Duration::ZERO })
     }
 
     /// The server itself refused reads like this one, so it would only refuse the next one too.
@@ -669,9 +677,10 @@ impl<N> ScheduledJob<N> {
         if read.is_poll || self.measures { pressure.next_poll(read) } else { pressure.rests_until(read) }
     }
 
-    /// From when on it goes out although the load is still too high. None if no load has put it off since it was due. After
-    /// a restart it was due when the collector came back, and how late it was before that is saved. The time without a
-    /// collector doesn't count.
+    /// From when on it goes out although the load is still too high. None if no load has put it off since it was due. Its
+    /// periods begin when it was due, however long the others have rested by then, so a read that has only just become due
+    /// waits for them as well. After a restart it was due when the collector came back. How late it was before that is
+    /// saved, and counts once a read was refused again. The time without a collector doesn't count.
     pub(super) fn goes_anyway_at(&self, pressure: &Pressure) -> Option<Duration> {
         let read = self.asked();
         if !pressure.is_measured_high(read) {
@@ -679,8 +688,9 @@ impl<N> ScheduledJob<N> {
         }
         let late_by = if self.refused_at.max(pressure.refused_at(read)) > self.due {
             self.late_by
-        } else if pressure.unmeasured(read).next().is_some() {
-            // Perhaps no read looks at that load any more. Then nobody is refused, and nothing else would end this.
+        } else if pressure.rests_after_refusal_until(read) > self.due || pressure.unmeasured(read).next().is_some() {
+            // Nobody was refused since it was due, because all of them rest, or perhaps no read looks at that load any more.
+            // So nobody knows whether the server is still busy, and how late the read was before doesn't count.
             Duration::ZERO
         } else {
             return None;

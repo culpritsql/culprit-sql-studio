@@ -1167,28 +1167,41 @@ fn a_long_read_has_its_turn_wherever_the_rest_of_its_pool_ends_between_two_polls
     assert!(deadlocks <= 600, "a deadlock poll waited {deadlocks} seconds");
 }
 
-/// Otherwise it would have the next turn as well, and all others would wait for a minute each time.
+/// Otherwise it would have the next turn as well, and all others would wait for a minute each time. No poll asks for the load
+/// here, so all others rest up to 15 minutes without a new refusal. That doesn't hold them up any longer either.
 #[test]
 fn a_read_that_found_no_place_in_its_turn_lets_the_others_go_first() {
-    let mut fleet = FleetInventory { targets: (0..2).map(|index| pools::pool_member(index, "west")).collect() };
-    for snapshot in fleet.targets.iter_mut().flat_map(|target| target.schedules.iter_mut().skip(3)) {
-        snapshot.every_seconds = 300;
+    let of_pool = |(index, pool)| pools::pool_member(index, pool);
+    let mut fleet =
+        FleetInventory { targets: [(0, "west"), (1, "west"), (2, "north"), (3, "north")].map(of_pool).into() };
+    // Only the polls that wait for no load. The load puts off any other one, and then the time between them changes.
+    for target in &mut fleet.targets {
+        let is_busy = target.admission_group == "west";
+        let is_poll = |read: &FleetSchedule| matches!(read.collection, ScheduledCollection::Activity { .. });
+        target.schedules.retain(|read| is_poll(read) || is_busy && read.id != "deadlocks");
+        for snapshot in target.schedules.iter_mut().filter(|read| read.id.starts_with("snapshot")) {
+            snapshot.every_seconds = 300;
+        }
     }
-    // Its polls leave half a minute twice, and this one needs more than that at once.
-    fleet.targets[0].schedules[3].budget.total_timeout_ms = 31_000;
-    let long = fleet.targets[0].schedules[3].id.clone();
+    // These polls leave half a minute twice, and this one needs more than that at once.
+    let long = fleet.targets[0].schedules.iter_mut().find(|read| read.id.starts_with("snapshot")).unwrap();
+    long.budget.total_timeout_ms = 31_000;
+    let long = long.id.clone();
     let (mut scheduler, mut state) = initialize(&fleet);
-    for poll in scheduler.jobs.iter_mut().filter(|read| read.job.schedule.id == "deadlocks") {
+    for poll in scheduler.jobs.iter_mut().filter(|read| read.job.resource == "north") {
         poll.due += seconds(30);
     }
-    let (mut now, mut longest) = (0, 0.0_f64);
+    let mut now = 0;
     while now < 2 * 3_600 {
         now = next_start(&scheduler, now);
         let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
         assert!((&*job.target, &job.schedule.id) != ("0", &long), "it found a place at {now}, so this shows nothing");
         let read = &scheduler.jobs[scheduler.static_index(&job.key).unwrap()];
         let late = Moment::ago(read.late_by, read.due).age(seconds(now));
-        longest = longest.max(late.as_secs_f64() / f64::from(job.schedule.every_seconds));
+        let late = late.as_secs_f64() / f64::from(job.schedule.every_seconds);
+        // After three periods it waits for its turn: at most a round of 60 seconds for the long read, and 3 seconds for each
+        // of the 23 others and of the 12 polls in between. That is 1.4 periods of a query history, which has the shortest.
+        assert!(late <= 4.4, "{} was {late:.1} of its periods late at {now}", job.schedule.id);
         now += 1;
         let (outcome, load) = match (&job.schedule.collection, scheduler.when_busy()) {
             (ScheduledCollection::Activity { .. }, _) => (Outcome::Complete, LoadCheck::default()),
@@ -1197,7 +1210,6 @@ fn a_read_that_found_no_place_in_its_turn_lets_the_others_go_first() {
         };
         settle(&mut scheduler, &mut state, now, outcome, &load);
     }
-    assert!(longest <= 6.0, "a read was {longest:.1} of its periods late");
 }
 
 #[test]
@@ -1209,9 +1221,15 @@ fn a_read_goes_past_a_busy_server_only_if_a_load_put_it_off_and_never_past_a_ref
     pool.learn(OutcomeKind::Pressure, &busy(Server), background("1"), seconds(1_000));
     let rest = pool.pressure.rests_until(background("0"));
     // It was late for a day when the collector stopped, and the new one began at 1,000. Perhaps there is room by now, so
-    // the check comes first.
+    // the check comes first. If nobody makes it, the read has its three periods from now on, and the day doesn't count.
     (read.due, read.late_by) = (seconds(1_000), seconds(86_400));
-    assert_eq!((read.goes_anyway_at(&pool.pressure), read.load_allows_at(&pool.pressure)), (None, rest));
+    let after_three = Some(seconds(1_000 + 3 * 120));
+    assert_eq!((read.goes_anyway_at(&pool.pressure), read.load_allows_at(&pool.pressure)), (after_three, rest));
+    // The last run of the collector was refused, and nobody was in this one.
+    let saved = pool.pressure.state(seconds(1_000)).unwrap();
+    let before =
+        Pressure::restore(&saved, seconds(1_000), |ms, _| Ok(seconds(1_000) + Duration::from_millis(ms))).unwrap();
+    assert_eq!((read.goes_anyway_at(&before), read.load_allows_at(&before)), (None, rest));
     // Another read of the same server was refused since then. This one had no try, because the polls keep the rest going.
     pool.learn(OutcomeKind::Pressure, &busy(Server), background("1"), seconds(1_010));
     assert!(read.goes_anyway_at(&pool.pressure).unwrap() <= seconds(1_010));
@@ -1223,11 +1241,15 @@ fn a_read_goes_past_a_busy_server_only_if_a_load_put_it_off_and_never_past_a_ref
     assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_000 + 2 * 120)));
     read.late_by = Duration::ZERO;
     assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_000 + 3 * 120)));
-    // Nobody was refused since this one was due, but it can't look at the load itself, and perhaps no other one does.
+    // Nobody was refused since this one was due, because all of them still rest.
     (read.due, read.late_by, read.refused_at) = (seconds(1_100), seconds(86_400), Duration::ZERO);
+    assert!(pool.pressure.rests_until(background("0")) > read.due);
+    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_100 + 3 * 120)));
+    // The rest is over. This one can't look at the load itself, and perhaps no other one does.
+    read.due = pool.pressure.rests_until(background("0"));
     assert_eq!(read.goes_anyway_at(&pool.pressure), None);
     read.has_load_check = false;
-    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_100 + 3 * 120)));
+    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(read.due + seconds(3 * 120)));
     (read.due, read.late_by) = (seconds(1_000), Duration::ZERO);
     (read.refused_at, read.has_load_check) = (seconds(1_010), true);
     // A read that adds nothing to the load that is known doesn't wait for it at all.
