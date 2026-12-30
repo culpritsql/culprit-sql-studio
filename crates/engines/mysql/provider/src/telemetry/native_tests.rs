@@ -32,6 +32,7 @@ use culprit_protocol::{
 use culprit_read::FrozenStream;
 
 mod application_locks;
+mod client_waits;
 mod innodb_waits;
 mod left_behind;
 mod live_plan;

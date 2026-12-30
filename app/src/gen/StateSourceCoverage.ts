@@ -68,6 +68,11 @@ unread_blockers?: Array<UnreadAnswer>,
  */
 unread_transactions?: UnreadAnswer, 
 /**
+ * Set when requests run for long, and the server doesn't show whether they wait for their client or which application
+ * that is. The rows are complete otherwise.
+ */
+unread_client_waits?: UnreadAnswer, 
+/**
  * Set when requests wait for memory for their queries, and the rows don't show everybody who had it. They are
  * complete otherwise.
  */

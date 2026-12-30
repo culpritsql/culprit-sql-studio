@@ -224,8 +224,8 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
         assert_eq!(request.budget.intersection(&registration.budget), strict, "{}", registration.id);
     }
     let activity = declarations().into_iter().find(|recipe| recipe.id == "mysql.activity").unwrap();
-    // A poll sends 17, and up to 21 where the first answers lack something. Only if somebody waits, 1 more asks for whom
-    // about tables and 4 more about rows.
+    // A poll sends 16, and up to 19 where the first answers lack something. Only if somebody waits, 1 more asks for whom
+    // about tables and 4 more about rows. If a request has run for long, 2 at most ask whether it waits for its client.
     assert_eq!(activity.budget.max_queries, 26);
     assert_eq!(activity.budget.max_snapshot_rows, culprit_protocol::activity::MOST_SESSIONS);
     assert_eq!((activity.budget.statement_timeout_ms, activity.budget.total_timeout_ms), (1000, 5000));

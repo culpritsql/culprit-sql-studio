@@ -2755,6 +2755,15 @@ took the rows at full speed never showed it, with about 350 looks in 75 seconds:
 | Takes rows for two seconds, then does something else for five | 70 % |
 | Takes the rows at full speed | None |
 
+MySQL and MariaDB count the rows that a statement has sent while it still runs. For a client that has stopped, this number
+stands still as soon as the buffers are full. In all six releases that were tried, that took at most 15 seconds, and for a
+client that took one row a second the number grew in every look. So two polls that lie 50 seconds apart and show the same
+number prove it.
+
+By default the server doesn't let it come to that. It ends a statement whose client has taken nothing for
+`net_write_timeout`, which is 60 seconds, and so before a second poll can see it. This incident therefore only opens for
+sessions with a higher limit.
+
 An application that hangs often leaves many requests behind, and that is one incident with one question. Requests belong
 together if they have the same login and the same application. If a server doesn't name both, those that run the same
 statement belong together. The incident says how many requests waited at once, for which application, and from which

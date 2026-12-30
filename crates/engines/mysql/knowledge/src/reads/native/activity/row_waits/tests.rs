@@ -1,5 +1,5 @@
 use super::super::{
-    observe,
+    Answered, client_waits, observe,
     test_support::{
         MARKED, consumers, has_rows_in_the_text, in_transaction, metadata, row, row_with, status, waits_in_the_text,
     },
@@ -36,6 +36,11 @@ pub(in crate::reads::native::activity) fn has_a_transaction(session: u64) -> Rec
     in_transaction(row(session, "Sleep", false), 400 + session, 90_000, None)
 }
 
+/// Whoever runs for long can also wait for its client, so the poll asks for that last.
+fn no_client() -> Result<Vec<Rec>> {
+    Ok(vec![])
+}
+
 /// An update that has run for that long, in a poll that did without the list while so many waited.
 fn runs(session: u64, seconds: u64, waiting: u64) -> Rec {
     let elapsed = seconds * 1_000_000_000_000;
@@ -62,6 +67,7 @@ pub(in crate::reads::native::activity) fn behind(waiter: u64, session: u64, wait
 pub(in crate::reads::native::activity) struct Polled {
     pub rows: Vec<MysqlActivityPoint>,
     pub unread: Vec<UnreadAnswer>,
+    pub clients: client_waits::Answered,
     /// Whether the poll claims to have everybody who waits. Else its number is a lower bound.
     pub has_everybody: bool,
     /// The queries after the poll's own two.
@@ -96,9 +102,11 @@ pub(in crate::reads::native::activity) fn poll(
         let mut frame = observe(&mut reader, meta, &CollectionBudget::default(), earlier).await.unwrap();
         let sessions = frame.native_rows;
         let has_everybody = frame.coverage.complete_scope || !frame.counted.is_empty();
-        let unread = frame.open_questions.ask(&mut reader, meta, earlier, &mut frame.observations, sessions).await;
+        let Answered { unread_blockers, clients } =
+            frame.open_questions.ask(&mut reader, meta, earlier, &mut frame.observations, sessions).await;
         assert!(frame.observations.iter().all(MysqlActivityPoint::is_valid));
-        Polled { rows: frame.observations, unread, has_everybody, asked: reader.queries.split_off(2) }
+        let asked = reader.queries.split_off(2);
+        Polled { rows: frame.observations, unread: unread_blockers, clients, has_everybody, asked }
     })
 }
 
@@ -253,7 +261,7 @@ fn a_queue_that_no_text_names_is_counted_and_says_why() {
     let denied = || Err(Error::new(ErrorCode::PermissionDenied, "denied"));
     let cut = || Ok(vec![Rec::from_values(vec![("status", MARKED.into())])]);
     for (answer, unread) in [(cut(), false), (denied(), true), (Err(CollectionStop::TimedOut.error()), true)] {
-        let polled = poll(&server(MARIADB, true), &mut EarlierPolls::default(), rows(), vec![answer]);
+        let polled = poll(&server(MARIADB, true), &mut EarlierPolls::default(), rows(), vec![answer, no_client()]);
         let named: Vec<_> =
             polled.rows.iter().filter_map(|row| Some((row, row.session_context.unnamed_waiters?))).collect();
         let [(row, unnamed)] = named.as_slice() else { panic!("one stands for all") };
@@ -265,7 +273,7 @@ fn a_queue_that_no_text_names_is_counted_and_says_why() {
 
     // Without the right PROCESS, the text isn't asked for. On MySQL 8 the list needs it too.
     for version in [MARIADB, "8.4.11"] {
-        let polled = poll(&server(version, false), &mut EarlierPolls::default(), rows(), vec![]);
+        let polled = poll(&server(version, false), &mut EarlierPolls::default(), rows(), vec![no_client()]);
         let unnamed = polled.rows.iter().find_map(|row| row.session_context.unnamed_waiters).unwrap();
         assert_eq!(unnamed.holder, UnknownWaitOwner::LongQueueAndNoRight, "{version}");
     }
@@ -288,6 +296,9 @@ fn a_text_that_did_not_come_in_time_is_not_asked_for_in_the_next_polls() {
     let mut earlier = EarlierPolls { status: StatusTexts::default(), ..EarlierPolls::default() };
     assert!(earlier.status.may_ask());
     let rows = (3..=202).map(|id| runs(id, id, 250)).collect();
-    let polled = poll(&server("5.7.44", true), &mut earlier, rows, vec![]);
-    assert!(polled.asked.is_empty() && polled.rows.iter().any(|row| row.session_context.unnamed_waiters.is_some()));
+    let polled = poll(&server("5.7.44", true), &mut earlier, rows, vec![no_client()]);
+    let [(asked, ..)] = &polled.asked[..] else { panic!("one question") };
+    let clients = crate::activity::of_database(&client_waits::query(true), "shop").unwrap();
+    assert_eq!(*asked, clients, "it isn't the text");
+    assert!(polled.rows.iter().any(|row| row.session_context.unnamed_waiters.is_some()));
 }

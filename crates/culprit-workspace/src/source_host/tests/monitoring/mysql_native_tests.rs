@@ -112,7 +112,7 @@ fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::Collection
     assert_eq!(manifest.request.budget.max_queries, limit, "{schedule}");
     let sent = manifest.source_queries;
     let is_expected = match schedule {
-        "mysql.activity" => (CONTEXT + 3..=limit).contains(&sent),
+        "mysql.activity" => (CONTEXT + 2..=limit).contains(&sent),
         "mysql.deadlock-history" => sent <= limit,
         "mysql.blocking" => sent == REQUIRED_BLOCKING_QUERIES + QUERIES_WITH_VALUES && sent <= limit,
         // Which tables there are, and their rows.

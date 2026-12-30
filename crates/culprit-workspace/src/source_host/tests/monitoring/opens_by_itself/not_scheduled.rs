@@ -48,11 +48,5 @@ pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
         "Only Azure SQL Database answers it, so no server of ours can measure it, and no schedule takes it.",
         &["LoggedFailure", "ExtendedEvent"],
     ),
-    (
-        MYSQL,
-        NOTHING_YET,
-        "The server shows \"Sending to client\" and for how long. No rule says yet when that is a client that has stopped.",
-        &["ClientWait"],
-    ),
     (YUGABYTE, NOTHING_YET, NO_LOG, &["Deadlock", "LoggedFailure"]),
 ];

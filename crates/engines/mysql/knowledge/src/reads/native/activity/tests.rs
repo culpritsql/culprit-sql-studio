@@ -38,8 +38,9 @@ fn baseline_keeps_ordinary_sessions_and_short_native_requests_without_owner_or_s
         assert!(idle.open_transactions.is_none());
         assert_eq!(reader.queries.len(), 2);
         let sql = &reader.queries[1].0;
-        assert!(sql.contains("t.PROCESSLIST_DB=?") && sql.find("t.PROCESSLIST_DB=?") < sql.rfind("LIMIT"));
-        assert_eq!(reader.queries[1].1, vec![Value::from("shop")]);
+        let database = "t.PROCESSLIST_DB='shop'";
+        assert!(sql.contains(database) && sql.find(database) < sql.rfind("LIMIT"));
+        assert!(reader.queries[1].1.is_empty(), "a statement with values costs two queries");
         assert!(reader.queries.iter().all(|(sql, _, _)| !sql.to_lowercase().contains("sql_text")
             && !sql.contains("data_lock")
             && !sql.contains("INNODB_LOCK")));
@@ -755,6 +756,20 @@ fn every_statement() -> impl Iterator<Item = (Flavor, &'static str, String)> {
         ];
         declared.chain(interactive).map(move |sql| (flavor, version, sql))
     })
+}
+
+/// The session of a read has chosen no database, so `DATABASE()` is NULL there and nothing is equal to it. The server gives no
+/// error then: the poll had no session at all, and the scripted servers of the other tests don't notice. Only the editor asks
+/// in a session that has chosen one.
+#[test]
+fn no_statement_of_a_read_asks_for_the_database_of_its_session() {
+    for (_, version, sql) in every_statement() {
+        let upper = sql.to_ascii_uppercase();
+        // The second name is a synonym.
+        for name in ["DATABASE()", "SCHEMA()"] {
+            assert!(!upper.contains(name), "{version}: {name} is empty in {sql}");
+        }
+    }
 }
 
 /// MySQL 8 makes its lists in 6 to 12 ms for 1,000 who wait. The others need seconds, and everybody else has to wait.

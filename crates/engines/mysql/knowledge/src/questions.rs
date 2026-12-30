@@ -22,13 +22,12 @@ pub const QUESTIONS: Questions = Questions {
         SharedTrigger::LockWait => {
             CaseReads { opened_by: POLL, asks: Asks::Reads(&["mysql.blocking", "mysql.metadata-lock-context"]) }
         }
-        SharedTrigger::LongRequest => CaseReads { opened_by: POLL, asks: Asks::Reads(&["mysql.current-request-work"]) },
-        SharedTrigger::ClientWait => CaseReads {
-            opened_by: &[Opener::NotYet {
-                gap: "Its poll shows \"Sending to client\" with the seconds, and no rule says when a client has stopped.",
-            }],
-            asks: Asks::Nothing { reason: "No case of it is opened yet." },
-        },
+        // Both ask what the request runs and how far it is. With 60 seconds for `net_write_timeout`, which is the default, the
+        // server ends the statement of a client that has stopped 56 to 60 seconds after its last row. No two looks see it
+        // then, so the case only opens for a session with a higher limit.
+        SharedTrigger::LongRequest | SharedTrigger::ClientWait => {
+            CaseReads { opened_by: POLL, asks: Asks::Reads(&["mysql.current-request-work"]) }
+        }
         SharedTrigger::Deadlock => CaseReads {
             opened_by: &[Opener::Read(
                 "mysql.deadlock-history",

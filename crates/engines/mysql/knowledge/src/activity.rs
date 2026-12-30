@@ -34,6 +34,16 @@ pub(crate) fn waits_for_the_application(state: &str) -> bool {
 /// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
 pub const OWN_PAUSE_STATE: &str = "User sleep";
 
+/// "The server is writing a packet to the client." It stays there while the client doesn't take what was sent before. MariaDB
+/// has the second name, and MySQL had it before 5.7.8. Only `information_schema.PROCESSLIST` says it.
+/// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
+pub(crate) const CLIENT_WAIT_STATES: &[&str] = &["Sending to client", "Writing to net"];
+
+/// The name of this wait, if a request in this state sends something to its client.
+pub(crate) fn wait_for_the_client(state: &str) -> Option<&'static str> {
+    CLIENT_WAIT_STATES.iter().copied().find(|known| state.eq_ignore_ascii_case(known))
+}
+
 /// `known_wait` if another source than the process list says so: InnoDB, or an owner that was read already.
 pub fn waiting_on_lock(state: Option<&str>, known_wait: bool) -> Option<bool> {
     (known_wait || state.is_some_and(|state| LOCK_WAIT_STATES.iter().any(|known| state.eq_ignore_ascii_case(known))))
@@ -104,8 +114,8 @@ const IDLE: u32 = 4;
 /// on 8.0.
 const EVERY_SESSION: &str = "every_session";
 
-/// Bind the database after establishing instrumentation on this session. The inclusion of a row
-/// does not make the census complete unless the host also proves process-wide visibility.
+/// Has a place for the database, see [`of_database`]. The inclusion of a row does not make the census complete unless the host
+/// also proves process-wide visibility.
 ///
 /// With `transactions` the answer also says who waits for a row and who has a transaction open. That needs PROCESS. The
 /// sessions that explain a block come first, then those that have a transaction open and run something, those that only
@@ -173,6 +183,32 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         format!("/* culprit */ SELECT * FROM ({list}) listed ORDER BY {first} LIMIT {limit}")
     } else {
         format!("/* culprit */ {list} ORDER BY {kind},{oldest} LIMIT {limit}")
+    }
+}
+
+/// A statement of the poll with the name of its database in the one place that it has for it.
+///
+/// As a bound value the name would cost the server a second query, and a schedule lets the poll send only so many each minute.
+/// `DATABASE()` is NULL, because the session of a read hasn't chosen a database. `USE` would be one more query, and it can wait
+/// for a lock.
+pub fn of_database(statement: &str, database: &str) -> culprit_model::Result<String> {
+    let name = culprit_mysql_portable::quote_string_literal(database)?;
+    match statement.split('?').collect::<Vec<_>>()[..] {
+        [before, after] => Ok(format!("{before}{name}{after}")),
+        _ => Err(crate::invalid()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_name_of_a_database_is_written_as_one_text_into_its_only_place() {
+    let sql = "SELECT 1 FROM t WHERE db=? AND id=1";
+    for (name, written) in [("shop", "'shop'"), (r"o'brien\", r"'o''brien\\'"), ("why?", "'why?'")] {
+        let expected = format!("SELECT 1 FROM t WHERE db={written} AND id=1");
+        assert_eq!(of_database(sql, name).unwrap(), expected);
+    }
+    for (sql, name) in [("SELECT 1", "shop"), ("SELECT ?,?", "shop"), (sql, "sh\0p")] {
+        assert!(of_database(sql, name).is_err(), "{sql} {name:?}");
     }
 }
 

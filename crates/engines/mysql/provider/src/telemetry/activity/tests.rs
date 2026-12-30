@@ -80,7 +80,7 @@ fn reader(after: Result<Vec<Rec>>) -> ActivityReader<Read> {
 async fn a_quiet_poll_asks_nothing_optional_and_paging_asks_nothing_at_all() {
     let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
     let frame = observe_frame(&mut reader).await;
-    assert_eq!(reader.query_count(), 17, "includes PREPARE, EXECUTE and all seven native setup phases");
+    assert_eq!(reader.query_count(), 16, "includes PREPARE, EXECUTE and all seven native setup phases");
     assert!(frame.snapshot.coverage.complete_scope);
     assert_eq!(frame.snapshot.database_writable, Some(true));
     assert!(matches!(&frame.context.partition, SourcePartition::InstanceLocal { member:Some(member),epoch:Some(_) }
@@ -95,7 +95,7 @@ async fn a_quiet_poll_asks_nothing_optional_and_paging_asks_nothing_at_all() {
         CollectionReadFields::Page { records, next_cursor: None } if records.len() == 2
     ));
     assert!(reader.verify().await.unwrap());
-    assert_eq!(reader.query_count(), 17, "verification uses frozen before/after evidence");
+    assert_eq!(reader.query_count(), 16, "verification uses frozen before/after evidence");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[cfg(test)]
@@ -148,7 +148,7 @@ async fn a_missing_native_member_retains_partial_activity_and_never_supplies_an_
     let coverage = &capture.snapshot.coverage;
     assert_eq!(coverage.state, culprit_model::SourceState::Partial);
     assert!(!coverage.complete_scope);
-    assert_eq!(reader.query_count(), 17);
+    assert_eq!(reader.query_count(), 16);
     assert!(capture.context.is_valid());
 }
 
@@ -162,7 +162,7 @@ async fn a_changed_native_member_withholds_the_whole_original_frame() {
     let error = reader.observe().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert!(reader.verified.is_none());
-    assert_eq!(reader.query_count(), 17);
+    assert_eq!(reader.query_count(), 16);
 }
 
 #[cfg(test)]
@@ -181,7 +181,7 @@ async fn baseline_member_projection_respects_native_mariadb_variable_versions_in
             )])]);
         }
         let capture = observe_frame(&mut reader).await;
-        assert_eq!(reader.query_count(), 17);
+        assert_eq!(reader.query_count(), 16);
         assert_eq!(capture.snapshot.coverage.complete_scope, member.is_some());
         let projections =
             reader.io.queries.iter().filter(|(sql, _, _)| sql.contains(" AS native_member")).collect::<Vec<_>>();
@@ -305,7 +305,7 @@ async fn source_owned_baseline_admission_binds_both_supported_native_members_and
         assert!(frame.context.has_qualified_local_owner());
         assert!(frame.snapshot.coverage.complete_scope);
         assert!(reader.verify().await.unwrap());
-        assert_eq!(reader.query_count(), 17);
+        assert_eq!(reader.query_count(), 16);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

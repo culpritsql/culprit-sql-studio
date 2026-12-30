@@ -3561,6 +3561,7 @@ keys = [
   "collection.unknown_rest",
   "collection.unopened_tables", "collection.unopened_tables.among", "collection.unopened_tables.named",
   "collection.unlisted_query_memory", "collection.unlisted_query_memory.at_least",
+  "collection.unread_client_waits",
   "collection.unread_blockers",
   "collection.unread_texts",
   "collection.unread_transactions",

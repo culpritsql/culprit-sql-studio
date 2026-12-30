@@ -68,7 +68,7 @@ macro_rules! reads {
 
 // Recipe ID and version, purpose, read, the releases that the built-in safety policy covers, budget, rights, statements.
 reads! {
-    "mysql.activity", 5, Baseline, [ReadKind::Activity], measured::EVERY, activity::bounded_budget, rights::EVERY_SESSION, statements::activity;
+    "mysql.activity", 6, Baseline, [ReadKind::Activity], measured::EVERY, activity::bounded_budget, rights::EVERY_SESSION, statements::activity;
     "mysql.blocking", 5, Investigation, [ReadKind::Blocking], measured::EVERY, blocking::bounded_budget, rights::EVERY_SESSION, statements::blocking;
     "mysql.metadata-lock-context", 5, Investigation, [ReadKind::MetadataLocks], measured::EVERY, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
     "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], measured::EVERY, DeadlockHistory::budget, rights::PROCESS, statements::deadlocks;

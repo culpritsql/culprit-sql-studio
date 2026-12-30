@@ -11,6 +11,7 @@ use crate::{
         LOCK_WAIT, OpenTransaction,
         gaps::{self, EarlierPolls, ListGap, UnlistedWaits},
     },
+    metadata_locks::MysqlMetadataLockPoint,
     session_context::MysqlSessionContext,
 };
 use culprit_model::{
@@ -35,6 +36,7 @@ pub mod test_support;
 #[cfg(test)]
 mod tests;
 
+pub mod client_waits;
 pub mod payload;
 pub mod row_waits;
 pub mod table_waits;
@@ -54,10 +56,18 @@ pub struct Frame {
     pub open_questions: OpenQuestions,
 }
 
-/// For whom those wait who wait for a lock.
+/// For whom those wait who wait for a lock, and who waits for a client.
 pub struct OpenQuestions {
     tables: TableWaits,
     rows: RowWaits,
+}
+
+/// What the rows of a poll don't say themselves about its questions.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Answered {
+    /// Why nobody knows for whom somebody waits that waits for a lock.
+    pub unread_blockers: Vec<UnreadAnswer>,
+    pub clients: client_waits::Answered,
 }
 
 impl OpenQuestions {
@@ -72,10 +82,11 @@ impl OpenQuestions {
         earlier: &mut EarlierPolls,
         rows: &mut [MysqlActivityPoint],
         sessions: u32,
-    ) -> Vec<UnreadAnswer> {
+    ) -> Answered {
         let of_tables = self.tables.ask(reader, meta, rows).await;
         let of_rows = self.rows.ask(reader, meta, earlier, rows, sessions).await;
-        of_tables.into_iter().chain(of_rows).collect()
+        let clients = client_waits::ask(reader, &meta.connection.database_name, rows).await;
+        Answered { unread_blockers: of_tables.into_iter().chain(of_rows).collect(), clients }
     }
 }
 pub async fn observe<R: QueryRead>(
@@ -262,14 +273,18 @@ fn has_just_ended(row: &Rec, observation: &MysqlActivityPoint) -> Result<bool> {
 /// Since when isn't known: only the list of the transactions has that.
 fn wait_for_a_row(observation: &mut MysqlActivityPoint) {
     observation.waiting_on_lock = Some(true);
-    observation.wait = Some(ActivityWait {
-        native_type: Some(LOCK_WAIT.to_owned()),
+    observation.wait = Some(wait_without_a_time(LOCK_WAIT));
+}
+
+fn wait_without_a_time(name: &str) -> ActivityWait<MysqlMetadataLockPoint> {
+    ActivityWait {
+        native_type: Some(name.to_owned()),
         elapsed_ms: None,
         class: None,
         identified_resources: vec![],
         owners: vec![],
         resources: None,
-    });
+    }
 }
 
 /// A count of the server over all its sessions. It's the same in every row.
@@ -284,7 +299,7 @@ fn native_rows(rows: &[Rec]) -> Result<u32> {
     Ok(counted.max(rows.len() as u32))
 }
 
-/// The census query has a database bind and thread generation. Selected participant reads use
+/// The census query has the name of its database and the thread generation. Selected participant reads use
 /// the same native projection but can observe an unknown or different default database.
 fn validate_census_row(row: &Rec, observation: &MysqlActivityPoint, database: &str, at: &str) -> Result<()> {
     let count = |id: &str| id.parse::<u64>().map(Counter::new).map_err(|_| invalid());
@@ -332,19 +347,21 @@ async fn sessions<R: QueryRead>(
 ) -> Result<(Vec<Rec>, Option<HiddenRows>)> {
     let limit_for_sql = u32::try_from(limit).map_err(|_| invalid())?;
     let server = &meta.connection;
-    let sql =
-        |transactions| crate::activity::instrumented_query(server.flavor, &server.version, limit_for_sql, transactions);
-    let database = || vec![Value::from(server.database_name.as_str())];
+    let sql = |transactions| {
+        let statement =
+            crate::activity::instrumented_query(server.flavor, &server.version, limit_for_sql, transactions);
+        crate::activity::of_database(&statement, &server.database_name)
+    };
     let mut hidden = meta.hidden_sessions();
     if !matches!(hidden, Some(HiddenRows::Lacks(_))) {
-        match (reader.read(&sql(true), database(), limit).await, hidden) {
+        match (reader.read(&sql(true)?, vec![], limit).await, hidden) {
             (Err(error), Some(HiddenRows::NotKnown(right))) if error.code == ErrorCode::PermissionDenied => {
                 hidden = Some(HiddenRows::Lacks(right));
             }
             (answer, _) => return Ok((answer?, None)),
         }
     }
-    Ok((reader.read(&sql(false), database(), limit).await?, hidden))
+    Ok((reader.read(&sql(false)?, vec![], limit).await?, hidden))
 }
 
 /// The number of the statement that the session runs or ran last.

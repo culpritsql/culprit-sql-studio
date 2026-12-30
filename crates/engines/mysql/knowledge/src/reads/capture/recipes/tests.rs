@@ -22,7 +22,7 @@ use crate::{
             progress::test_support as request,
         },
         native::{
-            activity::{payload, test_support as actor},
+            activity::{client_waits, payload, test_support as actor},
             galera::tests::status_rows,
             group_replication::tests as group,
             locks::metadata_context::tests::endpoint,
@@ -84,6 +84,8 @@ struct Host {
     row_wait: bool,
     /// So many wait for a row that the server was told to do without its list.
     left_out: bool,
+    /// A request has sent rows for a minute that its client doesn't take.
+    waits_for_client: bool,
     /// The login may read the tables and see all sessions, but not what `performance_schema` says of them.
     hides_held: bool,
 }
@@ -94,7 +96,7 @@ const FROM_INSTRUMENTS: [&str; 2] = ["held.its_name", "performance_schema.sessio
 
 impl Host {
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 15] {
+    fn cases(version: &'static str) -> [Self; 17] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
@@ -113,6 +115,8 @@ impl Host {
             Self { left_out: usual.is_dear(), ..usual },
             Self { hides_held: true, ..usual },
             Self { hides_held: true, large: true, ..usual },
+            Self { waits_for_client: true, ..usual },
+            Self { waits_for_client: true, hides_held: true, ..usual },
         ]
     }
 
@@ -230,6 +234,7 @@ impl Session {
             lock_capture::selected_lock_query(self.host.flavor(), self.host.version, family, 1)
                 .is_ok_and(|query| shape(&query) == shape(sql))
         };
+        let clients = |applications| shape(sql) == shape(&client_waits::query(applications));
         let without_list = self.host.in_get_lock && !self.host.late_list;
         let in_get_lock = |edge: Rec| edge.with_fields(&[("blocker_state", "User lock".into())]);
         Ok(match sql {
@@ -309,6 +314,10 @@ impl Session {
                 let waits_for_a_row = without_list || self.host.left_out || self.host.prepared_owner;
                 vec![if waits_for_a_row { updating() } else { waiter() }]
             }
+            _ if clients(true) && self.host.hides_held => {
+                return Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
+            }
+            _ if clients(true) || clients(false) => vec![],
             _ if sql.contains("PROCESSLIST_ID IN (") => sessions()
                 .into_iter()
                 .filter(|row| row.unsigned("id").is_ok_and(|id| parameters.contains(&Value::UInt(id.unwrap()))))
@@ -337,6 +346,9 @@ impl Session {
                     ("row_waits_listed", queue.1),
                 ]);
                 vec![if self.host.row_wait { actor::in_transaction(row, 421, 45_000, Some(40_000)) } else { row }]
+            }
+            _ if sql.contains("t.PROCESSLIST_COMMAND NOT IN ('Daemon'") && self.host.waits_for_client => {
+                vec![actor::row_with(1, "Query", true, &[("elapsed_ps", 60_000_000_000_000u64.into())])]
             }
             _ if sql.contains("AS lock_waiting_sessions") && self.host.short_list => {
                 vec![waiter().with_fields(&[
@@ -599,9 +611,9 @@ fn verified(unchanged: Result<bool>) -> Result<()> {
 }
 
 /// The number of bound values, of questions about a lock and the row limit follow the budget and the rows that came before,
-/// and so do the amounts of work that a digest has to pass.
+/// and so do the amounts of work that a digest has to pass. A poll writes the name of its database into the text.
 fn shape(sql: &str) -> String {
-    let mut text = sql.to_owned();
+    let mut text = sql.replace("='shop'", "=?");
     // The limit of an answer about one session also stands in the lists inside.
     for before in [">", " LIMIT "] {
         let mut parts = text.split(before);

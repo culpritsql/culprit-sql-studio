@@ -1,4 +1,5 @@
-//! The statements of each read, in the order of their first use. Bound values never enter their text.
+//! The statements of each read, in the order of their first use. Bound values never enter their text. Only the poll sends the name
+//! of its database in the place of a `?`, see `activity::of_database`.
 use super::{Flavor, Server};
 use crate::{
     activity as sessions, galera as cluster,
@@ -12,8 +13,11 @@ use crate::{
     operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
     read_request::ReadDeclaration,
     reads::{
-        Availability, AvailabilityRule, ServerFeatures, acquire::deadlocks as history, capture::blocking as locks,
-        member_expression, native,
+        Availability, AvailabilityRule, ServerFeatures,
+        acquire::deadlocks as history,
+        capture::blocking as locks,
+        member_expression,
+        native::{self, activity::client_waits},
     },
     request_work, session_memory as memory, thread_pool as pool, workload,
 };
@@ -72,6 +76,7 @@ pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements
     if list == RowLockList::InnoDb {
         statements.push(lock_capture::LATEST_INNODB_STATUS_SQL.into());
     }
+    statements.extend([true, false].map(client_waits::query));
     Ok(statements)
 }
 

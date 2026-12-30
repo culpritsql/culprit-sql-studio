@@ -4,12 +4,19 @@ use culprit_protocol::{CollectionBudget, activity::MOST_SESSIONS};
 // time for the sessions only where nobody knew that the server refuses its list of transactions. Once for the waiting
 // threads only if the server counts more waits for rows than it lists, or if its last list was cut. Once for the tables only if
 // somebody waits for one. Twice only if somebody waits for a row: for whom, and once more if there are more than ten queues.
+// Once for who waits for a client only if a request has run for long, and a second time without the applications if the server
+// refuses those. A schedule sends no more than this each minute, so a question without values costs half as much here.
 const MAX_BASELINE_QUERIES: u32 = SESSION_SETUP_QUERIES
     + metadata::IDENTITY_QUERIES
     + metadata::CLOSING_IDENTITY_QUERIES
     + 1
+    + SESSIONS_QUERIES
     + TABLE_QUEUES_QUERIES
-    + 5 * QUERIES_WITH_VALUES;
+    + CLIENTS_QUERIES
+    + 3 * QUERIES_WITH_VALUES;
+/// Neither of these questions has values. The name of the database stands in their text.
+const SESSIONS_QUERIES: u32 = 2;
+const CLIENTS_QUERIES: u32 = 2;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MOST_SESSIONS);
@@ -87,7 +94,12 @@ pub async fn capture<R: QueryRead>(
     }
     let mut polled = ActivityFrame { context, snapshot, rows: frame.observations };
     let sessions = polled.snapshot.native_rows;
-    polled.snapshot.coverage.unread_blockers =
-        frame.open_questions.ask(reader, &before, earlier, &mut polled.rows, sessions).await;
+    let answered = frame.open_questions.ask(reader, &before, earlier, &mut polled.rows, sessions).await;
+    polled.snapshot.coverage.unread_blockers = answered.unread_blockers;
+    polled.snapshot.coverage.unread_client_waits = answered.clients.unread;
+    if let Some(waiting) = &mut polled.snapshot.counted.waiting {
+        // The server's own count doesn't have them.
+        *waiting = waiting.saturating_add(answered.clients.waiting).min(sessions);
+    }
     Ok(polled)
 }

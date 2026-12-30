@@ -134,6 +134,7 @@ impl JobExecutionAssessment {
                     unplaced: None,
                     unread_blockers: Vec::new(),
                     unread_transactions: None,
+                    unread_client_waits: None,
                     query_memory: None,
                     unread_texts: None,
                     unread_use: None,

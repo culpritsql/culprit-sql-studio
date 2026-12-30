@@ -1427,6 +1427,11 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unread_transactions: Option<UnreadAnswer>,
+    /// Set when requests run for long, and the server doesn't show whether they wait for their client or which application
+    /// that is. The rows are complete otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_client_waits: Option<UnreadAnswer>,
     /// Set when requests wait for memory for their queries, and the rows don't show everybody who had it. They are
     /// complete otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1566,6 +1571,17 @@ impl StateSourceCoverage {
         self
     }
 
+    /// Every session is there, only whether it waits for its client or which application that is isn't.
+    pub fn with_unread_client_waits(mut self, unread: Option<UnreadAnswer>) -> Self {
+        self.unread_client_waits = unread;
+        self
+    }
+
+    pub fn unread_client_waits_message(&self) -> Option<crate::i18n::Message> {
+        let unread = self.unread_client_waits.as_ref()?;
+        Some(unread.message(crate::message!("collection.unread_client_waits")))
+    }
+
     pub fn unread_blockers_message(&self) -> Option<crate::i18n::Message> {
         let reasons = self.unread_blockers.iter().flat_map(UnreadAnswer::reasons);
         let unknown = crate::message!("collection.unread_blockers");
@@ -1696,6 +1712,7 @@ impl StateSourceCoverage {
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
         let blockers = self.unread_blockers_message();
         let transactions = self.unread_transactions_message();
+        let applications = self.unread_client_waits_message();
         // The sentence about the costliest already says how many are missing.
         let memory = self.query_memory.as_ref().filter(|_| self.costliest.is_none());
         let memory = memory.and_then(|gap| gap.message(None));
@@ -1711,7 +1728,7 @@ impl StateSourceCoverage {
         let counts = self.unread_counts_message();
         let late = self.not_in_time_message();
         let values = self.unread_values.as_ref().map(|values| values.message(&self.source));
-        let of_sessions = [waits, blockers, transactions, memory, texts, index_use, unplaced];
+        let of_sessions = [waits, blockers, transactions, applications, memory, texts, index_use, unplaced];
         let of_rows = [
             rest,
             why_partial,
@@ -1838,6 +1855,7 @@ impl StateSourceCoverage {
             unplaced: None,
             unread_blockers: Vec::new(),
             unread_transactions: None,
+            unread_client_waits: None,
             query_memory: None,
             unread_texts: None,
             unread_use: None,
@@ -1923,7 +1941,7 @@ impl StateSourceCoverage {
                 .as_ref()
                 .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
             && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
-            && [&self.unread_transactions, &self.unread_texts, &self.unread_use]
+            && [&self.unread_transactions, &self.unread_client_waits, &self.unread_texts, &self.unread_use]
                 .into_iter()
                 .flatten()
                 .chain(&self.unread_blockers)
@@ -2545,6 +2563,22 @@ mod tests {
         assert!(said.contains("the right SEE TRANSACTIONS"), "{said}");
         let nobody = StateSourceCoverage::collected("sessions".into(), 0);
         assert!(!nobody.with_unread_transactions(Some(refused)).is_valid(), "nobody was there to have one");
+    }
+
+    #[test]
+    fn sessions_stay_complete_when_only_the_question_about_their_clients_was_refused() {
+        let poll = StateSourceCoverage::collected("sessions".into(), 3);
+        assert!(poll.unread_client_waits_message().is_none());
+        assert!(serde_json::to_value(&poll).unwrap().get("unread_client_waits").is_none());
+        let refused = SourceRefusal::missing_right(&[crate::error::DeclaredRight::everywhere("SEE CLIENTS")]);
+        let refused = UnreadAnswer::Refused(Box::new(refused));
+        let unread = poll.with_unread_client_waits(Some(refused.clone()));
+        assert!(unread.is_valid() && unread.fully_observed());
+        let said = unread.missing_rows_message().unwrap().render();
+        assert!(said.starts_with("Some requests run for long"), "{said}");
+        assert!(said.contains("the right SEE CLIENTS"), "{said}");
+        let nobody = StateSourceCoverage::collected("sessions".into(), 0);
+        assert!(!nobody.with_unread_client_waits(Some(refused)).is_valid(), "nobody was there to wait");
     }
 
     #[test]
