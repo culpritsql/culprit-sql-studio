@@ -218,7 +218,7 @@ impl MssqlChangeFeedObservation {
             .ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
-        super::qualified_local_database(&self.context)
+        super::is_of_one_database(&self.context)
             && (1..=i16::MAX as u32).contains(&self.database_id)
             && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))

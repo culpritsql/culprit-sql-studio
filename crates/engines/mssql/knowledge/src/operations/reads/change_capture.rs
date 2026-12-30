@@ -234,13 +234,7 @@ impl crate::session::FrozenDeclaration for Capture {
         if ObservationBounds::new(&context.activity.at, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let read = NativeReadContext {
-            target: context.activity.database.clone().into(),
-            partition: context.source_partition()?,
-            observed_from: context.activity.at.clone(),
-            observed_until: until.clone(),
-            database_writable: context.activity.writable,
-        };
+        let read = context.database_read(&until)?;
         let records = points.into_iter().map(|(point, position)| point.bind(&read, position)).collect();
         self.context = Some((context, until));
         Ok(ChangeCaptureFrame { family: self.family, context: read, records, sources })
@@ -249,18 +243,14 @@ impl crate::session::FrozenDeclaration for Capture {
         let (original, until) = self.context.as_ref().ok_or_else(invalid_data)?;
         let after = original.recheck(io, &self.host, self.port).await?;
         require_owner(&after)?;
-        Ok(original.same_source(&after)
+        Ok(original.same_server_for_database(&after)
             && original.database_wide == after.database_wide
-            && original.completed(&after).is_ok()
             && ObservationBounds::new(until, &after.activity.at).is_some())
     }
 }
 fn require_owner(context: &Context) -> Result<()> {
-    context.require_server()?;
-    if !context.is_qualified()
-        || !context.source_partition()?.is_qualified()
-        || context.connection_generation().is_none_or(|generation| generation == 0)
-    {
+    context.require_database()?;
+    if context.connection_generation().is_none_or(|generation| generation == 0) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     Ok(())

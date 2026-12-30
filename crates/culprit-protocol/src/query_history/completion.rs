@@ -15,7 +15,7 @@ impl QueryHistoryDescription {
             && self.query_ids == completed.query_ids
             && match (&self.acquisition_owner, &completed.acquisition_owner) {
                 (None, None) => true,
-                (Some(before), Some(after)) => after.completes_read(before),
+                (Some(before), Some(after)) => after.completes_database_read(before),
                 _ => false,
             }
             && self.accepts_population_completion(completed)

@@ -52,7 +52,7 @@ fn a_saved_read_with_a_source_that_nobody_declared_names_the_rule_that_refused_i
 /// not refuse it, and nobody else may leave the instance out.
 #[tokio::test]
 async fn a_saved_read_of_a_database_in_azure_counts_without_its_process() {
-    use super::{CleanupFamily, RetainedCleanup, cleanup_read_context};
+    use super::{CleanupFamily, RetainedCleanup};
     use crate::activity::reads::held::fixture::replace;
     use crate::{instance::fixture::azure_metadata, row::Val};
     use culprit_model::{MeasurementScope, StateSourceCoverage};
@@ -62,7 +62,7 @@ async fn a_saved_read_of_a_database_in_azure_counts_without_its_process() {
     let mut reader = FakeRead::new(vec![Ok(vec![azure_metadata()]), Ok(vec![unnamed])]);
     let context = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
     require_cleanup_owner(&context).unwrap();
-    let saved = cleanup_read_context(&context, "2020-01-01T06:00:01Z").unwrap();
+    let saved = context.database_read("2020-01-01T06:00:01Z").unwrap();
     assert_eq!(saved.partition, SourcePartition::Target);
 
     let snapshot = StateSnapshotDescription::<DatasetFields<()>> {

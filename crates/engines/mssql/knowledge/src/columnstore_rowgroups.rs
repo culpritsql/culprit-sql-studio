@@ -14,7 +14,7 @@ use crate::{
     authority::{invalid, native_clock, native_id},
     catalog::reads::columnstore_rowgroups::ColumnstoreRowgroups,
     facts::snapshot::{FactIn, OwnSource},
-    operations::qualified_local_database,
+    operations::is_of_one_database,
     reads::{Original, ReadRow, Shared, Target, Texts, is_of, lent, original},
 };
 
@@ -96,7 +96,7 @@ impl MssqlColumnstoreRowgroup {
     }
 
     pub fn is_valid(&self) -> bool {
-        qualified_local_database(&self.context)
+        is_of_one_database(&self.context)
             && self.target.can_be_asked()
             && self.native_row().is_ok_and(|row| row.valid_for(&self.target, self.index_type))
             && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)

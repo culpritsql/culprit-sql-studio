@@ -60,7 +60,7 @@ pub(super) struct Pending {
 
 impl Pending {
     pub fn new(owner: &NativeReadContext, route: &str, count: usize, queue: Queue) -> Result<Self> {
-        if !owner.has_qualified_local_owner() || !culprit_model::valid_digest(route) || count == 0 {
+        if !owner.names_its_database() || !culprit_model::valid_digest(route) || count == 0 {
             return Err(locate_error!(state_failed()));
         }
         let Queue { turn, alone, rests_until } = queue;
@@ -184,7 +184,7 @@ impl Pending {
                 if limit.get() > self.count / 2 || until <= self.next || until > boundary || alone_until > until)
             || self.alone > self.count
             || self.slow_in_a_row > self.next
-            || !self.owner.has_qualified_local_owner()
+            || !self.owner.names_its_database()
             || !self.owner.target.same_resource(target)
             || !culprit_model::valid_digest(&self.route)
         {

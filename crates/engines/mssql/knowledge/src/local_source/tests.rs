@@ -1,11 +1,12 @@
 use super::fixture::azure_platform;
 use super::*;
-use crate::activity::reads::held::database_context::fixture::row;
+use crate::activity::reads::held::database_context::fixture::{epoch_fields, row};
 use crate::instance::fixture::{epoch, metadata};
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use culprit_model::error::SourceRefusal;
 use culprit_protocol::{CollectionStop, LocalResourceReadScope, SourcePartition, SourceShutdown};
 
 #[tokio::test]
@@ -255,5 +256,68 @@ async fn boxed_local_comparison_uses_the_original_recovery_and_process_epoch_wit
         assert!(!original.same_local_database_owner(&point), "{changed}");
         assert_eq!(reader.queries(), 3);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// Rows that a database keeps, or that one connection reads at once, need no proof that lasts until the next read.
+#[tokio::test]
+async fn a_read_of_one_database_asks_only_for_the_proof_that_it_needs() {
+    let says = |changes: &[(&'static str, Val)]| replace(&row(5), changes);
+    let hides_its_start = |changes: &[(&'static str, Val)]| replace(&says(&epoch_fields(false)), changes);
+    let read_only = || ("updateability", Val::Text("READ_ONLY".into()));
+    let of_tier = |tier: &str| ("database_edition", Val::Text(tier.into()));
+    let nameless = || ("replica_id", Val::Null);
+    let place = async |row: NativeRow| {
+        let mut reader = FakeRead::new(vec![Ok(vec![azure_platform()]), Ok(vec![row])]);
+        let context = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+        context.require_database().map(|()| context.database_read(&context.activity.at).unwrap())
+    };
+
+    // What the server says is saved, if it is enough by itself.
+    for row in [says(&[]), says(&[read_only()]), says(&[read_only(), nameless(), of_tier("GeneralPurpose")])] {
+        assert!(place(row).await.unwrap().has_qualified_local_owner());
+    }
+    // There is only one primary.
+    for row in [hides_its_start(&[]), hides_its_start(&[nameless(), of_tier("Hyperscale")]), says(&[nameless()])] {
+        let read = place(row).await.unwrap();
+        assert_eq!((read.partition, read.database_writable), (SourcePartition::Target, Some(true)));
+    }
+    // A copy says which one it is, or that it is a copy where no tier names them.
+    for row in [hides_its_start(&[read_only()]), hides_its_start(&[read_only(), nameless(), of_tier("Premium")])] {
+        let read = place(row).await.unwrap();
+        assert!(matches!(&read.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: None }), "{read:?}");
+        assert_eq!(read.database_writable, Some(false));
+    }
+    for row in [says(&[read_only(), nameless()]), hides_its_start(&[read_only(), nameless(), of_tier("Hyperscale")])] {
+        let refusal = place(row).await.unwrap_err().diagnostic().unwrap().refusal.clone();
+        assert!(matches!(&refusal, Some(SourceRefusal::HiddenServer { answer }) if answer.missing == "ReplicaID"));
+    }
+    assert!(place(says(&[("updateability", Val::Null)])).await.is_err(), "nobody knows whether it is the primary");
+}
+
+#[tokio::test]
+async fn without_the_start_of_the_server_only_its_connection_proves_that_one_server_answered() {
+    let hidden = replace(&row(5), &epoch_fields(false));
+    let read = async |generation, last: NativeRow| {
+        let reader = FakeRead::new(vec![Ok(vec![azure_platform()]), Ok(vec![hidden.clone()]), Ok(vec![last])]);
+        let mut reader = match generation {
+            Some(generation) => reader.with_generation(generation),
+            None => reader.without_generation(),
+        };
+        let before = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+        let after = before.recheck(&mut reader, "fixture.invalid", 1433).await.unwrap();
+        (before, after)
+    };
+    let (before, after) = read(Some(1), hidden.clone()).await;
+    assert!(before.require_database().is_ok() && before.same_server_for_database(&after));
+    let granted_in_between = read(Some(1), row(5)).await.1;
+    assert!(granted_in_between.require_database().is_ok() && !before.same_server_for_database(&granted_in_between));
+    let earlier = replace(&hidden, &[("observed_at", Val::Text("2019-01-01T06:00:00Z".into()))]);
+    assert!(!before.same_server_for_database(&read(Some(1), earlier).await.1));
+    let on_another_connection = read(Some(2), hidden.clone()).await.0;
+    assert!(on_another_connection.require_database().is_ok());
+    assert!(!before.same_server_for_database(&on_another_connection));
+    for unknown in [None, Some(0)] {
+        assert!(read(unknown, hidden.clone()).await.0.require_database().is_err());
     }
 }

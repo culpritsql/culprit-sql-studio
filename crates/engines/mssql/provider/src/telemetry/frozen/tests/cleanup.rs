@@ -10,10 +10,7 @@ use crate::{
 };
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::read_sources;
-use culprit_mssql_knowledge::{
-    local_source::Context,
-    operations::reads::cleanup::{CleanupRequest, cleanup_read_context},
-};
+use culprit_mssql_knowledge::{local_source::Context, operations::reads::cleanup::CleanupRequest};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourcePartition, SourceShutdown};
 use std::sync::{Arc, atomic::Ordering};
 
@@ -306,7 +303,7 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
         let rows = azure_replies_from(&azure_primary);
         let mut original = FakeRead::new(vec![Ok(vec![platform.clone()]), Ok(vec![azure_primary])]).with_generation(1);
         let owner = Context::read(&mut original, "fixture.invalid", 1433).await.unwrap();
-        let context = cleanup_read_context(&owner, &owner.activity.at).unwrap();
+        let context = owner.database_read(&owner.activity.at).unwrap();
         let approval = crate::telemetry::scripted_profile::builtin(
             context.target,
             context.partition,

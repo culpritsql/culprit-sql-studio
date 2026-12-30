@@ -67,18 +67,19 @@ impl DatabaseAcquisition {
     }
     fn observed(context: Context, connection_generation: Option<u64>) -> Result<Self> {
         let profile = Profile::for_edition(context.activity.edition, context.activity.major)?;
-        context.require_server()?;
-        if !context.is_qualified() {
-            return Err(CollectionStop::SourceUnavailable.error());
-        }
-        let owner = context.completed(&context)?;
-        if !owner.has_qualified_local_owner() || owner.database_writable.is_none() {
+        context.require_database()?;
+        let owner = context.database_read(&context.activity.at)?;
+        if !owner.names_its_database() || owner.database_writable.is_none() {
             return Err(invalid_data());
         }
         Ok(Self { profile, native: Box::new(context), connection_generation })
     }
     pub fn owner(&self) -> Result<NativeReadContext> {
-        self.native.completed(&self.native)
+        self.native.database_read(&self.native.activity.at)
+    }
+    /// What the server hides about itself, for an approval that has to know the reason.
+    pub fn unplaced(&self) -> Option<culprit_model::UnplacedAnswer> {
+        self.native.unplaced()
     }
     pub fn query_id_generation(&self) -> Result<QueryIdGeneration> {
         crate::query_store::identity::query_id_generation(&self.native)
@@ -109,7 +110,7 @@ impl DatabaseAcquisition {
         let value = Self::observed(after, reader.connection_generation())?;
         if self.profile != value.profile
             || self.connection_generation != value.connection_generation
-            || !self.native.same_source(&value.native)
+            || !self.native.same_observed_source(&value.native)
         {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -119,12 +120,13 @@ impl DatabaseAcquisition {
         let original = self.owner()?;
         if self.profile != after.profile
             || self.connection_generation != after.connection_generation
-            || !after.owner()?.matches_earlier_scope(&original)
+            || !after.owner()?.follows_database_read(&original)
+            || !self.native.same_server_for_database(&after.native)
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let completed = self.native.completed(&after.native)?;
-        if !completed.completes_read(&original) {
+        let completed = self.native.database_read(&after.native.activity.at)?;
+        if !completed.completes_database_read(&original) {
             return Err(CollectionStop::SourceChanged.error());
         }
         Ok(completed)

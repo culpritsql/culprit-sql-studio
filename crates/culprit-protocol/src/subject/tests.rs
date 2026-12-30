@@ -345,3 +345,52 @@ fn a_server_hides_one_part_of_itself_only_if_it_says_the_other() {
     assert_eq!(says(&None, &None), None);
     assert_eq!(SourcePartition::Target.hidden_part(), None);
 }
+
+#[test]
+fn rows_that_the_database_keeps_need_its_id_or_a_server_that_names_itself() {
+    let (_, database) = scanned("app");
+    let member = Some(resource(SharedResourceKind::Node, "replica"));
+    let on = |start: Option<&str>| SourcePartition::InstanceLocal {
+        member: member.clone(),
+        epoch: start.map(str::to_owned),
+    };
+    let read = |partition: SourcePartition, from: &str, until: &str| NativeReadContext {
+        target: CollectionTarget::Database(database.clone()),
+        partition,
+        database_writable: Some(true),
+        observed_from: format!("2026-01-01T10:00:{from}Z"),
+        observed_until: format!("2026-01-01T10:00:{until}Z"),
+    };
+    for partition in [SourcePartition::Target, on(Some("first"))] {
+        let (first, next) = (read(partition.clone(), "00", "01"), read(partition.clone(), "02", "03"));
+        assert!(first.names_its_database());
+        assert!(next.follows_database_read(&first) && !first.follows_database_read(&next));
+        assert!(read(partition.clone(), "00", "05").completes_database_read(&first));
+        assert!(!next.completes_database_read(&first));
+        assert!(!read(on(Some("second")), "02", "03").follows_database_read(&first), "another start or no start");
+        let copy = NativeReadContext { database_writable: Some(false), ..next.clone() };
+        assert!(!copy.follows_database_read(&first));
+        let unknown = NativeReadContext { database_writable: None, ..first };
+        assert!(!NativeReadContext { database_writable: None, ..next }.follows_database_read(&unknown));
+    }
+    let on_a_copy = |member, until| {
+        let partition = SourcePartition::InstanceLocal { member, epoch: None };
+        NativeReadContext { database_writable: Some(false), ..read(partition, "00", until) }
+    };
+    let named = on_a_copy(member.clone(), "01");
+    assert!(named.names_its_database() && !named.names_only_its_database());
+    assert!(on_a_copy(member.clone(), "05").completes_database_read(&named));
+    let another = Some(resource(SharedResourceKind::Node, "another-replica"));
+    assert!(!on_a_copy(another, "05").completes_database_read(&named));
+    assert!(!on_a_copy(None, "01").names_its_database(), "a copy that doesn't say which one it is");
+    for partition in [SourcePartition::Target, on(None)] {
+        let mut nameless = read(partition, "00", "01");
+        assert!(nameless.names_its_database());
+        let CollectionTarget::Database(database) = &mut nameless.target else { panic!("a database") };
+        database.incarnation = None;
+        assert!(!nameless.names_its_database());
+    }
+    // A restart in between is no other history, but the counters of a server need more.
+    let at = |from, until| read(SourcePartition::Target, from, until);
+    assert!(!at("02", "03").matches_earlier_scope(&at("00", "01")));
+}

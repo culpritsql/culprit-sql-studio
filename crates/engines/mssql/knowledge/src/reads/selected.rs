@@ -174,11 +174,8 @@ impl<R: SelectedRead> SelectedCapture<R> {
         if !R::supports(&owner.activity)? {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
         }
-        owner.require_server()?;
-        // The partition has an epoch only if the server proved itself.
-        if !owner.source_partition()?.is_qualified()
-            || owner.connection_generation().is_none_or(|generation| generation == 0)
-        {
+        owner.require_database()?;
+        if owner.connection_generation().is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         if owner.database_id != self.target.database_id() {
@@ -205,13 +202,7 @@ impl<R: SelectedRead> FrozenDeclaration for SelectedCapture<R> {
         if owner.connection_generation() != io.connection_generation() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let context = NativeReadContext {
-            target: owner.activity.database.clone().into(),
-            partition: owner.source_partition()?,
-            observed_from: owner.activity.at.clone(),
-            observed_until: until.clone(),
-            database_writable: owner.activity.writable,
-        };
+        let context = owner.database_read(&until)?;
         let answer = R::answer(found, &state, &self.asked(&owner), &context)?;
         // The archive refuses what doesn't fit, and then nobody knows any more what the server said.
         let Answer { seen, coverage, rows } = &answer;
@@ -232,9 +223,8 @@ impl<R: SelectedRead> FrozenDeclaration for SelectedCapture<R> {
         }
         let after = before.recheck(io, &self.host, self.port).await?;
         self.require_owner(&after)?;
-        Ok(before.same_source(&after)
+        Ok(before.same_server_for_database(&after)
             && before.database_wide == after.database_wide
-            && before.completed(&after).is_ok()
             && ObservationBounds::new(&again, &after.activity.at).is_some())
     }
 }
@@ -289,7 +279,7 @@ impl<'a, R: SelectedRead> Original<'a, R> {
         coverage: &'a StateSourceCoverage,
     ) -> Result<Self> {
         let original = Self { context, scope, coverage };
-        if !crate::operations::qualified_local_database(&original.context) || original.captured().is_none() {
+        if !crate::operations::is_of_one_database(&original.context) || original.captured().is_none() {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(original)

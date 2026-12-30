@@ -461,6 +461,26 @@ impl NativeReadContext {
             && ordered_bounds(&original.observed_until, &self.observed_until)
     }
 
+    /// Like [`Self::matches_earlier_scope`], for rows that the database itself keeps, such as the history of its queries.
+    /// Counters start again with their server, so they need the other one.
+    pub fn follows_database_read(&self, original: &Self) -> bool {
+        self.same_database_and_role(original) && ordered_bounds(&original.observed_until, &self.observed_from)
+    }
+
+    /// Like [`Self::completes_read`], for rows that the database itself keeps.
+    pub fn completes_database_read(&self, original: &Self) -> bool {
+        self.same_database_and_role(original) && self.preserves_read_window(original)
+    }
+
+    fn same_database_and_role(&self, original: &Self) -> bool {
+        self.names_its_database()
+            && original.names_its_database()
+            && self.target == original.target
+            && self.partition == original.partition
+            && self.database_writable.is_some()
+            && self.database_writable == original.database_writable
+    }
+
     fn same_owner_and_role(&self, original: &Self) -> bool {
         self.has_qualified_local_owner()
             && original.has_qualified_local_owner()
@@ -510,6 +530,16 @@ impl NativeReadContext {
         self.is_valid()
             && self.partition == SourcePartition::Target
             && self.target.database().is_some_and(|database| database.incarnation.is_some())
+    }
+
+    /// Enough for rows that the database itself keeps: the server that has it names itself, or the database is known by its
+    /// own incarnation. Then a copy has to say which one it is, but not since when it runs.
+    pub fn names_its_database(&self) -> bool {
+        let Some(database) = self.target.database() else { return false };
+        let names_its_copy = || self.is_valid() && self.partition.hidden_part() == Some(MissingIdentity::Epoch);
+        self.has_qualified_local_owner()
+            || self.names_only_its_database()
+            || database.incarnation.is_some() && names_its_copy()
     }
 
     /// Exact source-owned local database/member/generation, without requiring a globally portable namespace.

@@ -2,6 +2,7 @@
 //! going. So what a form promises holds for every read of it, also for the next one.
 use super::*;
 use crate::{
+    activity::reads::held::database_context::fixture::epoch_fields,
     capture_recipes::CaptureLimit,
     row::{NativeRow, Val, replace},
     session::{FrozenDeclaration, Opening, ReadResult, SqlServerSession},
@@ -12,7 +13,7 @@ use crate::{
         saved::{Fact, Source},
     },
 };
-use culprit_model::{Result, SourceState};
+use culprit_model::{Result, SourceState, error::SourceRefusal};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown, recipes::ReadUse,
 };
@@ -320,6 +321,10 @@ async fn rows_are_about_one_object_of_one_process<R: SelectedRead>(server: &Reco
         assert_eq!(io.sent(), proof, "{on}: {which}");
     }
 
+    if azure {
+        knows_its_database_where_the_server_hides_itself::<R>(server, &on, statements..all).await;
+    }
+
     let later = |statements| Says(statements, "observed_at", Val::Text(LATER.into()));
     for (says, confirmed, why) in [
         (later(statements - 1..all), true, "time went on"),
@@ -337,6 +342,55 @@ async fn rows_are_about_one_object_of_one_process<R: SelectedRead>(server: &Reco
         kept += u32::from(counts(&ask(&mut Session::saying(server, [wide])).await));
     }
     assert_eq!(kept, 1, "{on}");
+}
+
+/// An elastic pool shows the start of its server only to a server role. The connection proves that one server answered, and
+/// the database has an ID of its own. A copy has the same one, so it has to say which one it is, but not since when it runs.
+async fn knows_its_database_where_the_server_hides_itself<R: SelectedRead>(
+    server: &Recorded,
+    on: &str,
+    proof_at_the_end: Range<usize>,
+) {
+    let ask = async |io: &mut Session<'_>| take(Selected::<R>(R::recorded_target()), opening::<R>(server), io).await;
+    let hidden = |statements: Range<usize>| {
+        epoch_fields(false).into_iter().map(move |(column, value)| Says(statements.clone(), column, value))
+    };
+    let always = 0..usize::MAX;
+    let nameless = Says(always.clone(), "replica_id", Val::Null);
+    for says in [hidden(always.clone()).collect::<Vec<_>>(), hidden(always.clone()).chain([nameless]).collect()] {
+        let taken = ask(&mut Session::saying(server, says)).await.unwrap_or_else(|error| panic!("{on}: {error:?}"));
+        assert!(matches!(taken.confirmed, Ok(true)), "{on}: {:?}", taken.confirmed);
+        assert!(taken.frame.context.names_only_its_database(), "{on}: {:?}", taken.frame.context);
+        is_saved_as_one_capture_of_its_object(taken.frame);
+    }
+
+    let taken = ask(&mut Session::saying(server, hidden(proof_at_the_end))).await;
+    assert!(!counts(&taken), "{on} ends without the start that it began with");
+
+    let copy = |replica_id: Val| {
+        [
+            ("updateability", Val::Text("READ_ONLY".into())),
+            ("database_edition", Val::Text("Hyperscale".into())),
+            ("replica_id", replica_id),
+        ]
+        .map(|(column, value)| Says(always.clone(), column, value))
+    };
+    let named = || copy(Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()));
+    if !counts(&ask(&mut Session::saying(server, named())).await) {
+        return;
+    }
+    let taken = ask(&mut Session::saying(server, hidden(always.clone()).chain(named()))).await.unwrap();
+    assert!(matches!(taken.confirmed, Ok(true)), "{on}: {:?}", taken.confirmed);
+    assert_eq!(
+        taken.frame.context.partition.hidden_part(),
+        Some(culprit_protocol::collector_fleet::MissingIdentity::Epoch),
+        "{on}"
+    );
+    is_saved_as_one_capture_of_its_object(taken.frame);
+
+    let refused = ask(&mut Session::saying(server, hidden(always.clone()).chain(copy(Val::Null)))).await.err();
+    let refusal = refused.unwrap().diagnostic().and_then(|diagnostic| diagnostic.refusal.clone());
+    assert!(matches!(&refusal, Some(SourceRefusal::HiddenServer { .. })), "{on}: {refusal:?}");
 }
 
 fn is_saved_as_one_capture_of_its_object<R: SelectedRead>(frame: SelectedFrame<R>) {

@@ -89,7 +89,7 @@ impl MssqlFullTextPopulation {
     }
 
     pub fn is_valid(&self) -> bool {
-        super::qualified_local_database(&self.context)
+        super::is_of_one_database(&self.context)
             && self.target.can_be_asked()
             && (1..=MAX_FULL_TEXT_POPULATIONS).contains(&self.position)
             && [self.range_count, self.completed_range_count, self.outstanding_batch_count]

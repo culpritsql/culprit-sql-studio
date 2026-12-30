@@ -285,12 +285,12 @@ impl SourcePartition {
     }
 }
 
-/// The numbers of a query history name their database, but only the header of the read says which member served them.
+/// The numbers of a query history name their database, but only the header of the read says who served them.
 pub fn qualify_history_reader(
     target: &CollectionTarget,
     reader: Option<&NativeReadContext>,
 ) -> std::result::Result<(), DiagnosticInputIneligibility> {
-    if reader.is_some_and(|reader| reader.has_qualified_local_owner() && reader.target == *target) {
+    if reader.is_some_and(|reader| reader.names_its_database() && reader.target == *target) {
         return Ok(());
     }
     Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)

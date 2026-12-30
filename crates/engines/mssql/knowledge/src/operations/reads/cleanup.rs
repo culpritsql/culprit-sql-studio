@@ -27,8 +27,8 @@ use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage, 
 use culprit_model::{Result, Source};
 use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, RecipePurpose,
-    SourcePartition, StateSnapshotDescription, captured_snapshot::OperationalSource, recipes::RecipeSubject,
+    CollectionBudget, CollectionStop, CollectionTarget, DatasetFields, RecipePurpose, SourcePartition,
+    StateSnapshotDescription, captured_snapshot::OperationalSource, recipes::RecipeSubject,
     source_observation::CollectionSource,
 };
 
@@ -183,9 +183,9 @@ pub struct RetainedCleanup<'a> {
 }
 
 impl<'a> RetainedCleanup<'a> {
-    /// A dedicated read names the instance that answered and its epoch even if every point is missing, or says like
-    /// [`cleanup_read_context`] that Azure SQL Database told neither. A database Operational read can also carry other
-    /// sources.
+    /// A dedicated read names the instance that answered and its epoch even if every point is missing. Of a database in
+    /// Azure it can also know less, see [`Context::require_database`]. Its transactions are still
+    /// those of this database at that time. A database Operational read can also carry other sources.
     pub fn from_snapshot<D>(
         target: &CollectionTarget,
         partition: &SourcePartition,
@@ -194,7 +194,7 @@ impl<'a> RetainedCleanup<'a> {
     ) -> Result<Self> {
         let eligible = match snapshot.dataset {
             DatasetFields::Cleanup => {
-                (knows_only_its_database(target, partition)
+                (is_known_by_its_database(target, partition)
                     || crate::dataset::IncidentFamily::Cleanup.qualify(target, partition).is_ok())
                     && snapshot.sources.iter().all(|entry| CleanupFamily::declared(&entry.source).is_some())
             }
@@ -337,9 +337,11 @@ impl FrozenDeclaration for Capture {
         require_cleanup_owner(&context)?;
         if let Some(approval) = &self.profile {
             approval.check_release(context.activity.edition, context.activity.major)?;
-            approval
-                .guard()
-                .bind_native(&cleanup_read_context(&context, &context.activity.at)?, context.connection_generation())?;
+            approval.guard().bind_server(
+                &context.database_read(&context.activity.at)?,
+                context.unplaced().as_ref(),
+                context.connection_generation(),
+            )?;
         }
         let mut records = Vec::new();
         let mut sources = Vec::new();
@@ -364,7 +366,7 @@ impl FrozenDeclaration for Capture {
         if ObservationBounds::new(&context.activity.at, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let read = CleanupRead { context: cleanup_read_context(&context, &until)?, sources, observations: records };
+        let read = CleanupRead { context: context.database_read(&until)?, sources, observations: records };
         self.observed = Some((context, until));
         Ok(read)
     }
@@ -378,44 +380,29 @@ impl FrozenDeclaration for Capture {
         if require_cleanup_owner(&after).is_err() {
             return Ok(false);
         }
-        let same_owner = if original.is_qualified() {
-            original.same_source(&after) && original.completed(&after).is_ok()
-        } else {
-            !after.is_qualified() && original.same_observed_source(&after)
-        };
         if original.database_wide != after.database_wide
-            || !same_owner
+            || !original.same_server_for_database(&after)
             || ObservationBounds::new(until, &after.activity.at).is_none()
         {
             return Ok(false);
         }
         if let Some(profile) = &self.profile {
-            profile
-                .guard()
-                .verify_final(&cleanup_read_context(original, &after.activity.at)?, after.connection_generation())?;
+            profile.guard().verify_server(
+                &original.database_read(&after.activity.at)?,
+                after.unplaced().as_ref(),
+                after.connection_generation(),
+            )?;
         }
         Ok(true)
     }
 }
-/// How [`cleanup_read_context`] saves the primary of a database in Azure whose process nobody could name. Its transactions
-/// are still those of this database at that time. Nothing says that a later read reaches the same process, so no incident
-/// follows one of its sessions.
-fn knows_only_its_database(target: &CollectionTarget, partition: &SourcePartition) -> bool {
-    *partition == SourcePartition::Target
+/// Nothing says that a later read reaches the same process, so no incident follows one of its sessions.
+fn is_known_by_its_database(target: &CollectionTarget, partition: &SourcePartition) -> bool {
+    let is_named_so = *partition == SourcePartition::Target
+        || partition.hidden_part() == Some(culprit_protocol::collector_fleet::MissingIdentity::Epoch);
+    is_named_so
         && target.engine() == crate::ID
         && target.database().is_some_and(|database| database.incarnation.is_some())
-}
-
-pub fn cleanup_read_context(before: &Context, observed_until: &str) -> Result<NativeReadContext> {
-    let partition = if before.is_qualified() { before.source_partition()? } else { SourcePartition::Target };
-    let context = NativeReadContext {
-        target: before.activity.database.clone().into(),
-        partition,
-        observed_from: before.activity.at.clone(),
-        observed_until: observed_until.into(),
-        database_writable: before.activity.writable,
-    };
-    context.is_valid().then_some(context).ok_or_else(invalid_data)
 }
 
 fn require_cleanup_owner(context: &Context) -> Result<()> {
@@ -423,23 +410,7 @@ fn require_cleanup_owner(context: &Context) -> Result<()> {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     if context.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
-        if context.is_qualified() {
-            return Ok(());
-        }
-        if context.activity.writable == Some(false) {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::Unsupported,
-                culprit_model::t!("collection.unsupported"),
-            ));
-        }
-        if context.qualification_error.is_none()
-            && context.activity.writable == Some(true)
-            && context.activity.database.incarnation.is_some()
-            && context.physical_database.is_some()
-        {
-            return Ok(());
-        }
-        return Err(CollectionStop::SourceUnavailable.error());
+        return context.require_database();
     }
     context.require_server()?;
     if !matches!(context.source_instance(), Some(member) if member.kind == SharedResourceKind::Instance) {

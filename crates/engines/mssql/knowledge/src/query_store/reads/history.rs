@@ -142,7 +142,7 @@ async fn acquire(session: &mut impl SqlServerSession, host: &str, port: u16) -> 
     }
     let acquisition = DatabaseAcquisition::read(session, host, port).await?;
     if let Some(guard) = session.read_binding() {
-        guard.bind_native(&acquisition.owner()?, session.connection_generation())?;
+        guard.bind_server(&acquisition.owner()?, acquisition.unplaced().as_ref(), session.connection_generation())?;
     }
     acquisition.admit(session).await?;
     Ok(acquisition)
@@ -157,7 +157,7 @@ async fn recheck_owner(
     let after = acquisition.recheck(session, host, port).await?;
     let completed = acquisition.completed(&after)?;
     if let Some(guard) = session.read_binding() {
-        guard.verify_final(&completed, session.connection_generation())?;
+        guard.verify_server(&completed, after.unplaced().as_ref(), session.connection_generation())?;
     }
     Ok(completed)
 }

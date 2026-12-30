@@ -9,7 +9,8 @@ use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{
     Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
-    SourceFailure, UnplacedAnswer, UtcInstant, error::DatabaseFailure,
+    SourceFailure, UnplacedAnswer, UtcInstant,
+    error::{DatabaseFailure, SourceRefusal},
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 #[cfg(any(test, feature = "native-test-support"))]
@@ -60,6 +61,47 @@ impl Context {
             return Err(CollectionStop::InvalidPage.error());
         }
         Ok(context)
+    }
+    /// A database in Azure whose server hides a part of who it is. The database is known by its own ID, and the connection
+    /// by its number: it doesn't outlive its server. There is only one primary. A copy has the same ID, so it has to say
+    /// which one it is. That proves who answered one read, and also rows that the database keeps. It doesn't prove that two
+    /// reads reached one run of one server.
+    fn is_known_by_its_database(&self) -> bool {
+        self.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
+            && !self.is_qualified()
+            && self.qualification_error.is_none()
+            && self.activity.writable.is_some_and(|writable| writable || self.azure_member().is_some())
+            && self.activity.database.incarnation.is_some()
+            && self.physical_database.is_some()
+            && self.connection_generation.is_some_and(|generation| generation != 0)
+    }
+    /// For a read that needs one server for its own time only.
+    pub fn require_database(&self) -> Result<()> {
+        self.require_server()?;
+        if self.is_qualified() || self.is_known_by_its_database() {
+            return Ok(());
+        }
+        Err(match self.unplaced() {
+            Some(answer) => SourceRefusal::hidden_server(&answer).into_error(),
+            None => CollectionStop::SourceUnavailable.error(),
+        })
+    }
+    /// What such a read records as its place and time.
+    pub fn database_read(&self, observed_until: &str) -> Result<NativeReadContext> {
+        let is_only_one = self.activity.writable == Some(true) && self.is_known_by_its_database();
+        let partition = if is_only_one { SourcePartition::Target } else { self.source_partition()? };
+        let context = NativeReadContext {
+            target: self.activity.database.clone().into(),
+            partition,
+            observed_from: self.activity.at.clone(),
+            observed_until: observed_until.into(),
+            database_writable: self.activity.writable,
+        };
+        context.is_valid().then_some(context).ok_or_else(invalid_data)
+    }
+    /// Whether the same server answered such a read from its start to its end.
+    pub fn same_server_for_database(&self, after: &Self) -> bool {
+        self.same_observed_source(after) && ObservationBounds::new(&self.activity.at, &after.activity.at).is_some()
     }
     pub fn matches_frame(&self, frame: &ActivityContext) -> bool {
         self.activity.edition == frame.edition
