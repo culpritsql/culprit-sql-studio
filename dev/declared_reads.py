@@ -2,7 +2,6 @@
 """Check every engine's table of reads without a compiler.
 
     python3 -B dev/declared_reads.py
-    python3 -B dev/declared_reads.py --rows  # only whether the table has each read
 
 Each read that declares itself needs a row in the table, or no host would ever open it. And nothing that a read has to say
 about itself may get a default. Then the compiler asks every new read for it: what is masked, who may see it, how long it's
@@ -75,8 +74,7 @@ def with_defaults(root):
 
 
 def main():
-    rules = [outside_the_table] if sys.argv[1:] == ["--rows"] else [outside_the_table, with_defaults]
-    if problems := [problem for rule in rules for problem in rule(ROOT)]:
+    if problems := outside_the_table(ROOT) + with_defaults(ROOT):
         sys.exit("\n".join(problems))
     print(f"{sum(len(reads(ROOT, table)) for table in tables(ROOT))} reads in the tables")
 
