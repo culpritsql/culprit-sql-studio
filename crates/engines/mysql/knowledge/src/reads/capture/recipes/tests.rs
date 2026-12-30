@@ -684,6 +684,9 @@ fn a_question_about_a_long_queue_names_who_has_the_row_and_what_it_ran() {
         };
         assert!(text.contains("UPDATE shop.items"), "{text}");
         assert!(answer.missing.iter().all(|one| one.part != AnswerPart::Locks), "{:?}", answer.missing);
+        // Who has the row is known, but not since when the others wait. That says how many they are and why nobody asked.
+        let queue = MissingReason::LongQueue { waiting: 1_001 };
+        assert!(answer.missing.contains(&MissingPart { part: AnswerPart::Transactions, reason: queue }), "{version}");
         assert!(!format!("{:?} {:?}", answer.frame.rows, answer.missing).contains(actor::MARKED));
     }
 }
