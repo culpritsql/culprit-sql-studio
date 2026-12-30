@@ -4,7 +4,10 @@ use crate::family::rights;
 use crate::{
     activity::local,
     docdb::clock_sql,
-    family::{activity::ActivityRow, activity_point::BackendPoint, catalog::withheld_sql, statement_texts},
+    family::{
+        activity::ActivityRow, activity_point::BackendPoint, catalog::withheld_sql, session::statement_limit_sql,
+        statement_texts,
+    },
     paged_capture::PageRead,
     probe::{AshRequests, decode_probe},
     reads::{
@@ -17,9 +20,12 @@ use crate::{
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL, known_columns},
 };
 use culprit_check_kit::statement_changes::MAX_LISTED;
-use culprit_model::{DatabaseIdentity, SourceFailure, UtcInstant, error::SourceRefusal};
+use culprit_model::{
+    DatabaseIdentity, Error, ErrorCode, SourceFailure, UtcInstant,
+    error::{DatabaseCode, DatabaseFailure, SourceRefusal},
+};
 use culprit_protocol::{
-    CollectionTarget, QueryAllowance, SnapshotScope, SourcePartition,
+    CollectionStop, CollectionTarget, QueryAllowance, SnapshotScope, SourcePartition,
     query_definitions::seen::{SeenStatement, SeenStatements},
     request_work::RequestOrigin,
     text_query::{ArrayParameter, NoticeRead, QueryRead, Row, SESSION_SETUP_QUERIES, TimedQuery},
@@ -41,6 +47,11 @@ struct Session {
     /// The time that a statement got, if it was less than the budget gives, in the order of `sent`.
     shortened: Vec<Option<std::time::Duration>>,
     most: Option<std::time::Duration>,
+    /// The limit that the server itself has got after the setup of the session.
+    server_limit: Option<std::time::Duration>,
+    /// A statement with this text runs out of time.
+    late: Option<&'static str>,
+    connection: Option<u64>,
     allowance: QueryAllowance,
 }
 
@@ -51,9 +62,21 @@ fn allowed(budget: &CollectionBudget) -> u32 {
 
 #[async_trait::async_trait]
 impl QueryRead for Session {
+    fn connection_generation(&self) -> Option<u64> {
+        self.connection
+    }
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
         self.send(sql)?;
-        Ok(self.answer(sql))
+        if self.late.is_none_or(|late| !sql.contains(late)) {
+            return Ok(self.answer(sql));
+        }
+        // Where only this side has the shorter limit, it stops the statement, and the session ends.
+        if self.most != self.server_limit {
+            self.connection = None;
+            return Err(CollectionStop::TimedOut.error());
+        }
+        let ended_by_the_server = DatabaseCode::sql_state("57014");
+        Err(Error::database(ErrorCode::Timeout, DatabaseFailure::Other, ended_by_the_server))
     }
     async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
         self.query(sql, limit).await
@@ -62,6 +85,11 @@ impl QueryRead for Session {
 impl TimedQuery for Session {
     fn shorten_statements(&mut self, most: std::time::Duration) {
         self.most = Some(self.most.map_or(most, |before| before.min(most)));
+    }
+    fn server_stops_after(&mut self, most: std::time::Duration) {
+        assert_eq!(self.sent.last(), Some(&statement_limit_sql(most)), "nobody told the server");
+        self.shorten_statements(most);
+        self.server_limit = self.most;
     }
 }
 impl NoticeRead for Session {
@@ -85,7 +113,18 @@ impl SeenStatements for Forgetful {
 impl Session {
     fn new(probe: Row, budget: &CollectionBudget) -> Self {
         let allowance = QueryAllowance::of(allowed(budget));
-        Self { probe, crowded: false, calm: false, sent: vec![], shortened: vec![], most: None, allowance }
+        Self {
+            probe,
+            crowded: false,
+            calm: false,
+            sent: vec![],
+            shortened: vec![],
+            most: None,
+            server_limit: None,
+            late: None,
+            connection: Some(1),
+            allowance,
+        }
     }
 
     fn send(&mut self, sql: &str) -> Result<()> {
@@ -317,7 +356,7 @@ fn a_read_that_nobody_asked_for_has_short_deadlines_and_counted_questions() {
     let expected = [
         ("yugabyte.activity", 6, 1000),
         ("yugabyte.maintenance-progress", 10, 1),
-        ("yugabyte.operational", 19, 10_000),
+        ("yugabyte.operational", 20, 10_000),
         ("yugabyte.statement-counters", 11, MAX_LISTED),
         ("yugabyte.tables", 8, 10_000),
         ("yugabyte.indexes", 9, 10_000),
@@ -395,10 +434,42 @@ async fn only_the_question_to_all_nodes_may_take_longer_than_a_second() {
     let asks_all = session.sent.iter().position(|sql| sql.contains("yb_servers_metrics()")).unwrap();
     assert_eq!(session.shortened[asks_all], None);
     assert!(limit.statement_timeout_ms > 5_000);
-    // Before it there are only the questions who the server is and which nodes there are.
+    // Before it there are only the questions who the server is and which nodes there are, and after it the shorter limit.
     let second = Some(std::time::Duration::from_secs(1));
     let whole_time: Vec<_> = session.sent.iter().zip(&session.shortened).filter(|(_, most)| **most != second).collect();
-    assert_eq!(whole_time.len(), 8, "{whole_time:#?}");
+    assert_eq!(whole_time.len(), 9, "{whole_time:#?}");
+}
+
+/// A node with a long history needs more than a second for it. What the other sources say still counts.
+#[tokio::test]
+async fn a_source_that_runs_out_of_time_is_missing_alone() {
+    let limit = &Route::Operational.declared().limit;
+    let sources = [
+        ("yb_servers_metrics", "yb_servers_metrics()", 6),
+        ("pg_stat_database", "FROM pg_catalog.pg_stat_database", 1),
+        ("yb_active_session_history", "yb_active_session_history", 1),
+        ("yb_terminated_queries", "yb_terminated_queries", 1),
+    ];
+    for (late, text, seconds) in sources {
+        let mut session = Session::new(servers()[0].clone(), limit);
+        let mut capture = OperationalCapture::new(HOST.into(), PORT, limit.clone());
+        capture.describe(&mut session, Approval::default()).await.unwrap();
+        session.late = Some(text);
+        capture.begin(&mut session).await.unwrap_or_else(|error| panic!("{late}: {error:?}"));
+        session.late = None;
+        assert!(capture.take_rows().unwrap().iter().all(|row| row.source != late));
+        let read = capture.recheck(&mut session, Approval::default()).await.unwrap();
+        assert!(read.unchanged, "without {late}");
+        assert_eq!(read.scopes.iter().map(SnapshotScope::source).collect::<Vec<_>>(), sources.map(|(name, ..)| name));
+        for scope in &read.scopes {
+            let failure = match scope {
+                SnapshotScope::Unavailable { failure, .. } => Some(failure.clone()),
+                _ => None,
+            };
+            let expected = SourceFailure::not_in_time(std::time::Duration::from_secs(seconds));
+            assert_eq!(failure, (scope.source() == late).then_some(expected), "{} without {late}", scope.source());
+        }
+    }
 }
 
 /// What opens the server's own views and functions, beside those of PostgreSQL.

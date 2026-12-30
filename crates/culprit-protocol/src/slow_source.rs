@@ -12,18 +12,21 @@ pub fn is_same_session(before: Option<u64>, now: Option<u64>) -> bool {
     before.is_some() && before == now
 }
 
-/// The gap in place of this source. `None` if something else went wrong, or if the session ended with the statement.
+/// Why the source has no rows. `None` if something else went wrong, or if the session ended with the statement.
+pub fn failure(reason: &Result<MissingReason>, time_limit: Duration, session_goes_on: bool) -> Option<SourceFailure> {
+    let is_late = session_goes_on && matches!(reason, Ok(MissingReason::NotInTime));
+    is_late.then(|| SourceFailure::not_in_time(time_limit))
+}
+
+/// The gap in place of this source, if there is such a reason.
 pub fn gap(
     source: &str,
     reason: &Result<MissingReason>,
     time_limit: Duration,
     session_goes_on: bool,
 ) -> Option<StateSourceCoverage> {
-    let is_late = session_goes_on && matches!(reason, Ok(MissingReason::NotInTime));
-    is_late.then(|| {
-        let failure = SourceFailure::not_in_time(time_limit);
-        StateSourceCoverage::unavailable(source.into(), failure, Some(CollectionStop::TimedOut))
-    })
+    let failure = failure(reason, time_limit, session_goes_on)?;
+    Some(StateSourceCoverage::unavailable(source.into(), failure, Some(CollectionStop::TimedOut)))
 }
 
 #[cfg(test)]

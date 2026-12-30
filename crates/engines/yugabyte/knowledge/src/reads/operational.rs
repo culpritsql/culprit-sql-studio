@@ -7,21 +7,27 @@ use super::native::{
 };
 use super::recipes::{Registration, TELEMETRY};
 use crate::docdb::{self, Population, Visibility, Window};
-use crate::family::rights::ALL_STATS;
+use crate::family::{
+    rights::ALL_STATS,
+    session::{limit_statements, refused_only_this_statement, statement_limit_sql},
+};
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
 use culprit_model::{ErrorCode, Result, SourceFailure};
 use culprit_protocol::{
     CollectionBudget, SnapshotRecheck, SnapshotRecord, SnapshotScope,
+    activity::MissingReason,
+    slow_source,
     text_query::{NoticeRead, TimedQuery},
 };
 use std::{convert::Infallible, time::Duration};
 
 /// The node that answers asks every other one for its processor and memory and waits 5 seconds for each of them, for all at
 /// once. Then it says which one didn't answer. With less time, one node that hangs would cost the whole read, just when its
-/// name matters most. The wait costs nothing, and every other statement gets one second.
+/// name matters most. The wait costs nothing, and every later statement gets one second.
 /// <https://github.com/yugabyte/yugabyte-db/blob/2026.1/src/yb/tserver/pg_client_service.cc>
 pub(super) const LIMIT: CollectionBudget =
-    CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 19, ..TELEMETRY };
+    CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 20, ..TELEMETRY };
+const AFTER_THE_NODES: Duration = Duration::from_millis(TELEMETRY.statement_timeout_ms as u64);
 
 /// One statement or more for each of the sources, all of them about this node alone.
 pub(super) fn statements(read: &Registration, server: &crate::probe::Probe) -> Result<Vec<String>> {
@@ -35,6 +41,7 @@ pub(super) fn statements(read: &Registration, server: &crate::probe::Probe) -> R
         crate::probe::nodes_sql((rows as usize).min(super::resources::MAX_NODES)),
         docdb::clock_sql(),
         docdb::resources_sql(rows),
+        statement_limit_sql(AFTER_THE_NODES),
         docdb::activity_sql(Population::Local(None), visibility, server.oid, &window, rows).0,
         docdb::activity_bounds_sql(&window).0,
         docdb::terminations_sql(Population::Local(None), visibility, &window, rows)?.0,
@@ -84,9 +91,12 @@ impl OperationalCapture {
         }
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
         let mut rows = vec![];
+        let connection = reader.connection_generation();
+        let mut time_limit = Duration::from_millis(self.budget.statement_timeout_ms.into());
         for &kind in Kind::ALL {
-            if !matches!(kind, Kind::Resources) {
-                reader.shorten_statements(Duration::from_millis(TELEMETRY.statement_timeout_ms.into()));
+            if !matches!(kind, Kind::Resources) && time_limit > AFTER_THE_NODES {
+                limit_statements(reader, AFTER_THE_NODES).await?;
+                time_limit = AFTER_THE_NODES;
             }
             let source = kind.source();
             let notices = reader.notices();
@@ -121,7 +131,12 @@ impl OperationalCapture {
                     let failure = SourceFailure::of(&error, kind.needs());
                     self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    let reason = MissingReason::of(error.clone(), refused_only_this_statement);
+                    let goes_on = slow_source::is_same_session(connection, reader.connection_generation());
+                    let failure = slow_source::failure(&reason, time_limit, goes_on).ok_or(error)?;
+                    self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
+                }
             }
         }
         self.rows = Some(rows);

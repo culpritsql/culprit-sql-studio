@@ -299,6 +299,14 @@ async fn a_session_goes_on_after_a_statement_that_the_server_ended_at_its_own_li
     assert_eq!(server.stops(), [""; 0], "the session didn't ask for a stop");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 
+    // The server has a shorter limit since the last statement. It ends the next one at that time, and nobody else did.
+    let longer = CollectionBudget { statement_timeout_ms: 5 * budget.statement_timeout_ms, ..budget.clone() };
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), longer);
+    reader.query("shorter limit", 1).await.unwrap();
+    culprit_protocol::text_query::TimedQuery::server_stops_after(&mut reader, LIMIT);
+    assert_eq!(CollectionStop::from_error(&reader.query("slow", 1).await.unwrap_err()), CollectionStop::TimedOut);
+    assert_eq!(reader.connection_generation(), Some(1));
+
     // A caller that gives its statements less time than the server does has to stop them, and that ends the session.
     let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget);
     culprit_protocol::text_query::TimedQuery::shorten_statements(&mut reader, LIMIT / 30);

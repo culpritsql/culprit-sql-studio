@@ -89,6 +89,12 @@ async fn live_ysql_cut_reads_end_at_the_limit_that_the_server_confirmed() {
 
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_session_goes_on_after_a_statement_that_the_server_ended_at_the_limit_that_it_was_given() {
+    culprit_pgwire_host::read::native_acceptance::timeout_confirmed(&login(Admin, server())).await;
+}
+
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_question_about_a_cut_read_is_answered_for_a_login_without_extra_rights() {
     let read = async |port, journal| sleep(login(Limited, port), journal).await;
     let ask = async |sessions: &RecordedSessions| login(Limited, server()).check_lost_read(sessions).await;

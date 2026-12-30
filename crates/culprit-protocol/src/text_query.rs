@@ -107,8 +107,13 @@ pub trait MeteredQuery: QueryRead {
 
 /// A read whose later statements can get less time than the budget gives each of them.
 pub trait TimedQuery: QueryRead {
-    /// Never gives a statement more time than it had.
+    /// Never gives a statement more time than it had. Only this side stops a later one, and that ends the session.
     fn shorten_statements(&mut self, most: std::time::Duration);
+    /// The server has just got this limit for the rest of the session. So it ends a later statement itself, and the session
+    /// goes on.
+    fn server_stops_after(&mut self, most: std::time::Duration) {
+        self.shorten_statements(most);
+    }
 }
 
 /// Whether a statement that asks for one row more than `requested` left out rows. At the largest budget a declaration's

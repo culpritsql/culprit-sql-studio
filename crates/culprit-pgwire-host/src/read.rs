@@ -129,7 +129,8 @@ pub struct ReadSession {
     streaming: Option<StreamingCursor<Row>>,
     active: Option<JoinHandle<CompletedRead>>,
     budget: CollectionBudget,
-    /// After this time the server ends a statement itself. Every connection of this session is set up with it.
+    /// After this time the server ends a statement itself. The connection of this session is set up with it, and a read can
+    /// lower it later.
     server_limit: Duration,
     time: culprit_read::ReadTime,
     queries: u32,
@@ -627,6 +628,10 @@ impl culprit_protocol::text_query::TimedQuery for ReadSession {
     fn shorten_statements(&mut self, most: Duration) {
         let most = u32::try_from(most.as_millis()).unwrap_or(u32::MAX);
         self.budget.statement_timeout_ms = self.budget.statement_timeout_ms.min(most);
+    }
+    fn server_stops_after(&mut self, most: Duration) {
+        self.shorten_statements(most);
+        self.server_limit = self.server_limit.min(most);
     }
 }
 impl Drop for ReadSession {
