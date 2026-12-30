@@ -56,7 +56,7 @@ Live sessions, lock-wait graphs, 1 Hz session wait sampling, progress views and 
 
 ### Background jobs
 
-Opt into TimescaleDB background-job and continuous-aggregate diagnostics during a scan (`culprit scan metrics --collect-native-failures`) or a targeted capture (`culprit collect once metrics --collection jobs`):
+The collector reads the background jobs and the continuous aggregates every five minutes. A failed job and a [missed deadline](#monitor-a-materialization-deadline) open an incident. To see them once, ask for them during a scan (`culprit scan metrics --collect-native-failures`) or a targeted capture (`culprit collect once metrics --collection jobs`):
 
 | View / catalog | Captured facts and bounds |
 |---|---|
@@ -85,7 +85,7 @@ Pass it as a URL-encoded query parameter when saving the connection.
 culprit conn add metrics --url 'postgres://reader@timescale.example.com/metrics?culprit_aggregate_freshness=%5B%7B%22schema%22%3A%22public%22%2C%22view%22%3A%22hourly_readings%22%2C%22max_lag_minutes%22%3A120%7D%5D'
 ```
 
-Schedule the jobs collection for that connection. Each missed deadline opens an incident with the measured boundary and the database observation time. A later capture can verify recovery for the same view, materialization ID, extension installation, PostgreSQL process and configured deadline. Health shows the objective with the job evidence. Real-time views, missing watermarks and unsupported time axes leave the deadline unevaluated. Historical buckets can still have outstanding changes below a current watermark. [TimescaleDB watermark semantics](https://www.tigerdata.com/docs/build/tips-and-tricks/troubleshoot-continuous-aggregates)
+The collector checks the deadline each time it reads the jobs. Each missed deadline opens an incident with the measured boundary and the database observation time. A later capture can verify recovery for the same view, materialization ID, extension installation, PostgreSQL process and configured deadline. Health shows the objective with the job evidence. Real-time views, missing watermarks and unsupported time axes leave the deadline unevaluated. Historical buckets can still have outstanding changes below a current watermark. [TimescaleDB watermark semantics](https://www.tigerdata.com/docs/build/tips-and-tricks/troubleshoot-continuous-aggregates)
 
 ## Schema and indexes
 

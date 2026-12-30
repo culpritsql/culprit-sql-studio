@@ -8,7 +8,6 @@ const NOT_REPEATED: &str =
     "Nobody has measured what it costs, and it is declared as an answer to a question, so no schedule takes it.";
 
 pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
-    (POSTGRES, "postgres.timescale-jobs", NOT_MEASURED, &["TimescaleMaterializationLate", "TimescaleJobFailed"]),
     (POSTGRES, "the log file", "Only an operator knows where the files are.", &["LoggedFailure"]),
     (
         YUGABYTE,

@@ -1349,7 +1349,8 @@ fn standard_builtin_pg_profile_selectors_enroll_every_approved_baseline_of_a_dat
             "postgres.sequences",
             "postgres.settings",
             "postgres.statement-counters",
-            "postgres.tables"
+            "postgres.tables",
+            "postgres.timescale-jobs",
         ]
     );
     assert!(

@@ -19,7 +19,7 @@ use culprit_protocol::{
 use std::{future::Future, pin::Pin, time::Duration};
 
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";
-const BASELINES: [&str; 9] = [
+const BASELINES: [&str; 10] = [
     "postgres.activity",
     "postgres.cleanup",
     "postgres.indexes",
@@ -29,6 +29,7 @@ const BASELINES: [&str; 9] = [
     "postgres.settings",
     "postgres.statement-counters",
     "postgres.tables",
+    "postgres.timescale-jobs",
 ];
 const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investigation and one recovery sample.
 
@@ -40,6 +41,7 @@ fn most_queries(schedule: &str) -> u32 {
         "postgres.readable-secondary-recovery" => 9,
         "postgres.activity" | "postgres.cleanup" | "postgres.operational" | "postgres.replication" => 8,
         "postgres.statement-counters" => 7,
+        "postgres.timescale-jobs" => 11,
         // Enough for a long list in parts.
         "postgres.tables" | "postgres.indexes" | "postgres.sequences" => 115,
         _ => 6,

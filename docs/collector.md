@@ -1228,7 +1228,8 @@ public-view reader and pure explanation as scan diagnostics. Installed view/colu
 owner visibility, logging and selected run-window limitations survive both stores. State totals remain distinct
 from individual retained runs. Missing history never establishes that no job failed, and a recorded running state
 does not identify the process or query responsible. Current job labels cannot establish historical ownership.
-Read [Timescale job coverage](providers/timescale.md#background-jobs) before scheduling this unqualified source.
+The collector reads the jobs by itself on the releases that the read is [approved for](#configure-and-validate). Read
+[Timescale job coverage](providers/timescale.md#background-jobs) for what the login has to see.
 
 The shared job execution projection distinguishes run summaries, steps, retries, error records and last-start
 markers. It feeds scan history, the timeline, archived analysis and automatic `CulpritChangesV1` output. A native
@@ -1366,6 +1367,7 @@ another release is refused, and the refusal names these:
 |---|---|---|---|---|---|
 | `postgres.readable-secondary-recovery` | no | no | no | no | yes |
 | `postgres.transaction-metadata` | no | no | yes | yes | yes |
+| `postgres.timescale-jobs` | yes | yes | yes | yes | yes |
 | `postgres.activity` | yes | yes | yes | yes | yes |
 | `postgres.maintenance-progress` | yes | yes | yes | yes | yes |
 | `postgres.current-request-work` | yes | yes | yes | yes | yes |
@@ -1390,12 +1392,18 @@ and a read that the server had to answer from its disk counts too:
 | Read | Processor time | Time in all |
 |---|---|---|
 | `postgres.sequences` | 1.9 s | 4 s |
+| `postgres.timescale-jobs` | 0.8 s | 0.9 s |
 | `postgres.cleanup` | 0.05 s | 0.3 s |
 | `postgres.replication` | 0.05 s | 0.2 s |
 | `postgres.operational` | 0.05 s | 0.2 s |
 | `postgres.instance-operational` | 0.05 s | 0.2 s |
 
 Only `postgres.sequences` needs that much because of the tables, and the collector reads it once an hour.
+`postgres.timescale-jobs` was measured with TimescaleDB 2.19.3 on PostgreSQL 14, 2.28.3 on 15, 2.32.3 on 16 and 18, and
+2.31.0 on 17. The most is PostgreSQL 14 with 300,000 finished runs. With as many, the other releases took 0.5 to 0.65 s,
+and with 10,000 runs of 50 jobs all of them took 0.15 s or less. The collector reads the jobs every five minutes, so even
+the most is 0.3% of one processor core. A longer period would save little and show a failed job later. On a server without
+TimescaleDB it sends only seven short statements and says that there are no jobs to read.
 
 `postgres.statement-counters` needs version 1.9, 1.10, 1.11 or 1.12 of `pg_stat_statements` with all of its columns.
 PostgreSQL 14 to 18 bring one of these, and an upgraded server that still has an older one of them is read as well.

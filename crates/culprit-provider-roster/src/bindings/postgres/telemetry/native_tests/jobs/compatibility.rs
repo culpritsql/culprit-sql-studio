@@ -1,5 +1,4 @@
 use super::support::*;
-use culprit_core::telemetry::*;
 use culprit_model::coverage::{MissingRight, SourceState};
 use culprit_pgwire_host::read::QueryRead;
 use culprit_postgres_knowledge::timescale::jobs::JOB_RUNS;
@@ -70,11 +69,7 @@ async fn installed_public_job_views_retain_paused_states_actual_failures_and_exa
     let json = serde_json::to_string(read).unwrap();
     assert!(!json.contains(PRIVATE_ERROR));
     assert!(!json.contains(PRIVATE_CONFIG));
-    let recipe = crate::postgres::recipes::declarations()
-        .into_iter()
-        .find(|recipe| recipe.id == "postgres.timescale-jobs")
-        .unwrap();
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified, "native conformance is not cost qualification");
+    assert_approved();
 }
 
 #[tokio::test]
@@ -164,9 +159,5 @@ async fn configured_validation_function_is_recorded_without_invocation_during_co
     assert!(!json.contains(PRIVATE_CONFIG));
     assert!(!json.contains(PRIVATE_ERROR));
     assert_settled(captured.manifest.read_metrics.as_ref().unwrap(), captured.manifest.source_queries);
-    let recipe = crate::postgres::recipes::declarations()
-        .into_iter()
-        .find(|recipe| recipe.id == "postgres.timescale-jobs")
-        .unwrap();
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
+    assert_approved();
 }
