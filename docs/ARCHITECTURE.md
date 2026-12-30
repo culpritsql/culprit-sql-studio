@@ -1242,8 +1242,10 @@ server of its release, and the whole read wherever no incident is needed to ask 
 [the live test](../crates/culprit-provider-roster/src/bindings/mssql/native_captures/every_read.rs) covers a new read
 without another line. If a server can't answer a statement, the test names the reason in a list of its own, and an entry
 that is no longer needed fails. No live job has what only Azure answers, so SQL Server 2025 also reads the text of every
-declared statement without running it, and a mistake in one fails. Each of these servers also runs the commands that a
-finding about a plan or a hint gives,
+declared statement without running it. A mistake in one fails, and so does a name that this server doesn't know, unless the
+test lists it as one that only Azure has. The server can't check a text that fills a temp table in this way, so the test runs
+such a text. Each of these servers also runs the commands that a finding about a plan or a hint
+gives,
 [exactly as they're written](../crates/engines/mssql/provider/src/query_store/native_tests/plan_commands.rs).
 
 The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case
