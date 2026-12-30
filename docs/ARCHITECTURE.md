@@ -645,8 +645,9 @@ somebody reads it: in a scan, in the collector or in a file. Each engine's decod
 numbers and times the server itself knows it, and Model makes the ID from that. Everybody may see an ID, so no value,
 statement or lock key goes in. The place in a file or a buffer isn't part of it either. If one read finds the same
 deadlock twice, a number keeps the two rows apart. Whether an event is still there unchanged is shown by a digest of
-everything that was read, which never leaves the reader. Interactive
-system_health reads can merge the ring buffer for freshness; Azure export reads an explicitly configured, bounded
+everything that was read, which never leaves the reader. Somebody
+who asks for recent deadlocks gets them from the files of system_health in the same small steps as a collector, and the
+answer says what it leaves out; Azure export reads an explicitly configured, bounded
 database-scoped deadlock ring buffer through the same native reader and
 rechecks exact event membership before completing a capture. The files of system_health only grow, so their export goes on
 from the last position and rechecks the server and the configuration instead. A recipe declares how late its events can

@@ -278,15 +278,10 @@ pub async fn read_with_parser<R: SqlServerSession>(
     database: &str,
     from: &str,
     until: &str,
-    limit: usize,
-    newest_first: bool,
 ) -> EventRead<Vec<Event>> {
     let mut session = ConfiguredSession::probe(io).await?.ok_or_else(setup_required)?;
     let mut events = session.events(io, database, from, until).await?.events;
-    if newest_first {
-        events.reverse();
-    }
-    events.truncate(limit);
+    events.reverse();
     Ok(events)
 }
 

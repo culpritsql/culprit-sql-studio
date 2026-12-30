@@ -90,4 +90,6 @@ fn each_read_of_the_files_has_room_for_more_than_one_step() {
         checked.push(read.id);
     }
     assert_eq!(checked.len(), 2, "{checked:?}");
+    let for_a_person = system_health::room_for_a_person(50).limits();
+    assert!(for_a_person.least_steps() >= walk::LEAST_ANSWERS, "{for_a_person:?}");
 }

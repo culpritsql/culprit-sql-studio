@@ -9,10 +9,8 @@ pub async fn read<R: crate::session::SqlServerSession>(
     database: &str,
     from: &str,
     until: &str,
-    limit: usize,
-    newest_first: bool,
 ) -> Result<Vec<Event>> {
-    read_with_parser(io, database, from, until, limit, newest_first).await.map_err(|failure| failure.error)
+    read_with_parser(io, database, from, until).await.map_err(|failure| failure.error)
 }
 
 pub fn configuration() -> NativeRow {

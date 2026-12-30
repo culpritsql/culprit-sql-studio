@@ -1,7 +1,5 @@
 pub(crate) use culprit_mssql_knowledge::deadlock_history::reads::*;
 
-#[cfg(test)]
-pub(crate) mod native;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod system_health;
 #[cfg(test)]

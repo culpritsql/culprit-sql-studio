@@ -12,6 +12,7 @@ use culprit_protocol::{CollectionStop, SourceShutdown, recipes::ReadUse};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Display, Formatter},
+    ops::Range,
     time::{Duration, Instant},
 };
 
@@ -132,7 +133,11 @@ pub struct FileServer {
     pub identity: NativeRow,
     pub started_at: i64,
     pub configuration: NativeRow,
+    /// What the session's configuration is as soon as somebody has looked into the files.
+    pub changed_configuration: Option<Vec<NativeRow>>,
     pub refusal: Option<fn() -> ReadError>,
+    /// The statements with these numbers fail if they ask for events.
+    pub fails: Range<u32>,
     pub asked: Vec<Asked>,
     /// How many bytes all of its answers had.
     sent: usize,
@@ -203,7 +208,9 @@ impl FileServer {
                     ("max_rollover_files", Val::Int(10)),
                 ],
             ),
+            changed_configuration: None,
             refusal: None,
+            fails: 0..0,
             asked: Vec::new(),
             sent: 0,
             given: BTreeSet::new(),
@@ -494,6 +501,9 @@ impl FileServer {
             return Ok(vec![instance::fixture::epoch(self.started_at)]);
         }
         if sql.contains("AS file_path_type") {
+            if let Some(changed) = self.changed_configuration.clone().filter(|_| !self.asked.is_empty()) {
+                return Ok(changed);
+            }
             return Ok(vec![replace(&self.configuration, &[observed_at])]);
         }
         if sql == files_sql() {
@@ -506,6 +516,9 @@ impl FileServer {
         }
         for (name, in_window) in NAMES.iter().flat_map(|name| [(*name, false), (*name, true)]) {
             if sql == events_sql(name, in_window) {
+                if self.fails.contains(&self.queries) {
+                    return Err(refused("something else stopped it"));
+                }
                 return self.events(name, in_window, parameters);
             }
         }

@@ -1,8 +1,8 @@
 //! Nonflushing configured-file collection. Metadata witnesses describe the read owner at its boundaries,
 //! never an older event's process/session generation or an uninterrupted retention horizon.
-use super::continued::{self, DEADLOCK, Room};
+use super::continued::{self, DEADLOCK, Newest, Room};
 use super::event_budget;
-use super::native::{self, Covered, Event};
+use super::native::{Covered, EventRead};
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::event_files::{
     self, LATE_BY_SECONDS, Log,
@@ -192,17 +192,14 @@ impl ConfiguredTarget {
             .map_err(|_| invalid_data())
     }
 
-    pub async fn events_with_parser<R: SqlServerSession>(
+    /// The newest deadlocks of this window, for somebody who looks at them now.
+    async fn newest<R: SqlServerSession>(
         &self,
         io: &mut R,
-        from: &str,
-        until: &str,
-        limit: usize,
-        newest_first: bool,
-    ) -> native::EventRead<Vec<Event>> {
-        // TOP/row caps, byte limits and timeouts fence returned data/client retention. They do not bound
-        // server file scanning or sorting across rollover files, so only a person's own request reads this way.
-        native::read_file(io, &self.log.pattern, from, until, limit, newest_first).await
+        window: (DateTime<Utc>, DateTime<Utc>),
+        deadlocks: usize,
+    ) -> EventRead<Newest> {
+        continued::newest(io, &self.log, window, room_for_a_person(deadlocks)).await
     }
 
     /// The deadlocks since the last read. In a storm that's a part of them, and the newest come first.
@@ -216,6 +213,27 @@ impl ConfiguredTarget {
     ) -> Result<Covered> {
         continued::read(io, &continued::Request { log: &self.log, epoch, after, window, room }).await
     }
+}
+
+/// What the read for somebody who looks at the deadlocks now may bring.
+pub(crate) fn room_for_a_person(deadlocks: usize) -> Room {
+    const MIB: u32 = 1024 * 1024;
+    Room { deadlocks, bytes: 10 * MIB, answer_bytes: 8 * MIB, steps: STEPS }
+}
+
+/// The newest deadlocks of the files that the session names, before the read and after it.
+pub async fn newest<R: SqlServerSession>(
+    io: &mut R,
+    window: (DateTime<Utc>, DateTime<Utc>),
+    deadlocks: usize,
+) -> EventRead<Newest> {
+    let original = ConfiguredTarget::read(io).await?;
+    let newest = original.newest(io, window, deadlocks).await?;
+    let current = ConfiguredTarget::read(io).await?;
+    if !original.confirmed_by(&current) {
+        return Err(culprit_protocol::CollectionStop::SourceChanged.error().into());
+    }
+    Ok(newest)
 }
 
 #[cfg(test)]

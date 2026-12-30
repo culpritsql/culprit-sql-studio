@@ -5,10 +5,15 @@ use crate::{
     read::ReadSession,
 };
 use culprit_model::plan::digest;
+use culprit_mssql_knowledge::deadlock_history::reads::system_health as files;
 use culprit_protocol::{CollectionBudget, CollectionStop, DeadlockEvent, SourceShutdown};
 use system_health::tests::owned_fixture::{self, EventFile};
 
 mod flooded_files;
+
+fn instant(time: &str) -> Result<chrono::DateTime<chrono::Utc>> {
+    culprit_model::parse_utc_instant(time).map_err(|_| invalid_data())
+}
 
 #[tokio::test]
 #[ignore = "requires nonce-owned disposable SQL Server and private native receipts; unrelated-history cost remains unqualified"]
@@ -18,7 +23,6 @@ async fn retained_event_reads_are_measured_with_large_unrelated_event_history() 
         let path=format!("{}_unrelated",fixture.file_stem);
         let mut admin=fixture.admin().await?;
         execute(&mut admin,&format!("CREATE EVENT SESSION [{session}] ON SERVER ADD EVENT sqlserver.error_reported(WHERE(error_number=50000)) ADD TARGET package0.event_file(SET filename=N'{}.xel',max_file_size=(128),max_rollover_files=(4)) WITH(MAX_DISPATCH_LATENCY=1 SECONDS,MAX_MEMORY=65536 KB,EVENT_RETENTION_MODE=ALLOW_SINGLE_EVENT_LOSS);ALTER EVENT SESSION [{session}] ON SERVER STATE=START",culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::quote(&path))).await.map_err(map_error)?;
-        let native_sql=crate::statement_origin::monitoring_batch(&native::read_sql(false));
         let mut expected=0_i64;
         for added in [0,1000,9000] {
             if added>0 {
@@ -31,20 +35,19 @@ async fn retained_event_reads_are_measured_with_large_unrelated_event_history() 
             assert!(events>=expected,"generated unrelated history must be present before measurement");
             let files=crate::conn::query(&mut admin,&format!("SELECT DISTINCT file_name FROM sys.fn_xe_file_target_read_file(N'{}*.xel',NULL,NULL,NULL)",culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::quote(&path))).await.map_err(map_error)?;
             let files=files.iter().map(|row|digest(row.string("file_name").as_bytes())).collect::<std::collections::BTreeSet<_>>();
-            let until=fixture.native_time().await?;
+            let window=(instant(&fixture.from)?,instant(&fixture.native_time().await?)?);
             let mut reader=ReadSession::new(fixture.admitted.pool.clone(),CollectionBudget::default());
             let started=std::time::Instant::now();
-            let found=culprit_mssql_knowledge::deadlock_history::reads::native::fixture::read(&mut reader,native::Origin::SystemHealth,&fixture.admitted.database,&fixture.from,&until,501,false).await;
+            let found=files::newest(&mut reader,window,50).await.map_err(|failure|failure.error);
             let client_ms=started.elapsed().as_millis();
             let shutdown=reader.close().await;
             assert_eq!(shutdown,SourceShutdown::Quiescent);
-            assert_eq!(reader.queries(),3,"configured metadata, file read, final metadata");
-            let found=found?;
+            let found=found?.events;
             assert!(found.iter().all(|event|!files.contains(&event.file_id)),"unrelated event files cannot become deadlock evidence");
-            let mut costs=tiberius::Query::new("SELECT TOP(1) qs.last_worker_time,qs.last_elapsed_time,qs.last_logical_reads,qs.last_physical_reads FROM sys.dm_exec_query_stats qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) st WHERE RIGHT(st.text,LEN(@P1))=@P1 ORDER BY qs.last_execution_time DESC");
-            costs.bind(native_sql.as_str());
+            let mut costs=tiberius::Query::new("SELECT ISNULL(SUM(qs.total_worker_time),0) AS worker_time,ISNULL(SUM(qs.total_elapsed_time),0) AS elapsed_time,ISNULL(SUM(qs.total_logical_reads),0) AS logical_reads,ISNULL(SUM(qs.total_physical_reads),0) AS physical_reads FROM sys.dm_exec_query_stats qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) st WHERE st.text LIKE @P1");
+            costs.bind("%fn_xe_file_target_read_file%object_name=N'xml_deadlock_report'%");
             let measured=costs.query(&mut admin).await.map_err(map_error)?.into_row().await.map_err(map_error)?.ok_or_else(invalid_data)?;
-            eprintln!("Retained-event experiment (unqualified): events={events},payload_bytes={},client_ms={client_ms},server_worker_us={},server_elapsed_us={},logical_reads_pages={},physical_reads_pages={}",crate::read::integer(&history,"payload_bytes")?,measured.get::<i64,_>("last_worker_time").ok_or_else(invalid_data)?,measured.get::<i64,_>("last_elapsed_time").ok_or_else(invalid_data)?,measured.get::<i64,_>("last_logical_reads").ok_or_else(invalid_data)?,measured.get::<i64,_>("last_physical_reads").ok_or_else(invalid_data)?);
+            eprintln!("Retained-event experiment (unqualified, the server's sums since the first read): events={events},payload_bytes={},client_ms={client_ms},queries={},server_worker_us={},server_elapsed_us={},logical_reads_pages={},physical_reads_pages={}",crate::read::integer(&history,"payload_bytes")?,reader.queries(),measured.get::<i64,_>("worker_time").ok_or_else(invalid_data)?,measured.get::<i64,_>("elapsed_time").ok_or_else(invalid_data)?,measured.get::<i64,_>("logical_reads").ok_or_else(invalid_data)?,measured.get::<i64,_>("physical_reads").ok_or_else(invalid_data)?);
         }
         Ok(())
     })).await.unwrap();
@@ -56,30 +59,15 @@ async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser(
     owned_fixture::run("native-deadlock-parser-parity", EventFile::Absolute, |fixture| {
         Box::pin(async move {
             let until = fixture.native_time().await?;
+            let window = (instant(&fixture.from)?, instant(&until)?);
             let mut reader = ReadSession::new(fixture.admitted.pool.clone(), CollectionBudget::default());
             let mut stage = "first";
             let observed: Result<_> = async {
-                let events = culprit_mssql_knowledge::deadlock_history::reads::native::fixture::read(
-                    &mut reader,
-                    native::Origin::SystemHealth,
-                    &fixture.admitted.database,
-                    &fixture.from,
-                    &until,
-                    100,
-                    false,
-                )
-                .await?;
+                let newest = files::newest(&mut reader, window, 100).await;
+                let events = newest.map_err(|failure| failure.error)?.events;
                 stage = "repeat";
-                let repeat = culprit_mssql_knowledge::deadlock_history::reads::native::fixture::read(
-                    &mut reader,
-                    native::Origin::SystemHealth,
-                    &fixture.admitted.database,
-                    &fixture.from,
-                    &until,
-                    100,
-                    false,
-                )
-                .await?;
+                let newest = files::newest(&mut reader, window, 100).await;
+                let repeat = newest.map_err(|failure| failure.error)?.events;
                 stage = "interactive";
                 let interactive = recent(&mut reader, 1.0).await?;
                 Ok((events, repeat, interactive))
@@ -125,7 +113,6 @@ async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser(
             assert!(exported.processes.iter().all(|process| process.login.is_some() && process.host.is_some()));
             assert_eq!(interactive.scope, Some(MeasurementScope::Server));
             assert!(interactive.deadlocks.iter().any(|known| known.id == graph.id));
-            assert_eq!(reader.queries(), 10, "two verified file reads plus one complete interactive read");
             Ok(())
         })
     })

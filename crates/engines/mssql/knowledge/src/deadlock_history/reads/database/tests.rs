@@ -7,7 +7,9 @@ const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T07:00:00Z";
 
 async fn capture(io: &mut FakeRead) -> Result<Vec<Event>> {
-    read(io, "db", FROM, UNTIL, 257, false).await
+    let mut events = read(io, "db", FROM, UNTIL).await?;
+    events.reverse();
+    Ok(events)
 }
 
 #[tokio::test]
@@ -254,8 +256,8 @@ async fn selected_window_is_half_open_and_latest_selection_is_explicit() {
     let retained = capture(&mut io).await.unwrap();
     assert_eq!(retained.iter().map(|event| event.offset.as_str()).collect::<Vec<_>>(), ["1", "2"]);
     let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![target(&events)])]);
-    let latest = read(&mut io, "db", FROM, UNTIL, 1, true).await.unwrap();
-    assert_eq!(latest[0].offset, "2");
+    let latest = read(&mut io, "db", FROM, UNTIL).await.unwrap();
+    assert_eq!(latest.iter().map(|event| event.offset.as_str()).collect::<Vec<_>>(), ["2", "1"]);
 }
 
 #[tokio::test]

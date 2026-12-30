@@ -1,6 +1,7 @@
 //! The files that an event session of SQL Server writes. Its configuration names one file, and SQL Server makes a new one
 //! from that name whenever a file is full.
-use chrono::TimeDelta;
+use crate::sql_time::TICK;
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use culprit_model::{Error, ErrorCode, Result, t};
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -115,6 +116,16 @@ fn configured_pattern(path: &str) -> Result<String> {
 /// SQL Server lists the files of one folder. Without a folder it is the one of its own log.
 pub(crate) fn folder_and_name(pattern: &str) -> (&str, &str) {
     pattern.split_at(pattern.rfind(['/', '\\']).map_or(0, |separator| separator + 1))
+}
+
+/// Since when a list is complete that has these events and left out one of this time and all before it. Events of the same
+/// time can be on both sides of the cut, so the list is complete only from the next time on.
+pub(crate) fn read_back_to(mut kept: impl Iterator<Item = DateTime<Utc>>, left_out: DateTime<Utc>) -> DateTime<Utc> {
+    kept.find(|at| *at > left_out).unwrap_or(left_out + TICK)
+}
+
+pub(crate) fn utc(at: DateTime<Utc>) -> String {
+    at.to_rfc3339_opts(SecondsFormat::Nanos, true)
 }
 
 pub(crate) fn unavailable() -> Error {

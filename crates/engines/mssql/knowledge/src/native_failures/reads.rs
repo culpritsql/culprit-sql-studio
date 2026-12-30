@@ -5,7 +5,7 @@ use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::database_identity::{self, GovernanceProjection, profile};
 use crate::deadlock_history::reads::database as deadlock_session;
 use crate::event_files::{
-    self, Log,
+    self, Log, read_back_to, utc,
     walk::{self, BEHIND_THE_LAST_STEP, Limits, MOST_STEPS},
 };
 use crate::native_failures::extended_events::{
@@ -26,9 +26,7 @@ use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use crate::sql_time::TICK;
 use crate::{instance, sources};
-use chrono::{DateTime, SecondsFormat, Utc};
 use culprit_model::coverage::{SourcePart, UnreadLog, WhyPartial};
 use culprit_model::error::SourceRefusal;
 use culprit_model::plan::{DefinitionPayload, NativeLogLimits, PayloadUnavailable, digest};
@@ -398,16 +396,6 @@ impl SystemHealthEventTarget {
         let complete_scope = !truncated && !has_row_gap && !is_filtered;
         Ok(XelEventBatch { observations, truncated, has_row_gap, complete_scope, is_filtered, unread })
     }
-}
-
-/// Since when a list is complete that has these events and left out one of this time and all before it. Events of the same
-/// time can be on both sides of the cut, so the list is complete only from the next time on.
-fn read_back_to(mut kept: impl Iterator<Item = DateTime<Utc>>, left_out: DateTime<Utc>) -> DateTime<Utc> {
-    kept.find(|at| *at > left_out).unwrap_or(left_out + TICK)
-}
-
-fn utc(at: DateTime<Utc>) -> String {
-    at.to_rfc3339_opts(SecondsFormat::Nanos, true)
 }
 
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {

@@ -4,18 +4,21 @@
 
 pub mod capture;
 pub mod continued;
+use continued::Newest;
+use culprit_model::coverage::UnreadLog;
 use culprit_model::i18n::{LocalizedText, Message, MessageValue};
 use culprit_model::plan::deadlock::{Deadlock, DeadlockReport};
-use culprit_model::{MeasurementScope, Result, message, t};
+use culprit_model::{ErrorCode, MeasurementScope, Result, message, parse_utc_instant, t};
 use culprit_mssql_portable::plan::deadlocks::separate;
 use culprit_protocol::CollectionBudget;
+use native::ReadFailure;
+use std::iter::once;
 
+use crate::event_files::{read_back_to, utc};
 use crate::row::{integer, invalid_data, text};
 use crate::session::{ReadError, SqlServerSession};
 pub mod database;
 pub use database::ConfiguredSession as ConfiguredDatabaseSession;
-#[cfg(any(test, feature = "native-test-support"))]
-pub mod fixture;
 pub mod native;
 pub mod system_health;
 
@@ -43,6 +46,11 @@ pub fn database_session() -> String {
 pub fn database_session_unreadable(error: &dyn std::fmt::Display) -> Message {
     let error = MessageValue::private_engine_text(error.to_string());
     message!("provider.mssql.deadlocks.database_session_unreadable", error = error)
+}
+
+fn files_unreadable(error: &dyn std::fmt::Display) -> Message {
+    let error = MessageValue::private_engine_text(error.to_string());
+    message!("provider.mssql.deadlocks.files_unreadable", error = error)
 }
 
 /// The supported server-scoped configured-file source, named independently of its availability.
@@ -73,43 +81,83 @@ pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result
     let server = server.first().ok_or_else(invalid_data)?;
     let database = text(server, "db")?;
     let until = culprit_model::time::canonical_time(&text(server, "observed_at")?)?;
-    let now = culprit_model::parse_utc_instant(&until).map_err(|_| invalid_data())?;
+    let now = parse_utc_instant(&until).map_err(|_| invalid_data())?;
     let cutoff = now - chrono::Duration::hours(i64::from(hours));
-    let from = cutoff.to_rfc3339();
-    if integer(server, "edition")? == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
+    let is_azure = integer(server, "edition")? == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
+    let (scope, recent, newest);
+    if is_azure {
         report.source = database_session();
-        match native::read_with_parser(io, native::Origin::DatabaseSession, &database, &from, &until, READ_LIMIT, true)
-            .await
-        {
-            Ok(events) => {
-                report.scope = Some(MeasurementScope::Database);
-                report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs).flat_map(separate));
-                report.note = Some(message!("provider.mssql.deadlocks.database_session_recent").into());
-            }
-            Err(error) => {
-                report.note = Some(with_parser_note(database_session_unreadable(&error.error), error.parser));
-            }
-        }
-        Deadlock::sort_newest_first(&mut report.deadlocks);
-        report.recent_only = true;
-        return Ok(report);
+        scope = MeasurementScope::Database;
+        recent = message!("provider.mssql.deadlocks.database_session_recent");
+        let events = database::read_with_parser(io, &database, &cutoff.to_rfc3339(), &until).await;
+        newest = events.map(|events| Newest { events, unread: None });
+    } else {
+        report.source = system_health_files();
+        scope = MeasurementScope::Server;
+        recent = message!("provider.mssql.deadlocks.configured_file_recent");
+        newest = system_health::newest(io, (cutoff, now), READ_LIMIT).await;
     }
-    report.source = system_health_files();
-    match native::read_with_parser(io, native::Origin::SystemHealth, &database, &from, &until, READ_LIMIT, true).await {
-        Ok(events) => {
-            report.scope = Some(MeasurementScope::Server);
-            report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs).flat_map(separate));
-            Deadlock::sort_newest_first(&mut report.deadlocks);
-            report.deadlocks.truncate(READ_LIMIT);
-            report.note = Some(message!("provider.mssql.deadlocks.configured_file_recent").into());
+    match newest {
+        Ok(newest) => {
+            let (deadlocks, left_out) = first_of(newest, &report.source)?;
+            report.scope = Some(scope);
+            report.deadlocks = deadlocks;
+            report.note = Some(Message::sequence(once(recent).chain(left_out).collect(), "\n").into());
             report.recent_only = true;
         }
-        Err(error) => {
-            report.note =
-                Some(with_parser_note(message!("provider.mssql.deadlocks.configured_file_unavailable"), error.parser));
+        Err(ReadFailure { error, parser }) => {
+            let failure = match error.code {
+                _ if is_azure => database_session_unreadable(&error),
+                ErrorCode::Unsupported => message!("provider.mssql.deadlocks.configured_file_unavailable"),
+                _ => files_unreadable(&error),
+            };
+            report.note = Some(with_parser_note(failure, parser));
+            report.recent_only = is_azure;
         }
     }
     Ok(report)
+}
+
+/// As many of the newest deadlocks as one answer shows, and what it says about the others. One report can have more of them
+/// than that.
+fn first_of(newest: Newest, source: &str) -> Result<(Vec<Deadlock>, Vec<Message>)> {
+    let Newest { events, mut unread } = newest;
+    let (mut deadlocks, mut times, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    for event in events {
+        let at = parse_utc_instant(&event.at).map_err(|_| invalid_data())?;
+        let room = READ_LIMIT - deadlocks.len();
+        if room == 0 {
+            unread = Some(cut_at(unread, utc(read_back_to(times.into_iter().rev(), at))));
+            break;
+        }
+        times.push(at);
+        let mut of_the_report: Vec<_> = event.graphs.into_iter().flat_map(separate).collect();
+        if of_the_report.len() > room {
+            notes.push(message!(
+                "provider.mssql.deadlocks.report_cut",
+                time = MessageValue::Timestamp(event.at),
+                count = MessageValue::Count(of_the_report.len() as f64),
+                n = room as f64,
+                shown = MessageValue::Count(room as f64)
+            ));
+            of_the_report.truncate(room);
+        }
+        deadlocks.extend(of_the_report);
+    }
+    notes.extend(unread.map(|unread| unread.message(source)));
+    Deadlock::sort_newest_first(&mut deadlocks);
+    Ok((deadlocks, notes))
+}
+
+/// The same answer without the deadlocks from before this time.
+fn cut_at(unread: Option<UnreadLog>, time: String) -> UnreadLog {
+    match unread {
+        Some(UnreadLog::Newest { after, before, not_by_time }) => {
+            UnreadLog::Newest { after, before: before.max(Some(time)), not_by_time }
+        }
+        Some(UnreadLog::Before { time: known }) => UnreadLog::Before { time: known.max(time) },
+        _ => UnreadLog::Before { time },
+    }
 }
 
 fn with_parser_note(recovery: Message, failure: Option<culprit_mssql_portable::plan::XmlFailure>) -> LocalizedText {

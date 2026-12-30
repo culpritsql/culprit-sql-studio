@@ -1283,13 +1283,17 @@ impl UnreadLog {
                 let time = MessageValue::Timestamp(time.clone());
                 crate::message!("collection.unread_log.before", clock = clock, source = source, time = time)
             }
-            Self::Newest { after, not_by_time, .. } => {
+            Self::Newest { after, before, not_by_time } => {
                 let by_time = if *not_by_time { "no" } else { "yes" };
-                match after.clone().map(MessageValue::Timestamp) {
+                let newest = match after.clone().map(MessageValue::Timestamp) {
                     Some(time) => {
                         crate::message!("collection.unread_log.newer", by_time = by_time, source = source, time = time)
                     }
                     None => crate::message!("collection.unread_log.newest", by_time = by_time, source = source),
+                };
+                match before.clone().map(|time| Self::Before { time }) {
+                    Some(older) => crate::i18n::Message::sequence(vec![newest, older.message(source)], " "),
+                    None => newest,
                 }
             }
         }
@@ -2802,7 +2806,12 @@ mod tests {
                 3,
                 "There wasn't enough time to read errors to its end, so entries after 2026-10-11T12:00:00Z can be missing.",
             ),
-            (&both, 0, "There wasn't enough time to read errors to its end, so its newest entries can be missing."),
+            (
+                &both,
+                0,
+                "There wasn't enough time to read errors to its end, so its newest entries can be missing. errors was read \
+                 back to 2026-10-11T11:00:00Z. Older entries were left out, so something that happens rarely can be missing.",
+            ),
             (
                 &slower,
                 3,

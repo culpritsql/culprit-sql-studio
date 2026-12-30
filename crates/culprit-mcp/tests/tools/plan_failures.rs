@@ -325,13 +325,18 @@ async fn sql_server_native_deadlock_read_keeps_malformed_documents_out_of_the_st
             ],
         )
         .await;
-        rpc(&mut socket, "sys.fn_xe_file_target_read_file").await;
+        let file = "/var/opt/mssql/log/system_health_0_132223320000000000.xel";
+        rpc(&mut socket, "AS written_later").await;
+        row(&mut socket, &[("path", Text(file)), ("bytes", Int(1024 * 1024)), ("written_later", Int(0))]).await;
+        rpc(&mut socket, "object_name=N'xml_deadlock_report'").await;
         row(
             &mut socket,
             &[
-                ("file_name", Text(path)),
-                ("file_offset", Int(512)),
-                ("at", Text("2026-10-11T12:05:01Z")),
+                ("number", Int(1)),
+                ("file_name", Text(file)),
+                ("file_offset", Int(98_304)),
+                ("timestamp_utc", Text("2026-10-11T12:05:01Z")),
+                ("is_cut", Int(0)),
                 ("event_xml", Text(MALFORMED_DEADLOCK)),
             ],
         )
@@ -342,7 +347,7 @@ async fn sql_server_native_deadlock_read_keeps_malformed_documents_out_of_the_st
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
     assert!(body["deadlocks"].as_array().unwrap().is_empty(), "{body}");
-    assert!(body["note"].as_str().unwrap().contains("couldn't read the event file"), "{body}");
+    assert!(body["note"].as_str().unwrap().contains("couldn't read SQL Server's system_health event files"), "{body}");
     tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
 }
 

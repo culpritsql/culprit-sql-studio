@@ -7,7 +7,7 @@
 //!
 //! A storm can bring more deadlocks than a read has time for. Then the newest ones come first, and the position keeps which
 //! others wait.
-use super::native::{self, Covered, Event};
+use super::native::{self, Covered, Event, EventRead};
 use crate::event_files::{
     self, Log, WRITTEN_AFTER,
     walk::{self, Files, Found, Learned, Limits, SHOWN, Steps, Walk, Walker},
@@ -15,7 +15,7 @@ use crate::event_files::{
 use crate::row::invalid_data;
 use crate::session::SqlServerSession;
 use chrono::{DateTime, Utc, serde::ts_milliseconds_option};
-use culprit_model::{Result, time::canonical_time};
+use culprit_model::{Result, coverage::UnreadLog, time::canonical_time};
 use serde::{Deserialize, Serialize};
 use std::slice::from_ref;
 
@@ -98,40 +98,17 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
         (learned, walk) = (before.learned, before.walk.renamed(path_of));
     }
     let mut steps = Steps::new(io, request.room.limits(), &mut learned);
-    let room = request.room.deadlocks;
-    let mut read = Reading { request, taken: Vec::new(), room, delivered: &before.delivered, missing: before.missing };
+    let mut read = Reading {
+        request,
+        until,
+        taken: Vec::new(),
+        room: request.room.deadlocks,
+        delivered: &before.delivered,
+        missing: before.missing,
+    };
     let mut walker = read.begin(&files, walk);
     let mut without_older = walker.waits_before().map_or(0, |_| before.without_older + 1);
-    let mut began_again = false;
-    while !steps.is_over()
-        && read.room > 0
-        && let Some(next) = walk::next(from_ref(&walker), without_older)
-    {
-        steps.wants(read.room);
-        let found = match walker.step(&mut steps, 0, next).await {
-            Ok(found) => found,
-            Err(_) if !began_again => {
-                // Something can be wrong with the places. A read that fails keeps them, so this one goes by time instead.
-                began_again = true;
-                steps.forget_the_files();
-                walker = read.begin(&files, Walk::default());
-                continue;
-            }
-            Err(error) => return Err(error),
-        };
-        if !next.is_newest && !walker.is_waiting() {
-            without_older = 0;
-        }
-        for found in &found {
-            let waiting = read.take(found)?;
-            if !waiting.is_empty() {
-                walker.put_off(found, &waiting, steps.compares());
-                if next.is_newest {
-                    walker.leave_the_newest();
-                }
-            }
-        }
-    }
+    read.go_on(&mut steps, &files, &mut walker, &mut without_older).await.map_err(|failure| failure.error)?;
 
     let Reading { taken, missing, .. } = read;
     let missing = missing.max(walker.take_what_is_left_out());
@@ -171,6 +148,64 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
     })
 }
 
+/// What somebody sees who asks for the newest deadlocks.
+#[derive(Default)]
+pub struct Newest {
+    /// The newest first.
+    pub events: Vec<Event>,
+    /// `None` if everything since the time that somebody asked for is here.
+    pub unread: Option<UnreadLog>,
+}
+
+/// Nobody goes on where such a read ended, so it reads as often as a collector does in this many polls. All its questions
+/// and answers together stay below what one request may take.
+pub(super) const ROUNDS: u32 = 6;
+
+/// The newest deadlocks for somebody who looks at them now, at least as many as `room` says if the files have them.
+pub(super) async fn newest<R: SqlServerSession>(
+    io: &mut R,
+    log: &Log,
+    window: (DateTime<Utc>, DateTime<Utc>),
+    room: Room,
+) -> EventRead<Newest> {
+    let (from, now) = window;
+    let files = walk::files(io, log).await?;
+    let request = Request { log, epoch: "", after: None, window, room };
+    let (mut learned, mut walk, mut without_older, mut unread) = Default::default();
+    let mut steps = Steps::new(io, room.limits(), &mut learned);
+    let mut read = Reading {
+        request: &request,
+        until: DateTime::<Utc>::MAX_UTC,
+        taken: Vec::new(),
+        // The newest ones of a step come last, so none of it may find the room full.
+        room: usize::MAX,
+        delivered: &[],
+        missing: None,
+    };
+    for round in 0..ROUNDS {
+        let mut walker = read.begin(&files, walk);
+        steps.next_round(room.limits());
+        match read.go_on(&mut steps, &files, &mut walker, &mut without_older).await {
+            Ok(()) => {}
+            Err(failure) if round == 0 => return Err(failure),
+            // What the rounds before it brought is still true, and so is what they said about the rest.
+            Err(_) => break,
+        }
+        let missing = read.missing.filter(|before| *before > from);
+        unread = walk::unread(from_ref(&walker), missing, now, steps.compares());
+        let waiting = walker.waits_before();
+        let is_behind_them = |it: &&Taken| waiting.is_none_or(|before| it.at >= before);
+        let has_enough = read.taken.iter().filter(is_behind_them).count() >= room.deadlocks;
+        if walker.is_at_the_end() && (waiting.is_none() || has_enough) {
+            break;
+        }
+        walk = walker.stop(steps.compares());
+    }
+    let mut events: Vec<_> = read.taken.into_iter().map(|it| it.deadlock).collect();
+    events.sort_by(|a, b| (&b.at, b.offset.len(), &b.offset).cmp(&(&a.at, a.offset.len(), &a.offset)));
+    Ok(Newest { events, unread })
+}
+
 /// One event that a read brings.
 struct Taken {
     at: DateTime<Utc>,
@@ -180,6 +215,8 @@ struct Taken {
 /// What a read has so far.
 struct Reading<'a> {
     request: &'a Request<'a>,
+    /// Deadlocks from this time on wait for the next read.
+    until: DateTime<Utc>,
     taken: Vec<Taken>,
     /// How many deadlocks more it can bring.
     room: usize,
@@ -202,13 +239,54 @@ impl Reading<'_> {
         Walker::new(DEADLOCK, walk, files, until).since(from)
     }
 
+    /// Goes through the files until there is no more time or room, or nothing is left.
+    async fn go_on<'f, R: SqlServerSession>(
+        &mut self,
+        steps: &mut Steps<'_, R>,
+        files: &'f Files,
+        walker: &mut Walker<'f>,
+        without_older: &mut u32,
+    ) -> EventRead<()> {
+        let mut began_again = false;
+        while !steps.is_over()
+            && self.room > 0
+            && let Some(next) = walk::next(from_ref(walker), *without_older)
+        {
+            steps.wants(self.room.min(self.request.room.deadlocks));
+            let found = match walker.step(steps, 0, next).await {
+                Ok(found) => found,
+                Err(_) if !began_again => {
+                    // Something can be wrong with the places. A read that fails keeps them, so this one goes by time instead.
+                    began_again = true;
+                    steps.forget_the_files();
+                    *walker = self.begin(files, Walk::default());
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if !next.is_newest && !walker.is_waiting() {
+                *without_older = 0;
+            }
+            for found in &found {
+                let waiting = self.take(found)?;
+                if !waiting.is_empty() {
+                    walker.put_off(found, &waiting, steps.compares());
+                    if next.is_newest {
+                        walker.leave_the_newest();
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Takes what belongs to this read, and returns what waits for a later one.
-    fn take(&mut self, found: &Found) -> Result<Vec<walk::Event>> {
-        let (from, until) = self.request.window;
+    fn take(&mut self, found: &Found) -> EventRead<Vec<walk::Event>> {
+        let from = self.request.window.0;
         let mut waiting = Vec::new();
         for event in found.events.iter().filter(|event| event.at >= from) {
             // Others can still be written that happened before one of this moment.
-            if event.at >= until {
+            if event.at >= self.until {
                 waiting.push(event.clone());
                 continue;
             }
@@ -219,8 +297,7 @@ impl Reading<'_> {
                 continue;
             }
             let time = canonical_time(&event.at.to_rfc3339())?;
-            let deadlock =
-                native::decode(&event.file, event.offset, time, &event.xml).map_err(|failure| failure.error)?;
+            let deadlock = native::decode(&event.file, event.offset, time, &event.xml)?;
             // A step can bring some once more: a part of the files that begins again has those that it had before, and what had
             // to wait can share its moment and its block with others. The same deadlock at another place is another row.
             let is_taken = self.taken.iter().any(|taken| taken.deadlock.proof == deadlock.proof);

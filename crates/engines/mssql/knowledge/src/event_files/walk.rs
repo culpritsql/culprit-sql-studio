@@ -9,13 +9,13 @@
 //! What is new comes behind the block of a file that the last read reached. If that is more than a read has time for, it
 //! takes the events of the last minutes, and leaves those before them for later: when nothing newer is unread, the reads
 //! go back in time, step by step.
-use super::{FILES, Log, events_in_half, text_bytes};
+use super::{FILES, Log, events_in_half, text_bytes, utc};
 use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_signed_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::UtcPredicate;
 use chrono::{DateTime, TimeDelta, Utc, serde::ts_milliseconds_option};
-use culprit_model::{Error, ErrorCode, Result, parse_utc_instant, time::canonical_time};
+use culprit_model::{Error, ErrorCode, Result, coverage::UnreadLog, parse_utc_instant, time::canonical_time};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -496,11 +496,18 @@ pub(crate) struct Steps<'a, R> {
     is_measured: bool,
     /// When this read came to the older events.
     came_to_older: Option<Duration>,
-    /// What the answers had so far, and how many events that was.
+    /// What the answers had so far.
     bytes: usize,
-    events: usize,
+    texts: Texts,
     /// What the server said when the read tested how it compares a time. A step can have the same question.
     tested: Vec<(Stretch, Answer)>,
+}
+
+/// How large the events of a read were so far.
+#[derive(Clone, Copy, Debug, Default)]
+struct Texts {
+    events: usize,
+    bytes: usize,
 }
 
 /// What the reads found out about the server.
@@ -588,17 +595,15 @@ impl Limits {
 impl<'a, R: SqlServerSession> Steps<'a, R> {
     pub fn new(io: &'a mut R, limits: Limits, learned: &'a mut Learned) -> Self {
         let began = io.now();
-        Self {
-            io,
-            limits,
-            began,
-            learned,
-            is_measured: false,
-            came_to_older: None,
-            bytes: 0,
-            events: 0,
-            tested: Vec::new(),
-        }
+        let (texts, tested) = Default::default();
+        Self { io, limits, began, learned, is_measured: false, came_to_older: None, bytes: 0, texts, tested }
+    }
+
+    /// The same read goes on, with as much time and room as it had at first. It still knows how long an event takes, and how
+    /// large one is.
+    pub fn next_round(&mut self, limits: Limits) {
+        (self.limits, self.began, self.came_to_older, self.bytes) = (limits, self.io.now(), None, 0);
+        self.tested.clear();
     }
 
     fn elapsed(&self) -> Duration {
@@ -678,7 +683,8 @@ impl<'a, R: SqlServerSession> Steps<'a, R> {
     /// them can be the largest that an answer has room for.
     fn bytes_of(&self, events: f64) -> f64 {
         let largest = self.limits.largest.min(text_bytes(self.limits.answer_bytes, 1).into());
-        events * if self.events > 0 { self.bytes as f64 / self.events as f64 } else { largest as f64 }
+        let Texts { events: seen, bytes } = self.texts;
+        events * if seen > 0 { bytes as f64 / seen as f64 } else { largest as f64 }
     }
 
     /// The texts of one answer have at least so many bytes. SQL Server counts two for each character, and most have one.
@@ -738,7 +744,8 @@ impl<'a, R: SqlServerSession> Steps<'a, R> {
             }
             Err(error) => return Err(error),
         };
-        self.bytes += rows.iter().map(NativeRow::value_bytes).sum::<usize>();
+        let bytes = rows.iter().map(NativeRow::value_bytes).sum::<usize>();
+        (self.bytes, self.texts.bytes) = (self.bytes + bytes, self.texts.bytes + bytes);
         self.learned.pace = Some(Pace::of(took, stretch.done + rows.len(), self.learned.pace));
         let mut events = Vec::new();
         for (row, number) in rows.iter().zip(stretch.done as i64 + 1..) {
@@ -748,7 +755,7 @@ impl<'a, R: SqlServerSession> Steps<'a, R> {
             let Some(xml) = optional_text(row, "event_xml")? else { break };
             events.push(Event::decode(row, &stretch.path, xml)?);
         }
-        self.events += events.len();
+        self.texts.events += events.len();
         let has_no_room = events.is_empty() && !rows.is_empty();
         if has_no_room && most == 1 {
             return Err(CollectionStop::ByteLimit.error());
@@ -1077,6 +1084,26 @@ pub(crate) fn next(walkers: &[Walker<'_>], without_older: u32) -> Option<Next> {
     });
     let patience = if walkers.iter().any(Walker::is_behind) { 2 } else { 1 };
     if without_older > patience { older.or(newest) } else { newest.or(older) }
+}
+
+/// What a read lacks that began `now`. Before the time `before`, it knows that something is missing for another reason.
+pub(crate) fn unread(
+    walkers: &[Walker<'_>],
+    before: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    compares: Compares,
+) -> Option<UnreadLog> {
+    // The next answers have to know if something later than this read can be missing. This one can't speak of that time,
+    // which begins with the next millisecond.
+    let end = now + SHOWN;
+    let left_out = walkers.iter().filter_map(Walker::incomplete_before).max().map(|before| before.min(end));
+    let before = left_out.max(before).map(utc);
+    if walkers.iter().all(Walker::is_at_the_end) {
+        return before.map(|time| UnreadLog::Before { time });
+    }
+    let behind = walkers.iter().filter(|walker| !walker.is_at_the_end());
+    let after = behind.map(Walker::ended_at).min().flatten().map(utc);
+    Some(UnreadLog::Newest { after, before, not_by_time: compares == Compares::Wrong })
 }
 
 impl<'a> Walker<'a> {

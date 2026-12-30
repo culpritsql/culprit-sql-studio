@@ -3,7 +3,7 @@
 use super::{FAILURES, Room, decode_single_event, read_back_to, utc};
 use crate::event_files::{
     Log,
-    walk::{self, Compares, Found, Learned, Next, SHOWN, Steps, Walk, Walker},
+    walk::{self, Compares, Found, Learned, Next, Steps, Walk, Walker},
 };
 use crate::session::SqlServerSession;
 use chrono::{DateTime, Utc};
@@ -116,7 +116,8 @@ impl List {
                 self.add(next.name, found, room);
             }
         }
-        let unread = self.unread(&walkers, now, learned.compares == Compares::Wrong);
+        let cut = self.left_out.map(|at| read_back_to(self.failures.iter().map(|failure| failure.at), at));
+        let unread = walk::unread(&walkers, cut, now, learned.compares);
         self.walks = walkers
             .into_iter()
             .map(|walker| walker.stop(learned.compares))
@@ -165,21 +166,6 @@ impl List {
         if let Some(last) = self.failures.drain(..too_many).next_back() {
             self.left_out = self.left_out.max(Some(last.at));
         }
-    }
-
-    fn unread(&self, walkers: &[Walker<'_>], now: DateTime<Utc>, not_by_time: bool) -> Option<UnreadLog> {
-        let cut = self.left_out.map(|at| read_back_to(self.failures.iter().map(|failure| failure.at), at));
-        // The next answers have to know if something later than this read can be missing. This one can't speak of that time,
-        // which begins with the next millisecond.
-        let end = now + SHOWN;
-        let left_out = walkers.iter().filter_map(Walker::incomplete_before).max().map(|before| before.min(end));
-        let before = left_out.max(cut).map(utc);
-        if walkers.iter().all(Walker::is_at_the_end) {
-            return before.map(|time| UnreadLog::Before { time });
-        }
-        let behind = walkers.iter().filter(|walker| !walker.is_at_the_end());
-        let after = behind.map(Walker::ended_at).min().flatten().map(utc);
-        Some(UnreadLog::Newest { after, before, not_by_time })
     }
 
     /// The failures as a read shows them.
