@@ -39,6 +39,12 @@ impl OriginalAcquisition {
         Ok(())
     }
 
+    /// The time since when the read has every entry of a log, if it left out the older ones.
+    pub(super) fn read_back_to(&self, source: &str) -> Option<&UtcInstant> {
+        let Self::Snapshot(inventory) = self else { return None };
+        inventory.read_back_to.get(source)
+    }
+
     /// The row shows a trouble, which can be another one than before.
     pub(super) fn observe_trouble(&mut self, reference: &DiagnosticEvidenceRef) {
         if let Self::Snapshot(inventory) = self {
@@ -62,6 +68,8 @@ pub struct RecoveryInventory {
     complete: BTreeMap<String, SourceState>,
     /// What the others lack that were read at all.
     partial: BTreeMap<String, ReadLacks>,
+    /// Since when the logs are complete that are too long for one read.
+    read_back_to: BTreeMap<String, UtcInstant>,
     declared: usize,
     healthy: HashMap<NativeRecordIdentity, DiagnosticEvidenceRef>,
     troubled: HashSet<NativeRecordIdentity>,
@@ -85,11 +93,17 @@ impl RecoveryInventory {
             .collect();
         let lacks = |coverage: &StateSourceCoverage| Some((coverage.source.clone(), ReadLacks::of_source(coverage)?));
         let partial = snapshot.sources.iter().filter_map(lacks).collect();
+        let since = |coverage: &StateSourceCoverage| {
+            let since = UtcInstant::parse(coverage.read_back_to()?);
+            Some(since.map(|since| (coverage.source.clone(), since)))
+        };
+        let read_back_to = snapshot.sources.iter().filter_map(since).collect::<Result<_>>()?;
         Ok(Self {
             from: UtcInstant::parse(&snapshot.observed_from)?,
             until: UtcInstant::parse(&snapshot.observed_until)?,
             complete,
             partial,
+            read_back_to,
             declared: snapshot.sources.len(),
             healthy: HashMap::new(),
             troubled: HashSet::new(),

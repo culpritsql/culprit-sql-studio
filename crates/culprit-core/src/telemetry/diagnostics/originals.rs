@@ -290,6 +290,11 @@ impl DiagnosticOriginalCondition {
         self.group_namespace().map(|namespace| culprit_protocol::capture_digest(&(namespace, self)))
     }
 
+    /// Whether this moment is a trouble of its own, so that no other one counts with it.
+    pub(in crate::telemetry) fn is_named_by(&self, moment: &Moment) -> bool {
+        self.happens_to().is_none_or(|names| names.contains(&moment.mark.as_str()))
+    }
+
     /// To what it happens. `None` if nothing of it can change, and for a deadlock: in each of them others take part.
     fn happens_to(&self) -> Option<Vec<&str>> {
         match self {

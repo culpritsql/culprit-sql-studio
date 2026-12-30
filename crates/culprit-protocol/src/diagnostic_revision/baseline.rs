@@ -361,11 +361,11 @@ where
         }
         groups.check_history(self.historical, self.scope)?;
         for group in groups.reports() {
-            let GroupReport { key, signal, opens_a_case, least_times, sampled, moments, report } = group;
+            let GroupReport { key, signal, opens_a_case, least_times, sampled, moments, read_back_to, report } = group;
             if signal.is_moment() {
                 let went_well = groups.work(key).map_or(&[][..], |work| &work.went_well);
                 let runs = Runs { failed: moments, went_well };
-                self.happen(key, signal, (opens_a_case, least_times), runs, report)?;
+                self.happen(key, signal, (opens_a_case, least_times), (runs, read_back_to), report)?;
                 continue;
             }
             let before = self.active.get(key).copied();
@@ -416,7 +416,7 @@ where
         key: &str,
         signal: &Episode::Signal,
         (opens_a_case, least_times): (bool, usize),
-        runs: Runs<'_>,
+        (runs, read_back_to): (Runs<'_>, Option<&UtcInstant>),
         report: DiagnosticReport<Verdict, Native>,
     ) -> Result<()>
     where
@@ -439,6 +439,8 @@ where
         if later.is_empty() || same.is_none() && !(opens_a_case && later.len() >= least_times) {
             return Ok(());
         }
+        // A log that still shows one that was known, or one that is old, was read back far enough.
+        let missing_before = read_back_to.filter(|_| later.len() == runs.failed.len());
         let id = self.incident_of(same, signal, report.evidence())?;
         let next = match same {
             Some(same) => {
@@ -454,7 +456,11 @@ where
             }
         };
         let next = next.map(|mut episode| {
-            episode.history_mut().report = Some(report);
+            let history = episode.history_mut();
+            history.report = Some(report);
+            if let Some(since) = missing_before {
+                history.may_have_happened_before(since);
+            }
             episode
         });
         self.follow(id, signal, next);

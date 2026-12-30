@@ -14,7 +14,7 @@ use crate::{
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
 };
-use culprit_model::Result;
+use culprit_model::{Result, UtcInstant};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
@@ -127,6 +127,8 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
     pub sampled: &'a [Option<SampledWait>],
     /// When it happened, the earliest first. Empty for everything that lasts.
     pub moments: &'a [Moment],
+    /// Set when the read left out older entries of the log. It has every entry since then.
+    pub read_back_to: Option<&'a UtcInstant>,
     pub report: DiagnosticReport<Verdict, Native>,
 }
 
@@ -137,6 +139,8 @@ pub struct GroupExtent {
     /// Each row is a moment of its own, also at the same time, and it takes so many new ones. `None` if one is enough: rows
     /// of the same time then describe the same moment.
     pub least_times: Option<usize>,
+    /// Its time belongs to its name, as with a deadlock. So none that happened before is the same trouble.
+    pub is_named_by_its_time: bool,
     /// Many wait for the same thing at once. That opens a case only if the complete read before showed it too.
     pub is_crowd: bool,
     /// One for each row that is a sample of a wait, `None` if no poll can have seen this wait.
@@ -155,6 +159,7 @@ struct Group<Signal, Verdict> {
     crowd_in: Option<String>,
     sampled: Vec<Option<SampledWait>>,
     moments: Vec<Moment>,
+    read_back_to: Option<UtcInstant>,
     compared_with: Option<DiagnosticEvidenceRef>,
 }
 
@@ -172,6 +177,7 @@ impl<Signal, Verdict: Copy> Group<Signal, Verdict> {
             crowd_in: None,
             sampled: Vec::new(),
             moments: Vec::new(),
+            read_back_to: None,
             compared_with: None,
         }
     }
@@ -270,6 +276,12 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             let mut listed = largest(rows, |(_, row)| share(row.record)).into_iter();
             let left_out = u32::try_from(all - listed.len()).unwrap_or(u32::MAX);
             let Some((signal, first)) = listed.next() else { continue };
+            let read_back_to = match &first.reference.native_key {
+                NativeRecordIdentity::Operational { source, .. } if !extent.is_named_by_its_time => {
+                    acquisition.read_back_to(source).cloned()
+                }
+                _ => None,
+            };
             let crowd_in = match &first.reference.native_key {
                 NativeRecordIdentity::Operational { source, .. }
                     if extent.is_crowd && acquisition.has_all_of(source) =>
@@ -293,6 +305,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 } else {
                     moments::in_order(moments)
                 },
+                read_back_to,
                 compared_with: None,
             };
             groups.insert(key, group);
@@ -305,7 +318,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         &self.input
     }
 
-    pub fn observed_at(&self) -> Result<&culprit_model::UtcInstant> {
+    pub fn observed_at(&self) -> Result<&UtcInstant> {
         self.acquisition.observed_at()
     }
 
@@ -495,6 +508,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             least_times: group.least_times,
             sampled: &group.sampled,
             moments: &group.moments,
+            read_back_to: group.read_back_to.as_ref(),
             report: group.report(),
         })
     }

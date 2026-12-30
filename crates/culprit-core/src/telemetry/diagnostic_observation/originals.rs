@@ -65,12 +65,20 @@ impl DiagnosticOriginalEvidence {
             |signal, record| OriginalObservationVerdict::from_record(signal, source, record),
             |signal, records| {
                 let DiagnosticSignal::OriginalObservation { condition, .. } = signal else {
-                    return GroupExtent { opens_a_case: false, least_times: None, is_crowd: false, sampled: vec![] };
+                    return GroupExtent {
+                        opens_a_case: false,
+                        least_times: None,
+                        is_named_by_its_time: false,
+                        is_crowd: false,
+                        sampled: vec![],
+                    };
                 };
                 let (limit, seen) = (condition.incident_limit(), classifier.extent(records));
+                let moment = records.first().and_then(|row| condition.moment(source, row));
                 GroupExtent {
                     opens_a_case: limit.is_reached_by(&seen),
                     least_times: limit.least_times(),
+                    is_named_by_its_time: moment.is_some_and(|moment| condition.is_named_by(&moment)),
                     is_crowd: limit.is_crowd(&seen),
                     sampled: seen.sampled,
                 }

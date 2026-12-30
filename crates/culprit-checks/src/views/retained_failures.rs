@@ -4,8 +4,8 @@ use culprit_check_kit::sections::{
     failures::{NativeFailureBuffer, RecordedFailure},
 };
 use culprit_model::{
-    Engine, Error, Result, SourceOutcome, derived_diagnosis::DerivedClaimKind, format, locate_error, message,
-    plan::DefinitionPayload, t,
+    Engine, Error, Result, SourceOutcome, SourceState, derived_diagnosis::DerivedClaimKind, format, locate_error,
+    message, plan::DefinitionPayload, t,
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
@@ -36,10 +36,13 @@ pub fn explain<Source>(
         evidence.limitations(),
         source,
     );
+    let count = format::count(buffer.count as f64);
     let summary = if buffer.count == 0 {
         t!("view.native_failures.summary.empty")
+    } else if source.is_some_and(|source| source.state == SourceState::Partial) {
+        t!("view.native_failures.summary.part", n = buffer.count, count = count)
     } else {
-        t!("view.native_failures.summary.retained", n = buffer.count, count = format::count(buffer.count as f64))
+        t!("view.native_failures.summary.retained", n = buffer.count, count = count)
     };
     Ok(RetainedFailureReport::new(input, source, REPORT_TITLE.display(), summary, limitations, evidence.entries()))
 }

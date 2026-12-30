@@ -19,6 +19,9 @@ pub fn happened(moments: &Moments) -> Vec<Message> {
         }
         (_, None) => message!("incident.moment.undated", times = times),
         (_, Some(at)) if times == 1 => message!("incident.moment.once", clock = clock(at), at = time(at)),
+        (Some(first), Some(last)) if moments.read_back_to.is_some() => {
+            message!("incident.moment.again_at_least", times = times, first = time(first), last = time(last))
+        }
         (Some(first), Some(last)) => {
             message!(
                 "incident.moment.again",
@@ -39,8 +42,10 @@ pub fn happened(moments: &Moments) -> Vec<Message> {
         Some(at) => message!("incident.moment.before", clock = clock(at), at = time(at)),
         None => message!("incident.moment.before_undated"),
     });
+    let since = moments.read_back_to.as_ref();
+    let more = since.map(|since| message!("incident.moment.read_back_to", since = timestamp(since)));
     let gap = moments.has_gap.then(|| message!("incident.moment.gap"));
-    [sentence].into_iter().chain(gap).chain(earlier).collect()
+    [sentence].into_iter().chain(more).chain(gap).chain(earlier).collect()
 }
 
 /// The same in one line, for a list. It shows the last time, as whoever reads it looks for what is new.
@@ -53,6 +58,9 @@ pub fn listed(moments: &Moments) -> Message {
                 after = timestamp(after),
                 until = timestamp(until)
             )
+        }
+        Some(at) if moments.times > 1 && moments.read_back_to.is_some() => {
+            message!("incident.moment.listed_at_least", times = moments.times, at = time(at))
         }
         Some(at) => message!("incident.moment.listed", clock = clock(at), times = moments.times, at = time(at)),
         None => message!("incident.moment.listed_undated", times = moments.times),
@@ -90,7 +98,10 @@ mod tests {
 
     fn said(times: u32, first: Moment, last: Moment, before: Option<Moment>) -> Vec<String> {
         let before = before.map(|last| EarlierMoments { id: "a".repeat(64), last });
-        happened(&Moments { times, first, last, has_gap: false, before }).iter().map(Message::render).collect()
+        happened(&Moments { times, first, last, has_gap: false, read_back_to: None, before })
+            .iter()
+            .map(Message::render)
+            .collect()
     }
 
     #[test]
@@ -118,7 +129,7 @@ mod tests {
     fn a_list_shows_when_it_happened_the_last_time() {
         let listed = |times: u32, last: Moment| {
             let first = at("2026-10-01T03:12:00Z");
-            super::listed(&Moments { times, first, last, has_gap: false, before: None }).render()
+            super::listed(&Moments { times, first, last, has_gap: false, read_back_to: None, before: None }).render()
         };
         assert_eq!(listed(1, at("2026-10-01T03:12:00Z")), "Happened 2026-10-01T03:12:00Z.");
         assert_eq!(listed(3, at("2026-10-01T05:40:00Z")), "Happened 3 times, the last one 2026-10-01T05:40:00Z.");
@@ -153,7 +164,7 @@ mod tests {
         );
         let listed = |times| {
             let (first, last) = (first.clone(), last.clone());
-            super::listed(&Moments { times, first, last, has_gap: false, before: None }).render()
+            super::listed(&Moments { times, first, last, has_gap: false, read_back_to: None, before: None }).render()
         };
         assert_eq!(listed(1), "Happened between 2026-10-01T05:40:00Z and 2026-10-01T05:45:00Z.");
         assert_eq!(
@@ -182,7 +193,14 @@ mod tests {
     fn it_says_when_nobody_knows_whether_a_job_went_well_in_between() {
         let (first, last) = (at("2026-10-01T02:00:00Z"), at("2026-10-02T02:00:00Z"));
         let said = |has_gap| {
-            let moments = Moments { times: 2, first: first.clone(), last: last.clone(), has_gap, before: None };
+            let moments = Moments {
+                times: 2,
+                first: first.clone(),
+                last: last.clone(),
+                has_gap,
+                read_back_to: None,
+                before: None,
+            };
             happened(&moments).iter().skip(1).map(Message::render).collect::<Vec<_>>()
         };
         assert_eq!(
@@ -192,6 +210,30 @@ mod tests {
             ]
         );
         assert!(said(false).is_empty());
+    }
+
+    #[test]
+    fn a_count_from_a_part_of_the_log_never_looks_complete() {
+        let (first, last) = (at("2026-10-01T11:03:00Z"), at("2026-10-01T11:09:00Z"));
+        let since = UtcInstant::parse("2026-10-01T11:03:00Z").ok();
+        let part = Moments { times: 128, first, last: last.clone(), has_gap: false, read_back_to: since, before: None };
+        assert_eq!(
+            happened(&part).iter().map(Message::render).collect::<Vec<_>>(),
+            [
+                "This happened at least 128 times between 2026-10-01T11:03:00Z and 2026-10-01T11:09:00Z. It was over at once each time.",
+                "The log was read back only to 2026-10-01T11:03:00Z, so it may have happened more often before that."
+            ]
+        );
+        assert_eq!(listed(&part).render(), "Happened at least 128 times, the last one 2026-10-01T11:09:00Z.");
+        let once = Moments { times: 1, first: last, ..part };
+        assert_eq!(
+            happened(&once).iter().map(Message::render).collect::<Vec<_>>(),
+            [
+                "This happened at 2026-10-01T11:09:00Z. It was over at once.",
+                "The log was read back only to 2026-10-01T11:03:00Z, so it may have happened more often before that."
+            ]
+        );
+        assert_eq!(listed(&once).render(), "Happened 2026-10-01T11:09:00Z.");
     }
 
     #[test]

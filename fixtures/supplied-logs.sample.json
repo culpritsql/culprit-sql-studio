@@ -1026,7 +1026,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "4 retained native diagnostic records.",
+        "summary": "4 native diagnostic records were read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -1280,7 +1280,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "4 retained native diagnostic records.",
+        "summary": "4 native diagnostic records were read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -1297,7 +1297,7 @@
       },
       "stopped": null
     },
-    "text": "Retained native diagnostics\n4 retained native diagnostic records.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• Native allocation failure\n• Native query cancellation\n• Native deadlock report\nEntries shown: 3; available: 4.\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
+    "text": "Retained native diagnostics\n4 native diagnostic records were read. There can be more.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• Native allocation failure\n• Native query cancellation\n• Native deadlock report\nEntries shown: 3; available: 4.\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
   },
   "json cut off": {
     "complete": false,
@@ -1419,7 +1419,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "2 retained native diagnostic records.",
+        "summary": "2 native diagnostic records were read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -1556,7 +1556,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "2 retained native diagnostic records.",
+        "summary": "2 native diagnostic records were read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -1575,7 +1575,7 @@
         "kind": "record-limit"
       }
     },
-    "text": "Retained native diagnostics\n2 retained native diagnostic records.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• Native allocation failure\n• Native query cancellation\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
+    "text": "Retained native diagnostics\n2 native diagnostic records were read. There can be more.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• Native allocation failure\n• Native query cancellation\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
   },
   "json empty": {
     "complete": true,
@@ -2514,7 +2514,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "4 retained native diagnostic records.",
+        "summary": "4 native diagnostic records were read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -3211,7 +3211,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "4 retained native diagnostic records.",
+        "summary": "4 native diagnostic records were read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -3228,7 +3228,7 @@
       },
       "stopped": null
     },
-    "text": "Retained native diagnostics\n4 retained native diagnostic records.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• SQL Server error 50000, severity 16\n• SQL Server error 50000, severity 16\n• Client attention recorded\nEntries shown: 3; available: 4.\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
+    "text": "Retained native diagnostics\n4 native diagnostic records were read. There can be more.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• SQL Server error 50000, severity 16\n• SQL Server error 50000, severity 16\n• Client attention recorded\nEntries shown: 3; available: 4.\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
   },
   "xel cut off": {
     "complete": false,
@@ -3389,7 +3389,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "1 retained native diagnostic record.",
+        "summary": "1 native diagnostic record was read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -3565,7 +3565,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "1 retained native diagnostic record.",
+        "summary": "1 native diagnostic record was read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -3584,7 +3584,7 @@
         "kind": "record-limit"
       }
     },
-    "text": "Retained native diagnostics\n1 retained native diagnostic record.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• SQL Server error 50000, severity 16\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
+    "text": "Retained native diagnostics\n1 native diagnostic record was read. There can be more.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• SQL Server error 50000, severity 16\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
   },
   "xel read as xml": {
     "complete": false,
@@ -3988,7 +3988,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "3 retained native diagnostic records.",
+        "summary": "3 native diagnostic records were read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -4281,7 +4281,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "3 retained native diagnostic records.",
+        "summary": "3 native diagnostic records were read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -4298,7 +4298,7 @@
       },
       "stopped": null
     },
-    "text": "Retained native diagnostics\n3 retained native diagnostic records.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• Client attention recorded\n• Client attention recorded\n• SQL Server error 1205, severity 13\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
+    "text": "Retained native diagnostics\n3 native diagnostic records were read. There can be more.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• Client attention recorded\n• Client attention recorded\n• SQL Server error 1205, severity 13\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
   },
   "xml not complete": {
     "complete": false,
@@ -4723,7 +4723,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "2 retained native diagnostic records.",
+        "summary": "2 native diagnostic records were read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -4915,7 +4915,7 @@
         ],
         "source_reason": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
         "source_state": "partial",
-        "summary": "2 retained native diagnostic records.",
+        "summary": "2 native diagnostic records were read. There can be more.",
         "title": "Retained native diagnostics"
       },
       "source": {
@@ -4934,7 +4934,7 @@
         "kind": "record-limit"
       }
     },
-    "text": "Retained native diagnostics\n2 retained native diagnostic records.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• Client attention recorded\n• Client attention recorded\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
+    "text": "Retained native diagnostics\n2 native diagnostic records were read. There can be more.\nNative source coverage is partial.\nThe supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.\n• Client attention recorded\n• Client attention recorded\nNative log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.\nThe original source ownership and generation were not retained here. Native failure observations remain available, but incident input qualification is unavailable."
   },
   "xml without events": {
     "complete": true,

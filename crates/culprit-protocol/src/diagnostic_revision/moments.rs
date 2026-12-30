@@ -60,6 +60,11 @@ pub struct Moments {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub has_gap: bool,
+    /// Set when a read left out the older entries of the log and showed none that was known by then. So it may have
+    /// happened more often before this time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read_back_to: Option<UtcInstant>,
     /// It had happened before that, in an incident of its own. It is known when this one opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -221,6 +226,7 @@ impl Moments {
             first: found.first()?.clone(),
             last: found.last()?.clone(),
             has_gap: false,
+            read_back_to: None,
             before: None,
         })
     }
@@ -245,9 +251,10 @@ impl Moments {
 
     /// Whether the next revision can say this. Only a new sample shows that it happened again.
     pub(super) fn may_become(&self, next: &Self, seen_again: bool) -> bool {
-        let same_so_far = self.first == next.first && self.before == next.before && (!self.has_gap || next.has_gap);
+        let lacks_no_less = (!self.has_gap || next.has_gap) && self.read_back_to <= next.read_back_to;
+        let same_so_far = self.first == next.first && self.before == next.before && lacks_no_less;
         let happened_again = self.times < next.times && self.last.mark < next.last.mark;
-        let is_the_same = self.last == next.last && self.times == next.times && self.has_gap == next.has_gap;
+        let is_the_same = self == next;
         same_so_far && (is_the_same && !seen_again || happened_again && seen_again)
     }
 }
@@ -279,6 +286,13 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         let before = earlier.and_then(Self::as_earlier_moments);
         self.moments = Moments::of(found).map(|moments| Moments { before, ..moments });
         self
+    }
+
+    /// The log was read back only to `since`, and nothing in it was known.
+    pub(super) fn may_have_happened_before(&mut self, since: &UtcInstant) {
+        if let Some(moments) = &mut self.moments {
+            moments.read_back_to = Some(since.clone());
+        }
     }
 
     fn as_earlier_moments(&self) -> Option<EarlierMoments> {

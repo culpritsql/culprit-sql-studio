@@ -50,6 +50,10 @@ test("what was over at once shows when it happened, and the time of Culprit's re
     expect(details).toContain(read);
   }
   expect(details).toContain(t("view.incident_history.field.first_read"));
+  // Somebody who reads "2 times" takes it for all of them. The log was only read back to this time.
+  expect(shown).toContain("Happened 2 times, the last one ");
+  entry.moments.read_back_to = "2020-01-01T03:12:00Z";
+  expect(renderToStaticMarkup(<IncidentRevision entry={entry} />)).toContain("Happened at least 2 times, the last one ");
   entry.moments = { times: 2, first: at("2020-01-01T03:12:00Z"), last: { at: null, mark: "7" } };
   expect(renderToStaticMarkup(<IncidentRevision entry={entry} />)).toContain(t("incident.moment.listed_undated", { times: 2 }));
   // The server only counts it, so the two reads around it are all that is known.

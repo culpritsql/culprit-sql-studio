@@ -101,7 +101,8 @@ fn a_saved_entry_belongs_to_one_revision() {
     assert!(matches(&copy, &original, &entry()));
     let other = digest(b"other");
     let once = Moment::at(&at(0));
-    let over_at_once = Moments { times: 1, first: once.clone(), last: once, has_gap: false, before: None };
+    let over_at_once =
+        Moments { times: 1, first: once.clone(), last: once, has_gap: false, read_back_to: None, before: None };
     let changes: [(&str, Change); 23] = [
         ("original", &|entry| entry.original = None),
         ("controller", &|entry| entry.controller_version += 1),

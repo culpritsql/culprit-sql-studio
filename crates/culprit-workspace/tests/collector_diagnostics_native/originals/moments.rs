@@ -206,6 +206,92 @@ fn logged(
 }
 type MssqlFactRow = culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 
+/// The server ran out of memory at these times, as its event files say it. `since` is how far one read got back in them.
+fn logged_shortage(times: &[&str], since: Option<&str>, second: u32) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    use culprit_model::coverage::UnreadLog;
+    use culprit_mssql_portable::plan::MssqlExtendedEventKind::ErrorReported;
+    let (mut source, rows) = logged(Case::MssqlExtendedEvent, second, |_| {});
+    let rows: Vec<_> = times
+        .iter()
+        .enumerate()
+        .map(|(position, time)| {
+            let mut record = rows[0].clone();
+            let TelemetryRecord::Operational(row) = &mut record else { panic!("an operational row") };
+            let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlExtendedEvent(event))) = &mut row.body else {
+                panic!("an event")
+            };
+            event.kind = ErrorReported { number: 701, severity: 17, state: 123, intercepted: None, user_defined: None };
+            event.position = position as u32;
+            (event.timestamp, event.timestamp_utc) = (Some((*time).into()), Some((*time).into()));
+            row.key = event.key().unwrap();
+            record
+        })
+        .collect();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
+    snapshot.records = rows.len() as u32;
+    let read = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), rows.len() as u32, true);
+    snapshot.sources[0] = read.with_unread_log(since.map(|time| UnreadLog::Before { time: time.into() }));
+    (source, rows)
+}
+
+fn at_minute(minute: u32) -> String {
+    format!("2020-01-01T03:{minute:02}:00.000000000Z")
+}
+
+/// A read takes only the newest failures of a log that is too long for it. How often it happened must not look complete
+/// then, and an incident says since when it is.
+#[test]
+fn a_flood_between_two_reads_counts_only_what_was_read_and_says_that_older_ones_may_be_missing() {
+    let said = |episode: &DiagnosticEpisode| {
+        let since = moments(episode).read_back_to.as_ref().map(|since| since.canonical());
+        let words = culprit_checks::moments::happened(moments(episode));
+        (moments(episode).times, since, words.iter().map(|words| words.render()).collect::<Vec<_>>().join(" "))
+    };
+    let (source, rows) = logged_shortage(&[&at_minute(1), &at_minute(2)], None, 0);
+    let first = observe(&source, &rows, None, "whole-log");
+    assert_eq!((said(only(&first)).0, said(only(&first)).1), (2, None));
+
+    // The next read stops at one that is known, so none in between can be missing.
+    let (source, rows) = logged_shortage(&[&at_minute(2), &at_minute(3)], Some(&at_minute(2)), 2);
+    let next = observe(&source, &rows, Some(&first.checkpoint), "back-to-a-known-one");
+    assert_eq!((said(only(&next)).0, said(only(&next)).1), (3, None));
+    let same = observe(&source, &rows, Some(&next.checkpoint), "the-same-ones");
+    assert!(same.revisions.is_empty() && same.refusals.is_empty(), "the same failures are one incident and one count");
+
+    let (source, rows) = logged_shortage(&[&at_minute(20), &at_minute(21)], Some(&at_minute(20)), 4);
+    let flood = observe(&source, &rows, Some(&same.checkpoint), "a-flood");
+    let (times, since, words) = said(only(&flood));
+    assert_eq!((times, since), (5, Some(at_minute(20))));
+    assert!(words.starts_with("This happened at least 5 times between "), "{words}");
+    assert!(words.contains("it may have happened more often before that"), "{words}");
+    assert_eq!(only(&flood).id, only(&first).id);
+
+    // It stays open what happened before the flood, also when the later reads are whole again.
+    let (source, rows) = logged_shortage(&[&at_minute(21), &at_minute(22)], None, 6);
+    let after = observe(&source, &rows, Some(&flood.checkpoint), "after-the-flood");
+    assert_eq!((said(only(&after)).0, said(only(&after)).1), (6, Some(at_minute(20))));
+
+    let (source, rows) = logged_shortage(&[&at_minute(20), &at_minute(21)], Some(&at_minute(20)), 8);
+    let opened = observe(&source, &rows, None, "a-first-read-in-a-flood");
+    assert_eq!((said(only(&opened)).0, said(only(&opened)).1), (2, Some(at_minute(20))));
+}
+
+/// In each deadlock others take part, so one that is missing says nothing about how often this one happened.
+#[test]
+fn a_deadlock_from_a_part_of_the_log_happened_once() {
+    use culprit_model::coverage::UnreadLog;
+    let (mut source, rows) = logged(Case::MssqlExtendedEvent, 0, |_| {});
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
+    let read = snapshot.sources[0].clone();
+    let unread = UnreadLog::Before { time: "2019-12-31T00:00:00.000000000Z".into() };
+    snapshot.sources[0] = read.with_unread_log(Some(unread));
+    let update = observe(&source, &rows, None, "a-deadlock-in-a-flood");
+    let is_a_deadlock = |it: &&DiagnosticEpisode| serde_json::to_string(&it.signal).unwrap().contains("1205");
+    let deadlocks: Vec<_> = update.revisions.iter().map(|it| &it.episode).filter(is_a_deadlock).collect();
+    assert!(!deadlocks.is_empty());
+    assert!(deadlocks.iter().all(|it| moments(it).read_back_to.is_none()));
+}
+
 #[test]
 fn each_deadlock_in_a_log_is_an_incident_of_its_own_and_none_is_reported_twice() {
     use culprit_mssql_portable::plan::MssqlExtendedEventKind::DeadlockReport;

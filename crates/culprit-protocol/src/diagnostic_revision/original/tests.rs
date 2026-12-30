@@ -16,6 +16,7 @@ fn read(from: u32, until: u32) -> RecoveryInventory {
         until: at(until),
         complete: [("waits".to_owned(), SourceState::Collected)].into(),
         partial: BTreeMap::new(),
+        read_back_to: BTreeMap::new(),
         declared: 1,
         healthy: HashMap::new(),
         troubled: HashSet::new(),

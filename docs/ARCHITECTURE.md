@@ -766,6 +766,11 @@ there are more, the one with the oldest failure goes first. A job that a complet
 after 48 hours each one does. If nobody knows whether the work went well in between, the incident goes on and says so
 (`has_gap`).
 
+A read that has no room for a whole log keeps its newest entries and says since when it has all of them
+(`UnreadLog::Before`). If it brings no time of the incident that was known, there may be others that nobody read. The
+incident then says "at least" so many times and names how far back the log was read (`Moments::read_back_to`). A
+deadlock doesn't, because others take part in each one, so each one is an incident of its own.
+
 Some servers only have a running total, so nothing but two reads that follow each other shows a trouble. The engine
 declares which of the two kinds it is. Errors, refused connections and write conflicts are moments: they happened between
 the two reads (`MomentTime::Between`), and later growth that reaches the limit is the next time of the same incident. A
