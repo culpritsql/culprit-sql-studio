@@ -7,7 +7,7 @@ use culprit_core::telemetry::TelemetryCollection;
 use culprit_model::{Result, SharedResourceKind, error::SourceRefusal, error_detail::CollectionStop};
 use culprit_mssql_provider::{
     MssqlProvider,
-    capture_recipes::DECLARED,
+    capture_recipes::{CaptureRead, DECLARED},
     native_test_support::scripted::recorded::{self, Product, Recorded},
 };
 use culprit_protocol::{RecipePurpose, SourceDomain, recipes::RecipeSubject};
@@ -127,10 +127,16 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
 #[tokio::test]
 async fn a_read_that_the_server_doesnt_have_ends_after_the_question_for_its_edition() {
     let declaration = crate::mssql::declaration();
-    for id in ["mssql.deadlock-history", "mssql.resource-history"] {
+    let is_scheduled = |read: &&CaptureRead| read.builtin_safety && read.purpose == RecipePurpose::Baseline;
+    let of_a_database = |read: &&CaptureRead| read.subjects.contains(&RecipeSubject::Database);
+    // Without a list a read answers everywhere.
+    let not_everywhere = DECLARED.iter().filter(is_scheduled).filter(of_a_database).filter(|r| !r.editions.is_empty());
+    let mut said = std::collections::BTreeMap::new();
+    for read in not_everywhere {
+        let id = read.id;
         let recipe = declaration.recipes.iter().find(|recipe| recipe.id == id).unwrap();
         let request = request(recipe, CollectionSubject::Database);
-        for edition in [2, 3, 4, 8] {
+        for edition in [2, 3, 4, 8].into_iter().filter(|edition| !read.editions.contains(edition)) {
             let own = NativeRow::of(&[("edition", Val::Int(edition))]);
             // An address that looks like Azure's proves nothing either.
             let (provider, trace) =
@@ -139,10 +145,29 @@ async fn a_read_that_the_server_doesnt_have_ends_after_the_question_for_its_edit
             let mut source =
                 super::scheduled_source(&binding, &request, &builtin_admission(&request, || true)).unwrap();
             let error = source.describe().await.err().unwrap();
-            let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.clone());
-            assert_eq!(refusal, Some(SourceRefusal::NotOffered), "{id} on {edition}: {error:?}");
+            assert!(error.diagnostic().is_some_and(|d| d.is_not_offered()), "{id} on {edition}: {error:?}");
+            said.insert(id, error.message.clone());
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
             assert_eq!(trace.calls().len(), 1, "{id} on {edition}");
         }
     }
+    // These two ask for something that every server has. So it isn't enough to say that this one lacks it.
+    let elsewhere = [
+        (
+            "mssql.plan-cache-summary",
+            "This server has a plan cache, but Culprit doesn't collect its history from this kind of server yet. A scan \
+             shows what is in the plan cache now.",
+        ),
+        (
+            "mssql.wait-counters",
+            "This server counts waits only for all of its databases together, so this database has no history of its own \
+             waits. Add the whole server as a target of the collector to get the history of the server's waits.",
+        ),
+    ];
+    for (id, words) in &said {
+        let general = SourceRefusal::NOT_OFFERED.message().render();
+        let expected = elsewhere.iter().find(|(read, _)| read == id).map_or(general.as_str(), |(_, words)| *words);
+        assert_eq!(words, expected, "{id}");
+    }
+    assert!(elsewhere.iter().all(|(id, _)| said.contains_key(id)), "{said:?}");
 }

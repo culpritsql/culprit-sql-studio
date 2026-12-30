@@ -17,7 +17,9 @@ use crate::session::{FrozenRequest, MAX_BUFFERED_FAMILY_ROWS, Opening, SqlServer
 use crate::subject;
 use crate::subject::observation::HeldSubject;
 use crate::subject::{DatabaseAuthority, Identity};
-use culprit_model::{Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, StateSourceCoverage};
+use culprit_model::{
+    Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, StateSourceCoverage, catalog_key,
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, NativeReadContext,
     RecipePurpose, TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse,
@@ -252,7 +254,7 @@ impl Capture {
             &self.host,
             self.port,
             GovernanceProjection::Identity,
-            DatabaseAuthority::AzureOnly,
+            DatabaseAuthority::AzureOnly(catalog_key!("provider.mssql.not_offered.waits")),
         )
         .await?
         .identity)

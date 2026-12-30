@@ -8,7 +8,9 @@ use crate::row::invalid_data;
 use crate::session::SqlServerSession;
 use crate::{instance, local_source};
 use culprit_model::time::ObservationBounds;
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SharedResourceKind, UtcInstant};
+use culprit_model::{
+    DatabaseIdentity, Error, ErrorCode, Result, SharedResourceKind, UtcInstant, error::SourceRefusal, i18n::CatalogKey,
+};
 use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, PartialEq)]
@@ -179,7 +181,8 @@ impl Identity {
 
 #[derive(Clone, Copy)]
 pub enum DatabaseAuthority {
-    AzureOnly,
+    /// A database of Azure SQL. The text says where the answer is on another server.
+    AzureOnly(CatalogKey<'static>),
     LocalDatabase,
     LocalFiles,
     Catalog,
@@ -193,7 +196,10 @@ impl DatabaseAuthority {
         detail: crate::database_identity::GovernanceProjection,
     ) -> Result<SubjectRead> {
         let profile = match self {
-            Self::AzureOnly => profile::supported_profile(reader, detail).await?,
+            Self::AzureOnly(elsewhere) => {
+                let azure = [crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE];
+                profile::offered_profile(reader, detail, &azure, SourceRefusal::offered_elsewhere(elsewhere)).await?
+            }
             Self::LocalDatabase | Self::LocalFiles | Self::Catalog => profile::observed_profile(reader, detail).await?,
         };
         if profile.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {

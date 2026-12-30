@@ -17,7 +17,7 @@ use crate::{
     },
 };
 use culprit_model::{
-    Result, SourceFailure, StateSourceCoverage,
+    Result, SourceFailure, StateSourceCoverage, catalog_key,
     coverage::{SourcePart, WhyPartial},
 };
 use culprit_protocol::CollectionStop;
@@ -123,7 +123,9 @@ impl DatabasePoint for QueryPlanRead {
     fn authority(&self) -> DatabaseAuthority {
         match self.point {
             QueryPlanPoint::Tuning => DatabaseAuthority::LocalDatabase,
-            QueryPlanPoint::CacheSummary => DatabaseAuthority::AzureOnly,
+            QueryPlanPoint::CacheSummary => {
+                DatabaseAuthority::AzureOnly(catalog_key!("provider.mssql.not_offered.plan_cache"))
+            }
         }
     }
     async fn read<S: SqlServerSession>(&self, io: &mut S, started: &DatabaseObservation) -> Result<Self::Rows> {

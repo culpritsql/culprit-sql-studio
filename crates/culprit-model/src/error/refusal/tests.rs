@@ -37,7 +37,7 @@ fn a_missing_right_a_setting_and_another_product_rest_one_read_and_not_its_serve
             "This read needs performance_schema to be switched on, and that isn't so on this server.",
         ),
         (
-            SourceRefusal::NotOffered,
+            SourceRefusal::NOT_OFFERED,
             ErrorCode::Unsupported,
             "This kind of server doesn't have what the read asks for, so there is nothing to collect.",
         ),
@@ -87,13 +87,20 @@ fn a_text_that_no_engine_wrote_for_a_setting_is_not_shown() {
         assert!(!refusal.is_worded(), "{words}");
         assert_eq!(refusal.message(), plain.message(), "{words}");
     }
+    for words in ["collection.nobody_wrote_this", "collection.read_refused.switched_off"] {
+        let saved = serde_json::json!({"kind": "not-offered", "elsewhere": words});
+        let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
+        assert!(!refusal.is_worded(), "{words}");
+        assert_eq!(refusal.message(), SourceRefusal::NOT_OFFERED.message(), "{words}");
+    }
 }
 
 /// The collector stops asking for what a server doesn't have. Any other refusal can end while the server runs.
 #[test]
 fn only_what_a_server_does_not_have_counts_as_not_offered() {
     let not_offered = |error: crate::Error| error.diagnostic().unwrap().is_not_offered();
-    assert!(not_offered(SourceRefusal::NotOffered.into_error()));
+    assert!(not_offered(SourceRefusal::NOT_OFFERED.into_error()));
+    assert!(not_offered(SourceRefusal::offered_elsewhere("collection.read_refused.not_offered").into_error()));
     assert!(!not_offered(SourceRefusal::switched_off("lock_history").into_error()));
     assert!(!not_offered(SourceRefusal::unapproved_release("MySQL 9", &["MySQL 8.4"]).into_error()));
     assert!(!not_offered(crate::locate_error!(CollectionStop::InvalidPage.error())), "it refused nothing");

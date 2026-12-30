@@ -22,4 +22,9 @@ setting: string,
 /**
  * `None` if the name of the setting is enough to go on.
  */
-switch_on: SwitchOn | null, } | { "kind": "not-offered" } | { "kind": "hidden-server", answer: UnplacedAnswer, };
+switch_on: SwitchOn | null, } | { "kind": "not-offered", 
+/**
+ * The key of the text that says where the answer is on such a server. It belongs to the engine that declares the
+ * read. `None` if no such server has it.
+ */
+elsewhere: string | null, } | { "kind": "hidden-server", answer: UnplacedAnswer, };

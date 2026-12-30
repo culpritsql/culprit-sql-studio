@@ -288,12 +288,13 @@ impl FrozenDeclaration for Capture {
             return self.capture_pool(io, &resource).await;
         }
         let shared = subject::is_shared(&self.subject)?;
-        let (families, detail, authority) = if shared {
-            (point::shared_families(), GovernanceProjection::Identity, subject::DatabaseAuthority::AzureOnly)
+        let (families, detail) = if shared {
+            (point::shared_families(), GovernanceProjection::Identity)
         } else {
-            (point::families(), GovernanceProjection::ConfiguredLogRates, subject::DatabaseAuthority::LocalFiles)
+            (point::families(), GovernanceProjection::ConfiguredLogRates)
         };
-        let read = subject::read_detail(io, &self.subject, &self.host, self.port, detail, authority).await?;
+        let of_a_database = subject::DatabaseAuthority::LocalFiles;
+        let read = subject::read_detail(io, &self.subject, &self.host, self.port, detail, of_a_database).await?;
         let owner = read.identity;
         self.admit_profile(&owner)?;
         let mut rows = self.populations()?;

@@ -55,7 +55,7 @@ impl Proof {
             Self::Database(DatabaseAuthority::LocalDatabase | DatabaseAuthority::LocalFiles) => {
                 Some(LocalResourceRead::Measurement)
             }
-            Self::Database(DatabaseAuthority::AzureOnly) | Self::Server => None,
+            Self::Database(DatabaseAuthority::AzureOnly(_)) | Self::Server => None,
         }
     }
 }
@@ -154,7 +154,7 @@ impl<R: PointRead> DatabasePoint for Rows<R> {
         match R::PROOF {
             Proof::Database(authority) => authority,
             // Nobody can ask it about a database, because its subjects have none.
-            Proof::Server => DatabaseAuthority::AzureOnly,
+            Proof::Server => DatabaseAuthority::LocalDatabase,
         }
     }
 

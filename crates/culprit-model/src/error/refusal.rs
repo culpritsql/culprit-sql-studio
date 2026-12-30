@@ -99,7 +99,12 @@ pub enum SourceRefusal {
     },
     /// This product or edition doesn't have what the read asks for, as the read declares. That's no problem of the server or
     /// of its login, and only another server can change it.
-    NotOffered,
+    NotOffered {
+        /// The key of the text that says where the answer is on such a server. It belongs to the engine that declares the
+        /// read. `None` if no such server has it.
+        #[ts(as = "Option<String>")]
+        elsewhere: Option<StoredCatalogKey>,
+    },
     /// The read has to know which run of which server answers, and the server doesn't say it. No right would change that.
     HiddenServer { answer: UnplacedAnswer },
 }
@@ -164,9 +169,17 @@ impl SourceRefusal {
             Self::UnapprovedRelease { approved, .. } => ("unapproved-release", approved.join(", ")),
             Self::MissingRight { rights } => ("missing-right", rights.join(", ")),
             Self::SwitchedOff { setting, .. } => ("switched-off", setting.clone()),
-            Self::NotOffered => ("not-offered", String::new()),
+            Self::NotOffered { .. } => ("not-offered", String::new()),
             Self::HiddenServer { answer } => ("hidden-server", answer.missing.clone()),
         }
+    }
+
+    /// Such a server doesn't have what the read asks for.
+    pub const NOT_OFFERED: Self = Self::NotOffered { elsewhere: None };
+
+    /// The server has it, but this read doesn't bring it. The text says who does.
+    pub fn offered_elsewhere(words: CatalogKey<'static>) -> Self {
+        Self::NotOffered { elsewhere: Some(store_catalog_key(words)) }
     }
 
     pub fn switched_off(setting: &str) -> Self {
@@ -184,9 +197,10 @@ impl SourceRefusal {
             Self::SwitchedOff { setting, switch_on } => {
                 switch_on.as_ref().is_none_or(|switch_on| switch_on.message(setting).is_some())
             }
+            Self::NotOffered { elsewhere: Some(words) } => said_by_its_engine(words).is_some(),
             Self::UnapprovedRelease { .. }
             | Self::MissingRight { .. }
-            | Self::NotOffered
+            | Self::NotOffered { .. }
             | Self::HiddenServer { .. } => true,
         }
     }
@@ -206,7 +220,10 @@ impl SourceRefusal {
                     crate::message!("collection.read_refused.switched_off", setting = setting.as_str())
                 })
             }
-            Self::NotOffered => crate::message!("collection.read_refused.not_offered"),
+            Self::NotOffered { elsewhere } => {
+                let words = elsewhere.as_ref().and_then(said_by_its_engine);
+                words.unwrap_or_else(|| crate::message!("collection.read_refused.not_offered"))
+            }
             Self::HiddenServer { answer } => answer.message(),
         }
     }
@@ -219,11 +236,16 @@ impl SourceRefusal {
             }
             Self::UnapprovedRelease { .. }
             | Self::SwitchedOff { .. }
-            | Self::NotOffered
+            | Self::NotOffered { .. }
             | Self::HiddenServer { .. } => Error::new(ErrorCode::Unsupported, self.message()),
         };
         error.with_refusal(self)
     }
+}
+
+/// `None` if this build doesn't have the engine's text, or if a saved one asks for a value.
+fn said_by_its_engine(words: &StoredCatalogKey) -> Option<Message> {
+    Some(Message::catalog(borrow_catalog_key(words), &[])).filter(Message::is_our_sentence)
 }
 
 #[cfg(test)]

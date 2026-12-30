@@ -68,7 +68,7 @@ async fn a_window_that_the_server_refused_grows_and_one_that_failed_is_asked_for
     let lost = TelemetryRange::TimeWindow { from: "2026-11-10T11:00:00Z".into(), until: "2026-11-10T11:50:00Z".into() };
     let later = now() + chrono::TimeDelta::minutes(30);
     let (from, until) = history_window(&request);
-    let not_offered = SourceRefusal::NotOffered.into_error();
+    let not_offered = SourceRefusal::NOT_OFFERED.into_error();
     for (stop, error) in [
         (CollectionStop::Pressure, None),
         (CollectionStop::PressureUnavailable, None),

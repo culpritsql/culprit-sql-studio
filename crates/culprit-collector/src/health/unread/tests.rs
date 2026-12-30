@@ -157,7 +157,7 @@ fn a_read_that_its_server_doesnt_have_is_no_problem_however_long_nobody_asks_aga
         };
         poll(&health, status, change);
     };
-    answered(SourceRefusal::NotOffered, CollectionStatus::Complete);
+    answered(SourceRefusal::NOT_OFFERED, CollectionStatus::Complete);
     pass(&health, 60);
     attempt(&health, "catalog", CollectionStatus::Complete, None);
     is(&health, true, &[], "the other database is read");

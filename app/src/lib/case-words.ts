@@ -512,7 +512,8 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
       return t(words, { setting, configuration: name(configuration), ...(at_once === null ? {} : { at_once: name(at_once) }) });
     }
     case "not-offered":
-      return t("collection.read_refused.not_offered");
+      // The engine that has the read knows where the answer is on such a server.
+      return t(refusal.elsewhere ?? "collection.read_refused.not_offered");
     case "hidden-server":
       return hiddenServerWords(refusal.answer);
   }

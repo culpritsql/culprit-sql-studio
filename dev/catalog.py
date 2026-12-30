@@ -41,8 +41,10 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-model/src/plan_leaves.rs": ("i18n::t(key)", "i18n::t(key)"),
     "crates/culprit-model/src/capability.rs": ("i18n::t(key)",),
     "crates/culprit-model/src/span.rs": ("Message::catalog(key)",),
-    # The engine that has the setting gives a checked key. A saved one is shown only if its sentence is one of ours.
-    "crates/culprit-model/src/error/refusal.rs": ("Message::catalog(borrow_catalog_key(&self.words))",),
+    # The engine that has the setting or declares the read gives a checked key. A saved one is shown only if its sentence is one of ours.
+    "crates/culprit-model/src/error/refusal.rs": (
+        "Message::catalog(borrow_catalog_key(&self.words))", "Message::catalog(borrow_catalog_key(words))",
+    ),
     # Native report readers. Source.reads is a CatalogKey, and workload selects from two checked literals.
     "crates/culprit-model/src/coverage.rs": ("i18n::t(self.reads)", "Message::catalog(self.reads)"),
     "crates/culprit-model/src/workload.rs": ("Message::catalog(key)",),
