@@ -7,7 +7,7 @@ use crate::collector::{
     outbox::Outbox,
 };
 use culprit_collector::journal_open::SCHEDULE_JOURNAL_FILENAME;
-use culprit_model::plan::digest;
+use culprit_model::{error::SourceRefusal, plan::digest};
 use culprit_protocol::{
     FleetGapReason,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
@@ -21,38 +21,38 @@ async fn a_complete_artifact_with_a_short_tail_pins_the_target_but_cannot_comple
     let (request, _) = windows::request(&job.schedule, &job.subject, &Checkpoint::default(), now()).unwrap();
     let backend = Backend::new();
     *backend.resource_bounds.lock().unwrap() = Some(("2026-11-10T11:30:00Z".into(), "2026-11-10T11:58:50Z".into()));
-    let mut manifest = admitted(&backend)
+    let mut capture = admitted(&backend)
         .capture(&job.connection, request.clone(), &mut outbox, &CancellationToken::new())
         .await
-        .unwrap()
-        .manifest;
+        .unwrap();
     let pending = || Checkpoint { pending: Some(request.clone()), ..Default::default() };
-    let progress = pending().after_capture(&job, &manifest, now()).unwrap();
-    assert_eq!(manifest.status, CollectionStatus::Complete);
+    let progress = pending().after_capture(&job, &capture, now()).unwrap();
+    assert_eq!(capture.manifest.status, CollectionStatus::Complete);
     assert_eq!(progress.next.pending.as_ref(), Some(&request));
-    assert_eq!(progress.next.target.as_ref(), manifest.description.as_ref().map(|source| &source.target));
+    assert_eq!(progress.next.target.as_ref(), capture.manifest.description.as_ref().map(|source| &source.target));
     assert!(progress.next.last_until.is_none());
     assert!(progress.durable_gaps.is_empty());
     assert!(matches!(progress.on_complete(), Outcome::ReadFailed));
 
-    manifest.description.as_mut().unwrap().target = pool("another-pool");
-    let Err(Refusal::Capture(error)) = pending().after_capture(&job, &manifest, now()) else {
+    capture.manifest.description.as_mut().unwrap().target = pool("another-pool");
+    let Err(Refusal::Capture(error)) = pending().after_capture(&job, &capture, now()) else {
         panic!("a foreign pool must fail response admission");
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     // The answer to another request doesn't tell where this connection leads, whatever it names.
-    manifest.request.budget.total_timeout_ms += 1;
+    capture.manifest.request.budget.total_timeout_ms += 1;
     for checkpoint in [progress.next, pending()] {
-        let Err(Refusal::Capture(error)) = checkpoint.after_capture(&job, &manifest, now()) else {
+        let Err(Refusal::Capture(error)) = checkpoint.after_capture(&job, &capture, now()) else {
             panic!("a changed request cannot be retried as an accepted capture");
         };
         assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("fleet.capture.manifest_matches_request"));
     }
 }
 
-/// The server was too busy, so the window that was asked for is as open as before, and the time since then belongs to it.
+/// The server was too busy, or it doesn't have what the read asks for. So the window that was asked for is as open as
+/// before, and the time since then belongs to it.
 #[tokio::test]
-async fn a_window_that_a_busy_server_refused_grows_and_one_that_failed_is_asked_for_again() {
+async fn a_window_that_the_server_refused_grows_and_one_that_failed_is_asked_for_again() {
     let root = tempfile::tempdir().unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let [_, mut job] = subject_jobs(&database_and_pool_inventory());
@@ -60,20 +60,26 @@ async fn a_window_that_a_busy_server_refused_grows_and_one_that_failed_is_asked_
     let read = |checkpoint: &Checkpoint, now| windows::request(&job.schedule, &job.subject, checkpoint, now).unwrap();
     let before = || Checkpoint { last_until: Some("2026-11-10T11:50:00Z".into()), ..Default::default() };
     let (request, _) = read(&before(), now());
-    let mut manifest = admitted(&Backend::new())
+    let mut capture = admitted(&Backend::new())
         .capture(&job.connection, request.clone(), &mut outbox, &CancellationToken::new())
         .await
-        .unwrap()
-        .manifest;
-    manifest.description = None;
+        .unwrap();
+    capture.manifest.description = None;
     let lost = TelemetryRange::TimeWindow { from: "2026-11-10T11:00:00Z".into(), until: "2026-11-10T11:50:00Z".into() };
     let later = now() + chrono::TimeDelta::minutes(30);
     let (from, until) = history_window(&request);
-    for stop in [CollectionStop::Pressure, CollectionStop::PressureUnavailable, CollectionStop::TimedOut] {
-        manifest.status = CollectionStatus::Incomplete(stop);
+    let not_offered = SourceRefusal::NotOffered.into_error();
+    for (stop, error) in [
+        (CollectionStop::Pressure, None),
+        (CollectionStop::PressureUnavailable, None),
+        (CollectionStop::SourceUnavailable, Some(&not_offered)),
+        (CollectionStop::TimedOut, None),
+    ] {
+        capture.manifest.status = CollectionStatus::Incomplete(stop);
+        capture.diagnostic = error.and_then(|error| error.diagnostic().cloned()).map(Box::new);
         let (pending, pending_gap) = (Some(request.clone()), Some(lost.clone()));
         let asked = Checkpoint { pending, pending_gap, ..before() };
-        let progress = asked.after_capture(&job, &manifest, now()).unwrap();
+        let progress = asked.after_capture(&job, &capture, now()).unwrap();
         let (next, _) = read(&progress.next, later);
         let (next_from, next_until) = history_window(&next);
         assert_eq!(next_from, from, "{stop:?}");

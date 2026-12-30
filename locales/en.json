@@ -3623,6 +3623,7 @@
   "collection.query_store_unavailable": "Query Store is not in a readable state.",
   "collection.question_rests": "Culprit didn't ask this time, because of how the question ended before. It asks again from {until} on.",
   "collection.random_failed": "An observation identifier could not be created.",
+  "collection.read_refused.not_offered": "This kind of server doesn't have what the read asks for, so there is nothing to collect.",
   "collection.read_refused.read_only": "Culprit doesn't make this read by itself on a read-only server. It is approved for writable ones.",
   "collection.read_refused.release": "Culprit doesn't make this read by itself on {found}. It is approved for {approved}.",
   "collection.read_refused.right": "The login doesn't have the right {right}, which this read needs.",

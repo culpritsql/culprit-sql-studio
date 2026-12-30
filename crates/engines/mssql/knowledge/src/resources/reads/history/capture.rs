@@ -9,6 +9,7 @@ use crate::resources::{
 };
 use crate::{
     database_identity::profile,
+    reads::DeclaredRecipe,
     resources::reads::admission::{admit_pool_resources, admit_resources},
     row::invalid_data,
     session::{ReadError, ReadResult, SqlServerSession},
@@ -38,6 +39,7 @@ pub trait ResourceScope: Send + Sync {
         self.identity(reader).await
     }
 
+    async fn ensure_offered<R: SqlServerSession>(&self, reader: &mut R) -> Result<()>;
     async fn identity<R: SqlServerSession>(&self, reader: &mut R) -> Result<Self::Context>;
     async fn inventory<R: SqlServerSession>(&self, reader: &mut R, window: &Window) -> Result<Inventory>;
     async fn page<R: SqlServerSession>(
@@ -102,6 +104,9 @@ impl ResourceScope for DatabaseScope {
     fn same_inventory(&self, _: &Self::Context, before: &Inventory, after: &Inventory) -> bool {
         before.same_rows(after) && before.replica_role == after.replica_role
     }
+    async fn ensure_offered<R: SqlServerSession>(&self, reader: &mut R) -> Result<()> {
+        profile::ensure_offered(reader, resources::ResourceHistory::RECIPE.editions).await
+    }
     async fn identity<R: SqlServerSession>(&self, reader: &mut R) -> Result<Self::Context> {
         readable_member::identity(reader, &self.host, self.port).await
     }
@@ -152,6 +157,10 @@ impl ResourceScope for PoolScope {
     }
     fn owner(&self, context: &Self::Context) -> Identity {
         Identity::Pool(context.clone())
+    }
+    /// Whoever names a pool says with that what kind of server it is. On another one the connection is wrong.
+    async fn ensure_offered<R: SqlServerSession>(&self, reader: &mut R) -> Result<()> {
+        profile::ensure_supported(reader).await
     }
     async fn identity<R: SqlServerSession>(&self, reader: &mut R) -> Result<Self::Context> {
         resources::pool::identity(reader).await?.0.pool.ok_or_else(|| CollectionStop::SourceChanged.error())
@@ -245,7 +254,7 @@ impl<R: SqlServerSession, S: ResourceScope> ResourceReader<R, S> {
         if let Some(profile) = self.session.read_binding() {
             profile.ensure_active()?;
         }
-        profile::ensure_supported(&mut self.session).await?;
+        self.scope.ensure_offered(&mut self.session).await?;
         let context = self.scope.identity(&mut self.session).await?;
         let owner = self.scope.owner(&context);
         let target = owner.target();

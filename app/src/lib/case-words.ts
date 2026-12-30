@@ -510,6 +510,8 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
     }
     case "read-only":
       return t("collection.read_refused.read_only");
+    case "not-offered":
+      return t("collection.read_refused.not_offered");
   }
 }
 

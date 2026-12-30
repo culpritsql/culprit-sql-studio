@@ -4,6 +4,7 @@ use crate::{
     activity::profile::ActivityReadApproval,
     database_identity::profile,
     deadlock_history::DeadlockHistoryHeader,
+    reads::DeclaredRecipe,
     resources::reads::{admission::admit_resources, instance_admission::admit_instance_resources},
     row::{integer, invalid_data, text},
     session::{ReadError, SqlServerSession},
@@ -236,7 +237,7 @@ impl<R: SqlServerSession> EventRead<R> {
         let (target, partition, initial_from, at, unavailable_error, owner) = match &self.request.subject {
             CollectionSubject::ConfiguredConnection { .. } => return Err(invalid_data()),
             CollectionSubject::Database => {
-                profile::ensure_supported(&mut self.io).await?;
+                profile::ensure_offered(&mut self.io, super::database::DatabaseDeadlocks::RECIPE.editions).await?;
                 self.check_platform(5, 12)?;
                 let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
                 let at = self

@@ -21,4 +21,4 @@ setting: string,
 /**
  * `None` if the name of the setting is enough to go on.
  */
-switch_on: SwitchOn | null, } | { "kind": "read-only" };
+switch_on: SwitchOn | null, } | { "kind": "read-only" } | { "kind": "not-offered" };

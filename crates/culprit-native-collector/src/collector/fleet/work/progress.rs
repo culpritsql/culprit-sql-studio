@@ -1,10 +1,12 @@
 //! Decide progress from the exact journaled request and a settled scheduled capture.
 //! Query history has its own discovery cursor and interval receipts.
 
-use super::{Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
+use super::{CaptureResult, Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
 use chrono::{DateTime, Utc};
 use culprit_core::telemetry::{CollectionManifest, CollectionRequest, CollectionSelection, TelemetryCollection};
-use culprit_model::{CaptureIdentity, Error, Result, error_detail::CollectionStop, locate_error, plan::digest};
+use culprit_model::{
+    CaptureIdentity, Error, Result, error::ErrorDiagnostic, error_detail::CollectionStop, locate_error, plan::digest,
+};
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, TelemetryRange};
 
 pub(super) struct Progress {
@@ -57,8 +59,8 @@ enum Action {
 }
 
 impl Checkpoint {
-    /// A source that refused a read for its load has read nothing. So the window isn't bound to that request, and the next
-    /// one also covers the time since then. Says whether there was such a window.
+    /// A source that refused a read for its load, or that doesn't have what it asks for, has read nothing. So the window
+    /// isn't bound to that request, and the next one also covers the time since then. Says whether there was such a window.
     pub(super) fn reopen_window(&mut self) -> bool {
         let is_window = self.pending.as_ref().is_some_and(|request| history_window(request).is_some());
         if is_window {
@@ -70,9 +72,10 @@ impl Checkpoint {
     pub(super) fn after_capture(
         mut self,
         job: &Job,
-        manifest: &CollectionManifest,
+        capture: &CaptureResult,
         now: DateTime<Utc>,
     ) -> std::result::Result<Progress, Refusal> {
+        let manifest = &capture.manifest;
         let request = self.pending.clone().ok_or_else(|| Refusal::Checkpoint(locate_error!(state_failed())))?;
         let action = admit(&request, manifest).map_err(Refusal::Capture)?;
         if let Some(source) = &manifest.description
@@ -83,7 +86,7 @@ impl Checkpoint {
         let is_refused = matches!(
             manifest.status,
             CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable)
-        );
+        ) || capture.diagnostic.as_deref().is_some_and(ErrorDiagnostic::is_not_offered);
         if is_refused && self.reopen_window() {
             return Ok(Progress {
                 next: self,

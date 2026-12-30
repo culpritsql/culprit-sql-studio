@@ -3,7 +3,7 @@ use super::{GovernanceProjection, GovernanceRead, read_azure_detail};
 use crate::query_store::reads::catalog_sql as sql;
 use crate::row::{integer, invalid_data as malformed};
 use crate::session::{ReadError, SqlServerSession};
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, t};
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, error::SourceRefusal, t};
 pub struct DatabaseProfile {
     pub edition: i64,
     pub configured_log_rates: Result<bool>,
@@ -11,6 +11,13 @@ pub struct DatabaseProfile {
 
 pub async fn ensure_supported<R: SqlServerSession>(session: &mut R) -> Result<()> {
     supported_profile(session, GovernanceProjection::Identity).await.map(|_| ())
+}
+
+/// Whether the server is one of the `editions` that a read declares. A saved address says nothing about it, because a server
+/// can have a name of the customer's own. So the server is asked before it gets any statement of the read.
+pub async fn ensure_offered<R: SqlServerSession>(session: &mut R, editions: &[i64]) -> Result<()> {
+    let profile = observed_profile(session, GovernanceProjection::Identity).await?;
+    if editions.contains(&profile.edition) { Ok(()) } else { Err(SourceRefusal::NotOffered.into_error()) }
 }
 
 mod probe;

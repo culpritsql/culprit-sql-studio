@@ -117,6 +117,14 @@ pub struct FleetCollectionEvent {
     pub times: WorkTimes,
 }
 
+impl FleetCollectionEvent {
+    /// The server answered that it doesn't have what this read asks for. The read is complete with that, and nobody asks
+    /// again before the server has changed.
+    pub fn is_not_offered(&self) -> bool {
+        self.diagnostic.as_ref().is_some_and(ErrorDiagnostic::is_not_offered)
+    }
+}
+
 /// Where the time of one piece of scheduled work went, in milliseconds. The parts follow each other. One that the work
 /// didn't reach is left out.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]

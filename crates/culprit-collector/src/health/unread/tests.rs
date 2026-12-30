@@ -145,6 +145,39 @@ fn each_reason_has_a_word_of_its_own_and_none_of_them_makes_the_collector_unread
     assert_eq!(lines(&health).len(), 2, "nothing of this one is scheduled, so only its connection is known");
 }
 
+/// Another product has what this read asks for. Nobody tries it again, and nobody has to do anything.
+#[test]
+fn a_read_that_its_server_doesnt_have_is_no_problem_however_long_nobody_asks_again() {
+    let health = two_pools();
+    let answered = |refusal: SourceRefusal, status| {
+        let error = refusal.into_error();
+        let change = |event: &mut FleetCollectionEvent| {
+            event.native_coverage = Some(SourceState::NotApplicable);
+            event.diagnostic = error.diagnostic().cloned();
+        };
+        poll(&health, status, change);
+    };
+    answered(SourceRefusal::NotOffered, CollectionStatus::Complete);
+    pass(&health, 60);
+    attempt(&health, "catalog", CollectionStatus::Complete, None);
+    is(&health, true, &[], "the other database is read");
+    assert_eq!((lines(&health), metrics(&health)), (vec![], vec![]));
+    let reply = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    let of_the_read = |name: &str| {
+        let is_it = |line: &&str| line.starts_with(&format!("culprit_collector_schedule_{name}{{connection=\"poll\""));
+        reply.lines().filter(is_it).collect::<Vec<_>>()
+    };
+    assert!(of_the_read("native_coverage")[0].contains("state=\"not-applicable\""));
+    assert!(of_the_read("overdue")[0].ends_with(" 0") && of_the_read("failed")[0].ends_with(" 0"));
+    assert!(of_the_read("refused").is_empty() && reply.contains("culprit_collector_monitoring_gaps 0\n"));
+
+    // After another start the server has it, and refuses it. From then on it counts again.
+    answered(SourceRefusal::ReadOnly, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
+    pass(&health, 16);
+    attempt(&health, "catalog", CollectionStatus::Complete, None);
+    assert_eq!(lines(&health).len(), 1);
+}
+
 /// It counts what the server said, not whether the read was complete.
 #[test]
 fn an_answer_of_the_server_counts_and_what_the_collector_does_without_it_does_not() {

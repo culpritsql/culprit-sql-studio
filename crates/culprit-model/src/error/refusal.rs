@@ -99,6 +99,9 @@ pub enum SourceRefusal {
     },
     /// The read is approved on writable servers only.
     ReadOnly,
+    /// This product or edition doesn't have what the read asks for, as the read declares. That's no problem of the server or
+    /// of its login, and only another server can change it.
+    NotOffered,
 }
 
 /// What stays unknown while a setting is off, and how an administrator switches it on. Culprit never does that by itself.
@@ -154,6 +157,7 @@ impl SourceRefusal {
             Self::MissingRight { rights } => ("missing-right", rights.join(", ")),
             Self::SwitchedOff { setting, .. } => ("switched-off", setting.clone()),
             Self::ReadOnly => ("read-only", String::new()),
+            Self::NotOffered => ("not-offered", String::new()),
         }
     }
 
@@ -172,7 +176,7 @@ impl SourceRefusal {
             Self::SwitchedOff { setting, switch_on } => {
                 switch_on.as_ref().is_none_or(|switch_on| switch_on.message(setting).is_some())
             }
-            Self::UnapprovedRelease { .. } | Self::MissingRight { .. } | Self::ReadOnly => true,
+            Self::UnapprovedRelease { .. } | Self::MissingRight { .. } | Self::ReadOnly | Self::NotOffered => true,
         }
     }
 
@@ -192,6 +196,7 @@ impl SourceRefusal {
                 })
             }
             Self::ReadOnly => crate::message!("collection.read_refused.read_only"),
+            Self::NotOffered => crate::message!("collection.read_refused.not_offered"),
         }
     }
 
@@ -201,7 +206,7 @@ impl SourceRefusal {
                 let class = FailureClass::Database { kind: DatabaseFailure::Permission, code: None };
                 Error::new(ErrorCode::PermissionDenied, self.message()).with_class(class)
             }
-            Self::UnapprovedRelease { .. } | Self::SwitchedOff { .. } | Self::ReadOnly => {
+            Self::UnapprovedRelease { .. } | Self::SwitchedOff { .. } | Self::ReadOnly | Self::NotOffered => {
                 Error::new(ErrorCode::Unsupported, self.message())
             }
         };

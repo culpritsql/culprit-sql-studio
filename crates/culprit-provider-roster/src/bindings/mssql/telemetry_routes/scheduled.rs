@@ -4,7 +4,7 @@
 
 use super::*;
 use culprit_core::telemetry::TelemetryCollection;
-use culprit_model::{Result, SharedResourceKind, error_detail::CollectionStop};
+use culprit_model::{Result, SharedResourceKind, error::SourceRefusal, error_detail::CollectionStop};
 use culprit_mssql_provider::{
     MssqlProvider,
     capture_recipes::DECLARED,
@@ -116,4 +116,29 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
     let scheduled = DECLARED.iter().filter(|read| read.builtin_safety && read.purpose == RecipePurpose::Baseline);
     assert_eq!(covered, scheduled.map(|read| read.subjects.len()).sum::<usize>());
     assert!(wrong.is_empty(), "{} of them don't:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// No address says what kind of server answers there. So a read that only one product has asks the server first, and any
+/// other one gets no other statement.
+#[tokio::test]
+async fn a_read_that_the_server_doesnt_have_ends_after_the_question_for_its_edition() {
+    let declaration = crate::mssql::declaration();
+    for id in ["mssql.deadlock-history", "mssql.resource-history"] {
+        let recipe = declaration.recipes.iter().find(|recipe| recipe.id == id).unwrap();
+        let request = request(recipe, CollectionSubject::Database);
+        for edition in [2, 3, 4, 8] {
+            let own = NativeRow::of(&[("edition", Val::Int(edition))]);
+            // An address that looks like Azure's proves nothing either.
+            let (provider, trace) =
+                scripted::provider("shop.database.windows.net", 1433, Some(1), vec![Ok(vec![own])]).unwrap();
+            let binding = MssqlBinding::bind(provider);
+            let mut source =
+                super::scheduled_source(&binding, &request, &builtin_admission(&request, || true)).unwrap();
+            let error = source.describe().await.err().unwrap();
+            let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.clone());
+            assert_eq!(refusal, Some(SourceRefusal::NotOffered), "{id} on {edition}: {error:?}");
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+            assert_eq!(trace.calls().len(), 1, "{id} on {edition}");
+        }
+    }
 }

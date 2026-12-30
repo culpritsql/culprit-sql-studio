@@ -29,8 +29,7 @@ impl State {
     /// The worst first, and among those the longest. Whatever is missing of a database, only the worst is told.
     pub(super) fn unread(&self, now: Instant) -> Vec<UnreadDatabase> {
         let Some(watched_since) = self.initialized.filter(|_| self.source_enabled) else { return Vec::new() };
-        let schedules = self.schedules.iter().map(|((target, _), schedule)| (target.as_str(), schedule));
-        let databases = by_database(schedules);
+        let databases = by_database(self.offered());
         // What is held isn't tried, and it has a reason of its own.
         let looks = by_database(self.readable().filter(|(_, schedule)| schedule.finds_incidents));
         let mut unread = Vec::new();

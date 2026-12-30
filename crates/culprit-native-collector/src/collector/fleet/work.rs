@@ -14,7 +14,9 @@ use culprit_collector::ending::Ending;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::locate_error;
-use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result, StateSourceCoverage};
+use culprit_model::{
+    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result, SourceState, StateSourceCoverage,
+};
 use culprit_protocol::read_metrics::ReadLoads;
 use culprit_protocol::{
     ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, PoolRest, SourceWorkState,
@@ -189,14 +191,15 @@ pub(super) async fn execute(
         Ok(capture) => capture,
         Err(error) => {
             let mut failure = capture_failure(job, error, gap, backend)?;
-            if matches!(failure.outcome, Outcome::Pressure) && checkpoint.reopen_window() {
+            failure = answered(failure);
+            if matches!(failure.outcome, Outcome::Pressure | Outcome::NotOffered) && checkpoint.reopen_window() {
                 journal.save(&job.key, &checkpoint).await?;
                 failure.event.gap = None;
             }
             return Ok(failure);
         }
     };
-    let progress = match checkpoint.after_capture(job, &capture.manifest, now) {
+    let progress = match checkpoint.after_capture(job, &capture, now) {
         Ok(progress) => progress,
         Err(Refusal::Capture(error)) => return capture_failure(job, error, gap, backend),
         Err(Refusal::OtherDatabase(other)) => {
@@ -210,7 +213,24 @@ pub(super) async fn execute(
     if let Some(expired) = progress.expired {
         result.outcome = expired;
     }
-    Ok(result)
+    Ok(answered(result))
+}
+
+/// A server that doesn't have what the read asks for has answered it with that. So nothing failed and nothing is lost, and
+/// after another start of the server its window begins anew.
+fn answered(result: WorkResult) -> WorkResult {
+    // Without a confirmed end the read may still run, whatever the server said.
+    if !result.event.is_not_offered() || matches!(result.outcome, Outcome::Failed) {
+        return result;
+    }
+    let event = FleetCollectionEvent {
+        status: CollectionStatus::Complete,
+        native_coverage: Some(SourceState::NotApplicable),
+        error_code: None,
+        gap: None,
+        ..result.event
+    };
+    WorkResult { event, outcome: Outcome::NotOffered, ..result }
 }
 
 impl Checkpoint {

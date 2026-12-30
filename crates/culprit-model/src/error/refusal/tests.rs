@@ -41,6 +41,11 @@ fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_se
             ErrorCode::Unsupported,
             "Culprit doesn't make this read by itself on a read-only server. It is approved for writable ones.",
         ),
+        (
+            SourceRefusal::NotOffered,
+            ErrorCode::Unsupported,
+            "This kind of server doesn't have what the read asks for, so there is nothing to collect.",
+        ),
     ] {
         let error = refusal.clone().into_error();
         assert_eq!((error.code, error.message.as_str()), (code, sentence));

@@ -48,7 +48,7 @@ async fn poll(
     let captured =
         admitted(&backend).capture(&job.connection, request.clone(), &mut outbox, &CancellationToken::new()).await;
     let checkpoint = Checkpoint { pending: Some(request.clone()), pending_gap, ..checkpoint };
-    let progress = checkpoint.after_capture(&job, &captured.unwrap().manifest, clock).unwrap();
+    let progress = checkpoint.after_capture(&job, &captured.unwrap(), clock).unwrap();
     (request.selection, progress)
 }
 

@@ -372,7 +372,10 @@ impl<'a> FleetRunner<'a> {
         self.check_holds(max_work, None, &mut notice).await?;
         self.look_again();
         let mut freed = self.storage.outbox.room_freed();
-        while !cancellation.is_cancelled() && max_work.is_none_or(|limit| summary.attempts < limit) {
+        let has_enough = |attempts, scheduler: &Scheduler| {
+            max_work.is_some_and(|limit| attempts >= limit || scheduler.is_nothing_offered())
+        };
+        while !cancellation.is_cancelled() && !has_enough(summary.attempts, &self.scheduler) {
             // Room freed from here on wakes whatever this turn has to leave waiting.
             freed.mark_unchanged();
             if self.holds.is_due(self.started.elapsed()) {
@@ -444,6 +447,10 @@ impl<'a> FleetRunner<'a> {
             let load = result.load_check();
             let is_large_list = matches!(result.outcome, scheduler::Outcome::LargeList);
             self.scheduler.settle(finished, result.outcome, result.cost, &load).map_err(Ended::unrecorded)?;
+            let start = result.source.as_ref().and_then(|source| source.partition.native_epoch());
+            if let (Work::Scheduled(job), Some(start)) = (&job, start) {
+                self.scheduler.server_started(job, start);
+            }
             let paused = decides.then(|| {
                 let complete = result.event.status == CollectionStatus::Complete;
                 self.holds.tried(&mut self.scheduler, &result.event.connection, complete, finished)

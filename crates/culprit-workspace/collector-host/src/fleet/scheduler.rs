@@ -117,8 +117,10 @@ pub enum Outcome {
     NotReady,
     /// One verified portion of a single interval committed. The next batch is not a new observation.
     ContinueBatch(NextBatch),
-    /// The server refused this read or doesn't offer it. Every read like it is refused until somebody changes that.
+    /// The server refused this read. Every read like it is refused until somebody changes that.
     ReadUnavailable,
+    /// The server answered that it doesn't have what this read asks for. Nobody asks again before it starts anew.
+    NotOffered,
     /// The read has ended, and what failed is its own: its page, its size or its reach. Its next try may work.
     ReadFailed,
     /// The read was canceled before any native work, or it was clear without the server that it can't be answered, for
@@ -304,6 +306,7 @@ impl Outcome {
             | Self::LargeList
             | Self::More
             | Self::ContinueBatch(_)
+            | Self::NotOffered
             | Self::Expired { .. }
             | Self::FocusedComplete { .. } => OutcomeKind::Complete,
             Self::NotReady | Self::FocusedRetry { reason: FocusRetry::More, .. } => OutcomeKind::NotReady,
@@ -380,6 +383,10 @@ pub struct Scheduler<N> {
     held: BTreeSet<String>,
     /// Targets that aren't what their progress belongs to. Each waits alone.
     held_targets: BTreeSet<String>,
+    /// What its server doesn't offer. Not saved, so every run of the collector asks once.
+    not_offered: BTreeSet<String>,
+    /// The last start of its server that each job has heard of.
+    server_starts: BTreeMap<String, String>,
     silent: SilentDatabases,
     families: BTreeMap<String, Duration>,
     /// When a kind of question last had an answer about a statement in this run, by the family of the question.
@@ -498,6 +505,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             resources,
             held: BTreeSet::new(),
             held_targets: BTreeSet::new(),
+            not_offered: BTreeSet::new(),
+            server_starts: BTreeMap::new(),
             silent,
             families,
             statements: BTreeMap::new(),
@@ -534,7 +543,22 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.jobs.iter().all(|pending| self.is_held(&pending.job))
     }
     fn is_held(&self, job: &Job<N>) -> bool {
-        self.holds(&job.resource, &job.target)
+        self.holds(&job.resource, &job.target) || self.not_offered.contains(&job.key)
+    }
+    /// Nothing is left to do before a server has changed.
+    pub fn is_nothing_offered(&self) -> bool {
+        !self.jobs.is_empty()
+            && self.focused.is_empty()
+            && self.jobs.iter().all(|pending| self.not_offered.contains(&pending.job.key))
+    }
+    /// The server that answered this job says when it started. It gets another edition or version only with another start,
+    /// so then it's asked again for what it didn't offer.
+    pub fn server_started(&mut self, job: &Job<N>, start: &str) {
+        let before = self.server_starts.insert(job.key.clone(), start.to_owned());
+        if before.is_some_and(|before| before != start) {
+            let keys = self.keys_of(&job.target);
+            self.not_offered.retain(|key| !keys.contains(key));
+        }
     }
     fn holds(&self, resource: &str, target: &str) -> bool {
         self.held.contains(resource) || self.held_targets.contains(target)
@@ -686,6 +710,9 @@ impl<N: Clone + Eq> Scheduler<N> {
                     self.families.insert(completion.job.job.family.clone(), due);
                 }
                 self.jobs[index] = completion.job;
+                if matches!(outcome, Outcome::NotOffered) {
+                    self.not_offered.insert(key.clone());
+                }
             }
             WorkKey::Focused { key } => {
                 let elapsed = self.elapsed(now)?;
@@ -956,6 +983,7 @@ impl<N> ScheduledJob<N> {
             Outcome::ContinueBatch(next) => Ok(self.supports_continuation().then_some(*next)),
             Outcome::Complete
             | Outcome::LargeList
+            | Outcome::NotOffered
             | Outcome::More
             | Outcome::Expired { .. }
             | Outcome::Skipped { .. } => Ok(None),
