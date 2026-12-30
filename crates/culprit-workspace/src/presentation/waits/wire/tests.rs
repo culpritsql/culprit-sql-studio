@@ -458,6 +458,9 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
     }
 }
 
+/// Sentences for people have the same words, so an answer may contain them, but not as the value of a field.
+const COMPILATION_SOURCE: &str = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
+
 fn compilation_report_data(entries: usize) -> Report {
     use crate::capture_fixtures::mssql_test_ext::{CompilationSnapshot, MssqlFact};
     use culprit_model::{
@@ -479,7 +482,7 @@ fn compilation_report_data(entries: usize) -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    let source = "private-raw-compilation-source-canary";
+    let source = COMPILATION_SOURCE;
     let observations = (0..entries)
         .map(|index| {
             let native = MssqlQueryCompilation {
@@ -608,7 +611,7 @@ fn compilation_output_bounds_entries_preserves_exact_metrics_and_omits_raw_nativ
     }
     assert!(response["operations"].get("query_compilation").is_none());
     let body = serde_json::to_string(compilation).unwrap();
-    assert!(!body.contains("private-raw-compilation-source-canary"));
+    assert!(!body.contains(&format!("\"{COMPILATION_SOURCE}\"")));
     assert!(!body.contains("compilation_sql_body_canary"));
     assert!(!body.contains("average_duration_us") && !body.contains("seconds_since_first_compile"));
     assert!(body.len() < 20_000);
@@ -773,7 +776,7 @@ fn compilation_comparisons_are_bounded_exact_and_do_not_repeat_the_original_nati
     for private in [
         "private-prior-native-host",
         "private-prior-native-incarnation",
-        "private-raw-compilation-source-canary",
+        COMPILATION_SOURCE,
         "compilation_sql_body_canary",
     ] {
         assert!(!body.contains(private), "{private}");
