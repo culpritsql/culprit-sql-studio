@@ -184,6 +184,53 @@ running session and bounded target before reading events. A missing, stopped or 
 leaves coverage unavailable. The ring buffer clears on restart and overwrites older events, so an
 empty buffer only describes the currently retained events.
 
+### Azure SQL failures
+
+Azure SQL Database has no `system_health` session that Culprit can read. A second event session, `culprit_events`, is
+optional. With it, an incident opens within a few minutes when the database runs out of memory or space, when data is
+damaged, or when the same statement runs into lock timeouts, write conflicts or cancelled requests again and again. Without
+it, Culprit still sees waits, blocking and the failed runs in Query Store, but not these errors, and the report names the
+missing session. Culprit never creates, starts or changes a session itself. An administrator creates it once in each
+database:
+
+```sql
+CREATE EVENT SESSION [culprit_events] ON DATABASE
+ADD EVENT sqlserver.error_reported (
+    ACTION (package0.event_sequence, sqlserver.client_app_name, sqlserver.client_hostname, sqlserver.database_name,
+        sqlserver.session_id, sqlserver.sql_text, sqlserver.username)
+    WHERE (severity >= 17 OR error_number = 1222 OR error_number = 3960 OR error_number = 3961)
+),
+ADD EVENT sqlserver.attention (
+    ACTION (package0.event_sequence, sqlserver.client_app_name, sqlserver.client_hostname, sqlserver.database_name,
+        sqlserver.session_id, sqlserver.sql_text, sqlserver.username)
+)
+ADD TARGET package0.ring_buffer (
+    SET max_memory = 1024, max_events_limit = 256
+)
+WITH (
+    MAX_MEMORY = 2048 KB,
+    EVENT_RETENTION_MODE = ALLOW_SINGLE_EVENT_LOSS,
+    MAX_DISPATCH_LATENCY = 5 SECONDS,
+    STARTUP_STATE = ON
+);
+ALTER EVENT SESSION [culprit_events] ON DATABASE STATE = START;
+```
+
+It keeps the newest 256 events at most, in 1 MB of memory plus 2 MB for its buffers. Culprit reads no session that may keep
+more. The filter leaves out errors that say something about one statement, such as a duplicate key, and harmless messages
+that would push the others out. A report therefore says that a filter can have kept failures out. Deadlocks belong to
+`culprit_deadlocks`. A session that also records them is fine: while Culprit can read `culprit_deadlocks`, each deadlock
+opens one incident, from there.
+
+It needs the right `CREATE ANY DATABASE EVENT SESSION`. The statement follows Microsoft's pages about
+[event sessions](https://learn.microsoft.com/en-us/sql/t-sql/statements/create-event-session-transact-sql) and
+[their limits in Azure SQL Database](https://learn.microsoft.com/en-us/azure/azure-sql/database/xevent-db-diff-from-svr).
+To remove it, together with everything in its memory:
+
+```sql
+DROP EVENT SESSION [culprit_events] ON DATABASE;
+```
+
 ### Retained out-of-memory observations
 
 `culprit scan shop --memory-failures` (and `--collection memory-failures`) reads [`sys.dm_os_out_of_memory_events`](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-out-of-memory-events?view=azuresqldb-current) on **Azure SQL Database** and **Azure SQL Managed Instance** (boxed SQL Server is excluded because Microsoft marks the view unsupported there).

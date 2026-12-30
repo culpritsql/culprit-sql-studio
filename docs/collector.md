@@ -1524,7 +1524,9 @@ the collector leaves usage unknown. A timeout or cancellation stops the read.
 Run `culprit collect service validate` with the intended configuration to inspect the effective jobs and gaps.
 Check live coverage after activation. For example, Azure SQL deadlock polling needs an administrator to
 provision the [database event session](providers/mssql.md#azure-sql-deadlock-events) before it can read graphs.
-The collector never creates the session. A missing or stopped session leaves deadlock evidence unavailable.
+The collector never creates the session. A missing or stopped session leaves deadlock evidence unavailable. A second,
+optional session has the [errors of a database](providers/mssql.md#azure-sql-failures). Without it, the service names it
+once in a `monitoring-gap` event with the reason `refused`, and all other reads go on.
 
 The [driver patch](../dev/check-vendored.py) keeps the SQL Server reader responsible for observing cancellation
 across message boundaries. The [active cancellation tests](../crates/engines/mssql/provider/src/read/admission_prerequisites.rs)
