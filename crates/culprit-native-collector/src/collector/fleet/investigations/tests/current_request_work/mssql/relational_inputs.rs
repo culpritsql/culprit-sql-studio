@@ -14,15 +14,15 @@ use culprit_protocol::{
 };
 
 pub(in crate::collector::fleet::investigations::tests) async fn prepared(qualified: bool) -> Runtime {
-    prepared_with_fence(qualified, None).await
+    boxed(|| prepared_with_fence(qualified, None)).await
 }
 async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Runtime {
     let original = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
     let activity = Frame { source: original.activity_source, records: vec![original.activity_row.record] };
     let mut harness = match fence {
-        None => fixture_for(activity).await,
+        None => boxed(|| fixture_for(activity)).await,
         Some(fence) => {
-            let mut fixture = Harness::with_archived_activity(activity, fence).await;
+            let mut fixture = boxed(|| Harness::with_archived_activity(activity, fence)).await;
             fixture.backend.recipe.id = "synthetic.current-request-work".into();
             fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork);
             let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
@@ -48,7 +48,7 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
         retained.admission = RecipeAdmission::Unqualified;
     }
     harness.backend.additional_recipes.push(retained);
-    let mut runtime = Runtime::from_fixture(harness).await;
+    let mut runtime = boxed(|| Runtime::from_fixture(harness)).await;
     runtime.baseline_again().await;
     assert!(runtime.enroll().await);
     let intent = selected_intent(&runtime).await;

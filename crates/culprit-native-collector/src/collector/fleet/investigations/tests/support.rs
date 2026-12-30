@@ -808,14 +808,14 @@ impl Harness {
     }
 
     pub(in crate::collector::fleet::investigations) async fn with_activity(activity: Frame) -> Self {
-        Self::build(0, None, FixtureRoutes::Database, Some(activity)).await
+        boxed(|| Self::build(0, None, FixtureRoutes::Database, Some(activity))).await
     }
 
     pub(in crate::collector::fleet::investigations) async fn with_archived_activity(
         activity: Frame,
         fence: &Fence,
     ) -> Self {
-        Self::build(0, Some(fence), FixtureRoutes::Database, Some(activity)).await
+        boxed(|| Self::build(0, Some(fence), FixtureRoutes::Database, Some(activity))).await
     }
 
     pub(in crate::collector::fleet::investigations) async fn with_shared_original(original: Frame) -> Self {
