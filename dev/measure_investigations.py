@@ -645,13 +645,15 @@ class Watch:
 
 # What the server keeps of each statement of Culprit, by the name that Culprit gives its text: its grant, what it would have liked, its
 # processors, and what the optimizer thinks that it costs. SQL Server lets only small and cheap statements pass the queue of a memory incident.
-KEPT = """SET QUOTED_IDENTIFIER ON; SELECT CONCAT(template, ' ', MAX(max_grant_kb), ' ', MAX(max_used_grant_kb), ' ', MAX(max_spills), ' ',
- ISNULL(MAX(TRY_CONVERT(xml, p.query_plan).value('declare default element namespace "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
-  max(//StmtSimple/@StatementSubTreeCost)', 'float')), 0), ' ', MAX(max_ideal_grant_kb), ' ', MAX(max_dop))
+# A text can have many statements. Only the price of the one that wants memory decides which queue it waits in, so each has a line of its own.
+KEPT = """SET QUOTED_IDENTIFIER ON; SELECT CONCAT(template, ' ', s.max_grant_kb, ' ', s.max_used_grant_kb, ' ', s.max_spills, ' ',
+ ISNULL(TRY_CONVERT(xml, p.query_plan).value('declare default element namespace "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+  max(//StmtSimple/@StatementSubTreeCost)', 'float'), 0), ' ', s.max_ideal_grant_kb, ' ', s.max_dop, ' ',
+ REPLACE(REPLACE(SUBSTRING(t.text, s.statement_start_offset / 2 + 1, 110), CHAR(13), ' '), CHAR(10), ' '))
 FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t
 CROSS APPLY (SELECT CHARINDEX(N'culprit:template:', t.text) AS at) found CROSS APPLY (SELECT SUBSTRING(t.text, at + 17, 64) AS template) named
 OUTER APPLY sys.dm_exec_text_query_plan(s.plan_handle, s.statement_start_offset, s.statement_end_offset) p
-WHERE at > 0 AND template NOT LIKE N'%[^0-9a-f]%' GROUP BY template"""
+WHERE at > 0 AND template NOT LIKE N'%[^0-9a-f]%'"""
 
 
 def work_per_statement(server, before):
@@ -696,9 +698,10 @@ def summary(events, answers, tables, kept):
     refused = sorted({event["error"] for events_of_run in events for event in events_of_run if event["error"]})
     return {"runs": [used_by(run) for run in events], "server_errors": refused, "spills": kinds.count("sort_warning") + kinds.count("hash_warning"),
             "gave_up": kinds.count("attention"), "templates": sorted(texts),
-            "grants": [[text, *kept[template]] for template, text in texts.items() if kept.get(template, [0])[0]],
+            # Each statement that got memory to sort in, with the start of its own text and not of the whole one that it was sent in.
+            "grants": [[text, *numbers] for template in sorted(texts) for text, *numbers in kept.get(template, []) if numbers[0]],
             # The server keeps no statistics of a very cheap statement. Its plan is only recorded in the stage with the details.
-            "workers": max([*(round(kept[template][5]) for template in texts if template in kept), *(max(plan["dop"], 1) for plan in plans)], default=None),
+            "workers": max([*(round(statement[6]) for template in texts for statement in kept.get(template, [])), *(max(plan["dop"], 1) for plan in plans)], default=None),
             "plans": len(plans),
             "table_locks": sorted({(event["mode"], event["object_id"]) for event in locks}),
             "statements_of_worst": each_statement(worst), "statements_of_first": each_statement(next(iter(events), [])),
@@ -834,8 +837,13 @@ WHERE q.query_hash IN (SELECT s.query_hash FROM sys.dm_exec_query_stats s CROSS 
 
 
 def kept_of_each(server):
-    """What the server keeps of each statement, by the name that Culprit gives its text."""
-    return {row[0]: [float(number) for number in row[1:]] for row in map(str.split, server.value(KEPT, database="measured").splitlines())}
+    """What the server keeps of the statements in each text, by the name that Culprit gives the text: the start of the statement, its grant,
+    what it used of it, its spills, its price, the grant that it would have liked, and its processors."""
+    texts = {}
+    for line in server.value(KEPT, database="measured").splitlines():
+        template, *numbers, statement = line.split(maxsplit=7)
+        texts.setdefault(template, []).append([re.sub(r"\s+", " ", statement), *map(float, numbers)])
+    return texts
 
 
 def nobody_costs_nothing(server):

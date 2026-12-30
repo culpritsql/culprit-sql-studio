@@ -112,6 +112,21 @@ class LostConnections(unittest.TestCase):
             self.assertEqual(self.server.room(), "230 of 512 workers. Its container has anon 3072 MB and file 1 MB")
 
 
+class Grants(unittest.TestCase):
+    """A batch has dear statements that want no memory. Only the price of the one that wants it says where it waits in a memory incident."""
+
+    def test_each_statement_of_a_text_has_its_own_grant_and_price(self):
+        batch = "a" * 64
+        said = f"{batch} 0 0 0 231.008 0 1 INSERT @head  SELECT TOP(12)\n{batch} 1056 56 0 0.5 1056 1 SELECT h.ordinal FROM @head h  ORDER BY h.ordinal\n"
+        server = MagicMock(tables=set())
+        server.value.return_value = said
+        event = {"event": "rpc_completed", "text": f"/* culprit:template:{batch} */ DECLARE @heads xml", "error": None, "query_hash": "0", "mode": None,
+                 "object_id": 0, "dop": 0} | dict.fromkeys(("cpu_time", "duration", "logical_reads", "physical_reads", "writes", "row_count", "log_record_size"), 0)
+        stage = costs.summary([[event]], [], server.tables, costs.kept_of_each(server))
+        self.assertEqual(stage["grants"], [["SELECT h.ordinal FROM @head h ORDER BY h.ordinal", 1056, 56, 0, 0.5, 1056, 1]])
+        self.assertEqual(stage["workers"], 1)
+
+
 class SchemaLocks(unittest.TestCase):
     """One read lists them, so its measurement needs sessions that wait for one. They would change the numbers of every other read."""
 
