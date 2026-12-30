@@ -365,6 +365,14 @@ def silence(source, named):
     return edited, pairs
 
 
+def unexplained(verdicts, listed):
+    """What is wrong with the answers, each with whether a test noticed its silence. The list says why nobody can."""
+    gone = f"a test notices it now, or Core doesn't ask for it any more. Take it out of {SURVIVORS}."
+    return [*(f"{answer}: no test in {CORE} notices when this engine stops answering."
+              for answer, noticed in verdicts.items() if not noticed and answer not in listed),
+            *(f"{answer}: {gone}" for answer in listed if verdicts.get(answer, True))]
+
+
 def check_answers(tree):
     """Whether an engine could stop answering one of Core's questions without a test of Core that notices."""
     pairs = []
@@ -393,10 +401,11 @@ def check_answers(tree):
         verdicts = dict(zip(answers, pool.map(notices, answers)))
     for answer, noticed in verdicts.items():
         print(f"{'noticed' if noticed else 'silent':8} {answer} (asked by {len(asked.get(answer, ()))} tests)", file=sys.stderr)
-    print("\n".join(f"{answer}: no test in {CORE} notices when this engine stops answering."
-                    for answer, noticed in verdicts.items() if not noticed)
-          or f"Core's tests notice when any of {len(pairs)} engine answers goes silent.")
-    return not all(verdicts.values())
+    listed = [entry["answer"] for entry in tomllib.loads((ROOT / SURVIVORS).read_text(encoding="utf-8")).get("silent", ())]
+    wrong = unexplained(verdicts, listed)
+    print("\n".join(wrong) or f"Core's tests notice when any of {len(pairs)} engine answers goes silent, "
+                              f"except {len(listed)} with a reason.")
+    return bool(wrong)
 
 
 def fit_at_once(sources):

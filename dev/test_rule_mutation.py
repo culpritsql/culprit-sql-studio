@@ -91,11 +91,12 @@ class Rules(unittest.TestCase):
             self.assertTrue(any(Path(package).match(pattern) for package in packages), f"{pattern} finds no package")
 
     def test_every_listed_survivor_is_still_a_rule_and_has_a_reason(self):
-        listed = tomllib.loads((mutation.ROOT / mutation.SURVIVORS).read_text(encoding="utf-8")).get("survivor", ())
+        listed = tomllib.loads((mutation.ROOT / mutation.SURVIVORS).read_text(encoding="utf-8"))
         today = {change.rule for rules in mutation.candidates(None, None).values() for change in rules}
-        for entry in listed:
+        for entry in listed.get("survivor", ()):
             self.assertIn(entry["rule"], today, "this rule is gone: take it out of the list")
-            self.assertTrue(entry["reason"].strip(), entry["rule"])
+        for entry in (entry for entries in listed.values() for entry in entries):
+            self.assertTrue(entry["reason"].strip(), entry)
 
 
 class ChangedRules(unittest.TestCase):
@@ -348,6 +349,13 @@ class Answers(unittest.TestCase):
         self.assertTrue(mutation.says_nothing("        // Counts.\n        let OnlyFact::Health(_) = self;\n"))
         self.assertFalse(mutation.says_nothing(quiet.replace("Self::C(_) => {}", "Self::C(point) => point.redact(),")))
         self.assertFalse(mutation.says_nothing("        self.redact_sample();\n"))
+
+    def test_a_silent_answer_needs_a_test_or_a_reason_that_still_holds(self):
+        verdicts = {"mssql.redact": True, "sqlite.redact": False}
+        self.assertEqual(mutation.unexplained(verdicts, ["sqlite.redact"]), [])
+        self.assertRegex("\n".join(mutation.unexplained(verdicts, [])), r"^sqlite\.redact: no test in culprit-core notices")
+        for needless in ("mssql.redact", "sqlite.gone"):
+            self.assertRegex(*mutation.unexplained(verdicts, ["sqlite.redact", needless]), rf"^{needless}: a test notices it")
 
     def test_nothing_fits_the_type_of_the_answer(self):
         for answer, empty in (("bool", "false"), ("Option<&'a str>", "None"), ("Result<()>", "Ok(())"),

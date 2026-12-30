@@ -71,6 +71,13 @@ fn file_references_and_node_observations_do_not_publish_sql_definitions() {
     assert!(node.definition_fields("/fact").is_empty());
 }
 
+/// Nobody but the engine knows what its fact holds for. A row without a scope belongs to no database.
+#[test]
+fn a_row_with_a_fact_of_a_file_holds_for_its_database() {
+    let row = Observation::engine_sample("wal_file", "", file_health());
+    assert_eq!(row.scope, culprit_model::MeasurementScope::Database);
+}
+
 #[test]
 fn the_health_an_engine_records_reaches_the_counters_summary() {
     let postgres = snapshot_with(multixact());
