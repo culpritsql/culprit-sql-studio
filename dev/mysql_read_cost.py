@@ -66,8 +66,10 @@ SIZES = {
 LONG_REQUEST_SECONDS = 310
 # After this time everybody sees who has a row and who waits for it.
 SHORT_WAIT_SECONDS = 15
-# The stages in which other sessions work and wait, and those before the script has made its troubles.
+# The stages in which other sessions work and wait, and those before the script has made its troubles and opened its sessions.
 BUSY, EARLY = ("beside", "detail"), ("cold", "before")
+# The same question can be about a row or about a table. The server answers it from different lists.
+TABLE_CASE = "table_case"
 # A trouble that lasts shows in the first look, or a minute later. A group needs three lists before it lacks a member.
 CASE_POLLS, GROUP_POLLS = 2, 4
 # One trouble behind each list that has no room for everything, last by its name and by its number. Nobody may miss it.
@@ -105,12 +107,12 @@ def planted(size, stage):
     runs_alone = lambda session: not session["idle"] and session["transaction_age_ms"] is None
     # It has opened a transaction and does nothing. That's who keeps the server from cleaning up.
     left_open = lambda session: session["idle"] and session["transaction_age_ms"] is not None
-    crowd, asked, late = stage == "open_transactions", int(stage in ("open_case", "detail")), int(stage not in EARLY)
+    crowd, asked, late = stage == "open_transactions", int(stage in ("open_case", "detail", TABLE_CASE)), int(stage not in EARLY)
     members = size.get("members", 0)
     activity, digests = "mysql-current-activity", "performance_schema.events_statements_summary_by_digest"
     return {
         "mysql.activity": [
-            Planted(activity, size["sessions"] + busy * (size["waiting"] + 1), "sessions", sessions(lambda _: True)),
+            Planted(activity, late * size["sessions"] + busy * (size["waiting"] + 1), "sessions", sessions(lambda _: True)),
             Planted(activity, busy * size["waiting"], "sessions that wait", sessions(waits)),
             Planted(activity, int(busy), "session that waits", sessions(waits), even_if_cut=True),
             Planted(activity, int(busy), "session that has the row", sessions(holds), even_if_cut=True),
@@ -140,7 +142,8 @@ def planted(size, stage):
         "mysql.native-failures": [Planted("native failures", 20, "errors", rows_with(None, "MY-013183"), even_if_cut=True),
                                   Planted("native failures", 1, "error that is there once", rows_with(None, ONLY_ONCE), even_if_cut=True)],
         "mysql.group-replication": [Planted("group-replication-members", max(0, members - (stage == "after_one_left")), "members")],
-        "mysql.blocking": [Planted("mysql-blocking", asked, "session that has the row", sessions(holds), even_if_cut=True),
+        # Whoever locks a table has no open transaction, but nobody else in this answer doesn't wait.
+        "mysql.blocking": [Planted("mysql-blocking", asked, "session that is in the way", sessions(lambda session: not waits(session)), even_if_cut=True),
                            Planted("mysql-blocking", asked, "session that waits", sessions(waits), even_if_cut=True)],
         "mysql.metadata-lock-context": [Planted("mysql-metadata-lock-context", 2 * asked, "sessions at the locked table", sessions(lambda _: True))],
         "mysql.current-request-work": [Planted("mysql-current-request-work", asked, "request")],
@@ -467,6 +470,8 @@ SET GLOBAL innodb_lock_wait_timeout = 1000000;""")
             ended = list(sessions.map(lambda rows: self.client(f"BEGIN; {change(rows[0])} DO SLEEP(3); {change(rows[1])} ROLLBACK;"), ((62, 63), (63, 62))))
         if sum("Deadlock found" in one.stderr for one in ended) != 1:
             raise RuntimeError(f"no deadlock: {self.redacted(' '.join(one.stderr for one in ended))}")
+        # A question about a time leaves out the second in which it ends.
+        time.sleep(1)
 
     def settle(self):
         """Wait until all sessions of the reader have ended. Before that no number is complete."""
@@ -862,21 +867,28 @@ def changes_of_tables(server):
 
 
 def ask_about_cases(server, stage, reads, rounds):
-    """The collector asks these questions while the trouble goes on."""
+    """The collector asks these questions while the trouble goes on. One trouble comes after the other, so nobody can answer about the wrong one."""
     holder, waiting, _ = workload(server)
-    table = locked_table(server)
     at_the_table = Sessions(server, "idle", f"SELECT customer FROM {DATABASE}.t_1 WHERE id = 1", 4)
     # A statement that only sleeps is no long request.
     long = Statement(server, "SELECT BENCHMARK(1000000000000, MD5('x')) AS runs_for_long;\n", runs="SELECT BENCHMARK")
-    with long, holder, waiting, table, at_the_table:
+
+    def ask(read, since, wait):
+        if read in reads:
+            time.sleep(max(0, since + wait - time.monotonic()))
+            stage("open_case", [read], rounds, polls=CASE_POLLS)
+            with Watch(server):
+                stage("detail", [read], 1, polls=CASE_POLLS, answers=True)
+
+    with long:
         started = time.monotonic()
-        about_long = [read for read in reads if read == "mysql.current-request-work"]
-        for wait, some in ((SHORT_WAIT_SECONDS, [read for read in reads if read not in about_long]), (LONG_REQUEST_SECONDS, about_long)):
-            if some:
-                time.sleep(max(0, started + wait - time.monotonic()))
-                stage("open_case", some, rounds, polls=CASE_POLLS)
-                with Watch(server):
-                    stage("detail", some, 1, polls=CASE_POLLS, answers=True)
+        with holder, waiting:
+            ask("mysql.blocking", time.monotonic(), SHORT_WAIT_SECONDS)
+        with locked_table(server), at_the_table:
+            ask("mysql.metadata-lock-context", time.monotonic(), SHORT_WAIT_SECONDS)
+            if "mysql.blocking" in reads:
+                stage(TABLE_CASE, ["mysql.blocking"], 1, polls=CASE_POLLS, answers=True)
+        ask("mysql.current-request-work", started, LONG_REQUEST_SECONDS)
 
 
 def measure_group(server, stage, reads, rounds):

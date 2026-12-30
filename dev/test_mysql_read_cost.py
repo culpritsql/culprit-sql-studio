@@ -216,6 +216,7 @@ class WhatTheScriptPutThere(unittest.TestCase):
         size, idle = mysql.SIZES["small"], [session(number, False, None) for number in range(20)]
         holder, waiting, worker = session(20, False, "30000"), [session(number, True, "20000") for number in range(21, 25)], session(30, False, "3")
         there = mysql.planted(size, "beside")["mysql.activity"]
+        self.assertEqual([mysql.planted(size, stage)["mysql.activity"][0].least for stage in ("before", "quiet")], [0, 20], "the others come after the first look")
         self.assertEqual([one.seen([*idle, holder, *waiting]) for one in there], [25, 4, 4, 1, 20, 0])
         self.assertEqual([one.least for one in there], [25, 4, 1, 1, 0, 0])
         lost = lambda records, **part: read_cost.hidden(there, {"sources": [{"source": "mysql-current-activity", "state": "collected", "records": 99, **part}]}, records)
@@ -284,6 +285,36 @@ class WhatTheScriptPutThere(unittest.TestCase):
         there = lambda read, stage="open_case": [one.least for one in mysql.planted(mysql.SIZES["group"], stage)[read]]
         self.assertEqual([there(read) for read in (*mysql.QUESTIONS, "mysql.group-member-log")], [[1, 1], [2], [1], [1]])
         self.assertEqual(there("mysql.group-replication", "quiet"), [3], "all members of the group")
+
+    def test_the_session_that_locked_a_table_is_in_the_way_without_a_transaction(self):
+        session = lambda number, waits: {"stream": "activity-observations", "data": {"key": {"session": {"id": str(number)}}, "waiting_on_lock": waits, "transaction_age_ms": None}}
+        holder, waiter = session(1, False), session(2, True)
+        lost = lambda *records: read_cost.hidden(mysql.planted(mysql.SIZES["small"], mysql.TABLE_CASE)["mysql.blocking"],
+                                                 {"sources": [{"source": "mysql-blocking", "state": "partial", "records": 2}]}, records)
+        self.assertEqual([len(lost(*records)) for records in ((holder, waiter), (waiter,), (holder,))], [0, 1, 1])
+
+    def test_each_question_is_asked_while_only_its_own_trouble_is_there(self):
+        one, there, asked = server(), [], []
+
+        class Trouble:
+            def __init__(self, name):
+                self.name = name
+
+            def __enter__(self):
+                there.append(self.name)
+
+            def __exit__(self, *_):
+                there.remove(self.name)
+
+        with patch.object(mysql, "workload", return_value=(Trouble("row"), Trouble("wants the row"), None)), \
+                patch.object(mysql, "locked_table", return_value=Trouble("table")), patch.object(mysql, "Sessions", return_value=Trouble("wants the table")), \
+                patch.object(mysql, "Statement", return_value=Trouble("long")), patch.object(mysql, "Watch", return_value=Trouble("watch")), \
+                patch.object(mysql.time, "sleep"):
+            mysql.ask_about_cases(one, lambda name, some, *_, **__: asked.append((name, *some, "row" in there, "table" in there)), mysql.QUESTIONS, 5)
+        blocking, table, long = mysql.QUESTIONS
+        self.assertEqual(asked, [("open_case", blocking, True, False), ("detail", blocking, True, False), ("open_case", table, False, True), ("detail", table, False, True),
+                                 (mysql.TABLE_CASE, blocking, False, True), ("open_case", long, False, False), ("detail", long, False, False)])
+        self.assertEqual(there, [])
 
     def test_a_server_that_saw_no_deadlock_stops_the_run(self):
         one = server()
