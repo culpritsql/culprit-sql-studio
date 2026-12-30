@@ -36,8 +36,8 @@ async fn names_the_holder_however_many_wait(lock: &str) {
     for waiters in [0, 5, 100, 150].into_iter().chain(thousand) {
         make_the_table(&mut control).await;
         let line = match (lock, waiters) {
-            ("table", 1..) => Queue::behind_a_change(&fixture, waiters - 1).await,
-            _ => Queue::behind_row(&fixture, 1, waiters).await,
+            ("table", 1..) => Queue::behind_a_change(&fixture, WorksIn::TheSame, waiters - 1).await,
+            _ => Queue::behind_row(&fixture, WorksIn::TheSame, 1, waiters).await,
         };
         // Nobody has to wait for a server on which nobody waits.
         if waiters > 0 {

@@ -28,6 +28,9 @@ const NEXT_POLL: Duration = RENEWED_AFTER;
 /// Hundreds of sessions connect faster together than one after another. This is no more than the server takes in at once.
 const CONNECT_TOGETHER: usize = 16;
 
+/// The statement of whoever has the row. It names the database, so it works from any other one too.
+const CHANGES_A_ROW: &str = "UPDATE culprit_smoke.culprit_queues";
+
 /// What the process list says of somebody who waits for a row: this statement is at work.
 const WORKS: &str = "INFO LIKE '%culprit_queues%'";
 
@@ -39,6 +42,34 @@ const SHORT_LIST: u32 = 2 * FIRST_OF_EACH_KIND as u32;
 /// MariaDB is still asked for InnoDB's lists with so many. Without them nobody knows which idle session has the row.
 const MORE_THAN_A_SHORT_LIST: usize = SHORT_LIST as usize + 20;
 
+/// Which database a session has chosen that holds up others. A poll has only the sessions of its own database, so whoever is
+/// in the way has to be found by the lock.
+#[derive(Clone, Copy, Debug)]
+enum WorksIn {
+    TheSame,
+    Another,
+    None,
+}
+
+impl WorksIn {
+    async fn open(self, fixture: &OwnedServer) -> Conn {
+        let mut session = fixture.control().await;
+        match self {
+            Self::TheSame => session.query_drop("USE culprit_smoke").await.unwrap(),
+            Self::Another => session.query_drop("USE mysql").await.unwrap(),
+            Self::None => {}
+        }
+        let chosen: Option<Option<String>> = session.query_first("SELECT DATABASE()").await.unwrap();
+        let expected = match self {
+            Self::TheSame => Some("culprit_smoke"),
+            Self::Another => Some("mysql"),
+            Self::None => None,
+        };
+        assert_eq!(chosen.flatten().as_deref(), expected);
+        session
+    }
+}
+
 /// Somebody who changed a row and does nothing more, and everybody who waits for that row.
 struct Queue {
     holder: Conn,
@@ -47,11 +78,10 @@ struct Queue {
 }
 
 impl Queue {
-    async fn behind_row(fixture: &OwnedServer, row: usize, waiters: usize) -> Self {
-        let mut holder = fixture.control().await;
-        holder.query_drop("USE culprit_smoke").await.unwrap();
+    async fn behind_row(fixture: &OwnedServer, works_in: WorksIn, row: usize, waiters: usize) -> Self {
+        let mut holder = works_in.open(fixture).await;
         holder.query_drop("START TRANSACTION").await.unwrap();
-        holder.query_drop(format!("UPDATE culprit_queues SET n=n+100 WHERE id={row}")).await.unwrap();
+        holder.query_drop(format!("{CHANGES_A_ROW} SET n=n+100 WHERE id={row}")).await.unwrap();
         let mut queue = Self { holder, waiters: Vec::new(), waiting: JoinSet::new() };
         queue.add_many(fixture, waiters, &format!("UPDATE culprit_queues SET n=n+1 WHERE id={row}")).await;
         queue
@@ -299,6 +329,19 @@ fn ran_last(answer: &Captured, session: &str) -> Option<String> {
     })
 }
 
+/// The login and the host that the answer to a question gives for this session.
+fn client_of(answer: &Captured, session: &str) -> Option<(String, String)> {
+    answer.records.iter().find_map(|record| {
+        let TelemetryRecord::Activity(row) = &record.record else { return None };
+        let client = row.client.as_ref().filter(|_| row.key.session.id == session)?;
+        Some((client.user.as_ref()?.to_string(), client.host.as_ref()?.to_string()))
+    })
+}
+
+fn login_of(fixture: &OwnedServer) -> String {
+    fixture.specification.user.clone().expect("the fixture has a login")
+}
+
 #[tokio::test]
 #[ignore = "requires the owned MySQL or MariaDB fixture"]
 async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and_its_statement() {
@@ -306,12 +349,17 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
     let mut control = fixture.control().await;
     let limit = let_connect(&mut control, 400).await;
     make_the_table(&mut control).await;
-    for (queues, waiters) in [(1, 50), (2, 25), (1, MORE_THAN_A_SHORT_LIST), (1, TOO_MANY_FOR_THE_LIST)] {
-        let case = format!("{queues} queues of {waiters}");
+    for (works_in, queues, waiters) in [
+        (WorksIn::None, 1, 50),
+        (WorksIn::Another, 2, 25),
+        (WorksIn::TheSame, 1, MORE_THAN_A_SHORT_LIST),
+        (WorksIn::None, 1, TOO_MANY_FOR_THE_LIST),
+    ] {
+        let case = format!("{queues} queues of {waiters}, the holder works in {works_in:?}");
         let mut captures = OwnedCaptures::new().unwrap();
         let mut lines = Vec::new();
         for row in 1..=queues {
-            lines.push(Queue::behind_row(&fixture, row, waiters).await);
+            lines.push(Queue::behind_row(&fixture, works_in, row, waiters).await);
         }
         let holders: BTreeSet<_> = lines.iter().map(|line| line.holder.id().to_string()).collect();
         for line in &lines {
@@ -331,10 +379,17 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
                 let mut answered = BTreeSet::new();
                 for (_, focus) in update.focuses {
                     let answer = fixture.capture_request(&mut captures, "row-queues", who_blocks_whom(focus)).await;
-                    answered.extend(holders.iter().filter_map(|holder| Some((holder, ran_last(&answer, holder)?))));
+                    answered.extend(
+                        holders.iter().filter_map(|holder| {
+                            Some((holder, ran_last(&answer, holder)?, client_of(&answer, holder)?))
+                        }),
+                    );
                 }
                 assert_eq!(answered.len(), queues, "{case}: what each of them ran, and not {answered:?}");
-                assert!(answered.iter().all(|(_, sql)| sql.starts_with("UPDATE culprit_queues")), "{answered:?}");
+                let is_whole = |(_, sql, (login, host)): &(_, String, (String, String))| {
+                    sql.starts_with(CHANGES_A_ROW) && *login == login_of(&fixture) && !host.is_empty()
+                };
+                assert!(answered.iter().all(is_whole), "{case}: {answered:?}");
             }
             checkpoint = Some(update.checkpoint);
         }
@@ -378,7 +433,8 @@ async fn a_status_text_that_the_server_cut_still_names_who_has_the_row() {
     make_the_table(&mut control).await;
     let wide: Vec<_> = (0..COLUMNS).map(|at| format!("ADD c{at} CHAR(30) NOT NULL DEFAULT '{:x<30}'", "")).collect();
     control.query_drop(format!("ALTER TABLE culprit_queues {}, ALGORITHM=COPY", wide.join(","))).await.unwrap();
-    let line = Queue::behind_row(&fixture, 1, TOO_MANY_FOR_THE_LIST).await;
+    // Only the row of the holder in the poll has room for the number of those who wait.
+    let line = Queue::behind_row(&fixture, WorksIn::TheSame, 1, TOO_MANY_FOR_THE_LIST).await;
     line.until_everybody(WORKS, &fixture).await;
     tokio::time::sleep(WORTH_AN_INCIDENT).await;
 
@@ -510,7 +566,7 @@ async fn whoever_has_a_row_and_waits_for_another_one_is_named_and_not_somebody_i
     let fixture = OwnedServer::open();
     let mut control = fixture.control().await;
     make_the_table(&mut control).await;
-    let mut line = Queue::behind_row(&fixture, 1, 0).await;
+    let mut line = Queue::behind_row(&fixture, WorksIn::TheSame, 1, 0).await;
     let (mut in_line, mut has_the_row) = (fixture.control().await, fixture.control().await);
     for (session, row) in [(&mut in_line, 3), (&mut has_the_row, 2)] {
         for sql in ["USE culprit_smoke", "START TRANSACTION"] {
