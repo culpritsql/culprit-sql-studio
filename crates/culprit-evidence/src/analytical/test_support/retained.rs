@@ -63,7 +63,6 @@ pub enum OriginalRefusal {
     ForeignDataset,
     UnscopedSample,
     MssqlDataset,
-    CachedSample,
 }
 
 impl OriginalRefusal {
@@ -85,7 +84,6 @@ impl OriginalRefusal {
             Self::ForeignDataset => "telemetry.export.operational_dataset_engine_matches",
             Self::ForeignUnscopedSample | Self::UnscopedSample => "telemetry.export.unscoped_operational_row_matches",
             Self::MssqlDataset => "telemetry.export.mssql_operational_row_matches_dataset",
-            Self::CachedSample => "telemetry.export.cached_sample_matches",
         })
     }
 

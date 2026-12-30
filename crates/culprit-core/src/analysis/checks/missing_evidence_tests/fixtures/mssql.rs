@@ -22,6 +22,7 @@ use culprit_mssql::{
         },
     },
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+    read_sources::query_store::PLAN_CACHE,
     snapshot_facts::MssqlSnapshotFacts,
     suspect_pages::{
         PageDamage, READ as SUSPECT_PAGES_READ, SuspectPage, SuspectPageRow, SuspectPagesRead, SuspectPagesScope,
@@ -112,7 +113,7 @@ fn spills_runtime_read(identity: DatabaseIdentity, pages: u64) -> CachedRuntimeR
         reset: culprit_model::time::ResetMarker::Unknown,
     };
     let row = crate::Observation::sample(
-        "native-cache",
+        PLAN_CACHE.id,
         point.context.identity.row_name().unwrap().into_text(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
             Box::new(point),
@@ -142,7 +143,7 @@ fn spills_runtime_read(identity: DatabaseIdentity, pages: u64) -> CachedRuntimeR
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected("native-cache".into(), 1)],
+                sources: vec![StateSourceCoverage::collected(PLAN_CACHE.id.into(), 1)],
             }),
         },
         observations: vec![row],

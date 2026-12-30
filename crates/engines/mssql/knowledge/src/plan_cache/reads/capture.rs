@@ -20,7 +20,6 @@ use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition};
 use std::{convert::Infallible, time::Duration};
 pub mod cached_definitions;
-pub mod cached_runtime;
 pub mod retained_definitions;
 pub mod statement_plans;
 /// Cache plans carry a row-level database and role witness. Grant statistics are observed on an Azure primary,
@@ -306,7 +305,6 @@ impl StreamRequest for CacheRequest {
             };
         }
         match read {
-            CacheRead::Runtime => hold!(cached_runtime::CachedRuntime),
             CacheRead::Definitions => hold!(cached_definitions::CachedDefinitions),
             CacheRead::StatementDefinitions => hold!(statement_plans::StatementPlans),
             CacheRead::RetainedPlans => hold!(retained_definitions::RetainedPlans),

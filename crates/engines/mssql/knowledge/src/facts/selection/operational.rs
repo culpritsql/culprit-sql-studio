@@ -60,7 +60,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 | MssqlDataset::PlanCacheSummary
                 | MssqlDataset::Tuning
                 | MssqlDataset::QueryCompilation
-                | MssqlDataset::CachedRuntime
                 | MssqlDataset::CachedDefinitions,
                 _,
             ) => false,
@@ -84,7 +83,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) => {
                 matches!(dataset, DatasetFields::Cleanup | DatasetFields::Operational)
             }
-            _ => self.cache_measurement().map(|read| read.dataset()).or_else(|| self.only_dataset()) == Some(dataset),
+            _ => self.only_dataset() == Some(dataset),
         }
     }
 

@@ -6,7 +6,8 @@ use crate::{
         snapshot::{FactIn, FactRow, OwnSource, SnapshotSample},
     },
     plan_cache::definitions::scope::OriginalDefinitions,
-    plan_capture::cache::{CacheRead, CacheSource},
+    plan_capture::cache::CacheSource,
+    reads::DeclaredRead,
 };
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, Error, Result, ServerInfo, SourceContinuity,
@@ -16,9 +17,7 @@ use culprit_model::{
 };
 use culprit_protocol::source_observation::CollectionSource;
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, DatasetFields, DiagnosticEvidenceRef, ObservedSample, SourcePartition,
-    StateSnapshotDescription,
-    activity::{ActivityLock, RequestPoint, RequestSession},
+    CollectionStop, CollectionTarget, DatasetFields, DiagnosticEvidenceRef, SourcePartition, StateSnapshotDescription,
     canonical_time,
     captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotRead, CapturedSource, HeaderSource, population},
     own_cached_statements::{OwnCachedStatements, OwnDefinition, StatementRow},
@@ -88,43 +87,6 @@ where
     }
 }
 
-impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
-    pub(crate) fn cache_measurement(&self) -> Option<CacheRead> {
-        match self {
-            Self::MssqlCachedRuntime(_) => Some(CacheRead::Runtime),
-            _ => None,
-        }
-    }
-}
-
-impl CacheRead {
-    /// Check in both directions. A cache dataset cannot carry unrelated measurements,
-    /// and a cache point cannot move to another stream with the same physical label.
-    pub(crate) fn require_row<Session: RequestSession, Lock: ActivityLock, Source, Row>(
-        source: &impl CacheSource,
-        own: Option<&MssqlFact<RequestPoint<Session, Lock>, Source, Row>>,
-        sample: ObservedSample<'_>,
-    ) -> Result<()> {
-        let fits = match own.and_then(MssqlFact::cache_measurement) {
-            Some(measured) => measured.accepts_sample(source, sample),
-            None => source.cache_read().is_none(),
-        };
-        if fits {
-            Ok(())
-        } else {
-            Err(culprit_model::locate_error!(invalid(), "telemetry.export.cached_sample_matches"))
-        }
-    }
-
-    fn accepts_sample(self, source: &impl CacheSource, sample: ObservedSample<'_>) -> bool {
-        source.cache_read() == Some(self)
-            && source.is_plain()
-            && sample.is_plain_at(culprit_model::MeasurementScope::Database)
-            // The rows can name another physical source than the read.
-            && valid_cache_target(source.target_partition().0)
-    }
-}
-
 pub trait RuntimeSample: SnapshotSample {
     fn cached_runtime(&self) -> Option<&CachedStatementRuntime>;
 }
@@ -142,10 +104,9 @@ pub(super) fn runtime_point<'a>(
     source: &impl CacheSource,
     row: &'a impl RuntimeSample,
 ) -> Option<&'a CachedStatementRuntime> {
-    if !row.is_valid() || !CacheRead::Runtime.accepts_sample(source, row.sample_identity()) {
-        return None;
-    }
-    row.cached_runtime()
+    let runtime = row.cached_runtime()?;
+    let is_held = row.is_valid() && DeclaredRead::CachedRuntime.holds(source, runtime, row.sample_identity());
+    is_held.then_some(runtime)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -317,17 +278,16 @@ pub enum StatementInput {
 }
 
 impl StatementInput {
-    fn classify(read: CacheRead) -> Option<Self> {
-        match read {
-            CacheRead::Runtime => Some(Self::Runtime),
-            CacheRead::Definitions | CacheRead::RetainedPlans => Some(Self::Definitions),
-            CacheRead::StatementDefinitions => None,
+    fn of(source: &impl CacheSource) -> Option<Self> {
+        if DeclaredRead::of_capture(source) == Some(DeclaredRead::CachedRuntime) {
+            return Some(Self::Runtime);
         }
+        source.cache_read().map(|_| Self::Definitions)
     }
 
     pub fn snapshot<S: StatementSource>(self, source: &S) -> Option<StatementSnapshot<'_, S::Dataset>> {
         let read = source.statement_snapshot()?;
-        (read.plain && Self::classify(source.cache_read()?)? == self).then_some(read)
+        (read.plain && Self::of(source)? == self).then_some(read)
     }
 }
 
@@ -336,7 +296,7 @@ pub fn cached_statement_read_key<S: StatementSource>(read_id: &str, description:
     let read = description.statement_snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     let snapshot = read.snapshot;
     if !valid_digest(read_id)
-        || description.cache_read().and_then(StatementInput::classify).is_none()
+        || StatementInput::of(description).is_none()
         || !read.is_valid()
         || !description.partition_is_consistent()
     {
@@ -379,6 +339,3 @@ pub(crate) fn valid_cache_capture(capture: &CaptureIdentity) -> bool {
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
-
-#[cfg(test)]
-mod tests;

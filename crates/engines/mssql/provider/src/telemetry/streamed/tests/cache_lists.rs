@@ -25,7 +25,7 @@ fn busy() -> Rec {
 
 /// The load is checked before the ranking and before each of the two lists.
 fn capture(loads: [Rec; 2]) -> StreamReader<StreamingRead, CacheCapture<CachedDefinitions>> {
-    let row = rows::frame(CacheRead::Definitions, Some(true));
+    let row = rows::frame(CacheRead::Definitions.dataset(), Some(true));
     let ranked = |at: usize| {
         let statement = replace(&row, &[("plan_handle", Val::Text(format!("0x{:04x}", at + 1)))]);
         fixture::ranked(&statement, STATEMENTS as i64)
@@ -91,7 +91,7 @@ async fn a_capture_that_has_nothing_yet_is_refused_under_load() {
 #[tokio::test]
 async fn a_question_about_a_statement_of_another_database_is_refused_before_the_cache_is_read() {
     let server = Server::Boxed(16);
-    let row = in_this_database(&rows::frame(CacheRead::StatementDefinitions, Some(true)));
+    let row = in_this_database(&rows::statement_plan());
     let context = owner(server).await;
     let own = culprit_mssql_knowledge::plan_cache::reads::statement_plans::fixture::locator();
     for (database_id, read) in [(own.database_id, true), (own.database_id + 1, false)] {

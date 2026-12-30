@@ -50,8 +50,6 @@ mod worker;
 
 pub(crate) use agent::bind_agent_inventory;
 pub(crate) use cache::CacheBinding;
-#[cfg(all(test, debug_assertions))]
-pub(crate) use cache::cache_dataset;
 pub(crate) use capture_binding::CaptureBinding;
 pub(crate) use census::activity_read_approval;
 #[cfg(test)]

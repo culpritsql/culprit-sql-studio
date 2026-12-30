@@ -7,10 +7,7 @@ use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_mssql::row::{NativeRow, Val};
-use culprit_mssql_provider::{
-    CacheRead,
-    native_test_support::scripted::{StreamScript, cache as native, replace},
-};
+use culprit_mssql_provider::native_test_support::scripted::{StreamScript, cache as native, replace};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
 
@@ -19,7 +16,7 @@ fn tvp_row(xml: &str, query_hash: &str) -> NativeRow {
     let header = format!("CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS {statement}");
     let start = header.find("SELECT").unwrap();
     replace(
-        &native::frame(CacheRead::RetainedPlans, None),
+        &native::frame(culprit_protocol::DatasetFields::RetainedPlans, None),
         &[
             ("query_hash", Val::Text(query_hash.into())),
             ("statement_start_offset", Val::Int((header[..start].encode_utf16().count() * 2) as i64)),

@@ -30,7 +30,7 @@ use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 
 const ENTRY_LIMIT: usize = 5;
-const SOURCE: &str = "private-completed-spill-source-canary";
+const SOURCE: &str = culprit_mssql::read_sources::query_store::PLAN_CACHE.id;
 const EXACT_COUNT: &str = "9007199254740993";
 const FROM: &str = "2026-11-13T10:00:00.000000001Z";
 const UNTIL: &str = "2026-11-13T10:00:01.000000002Z";

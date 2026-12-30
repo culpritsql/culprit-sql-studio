@@ -44,7 +44,7 @@ fn a_measured_statement_belongs_to_the_plain_read_that_measured_it() {
     assert!(!admits(&nowhere, &grants, MeasurementScope::Database), "nobody knows which server had the cache");
     let renamed = Read { source: "another-read".into(), ..read };
     assert!(!admits(&renamed, &grants, MeasurementScope::Database));
-    for other in [CacheRead::Runtime.dataset(), CacheRead::Definitions.dataset(), DatasetFields::Operational] {
+    for other in [DeclaredRead::CachedRuntime.dataset(), CacheRead::Definitions.dataset(), DatasetFields::Operational] {
         assert!(!admits(&capture(other, GRANTS), &grants, MeasurementScope::Database), "{other:?}");
     }
 }
@@ -54,6 +54,11 @@ fn a_capture_of_a_read_holds_no_other_row() {
     let other = Own::ReadableSecondaryRecoveryScope;
     for read in DeclaredRead::ALL {
         assert!(!admits(&capture(read.dataset(), *read), &other, MeasurementScope::Database), "{read:?}");
+    }
+    for read in [CacheRead::Definitions, CacheRead::RetainedPlans] {
+        let sources = vec![StateSourceCoverage::observed(read.source().into(), 1, false)];
+        let capture = Read { bare: true, ..saved(read.dataset(), member(), read.name(), sources) };
+        assert!(!admits(&capture, &other, MeasurementScope::Database), "{read:?}");
     }
     let elsewhere = capture(DatasetFields::Operational, GRANTS);
     assert!(admits(&elsewhere, &other, MeasurementScope::Database), "no declared read fills this dataset");

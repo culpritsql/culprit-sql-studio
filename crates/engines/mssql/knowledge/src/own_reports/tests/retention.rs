@@ -5,7 +5,6 @@ use super::{
 };
 use crate::{
     facts::scan,
-    plan_capture::cache::CacheRead,
     test_support::saved::{Source, capture, scan::Scan},
 };
 use culprit_protocol::{
@@ -33,7 +32,7 @@ fn the_same_pool_capture_is_idempotent_and_a_different_one_cannot_replace_it() {
 
 #[test]
 fn only_one_runtime_capture_for_the_scanned_database_can_fill_its_slot() {
-    let source = super::cache::description(CacheRead::Runtime, 0);
+    let source = super::cache::runtime(0);
     let mut other = Scan::new(&context().target);
     let mut scan = Scan::new(&source.context.target);
     let original = empty_read(source.clone(), "first");

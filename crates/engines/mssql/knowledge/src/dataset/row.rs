@@ -115,13 +115,5 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             answered_by: None,
             read_by: ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
         },
-        MssqlDataset::CachedRuntime => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::Standard),
-            answered_by: Some(LocalResourceRead::Measurement),
-            read_by: ScanUse::Read(DatabaseAnalysis::Spills),
-        },
     }
 }

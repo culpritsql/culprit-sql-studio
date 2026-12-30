@@ -67,6 +67,8 @@ macro_rules! every_read {
                     => MssqlStatementGrants(crate::plan_cache::grants::StatementGrantStatistics);
                 MemoryFailures = point crate::memory_failures::reads::MemoryFailures
                     => MssqlOutOfMemory(crate::memory_failures::MssqlOutOfMemoryObservation);
+                CachedRuntime = paged crate::plan_cache::reads::cached_runtime::CachedRuntime
+                    => MssqlCachedRuntime(crate::plan_cache::runtime::CachedStatementRuntime);
             }
             every_engine {
                 Tables = paged crate::catalog::reads::tables::Tables

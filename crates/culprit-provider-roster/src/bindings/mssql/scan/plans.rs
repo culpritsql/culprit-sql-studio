@@ -16,10 +16,7 @@ use culprit_mssql::{
     plan_cache::reads::capture::retained_definitions::bounded_budget,
     row::{NativeRow, Val},
 };
-use culprit_mssql_provider::{
-    CacheRead,
-    native_test_support::scripted::{cache as native, replace},
-};
+use culprit_mssql_provider::native_test_support::scripted::{cache as native, replace};
 use culprit_plans::insights::PlanInsight;
 use culprit_portable_roster::PlanView;
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
@@ -213,5 +210,5 @@ pub(super) async fn decode_retained_module(
 }
 
 pub(super) fn retained_base_row() -> NativeRow {
-    native::frame(CacheRead::RetainedPlans, None)
+    native::frame(culprit_protocol::DatasetFields::RetainedPlans, None)
 }

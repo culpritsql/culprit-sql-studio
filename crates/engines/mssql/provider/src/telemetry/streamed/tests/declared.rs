@@ -63,17 +63,13 @@ pub(super) fn in_this_database(row: &Rec) -> Rec {
 
 pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> Vec<Captured> {
     use crate::telemetry::streamed::cache_script as rows;
-    let row = in_this_database(&rows::frame(kind, Some(true)));
-    // The answer to a question about single statements names a statement only by its place.
-    let named = match kind {
-        CacheRead::StatementDefinitions => in_this_database(&rows::frame(CacheRead::Definitions, Some(true))),
-        _ => row.clone(),
+    let named = in_this_database(&rows::frame(kind.dataset(), Some(true)));
+    let row = match kind {
+        // The answer to a question about single statements names a statement only by its place.
+        CacheRead::StatementDefinitions => in_this_database(&rows::statement_plan()),
+        _ => named.clone(),
     };
     let statement = rows::statement_context(named.clone());
-    let layouts = match kind {
-        CacheRead::Runtime => vec![vec![], rows::spill_columns()],
-        CacheRead::Definitions | CacheRead::StatementDefinitions | CacheRead::RetainedPlans => vec![vec![]],
-    };
     let mut captured = Vec::new();
     for &server in Server::admitted_by(read.sql.admission) {
         let context = owner(server).await;
@@ -89,12 +85,11 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
             CacheRead::StatementDefinitions => &[true],
             _ => &[false],
         };
-        for (layout, selected) in layouts.iter().flat_map(|layout| selections.iter().map(move |one| (layout, *one))) {
+        for &selected in selections {
             let mut answers = admitted();
-            answers.extend::<[Answer; 6]>([
+            answers.extend::<[Answer; 5]>([
                 (&["AS statements"], rows::ranking(&named)),
                 (&["@plans xml"], vec![rows::binding_row(named.clone())]),
-                (&["sys.all_columns"], layout.clone()),
                 (&["AS last_actual"], vec![rows::feature(1, 1)]),
                 (&["LAST_QUERY_PLAN_STATS"], vec![Rec::of(&[("value", Val::Int(1))])]),
                 (&[], vec![row.clone()]),

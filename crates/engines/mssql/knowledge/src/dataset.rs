@@ -40,7 +40,6 @@ macro_rules! declare_datasets {
             PlanCacheSummary,
             Tuning,
             QueryCompilation,
-            CachedRuntime,
             CachedDefinitions,
             // The reads of the table.
             $($dataset,)*
@@ -399,9 +398,9 @@ mod tests {
 
     #[test]
     fn of_the_reads_of_the_plan_cache_only_the_counters_say_the_role_of_their_database() {
-        use crate::plan_cache::reads::{capture::CacheRecipe, grants::StatementGrants};
+        use crate::plan_cache::reads::{cached_runtime::CachedRuntime, capture::CacheRecipe, grants::StatementGrants};
         use crate::plan_capture::cache::CacheRead;
-        assert!(CacheRead::Runtime.records_role());
+        assert!(CachedRuntime::records_role());
         assert!([CacheRead::Definitions, CacheRead::RetainedPlans].iter().all(|read| !read.records_role()));
         assert!(!StatementGrants::records_role());
     }

@@ -7,7 +7,6 @@ use crate::{
     operations::change_capture::ChangeCaptureRead,
     own_scans::{ScanRow, ScanSource},
     plan_cache::summary::PlanCacheSummary,
-    plan_capture::cache::CacheRead,
     request_work::compiler::focus::CompilerEvidence,
     resources::{
         counter_samples::CounterReadBinding,
@@ -99,7 +98,6 @@ where
             RowsOf::Question(asked, answer) => return Ok(answers(source, asked, answer, row.own).into()),
             RowsOf::Dataset(dataset) => dataset,
         };
-        CacheRead::require_row(source, row.own, row.row.sample_identity())?;
         let is_held = crate::reads::may_hold(source, row.own, row.row.sample_identity());
         let fits = match dataset {
             DatasetFields::Native(_) if !is_held => Some(false),

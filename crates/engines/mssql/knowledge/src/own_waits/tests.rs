@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     authority::fixture,
     plan_cache::runtime::spills_report::explain_saved_with_definitions,
-    plan_capture::cache::CacheRead,
+    reads::DeclaredRead,
     test_support::{
         engine,
         saved::{Source, capture, scan::Scan},
@@ -43,7 +43,7 @@ fn an_unasked_spill_report_is_silent_and_a_missing_or_rejected_read_is_unavailab
     let refused = spills(Err(DeliveryProblem::Integrity.error()), &[], &[]);
     assert_eq!(refused[0].0, "completed_spills_unavailable");
     let source = SourceOutcome {
-        source: SourceId::parse(CacheRead::Runtime.name()).unwrap(),
+        source: SourceId::parse(DeclaredRead::CachedRuntime.capture()).unwrap(),
         state: SourceState::Unavailable,
         reason: None,
     };
@@ -54,9 +54,9 @@ fn an_unasked_spill_report_is_silent_and_a_missing_or_rejected_read_is_unavailab
 
 #[test]
 fn a_valid_empty_read_supplies_the_answer_but_a_previous_section_cannot_replace_it() {
-    let runtime = CacheRead::Runtime;
+    let runtime = DeclaredRead::CachedRuntime;
     let mut source = Source::snapshot(fixture::local().0, runtime.dataset(), runtime.source(), 0, true);
-    source.name = runtime.name().into();
+    source.name = runtime.capture().into();
     let report = explain_saved_with_definitions(&source.read(&capture("runtime"), &[]), None).unwrap();
     let original = spills(Ok(Some(report.clone())), &[], &[]);
     assert_eq!(original[0].0, "completed_spills");

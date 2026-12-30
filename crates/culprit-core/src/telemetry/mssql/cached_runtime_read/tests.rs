@@ -18,6 +18,7 @@ use culprit_mssql::plan_cache::runtime::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
 };
 use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
+use culprit_mssql::read_sources::query_store::PLAN_CACHE;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::{CollectionTarget, SourcePartition};
@@ -72,7 +73,7 @@ fn read() -> CachedRuntimeRead {
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: 1,
-            sources: vec![StateSourceCoverage::observed("native-plan-cache".into(), 1, true)],
+            sources: vec![StateSourceCoverage::observed(PLAN_CACHE.id.into(), 1, true)],
         }),
     };
     CachedRuntimeRead {
@@ -84,7 +85,7 @@ fn read() -> CachedRuntimeRead {
         statements: Default::default(),
         description,
         observations: vec![crate::Observation::sample(
-            "native-plan-cache",
+            PLAN_CACHE.id,
             runtime.context.identity.row_name().unwrap().into_text(),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedRuntime(Box::new(runtime)),
@@ -125,8 +126,7 @@ fn missing_body_is_a_read_gap_and_never_rewrites_the_original_native_count() {
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut read.description.observation else {
         panic!()
     };
-    snapshot.sources[0] =
-        StateSourceCoverage::unavailable("native-plan-cache".into(), ErrorCode::PermissionDenied, None);
+    snapshot.sources[0] = StateSourceCoverage::unavailable(PLAN_CACHE.id.into(), ErrorCode::PermissionDenied, None);
     snapshot.records = 0;
     assert!(read.is_valid(), "a genuinely unavailable native source retains its own empty read and failure");
 }
@@ -148,7 +148,7 @@ fn a_query_hash_never_collapses_distinct_entries_or_repairs_a_duplicate_native_k
         panic!()
     };
     snapshot.records = 2;
-    snapshot.sources[0] = StateSourceCoverage::observed("native-plan-cache".into(), 2, true);
+    snapshot.sources[0] = StateSourceCoverage::observed(PLAN_CACHE.id.into(), 2, true);
     assert!(read.is_valid(), "two incarnations of the same hash remain two native points");
     read.observations[1] = read.observations[0].clone();
     assert!(!read.is_valid());
@@ -312,12 +312,6 @@ fn a_shared_runtime_read_is_shown_as_it_was_taken() {
     member.native.id = "private-cache-member".into();
     *epoch = Some("private-cache-process".into());
     read.description.source = "private-cache-reader-label".into();
-    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation
-    else {
-        panic!()
-    };
-    header.sources[0].source = "private-cache-native-label".into();
-    read.observations[0].source = "private-cache-native-label".into();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &mut read.observations[0].body
@@ -426,14 +420,14 @@ fn even_an_incomplete_body_cannot_declare_more_than_the_protocol_roster_limit() 
         panic!()
     };
     header.records = limit;
-    header.sources[0] = StateSourceCoverage::observed("native-plan-cache".into(), limit, false);
+    header.sources[0] = StateSourceCoverage::observed(PLAN_CACHE.id.into(), limit, false);
     assert!(read.is_valid(), "a bounded missing body retains the native count without allocating fake rows");
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation
     else {
         panic!()
     };
     header.records = limit + 1;
-    header.sources[0] = StateSourceCoverage::observed("native-plan-cache".into(), limit + 1, false);
+    header.sources[0] = StateSourceCoverage::observed(PLAN_CACHE.id.into(), limit + 1, false);
     assert!(!read.is_valid());
 }
 

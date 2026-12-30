@@ -19,6 +19,7 @@ use culprit_model::{
 };
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::{definitions::MssqlCachedPayload, runtime::CachedCounterDistribution};
+use culprit_mssql::read_sources::query_store::PLAN_CACHE;
 use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::{ActivityPopulation, CollectionTarget, SourcePartition};
 
@@ -175,7 +176,7 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             source.source = source_name.into();
             let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
             snapshot.records = count;
-            snapshot.sources = vec![StateSourceCoverage::collected("plan-cache".into(), count)];
+            snapshot.sources = vec![StateSourceCoverage::collected(PLAN_CACHE.id.into(), count)];
             let mut twins = Twins::default();
             let records = (0..count).map(|index| workload_record(&rows[0], index, &mut twins)).collect();
             assert!(source.partition_is_consistent());
@@ -202,7 +203,7 @@ fn workload_record(original: &TelemetryRecord, index: u32, twins: &mut Twins) ->
                 )),
             ..
         }) => {
-            *source = "plan-cache".into();
+            *source = PLAN_CACHE.id.into();
             runtime.executions = Some(Counter::new(1));
             runtime.context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));
             runtime.context.source_text_complete = true;
@@ -260,7 +261,7 @@ fn workload_record(original: &TelemetryRecord, index: u32, twins: &mut Twins) ->
             TelemetryRecord::Operational(row)
         }
         TelemetryRecord::ObjectDefinition(row) => {
-            TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new("plan-cache".into(), row.fact).unwrap())
+            TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(PLAN_CACHE.id.into(), row.fact).unwrap())
         }
         _ => unreachable!(),
     }

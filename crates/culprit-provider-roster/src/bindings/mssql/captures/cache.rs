@@ -9,11 +9,8 @@ use culprit_core::{
 use culprit_model::error::Result;
 use culprit_mssql::plan_capture::cache::{CacheFocus, CacheHeader, CacheRead, CacheRow};
 use culprit_protocol::SourcePartition;
-pub(crate) const fn cache_dataset(read: CacheRead) -> SnapshotDataset {
-    match read.native_dataset() {
-        Some(native) => SnapshotDataset::Native(NativeDataset::Mssql(native)),
-        None => SnapshotDataset::RetainedPlans,
-    }
+fn cache_dataset(read: CacheRead) -> SnapshotDataset {
+    read.dataset().map_native(NativeDataset::Mssql)
 }
 pub(crate) struct CacheBinding {
     read: CacheRead,
@@ -62,10 +59,6 @@ impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
             return Err(culprit_mssql::row::invalid_data());
         }
         let (complete_scope, record) = match row {
-            CacheRow::Runtime(row) => (
-                row.is_complete_scope(),
-                sample(name, row.context.identity.row_name()?.into_text(), MssqlFact::MssqlCachedRuntime(row)),
-            ),
             CacheRow::Definition(read) => {
                 let definition = Box::new(read.bind(source)?);
                 (definition.is_complete_scope(), object(name, MssqlFact::MssqlCachedDefinition(definition))?)
@@ -79,10 +72,6 @@ impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
         };
         Ok(SnapshotRecord { source: name.into(), record, complete_scope })
     }
-}
-fn sample(source: &str, key: String, fact: MssqlFact) -> TelemetryRecord {
-    let body = ObservationBody::Engine(EngineFact::Mssql(fact));
-    TelemetryRecord::Operational(Observation::sample(source, key, body))
 }
 fn object(source: &str, fact: MssqlFact) -> Result<TelemetryRecord> {
     Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(

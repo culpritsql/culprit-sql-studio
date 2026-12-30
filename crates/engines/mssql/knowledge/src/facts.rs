@@ -9,7 +9,7 @@ use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition, MssqlStatementPlan};
 use crate::plan_cache::grants::StatementGrantSnapshot;
 use crate::plan_cache::memory::CacheEntryMemoryFocus;
-use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead};
+use crate::plan_cache::runtime::read::CachedRuntimeRead;
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::reads::{every_read, facts_of_reads, scopes_of_reads, selections_of_reads};
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
@@ -66,7 +66,7 @@ use crate::{
     operations::transactions::CleanupSnapshot, query_store::compilation::capture::CompilationSnapshot,
     request_work::compiler::snapshot::CompilerAdmissionSnapshot, resources::space::read::StorageRead,
 };
-use culprit_mssql_portable::reports::{page_holders::AskedRequests, statements::RowName};
+use culprit_mssql_portable::reports::page_holders::AskedRequests;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
 use serde::{Deserialize, Serialize};
@@ -147,7 +147,6 @@ macro_rules! declare_facts {
             MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
             MssqlQueryCompilation(Box<MssqlQueryCompilation>),
             HyperscaleLogComponent(Box<HyperscaleLogComponent>),
-            MssqlCachedRuntime(Box<CachedStatementRuntime>),
             ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
             Queue(QueueSample),
             FileIo(Box<FileIoCounters>),
@@ -419,7 +418,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
             | Self::HyperscaleLogComponent(_)
-            | Self::MssqlCachedRuntime(_)
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
@@ -499,7 +497,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::DatabaseProperties(point) => point.key(),
             Self::MssqlInstanceResources(point) => point.key(),
             Self::HyperscaleLogComponent(point) => point.key(),
-            Self::MssqlCachedRuntime(runtime) => runtime.context.identity.row_name().map(RowName::into_text),
             Self::ConfiguredLogRateLimits(point) => point.key(),
             Self::Queue(queue) => Ok(queue.kind.observation_key().into()),
             Self::FileIo(counters) => Ok(crate::resources::files::file_io_key(counters)),
@@ -623,7 +620,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlPersistentVersionStore(_)
             | Self::MssqlQueryCompilation(_)
             | Self::HyperscaleLogComponent(_)
-            | Self::MssqlCachedRuntime(_)
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
@@ -750,7 +746,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
             | Self::HyperscaleLogComponent(_)
-            | Self::MssqlCachedRuntime(_)
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
@@ -1015,7 +1010,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
                 source == crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE
                     && point.is_valid()
             }
-            Self::MssqlCachedRuntime(runtime) => runtime.is_valid(),
             Self::ConfiguredLogRateLimits(point) => {
                 source == crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE && point.is_valid()
             }

@@ -1,5 +1,5 @@
 //! Which saved rows a capture of a declared read may hold.
-use super::{DeclaredRead, Process};
+use super::{AnyRow, DeclaredRead, Process};
 use crate::{capture_recipes::Selects, facts::MssqlFact, plan_capture::cache::CacheSource};
 use culprit_protocol::{
     CollectionTarget, ObservedSample, SourcePartition,
@@ -8,7 +8,7 @@ use culprit_protocol::{
 };
 
 impl DeclaredRead {
-    fn of_capture(source: &impl CacheSource) -> Option<Self> {
+    pub(crate) fn of_capture(source: &impl CacheSource) -> Option<Self> {
         let dataset = source.state_read()?.dataset;
         Self::ALL.iter().copied().find(|read| *dataset == read.dataset().map_native(Into::into))
     }
@@ -48,6 +48,11 @@ impl DeclaredRead {
                 Process::IfKnown => true,
             }
     }
+
+    /// Whether the sample stands where the read saves such a row.
+    pub(crate) fn holds(self, source: &impl CacheSource, row: &dyn AnyRow, sample: ObservedSample<'_>) -> bool {
+        self.took(source) && sample.source.as_str() == self.source() && sample.is_plain_at(row.scope())
+    }
 }
 
 /// A row of a declared read stands in a capture of that read, and such a capture has no other row.
@@ -57,10 +62,9 @@ pub(crate) fn may_hold<Session: RequestSession, Lock: ActivityLock, Source, Row>
     sample: ObservedSample<'_>,
 ) -> bool {
     match own.and_then(|row| row.declared_read().zip(row.read_row())) {
-        Some((read, row)) => {
-            read.took(source) && sample.source.as_str() == read.source() && sample.is_plain_at(row.scope())
-        }
-        None => DeclaredRead::of_capture(source).is_none(),
+        Some((read, row)) => read.holds(source, row, sample),
+        // A capture of definitions holds no sample at all.
+        None => DeclaredRead::of_capture(source).is_none() && source.cache_read().is_none(),
     }
 }
 

@@ -4,10 +4,7 @@ use crate::ProviderReads;
 use culprit_core::SnapshotDraft;
 use culprit_model::{actual::NodeRuntime, error_detail::CollectionStop, plan::PlanKind};
 use culprit_mssql::row::{NativeRow, Val};
-use culprit_mssql_provider::{
-    CacheRead,
-    native_test_support::scripted::{self, cache as native, replace},
-};
+use culprit_mssql_provider::native_test_support::scripted::{self, cache as native, replace};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::PlanView;
 use culprit_protocol::RetainedActualPlanRequest;
@@ -118,7 +115,7 @@ async fn the_summary_of_a_kept_plan_says_when_it_last_ran() {
         )
     };
     let base = replace(
-        &native::frame(CacheRead::RetainedPlans, None),
+        &native::frame(culprit_protocol::DatasetFields::RetainedPlans, None),
         &[
             ("query_hash", Val::Text("0x0123456789ABCDEF".into())),
             ("statement_start_offset", Val::Int(0)),

@@ -28,7 +28,7 @@ enum Failure {
 }
 fn row_of(selected: &CachedStatementContext) -> NativeRow {
     replace(
-        &native::frame(CacheRead::RetainedPlans, Some(true)),
+        &native::frame(RETAINED, Some(true)),
         &[
             ("database_id", Val::Int(7)),
             ("plan_handle", Val::Text(selected.identity.plan_handle.for_the_server().unwrap().into())),
@@ -169,7 +169,7 @@ pub(crate) async fn statements_question() -> (CollectionRequest, StreamScript) {
     else {
         panic!()
     };
-    let row = replace(&native::frame(CacheRead::StatementDefinitions, Some(true)), &[("database_id", Val::Int(7))]);
+    let row = replace(&native::statement_plan(), &[("database_id", Val::Int(7))]);
     let statements = vec![held_by("56", context.as_ref().into())];
     focus.question = SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions);
     focus.prerequisite = SourceReadPrerequisite::Mssql(asked_after_answer(statements));

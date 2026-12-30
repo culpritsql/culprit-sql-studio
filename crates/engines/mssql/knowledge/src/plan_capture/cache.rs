@@ -4,7 +4,7 @@ use crate::dataset::LocalResourceRead;
 use crate::dataset::MssqlDataset;
 use crate::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition, MssqlStatementPlan},
-    runtime::{CachedStatementContext, CachedStatementIdentity, CachedStatementLocator, CachedStatementRuntime},
+    runtime::{CachedStatementContext, CachedStatementIdentity, CachedStatementLocator},
 };
 use crate::reads::PageOpening;
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
@@ -35,7 +35,6 @@ impl<Source> CacheSource for Source where
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheRead {
-    Runtime,
     Definitions,
     /// The texts and plans of the statements that a question names.
     StatementDefinitions,
@@ -45,7 +44,6 @@ impl CacheRead {
     /// Retained plans have a shared dataset. All other cache families use the installed native namespace.
     pub const fn native_dataset(self) -> Option<MssqlDataset> {
         match self {
-            Self::Runtime => Some(MssqlDataset::CachedRuntime),
             Self::Definitions | Self::StatementDefinitions => Some(MssqlDataset::CachedDefinitions),
             Self::RetainedPlans => None,
         }
@@ -68,7 +66,7 @@ impl CacheRead {
         match self {
             Self::StatementDefinitions => Some(MssqlQuestion::StatementDefinitions),
             Self::RetainedPlans => Some(MssqlQuestion::RelationalInputContext),
-            Self::Runtime | Self::Definitions => None,
+            Self::Definitions => None,
         }
     }
 
@@ -87,12 +85,12 @@ impl CacheRead {
     pub(crate) fn of_dataset<Dataset: From<MssqlDataset> + PartialEq>(
         dataset: &DatasetFields<Dataset>,
     ) -> Option<Self> {
-        [Self::Runtime, Self::Definitions, Self::RetainedPlans].into_iter().find(|read| read.reads(dataset))
+        [Self::Definitions, Self::RetainedPlans].into_iter().find(|read| read.reads(dataset))
     }
 
     pub const fn source(self) -> &'static str {
         match self {
-            Self::Runtime | Self::Definitions => crate::read_sources::query_store::PLAN_CACHE.id,
+            Self::Definitions => crate::read_sources::query_store::PLAN_CACHE.id,
             Self::StatementDefinitions => STATEMENT_DEFINITIONS_SOURCE,
             Self::RetainedPlans => RETAINED_PLANS_SOURCE,
         }
@@ -101,7 +99,6 @@ impl CacheRead {
         match self {
             // The question expects the capture under the name of its source.
             Self::StatementDefinitions => self.source(),
-            Self::Runtime => CACHED_RUNTIME_READ_SOURCE,
             Self::Definitions => "cached-definitions-state",
             Self::RetainedPlans => "retained-plans-state",
         }
@@ -120,7 +117,6 @@ impl PageOpening for CacheHeader {
     }
 }
 pub enum CacheRow {
-    Runtime(Box<CachedStatementRuntime>),
     Definition(Box<DefinitionRead<MssqlCachedDefinition>>),
     StatementPlan(Box<MssqlStatementPlan>),
     Retained(Box<DefinitionRead<MssqlRetainedPlanDefinition>>),
@@ -128,7 +124,6 @@ pub enum CacheRow {
 impl CacheRow {
     pub fn belongs_to(&self, read: CacheRead) -> bool {
         match self {
-            Self::Runtime(_) => read == CacheRead::Runtime,
             Self::Definition(_) => read == CacheRead::Definitions,
             Self::StatementPlan(_) => read == CacheRead::StatementDefinitions,
             Self::Retained(_) => read == CacheRead::RetainedPlans,
@@ -139,7 +134,6 @@ impl CacheRow {
     pub(crate) fn counted_statement(&mut self) -> Option<&mut CachedStatementIdentity> {
         let context = match self {
             Self::StatementPlan(_) => return None,
-            Self::Runtime(row) => &mut row.context,
             Self::Definition(read) => &mut read.definition.context,
             Self::Retained(read) => &mut read.definition.context,
         };
