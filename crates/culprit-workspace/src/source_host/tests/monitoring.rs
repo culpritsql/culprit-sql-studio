@@ -1182,7 +1182,7 @@ fn a_mysql_server_in_the_inventory_lists_its_group_every_five_minutes_without_a_
 
 /// Its own limit can allow a read far more, for a configuration that asks for it. SQL Server's query history has 100,000.
 #[test]
-fn no_scheduled_read_of_any_engine_takes_more_than_500_rows_unless_a_budget_is_configured() {
+fn no_scheduled_read_of_any_engine_takes_more_than_1000_rows_unless_a_budget_is_configured() {
     let mut scheduled = 0;
     let mut larger = Vec::new();
     for owner in culprit_portable_roster::builtin_roster().engines() {
@@ -1206,13 +1206,13 @@ fn no_scheduled_read_of_any_engine_takes_more_than_500_rows_unless_a_budget_is_c
             assert!(unplanned.is_none(), "{} {subject:?}: {unplanned:?}", owner.id());
             for read in plan.inventory.unwrap().targets.iter().flat_map(|target| &target.schedules) {
                 scheduled += 1;
-                if read.budget.max_snapshot_rows > 500 {
+                if read.budget.max_snapshot_rows > 1_000 {
                     larger.push((read.id.clone(), read.budget.max_snapshot_rows));
                 }
             }
         }
     }
-    assert!(larger.is_empty(), "reads that take more than 500 rows: {larger:?}");
+    assert!(larger.is_empty(), "reads that take more than 1,000 rows: {larger:?}");
     assert!(scheduled > 0);
 }
 

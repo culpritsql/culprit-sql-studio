@@ -60,7 +60,7 @@ impl Default for CollectionBudget {
     fn default() -> Self {
         Self {
             page_rows: 500,
-            max_snapshot_rows: 500,
+            max_snapshot_rows: crate::activity::MOST_SESSIONS,
             page_bytes: 4 * 1024 * 1024,
             total_bytes: 64 * 1024 * 1024,
             max_sql_bytes: 256 * 1024,

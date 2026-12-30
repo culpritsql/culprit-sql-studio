@@ -260,7 +260,7 @@ async fn permission_denial_and_a_native_prefix_remain_original_gaps_instead_of_h
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     let budget = CollectionBudget::default();
     let mut prefix = entries();
-    while prefix.len() <= budget.max_snapshot_rows as usize {
+    while prefix.len() <= MAX_FOCUSED_LOCK_SNAPSHOT_ROWS as usize {
         prefix.push(NativeEntry::Lock(Box::new(native_lock(66, "IX", "GRANT", 1000 + prefix.len() as u64))));
     }
     for (first, last) in [(prefix.clone(), prefix.clone()), (prefix.clone(), entries()), (entries(), prefix)] {

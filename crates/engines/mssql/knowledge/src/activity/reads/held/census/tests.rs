@@ -629,7 +629,7 @@ async fn same_census_reader_retains_unrelated_idle_pool_sessions_and_native_comp
     assert_eq!((everybody.limit, everybody.parameters.as_slice()), (1, std::slice::from_ref(&scope)));
     // The numbers of the sessions travel as a parameter, never as a part of the statement.
     let whom = SqlParameter::Text(format!("{}1", "0".repeat(54)));
-    assert_eq!((chosen.limit, chosen.parameters.as_slice()), (1_000, &[SqlParameter::Integer(1_000), scope, whom][..]));
+    assert_eq!((chosen.limit, chosen.parameters.as_slice()), (2_000, &[SqlParameter::Integer(2_000), scope, whom][..]));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.query_count(), 2);
 }

@@ -2107,7 +2107,7 @@ that, it starts in the middle of them, and those behind it come late once.
 ### Captures that reach their limit of rows or bytes
 
 On PostgreSQL, YugabyteDB, MySQL and MariaDB, a capture of settings, counters or a catalog keeps as many rows as
-`max_snapshot_rows` allows, 500 by default. If the server has more, the capture still ends in good order. The source that
+`max_snapshot_rows` allows, 1,000 by default. If the server has more, the capture still ends in good order. The source that
 had more is incomplete and says that only its first rows were read. Catalogs come in the order of their IDs or names. The
 counters of waits, files and tables on MySQL and the SQL texts of PostgreSQL's statements start with the most expensive
 ones. So two captures have the same part as far as possible.
