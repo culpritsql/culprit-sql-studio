@@ -63,8 +63,6 @@ pub enum OriginalRefusal {
     ForeignDataset,
     UnscopedSample,
     MssqlDataset,
-    /// The row names a source that its read doesn't have. So it isn't valid on its own either.
-    ForeignSource,
     CachedSample,
 }
 
@@ -86,7 +84,7 @@ impl OriginalRefusal {
             Self::ForeignOwner => return None,
             Self::ForeignDataset => "telemetry.export.operational_dataset_engine_matches",
             Self::ForeignUnscopedSample | Self::UnscopedSample => "telemetry.export.unscoped_operational_row_matches",
-            Self::MssqlDataset | Self::ForeignSource => "telemetry.export.mssql_operational_row_matches_dataset",
+            Self::MssqlDataset => "telemetry.export.mssql_operational_row_matches_dataset",
             Self::CachedSample => "telemetry.export.cached_sample_matches",
         })
     }

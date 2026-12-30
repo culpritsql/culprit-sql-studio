@@ -327,7 +327,7 @@ async fn native_coverage_and_missing_warehouse_rows_remain_independent_compilati
 #[tokio::test]
 async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_operational_fact_kinds() {
     for shape in ["shared", "foreign-native-format", "dataset", "family", "fact"] {
-        let (mut source, mut rows) = recorded().await;
+        let (mut source, rows) = recorded().await;
         match shape {
             "shared" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
@@ -353,7 +353,8 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
                 let (_, mut other) = crate::capture_fixtures::observations::memory_failure_evidence();
                 let TelemetryRecord::Operational(row) = &mut other[0] else { panic!() };
                 row.source = source.observation.snapshot().unwrap().sources[0].source.clone().into();
-                rows = vec![other.remove(0)];
+                Fixture::refuses_foreign_rows((&source, &rows[0]), (source.clone(), other));
+                continue;
             }
             "family" => {}
             _ => unreachable!(),
@@ -379,14 +380,16 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
                 .await
             }
             _ => {
-                // The row of another read names a source that isn't its own.
-                let refusal =
-                    if shape == "fact" { OriginalRefusal::ForeignSource } else { OriginalRefusal::MssqlDataset };
-                Fixture::read_after_refusal(source, rows, EvidenceFamily::OperationalSamples, refusal).await
+                Fixture::read_after_refusal(
+                    source,
+                    rows,
+                    EvidenceFamily::OperationalSamples,
+                    OriginalRefusal::MssqlDataset,
+                )
+                .await
             }
         };
         let error = compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster()).unwrap_err();
-        let problem = if shape == "fact" { DeliveryProblem::Integrity } else { DeliveryProblem::UnsupportedSchema };
-        assert_eq!(error.detail, Some(ErrorDetail::Delivery(problem)), "{shape}");
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)), "{shape}");
     }
 }

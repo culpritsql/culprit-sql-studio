@@ -47,7 +47,7 @@ impl culprit_evidence::analytical::test_support::retained::FixtureBinding for Na
         let refusal =
             record.normalize_for_source(source, profile).expect_err("the normalized sample must still fail admission");
         expected.check_row(&refusal);
-        assert_eq!(record.is_valid(), !matches!(expected, OriginalRefusal::ForeignSource));
+        assert!(record.is_valid());
         TelemetryRecord::encode_normalized(source, capture, record)
     }
 

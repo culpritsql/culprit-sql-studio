@@ -248,26 +248,17 @@ async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_e
     assert_eq!(serde_json::to_value(analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
 }
 
-#[tokio::test]
-async fn a_custom_collection_name_cannot_relabel_the_native_memory_failure_source() {
-    let (mut source, mut records) = memory_failure_evidence();
+#[test]
+fn a_custom_collection_name_cannot_relabel_the_native_memory_failure_source() {
+    let own = memory_failure_evidence();
+    let (mut source, mut records) = own.clone();
     source.source = "embedding-memory-observations".into();
     native(&mut source).sources[0].source = "embedding-native-memory-source".into();
     for record in &mut records {
         let TelemetryRecord::Operational(observation) = record else { panic!() };
         observation.source = "embedding-native-memory-source".into();
     }
-    let capture = Fixture::read_after_refusal(
-        source,
-        records,
-        EvidenceFamily::OperationalSamples,
-        OriginalRefusal::ForeignSource,
-    )
-    .await;
-    assert_eq!(
-        own_reports::memory_failures::explain(&capture).unwrap_err().detail,
-        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-    );
+    Fixture::refuses_foreign_rows((&own.0, &own.1[0]), (source, records));
 }
 
 #[test]
