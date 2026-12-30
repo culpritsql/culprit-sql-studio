@@ -95,15 +95,31 @@ STATEMENT_SECONDS = "4"
 SETTINGS = "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;"
 
 
+# So the driver says that it had no connection yet, and no statement was sent.
+BEFORE_THE_LOGIN = ("Client unable to establish connection", "while establishing a connection")
+# Through this port the server lets in one administrator, with a worker and memory that it keeps for that.
+KEPT_FREE = "127.0.0.1,1434"
+# How many workers and how much memory the server has left, and who has 50 MB of it or more. Nothing here is sorted or grouped, because
+# during a shortage of query memory this would wait too.
+ROOM = """SET NOCOUNT ON; SET LOCK_TIMEOUT 2000; SELECT CONCAT(
+ (SELECT SUM(current_workers_count) FROM sys.dm_os_schedulers WHERE status = N'VISIBLE ONLINE'), ' of ', i.max_workers_count, ' workers, ',
+ (SELECT SUM(work_queue_count) FROM sys.dm_os_schedulers WHERE status = N'VISIBLE ONLINE'), ' tasks wait for one, ',
+ (SELECT COUNT(*) FROM sys.dm_exec_connections), ' connections, SQL Server has ', p.physical_memory_in_use_kb / 1024, ' MB and may commit ',
+ i.committed_target_kb / 1024, ' MB', CASE WHEN p.process_physical_memory_low = 1 THEN ', and its memory is low' END, ': ',
+ (SELECT STRING_AGG(CONCAT(REPLACE(type, N'MEMORYCLERK_', N''), ' ', (pages_kb + virtual_memory_committed_kb) / 1024), ', ')
+  FROM sys.dm_os_memory_clerks WHERE pages_kb + virtual_memory_committed_kb >= 51200))
+FROM sys.dm_os_sys_info i CROSS JOIN sys.dm_os_process_memory p OPTION (MAXDOP 1)"""
+
+
 class Server:
     """One container, removed at the end. `--attach` uses a running one instead and leaves it alone."""
 
-    def __init__(self, attached, image):
+    def __init__(self, attached, image, memory_gb=4):
         self.attached = attached
         self.name = attached or f"culprit-measure-{secrets.token_hex(6)}"
         self.password = os.environ["CULPRIT_COST_SA_PASSWORD"] if attached else f"Cost!{secrets.token_hex(16)}Aa9"
         self.others = f"Cost!{secrets.token_hex(16)}Aa9"
-        self.image = image
+        self.image, self.memory_gb = image, memory_gb
         self.tables = set()
 
     def __enter__(self):
@@ -118,12 +134,12 @@ class Server:
 
     def start(self):
         subprocess.run(["docker", "run", "--detach", "--pull=never", "--name", self.name, "--platform", "linux/amd64",
-                        "--cpus", str(PROCESSORS), "--cpuset-cpus", f"0-{PROCESSORS - 1}", "--memory", "4g",
+                        "--cpus", str(PROCESSORS), "--cpuset-cpus", f"0-{PROCESSORS - 1}", "--memory", f"{self.memory_gb}g",
                         "-p", "127.0.0.1::1433", "-e", "ACCEPT_EULA", "-e", "MSSQL_PID",
                         "-e", "MSSQL_SA_PASSWORD", "-e", "MSSQL_AGENT_ENABLED", "-e", "MSSQL_MEMORY_LIMIT_MB", self.image],
                        check=True, stdout=subprocess.DEVNULL,
                        env={**os.environ, "ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_AGENT_ENABLED": "true",
-                            "MSSQL_MEMORY_LIMIT_MB": "3072", "MSSQL_SA_PASSWORD": self.password})
+                            "MSSQL_MEMORY_LIMIT_MB": str(self.memory_gb * 768), "MSSQL_SA_PASSWORD": self.password})
 
     def wait_until_ready(self):
         published = subprocess.run(["docker", "port", self.name, "1433"], check=True, capture_output=True, text=True).stdout
@@ -156,17 +172,38 @@ class Server:
             subprocess.run(["docker", "rm", "--force", "--volumes", self.name], check=False, stdout=subprocess.DEVNULL)
 
     def sql(self, text, *, database="master", check=True, variables=None, timeout=3600, host="measuring", exactly=False,
-            login="sa"):
+            login="sa", at="localhost"):
         password = {"sa": self.password, "marker": self.others}[login]
         given = [argument for name, value in (variables or {}).items() for argument in ("-v", f"{name}={value}")]
         done = subprocess.run(["docker", "exec", "-i", "-e", "SQLCMDPASSWORD", self.name, "/opt/mssql-tools18/bin/sqlcmd", "-C",
-                               "-S", "localhost", "-U", login, "-H", host, "-d", database, "-l", "30", "-y", "0", *(["-I", "-x", "-t", STATEMENT_SECONDS] if exactly else ["-b", *given])],
+                               "-S", at, "-U", login, "-H", host, "-d", database, "-l", "30", "-y", "0", *(["-I", "-x", "-t", STATEMENT_SECONDS] if exactly else ["-b", *given])],
                               input=text, capture_output=True, text=True, timeout=timeout,
                               env={**os.environ, "SQLCMDPASSWORD": password})
         if done.returncode and check:
-            said = (done.stdout + done.stderr).replace(self.password, "[redacted]").replace(self.others, "[redacted]")
+            said = self.redacted(done.stdout + done.stderr)
+            if any(words in said for words in BEFORE_THE_LOGIN):
+                print(f"the server took no connection: {self.condition()}", flush=True)
             raise RuntimeError(f"SQL failed: {said[-2000:]}")
         return None if done.returncode else done.stdout
+
+    def redacted(self, said):
+        return said.replace(self.password, "[redacted]").replace(self.others, "[redacted]")
+
+    def condition(self):
+        """What the server and its container say about themselves when nobody else gets in. Each part can fail, and the others still count."""
+        def of_docker(*command):
+            done = subprocess.run(["docker", *command], check=False, capture_output=True, text=True, timeout=60)
+            return self.redacted(done.stdout + done.stderr)
+
+        told = []
+        for ask in (lambda: self.sql(ROOM, check=False, at=KEPT_FREE, timeout=60),
+                    lambda: of_docker("exec", self.name, "sh", "-c", "cd /sys/fs/cgroup && head -n 20 memory.max memory.current memory.peak memory.events pids.current pids.max"),
+                    lambda: of_docker("logs", "--tail", "60", self.name)):
+            try:
+                told.append(ask() or "no answer")
+            except subprocess.TimeoutExpired:
+                told.append("no answer within a minute")
+        return "\n".join(map(str.strip, told))
 
     def value(self, text, **options):
         return self.sql(f"SET NOCOUNT ON; {text}", **options).strip()
@@ -616,6 +653,20 @@ def used_by(events):
             "failed": any(event["event"] == "attention" or event["error"] for event in events)}
 
 
+def each_statement(run):
+    """The statements of one run in their order: the start of the text, CPU and time in microseconds, pages, rows, pages from disk, and what
+    was written to the log since the statement before it."""
+    told, log = [], 0
+    for event in run:
+        if event["event"] == "transaction_log" and event["database_id"] != TEMPDB:
+            log += event["log_record_size"]
+        elif event["event"].endswith("_completed"):
+            text = re.sub(r"\s+", " ", re.sub(r"/\*.*?\*/|exec sp_executesql stmt=N'", "", event["text"]))[:110]
+            told.append([text, *(event[name] for name in ("cpu_time", "duration", "logical_reads", "row_count", "physical_reads")), log])
+            log = 0
+    return told
+
+
 def summary(events, answers, tables, kept):
     """One read in one stage: what each run used, and what it answered."""
     worst = max(events, key=lambda run: sum(event["cpu_time"] for event in run), default=[])
@@ -633,8 +684,7 @@ def summary(events, answers, tables, kept):
             "workers": max([*(round(kept[template][5]) for template in texts if template in kept), *(max(plan["dop"], 1) for plan in plans)], default=None),
             "plans": len(plans),
             "table_locks": sorted({(event["mode"], event["object_id"]) for event in locks}),
-            "statements_of_worst": [[re.sub(r"\s+", " ", re.sub(r"/\*.*?\*/|exec sp_executesql stmt=N'", "", event["text"]))[:110], event["cpu_time"], event["duration"],
-                                     event["logical_reads"], event["row_count"]] for event in worst if event["event"].endswith("_completed")],
+            "statements_of_worst": each_statement(worst), "statements_of_first": each_statement(next(iter(events), [])),
             "answers": [{**answer, "metrics": None, "bytes": sum(int(sent["charged_value_bytes"]) for sent in (answer.get("metrics") or {}).get("templates", []))}
                         for answer in answers]}
 
@@ -791,6 +841,7 @@ class Stages:
         with server.processors(busy := {}):
             answers = again(server, {read: self.sent[read] for read in chosen}, rounds) or [] if past_the_check else send(server, self.harness, chosen, rounds, login)
         server.sql("ALTER EVENT SESSION measured ON SERVER STATE = STOP;")
+        print(f"  {name}: {server.value(ROOM)}", flush=True)
         kept = kept_of_each(server)
         of = {read: [row["answer"] for row in answers if row["read"] == read] for read, wanted in chosen.items() if wanted}
         for read, own in of.items():
@@ -916,6 +967,7 @@ def main():
     parser.add_argument("--states", type=lambda text: text.split(","), help=f"ask the reads during these shortages instead: {', '.join(STATES)}")
     parser.add_argument("--record", action="store_true", help="write the worst numbers to the file that the approvals are held against")
     parser.add_argument("--image", default=IMAGE)
+    parser.add_argument("--memory-gb", type=int, default=4, help="of the container. SQL Server may use three quarters of it")
     parser.add_argument("--attach", help="a running container, with its password in CULPRIT_COST_SA_PASSWORD")
     parser.add_argument("--harness", help="the built test program of culprit-provider-roster")
     parser.add_argument("--sessions", help="the built mssql_workload example")
@@ -932,10 +984,11 @@ def main():
         reads = [read for _, read, _ in declared if read in chosen.reads.split(",")]
     else:
         reads = [read for kind, read, _ in declared if kind == "INVESTIGATION"]
-    with Server(chosen.attach, chosen.image) as server:
+    with Server(chosen.attach, chosen.image, chosen.memory_gb) as server:
         server.prepare()
         result = {"server": server.value("SELECT CONCAT(CONVERT(varchar(40), SERVERPROPERTY('ProductVersion')), ' ', CONVERT(varchar(60), SERVERPROPERTY('Edition')))"),
-                  "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": platform.machine() != "x86_64", "budget": BUDGET,
+                  "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": platform.machine() != "x86_64",
+                  "memory_gb": None if chosen.attach else chosen.memory_gb, "budget": BUDGET,
                   "statements": {read: statements for _, read, statements in declared}, "sizes": {}}
         for name in chosen.sizes.split(","):
             def keep(measured):

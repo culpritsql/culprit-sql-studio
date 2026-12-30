@@ -18,6 +18,7 @@ const RETRY_DELAY: Duration = Duration::from_millis(200);
 #[derive(Default)]
 struct Counts {
     opened: AtomicU64,
+    refused_logins: AtomicU64,
     answered: AtomicU64,
     refused: AtomicU64,
 }
@@ -40,7 +41,12 @@ async fn session(config: Config, sql: String, number: u64, repeats: bool, counts
     let mut client = loop {
         match super::connect(config.clone()).await {
             Ok(client) => break client,
-            Err(_) => tokio::time::sleep(RETRY_DELAY).await,
+            Err(error) => {
+                if counts.refused_logins.fetch_add(1, Ordering::Relaxed) == 0 {
+                    eprintln!("a refused login: {error}");
+                }
+                tokio::time::sleep(RETRY_DELAY).await;
+            }
         }
     };
     counts.opened.fetch_add(1, Ordering::Relaxed);
@@ -73,6 +79,10 @@ pub async fn hold(mut config: Config, application: &str, count: u64, repeats: bo
         wait_for(number.saturating_sub(16)).await;
     }
     wait_for(count).await;
+    let refused = counts.refused_logins.load(Ordering::Relaxed);
+    if refused > 0 {
+        eprintln!("{application}: the server refused {refused} logins before all {count} sessions were open");
+    }
     println!("ready");
     // The sessions go on in the threads of the runtime.
     std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).expect("input");

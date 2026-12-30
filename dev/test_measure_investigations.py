@@ -57,6 +57,55 @@ class MeasurementServer(unittest.TestCase):
         self.assertEqual(self.removed(), [])
 
 
+class LostConnections(unittest.TestCase):
+    """A server that takes no connection has a reason, and the run ends with it. No statement is sent twice."""
+
+    RESET = ("Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : TCP Provider: Error code 0x68.\n"
+             "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Client unable to establish connection.\n")
+    REFUSED = "Msg 208, Level 16, State 1: Invalid object name 'missing'."
+
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"CULPRIT_COST_SA_PASSWORD": "secret"}))
+        self.server, self.asked = costs.Server("existing", costs.IMAGE), []
+        self.enterContext(patch.object(costs.subprocess, "run", self.run_docker))
+        self.said = self.enterContext(patch("builtins.print"))
+
+    def run_docker(self, command, **options):
+        """The server lets in only its administrator, and its log has the password in it."""
+        asked = options.get("input") or command[1]
+        self.asked.append(asked)
+        if command[1] == "logs":
+            return MagicMock(returncode=0, stdout="There is insufficient memory. secret", stderr="")
+        if asked == costs.ROOM and costs.KEPT_FREE in command:
+            return MagicMock(returncode=0, stdout="230 of 512 workers", stderr="")
+        if options.get("input"):
+            return MagicMock(returncode=1, stdout="", stderr=self.answer)
+        raise costs.subprocess.TimeoutExpired(command, 60)
+
+    def ask(self, answer):
+        self.answer = answer
+        with self.assertRaisesRegex(RuntimeError, answer.splitlines()[0][:40]):
+            self.server.sql("DELETE app.big")
+        self.assertEqual(self.asked.count("DELETE app.big"), 1)
+        return "".join(str(argument) for call in self.said.call_args_list for argument in call.args)
+
+    def test_the_run_ends_with_the_workers_the_memory_and_the_log_of_the_server(self):
+        said = self.ask(self.RESET)
+        for part in ("230 of 512 workers", "no answer within a minute", "There is insufficient memory. [redacted]"):
+            self.assertIn(part, said)
+        self.assertNotIn("secret", said)
+
+    def test_a_statement_that_the_server_refuses_says_enough_itself(self):
+        self.assertEqual(self.ask(self.REFUSED), "")
+
+    def test_sql_server_may_use_three_quarters_of_the_memory_of_its_container(self):
+        started = {}
+        with patch.object(costs.subprocess, "run", lambda command, **options: started.update(command=command, **options)):
+            costs.Server(None, costs.IMAGE, 8).start()
+        self.assertEqual(started["command"][started["command"].index("--memory") + 1], "8g")
+        self.assertEqual(started["env"]["MSSQL_MEMORY_LIMIT_MB"], "6144")
+
+
 class SchemaLocks(unittest.TestCase):
     """One read lists them, so its measurement needs sessions that wait for one. They would change the numbers of every other read."""
 
@@ -93,6 +142,16 @@ class SchemaLocks(unittest.TestCase):
     def test_a_measurement_of_other_reads_never_opens_them(self):
         mine = {name for name, *_ in costs.schema_locks()}
         self.assertFalse([name for name, _, beside in self.stages(["mssql.page-writers"]) if beside & mine])
+
+
+class Statements(unittest.TestCase):
+    def test_what_is_written_to_the_log_belongs_to_the_statement_that_ends_after_it(self):
+        numbers = dict.fromkeys(costs.NUMBERS, 0)
+        log = lambda size, database: {**numbers, "event": "transaction_log", "log_record_size": size, "database_id": database}
+        ended = lambda text, pages: {**numbers, "event": "rpc_completed", "text": text, "physical_reads": pages}
+        run = [ended("SELECT  1", 3), log(100, 7), log(20, 7), log(900, costs.TEMPDB), ended("SELECT 2", 5), ended("SELECT 3", 0)]
+        self.assertEqual([(text, pages, log) for text, *_, pages, log in costs.each_statement(run)],
+                         [("SELECT 1", 3, 0), ("SELECT 2", 5, 120), ("SELECT 3", 0, 0)])
 
 
 class RecordedNumbers(unittest.TestCase):
