@@ -9,6 +9,7 @@ use culprit_model::{
     i18n::{Message, ReportText},
     message,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
+    redact::redact_message_values,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
@@ -36,6 +37,13 @@ pub(super) const LATER: &str = "2026-11-13T11:01:00Z";
 /// Sessions have numbers, because the made-up engine numbers its rows by them.
 fn receipt(session: &str) -> DiagnosticEvidenceRef {
     made_up_engine::receipt(&request(session))
+}
+
+/// A sentence as a person reads it in a saved incident, which hides every text that doesn't say it is a name.
+pub(super) fn saved(said: &Message) -> String {
+    let mut saved = said.clone();
+    redact_message_values(&mut saved, &|_| "?".to_owned());
+    saved.render()
 }
 
 pub(super) fn sql(text: &str) -> DefinitionPayload {

@@ -1,9 +1,9 @@
 use crate::blocking::made_up_engine::ANYBODY;
 use crate::case::{
     Case, JudgedCase, Role, Statement, Status,
-    tests::{FIRST, LATER, affected, case, edge, head, look, native, responsible, seen, supported, with},
+    tests::{FIRST, LATER, affected, case, edge, head, look, native, responsible, saved, seen, supported, with},
 };
-use culprit_model::{derived_diagnosis::DerivedWaitBasis, finding::Confidence, i18n::Message};
+use culprit_model::{derived_diagnosis::DerivedWaitBasis, finding::Confidence};
 use culprit_protocol::derived_diagnosis::participants::{
     DerivedParticipant, DerivedStatementProof, DerivedWaitEdge, DerivedWhen,
 };
@@ -49,7 +49,7 @@ fn only_waits_that_lead_back_at_one_moment_are_a_ring() {
 }
 
 fn told(judged: &JudgedCase) -> String {
-    judged.verdict.headline.as_ref().map(Message::render).unwrap()
+    judged.verdict.headline.as_ref().map(saved).unwrap()
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn what_each_member_waited_with_took_part_no_matter_who_was_rolled_back() {
         let [Statement::InRing { relations, .. }] = entry.statements.as_slice() else { panic!("{entry:?}") };
         assert_eq!(relations[..], [look(FIRST)]);
     }
-    let said = judged.verdict.headline.as_ref().map(Message::render).unwrap();
+    let said = judged.verdict.headline.as_ref().map(saved).unwrap();
     assert!(said.contains("Session 61") && said.contains("Session 62"), "{said}");
     assert!(judged.participants.is_valid() && judged.participants.allows(judged.verdict.status));
 }
@@ -168,7 +168,7 @@ fn the_headline_names_the_head_beside_a_ring_unless_more_is_known_of_the_ring() 
         let waits = [("62", "61", FIRST), ("61", "62", FIRST)];
         let judged = waiting([head, member("61"), member("62")], &waits).judge(ANYBODY);
         assert_eq!(judged.verdict.status, status);
-        let said = judged.verdict.headline.as_ref().map(Message::render).unwrap();
+        let said = judged.verdict.headline.as_ref().map(saved).unwrap();
         assert!(said.contains(named) && !said.contains(other), "{said}");
     }
 }

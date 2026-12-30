@@ -163,7 +163,7 @@ pub(super) fn contributed(sessions: usize, is_likely: bool) -> Message {
 }
 
 /// Those who waited for each other. Nobody is the head of a ring, so the sentence is about all of them.
-pub(super) fn ring(members: &[&DerivedParticipant], when: &DerivedWhen, who: Message) -> Message {
+pub(super) fn ring(members: &[&DerivedParticipant], when: &DerivedWhen, who: MessageValue) -> Message {
     let waited_with = |known: &Statement| match known {
         Statement::InRing { statement, relations } => {
             statement.is_known() && relations.iter().any(|ring| ring.when.is_same(when))

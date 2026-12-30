@@ -5,8 +5,8 @@ use crate::{
         Case, JudgedCase, Role, Status,
         holders::tests::{amount, likely},
         tests::{
-            FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, job_of, native, part, responsible, seen, sql,
-            supported, with,
+            FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, job_of, native, part, responsible, saved, seen,
+            sql, supported, with,
         },
         who, words,
     },
@@ -15,7 +15,6 @@ use culprit_model::{
     Counter, NativeIdentity,
     derived_diagnosis::{DerivedPartKind, DerivedWaitBasis},
     finding::Confidence,
-    i18n::Message,
     message,
     plan::ActivityClient,
 };
@@ -69,7 +68,7 @@ fn shared(waiters: &[u32]) -> DerivedSharedWait {
 }
 
 fn headline(judged: &JudgedCase) -> Option<String> {
-    judged.verdict.headline.as_ref().map(Message::render)
+    judged.verdict.headline.as_ref().map(saved)
 }
 
 #[test]

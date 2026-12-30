@@ -5,7 +5,7 @@ use crate::{
         Case, JudgedCase, Role, Statement, Status,
         tests::{
             FIRST, LATER, OWN_TRANSACTION, affected, case, edge, from_row, head, job_of, look, native, proven_for,
-            responsible, row, seen, with,
+            responsible, row, saved, seen, with,
         },
     },
 };
@@ -50,7 +50,7 @@ fn middle(at: &str) -> DerivedParticipant {
 }
 
 fn headline(judged: &JudgedCase) -> String {
-    judged.verdict.headline.as_ref().map(Message::render).unwrap()
+    judged.verdict.headline.as_ref().map(saved).unwrap()
 }
 
 #[test]

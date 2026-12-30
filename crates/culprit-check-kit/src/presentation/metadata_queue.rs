@@ -37,7 +37,7 @@ fn explanation<Resource>(case: &MetadataQueueCascade<Resource>, resource: Messag
     let gate = &case.gatekeeper.session.id;
     let holders: BTreeSet<_> = case.holders.iter().map(|holder| &holder.actor.session.id).collect();
     let n = holders.len();
-    let holders = holders.into_iter().map(|id| message!("view.case.who.session", id = MessageValue::name(id)));
+    let holders = holders.into_iter().map(|id| message!("view.case.who.session", id = MessageValue::name(id)).into());
     let who = first_of(holders.collect(), n, false);
     BlockingExplanation {
         key: case.key.clone(),

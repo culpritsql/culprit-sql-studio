@@ -133,7 +133,7 @@ fn reasons(case: &Case, status: Status, waits: &Waits, rule: Responsibility) -> 
     };
     let same = can_be_unnamed(&case.participants);
     if !same.is_empty() {
-        let who = first_of(same.iter().map(|name| Message::from(*name)).collect(), same.len(), false);
+        let who = first_of(same.iter().map(|name| MessageValue::name(name)).collect(), same.len(), false);
         reasons.push(message!("view.case.who.unnamed_can_be", n = same.len(), who = who));
     }
     if ends.iter().any(End::is_likely_part) {
@@ -472,7 +472,7 @@ fn had_it_at_another_time(judged: &Case, ends: &[End<'_>], when: &DerivedWhen) -
 
 /// How many waited for them, and for how long. Whoever only had a part of what ran short isn't said to have kept anybody
 /// waiting.
-fn waited_for(who: Message, had_a_part: bool, waiting: Option<(u32, bool)>, longest: Option<Counter>) -> Message {
+fn waited_for(who: MessageValue, had_a_part: bool, waiting: Option<(u32, bool)>, longest: Option<Counter>) -> Message {
     let Some((requests, is_counted)) = waiting else {
         return if had_a_part {
             message!("view.case.headline.had_a_part", who = who)
@@ -568,7 +568,7 @@ fn untaken_rows(case: &DerivedParticipants) -> Option<Message> {
     let mut said = vec![waited];
     if !hosts.is_empty() {
         let number = hosts.len();
-        let hosts = first_of(hosts.into_iter().map(Message::from).collect(), number, false);
+        let hosts = first_of(hosts.into_iter().map(MessageValue::name).collect(), number, false);
         said.push(message!("view.case.headline.client_hosts", hosts = hosts));
     }
     // The case can leave some of the requests out.
@@ -610,8 +610,8 @@ fn exactly(number: usize) -> Count {
     Count { number, at_least: false }
 }
 
-fn names(entries: &[&DerivedParticipant], count: Count) -> Message {
-    first_of(entries.iter().map(|entry| words::who(entry)).collect(), count.number, count.at_least)
+fn names(entries: &[&DerivedParticipant], count: Count) -> MessageValue {
+    first_of(entries.iter().map(|entry| words::who(entry).into()).collect(), count.number, count.at_least)
 }
 
 #[cfg(test)]

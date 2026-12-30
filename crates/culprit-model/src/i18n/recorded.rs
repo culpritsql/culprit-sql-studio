@@ -389,6 +389,11 @@ impl MessageValue {
         Self::joined(&Self::each_name(items), crate::catalog_key!("common.list.pair"))
     }
 
+    /// The same for values that say themselves whether they are names.
+    pub fn each(items: &[Self]) -> Self {
+        Self::joined(items, crate::catalog_key!("common.list.pair"))
+    }
+
     /// As [`Self::names`], for a choice between them.
     pub fn names_or<T: AsRef<str>>(items: &[T]) -> Self {
         Self::joined(&Self::each_name(items), crate::catalog_key!("common.list.pair_or"))
