@@ -29,9 +29,9 @@ impl<Read, Source: RowSource<Row>, Row> OwnRows<Source, Row> for YugabyteFact<Re
 
     fn row_fits(source: &Source, _: RowsOf<'_, Self>, row: RowView<'_, Self, Row>) -> Result<RowFits> {
         Ok(row.judge_own(|own| match own {
-            Self::Termination(point) => source.operational_header().is_some_and(|snapshot| {
+            Self::Termination(point) => source.state_read().is_some_and(|read| {
                 let (target, partition) = source.target_partition();
-                point.fits_capture(target, partition, source.source_name(), snapshot)
+                point.fits_read(target, partition, source.source_name(), read)
             }),
             // Its host checks a followed request against the request's own receipt.
             Self::MaintenanceProgress(_) => false,

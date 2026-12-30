@@ -5,7 +5,9 @@ use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, hide_secrets, plan::digest,
     waits::ActivityHistory,
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, redact::FactShareDisposition};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, SourcePartition, redact::FactShareDisposition, source_observation::StateRead,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -98,15 +100,17 @@ impl YsqlTerminationObservation {
             && self.started_at.as_deref().is_none_or(|start| ObservationBounds::new(start, &self.ended_at).is_some())
     }
 
-    pub fn fits_capture<D>(
+    /// A read keeps its rows while pages are still to come, and nobody knows its end then. The statement only asks for what
+    /// ended before the read began.
+    pub fn fits_read<D>(
         &self,
         target: &CollectionTarget,
         partition: &SourcePartition,
         source: &str,
-        snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+        read: StateRead<'_, culprit_protocol::DatasetFields<D>>,
     ) -> bool {
-        matches!(snapshot.dataset, culprit_protocol::DatasetFields::Operational)
-            && self.fits_node(target, partition, source, &snapshot.observed_until)
+        matches!(read.dataset, culprit_protocol::DatasetFields::Operational)
+            && self.fits_node(target, partition, source, read.observed_until.unwrap_or(read.observed_from))
     }
 
     fn fits_node(

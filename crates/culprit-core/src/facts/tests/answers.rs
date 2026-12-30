@@ -115,7 +115,8 @@ fn yugabyte_history_loses_its_recorded_wording_and_gets_it_back_in_the_reader_la
 #[test]
 fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_node() {
     use crate::telemetry::{
-        CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, capture_holds,
+        CollectionDescription, PagedSnapshotDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+        capture_holds,
     };
     use culprit_protocol::redact::FactShareDisposition;
 
@@ -148,6 +149,18 @@ fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_
     assert_eq!(ended.incident_extent(), culprit_check_kit::incident_limit::Extent::times(1));
     assert!(capture_holds(ended.clone(), &source(engine_ids::YUGABYTE, &read, SnapshotDataset::Operational)));
     assert!(!capture_holds(ended.clone(), &source(engine_ids::YUGABYTE, "another-node", SnapshotDataset::Operational)));
+
+    // The collector keeps the rows before the read has its last page.
+    let while_it_reads = |observed_from: &str| CollectionDescription {
+        observation: SourceObservation::paged(PagedSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: observed_from.into(),
+            sources: vec![],
+        }),
+        ..source(engine_ids::YUGABYTE, &read, SnapshotDataset::Operational)
+    };
+    assert!(capture_holds(ended.clone(), &while_it_reads("2026-01-02T03:04:06Z")));
+    assert!(!capture_holds(ended.clone(), &while_it_reads("2026-01-02T03:04:04Z")), "it had not ended by then");
     assert!(
         matches!(ended.withdraw_for_sharing(&mut Default::default()), FactShareDisposition::OutsideSnapshot),
         "a saved row of the collector never enters a shared report"
