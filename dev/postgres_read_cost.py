@@ -71,6 +71,8 @@ BESIDE_THE_READS = "/* takes places beside the reads */"
 # What is in trouble comes last by name and by ID, so an answer that is cut has to look for it. The sequence has 547 numbers left.
 LAST_SEQUENCE, LAST_VALUE = "zz_nearly_full", 2147483100
 LAST_VIEW = "zz_late"
+# No other statement of the script takes so long, so a read that lists only some of them has to list this one.
+COSTLIEST = "SELECT /* takes the most time */ pg_sleep(5)"
 
 
 def planted(size, release, stage, member=True):
@@ -80,13 +82,22 @@ def planted(size, release, stage, member=True):
     standby, busy, tables = stage == "standby", stage in BUSY, size["tables"]
     slots, prepared = (0, 0) if standby else (size["slots"], size["prepared"])
     sessions = lambda waiting: lambda records: len({record["data"]["key"]["session"]["id"] for record in records if record["data"]["waiting_on_lock"] or not waiting})
-    listed = lambda records: sum(len(part) for record in records for part in lists(record, "statements"))
+    listed = lambda records: [statement for record in records for part in lists(record, "statements") for statement in part]
+    # A read that lists only some says how many there are.
+    everyone = lambda records: [body["data"]["statements"] for record in records if (body := record["data"].get("body", {})).get("kind") == "statement-population"]
+    known = lambda records: max([len(listed(records)), *everyone(records)])
+    costliest = size.get("costliest")
     owned = lambda source, least, what, seen=None, **more: Planted(source, least, what, seen, optional_right=not member, **more)
     return {
         "postgres.activity": [
-            Planted("pg_stat_activity", 0 if stage == "cold" else size["sessions"] + busy * (size["waiting"] + 1), "sessions", sessions(False)),
+            # In the last stages there are only the session that has the locks and the one beside the reads.
+            Planted("pg_stat_activity", 0 if stage == "cold" else 2 if stage in CROWDED else size["sessions"] + busy * (size["waiting"] + 1),
+                    "sessions", sessions(False)),
             Planted("pg_stat_activity", busy * size["waiting"], "sessions that wait", sessions(True), even_if_cut=True)],
-        "postgres.statement-counters": [Planted("pg_stat_statements", 1 if standby else tables * size["shapes"], "statements", listed)],
+        "postgres.statement-counters": [
+            Planted("pg_stat_statements", 1 if standby else tables * size["shapes"], "statements", known),
+            Planted("pg_stat_statements", int(bool(costliest) and not standby), "statements that took the most time",
+                    lambda records: sum(statement[0] == costliest for statement in listed(records)), even_if_cut=True)],
         # Those that the script sets itself.
         "postgres.settings": [Planted("pg_settings", 4, "settings", read_cost.names(r'"(?:shared_buffers|max_connections|track_io_timing|pg_stat_statements\.max)"'))],
         "postgres.tables": [Planted("pg_stat_user_tables", tables, "tables", read_cost.names(r'"t_\d+"'))],
@@ -299,6 +310,8 @@ SELECT count(nextval('app.{LAST_SEQUENCE}')) FROM generate_series(1, 100);""")
 
     def ask_each_table(self):
         size = self.size
+        self.sql(COSTLIEST + ";")
+        self.costliest = self.sql("SELECT queryid FROM pg_stat_statements WHERE query LIKE '%takes the most time%' AND query NOT LIKE '%pg_stat_statements%'")
         # A name in a statement is no part of what makes it a new one, but its table and its columns are.
         shapes = ("SELECT customer FROM app.t_%s WHERE id = 1", "SELECT state, note FROM app.t_%s WHERE customer = 7", "SELECT count(*) FROM app.t_%s")
         for shape in shapes[:size["shapes"]]:
@@ -612,7 +625,7 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
     window = [time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at)) for at in (now - 3600, now)]
 
     def stage(name, some, times, member=True, on=server):
-        there = planted(server.size, release, name, member)
+        there = planted(server.size | {"costliest": server.costliest}, release, name, member)
         connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "options": {
             "sslmode": "disable", "culprit_aggregate_freshness": json.dumps([{"schema": "app", "view": LAST_VIEW, "max_lag_minutes": 60}])}}
         for read, runs in read_cost.send(on, harness, connection, some, times, window, there).items():

@@ -344,8 +344,14 @@ class PostgresLogin(unittest.TestCase):
         everybody, waiting = postgres.planted(postgres.SIZES["small"], 18, "beside")["postgres.activity"]
         records = [session("1", True), session("1", True), session("2", False)]
         self.assertEqual((everybody.seen(records), waiting.seen(records)), (2, 1))
-        statements = postgres.planted(postgres.SIZES["small"], 18, "quiet")["postgres.statement-counters"][0]
-        self.assertEqual(statements.seen([{"data": {"body": {"statements": [1, 2]}}}, {"data": {"body": {"kind": "sum"}}}]), 2)
+        self.assertEqual({postgres.planted(postgres.SIZES["large"], 18, stage)["postgres.activity"][0].least for stage in postgres.CROWDED}, {2},
+                         "the sleeping sessions are gone")
+        statements, costliest = postgres.planted(postgres.SIZES["small"] | {"costliest": "77"}, 18, "quiet")["postgres.statement-counters"]
+        block = {"data": {"body": {"statements": [["-5", {}], ["77", {}]]}}}
+        every = {"data": {"key": "population", "body": {"kind": "statement-population", "data": {"statements": 6000, "since": {"unlisted": {"statements": 9}}}}}}
+        self.assertEqual([statements.seen(records) for records in ([block], [block, every], [])], [2, 6000, 0], "it says how many there are")
+        self.assertEqual([costliest.seen(records) for records in ([block, every], [every])], [1, 0], "a cut list has the costliest one")
+        self.assertEqual((costliest.least, costliest.even_if_cut), (1, True))
         row = lambda source, name: {"stream": "operational-samples", "data": {"source": source, "body": {"name": name}}}
         self.assertEqual(read_cost.rows_with("jobs", '"fails"')([row("jobs", "fails"), row("jobs", "job"), row("runs", "fails")]), 1)
         counted = {"stream": "catalog", "data": {"catalog": {"identity": {"id": "1", "qualifiers": {"name": "app.t_1_id_seq"}}, "properties": {"current_value": "20"}}}}
