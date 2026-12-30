@@ -54,6 +54,40 @@ fn registration_describes_actual_selection_scope_and_unqualified_cost_independen
 }
 
 #[test]
+fn the_schedule_never_reads_from_a_database_what_only_a_question_may_ask_it() {
+    let instance = CollectionSubject::Shared {
+        resource: SharedResourceIdentity {
+            engine: culprit_portable_roster::engine_ids::MSSQL,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("native"),
+            native: NativeIdentity::new("instance"),
+        },
+    };
+    let scheduled = |subjects: &[RecipeSubject], purpose| {
+        let recipe = RecipeDescriptor { subjects: subjects.to_vec(), purpose, ..descriptor() };
+        [&CollectionSubject::Database, &instance].map(|target| recipe.is_scheduled_for(target))
+    };
+    const SERVER: RecipeSubject = RecipeSubject::Shared(SharedResourceKind::Instance);
+    assert_eq!(scheduled(&[RecipeSubject::Database], RecipePurpose::Baseline), [true, false]);
+    assert_eq!(scheduled(&[SERVER], RecipePurpose::Baseline), [false, true]);
+    assert_eq!(scheduled(&[RecipeSubject::Database, SERVER], RecipePurpose::Baseline), [true, true]);
+    assert_eq!(scheduled(&[RecipeSubject::DatabaseWhenAsked, SERVER], RecipePurpose::Baseline), [false, true]);
+    assert_eq!(scheduled(&[SERVER], RecipePurpose::Investigation), [false, false]);
+    let when_asked = RecipeDescriptor { subjects: vec![RecipeSubject::DatabaseWhenAsked, SERVER], ..descriptor() };
+    let from_a_database = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_activity(),
+        budget: CollectionBudget::default(),
+    };
+    assert!(when_asked.accepts(&from_a_database));
+    let twice = [RecipeSubject::Database, RecipeSubject::DatabaseWhenAsked].to_vec();
+    assert!(!RecipeDescriptor { subjects: twice, ..descriptor() }.is_valid(), "one of them says the opposite");
+    let mut database = descriptor();
+    database.id = "source.database".into();
+    assert!(!recipe_catalog_is_valid(&[when_asked, database]), "a question of a database would have two answers");
+}
+
+#[test]
 fn invalid_or_ambiguous_recipe_declarations_cannot_authorize_policy_work() {
     for field in ["id", "version", "subjects", "duplicate-subject", "budget"] {
         let mut descriptor = descriptor();

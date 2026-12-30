@@ -29,7 +29,7 @@ fn driver() -> PostgresProvider {
 }
 fn subject(kind: RecipeSubject) -> CollectionSubject {
     match kind {
-        RecipeSubject::Database => CollectionSubject::Database,
+        RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
         RecipeSubject::Shared(kind) => CollectionSubject::Shared {
             resource: SharedResourceIdentity {
                 engine: engine_ids::POSTGRES,

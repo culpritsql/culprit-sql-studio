@@ -113,7 +113,7 @@ fn every_recipe_of_sql_server_says_what_its_row_adds_to() {
 
 fn subject(kind: RecipeSubject) -> CollectionSubject {
     match kind {
-        RecipeSubject::Database => CollectionSubject::Database,
+        RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
         RecipeSubject::Shared(SharedResourceKind::Pool) => {
             CollectionSubject::Shared { resource: selections::waiting_pool().0.target.shared().unwrap().clone() }
         }

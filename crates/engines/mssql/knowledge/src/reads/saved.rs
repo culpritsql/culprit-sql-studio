@@ -17,7 +17,7 @@ impl DeclaredRead {
     pub(crate) fn asks_about(self, target: &CollectionTarget) -> bool {
         target.engine() == crate::ID
             && self.recipe().subjects.iter().any(|subject| match (subject, target) {
-                (RecipeSubject::Database, CollectionTarget::Database(_)) => true,
+                (RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked, CollectionTarget::Database(_)) => true,
                 (RecipeSubject::Shared(kind), CollectionTarget::Shared(resource)) => *kind == resource.kind,
                 _ => false,
             })

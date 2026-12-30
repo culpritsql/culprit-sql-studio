@@ -508,7 +508,7 @@ fn is_listed(row: &NativeRow, parameters: &[SqlParameter]) -> bool {
 
 fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, CollectionSubject)> {
     // Only a server without a database of its own is asked as an instance. The statements are the same for both.
-    let of_database = read.subjects.contains(&RecipeSubject::Database);
+    let of_database = read.subjects.iter().any(|subject| subject.is_database());
     let subject = if of_database { CollectionSubject::Database } else { instance_subject() };
     let on = |products: &[Product]| products.iter().map(|&product| (product, subject.clone())).collect();
     let mut servers: Vec<_> = match read.sql.admission {

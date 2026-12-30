@@ -1143,7 +1143,7 @@ fn without_configured_budget(
         config.inventory.targets.push(FleetTarget {
             id: format!("target-{index}"),
             subject: match subject {
-                RecipeSubject::Database => CollectionSubject::Database,
+                RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
                 RecipeSubject::Shared(kind) => CollectionSubject::Shared {
                     resource: SharedResourceIdentity {
                         engine: engine.clone(),

@@ -29,7 +29,7 @@ fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
 
 fn subject_of(subject: RecipeSubject) -> CollectionSubject {
     match subject {
-        RecipeSubject::Database => CollectionSubject::Database,
+        RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
         RecipeSubject::Shared(SharedResourceKind::Pool) => fixtures::pool_subject(),
         RecipeSubject::Shared(_) => fixtures::instance_subject(),
     }
@@ -94,8 +94,11 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
             continue;
         }
         for &subject in &recipe.subjects {
-            covered += 1;
             let request = request(recipe, subject_of(subject));
+            if !recipe.is_scheduled_for(&request.subject) {
+                continue;
+            }
+            covered += 1;
             let profile = builtin_admission(&request, || true);
             let servers = servers(&recipe.id, subject);
             if servers.is_empty() {
@@ -114,7 +117,8 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
         }
     }
     let scheduled = DECLARED.iter().filter(|read| read.builtin_safety && read.purpose == RecipePurpose::Baseline);
-    assert_eq!(covered, scheduled.map(|read| read.subjects.len()).sum::<usize>());
+    let subjects = scheduled.flat_map(|read| read.subjects).filter(|one| **one != RecipeSubject::DatabaseWhenAsked);
+    assert_eq!(covered, subjects.count());
     assert!(wrong.is_empty(), "{} of them don't:\n{}", wrong.len(), wrong.join("\n"));
 }
 

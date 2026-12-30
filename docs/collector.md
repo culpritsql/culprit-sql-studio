@@ -1337,9 +1337,11 @@ The deployment example uses `{ "kind": "standard", "budget": ... }` and one shar
 The [Helm chart](../deploy/helm/culprit-collector/values.yaml) allows up to 15 seconds per operation,
 1.5 seconds per statement, 10,000 snapshot rows and 8 MiB per page. Each recipe can impose tighter bounds.
 Standard targets may omit `schedules`. The selected provider registration supplies
-the applicable Baseline recipes. Omitting `monitoring`, or specifying only `{ "kind": "standard" }`, uses the
-same default monitoring policy and `CollectionBudget`. Without a `budget`, a poll lists up to 1,000 sessions and every
-other read takes up to 500 rows, or fewer if its recipe says so. A supplied `budget` remains a complete `CollectionBudget`, and tighter values intersect every
+the applicable Baseline recipes. What only a whole server has, such as the jobs of SQL Server Agent, is read from the
+target for that server and never from one of its databases. Omitting `monitoring`, or specifying only
+`{ "kind": "standard" }`, uses the same default monitoring policy and `CollectionBudget`. Without a `budget`, a poll
+lists up to 1,000 sessions and every other read takes up to 500 rows, or fewer if its recipe says so. A supplied
+`budget` remains a complete `CollectionBudget`, and tighter values intersect every
 selected source's own limits. It never grants admission.
 
 The service restores issued measured approvals and checks each selected provider's source-owned validated safety

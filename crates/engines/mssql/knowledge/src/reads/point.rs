@@ -40,7 +40,7 @@ impl Proof {
     pub(super) const fn covers(self, subjects: &[RecipeSubject]) -> bool {
         let mut at = 0;
         while at < subjects.len() {
-            if matches!(self, Self::Database(_)) != matches!(subjects[at], RecipeSubject::Database) {
+            if matches!(self, Self::Database(_)) != subjects[at].is_database() {
                 return false;
             }
             at += 1;

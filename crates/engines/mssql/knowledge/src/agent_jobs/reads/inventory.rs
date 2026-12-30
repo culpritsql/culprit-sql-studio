@@ -22,7 +22,8 @@ impl DeclaredRecipe for AgentJobs {
         id: ReadId::new("mssql.agent-jobs"),
         version: 3,
         purpose: RecipePurpose::Baseline,
-        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
+        // The jobs belong to the instance. Azure SQL Database has none, and says so to whoever asks.
+        subjects: &[RecipeSubject::DatabaseWhenAsked, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         rights: rights::AGENT_JOBS,
         without_rights: WithoutRights::Refused,

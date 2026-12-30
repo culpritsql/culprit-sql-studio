@@ -17,7 +17,8 @@ fn unopened(engine: &culprit_model::EngineId) -> BTreeSet<(String, &'static str)
         Opener::LogFile | Opener::Nothing { .. } => None,
     });
     let mut missing = BTreeSet::new();
-    for subject in distinct(openers.flat_map(|recipe| recipe.subjects.iter().copied())) {
+    let subjects = distinct(openers.flat_map(|recipe| recipe.subjects.iter().copied()));
+    for subject in subjects.into_iter().filter(|subject| *subject != RecipeSubject::DatabaseWhenAsked) {
         let root = tempfile::tempdir().unwrap();
         let (config, workspace) = without_configured_budget(root.path(), registration(), &[subject]);
         let plan = Enrollment::resolve(&workspace, &config).unwrap();

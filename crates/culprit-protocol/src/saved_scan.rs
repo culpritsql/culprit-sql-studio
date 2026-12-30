@@ -88,7 +88,7 @@ impl CaptureSubject {
     /// What a recipe for this subject captures.
     pub fn of_recipe(subject: &RecipeSubject) -> Self {
         match subject {
-            RecipeSubject::Database => Self::OneDatabase,
+            RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => Self::OneDatabase,
             RecipeSubject::Shared(_) => Self::WholeServer,
         }
     }

@@ -158,7 +158,7 @@ async fn subjects(settings: &Settings, recipe: &RecipeDescriptor) -> Result<Vec<
     let mut subjects = Vec::new();
     for subject in &recipe.subjects {
         match *subject {
-            RecipeSubject::Database => subjects.push(CollectionSubject::Database),
+            RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => subjects.push(CollectionSubject::Database),
             RecipeSubject::Shared(kind) => {
                 let request = ResourceDiscoveryRequest { kind, budget: settings.budget.clone() };
                 let found = provider.telemetry()?.telemetry_resources(&request).await?;

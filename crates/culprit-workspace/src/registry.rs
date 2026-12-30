@@ -332,7 +332,7 @@ mod tests {
                 for subject in &recipe.subjects {
                     let request = CollectionRequest {
                         subject: match subject {
-                            RecipeSubject::Database => CollectionSubject::Database,
+                            RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
                             RecipeSubject::Shared(kind) => CollectionSubject::Shared {
                                 resource: SharedResourceIdentity {
                                     engine: engine.clone(),
@@ -345,6 +345,9 @@ mod tests {
                         selection: scheduled(&recipe.selector),
                         budget: CollectionBudget::default().intersection(&recipe.budget),
                     };
+                    if !recipe.is_scheduled_for(&request.subject) {
+                        continue;
+                    }
                     let route = culprit_model::plan::digest(b"saved route");
                     let budget = request.budget.clone();
                     let profile =

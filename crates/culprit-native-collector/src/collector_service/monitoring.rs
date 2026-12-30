@@ -16,7 +16,6 @@ use culprit_model::{
     locate_error,
     plan::digest,
 };
-use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::{Asks, Trigger};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
@@ -220,14 +219,8 @@ impl Enrollment {
                 host.enrollable(selected)?
             }
         };
-        let eligible = source
-            .recipes()
-            .iter()
-            .filter(|recipe| {
-                recipe.purpose == RecipePurpose::Baseline
-                    && recipe.subjects.iter().any(|subject| subject.accepts(&target.subject))
-            })
-            .collect::<Vec<_>>();
+        let eligible =
+            source.recipes().iter().filter(|recipe| recipe.is_scheduled_for(&target.subject)).collect::<Vec<_>>();
         if eligible.is_empty() {
             self.gap(&target.id, None, MonitoringGapReason::Undeclared);
             return Ok(());
