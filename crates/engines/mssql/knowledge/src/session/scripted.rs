@@ -110,6 +110,7 @@ pub struct FakeRead {
     pub shutdown: SourceShutdown,
     pub pause_at: Option<usize>,
     query_limit: Option<u32>,
+    answer_bytes: usize,
     held: Held,
     generation_change_at: Option<u32>,
     binding: Option<Box<dyn ReadBinding>>,
@@ -145,6 +146,7 @@ impl FakeRead {
             shutdown: SourceShutdown::Quiescent,
             pause_at: None,
             query_limit: None,
+            answer_bytes: usize::MAX,
             held: Held::new(1),
             generation_change_at: None,
             binding: None,
@@ -184,6 +186,18 @@ impl FakeRead {
         self.query_limit = Some(limit);
         self
     }
+    /// As much as the driver takes in one answer.
+    pub fn with_answer_limit(mut self, bytes: u32) -> Self {
+        self.answer_bytes = bytes as usize;
+        self
+    }
+}
+/// The driver drops an answer that is too large as a whole.
+fn within(answer_bytes: usize, rows: Vec<NativeRow>) -> ReadResult<Vec<NativeRow>> {
+    if rows.iter().map(NativeRow::value_bytes).sum::<usize>() > answer_bytes {
+        return Err(ReadError::Stopped(CollectionStop::ByteLimit));
+    }
+    Ok(rows)
 }
 #[async_trait::async_trait]
 impl SqlServerSession for FakeRead {
@@ -216,6 +230,7 @@ impl SqlServerSession for FakeRead {
         }
         let everybody = crate::activity::reads::roster::fixture::answer(sql, self.replies.front()).map(Ok);
         let reply = everybody.or_else(|| self.replies.pop_front()).expect("unexpected native resource read");
+        let reply = reply.and_then(|rows| within(self.answer_bytes, rows));
         self.held.after_query(&reply, self.binding.as_deref());
         reply
     }

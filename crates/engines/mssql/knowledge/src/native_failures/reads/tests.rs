@@ -33,7 +33,7 @@ async fn identical_events_of_one_buffer_stay_distinct_and_a_filtered_session_is_
         let replies = vec![Ok(vec![config.clone()]), Ok(vec![newest_events(4)]), Ok(rows.clone())];
         let mut io = FakeRead::new(replies);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, limit).await.unwrap();
+        let batch = target.failures(&mut io, room(limit)).await.unwrap();
         assert!(io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
         batch
     };
@@ -53,7 +53,7 @@ async fn identical_events_of_one_buffer_stay_distinct_and_a_filtered_session_is_
     let predicated_config = replace(&config, &[("has_event_predicate", Val::Int(1))]);
     let mut io_pred = FakeRead::new(vec![Ok(vec![predicated_config]), Ok(vec![newest_events(0)])]);
     let predicated_target = SystemHealthEventTarget::read(&mut io_pred).await.unwrap();
-    let empty_predicated = predicated_target.failures(&mut io_pred, 10).await.unwrap();
+    let empty_predicated = predicated_target.failures(&mut io_pred, room(10)).await.unwrap();
     assert!(!empty_predicated.complete_scope, "filtered system_health must never claim complete absence");
 }
 
@@ -74,12 +74,105 @@ async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
         let border = newest_events(events.len() as i64);
         let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent)]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, limit).await.unwrap();
+        let batch = target.failures(&mut io, room(limit)).await.unwrap();
         let kept: Vec<_> = batch.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
         let expected: Vec<_> = seconds.iter().map(|second| format!("2026-10-11T12:00:0{second}.0000000Z")).collect();
         assert_eq!(kept, expected, "{limit}");
         assert_eq!((batch.truncated, batch.complete_scope), (truncated, !truncated), "{limit}");
     }
+}
+
+fn room(events: usize) -> Room {
+    Room { events, ..Room::of(&bounded_budget(&CollectionBudget::default())) }
+}
+
+/// What the server sends of its events, of which the newest comes first. It does with them what the statement says.
+fn sent(events: &[NativeRow], room: Room) -> Vec<NativeRow> {
+    let mut bytes = 0;
+    let texts = events.iter().take(room.events + 1).map(|event| {
+        let own = integer(event, "event_bytes").unwrap();
+        bytes += if own <= room.largest() { own } else { 0 };
+        let fits = own <= room.largest() && bytes <= room.text_bytes;
+        if fits { event.clone() } else { replace(event, &[("event_xml", Val::Null)]) }
+    });
+    texts.collect()
+}
+
+/// One of the failures of a flood: so many seconds before noon, with a statement of so many characters.
+fn failure(seconds: u32, statement: &str) -> NativeRow {
+    let at = format!("2026-10-11T11:{:02}:{:02}.1000000Z", 59 - seconds / 60, 59 - seconds % 60);
+    let action = format!("<action name=\"sql_text\" package=\"sqlserver\"><value>{statement}</value></action></event>");
+    let xml = error_xml(&at, 1222, 16, false).replace("</event>", &action);
+    xel_row("/var/opt/mssql/log/system_health_0_100.xel", 512, &at, &xml)
+}
+
+fn time(event: &NativeRow) -> String {
+    text(event, "timestamp_utc").unwrap()
+}
+
+#[tokio::test]
+async fn many_failures_with_long_statements_leave_out_the_oldest_and_say_since_when_the_list_is_complete() {
+    let budget = bounded_budget(&CollectionBudget::default());
+    let room = Room::of(&budget);
+    for character in ["x", "漢"] {
+        let events: Vec<_> = (0..200).map(|seconds| failure(seconds, &character.repeat(8_000))).collect();
+        let border = replace(&newest_events(200), &[("oldest", Val::Text("2026-10-11T11:57:51.1000000".into()))]);
+        let replies = vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent(&events, room))];
+        let mut io = FakeRead::new(replies).with_answer_limit(budget.page_bytes);
+        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
+        let batch = target.failures(&mut io, room).await.unwrap();
+        let kept = batch.observations.len();
+        assert!((100..MAX_EVENT_ROWS).contains(&kept), "{character}: {kept}");
+        let expected: Vec<_> = events[..kept].iter().rev().map(time).collect();
+        let times: Vec<_> = batch.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
+        assert_eq!(times, expected, "the newest stay");
+        let oldest = canonical_time(&expected[0]).unwrap();
+        assert_eq!(batch.unread, Some(UnreadLog::Before { time: oldest }));
+        assert!(!batch.complete_scope && !batch.has_row_gap);
+        assert_eq!(io.calls[2].parameters.last(), Some(&SqlParameter::Integer(room.text_bytes)));
+    }
+}
+
+#[tokio::test]
+async fn a_failure_that_fits_into_no_answer_hides_none_of_the_others() {
+    let huge = failure(1, &"x".repeat(200_000));
+    let events = [failure(0, "SELECT 1"), huge.clone(), failure(2, "SELECT 2")];
+    let mut io = FakeRead::new(vec![
+        Ok(vec![sys_health_config()]),
+        Ok(vec![newest_events(3)]),
+        Ok(sent(&events, room(10))),
+        Ok(vec![newest_events(1)]),
+        Ok(sent(&[huge], room(10))),
+    ]);
+    let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
+    let batch = target.failures(&mut io, room(10)).await.unwrap();
+    assert_eq!(batch.observations.len(), 2);
+    assert_eq!(batch.unread, None, "nothing older was left out");
+    assert!(batch.has_row_gap && !batch.complete_scope);
+    // Alone, it isn't an empty log.
+    let batch = target.failures(&mut io, room(10)).await.unwrap();
+    assert!(batch.observations.is_empty() && batch.has_row_gap && !batch.complete_scope);
+}
+
+#[tokio::test]
+async fn the_ring_of_a_database_keeps_its_newest_failures() {
+    let budget = bounded_budget(&CollectionBudget::default());
+    let events: Vec<_> = (0..200).rev().map(|seconds| failure(seconds, &"x".repeat(4_000))).collect();
+    let xml: String = events.iter().map(|event| text(event, "event_xml").unwrap()).collect();
+    let xml =
+        format!("<RingBufferTarget truncated=\"0\" eventCount=\"200\" droppedCount=\"0\">{xml}</RingBufferTarget>");
+    let bytes = ("target_bytes", Val::Int(xml.len() as i64 * 2));
+    let ring = replace(&database_ring(), &[bytes, ("target_xml", Val::Text(xml))]);
+    let replies = vec![Ok(vec![azure_database()]), Ok(vec![database_session()]), Ok(vec![ring])];
+    let mut io = FakeRead::new(replies).with_answer_limit(budget.page_bytes);
+    let database = database_identity::read_azure(&mut io).await.unwrap();
+    let room = Room::of(&budget);
+    let frame = read_database_session(&mut io, &database, "azure.fixture.invalid", 1433, room).await.unwrap().frame;
+    let times: Vec<_> = frame.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
+    let expected: Vec<_> = events[200 - MAX_EVENT_ROWS..].iter().map(time).collect();
+    assert_eq!(times, expected);
+    assert_eq!(frame.unread, Some(UnreadLog::Before { time: canonical_time(&expected[0]).unwrap() }));
+    assert!(!frame.complete_scope);
 }
 
 #[tokio::test]
@@ -111,13 +204,13 @@ async fn a_flooded_server_gives_its_newest_failures_and_says_how_far_back_they_g
         let sent = vec![event.clone(); events];
         let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent)]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, 1).await.unwrap();
+        let batch = target.failures(&mut io, room(1)).await.unwrap();
         assert_eq!(batch.unread, unread);
         assert_eq!(batch.observations.len(), events.min(1));
         assert_eq!((batch.truncated, batch.complete_scope), (unread.is_some(), unread.is_none()));
         assert_eq!(io.calls.len(), if events == 0 { 2 } else { 3 }, "without an event there is no text to fetch");
         if found == 2 {
-            let [.., SqlParameter::Text(path), SqlParameter::Integer(buffer), SqlParameter::Text(from), _] =
+            let [.., SqlParameter::Text(path), SqlParameter::Integer(buffer), SqlParameter::Text(from), _, _] =
                 io.calls[2].parameters.as_slice()
             else {
                 panic!("{:?}", io.calls[2].parameters)
@@ -129,7 +222,7 @@ async fn a_flooded_server_gives_its_newest_failures_and_says_how_far_back_they_g
     let unknown = replace(&newest_events(0), &[("unread_file", Val::Text("/log/system_health_*.xel".into()))]);
     let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![unknown])]);
     let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-    let error = target.failures(&mut io, 1).await.err().unwrap();
+    let error = target.failures(&mut io, room(1)).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
 }
 
@@ -163,7 +256,8 @@ fn the_newest_events_are_found_without_query_memory() {
     // Each of these made the server sort: an order that no key has, the largest value in a condition, and an unknown
     // number of rows for a table with a key.
     assert_eq!(times.matches("ORDER BY").count(), 1, "{times}");
-    assert_eq!(texts.matches("ORDER BY").count(), 1, "{texts}");
+    assert_eq!(texts.matches("ORDER BY").count(), 2, "{texts}");
+    assert!(texts.contains("OVER(ORDER BY f.timestamp_utc DESC,f.event DESC ROWS UNBOUNDED PRECEDING)"), "{texts}");
     assert!(times.contains("AND kind=@kind AND file_offset=@whole;"), "{times}");
     assert!(times.contains("OPTIMIZE FOR(@step=1)") && texts.contains("OPTIMIZE FOR(@every=1)"), "{times}\n{texts}");
 }
@@ -179,7 +273,7 @@ async fn the_files_of_a_new_server_are_found_by_their_bare_name() {
         let config = replace(&sys_health_config(), &[("file_path", Val::Text(configured.into()))]);
         let mut io = FakeRead::new(vec![Ok(vec![config]), Ok(vec![newest_events(0)])]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        target.failures(&mut io, 3).await.unwrap();
+        target.failures(&mut io, room(3)).await.unwrap();
         let [_, SqlParameter::Text(sent_folder), SqlParameter::Text(sent_pattern)] = io.calls[1].parameters.as_slice()
         else {
             panic!("{:?}", io.calls[1].parameters)
@@ -261,7 +355,8 @@ async fn missing_config_oversized_targets_permissions_and_database_session_guard
     let mut io_db_ok =
         FakeRead::new(vec![Ok(vec![azure_database()]), Ok(vec![database_session()]), Ok(vec![database_ring()])]);
     let db_context = database_identity::read_azure(&mut io_db_ok).await.unwrap();
-    let captured = read_database_session(&mut io_db_ok, &db_context, "azure.fixture.invalid", 1433, 16).await.unwrap();
+    let captured =
+        read_database_session(&mut io_db_ok, &db_context, "azure.fixture.invalid", 1433, room(16)).await.unwrap();
     assert!(captured.frame.complete_scope);
     let mut frame = captured.frame;
     frame.redact_statements(io_db_ok.engine().grammar());

@@ -24,7 +24,7 @@ pub fn xel_row(file_name: &str, file_offset: i64, timestamp_utc: &str, xml: &str
         ("file_name", Val::Text(file_name.into())),
         ("file_offset", Val::Int(file_offset)),
         ("timestamp_utc", Val::Text(timestamp_utc.into())),
-        ("event_bytes", Val::Int((xml.len() * 2) as i64)),
+        ("event_bytes", Val::Int(xml.encode_utf16().count() as i64 * 2)),
         ("event_xml", Val::Text(xml.into())),
     ])
 }

@@ -23,7 +23,7 @@ use crate::{database_identity, instance, sources};
 use culprit_model::coverage::UnreadLog;
 use culprit_model::plan::{NativeLogLimits, digest};
 use culprit_model::time::{ObservationBounds, canonical_time};
-use culprit_model::{Error, ErrorCode, MeasurementScope, Result, SharedResourceKind, t};
+use culprit_model::{Error, ErrorCode, MeasurementScope, Result, SharedResourceKind, UtcInstant, t};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DefinitionContentKind,
     RecipePurpose, SourcePartition, recipes::RecipeSubject,
@@ -41,6 +41,8 @@ const MAX_DATABASE_MEMORY_KIB: i64 = 1_024;
 const MAX_DATABASE_EVENTS: usize = 256;
 const MAX_DATABASE_RING_BYTES: i64 = 4 * 1024 * 1024;
 const MAX_SOURCE_QUERIES: u32 = 8;
+/// The text of 100 events with statements of 8 KB, or all that the session of a database keeps in its memory.
+const MAX_ANSWER_BYTES: u32 = 3 * 1024 * 1024;
 pub const DATABASE_SESSION: &str = "culprit_events";
 
 /// The failures of a whole server, from the files of the event session that SQL Server always runs.
@@ -51,7 +53,7 @@ pub struct DatabaseNativeFailures;
 impl DeclaredRecipe for NativeFailures {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.native-failures"),
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: INSTANCE_RESOURCE_EDITIONS,
@@ -86,7 +88,7 @@ impl OwnRead for NativeFailures {
 impl DeclaredRecipe for DatabaseNativeFailures {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.database-native-failures"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
@@ -233,10 +235,13 @@ SELECT (SELECT COUNT(*) FROM @events) AS found,@first AS path,CONVERT(varchar(40
     )
 }
 
-/// The text of the newest events, of which [`newest_events_sql`] left few. Many events share one millisecond, so without an
-/// order the newest could be the ones that don't fit. A table with a key keeps them in that order, because a sort waits
-/// for query memory: 1.6 MB here, and 35 MB of tempdb for all of 5,000 errors. SQL Server finds nothing when it compares
-/// `timestamp_utc` itself, but compares the result of DATEADD.
+/// The text of the newest events, of which [`newest_events_sql`] left few, as long as there is room for it. Many events
+/// share one millisecond, so without an order the newest could be the ones that don't fit. A table with a key keeps them
+/// in that order, because a sort waits for query memory: 1.6 MB here, and 35 MB of tempdb for all of 5,000 errors. SQL
+/// Server finds nothing when it compares `timestamp_utc` itself, but compares the result of DATEADD.
+///
+/// The first event without room ends the list, because the older ones behind it would hide that it's missing. One that is
+/// too large for every answer takes no room, so it doesn't end it.
 pub fn system_health_events_sql() -> String {
     let after =
         "f.path,NULL,CASE WHEN f.path=@P4 AND @P5>=0 THEN f.path END,CASE WHEN f.path=@P4 AND @P5>=0 THEN @P5 END";
@@ -253,7 +258,8 @@ FROM @files f CROSS APPLY({events}) x
 WHERE f.path>=@P4 AND (@P6=N'' OR DATEADD(nanosecond,0,x.timestamp_utc)>=CONVERT(datetime2(7),@P6))
 OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
 SELECT TOP (@P1) /* culprit */
- f.file_name,f.file_offset,CONVERT(varchar(40),f.timestamp_utc,127)+'Z' AS timestamp_utc,f.event_bytes,f.event_xml
+ f.file_name,f.file_offset,CONVERT(varchar(40),f.timestamp_utc,127)+'Z' AS timestamp_utc,f.event_bytes,
+ CASE WHEN SUM(ISNULL(DATALENGTH(f.event_xml),0)) OVER(ORDER BY f.timestamp_utc DESC,f.event DESC ROWS UNBOUNDED PRECEDING)<=@P8 THEN f.event_xml END AS event_xml
 FROM @found f ORDER BY f.timestamp_utc DESC OPTION(MAXDOP 1)"#
     )
 }
@@ -282,6 +288,27 @@ WHERE c.name=@P1 AND target.name=N'ring_buffer' AND target.package=N'package0'
 OPTION(MAXDOP 1)"#;
 
 pub const PLATFORM_EDITION: &str = "SELECT /* culprit */ CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition";
+
+/// What one answer with failures may hold.
+#[derive(Clone, Copy)]
+pub struct Room {
+    events: usize,
+    /// All texts together, as SQL Server counts them.
+    text_bytes: i64,
+}
+
+impl Room {
+    pub fn of(budget: &CollectionBudget) -> Self {
+        let events = MAX_EVENT_ROWS.min(budget.max_snapshot_rows as usize);
+        // One event more shows that there are older ones.
+        Self { events, text_bytes: event_files::text_bytes(budget.page_bytes, events + 1).into() }
+    }
+
+    /// The largest event that ever fits.
+    fn largest(self) -> i64 {
+        self.text_bytes.min(MAX_EVENT_XML_BYTES)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct XelEventBatch {
@@ -390,11 +417,8 @@ impl SystemHealthEventTarget {
     }
 
     /// The newest events with their text, and what of the files wasn't read.
-    async fn newest<R: SqlServerSession>(
-        &self,
-        io: &mut R,
-        most: usize,
-    ) -> Result<(Vec<NativeRow>, Option<UnreadLog>)> {
+    async fn newest<R: SqlServerSession>(&self, io: &mut R, room: Room) -> Result<(Vec<NativeRow>, Option<UnreadLog>)> {
+        let most = room.events + 1;
         let (folder, name) = event_files::folder_and_name(&self.pattern);
         let mut parameters = vec![
             SqlParameter::Integer(most as i64),
@@ -418,19 +442,19 @@ impl SystemHealthEventTarget {
             SqlParameter::Text(text(border, "path")?),
             SqlParameter::Integer(optional_integer(border, "buffer_before")?.unwrap_or(-1)),
             SqlParameter::Text(optional_text(border, "oldest")?.unwrap_or_default()),
-            SqlParameter::Integer(MAX_EVENT_XML_BYTES),
+            SqlParameter::Integer(room.largest()),
+            SqlParameter::Integer(room.text_bytes),
         ]);
         let rows = io.query(&system_health_events_sql(), parameters, most).await.map_err(source_error)?;
         Ok((rows, unread))
     }
 
-    /// The newest failures, of which it keeps at most `limit`.
-    pub async fn failures<R: SqlServerSession>(&self, io: &mut R, limit: usize) -> Result<XelEventBatch> {
-        let limit = limit.min(MAX_EVENT_ROWS);
-        if limit == 0 {
+    /// The newest failures that fit.
+    pub async fn failures<R: SqlServerSession>(&self, io: &mut R, room: Room) -> Result<XelEventBatch> {
+        if room.events == 0 {
             return Err(CollectionStop::RowLimit.error());
         }
-        let (rows, mut unread) = self.newest(io, limit + 1).await?;
+        let (rows, mut unread) = self.newest(io, room).await?;
         let mut rows = rows
             .into_iter()
             .map(|row| {
@@ -438,34 +462,30 @@ impl SystemHealthEventTarget {
                 if file_name.is_empty() || file_offset < 0 {
                     return Err(invalid_data());
                 }
-                Ok(((file_name, file_offset), canonical_time(&text(&row, "timestamp_utc")?)?, row))
+                let at = UtcInstant::parse(&text(&row, "timestamp_utc")?)?;
+                Ok((at, (file_name, file_offset), Text::of(&row, room.largest())?))
             })
             .collect::<Result<Vec<_>>>()?;
-        // The newest events come first here, and the one too many is the oldest.
-        rows.sort_by(|(left, left_at, _), (right, right_at, _)| (right, right_at).cmp(&(left, left_at)));
-        let left_out = !rows.split_off(rows.len().min(limit)).is_empty();
+        // The server cuts its list by time, so the one too many is the oldest.
+        rows.sort_by(|(left_at, left, _), (right_at, right, _)| (right_at, right).cmp(&(left_at, left)));
+        let without_room = rows.iter().position(|(.., text)| matches!(text, Text::NoRoom)).unwrap_or(rows.len());
+        let left_out = !rows.split_off(without_room.min(room.events)).is_empty();
         rows.reverse();
         if left_out {
-            unread = rows.first().map(|(_, time, _)| UnreadLog::Before { time: time.clone() });
+            // If not even the newest one is there, the list isn't empty but unknown.
+            let (oldest, ..) = rows.first().ok_or_else(|| CollectionStop::ByteLimit.error())?;
+            unread = Some(UnreadLog::Before { time: oldest.canonical() });
         }
 
         let mut observations = Vec::new();
         let mut has_row_gap = false;
-        for (_, row_timestamp_utc, row) in &rows {
-            let event_bytes = optional_integer(row, "event_bytes")?.ok_or_else(invalid_data)?;
-            if event_bytes < 0 {
-                return Err(invalid_data());
-            }
-            if event_bytes > MAX_EVENT_XML_BYTES {
-                has_row_gap = true;
-                continue;
-            }
-            let Some(xml) = optional_text(row, "event_xml")? else {
+        for (at, _, text) in &rows {
+            let Text::Read(xml) = text else {
                 has_row_gap = true;
                 continue;
             };
             let position = crate::row::narrow::<u32>(observations.len())?;
-            match decode_single_event(&xml, Some(row_timestamp_utc), position) {
+            match decode_single_event(xml, Some(&at.canonical()), position) {
                 Some(observation) => observations.push(observation),
                 None => has_row_gap = true,
             }
@@ -476,13 +496,36 @@ impl SystemHealthEventTarget {
     }
 }
 
+/// What the server sent of one event.
+enum Text {
+    Read(String),
+    /// The newer events before it filled the answer.
+    NoRoom,
+    /// It fits into no answer at all.
+    TooLarge,
+}
+
+impl Text {
+    fn of(row: &NativeRow, largest: i64) -> Result<Self> {
+        let bytes = integer(row, "event_bytes")?;
+        if bytes < 0 {
+            return Err(invalid_data());
+        }
+        Ok(match optional_text(row, "event_xml")? {
+            _ if bytes > largest => Self::TooLarge,
+            Some(xml) => Self::Read(xml),
+            None => Self::NoRoom,
+        })
+    }
+}
+
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: MAX_EVENT_ROWS as u32,
         max_snapshot_rows: MAX_EVENT_ROWS as u32,
         max_queries: MAX_SOURCE_QUERIES,
         max_pages: 16,
-        page_bytes: 1024 * 1024,
+        page_bytes: MAX_ANSWER_BYTES,
         total_bytes: 8 * 1024 * 1024,
         statement_timeout_ms: 1_000,
         total_timeout_ms: 5_000,
@@ -498,7 +541,7 @@ enum VerifiedOwner {
 /// A held authority is established only by the latest completed observation.
 pub struct Capture {
     subject: CollectionSubject,
-    limit: usize,
+    room: Room,
     host: String,
     port: u16,
     state: Option<VerifiedOwner>,
@@ -518,8 +561,7 @@ impl FrozenRequest for NativeFailuresRequest {
                 if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance => {}
             _ => return Err(unsupported()),
         }
-        let limit = MAX_EVENT_ROWS.min(budget.max_snapshot_rows as usize);
-        Ok(Capture { subject, limit, host, port, state: None })
+        Ok(Capture { subject, room: Room::of(&budget), host, port, state: None })
     }
 }
 
@@ -543,7 +585,7 @@ impl crate::session::FrozenDeclaration for Capture {
                 if ObservationBounds::new(&at, target.observed_at()).is_none() {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                let batch = target.failures(io, self.limit).await?;
+                let batch = target.failures(io, self.room).await?;
                 let epoch = target.capture_epoch(&instance)?;
                 let frame = ExtendedEventsFrame {
                     partition: SourcePartition::InstanceLocal {
@@ -566,7 +608,7 @@ impl crate::session::FrozenDeclaration for Capture {
                     return Err(Error::new(ErrorCode::Unsupported, t!("collection.azure_sql_only")));
                 }
                 let database = database_identity::read_azure(io).await?;
-                let captured = read_database_session(io, &database, &self.host, self.port, self.limit).await?;
+                let captured = read_database_session(io, &database, &self.host, self.port, self.room).await?;
                 self.state = Some(VerifiedOwner::DatabaseSession {
                     database,
                     session_id: captured.session_id,
@@ -615,10 +657,9 @@ pub async fn read_database_session<R: SqlServerSession>(
     database: &crate::database_identity::DatabaseAuthority,
     host: &str,
     port: u16,
-    limit: usize,
+    room: Room,
 ) -> Result<DatabaseCapture> {
-    let limit = limit.min(MAX_EVENT_ROWS);
-    if limit == 0 {
+    if room.events == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
     let rows = io
@@ -673,18 +714,24 @@ pub async fn read_database_session<R: SqlServerSession>(
         xml.as_bytes(),
         NativeLogLimits {
             input_bytes: MAX_DATABASE_RING_BYTES as usize,
-            records: limit,
+            records: MAX_DATABASE_EVENTS,
             record_bytes: MAX_EVENT_XML_BYTES as usize,
             field_bytes: 64 * 1024,
         },
     )
     .map_err(|_| invalid_data())?;
     let mut observations = parsed.records;
+    observations.sort_by_cached_key(|event| event.timestamp_utc.as_deref().and_then(|at| UtcInstant::parse(at).ok()));
+    let left_out = observations.len().saturating_sub(room.events);
+    observations.drain(..left_out);
+    let oldest = observations.first().and_then(|event| event.timestamp_utc.clone());
+    let unread = oldest.filter(|_| left_out > 0).map(|time| UnreadLog::Before { time });
     for (position, row) in observations.iter_mut().enumerate() {
         row.position = crate::row::narrow::<u32>(position)?;
     }
     let complete_scope = parsed.stopped.is_none()
         && parsed.issues.is_empty()
+        && left_out == 0
         && has_error_reported
         && has_attention
         && has_deadlock_report
@@ -702,7 +749,7 @@ pub async fn read_database_session<R: SqlServerSession>(
             observed_until,
             observations,
             complete_scope,
-            unread: None,
+            unread,
         },
         session_id,
         generation,
@@ -714,11 +761,12 @@ pub async fn collect_staged<R: SqlServerSession>(
     host: &str,
     port: u16,
 ) -> Result<(MssqlExtendedEventsSnapshot, bool, Option<UnreadLog>)> {
+    let room = Room::of(&bounded_budget(&CollectionBudget::default()));
     // The edition comes with the server. A statement of its own would be one more than this source may send.
     let platform = instance::observe(io).await?;
     if platform.edition == ENGINE_EDITION_AZURE_SQL_DATABASE {
         let before = database_identity::read_azure(io).await?;
-        let captured = read_database_session(io, &before, host, port, MAX_EVENT_ROWS).await?;
+        let captured = read_database_session(io, &before, host, port, room).await?;
         let after = database_identity::read_azure(io).await?;
         if before != after {
             return Err(CollectionStop::SourceChanged.error());
@@ -733,7 +781,7 @@ pub async fn collect_staged<R: SqlServerSession>(
         if !snapshot.is_valid() {
             return Err(invalid_data());
         }
-        return Ok((snapshot, captured.frame.complete_scope, None));
+        return Ok((snapshot, captured.frame.complete_scope, captured.frame.unread));
     }
     let before_instance = platform.context(io).await?.ok_or_else(unsupported)?;
     let observed_from = platform.observed_at;
@@ -741,7 +789,7 @@ pub async fn collect_staged<R: SqlServerSession>(
         return Err(unsupported());
     }
     let before_target = SystemHealthEventTarget::read(io).await?;
-    let batch = before_target.failures(io, MAX_EVENT_ROWS).await?;
+    let batch = before_target.failures(io, room).await?;
     let after_target = SystemHealthEventTarget::read(io).await?;
     let (after_instance, observed_until) = instance::read(io).await?;
     if before_instance != after_instance
