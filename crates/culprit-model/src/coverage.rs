@@ -1759,14 +1759,6 @@ impl StateSourceCoverage {
         self
     }
 
-    /// The time since when this capture has every entry of a log that it didn't read to its beginning.
-    pub fn read_back_to(&self) -> Option<&str> {
-        match self.unread_log.as_ref()? {
-            UnreadLog::Before { time } => Some(time),
-            UnreadLog::BeforeOnTheServersClock { .. } | UnreadLog::NewestFile { .. } => None,
-        }
-    }
-
     /// What `error` says about the answer that kept this source from being read.
     pub fn with_refused_answer(mut self, error: &Error) -> Self {
         self.refused = error.refused_answer().cloned();

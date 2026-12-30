@@ -1,7 +1,7 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
     DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EarlierIncident, EndedStatement, EpisodeHistory,
-    FailedWork, GroupReport, HistoryOf, Miss, NativeAnswer, Often, OriginalGroups, Recorded, Recurrence,
+    FailedWork, GroupReport, HistoryOf, Miss, MomentTime, NativeAnswer, Often, OriginalGroups, Recorded, Recurrence,
     RevisionEpisode, RevisionSignal, Seldom, StatementRecurrence, history::episode_id, moments, recorded::Parted,
     recurrence, runs::Runs,
 };
@@ -417,7 +417,7 @@ where
         key: &str,
         signal: &Episode::Signal,
         (opens_a_case, often): (bool, Option<Often>),
-        (runs, read_back_to): (Runs<'_>, Option<&UtcInstant>),
+        (runs, read_back_to): (Runs<'_>, Option<&MomentTime>),
         report: DiagnosticReport<Verdict, Native>,
     ) -> Result<()>
     where

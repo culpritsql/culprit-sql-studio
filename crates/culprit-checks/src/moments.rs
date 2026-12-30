@@ -20,7 +20,13 @@ pub fn happened(moments: &Moments) -> Vec<Message> {
         (_, None) => message!("incident.moment.undated", times = times),
         (_, Some(at)) if times == 1 => message!("incident.moment.once", clock = clock(at), at = time(at)),
         (Some(first), Some(last)) if moments.read_back_to.is_some() => {
-            message!("incident.moment.again_at_least", times = times, first = time(first), last = time(last))
+            message!(
+                "incident.moment.again_at_least",
+                clock = clock(last),
+                times = times,
+                first = time(first),
+                last = time(last)
+            )
         }
         (Some(first), Some(last)) => {
             message!(
@@ -43,7 +49,7 @@ pub fn happened(moments: &Moments) -> Vec<Message> {
         None => message!("incident.moment.before_undated"),
     });
     let since = moments.read_back_to.as_ref();
-    let more = since.map(|since| message!("incident.moment.read_back_to", since = timestamp(since)));
+    let more = since.map(|since| message!("incident.moment.read_back_to", clock = clock(since), since = time(since)));
     let gap = moments.has_gap.then(|| message!("incident.moment.gap"));
     [sentence].into_iter().chain(more).chain(gap).chain(earlier).collect()
 }
@@ -60,7 +66,7 @@ pub fn listed(moments: &Moments) -> Message {
             )
         }
         Some(at) if moments.times > 1 && moments.read_back_to.is_some() => {
-            message!("incident.moment.listed_at_least", times = moments.times, at = time(at))
+            message!("incident.moment.listed_at_least", clock = clock(at), times = moments.times, at = time(at))
         }
         Some(at) => message!("incident.moment.listed", clock = clock(at), times = moments.times, at = time(at)),
         None => message!("incident.moment.listed_undated", times = moments.times),
@@ -215,7 +221,7 @@ mod tests {
     #[test]
     fn a_count_from_a_part_of_the_log_never_looks_complete() {
         let (first, last) = (at("2026-10-01T11:03:00Z"), at("2026-10-01T11:09:00Z"));
-        let since = UtcInstant::parse("2026-10-01T11:03:00Z").ok();
+        let since = UtcInstant::parse("2026-10-01T11:03:00Z").ok().map(MomentTime::Utc);
         let part = Moments { times: 128, first, last: last.clone(), has_gap: false, read_back_to: since, before: None };
         assert_eq!(
             happened(&part).iter().map(Message::render).collect::<Vec<_>>(),
@@ -225,7 +231,7 @@ mod tests {
             ]
         );
         assert_eq!(listed(&part).render(), "Happened at least 128 times, the last one 2026-10-01T11:09:00Z.");
-        let once = Moments { times: 1, first: last, ..part };
+        let once = Moments { times: 1, first: last, ..part.clone() };
         assert_eq!(
             happened(&once).iter().map(Message::render).collect::<Vec<_>>(),
             [
@@ -234,6 +240,21 @@ mod tests {
             ]
         );
         assert_eq!(listed(&once).render(), "Happened 2026-10-01T11:09:00Z.");
+        // This server doesn't say in which time zone it is.
+        let of_server = |time| Moment::on_the_servers_clock(Some(time));
+        let (first, last) = (of_server("2026-10-01T11:03:00.003"), of_server("2026-10-01T11:09:00.007"));
+        let part = Moments { read_back_to: first.at.clone(), times: 128, first, last, ..part };
+        assert_eq!(
+            happened(&part).iter().map(Message::render).collect::<Vec<_>>(),
+            [
+                "This happened at least 128 times between 2026-10-01T11:03:00.003 and 2026-10-01T11:09:00.007 on the server's clock. It was over at once each time.",
+                "The log was read back only to 2026-10-01T11:03:00.003 on the server's clock, so it may have happened more often before that."
+            ]
+        );
+        assert_eq!(
+            listed(&part).render(),
+            "Happened at least 128 times, the last one 2026-10-01T11:09:00.007 on the server's clock."
+        );
     }
 
     #[test]

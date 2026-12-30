@@ -85,6 +85,31 @@ fn a_time_that_the_server_still_lists_says_nothing_new_and_a_later_one_counts_on
     assert!(empty.revisions.is_empty() && empty.refusals.is_empty());
 }
 
+/// The server keeps more of them than one read takes, and it doesn't say in which time zone.
+#[test]
+fn a_list_that_is_cut_on_the_servers_clock_never_looks_complete() {
+    use culprit_model::coverage::UnreadLog;
+    let last = "2020-01-01T11:00:00.003";
+    let cut_at = |time: &str, until: &str| {
+        let (mut source, rows) = out_of_memory(&[(0, last), (1, time)], until);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
+        let unread = UnreadLog::BeforeOnTheServersClock { time: time.into() };
+        snapshot.sources[0] = snapshot.sources[0].clone().with_unread_log(Some(unread));
+        (source, rows)
+    };
+    let (source, rows) = cut_at(FIRST, "2020-01-01T12:00:01Z");
+    let update = observe(&source, &rows, None, "cut");
+    let known = moments(only(&update));
+    assert_eq!((known.times, &known.read_back_to), (2, &Some(MomentTime::OfServer(FIRST.into()))));
+    let words: Vec<_> = culprit_checks::moments::happened(known).iter().map(|words| words.render()).collect();
+    assert!(words[0].starts_with("This happened at least 2 times between "), "{words:?}");
+    assert!(words[1].contains(FIRST) && words[1].contains("on the server's clock"), "{words:?}");
+    // The next read goes back to one that is known.
+    let (source, rows) = cut_at(last, "2020-01-01T12:05:01Z");
+    let same = observe(&source, &rows, Some(&update.checkpoint), "cut-at-a-known-one");
+    assert!(same.revisions.is_empty() && same.refusals.is_empty());
+}
+
 #[test]
 fn a_first_read_that_shows_several_times_is_one_incident() {
     let last = "2020-01-01T11:00:00.003";
@@ -253,7 +278,10 @@ fn at_minute(minute: u32) -> String {
 #[test]
 fn a_flood_between_two_reads_counts_only_what_was_read_and_says_that_older_ones_may_be_missing() {
     let said = |episode: &DiagnosticEpisode| {
-        let since = moments(episode).read_back_to.as_ref().map(|since| since.canonical());
+        let since = moments(episode).read_back_to.as_ref().map(|since| match since {
+            MomentTime::Utc(since) => since.canonical(),
+            other => panic!("this log has its times in UTC: {other:?}"),
+        });
         let words = culprit_checks::moments::happened(moments(episode));
         (moments(episode).times, since, words.iter().map(|words| words.render()).collect::<Vec<_>>().join(" "))
     };

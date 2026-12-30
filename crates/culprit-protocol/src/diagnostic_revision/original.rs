@@ -1,6 +1,6 @@
 //! A qualified native inventory describes recovery for every episode observed by the same collection.
 //! Event and history timestamps alone never prove that a current condition cleared.
-use super::{Comparison, EpisodeHistory, ReadLacks, RecoveryBasis, RevisionSignal};
+use super::{Comparison, EpisodeHistory, MomentTime, ReadLacks, RecoveryBasis, RevisionSignal};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticRecoveryProof, NativeRecordIdentity,
     StateSnapshotDescription,
@@ -40,7 +40,7 @@ impl OriginalAcquisition {
     }
 
     /// The time since when the read has every entry of a log, if it left out the older ones.
-    pub(super) fn read_back_to(&self, source: &str) -> Option<&UtcInstant> {
+    pub(super) fn read_back_to(&self, source: &str) -> Option<&MomentTime> {
         let Self::Snapshot(inventory) = self else { return None };
         inventory.read_back_to.get(source)
     }
@@ -69,7 +69,7 @@ pub struct RecoveryInventory {
     /// What the others lack that were read at all.
     partial: BTreeMap<String, ReadLacks>,
     /// Since when the logs are complete that are too long for one read.
-    read_back_to: BTreeMap<String, UtcInstant>,
+    read_back_to: BTreeMap<String, MomentTime>,
     declared: usize,
     healthy: HashMap<NativeRecordIdentity, DiagnosticEvidenceRef>,
     troubled: HashSet<NativeRecordIdentity>,
@@ -94,7 +94,7 @@ impl RecoveryInventory {
         let lacks = |coverage: &StateSourceCoverage| Some((coverage.source.clone(), ReadLacks::of_source(coverage)?));
         let partial = snapshot.sources.iter().filter_map(lacks).collect();
         let since = |coverage: &StateSourceCoverage| {
-            let since = UtcInstant::parse(coverage.read_back_to()?);
+            let since = MomentTime::read_back_to(coverage.unread_log.as_ref()?).transpose()?;
             Some(since.map(|since| (coverage.source.clone(), since)))
         };
         let read_back_to = snapshot.sources.iter().filter_map(since).collect::<Result<_>>()?;

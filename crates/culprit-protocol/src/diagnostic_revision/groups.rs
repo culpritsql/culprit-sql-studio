@@ -1,6 +1,6 @@
 //! The original stream fixes the primary row, peer order and lifetime of a grouped observation.
 use super::{
-    DiagnosticReport, EpisodeHistory, GoodRun, Miss, Moment, Often, OriginalAcquisition, RevisionEpisode,
+    DiagnosticReport, EpisodeHistory, GoodRun, Miss, Moment, MomentTime, Often, OriginalAcquisition, RevisionEpisode,
     RevisionSignal, WorkRow, history::observed_lifecycle, moments, runs::Work,
 };
 use crate::{
@@ -128,7 +128,7 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
     /// When it happened, the earliest first. Empty for everything that lasts.
     pub moments: &'a [Moment],
     /// Set when the read left out older entries of the log. It has every entry since then.
-    pub read_back_to: Option<&'a UtcInstant>,
+    pub read_back_to: Option<&'a MomentTime>,
     pub report: DiagnosticReport<Verdict, Native>,
 }
 
@@ -159,7 +159,7 @@ struct Group<Signal, Verdict> {
     crowd_in: Option<String>,
     sampled: Vec<Option<SampledWait>>,
     moments: Vec<Moment>,
-    read_back_to: Option<UtcInstant>,
+    read_back_to: Option<MomentTime>,
     compared_with: Option<DiagnosticEvidenceRef>,
 }
 

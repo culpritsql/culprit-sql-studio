@@ -52,10 +52,15 @@ test("what was over at once shows when it happened, and the time of Culprit's re
   expect(details).toContain(t("view.incident_history.field.first_read"));
   // Somebody who reads "2 times" takes it for all of them. The log was only read back to this time.
   expect(shown).toContain("Happened 2 times, the last one ");
-  entry.moments.read_back_to = "2020-01-01T03:12:00Z";
+  entry.moments.read_back_to = { clock: "utc", time: "2020-01-01T03:12:00Z" };
   expect(renderToStaticMarkup(<IncidentRevision entry={entry} />)).toContain("Happened at least 2 times, the last one ");
   entry.moments = { times: 2, first: at("2020-01-01T03:12:00Z"), last: { at: null, mark: "7" } };
   expect(renderToStaticMarkup(<IncidentRevision entry={entry} />)).toContain(t("incident.moment.listed_undated", { times: 2 }));
+  // This server doesn't say in which time zone it is.
+  const onItsClock = (time: string) => ({ at: { clock: "of-server" as const, time }, mark: time });
+  const oldest = onItsClock("2020-01-01T03:12:00.003");
+  entry.moments = { times: 128, first: oldest, last: onItsClock("2020-01-01T05:40:00.007"), read_back_to: oldest.at };
+  expect(renderToStaticMarkup(<IncidentRevision entry={entry} />)).toContain("Happened at least 128 times, the last one 2020-01-01T05:40:00.007 on the server");
   // The server only counts it, so the two reads around it are all that is known.
   const counted = (after: string, until: string) => ({ at: { clock: "between" as const, time: { after, until } }, mark: until });
   const [first, last] = [counted("2020-01-01T03:10:00Z", "2020-01-01T03:15:00Z"), counted("2020-01-01T05:40:00Z", "2020-01-01T05:45:00Z")];

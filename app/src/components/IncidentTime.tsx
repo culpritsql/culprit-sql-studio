@@ -18,11 +18,12 @@ export function IncidentTime({ entry }: { entry: Pick<IncidentHistoryEntry, "mom
 export function Happened({ moments: { times, last: { at }, read_back_to: since } }: { moments: Moments }) {
   if (at == null) return <span>{t("incident.moment.listed_undated", { times })}</span>;
   if (at.clock === "utc") {
-    if (times > 1 && since != null) return <TimedText message={key("incident.moment.listed_at_least")} times={{ at: at.time }} args={{ times }} />;
+    if (times > 1 && since != null) return <TimedText message={key("incident.moment.listed_at_least")} times={{ at: at.time }} args={{ clock: "utc", times }} />;
     return <TimedText message={key("incident.moment.listed")} times={{ at: at.time }} args={{ clock: "utc", times }} />;
   }
   if (at.clock === "between") {
     return <TimedText message={key("incident.moment.counted_listed")} times={at.time} args={{ times }} />;
   }
-  return <span>{t("incident.moment.listed", { clock: "server", times, at: at.time })}</span>;
+  const listed = times > 1 && since != null ? "incident.moment.listed_at_least" : "incident.moment.listed";
+  return <span>{t(key(listed), { clock: "server", times, at: at.time })}</span>;
 }

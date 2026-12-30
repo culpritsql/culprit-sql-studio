@@ -9,6 +9,7 @@ use crate::{
 use chrono::TimeDelta;
 use culprit_model::{
     UtcInstant,
+    coverage::UnreadLog,
     ids::valid_evidence_key,
     time::{Clock, parse_clock},
     valid_digest,
@@ -64,7 +65,7 @@ pub struct Moments {
     /// happened more often before this time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub read_back_to: Option<UtcInstant>,
+    pub read_back_to: Option<MomentTime>,
     /// It had happened before that, in an incident of its own. It is known when this one opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -79,6 +80,26 @@ pub struct Moments {
 pub struct EarlierMoments {
     pub id: String,
     pub last: Moment,
+}
+
+impl MomentTime {
+    /// Since when a read has every entry of a log, if it left out older ones and had time for the newest.
+    pub(super) fn read_back_to(unread: &UnreadLog) -> culprit_model::Result<Option<Self>> {
+        match unread {
+            UnreadLog::Before { time } => UtcInstant::parse(time).map(|time| Some(Self::Utc(time))),
+            UnreadLog::BeforeOnTheServersClock { time } => Ok(Some(Self::OfServer(time.clone()))),
+            UnreadLog::NewestFile { .. } => Ok(None),
+        }
+    }
+
+    /// The times of one log are all on the same clock.
+    fn is_no_later_than(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Utc(one), Self::Utc(other)) => one <= other,
+            (Self::OfServer(one), Self::OfServer(other)) => one <= other,
+            _ => false,
+        }
+    }
 }
 
 /// So far behind UTC is the last time zone. A local time without its zone can't be later than this many hours after the same
@@ -239,6 +260,7 @@ impl Moments {
     pub(crate) fn is_valid(&self) -> bool {
         self.first.is_valid()
             && self.last.is_valid()
+            && !matches!(&self.read_back_to, Some(MomentTime::OfServer(since)) if !is_clock(since))
             && self.before.as_ref().is_none_or(|before| {
                 valid_digest(&before.id) && before.last.is_valid() && before.last.mark < self.first.mark
             })
@@ -251,7 +273,8 @@ impl Moments {
 
     /// Whether the next revision can say this. Only a new sample shows that it happened again.
     pub(super) fn may_become(&self, next: &Self, seen_again: bool) -> bool {
-        let lacks_no_less = (!self.has_gap || next.has_gap) && self.read_back_to <= next.read_back_to;
+        let since = |known: &MomentTime| next.read_back_to.as_ref().is_some_and(|next| known.is_no_later_than(next));
+        let lacks_no_less = (!self.has_gap || next.has_gap) && self.read_back_to.as_ref().is_none_or(since);
         let same_so_far = self.first == next.first && self.before == next.before && lacks_no_less;
         let happened_again = self.times < next.times && self.last.mark < next.last.mark;
         let is_the_same = self == next;
@@ -289,7 +312,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     }
 
     /// The log was read back only to `since`, and nothing in it was known.
-    pub(super) fn may_have_happened_before(&mut self, since: &UtcInstant) {
+    pub(super) fn may_have_happened_before(&mut self, since: &MomentTime) {
         if let Some(moments) = &mut self.moments {
             moments.read_back_to = Some(since.clone());
         }
