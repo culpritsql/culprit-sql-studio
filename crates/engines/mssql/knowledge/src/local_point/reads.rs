@@ -34,7 +34,6 @@ async fn suspect_pages<R: SqlServerSession>(
     let generation = reader.connection_generation();
     owner.require_server()?;
     if !owner.is_qualified()
-        || owner.activity.writable != Some(true)
         || generation.is_none_or(|generation| generation == 0)
         || generation != owner.connection_generation()
     {
@@ -46,7 +45,6 @@ async fn suspect_pages<R: SqlServerSession>(
         || point.row.native_database_id != owner.database_id
         || point.row.database != owner.activity.database.database
         || point.row.database_writable != owner.activity.writable
-        || point.row.database_writable != Some(true)
         || ObservationBounds::new(&owner.activity.at, point.observed_at.as_str()).is_none()
     {
         return Err(CollectionStop::SourceChanged.error());
@@ -109,12 +107,10 @@ impl DatabasePoint for LocalPoint {
         observed: &ObservedDatabase,
         (native_database, coverage, sample): Self::Rows,
     ) -> Result<Self::Frame> {
+        let (from, until) = (&observed.window.observed_from, &observed.window.observed_until);
         let context = NativeReadContext {
-            target: observed.owner.target(),
-            partition: observed.owner.partition()?,
-            observed_from: observed.window.observed_from.as_str().to_owned(),
-            observed_until: observed.window.observed_until.as_str().to_owned(),
-            database_writable: Some(true),
+            observed_from: from.as_str().to_owned(),
+            ..observed.owner.read_context(from.as_str(), until.as_str())?
         };
         Ok(LocalPointFrame { context, native_database, coverage, sample })
     }

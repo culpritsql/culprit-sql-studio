@@ -25,10 +25,7 @@ fn validate_native(owner: &Context) -> Result<()> {
     }
     owner.require_server()?;
     owner.require_other_logins()?;
-    if !owner.is_qualified() {
-        return Err(CollectionStop::SourceUnavailable.error());
-    }
-    Ok(())
+    owner.require_run()
 }
 impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn read_readable_secondary_recovery(

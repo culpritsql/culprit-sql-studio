@@ -286,7 +286,8 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
     let result = read.receipt(focus.clone(), selected.chain);
     let culprit_protocol::activity::ActivityFrame { context, snapshot, rows } = read.frame;
     if request.budget.max_snapshot_rows != read.closure.max_participants
-        || snapshot.epoch.as_deref() != Some(focus.epoch.as_str())
+        || focus.epoch.is_none()
+        || snapshot.epoch != focus.epoch
     {
         return Err(CollectionStop::SourceChanged.error());
     }

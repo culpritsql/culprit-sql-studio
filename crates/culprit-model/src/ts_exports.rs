@@ -121,6 +121,7 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::coverage::UnlistedReservations::export(&config)?;
     crate::coverage::UnreadLockWaits::export(&config)?;
     crate::error::UnplacedAnswer::export(&config)?;
+    crate::coverage::HiddenStart::export(&config)?;
     crate::coverage::MissingRight::export(&config)?;
     crate::coverage::ClosedSource::export(&config)?;
     crate::coverage::ClosedSources::export(&config)?;
@@ -483,6 +484,7 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::refinement::RefinementDecision::export(&config)?;
     crate::refinement::RefinementOutcome::export(&config)?;
     crate::refinement::BeforeFix::export(&config)?;
+    crate::refinement::WhereToChange::export(&config)?;
     crate::refinement::HistoryBasis::export(&config)?;
     crate::refinement::FixWithholdingBasis::export(&config)?;
     crate::refinement::PresentationAspect::export(&config)?;

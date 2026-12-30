@@ -8,6 +8,7 @@
 use super::{Blocker, Presence, RequestNumber, Roster, SeenRequest, SeenSession, SessionNumber};
 use crate::activity::reads::session_context::RESERVED_PAGES;
 use crate::activity::waits::is_execution_grant_wait;
+use crate::replication::recovery::is_redo;
 use crate::row::{NativeRow, Val, invalid_data, optional_counter, optional_signed_integer, optional_text};
 use crate::sql_time::native_time;
 use culprit_model::{ActivityScopeBasis, Result};
@@ -133,12 +134,13 @@ impl Roster {
     fn in_scope(&self) -> InScope<'_> {
         let blockers: BTreeSet<_> =
             self.requests.values().flatten().filter_map(|request| request.waits_for.session()).collect();
-        let here = self.sessions.keys().flat_map(|session| self.requests_here(*session));
+        let everybody = || self.sessions.values().chain(self.held_up_by_users.values());
+        let here = everybody().flat_map(|session| self.requests_here(session.number));
         let blockers_here: BTreeSet<_> = here.filter_map(|request| request.waits_for.session()).collect();
         let with_memory = self.with_awaited_memory();
         let (mut waiting, mut running, mut idle_in_transaction) = (0, 0, 0);
         let mut actors = Vec::new();
-        for session in self.sessions.values() {
+        for session in everybody() {
             let transaction = self.transaction(session.number);
             let since = transaction.and_then(|open| open.began_without_offset.as_deref());
             let place = |matters, lasts: Option<i64>, request: Option<&SeenRequest>| {
@@ -172,8 +174,9 @@ impl Roster {
                 let request = Some(request);
                 actors.push((place(matters, lasts, request), Actor { session, request, scope }));
             }
+            let is_idle = !runs_here && session.login.is_some();
             let idle_scope = || self.idle_scope(session, blockers_here.contains(&session.number));
-            let Some(scope) = (!runs_here).then(idle_scope).flatten() else { continue };
+            let Some(scope) = is_idle.then(idle_scope).flatten() else { continue };
             idle_in_transaction += u32::from(transaction.is_some() || session.open_transactions > 0);
             let matters = if session.open_transactions > 0 { Matters::HasATransaction } else { Matters::Nothing };
             actors.push((place(matters, None, None), Actor { session, request: None, scope }));
@@ -256,12 +259,15 @@ impl Chosen<'_> {
 
     /// One row for each of these sessions, from the answer to the second statement.
     pub fn rows(&self, answer: &[NativeRow]) -> Result<Vec<(NativeRow, Presence)>> {
-        let details = Details::of(answer, self.roster.own_database)?;
+        let details = Details::read(answer, self.roster.own_database)?;
         let (mut rows, mut known) = (Vec::with_capacity(self.actors.len()), BTreeSet::new());
         for actor in &self.actors {
-            let session = (actor.session.number.to_string(), actor.session.login.clone());
-            let same_session = details.by_session.get(&session).map_or(&[][..], Vec::as_slice);
-            let (row, presence) = self.row(actor, same_session, &details)?;
+            let same_session = details.of(actor.session);
+            // SQL Server has more work of its own that waits for a moment, and that is nobody's trouble.
+            if actor.session.login.is_none() && !actor.is_redo_in(&same_session)? {
+                continue;
+            }
+            let (row, presence) = self.row(actor, &same_session, &details)?;
             // If a session has ended, none of its requests can be proven any more. It is still there only once.
             if known.insert((actor.session.number, optional_counter(&row, "request_id")?)) {
                 rows.push((row, presence));
@@ -293,7 +299,8 @@ impl Chosen<'_> {
         for row in same_session {
             if actor.is_in(row)? {
                 presence.connection = roster.connections.of(session.number);
-                return Ok((with_memory((*row).clone(), actor.request), presence));
+                let row = if session.login.is_none() { without_duration(row) } else { (*row).clone() };
+                return Ok((with_memory(row, actor.request), presence));
             }
         }
         presence.moved_on = true;
@@ -340,7 +347,7 @@ impl Chosen<'_> {
         let name_of = |database| details.databases.get(&database).cloned().unwrap_or(Val::Null);
         let mut seen = BTreeMap::from([
             ("session_id", Val::Int(session.number.into())),
-            ("session_generation", words(&session.login)),
+            ("session_generation", session.login.as_deref().map_or(Val::Null, words)),
             ("open_transaction_count", Val::Int(session.open_transactions)),
             ("state", words(request.map_or(&session.state, |request| &request.state))),
             ("session_context_collected", Val::Int(1)),
@@ -361,7 +368,7 @@ impl Chosen<'_> {
                 seen.extend([("wait_type", words(wait)), ("wait_ms", Val::Int(request.wait_ms))]);
             }
             if let Some(blocker) = request.waits_for.session().and_then(|number| self.roster.sessions.get(&number)) {
-                seen.insert("blocker_generation", words(&blocker.login));
+                seen.insert("blocker_generation", blocker.login.as_deref().map_or(Val::Null, words));
             }
         }
         let mut of_the_session = false;
@@ -379,6 +386,11 @@ fn with_memory(row: NativeRow, request: Option<&SeenRequest>) -> NativeRow {
     row.with(RESERVED_PAGES, request.and_then(|request| request.reserved_pages).map_or(Val::Null, Val::Int))
 }
 
+/// The redo runs as long as its database is there. So the time since its start doesn't say that anything takes long.
+fn without_duration(row: &NativeRow) -> NativeRow {
+    row.clone().with("elapsed_ms", Val::Null)
+}
+
 fn waits_for_somebody(session: SessionNumber, row: &NativeRow) -> Result<bool> {
     let blocker = optional_signed_integer(row, "blocking_session_id")?.unwrap_or(0);
     Ok(Blocker::of(session, blocker).holds_up(optional_text(row, "wait_type")?.as_deref()))
@@ -389,13 +401,13 @@ struct Details<'a> {
     /// The server answers with a row even if none of the sessions is left.
     template: &'a NativeRow,
     /// By the number and the login time.
-    by_session: BTreeMap<(String, String), Vec<&'a NativeRow>>,
+    by_session: BTreeMap<(SessionNumber, String), Vec<&'a NativeRow>>,
     /// The names of the databases that the answer mentions.
     databases: BTreeMap<i64, Val>,
 }
 
 impl<'a> Details<'a> {
-    fn of(answer: &'a [NativeRow], own_database: i64) -> Result<Self> {
+    fn read(answer: &'a [NativeRow], own_database: i64) -> Result<Self> {
         let template = answer.first().ok_or_else(invalid_data)?;
         let own_name = template.get("database_name").cloned().unwrap_or(Val::Null);
         let mut databases = BTreeMap::from([(own_database, own_name)]);
@@ -403,6 +415,7 @@ impl<'a> Details<'a> {
         for row in answer {
             let session = (optional_counter(row, "session_id")?, optional_text(row, "session_generation")?);
             let (Some(number), Some(login)) = session else { continue };
+            let number = number.parse().map_err(|_| invalid_data())?;
             by_session.entry((number, native_time(&login)?)).or_default().push(row);
             if let (Some(Val::Int(id)), Some(name)) = (row.get("session_database_id"), row.get("session_database_name"))
             {
@@ -410,6 +423,17 @@ impl<'a> Details<'a> {
             }
         }
         Ok(Self { template, by_session, databases })
+    }
+
+    /// The rows of the same login. Nobody knows the login of a session of SQL Server itself, and nobody else gets its
+    /// number.
+    fn of(&self, session: &SeenSession) -> Vec<&'a NativeRow> {
+        let is_the_same = |(number, login): &(SessionNumber, String)| {
+            *number == session.number && session.login.as_ref().is_none_or(|known| known == login)
+        };
+        let from = (session.number, session.login.clone().unwrap_or_default());
+        let rows = self.by_session.range(from..).take_while(|(known, _)| is_the_same(known));
+        rows.flat_map(|(_, rows)| rows).copied().collect()
     }
 }
 
@@ -420,6 +444,15 @@ impl Actor<'_> {
         let Some(request) = self.request else { return Ok(id.is_none()) };
         let started = optional_text(row, "request_generation")?.map(|at| native_time(&at)).transpose()?;
         Ok(id == Some(request.id.to_string()) && started.as_deref() == Some(&request.started))
+    }
+
+    fn is_redo_in(&self, rows: &[&NativeRow]) -> Result<bool> {
+        for row in rows {
+            if self.is_in(row)? && optional_text(row, "command")?.as_deref().is_some_and(is_redo) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

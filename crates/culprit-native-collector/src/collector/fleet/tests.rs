@@ -1,6 +1,11 @@
 use super::*;
 use crate::collector::fleet::{schedule::Job, test_support::*, work::Checkpoint};
-use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
+use culprit_model::{
+    CaptureIdentity,
+    coverage::{SourceFailure, StateSourceCoverage},
+    error_detail::CollectionStop,
+    plan::digest,
+};
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, FleetWork, SourceWorkState, TelemetryRange};
 use tokio_util::sync::CancellationToken;
 mod always_busy;
@@ -32,10 +37,18 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
         ),
         (vec![StateSourceCoverage::not_applicable("native".into())], SourceState::NotApplicable),
         (vec![StateSourceCoverage::observed("native".into(), 0, false)], SourceState::Partial),
+        (
+            vec![
+                StateSourceCoverage::observed("native".into(), 0, false)
+                    .with_failure(Some(SourceFailure::missing(&["SEE THE REST"]))),
+            ],
+            SourceState::Partial,
+        ),
         (vec![StateSourceCoverage::collected("native".into(), 0)], SourceState::Empty),
         (vec![StateSourceCoverage::collected("native".into(), 1)], SourceState::Collected),
     ] {
-        let unavailable = if expected == SourceState::Unavailable { sources.clone() } else { vec![] };
+        let is_named = expected == SourceState::Unavailable || sources[0].missing_right.is_some();
+        let unavailable = if is_named { sources.clone() } else { vec![] };
         *backend.state_sources.lock().unwrap() = Some(sources);
         let result = work::execute(
             &admitted(&backend),

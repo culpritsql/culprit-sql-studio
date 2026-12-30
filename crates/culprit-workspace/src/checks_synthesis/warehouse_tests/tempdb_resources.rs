@@ -241,7 +241,7 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
         input: basis_orig.original().clone(),
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: if revision.episode.retained_in_checkpoint() { vec![revision.episode.clone()] } else { vec![] },

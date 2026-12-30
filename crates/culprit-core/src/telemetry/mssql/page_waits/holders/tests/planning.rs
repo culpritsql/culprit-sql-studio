@@ -45,7 +45,7 @@ impl Scenario {
             source: focus.participant.source.clone(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-                epoch: Some(focus.participant.epoch.clone()),
+                epoch: focus.participant.epoch.clone(),
                 database_writable: Some(true),
                 observed_from: focus.participant.original_observed_at.clone(),
                 at: focus.participant.original_observed_at,

@@ -387,7 +387,8 @@ impl ActivitySnapshotDescription {
 
     pub fn is_valid(&self) -> bool {
         self.epoch.as_deref().is_none_or(identifier)
-            && (self.epoch.is_some() || !self.coverage.complete_scope)
+            && (self.epoch.is_some() || self.coverage.hidden_start.is_some() || !self.coverage.complete_scope)
+            && (self.epoch.is_none() || self.coverage.hidden_start.is_none())
             && ObservationBounds::new(&self.observed_from, &self.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.at))
             && self.coverage.is_valid()

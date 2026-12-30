@@ -74,6 +74,7 @@ fn activity_scope() -> DiagnosticScope {
         },
         measurement_scope: culprit_model::MeasurementScope::Database,
         only_writer: false,
+        hidden_start: None,
     }
 }
 fn episode() -> DiagnosticEpisode {
@@ -316,7 +317,7 @@ fn a_checkpoint_preserves_distinct_pending_episodes_and_rejects_other_targets_or
         controller_version: 1,
         target: first.scope.target.clone(),
         input: first.first.capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![first.clone(), second],
@@ -361,7 +362,7 @@ fn segmented_checkpoint_requires_every_part_exactly_once_and_never_drops_an_epis
         input: first.first.capture_ref(),
         part: 0,
         parts: 2,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![first],
@@ -428,7 +429,7 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
             parent: episode.first.clone(),
             target: episode.scope.target.clone(),
             source: episode.scope.source.clone(),
-            epoch: episode.scope.native_epoch.clone().unwrap(),
+            epoch: episode.scope.native_epoch.clone(),
             original_observed_at: episode.first_seen_at.to_string(),
             original,
             statement_identity: Some(token),
@@ -497,7 +498,7 @@ fn a_question_about_a_page_belongs_to_the_incident_of_its_resource_scope_and_clo
     let mut other_scope = focus.clone();
     other_scope.participant.parent.source_scope_id = digest(b"another-native-scope");
     let mut other_epoch = focus.clone();
-    other_epoch.participant.epoch = "another-native-epoch".into();
+    other_epoch.participant.epoch = Some("another-native-epoch".into());
     let mut other_source = focus.clone();
     other_source.participant.source = "another-native-source".into();
     let mut outside_episode = focus;

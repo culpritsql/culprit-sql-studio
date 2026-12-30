@@ -232,7 +232,7 @@ fn waits_whose_time_nobody_measured_count_only_by_their_number() {
 fn a_poll_between_two_reads_forgets_nothing() {
     let mut before = read(0, queue(NOBODY, (5, Some(400))), None).checkpoint;
     let polled = UtcInstant::parse("2020-01-01T12:01:00Z").unwrap();
-    before.watch = Some(watched(None, &"a".repeat(64), &polled, true));
+    before.watches = watched(None, (&SourcePartition::Target, &"a".repeat(64)), &polled, true).into();
     assert_eq!(read(5, queue(NOBODY, (5, Some(400))), Some(&before)).checkpoint.episodes.len(), 1);
 }
 

@@ -135,7 +135,7 @@ where
             return Ok(None);
         };
         let request = found.request;
-        if !FollowupIncident::<Host>::is_about(incident, request) || request.partition.native_epoch().is_none() {
+        if !FollowupIncident::<Host>::is_about(incident, request) || !request.is_valid() {
             return Err(locate_error!(invalid()));
         }
         reference.validate_export(source, row)?;

@@ -118,6 +118,15 @@ fn with_boxed(host: &str, port: u16, reader: Reader) -> Result<MssqlProvider> {
     install_slot(host, port, Environment::Development, Slot::single(reader))
 }
 
+impl MssqlProvider {
+    /// As if the connection had the option for it.
+    pub fn asking_for_a_replica(mut self) -> Self {
+        let pool = Arc::get_mut(&mut self.pool).expect("a new provider uniquely owns its native pool");
+        pool.redirect.read_only_intent = true;
+        self
+    }
+}
+
 fn install_slot(host: &str, port: u16, environment: Environment, slot: Slot) -> Result<MssqlProvider> {
     let mut provider = MssqlProvider::new(&ConnectionSpec {
         engine: Some(culprit_mssql_knowledge::ID),

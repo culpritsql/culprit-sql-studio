@@ -10,7 +10,7 @@ use crate::source_host::tests::startup::{
     investigation_case::{GENERAL, after_the_counters_of_requests, columns, general},
     parallel_tasks,
     product_read::only_incident,
-    scripted_server::{Answers, Reply, SLOW_MS, Script, text, with},
+    scripted_server::{Answers, Reply, RunsOn, SLOW_MS, Script, text, with},
 };
 use culprit_check_kit::own_conditions::KnownCondition;
 use culprit_core::{Observation, facts::EngineFact};
@@ -35,6 +35,7 @@ mod without_a_proof;
 
 /// The session with the trouble.
 const OURS: i64 = 71;
+const NEEDS_A_ROLE: &str = "The login doesn't have the right ##MS_ServerStateReader##, which this read needs.";
 const NOBODY_KNOWS: &str = "What was recorded doesn't show who or what is responsible.";
 
 /// Of the kinds that only one engine has. The test causes the trouble and reads what a person is told.
@@ -204,9 +205,26 @@ fn suffered_and_nobody_is_known() -> String {
 }
 
 impl Caused {
+    /// In an elastic pool, where the login has rights on its database alone. There only a role shows what a session did
+    /// before others waited for it. So the polls name the session, and nobody names its statement.
+    fn without_a_role(mut self) -> Self {
+        let server = &mut self.server;
+        if !server.chains.is_empty() {
+            self.who = format!("Session {OURS} kept 1 request waiting.");
+        }
+        let (started, connected) = (server.since - chrono::TimeDelta::hours(1), Some(server.since));
+        server.edition = AZURE;
+        server.runs_on = Some(RunsOn { tier: "GeneralPurpose", shows_its_start: false, started, connected });
+        if let Some(hours) = &mut server.hours {
+            hours.on_own_server = false;
+        }
+        self
+    }
+
     async fn tells_its_incident(self) {
         let Self { server, hours, title, who } = self;
         let reads_the_log = server.scripts.iter().any(|script| script.recipe == FAILURES);
+        let lacks_a_role = server.runs_on.is_some() && !server.chains.is_empty();
         let mut collector = Collector::new(vec![server]).await;
         if reads_the_log {
             collector.also_reads(DatasetFields::NativeFailures);
@@ -222,12 +240,13 @@ impl Caused {
         let ends = (2..9).map(|number| format!("\n\n{number}. ")).chain(["\nRecorded diagnostic history".into()]);
         let about = &about[..ends.filter_map(|end| about.find(&end)).min().unwrap()];
         assert!(about.contains(&who), "nobody reads {who:?} here:\n{about}");
+        assert_eq!(printed.contains(NEEDS_A_ROLE), lacks_a_role, "{title}: {printed}");
     }
 }
 
-async fn each_is_told(when: fn(u64) -> bool) {
+async fn each_is_told(when: fn(u64) -> bool, on: fn(Caused) -> Caused) {
     for trigger in SharedTrigger::ALL {
-        let caused = caused(*trigger).await;
+        let caused = on(caused(*trigger).await);
         if when(caused.hours) {
             caused.tells_its_incident().await;
         }
@@ -236,13 +255,24 @@ async fn each_is_told(when: fn(u64) -> bool) {
 
 #[tokio::test(start_paused = true)]
 async fn each_trouble_that_every_engine_can_have_opens_an_incident_that_says_who_is_responsible() {
-    each_is_told(|hours| hours == 1).await;
+    each_is_told(|hours| hours == 1, |caused| caused).await;
 }
 
 /// They take most of the time, so they run beside the others.
 #[tokio::test(start_paused = true)]
 async fn each_trouble_that_shows_after_hours_opens_an_incident_that_says_who_is_responsible() {
-    each_is_told(|hours| hours != 1).await;
+    each_is_told(|hours| hours != 1, |caused| caused).await;
+}
+
+/// The role costs an answer what only it shows, and the history of the incident says so.
+#[tokio::test(start_paused = true)]
+async fn each_trouble_is_told_the_same_in_a_pool_that_shows_most_of_its_server_to_a_role_alone() {
+    each_is_told(|hours| hours == 1, Caused::without_a_role).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_trouble_that_shows_after_hours_is_told_the_same_in_such_a_pool() {
+    each_is_told(|hours| hours != 1, Caused::without_a_role).await;
 }
 
 /// The server had no memory for the statement. That counts even once.
@@ -284,6 +314,16 @@ fn shown_by_rows() -> Vec<ShownByRow> {
 
 #[tokio::test(start_paused = true)]
 async fn each_row_that_shows_a_trouble_opens_an_incident_that_says_who_is_responsible() {
+    each_row_is_told(|reads| reads).await;
+}
+
+/// The trouble is there now, whenever the server was started.
+#[tokio::test(start_paused = true)]
+async fn each_row_opens_its_incident_also_where_the_server_hides_its_start() {
+    each_row_is_told(shard::Reads::hiding_the_start).await;
+}
+
+async fn each_row_is_told(on: fn(shard::Reads) -> shard::Reads) {
     for ShownByRow { kind, row, read: (dataset, source, key) } in shown_by_rows() {
         let row = row.to_string();
         let shown = move |now: DateTime<Utc>| {
@@ -291,7 +331,7 @@ async fn each_row_that_shows_a_trouble_opens_an_incident_that_says_who_is_respon
             let fact = serde_json::from_str(&row.replace("2026-01-02T03:04:05", &now)).unwrap();
             Observation::engine_sample(source, key, EngineFact::Mssql(fact))
         };
-        let reads = shard::Reads::recorded().idle().showing(dataset, Box::new(shown));
+        let reads = on(shard::Reads::recorded().idle().showing(dataset, Box::new(shown)));
         let mut collector = Collector::of_reads(SHOP, reads).await.polling_every(60);
         collector.also_reads(dataset);
         works(&collector, UNTIL_THE_HOUR_IS_READ).await;

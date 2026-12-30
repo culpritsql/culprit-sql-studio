@@ -286,6 +286,12 @@ impl DatabasePropertiesObservation {
         }
     }
 
+    /// A database that is only set to read-only, or a snapshot, can't be written to either. The catalog says so, and a
+    /// replica has the catalog of its primary.
+    pub fn is_readable_replica(&self) -> bool {
+        self.writable() == Some(false) && self.catalog_read_only == Some(false)
+    }
+
     pub fn state(&self, kind: DatabasePropertyCodeKind) -> Option<DatabasePropertyState> {
         use DatabasePropertyCodeKind as K;
         use DatabasePropertyState as S;

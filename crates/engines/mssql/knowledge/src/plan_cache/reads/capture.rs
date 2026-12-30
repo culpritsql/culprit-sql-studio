@@ -24,24 +24,24 @@ pub mod retained_definitions;
 pub mod statement_plans;
 #[cfg(test)]
 mod tests;
-/// Cache plans carry a row-level database and role witness. Grant statistics are observed on an Azure primary,
-/// including partially identified sessions whose evidence cannot establish complete scope.
+/// Cache plans carry a row-level database and role witness. Grant statistics are observed on Azure SQL Database, also if
+/// its primary hides a part of who it is. Then they can't say that they are complete.
 #[derive(Clone, Copy)]
 pub enum CacheAuthority {
     StatementFrame,
-    AzurePrimary,
+    AzureDatabase,
 }
 impl CacheAuthority {
     fn admit(self, owner: &Context) -> Result<()> {
         match self {
             Self::StatementFrame => {
-                owner.require_server()?;
-                if !owner.is_qualified() || !owner.source_partition()?.is_qualified() {
+                owner.require_run()?;
+                if !owner.source_partition()?.is_qualified() {
                     return Err(CollectionStop::SourceUnavailable.error());
                 }
                 Ok(())
             }
-            Self::AzurePrimary => owner.require_azure_primary(),
+            Self::AzureDatabase => owner.require_azure(),
         }
     }
     fn check_rows(self, rows: &[NativeRow], owner: &Context) -> Result<()> {
@@ -62,7 +62,7 @@ impl CacheAuthority {
     fn confirms(self, before: &Context, after: &Context) -> bool {
         match self {
             Self::StatementFrame => before.same_source(after),
-            Self::AzurePrimary => before.same_observed_source(after),
+            Self::AzureDatabase => before.same_observed_source(after),
         }
     }
 }

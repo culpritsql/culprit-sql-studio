@@ -504,8 +504,11 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
   switch (refusal.kind) {
     case "unapproved-release":
       return t("collection.read_refused.release", { found: name(refusal.found), approved: refusal.approved.map(name).join(", ") });
-    case "missing-right":
-      return t("collection.read_refused.right", { right: refusal.rights.map(name).join(", ") });
+    case "missing-right": {
+      const right = refusal.rights.map(name).join(", ");
+      if (refusal.every_read_asks === undefined) return t("collection.read_refused.right", { right });
+      return t("collection.read_refused.every_read", { view: name(refusal.every_read_asks), right });
+    }
     case "switched-off": {
       const setting = name(refusal.setting);
       if (refusal.switch_on === null) return t("collection.read_refused.switched_off", { setting });
@@ -518,6 +521,8 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
       return t(refusal.elsewhere ?? "collection.read_refused.not_offered");
     case "hidden-server":
       return hiddenServerWords(refusal.answer);
+    case "only-on-primary":
+      return t(refusal.words);
   }
 }
 

@@ -450,9 +450,10 @@ impl<'a> FleetRunner<'a> {
             let went_anyway = self.scheduler.when_busy() == WhenBusy::GoesAnyway;
             let is_large_list = matches!(result.outcome, scheduler::Outcome::LargeList);
             self.scheduler.settle(finished, result.outcome, result.cost, &load).map_err(Ended::unrecorded)?;
-            let start = result.source.as_ref().and_then(|source| source.partition.native_epoch());
-            if let (Work::Scheduled(job), Some(start)) = (&job, start) {
-                self.scheduler.server_started(job, start);
+            if let (Work::Scheduled(job), Some(source)) = (&job, &result.source) {
+                let started = source.partition.native_epoch().map(str::to_owned);
+                let writable = source.observation.activity().and_then(|poll| poll.database_writable);
+                self.scheduler.answered_by(job, scheduler::AnsweredBy { started, writable });
             }
             let paused = decides.then(|| {
                 let complete = result.event.status == CollectionStatus::Complete;

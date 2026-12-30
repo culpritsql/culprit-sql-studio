@@ -30,6 +30,8 @@ mod report;
 pub use report::{DiagnosticReport, NativeAnswer};
 mod groups;
 pub use groups::{Comparison, GroupExtent, GroupReport, OriginalGroups, OriginalSpan, OriginalState};
+mod hidden_run;
+pub use hidden_run::{HiddenRun, RunGap};
 mod history;
 pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,
@@ -93,7 +95,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
     pub fn publish(
         target: &crate::CollectionTarget,
         input: &crate::DiagnosticCaptureRef,
-        watch: Option<crate::blocking::PollWatch>,
+        watches: crate::blocking::PollWatches,
         ended: Vec<EndedStatement>,
         recorded: Vec<Recorded>,
         mut episodes: Vec<Episode>,
@@ -111,7 +113,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
             controller_version: Episode::CONTROLLER_VERSION,
             target: target.clone(),
             input: input.clone(),
-            watch,
+            watches,
             ended,
             recorded,
             episodes,

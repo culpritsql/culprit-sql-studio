@@ -8,7 +8,7 @@ use crate::resources::{
     readable_history::MssqlResourceReplicaRole,
 };
 use crate::{
-    database_identity::profile,
+    database_identity::{azure::AzureDatabase, profile},
     reads::DeclaredRecipe,
     resources::reads::admission::{admit_pool_resources, admit_resources},
     row::invalid_data,
@@ -16,8 +16,11 @@ use crate::{
     subject::Identity,
 };
 use async_trait::async_trait;
-use culprit_model::{DatabaseIdentity, Result, SharedResourceKind};
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourceShutdown, TelemetryStream};
+use culprit_model::{Result, SharedResourceKind, UnplacedAnswer};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown,
+    TelemetryStream,
+};
 use pager::ResourcePager;
 const ENCODED_ROW_ALLOWANCE: u32 = 4096;
 
@@ -25,6 +28,10 @@ const ENCODED_ROW_ALLOWANCE: u32 = 4096;
 pub trait ResourceScope: Send + Sync {
     type Context: Send + Sync + PartialEq;
     fn owner(&self, context: &Self::Context) -> Identity;
+    /// Whose rows these are. Those of a readable copy of a database don't say which server they are from.
+    fn partition(&self, _: &Self::Context) -> SourcePartition {
+        SourcePartition::Target
+    }
     fn observed_inventory(&self, context: &Self::Context, inventory: &Inventory) -> Result<ResourceHistoryInventory>;
     fn validate_inventory(&self, _: &Self::Context, _: &Inventory) -> Result<()> {
         Ok(())
@@ -37,6 +44,16 @@ pub trait ResourceScope: Send + Sync {
     }
     async fn recheck<R: SqlServerSession>(&self, reader: &mut R, _: &Self::Context) -> Result<Self::Context> {
         self.identity(reader).await
+    }
+
+    /// Who answers this read, with what the server hides about itself.
+    fn server(
+        &self,
+        context: &Self::Context,
+        from: &str,
+        until: &str,
+    ) -> Result<(NativeReadContext, Option<UnplacedAnswer>)> {
+        Ok((self.owner(context).read_context(from, until)?, None))
     }
 
     async fn ensure_offered<R: SqlServerSession>(&self, reader: &mut R) -> Result<()>;
@@ -61,31 +78,19 @@ impl DatabaseScope {
         Self { host, port }
     }
 }
-pub enum DatabaseContext {
-    Primary { database: DatabaseIdentity, physical: String },
-    Readable(Box<crate::local_source::Context>),
-}
-impl PartialEq for DatabaseContext {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Primary { database, physical }, Self::Primary { database: other, physical: incarnation }) => {
-                database == other && physical == incarnation
-            }
-            (Self::Readable(before), Self::Readable(after)) => before.same_observed_source(after),
-            _ => false,
-        }
-    }
-}
 #[async_trait]
 impl ResourceScope for DatabaseScope {
-    type Context = DatabaseContext;
+    type Context = AzureDatabase;
+    fn server(
+        &self,
+        context: &Self::Context,
+        from: &str,
+        until: &str,
+    ) -> Result<(NativeReadContext, Option<UnplacedAnswer>)> {
+        context.context_of_one_read(from, until)
+    }
     fn owner(&self, context: &Self::Context) -> Identity {
-        match context {
-            DatabaseContext::Primary { database, physical } => {
-                Identity::Database { database: database.clone(), physical: physical.clone() }
-            }
-            DatabaseContext::Readable(context) => Identity::LocalDatabase(context.clone()),
-        }
+        Identity::Database(context.clone())
     }
     fn observed_inventory(&self, context: &Self::Context, inventory: &Inventory) -> Result<ResourceHistoryInventory> {
         readable_member::observation(context, inventory)
@@ -112,8 +117,8 @@ impl ResourceScope for DatabaseScope {
     }
     async fn recheck<R: SqlServerSession>(&self, reader: &mut R, context: &Self::Context) -> Result<Self::Context> {
         match context {
-            DatabaseContext::Primary { .. } => self.identity(reader).await,
-            DatabaseContext::Readable(before) => Ok(DatabaseContext::Readable(Box::new(
+            AzureDatabase::Primary { .. } => self.identity(reader).await,
+            AzureDatabase::Copy(before) => Ok(AzureDatabase::Copy(Box::new(
                 readable_member::recheck(reader, before, &self.host, self.port).await?,
             ))),
         }
@@ -130,7 +135,7 @@ impl ResourceScope for DatabaseScope {
         limit: u32,
     ) -> ReadResult<Vec<ResourceHistorySample>> {
         match context {
-            DatabaseContext::Primary { .. } => resources::windowed(reader, window, cursor, limit)
+            AzureDatabase::Primary { .. } => resources::windowed(reader, window, cursor, limit)
                 .await?
                 .into_iter()
                 .map(|sample| {
@@ -141,7 +146,7 @@ impl ResourceScope for DatabaseScope {
                 })
                 .collect::<Result<Vec<_>>>()
                 .map_err(ReadError::from),
-            DatabaseContext::Readable(context) => {
+            AzureDatabase::Copy(context) => {
                 readable_member::page(reader, context, &self.host, self.port, window, cursor, limit).await
             }
         }
@@ -151,19 +156,25 @@ impl ResourceScope for DatabaseScope {
 pub struct PoolScope;
 #[async_trait]
 impl ResourceScope for PoolScope {
-    type Context = resources::pool::Context;
+    type Context = resources::pool::ServedPool;
+    fn partition(&self, context: &Self::Context) -> SourcePartition {
+        context.partition()
+    }
     fn observed_inventory(&self, _: &Self::Context, inventory: &Inventory) -> Result<ResourceHistoryInventory> {
         Ok(ResourceHistoryInventory::Pool(inventory.history.clone()))
     }
     fn owner(&self, context: &Self::Context) -> Identity {
-        Identity::Pool(context.clone())
+        Identity::PoolServed(Box::new(context.clone()))
     }
     /// Whoever names a pool says with that what kind of server it is. On another one the connection is wrong.
     async fn ensure_offered<R: SqlServerSession>(&self, reader: &mut R) -> Result<()> {
         profile::ensure_supported(reader).await
     }
     async fn identity<R: SqlServerSession>(&self, reader: &mut R) -> Result<Self::Context> {
-        resources::pool::identity(reader).await?.0.pool.ok_or_else(|| CollectionStop::SourceChanged.error())
+        Self::Context::read_kept(reader).await
+    }
+    async fn recheck<R: SqlServerSession>(&self, reader: &mut R, context: &Self::Context) -> Result<Self::Context> {
+        context.recheck(reader).await
     }
     async fn inventory<R: SqlServerSession>(&self, reader: &mut R, window: &Window) -> Result<Inventory> {
         resources::pool::inventory(reader, window).await
@@ -176,10 +187,10 @@ impl ResourceScope for PoolScope {
         cursor: Option<&str>,
         limit: u32,
     ) -> ReadResult<Vec<ResourceHistorySample>> {
-        if self.identity(reader).await? != *context {
+        if self.recheck(reader, context).await? != *context {
             return Err(CollectionStop::SourceChanged.error().into());
         }
-        Ok(resources::pool::windowed(reader, context, window, cursor, limit)
+        Ok(resources::pool::windowed(reader, &context.pool, window, cursor, limit)
             .await?
             .into_iter()
             .map(ResourceHistorySample::Pool)
@@ -256,8 +267,7 @@ impl<R: SqlServerSession, S: ResourceScope> ResourceReader<R, S> {
         }
         self.scope.ensure_offered(&mut self.session).await?;
         let context = self.scope.identity(&mut self.session).await?;
-        let owner = self.scope.owner(&context);
-        let target = owner.target();
+        let target = self.scope.owner(&context).target();
         if !self.selection.subject.accepts(&target) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -266,9 +276,14 @@ impl<R: SqlServerSession, S: ResourceScope> ResourceReader<R, S> {
         self.scope.validate_inventory(&context, &inventory)?;
         if let Some(profile) = self.session.read_binding() {
             let at = &inventory.history.observed_at;
-            profile.bind_native(&owner.read_context(at, at)?, self.session.connection_generation())?;
+            let (server, hidden) = self.scope.server(&context, at, at)?;
+            profile.bind_server(&server, hidden.as_ref(), self.session.connection_generation())?;
         }
-        let header = ResourceHistoryHeader { target, inventory: self.scope.observed_inventory(&context, &inventory)? };
+        let header = ResourceHistoryHeader {
+            target,
+            partition: self.scope.partition(&context),
+            inventory: self.scope.observed_inventory(&context, &inventory)?,
+        };
         self.context = Some(context);
         self.coverage_stop = inventory.history.coverage_stop();
         self.inventory = Some(inventory);
@@ -332,9 +347,10 @@ impl<R: SqlServerSession, S: ResourceScope> ResourceReader<R, S> {
             return Ok(false);
         }
         if let Some(profile) = self.session.read_binding() {
-            let owner = self.scope.owner(before);
-            let evidence = owner.read_context(&initial.history.observed_at, &current.history.observed_at)?;
-            profile.verify_final(&evidence, self.session.connection_generation())?;
+            let (from, until) = (&initial.history.observed_at, &current.history.observed_at);
+            let (server, _) = self.scope.server(before, from, until)?;
+            let (_, hidden) = self.scope.server(&context, from, until)?;
+            profile.verify_server(&server, hidden.as_ref(), self.session.connection_generation())?;
         }
         Ok(true)
     }

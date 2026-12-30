@@ -89,6 +89,11 @@ pub enum SourceRefusal {
     MissingRight {
         /// One for each kind of platform on which it has another name, with these platforms.
         rights: Vec<String>,
+        /// What the login may not read, if every read of this server asks it first. Then nothing can be collected without
+        /// the right.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        every_read_asks: Option<String>,
     },
     /// The server doesn't keep what the read asks for, because a setting of it is off.
     SwitchedOff {
@@ -107,6 +112,13 @@ pub enum SourceRefusal {
     },
     /// The read has to know which run of which server answers, and the server doesn't say it. No right would change that.
     HiddenServer { answer: UnplacedAnswer },
+    /// Only the writable primary of the database has what the read asks for. Another copy of it never does, until it becomes
+    /// the primary itself.
+    OnlyOnPrimary {
+        /// The key of the text, which belongs to the engine that has the read. It says what the copy lacks.
+        #[ts(as = "String")]
+        words: StoredCatalogKey,
+    },
 }
 
 /// What stays unknown while a setting is off, and how an administrator switches it on. Culprit never does that by itself.
@@ -136,12 +148,16 @@ impl SwitchOn {
         self.at_once.as_deref()
     }
 
-    /// `None` if this build doesn't have the engine's text, or if a saved one asks for something else.
     fn message(&self, setting: &str) -> Option<Message> {
         let mut said = vec![("setting", setting.into()), ("configuration", self.configuration.as_str().into())];
         said.extend(self.at_once().map(|statement| ("at_once", statement.into())));
-        Some(Message::catalog(borrow_catalog_key(&self.words), &said)).filter(Message::is_our_sentence)
+        engine_sentence(&self.words, &said)
     }
+}
+
+/// `None` if this build doesn't have the engine's text, or if a saved one asks for something else.
+fn engine_sentence(words: &StoredCatalogKey, said: &[(&str, MessageValue)]) -> Option<Message> {
+    Some(Message::catalog(borrow_catalog_key(words), said)).filter(Message::is_our_sentence)
 }
 
 impl SourceRefusal {
@@ -152,13 +168,19 @@ impl SourceRefusal {
     }
 
     pub fn missing_right(rights: &[DeclaredRight]) -> Self {
-        Self::MissingRight { rights: rights.iter().map(DeclaredRight::to_string).collect() }
+        Self::MissingRight { rights: rights.iter().map(DeclaredRight::to_string).collect(), every_read_asks: None }
+    }
+
+    /// The same for what every read of the server asks first, by its name there.
+    pub fn missing_for_every_read(asked: &str, rights: &[DeclaredRight]) -> Self {
+        let rights = rights.iter().map(DeclaredRight::to_string).collect();
+        Self::MissingRight { rights, every_read_asks: Some(asked.to_owned()) }
     }
 
     /// For a read that can't do without the part of its server that this answer names.
     pub fn hidden_server(answer: &UnplacedAnswer) -> Self {
         match &answer.right {
-            Some(right) => Self::MissingRight { rights: vec![right.clone()] },
+            Some(right) => Self::MissingRight { rights: vec![right.clone()], every_read_asks: None },
             None => Self::HiddenServer { answer: answer.clone() },
         }
     }
@@ -167,10 +189,11 @@ impl SourceRefusal {
     pub fn labels(&self) -> (&'static str, String) {
         match self {
             Self::UnapprovedRelease { approved, .. } => ("unapproved-release", approved.join(", ")),
-            Self::MissingRight { rights } => ("missing-right", rights.join(", ")),
+            Self::MissingRight { rights, .. } => ("missing-right", rights.join(", ")),
             Self::SwitchedOff { setting, .. } => ("switched-off", setting.clone()),
             Self::NotOffered { .. } => ("not-offered", String::new()),
             Self::HiddenServer { answer } => ("hidden-server", answer.missing.clone()),
+            Self::OnlyOnPrimary { .. } => ("only-on-primary", String::new()),
         }
     }
 
@@ -180,6 +203,10 @@ impl SourceRefusal {
     /// The server has it, but this read doesn't bring it. The text says who does.
     pub fn offered_elsewhere(words: CatalogKey<'static>) -> Self {
         Self::NotOffered { elsewhere: Some(store_catalog_key(words)) }
+    }
+
+    pub fn only_on_primary(words: CatalogKey<'static>) -> Self {
+        Self::OnlyOnPrimary { words: store_catalog_key(words) }
     }
 
     pub fn switched_off(setting: &str) -> Self {
@@ -197,7 +224,9 @@ impl SourceRefusal {
             Self::SwitchedOff { setting, switch_on } => {
                 switch_on.as_ref().is_none_or(|switch_on| switch_on.message(setting).is_some())
             }
-            Self::NotOffered { elsewhere: Some(words) } => said_by_its_engine(words).is_some(),
+            Self::NotOffered { elsewhere: Some(words) } | Self::OnlyOnPrimary { words } => {
+                engine_sentence(words, &[]).is_some()
+            }
             Self::UnapprovedRelease { .. }
             | Self::MissingRight { .. }
             | Self::NotOffered { .. }
@@ -211,8 +240,15 @@ impl SourceRefusal {
                 let (found, approved) = (MessageValue::name(found), MessageValue::names_or(approved));
                 crate::message!("collection.read_refused.release", found = found, approved = approved)
             }
-            Self::MissingRight { rights } => {
-                crate::message!("collection.read_refused.right", right = MessageValue::names_or(rights))
+            Self::MissingRight { rights, every_read_asks } => {
+                let right = MessageValue::names_or(rights);
+                match every_read_asks {
+                    Some(view) => {
+                        let view = MessageValue::name(view);
+                        crate::message!("collection.read_refused.every_read", view = view, right = right)
+                    }
+                    None => crate::message!("collection.read_refused.right", right = right),
+                }
             }
             Self::SwitchedOff { setting, switch_on } => {
                 let words = switch_on.as_ref().and_then(|switch_on| switch_on.message(setting));
@@ -221,10 +257,12 @@ impl SourceRefusal {
                 })
             }
             Self::NotOffered { elsewhere } => {
-                let words = elsewhere.as_ref().and_then(said_by_its_engine);
+                let words = elsewhere.as_ref().and_then(|words| engine_sentence(words, &[]));
                 words.unwrap_or_else(|| crate::message!("collection.read_refused.not_offered"))
             }
             Self::HiddenServer { answer } => answer.message(),
+            Self::OnlyOnPrimary { words } => engine_sentence(words, &[])
+                .unwrap_or_else(|| crate::message!("collection.read_refused.only_on_primary")),
         }
     }
 
@@ -237,15 +275,11 @@ impl SourceRefusal {
             Self::UnapprovedRelease { .. }
             | Self::SwitchedOff { .. }
             | Self::NotOffered { .. }
+            | Self::OnlyOnPrimary { .. }
             | Self::HiddenServer { .. } => Error::new(ErrorCode::Unsupported, self.message()),
         };
         error.with_refusal(self)
     }
-}
-
-/// `None` if this build doesn't have the engine's text, or if a saved one asks for a value.
-fn said_by_its_engine(words: &StoredCatalogKey) -> Option<Message> {
-    Some(Message::catalog(borrow_catalog_key(words), &[])).filter(Message::is_our_sentence)
 }
 
 #[cfg(test)]

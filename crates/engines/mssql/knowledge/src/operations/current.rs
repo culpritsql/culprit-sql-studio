@@ -202,7 +202,7 @@ mod tests {
             database_writable: true,
             observed_at: "2026-01-01T00:00:00Z".into(),
         };
-        let authority = MssqlPoolCurrentAuthority { before: point.clone(), after: point, native: None };
+        let authority = MssqlPoolCurrentAuthority { before: point.clone(), after: point, native: None, process: None };
 
         assert_eq!(frame(database, None).capture_source(), OPERATIONAL_CAPTURE_SOURCE);
         assert_eq!(frame(shared.clone(), None).capture_source(), SHARED_OPERATIONAL_CAPTURE_SOURCE);

@@ -57,7 +57,8 @@ impl DiagnosticAnalysisInput<'_> {
         let at = culprit_model::UtcInstant::parse(&poll.at)
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
         let rows = DiagnosticActivityRow::from_originals(self.rows)?;
-        let before = self.checkpoint.and_then(|checkpoint| checkpoint.watch.as_ref());
+        let scope = self.source.diagnostic_scope()?;
+        let before = self.checkpoint.and_then(|checkpoint| checkpoint.watches.of(&scope));
         Ok(culprit_checks::blocking::runs_to_look_up(rows.iter().map(|row| row.observation), before, &at))
     }
 
@@ -109,9 +110,9 @@ impl DiagnosticAnalysisInput<'_> {
             DiagnosticRoute::RecordedExecution => {
                 let previous = self.checkpoint.ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
                 DiagnosticCheckpoint::check_observation(Some(previous), &self.source.target, self.parent, analyzed_at)?;
-                let (watch, ended, recorded) = previous.remembered();
+                let (watches, ended, recorded) = previous.remembered();
                 let (target, episodes) = (&previous.target, previous.episodes.clone());
-                DiagnosticFocusUpdate::publish(target, self.parent, watch, ended, recorded, episodes, Vec::new())?
+                DiagnosticFocusUpdate::publish(target, self.parent, watches, ended, recorded, episodes, Vec::new())?
             }
             DiagnosticRoute::Original(_) => {
                 let original = DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?

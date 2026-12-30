@@ -903,6 +903,7 @@ fn sibling_read(
             unavailable_sources: vec![],
             cut_lists: vec![],
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             capture: None,
             error_code: None,

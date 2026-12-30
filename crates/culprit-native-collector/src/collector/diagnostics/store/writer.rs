@@ -289,8 +289,9 @@ impl Files {
             }),
         );
         let encoded_update = encode(update)?;
-        let before = input.checkpoint.as_ref().and_then(|checkpoint| checkpoint.watch.as_ref());
-        let ended: Vec<_> = update.checkpoint.watch.iter().flat_map(|after| ended_runs(before, after)).collect();
+        let before = |after| input.checkpoint.as_ref().and_then(|checkpoint| checkpoint.watches.of(after));
+        let ended = update.checkpoint.watches.iter().flat_map(|after| ended_runs(before(after), after));
+        let ended = ended.collect::<Vec<_>>();
         let (database, limits) = (input.source.target.telemetry_id()?, self.journal.limits().clone());
         let records = update
             .revisions

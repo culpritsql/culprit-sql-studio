@@ -4,7 +4,7 @@ use super::{
     DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal,
     ExportedRecord, NativeActivityIdentity, NativeIdentity, PayloadUnavailable, SnapshotDataset, SourceContinuity,
     SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
-    frame, observe, observe_again,
+    frame, from_changed_source, observe, observe_again,
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
@@ -12,8 +12,9 @@ use crate::telemetry::{
     analyze_diagnostic_current_request_work,
 };
 use crate::telemetry::{DiagnosticFocusPlan, DiagnosticFocusUpdate};
-use culprit_model::Counter;
+use culprit_model::coverage::HiddenStart;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
+use culprit_model::{Counter, UnplacedAnswer};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
 use culprit_mysql_knowledge::request_work::{MysqlCurrentRequestWork, MysqlStageObservation};
@@ -242,7 +243,7 @@ fn logical_original_scope_stays_structural_but_cannot_borrow_current_member_auth
         partition: SourcePartition::Target,
         database_writable: Some(true),
         source: frame.0.source.clone(),
-        epoch: "native-epoch".into(),
+        epoch: Some("native-epoch".into()),
         original_observed_at: frame.0.observation.activity().unwrap().at.clone(),
         original: frame.2[0].1.clone(),
         statement_identity: frame.2[0].1.statement_identity.clone(),
@@ -273,6 +274,36 @@ fn logical_original_scope_stays_structural_but_cannot_borrow_current_member_auth
         );
     }
     assert!(!episode.analysis.needs_work(), "reporting missing authority does not reopen a terminal stage");
+}
+
+#[test]
+fn a_long_request_is_asked_about_although_the_server_hides_its_start() {
+    let (_, known) = original();
+    let frame = from_changed_source(current_frame(1, vec![current_actor()], true), |source| {
+        let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("a poll") };
+        let answer = UnplacedAnswer::new("started_at", None).needs("SEE THE START");
+        snapshot.coverage = snapshot.coverage.clone().with_hidden_start(Some(HiddenStart { answer, ran_since: None }));
+        snapshot.epoch = None;
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!("a named server") };
+        *epoch = None;
+    });
+    let update = observe_again(&frame);
+    let [(_, DiagnosticFocus::CurrentRequestWork { focus })] = update.focuses.as_slice() else {
+        panic!("the same question as with the start: {:?}", update.checkpoint.episodes[0].issue)
+    };
+    assert!(focus.is_valid());
+    assert_eq!((&focus.epoch, focus.partition.member()), (&None, known.partition.member()));
+    assert_eq!((&focus.original.key, &focus.statement_identity), (&known.original.key, &known.statement_identity));
+    assert!(update.checkpoint.episodes[0].matches_current_request_work_focus(focus));
+
+    let unsaid = from_changed_source(frame, |source| {
+        let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("a poll") };
+        snapshot.coverage.hidden_start = None;
+        (snapshot.coverage.state, snapshot.coverage.complete_scope) = (culprit_model::SourceState::Partial, false);
+    });
+    let update = observe_again(&unsaid);
+    assert!(update.focuses.is_empty());
+    assert!(update.checkpoint.episodes.is_empty(), "its engine has to say that its sessions can be followed");
 }
 
 #[test]

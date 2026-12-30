@@ -9,8 +9,8 @@ use crate::{
     local_source::Detail,
     read_sources::activity::TASK_SPACE,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OwnRead, ReadId, ReadRow, Recipe,
-        Repeats, Shared, Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OnStandby, OwnRead, ReadId, ReadRow,
+        Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     request_work::task_space::TaskSpaceObservation,
     rights,
@@ -51,6 +51,7 @@ impl DeclaredRecipe for TaskSpace {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Measured(USES),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

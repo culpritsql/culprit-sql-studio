@@ -85,6 +85,12 @@ impl DatabaseAcquisition {
     pub fn edition(&self) -> i64 {
         self.native.activity.edition
     }
+    pub fn writable(&self) -> Option<bool> {
+        self.native.activity.writable
+    }
+    pub fn release(&self) -> (i64, u32) {
+        (self.native.activity.edition, self.native.activity.major)
+    }
     pub async fn admit<R: SqlServerSession>(&self, reader: &mut R) -> Result<()> {
         if self.connection_generation != reader.connection_generation() {
             return Err(CollectionStop::SourceChanged.error());

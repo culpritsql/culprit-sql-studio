@@ -70,15 +70,15 @@ fn server(engine: EngineId, kind: SharedResourceKind) -> SharedResourceIdentity 
 }
 
 /// What a recipe collects, and the engine's answer for it. A recipe that takes a database or a server has one for each.
-struct Answer {
-    recipe: String,
-    source: SavedSource<NativeDataset>,
+pub(super) struct Answer {
+    pub(super) recipe: String,
+    pub(super) source: SavedSource<NativeDataset>,
     subject: CaptureSubject,
-    of_the_engine: ScanUse<()>,
-    rows: RowsBySource,
+    pub(super) of_the_engine: ScanUse<()>,
+    pub(super) rows: RowsBySource,
 }
 
-fn answers(engine: Engine) -> Vec<Answer> {
+pub(super) fn answers(engine: Engine) -> Vec<Answer> {
     let recipes = crate::registry::registration(engine.id()).unwrap().telemetry_recipes().to_vec();
     assert!(!recipes.is_empty(), "{} has no recipes", engine.id());
     let captures = captures_of(&engine.id());

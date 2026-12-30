@@ -1,20 +1,14 @@
 //! Reuses existing native authority owners. Logical backup history does not manufacture a compute member.
 use crate::backup_history::{MssqlBackupHistoryProfile, MssqlBackupHistoryScope};
-use crate::row::{invalid_data, require_primary};
+use crate::database_identity::azure::AzureDatabase;
+use crate::row::invalid_data;
 use crate::session::SqlServerSession;
-use crate::{database_identity, instance, local_source};
+use crate::{instance, local_source};
 use culprit_model::{DatabaseIdentity, Error, ErrorCode, NativeIdentity, ObservationBounds, Result};
 use culprit_protocol::{CollectionStop, SourcePartition};
 
 pub enum Authority {
-    Azure {
-        database: crate::database_identity::DatabaseAuthority,
-        major: u32,
-        at: String,
-        generation: u64,
-        host: String,
-        port: u16,
-    },
+    Azure { owner: AzureDatabase, major: u32, at: String, generation: u64 },
     Local(Box<local_source::Context>),
 }
 impl Authority {
@@ -25,16 +19,8 @@ impl Authority {
             .filter(|generation| *generation > 0)
             .ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         let value = if platform.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
-            let database = database_identity::read_azure(reader).await?;
-            require_primary(database.writable)?;
-            Self::Azure {
-                database,
-                major: platform.major,
-                at: platform.observed_at,
-                generation,
-                host: host.into(),
-                port,
-            }
+            let owner = AzureDatabase::read(reader, host, port).await?;
+            Self::Azure { owner, major: platform.major, at: platform.observed_at, generation }
         } else {
             if !instance::supports_profile(platform.edition, platform.major) {
                 return Err(unsupported());
@@ -75,8 +61,8 @@ impl Authority {
     pub fn same_source(&self, after: &Self) -> bool {
         match (self, after) {
             (
-                Self::Azure { database: a, major: am, generation: ag, .. },
-                Self::Azure { database: b, major: bm, generation: bg, .. },
+                Self::Azure { owner: a, major: am, generation: ag, .. },
+                Self::Azure { owner: b, major: bm, generation: bg, .. },
             ) => a == b && am == bm && ag == bg,
             (Self::Local(a), Self::Local(b)) => a.same_source(b),
             _ => false,
@@ -93,22 +79,21 @@ impl Authority {
     }
     pub fn database(&self) -> DatabaseIdentity {
         match self {
-            Self::Azure { database, host, port, .. } => database.identity(host, *port),
+            Self::Azure { owner, .. } => owner.database().clone(),
             Self::Local(context) => context.activity.database.clone(),
         }
     }
     pub fn partition(&self) -> Result<SourcePartition> {
         match self {
-            Self::Azure { .. } => Ok(SourcePartition::Target),
+            Self::Azure { owner, .. } => owner.partition(),
             Self::Local(context) => context.source_partition(),
         }
     }
     pub fn writable(&self) -> Result<bool> {
         match self {
-            Self::Azure { database, .. } => database.writable,
-            Self::Local(context) => context.activity.writable,
+            Self::Azure { owner, .. } => Ok(owner.is_writable()),
+            Self::Local(context) => context.activity.writable.ok_or_else(invalid_data),
         }
-        .ok_or_else(invalid_data)
     }
     pub fn at(&self) -> &str {
         match self {
@@ -130,10 +115,10 @@ impl Authority {
     }
     pub fn scope(&self, database_id: u32, hyperscale: Option<bool>) -> Result<MssqlBackupHistoryScope> {
         let native_database = match self {
-            Self::Azure { database, .. } => {
-                NativeIdentity::new(database.incarnation.as_ref().ok_or_else(invalid_data)?)
+            Self::Azure { owner, .. } => {
+                NativeIdentity::new(owner.database().incarnation.as_ref().ok_or_else(invalid_data)?)
                     .qualified("kind", "azure-sql-logical-database")
-                    .qualified("physical_database_guid", database.physical_incarnation().ok_or_else(invalid_data)?)
+                    .qualified("physical_database_guid", owner.physical()?)
             }
             Self::Local(context) => {
                 if context.database_id != database_id {
@@ -146,7 +131,7 @@ impl Authority {
     }
     pub fn database_guid(&self) -> Result<&str> {
         match self {
-            Self::Azure { database, .. } => database.incarnation.as_deref(),
+            Self::Azure { owner, .. } => owner.database().incarnation.as_deref(),
             Self::Local(context) => context.database_guid.as_deref(),
         }
         .ok_or_else(invalid_data)

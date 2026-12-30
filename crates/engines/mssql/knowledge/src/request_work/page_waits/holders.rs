@@ -7,7 +7,8 @@ use culprit_model::valid_digest;
 
 pub struct HolderLookup {
     pub origin: culprit_protocol::request_work::NativeRequestOrigin,
-    pub epoch: String,
+    /// `None` if the server hid it from the poll.
+    pub epoch: Option<String>,
     pub query_hash: Option<String>,
     pub participant_wait_type: Option<String>,
     pub key: String,

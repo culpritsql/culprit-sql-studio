@@ -5,7 +5,7 @@ use crate::local_source::Detail;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Cost, DeclaredRecipe, Hidden, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+    Cost, DeclaredRecipe, Hidden, Lacking, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
 };
 use crate::replication::ReplicationFrame;
 use crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
@@ -21,8 +21,10 @@ use crate::{
     row::invalid_data,
     session::{ReadError, SqlServerSession},
 };
-use culprit_model::{Result, error::ReadStep, time::ObservationBounds};
-use culprit_protocol::{CollectionBudget, CollectionStop, DatasetFields, RecipePurpose, recipes::RecipeSubject};
+use culprit_model::{Result, SourceState, error::ReadStep, time::ObservationBounds};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, DatasetFields, NativeReadContext, RecipePurpose, recipes::RecipeSubject,
+};
 
 /// How far the copies of a database are behind, and whether they are still in step.
 pub struct Replication;
@@ -51,6 +53,7 @@ impl DeclaredRecipe for Replication {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -186,6 +189,16 @@ impl FrozenRequest for ReplicationRequest {
     }
 }
 
+/// Where the answer belongs, and whether that is known. The replicas of Hyperscale are what one named copy sees. Everything
+/// else is about the database, and only one copy of it takes writes. Several others can have the same name.
+fn place(before: &Context, after: &Context, is_one_replica: bool) -> Result<(NativeReadContext, bool)> {
+    let completed = before.completed(after)?;
+    let context = if is_one_replica { completed } else { before.database_read(&completed.observed_until)? };
+    let is_known = before.require_database().is_ok() && after.require_database().is_ok();
+    let is_placed = is_known && (is_one_replica || context.partition.is_qualified());
+    Ok((context, is_placed))
+}
+
 #[async_trait::async_trait]
 impl crate::session::FrozenDeclaration for Capture {
     type Frame = ReplicationFrame;
@@ -197,11 +210,9 @@ impl crate::session::FrozenDeclaration for Capture {
         io.begin_step(ReadStep::Describe);
         let before = Context::read(io, &self.host, self.port).await?;
         if let Some(guard) = io.read_binding() {
-            before.require_server()?;
-            if !before.is_qualified() {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            guard.bind_native(&before.completed(&before)?, io.connection_generation())?;
+            before.require_database()?;
+            let hidden = before.unplaced();
+            guard.bind_server(&before.completed(&before)?, hidden.as_ref(), io.connection_generation())?;
         }
         // Azure keeps its native pressure fence. This source-specific route does not relax the generic state
         // adapter's platform/role policy, and boxed SQL/MI never parse an Azure-only pressure view here.
@@ -228,15 +239,18 @@ impl crate::session::FrozenDeclaration for Capture {
         let after = before.recheck(io, &self.host, self.port).await?;
         if io.read_binding().is_some() {
             after.require_server()?;
-            if !before.same_source(&after) {
+            if !before.same_database(&after) {
                 return Err(CollectionStop::SourceChanged.error());
             }
         }
-        let context = before.completed(&after)?;
-        let (rows, sources) = observed.into_records(
-            before.is_qualified() && after.is_qualified(),
-            before.qualification_error.clone().or(after.qualification_error),
-        );
+        let (context, is_placed) = place(&before, &after, scope.is_some())?;
+        let (rows, mut sources) =
+            observed.into_records(is_placed, before.qualification_error.clone().or(after.qualification_error));
+        if !is_placed {
+            for source in sources.iter_mut().filter(|source| source.state == SourceState::Partial) {
+                source.unplaced = before.unplaced();
+            }
+        }
         if authority
             .as_ref()
             .is_some_and(|witness| ObservationBounds::new(&witness.observed_at, &context.observed_until).is_none())
@@ -260,11 +274,53 @@ impl crate::session::FrozenDeclaration for Capture {
             return Ok(false);
         }
         if let Some(guard) = io.read_binding() {
-            if !owner.same_source(&after) {
-                return Ok(false);
-            }
-            guard.verify_final(&owner.completed(&after)?, io.connection_generation())?;
+            let hidden = after.unplaced();
+            guard.verify_server(&owner.completed(&after)?, hidden.as_ref(), io.connection_generation())?;
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        activity::reads::IdentityDetail,
+        activity::reads::held::database_context::fixture::{epoch_fields, row},
+        local_source::read_initial,
+        row::{Val, replace},
+        session::scripted::FakeRead,
+    };
+
+    async fn owner(tier: &str, role: &str, shows_its_start: bool) -> Context {
+        let text = |value: &str| Val::Text(value.into());
+        let row = replace(&row(5), &epoch_fields(shows_its_start));
+        let row = replace(&row, &[("database_edition", text(tier)), ("updateability", text(role))]);
+        let has_a_name = tier == "Hyperscale";
+        let row = if has_a_name { row } else { replace(&row, &[("replica_id", Val::Null)]) };
+        let mut io = FakeRead::new(vec![Ok(vec![row])]);
+        let read = read_initial(&mut io, "fixture.invalid", 1433, IdentityDetail::AzureDatabase, Detail::Authority);
+        read.await.unwrap().0
+    }
+
+    /// Whether the answer names its copy, and whether its place is known.
+    async fn placed(tier: &str, role: &str, shows_its_start: bool, is_one_replica: bool) -> (bool, bool) {
+        let owner = owner(tier, role, shows_its_start).await;
+        let (context, is_placed) = place(&owner, &owner, is_one_replica).unwrap();
+        (context.partition.member().is_some(), is_placed)
+    }
+
+    #[tokio::test]
+    async fn an_answer_has_its_place_without_the_start_unless_several_copies_can_have_given_it() {
+        for tier in ["GeneralPurpose", "Hyperscale"] {
+            for role in ["READ_WRITE", "READ_ONLY"] {
+                assert_eq!(placed(tier, role, true, false).await, (true, true), "{tier} {role}");
+            }
+            assert_eq!(placed(tier, "READ_WRITE", false, false).await, (false, true), "{tier} has one primary");
+            assert_eq!(placed(tier, "READ_ONLY", false, false).await, (true, false), "{tier}");
+        }
+        for role in ["READ_WRITE", "READ_ONLY"] {
+            assert_eq!(placed("Hyperscale", role, false, true).await, (true, true), "{role}");
+        }
     }
 }

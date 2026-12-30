@@ -18,7 +18,10 @@ impl DiagnosticInvestigationIntent {
         // An incident that outlived a restart keeps the scope of the run that opened it. The question goes to the run whose
         // poll it starts from, and `matches_episode` decides whether that one can be asked.
         let scope = match focus.activity_participant() {
-            Some(asked) => episode.scope.in_the_run_of(asked),
+            Some(asked) => {
+                let hidden = episode.hidden_run.as_ref().map(|run| &run.answer);
+                episode.scope.in_the_run_of(asked, hidden)
+            }
             None => episode.scope.clone(),
         };
         let scope = RecipeCostScope::from_diagnostic(&scope, &recipe.selector);

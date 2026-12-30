@@ -60,7 +60,7 @@ pub(super) fn fixture() -> (PageWaitWriterFocus<MssqlActivityPoint>, NativeReadC
         partition: partition.clone(),
         database_writable: Some(true),
         source: ACTIVITY_SESSIONS_SOURCE.into(),
-        epoch: "native-epoch".into(),
+        epoch: Some("native-epoch".into()),
         original_observed_at: "2026-11-13T09:59:59Z".into(),
         original: page.request.clone(),
         statement_identity: page.statement_identity.clone(),

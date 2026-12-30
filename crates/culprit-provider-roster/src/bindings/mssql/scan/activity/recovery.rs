@@ -205,7 +205,7 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
     focus.database_writable = Some(false);
     focus.target = owner.target.clone();
     focus.partition = owner.partition.clone();
-    focus.epoch = owner.partition.native_epoch().unwrap().into();
+    focus.epoch = owner.partition.native_epoch().map(str::to_owned);
     focus.original.key = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T04:00:00.0030000".into() },
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T05:59:00.0030000".into() }),
@@ -230,7 +230,7 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
             at: focus.original_observed_at.clone(),
             observed_from: focus.original_observed_at.clone(),
             observed_until: focus.original_observed_at.clone(),
-            epoch: Some(focus.epoch.clone()),
+            epoch: focus.epoch.clone(),
             database_writable: focus.database_writable,
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,

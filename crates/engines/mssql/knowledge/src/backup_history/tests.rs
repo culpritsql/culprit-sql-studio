@@ -1,6 +1,6 @@
 use super::*;
 use crate::authority::fixture::{BOXED_2022, FORK, GUID, local, point};
-use culprit_model::{DatabaseIdentity, NativeIdentity};
+use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity};
 use culprit_mssql_portable::reports::backup::BackupHistoryEntry;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
@@ -181,13 +181,17 @@ fn azure_scope() -> MssqlBackupHistoryScope {
 }
 
 #[test]
-fn an_azure_history_belongs_to_the_writable_primary_of_its_own_database() {
+fn an_azure_history_belongs_to_its_own_database_and_a_readable_copy_says_which_one_it_is() {
     let (primary, scope) = (azure_primary(), azure_scope());
     assert!(scope.matches_context(&primary));
     let replica = NativeReadContext { database_writable: Some(false), ..primary.clone() };
     assert!(!scope.matches_context(&replica));
     let instance = NativeReadContext { partition: local().0.partition, ..primary.clone() };
     assert!(!scope.matches_context(&instance));
+    let SourcePartition::InstanceLocal { member: Some(member), epoch } = instance.partition else { unreachable!() };
+    let node = SharedResourceIdentity { kind: SharedResourceKind::Node, ..member };
+    let copy = SourcePartition::InstanceLocal { member: Some(node), epoch };
+    assert!(scope.matches_context(&NativeReadContext { partition: copy, ..replica }));
     let mut recreated = primary;
     let CollectionTarget::Database(database) = &mut recreated.target else { unreachable!() };
     database.incarnation = Some(FORK.into());
@@ -240,6 +244,9 @@ fn a_backup_age_needs_a_read_that_shows_every_backup() {
     };
     created(&mut empty, "2026-09-05T22:00:05.0000000");
     assert_eq!(last_full_backup(&empty), Some(FullBackup::NotRecorded { database_days: 25.0 }));
+    let mut of_copy = empty.clone();
+    of_copy.context.database_writable = Some(false);
+    assert_eq!(last_full_backup(&of_copy), None, "a readable copy may not have the list");
     empty.source.stopped = Some(CollectionStop::RowLimit);
     assert_eq!(last_full_backup(&empty), None, "a full backup may be in the rows that weren't read");
 

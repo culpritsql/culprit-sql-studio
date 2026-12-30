@@ -30,6 +30,23 @@ impl Seen {
         Self { sources: sources.collect(), rows: rows.chain(answer).collect() }
     }
 
+    /// The same without the run of the server that answered, which is also in the name of what lives as long as the run. Its
+    /// source says itself if that is missing and who hides it.
+    pub(super) fn on_any_run(mut self) -> Self {
+        fn forget(value: &mut Value) {
+            match value {
+                Value::Object(fields) => {
+                    fields.retain(|name, _| !["partition", "process_epoch"].contains(&name.as_str()));
+                    fields.values_mut().for_each(forget);
+                }
+                Value::Array(values) => values.iter_mut().for_each(forget),
+                _ => {}
+            }
+        }
+        self.rows.values_mut().for_each(forget);
+        self
+    }
+
     fn has_rows(&self) -> bool {
         self.rows.keys().any(|(source, _)| source != FOUND_OUT)
     }

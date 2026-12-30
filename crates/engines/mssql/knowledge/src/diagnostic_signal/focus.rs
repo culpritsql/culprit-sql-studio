@@ -76,7 +76,7 @@ impl MssqlDiagnosticSignal {
 
     pub fn plan_page_wait<N, L>(
         &self,
-        native_epoch_present: bool,
+        follows_sessions: bool,
         participant: Result<ActivityRequestFocus<RequestPoint<N, L>>, MissingIdentity>,
         original: &RequestPoint<N, L>,
     ) -> FocusPlan<ActivityWaitFocus<RequestPoint<N, L>>> {
@@ -87,7 +87,7 @@ impl MssqlDiagnosticSignal {
             Ok(participant) => participant,
             Err(part) => return part.into(),
         };
-        if !native_epoch_present {
+        if !follows_sessions {
             return MissingIdentity::Epoch.into();
         }
         if original.scope != ActivityScopeBasis::RequestDatabase {

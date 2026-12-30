@@ -79,7 +79,7 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
         partition: source.partition.clone(),
         database_writable: None,
         source: source.source.clone(),
-        epoch: source.partition.native_epoch().unwrap().into(),
+        epoch: Some(source.partition.native_epoch().unwrap().into()),
         original_observed_at: source.observation.activity().unwrap().at.clone(),
         original: actor.clone(),
         statement_identity: actor.statement_identity.clone(),

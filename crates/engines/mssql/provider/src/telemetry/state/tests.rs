@@ -277,16 +277,30 @@ async fn a_database_that_uses_half_of_its_workers_refuses_the_whole_read_and_say
     }
 }
 
+/// The second answer of a readable copy, which says which one it is.
+fn copy_named(replica: Val) -> Rec {
+    use culprit_mssql_knowledge::activity::reads::held::fixture::{authority, metadata};
+    let database = Val::Text("sample".into());
+    let role = Val::Text("READ_ONLY".into());
+    let named = [("database_name", database.clone()), ("catalog_database_name", database), ("updateability", role)];
+    replace(&replace(&authority(&metadata(0)), &named), &[("replica_id", replica)])
+}
+
 #[tokio::test]
-async fn a_read_only_replica_is_rejected_before_operational_reads_and_at_final_verification() {
+async fn a_copy_that_hides_which_one_it_is_gets_no_operational_read_and_a_change_of_the_role_ends_one() {
     let readonly = replace(&identity(), &[("updateability", Val::Text("READ_ONLY".into()))]);
-    let replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![readonly.clone()])];
+    let edition = Ok(vec![Rec::of(&[("edition", Val::Int(5))])]);
+    let replies = vec![edition, Ok(vec![readonly.clone()]), Ok(vec![copy_named(Val::Null)])];
     let mut initial = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
     assert_eq!(initial.observe().await.err().unwrap().code, ErrorCode::Unsupported);
-    assert_eq!(initial.query_count(), 2);
-    let mut changed = source(true, false, readonly);
+    assert_eq!(initial.query_count(), 3);
+
+    let properties = property_clock(true, "2020-01-01T06:02:00Z");
+    let mut replies = replies_with_properties(true, false, identity(), readonly, properties);
+    replies.push(Ok(vec![copy_named(Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))]));
+    let mut changed = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
     changed.observe().await.unwrap();
-    assert_eq!(changed.verify().await.unwrap_err().code, ErrorCode::Unsupported);
+    assert!(!changed.verify().await.is_ok_and(|same| same));
 }
 
 fn point_reader(reply: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
@@ -456,8 +470,7 @@ async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_opera
 /// In production the closing clock found no connection, and the denial was reported as a changed source.
 #[tokio::test]
 async fn a_denied_plan_cache_is_unavailable_and_the_capture_completes_on_its_own_connection() {
-    let subject::Identity::Database { database, .. } = database_context() else { panic!("a database scope") };
-    let target = culprit_protocol::CollectionTarget::Database(database);
+    let target = database_context().target();
     let approval = crate::telemetry::scripted_profile::builtin(target, SourcePartition::Target, Some(true), || true);
     let denied = FakeRead::new(point_replies(Err(refusal(ErrorCode::PermissionDenied, 300))));
     let mut source =

@@ -7,7 +7,8 @@ use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, INSTANCE_RESOURCE_EDITI
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, Recipe, Repeats, WithoutRights,
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Repeats,
+    WithoutRights,
 };
 use crate::resources::pool::{MssqlPoolCurrentAuthority, MssqlPoolScopeQualification};
 use crate::rights;
@@ -55,6 +56,7 @@ const fn recipe<Read>(id: ReadId<Read>, version: u32, waits: Waits) -> Recipe<Re
         limit: CaptureLimit::Inclusive(wait_budget),
         cost: Cost::Unmeasured(unmeasured),
         repeats: Repeats::EverySeconds(300),
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: true,
         sql,
@@ -180,9 +182,9 @@ impl OwnRead for PoolWaitCounters {
 pub struct WaitCounterRequest;
 
 pub fn wait_budget(caller: &CollectionBudget) -> CollectionBudget {
-    // Includes both clocks, original/final authority, source and owned session setup.
+    // Includes both clocks, original/final authority, source and owned session setup. A copy also says since when it runs.
     caller.intersection(&CollectionBudget {
-        max_queries: 8,
+        max_queries: 9,
         max_snapshot_rows: 500,
         page_rows: 500,
         page_bytes: 256 * 1024,
@@ -342,7 +344,12 @@ impl crate::session::FrozenDeclaration for Capture {
             }
             (
                 after.point.observed_at.clone(),
-                Some(MssqlPoolCurrentAuthority { before: before.point.clone(), after: after.point, native: None }),
+                Some(MssqlPoolCurrentAuthority {
+                    before: before.point.clone(),
+                    after: after.point,
+                    native: None,
+                    process: after.process,
+                }),
             )
         } else {
             (held.clock(io).await?.0, None)

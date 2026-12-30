@@ -103,6 +103,7 @@
       "view.source_overhead.summary.not_recorded": "3f961884e73cbc5c266ec1f7b9de8266784629174399783a69ceda68eaa78db2",
       "view.source_overhead.summary.recorded": "94d4056cf204f2f5215b7146fdfb1fdcddb1fb17e719826044766a382b8db48c",
       "view.source_overhead.title": "4b2f0ed284f80a69ad0c2bcee2cbfd919104b4397d647a1b43764b56b596209d",
+      "view.synthesis.limit.read_only_database": "8913d66f408bc2195e98574012a85dffe500cfc172c869f647ed52ef4805b8a1",
       "view.waits.mechanisms": "91236c89f8f29f4abe5fb3a8f9a36894f0935636a12f92c2bb5efc3f37c80666"
     }
   },
@@ -1176,6 +1177,7 @@
   "view.incident_history.limit.references": "Evidence links retain original identities. Their payloads were not reopened, so current payload availability remains unknown.",
   "view.incident_history.limit.repeated": "Each revision leaves out what the one before it already said. The incident has the whole list.",
   "view.incident_history.limit.selection": "Only selected immutable revisions are shown. Unselected or later transitions may change the lifecycle or analysis; this selection does not establish current controller state.",
+  "view.incident_history.may_have_restarted": "Nobody knows whether the server was restarted between {from} and {until}, because the login lacks {right}. If it was, what was seen after that is a new trouble of the same kind.",
   "view.incident_history.missing_step": "This sample also saw an incident that is missing here, because its step broke a rule of Culprit (kind {kind}, rule {rule}). If the incident was open already, it stays as it was. Please report the rule.",
   "view.incident_history.native_scope": "{scope, select, database {Original database scope} pool {Original shared pool scope} node {Original shared node scope} cluster {Original shared cluster scope} server {Original shared server scope} session {Original session scope} file {Original file scope} other {Original scope unknown}}",
   "view.incident_history.next.analyzed": "Inspect the retained analysis and original evidence. Any current action needs its own qualified context.",
@@ -1792,6 +1794,7 @@
   "view.synthesis.limit.no_incident_revisions": "No incident evidence was available in the selected captures. Incidents were not evaluated.",
   "view.synthesis.limit.participants": "This case is larger than what is listed here. Left out: at least {participants} participants, {waits} waits between two of them and {resources} shared resources. The rows it was made from still have them.",
   "view.synthesis.limit.proofs_disagree": "Two proofs name different statements of {who} for the same wait: {one} and {other}. At most one of them can be right, so neither is confirmed.",
+  "view.synthesis.limit.read_only_database": "This server only reads the database. If it is a replica, its primary has sessions and incidents of its own.",
   "view.synthesis.limit.readings_disagree": "Two readings of this case disagree about {who}. Both are kept, each with its time.",
   "view.synthesis.limit.texts": "Some statements were too long for this answer. They end with “…” here, and the linked rows have more of them.",
   "view.synthesis.verify": "Check a fresh observation and the original query's work before deciding whether the problem is fixed.",

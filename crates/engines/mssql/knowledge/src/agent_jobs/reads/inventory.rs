@@ -4,7 +4,9 @@ use crate::agent_jobs::{CONTEXT, SOURCES, capture::AgentInventory};
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{
+    Cost, DeclaredRecipe, Lacking, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+};
 use crate::resources::instance::pressure::instance_pressure_sql;
 use crate::rights;
 use crate::safety::{Admission, DeclaredSql, Owner};
@@ -37,6 +39,7 @@ impl DeclaredRecipe for AgentJobs {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

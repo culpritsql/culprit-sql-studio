@@ -286,7 +286,7 @@ fn original_waiter(captured: &Captured) -> Result<Option<ActivityWaitFocus>> {
                     parent: captured.reference(ordinal)?,
                     target: context.target.clone(),
                     source: source.source.clone(),
-                    epoch: native.epoch.clone().ok_or_else(|| invalid("native original process epoch absent"))?,
+                    epoch: Some(native.epoch.clone().ok_or_else(|| invalid("native original process epoch absent"))?),
                     original_observed_at: native.at.clone(),
                     statement_identity: row.statement_identity.clone(),
                     original: row.as_ref().clone(),

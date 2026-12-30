@@ -234,7 +234,8 @@ impl PagePopulationRead {
 /// The host authenticates the parent receipt. The reader needs only these original native coordinates.
 pub struct PageWaitLookup {
     pub origin: NativeRequestOrigin,
-    pub epoch: String,
+    /// `None` if the server hid it from the poll.
+    pub epoch: Option<String>,
     pub query_hash: Option<String>,
     pub wait_type: String,
     pub resource: culprit_model::wait_resources::ObservedWaitResource,
@@ -542,7 +543,7 @@ mod tests {
                 code: None,
             }
             .into_owned(),
-            epoch: "2026-01-01T00:00:00Z".into(),
+            epoch: Some("2026-01-01T00:00:00Z".into()),
             query_hash: Some("0x01".into()),
             wait_type: "PAGELATCH_EX".into(),
             resource: ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new("2:1:1") },

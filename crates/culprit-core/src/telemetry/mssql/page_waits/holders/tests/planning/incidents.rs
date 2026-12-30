@@ -305,7 +305,7 @@ fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replac
                 };
                 member.native.id = "another-member".into();
             }
-            "epoch" => other.participant.epoch = "another-process".into(),
+            "epoch" => other.participant.epoch = Some("another-process".into()),
             _ => other.participant.database_writable = Some(false),
         }
         assert!(!episode.matches_page_task_holder_focus(&other), "{field}");

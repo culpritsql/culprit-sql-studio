@@ -46,6 +46,7 @@ pub(super) fn index_advice_with(
         findings: &report.findings,
         workload: s.workload.as_ref(),
         sources: &s.sources,
+        settings: &s.settings,
         reading: diagnosis::index_usage_reading(s, engine),
     };
     let refused = std::cell::Cell::new(false);

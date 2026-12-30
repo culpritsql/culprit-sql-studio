@@ -80,7 +80,7 @@ fn original_wait() -> OriginalWait {
         partition: source.partition.clone(),
         database_writable: context.database_writable,
         source: source.source.clone(),
-        epoch,
+        epoch: Some(epoch),
         original_observed_at: at.clone(),
         statement_identity: original.statement_identity.clone(),
         original,

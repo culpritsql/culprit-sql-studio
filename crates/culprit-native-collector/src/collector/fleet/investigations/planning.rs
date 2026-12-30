@@ -543,7 +543,7 @@ impl<'a> Questions<'a> {
     ) -> Result<bool> {
         let Ok(current) = binding.source.diagnostic_scope() else { return Ok(false) };
         if episode.signal.activity_key().is_none()
-            || !current.partition.is_qualified()
+            || !current.follows_sessions()
             || !current.target.same_resource(&episode.scope.target)
         {
             return Ok(false);

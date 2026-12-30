@@ -12,8 +12,8 @@ use crate::{
         MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, TableMemoryCoverage,
     },
     reads::{
-        Answer, AskedAbout, Captured, Cost, DatasetRead, DeclaredRecipe, Process, ReadId, Recipe, Repeats, Saved,
-        SelectedRead, WithoutRights,
+        Answer, AskedAbout, Captured, Cost, DatasetRead, DeclaredRecipe, OnStandby, Process, ReadId, Recipe, Repeats,
+        Saved, SelectedRead, WithoutRights,
     },
     rights::{self, database_right},
     row::{NativeRow, integer, invalid_data, optional_boolean, optional_count, text},
@@ -61,6 +61,7 @@ impl DeclaredRecipe for TableMemory {
         limit: CaptureLimit::Source(limits),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

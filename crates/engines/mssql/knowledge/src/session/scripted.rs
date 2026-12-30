@@ -187,6 +187,11 @@ impl FakeRead {
         self.held = Held::new(generation);
         self
     }
+    /// As the driver is before its first statement, which opens connection 1.
+    pub fn before_it_connects(mut self) -> Self {
+        self.held = Held { generation: Some(0), lost: true, ..Held::default() };
+        self
+    }
     /// A session that never says which connection it holds.
     pub fn without_generation(mut self) -> Self {
         self.held = Held::default();

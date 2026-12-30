@@ -11,7 +11,7 @@ use crate::safety::DeclaredSql;
 use crate::subject::Identity;
 use culprit_protocol::{
     DatasetFields, RecipePurpose,
-    declared_reads::{ReadId, ReadRow, Repeats},
+    declared_reads::{OnStandby, ReadId, ReadRow, Repeats},
     recipes::RecipeSubject,
     saved_scan::ScanUse,
 };
@@ -63,6 +63,8 @@ pub struct Recipe<Read> {
     pub limit: CaptureLimit,
     pub cost: Cost,
     pub repeats: Repeats,
+    /// What a copy of the database answers that nobody can write to: a replica, a snapshot, or one that is set to read-only.
+    pub on_standby: OnStandby,
     /// Whether it comes with a built-in profile that admits its statements. Without one its cost is unqualified.
     pub builtin_safety: bool,
     /// Whether a cost that was measured on a server can admit it, which only a baseline has.

@@ -8,7 +8,8 @@ use crate::operations::reads::change_capture::{Changes, bounded_budget, changes,
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, Recipe, Repeats, WithoutRights,
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Repeats,
+    WithoutRights,
 };
 use crate::rights;
 use crate::row::NativeRow;
@@ -42,6 +43,7 @@ impl DeclaredRecipe for ChangeFeed {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

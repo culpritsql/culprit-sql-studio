@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use culprit_mssql_knowledge::capture_recipes::CaptureRead;
 #[cfg(test)]
-use culprit_mssql_knowledge::database_identity::profile;
+use culprit_mssql_knowledge::database_identity::azure::AzureDatabase;
 use culprit_mssql_knowledge::deadlock_history::{
     DeadlockHistoryHeader,
     reads::{
@@ -518,7 +518,7 @@ pub(super) mod tests {
     ) -> (CollectionBudget, ActivityApproval) {
         let bounded = database_budget(&budget());
         let mut original = FakeRead::new(vec![Ok(vec![identity()])]);
-        let (database, _) = profile::identity(&mut original, "host", 1433).await.unwrap();
+        let database = AzureDatabase::read(&mut original, "host", 1433).await.unwrap().database().clone();
         let approval =
             crate::telemetry::scripted_profile::builtin(database.into(), SourcePartition::Target, Some(true), active);
         (bounded, approval)

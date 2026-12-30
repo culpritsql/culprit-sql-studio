@@ -269,7 +269,7 @@ fn focus(original: &PageWriterFixture, page: &PageWaitObservation, task: MssqlPa
             partition: original.activity_source.partition.clone(),
             database_writable: frame.database_writable,
             source: original.activity_source.source.clone(),
-            epoch: frame.epoch.clone().unwrap(),
+            epoch: frame.epoch.clone(),
             original_observed_at: frame.at.clone(),
             original: page.request.clone(),
             statement_identity: page.statement_identity.clone(),

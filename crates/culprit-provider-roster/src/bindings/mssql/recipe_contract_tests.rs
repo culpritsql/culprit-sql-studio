@@ -153,7 +153,7 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     assert_eq!(instance_waits.close().await, SourceShutdown::Quiescent);
     let recipe = installed_recipe("mssql.instance-wait-counters");
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 8);
+    assert_eq!(recipe.budget.max_queries, 9);
     let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
     resource.kind = SharedResourceKind::Node;
     assert!(provider.telemetry_source(TelemetryRequest::Ordinary(&wanted)).is_err());

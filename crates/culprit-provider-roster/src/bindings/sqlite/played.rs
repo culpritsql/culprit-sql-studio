@@ -5,7 +5,7 @@ use culprit_core::{Observation, ObservationBody, facts::EngineFact, telemetry::*
 use culprit_model::{CaptureIdentity, Result, SourceState, error_detail::CollectionStop};
 use culprit_protocol::{
     CollectionSubject, DefinitionFields, SourceDomain, SourceShutdown,
-    declared_reads::test_support::{Decisions, PlayedRow, Promises},
+    declared_reads::test_support::{Answered, Decisions, PlayedRow, Promises},
     own_rows::test_support::NoRows,
     required_answers::RequiredAnswers,
 };
@@ -59,6 +59,10 @@ fn as_played<'a>(capture: &CollectionDescription, record: &'a TelemetryRecord) -
     }
 }
 
+fn answered(capture: &CollectionDescription, records: &[TelemetryRecord]) -> Answered {
+    Answered::new(&capture.observation.snapshot().unwrap().sources, records)
+}
+
 /// The fact of a dataset that only SQLite has.
 fn own(record: &TelemetryRecord) -> Option<(&Observation, &culprit_sqlite_knowledge::evidence::SqliteFact)> {
     match record {
@@ -93,8 +97,8 @@ async fn play(read: &'static Read, decisions: &mut Decisions) -> Vec<String> {
         }
     };
     let standby = file.that_nobody_may_write(async || self::capture(&file, &request).await).await;
-    let answers = standby.is_ok_and(|(_, answered)| answered == records);
-    check(answers == read.on_standby.answers(), "a file that nobody may write to answers otherwise");
+    let copy = standby.map(|(capture, records)| answered(&capture, &records));
+    promises.on_standby(read.id, read.on_standby, Ok(&answered(&capture, &records)), copy.as_ref());
     let sources: Vec<_> = capture.observation.snapshot().unwrap().sources.iter().collect();
     let has_source = sources.len() == 1 && sources[0].source == read.source;
     check(has_source, "its capture has another source");

@@ -16,8 +16,8 @@ use crate::{
     dataset::DatabaseAnalysis,
     local_source::Detail,
     reads::{
-        Answer, AskedAbout, Captured, Cost, DatasetRead, DeclaredRecipe, Process, ReadId, Recipe, Repeats, Saved,
-        SelectedRead, WithoutRights,
+        Answer, AskedAbout, Captured, Cost, DatasetRead, DeclaredRecipe, OnStandby, Process, ReadId, Recipe, Repeats,
+        Saved, SelectedRead, WithoutRights,
     },
     rights,
     row::{NativeRow, boolean, code, integer, optional_boolean, optional_integer, text},
@@ -69,6 +69,7 @@ impl DeclaredRecipe for ColumnstoreRowgroups {
         limit: CaptureLimit::Source(limits),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

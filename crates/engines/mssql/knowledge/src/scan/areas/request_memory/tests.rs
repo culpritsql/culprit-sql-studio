@@ -5,7 +5,7 @@ use crate::activity::reads::held::memory::fixture::{
 };
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
 use crate::request_work::memory::capture::fixture::{crowded, listed, native_row_of};
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{Counter, SourceState};
@@ -79,6 +79,21 @@ async fn opt_in_spec_an_explicit_scan_stages_grants_through_identity_verificatio
     assert_eq!(state(&coverage), SourceState::Collected);
     assert_eq!(reader.query_count(), 6, "Azure source ownership has two initial and one final metadata phases");
     assert_eq!(closed(&reader), 1);
+}
+
+/// A copy has requests and memory of its own.
+#[tokio::test]
+async fn a_scan_of_a_readable_copy_shows_the_memory_of_its_requests() {
+    let on_a_copy = |row: NativeRow| replace(&row, &[("updateability", Val::Text("READ_ONLY".into()))]);
+    let platform = crate::plan_cache::reads::grants::fixture::platform();
+    let unassigned = replace(&row(), &[("request_generation", Val::Text("2020-01-01T07:59:00".into()))]);
+    let owner = || vec![on_a_copy(context())];
+    let answers = [vec![platform], owner(), columns(), vec![on_a_copy(unassigned)], owner()];
+    let mut reader = reader(answers.map(Ok).into());
+    let (rows, coverage) = collect_from(&mut reader).await;
+    assert_eq!(state(&coverage), SourceState::Partial, "{:?}", coverage.outcomes());
+    let rows = rows.unwrap();
+    assert_eq!((rows.observations.len(), rows.context.database_writable), (1, Some(false)));
 }
 
 #[tokio::test]

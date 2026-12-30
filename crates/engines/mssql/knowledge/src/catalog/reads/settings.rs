@@ -6,7 +6,7 @@ use crate::catalog::settings::{SettingRow, SettingsCatalog};
 use crate::query_store::options::OptionNature;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{Cost, DeclaredRecipe, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::rights;
 use crate::row::{NativeRow, Val, invalid_data, optional_text, text};
 use crate::safety::{Admission, DeclaredSql, Owner};
@@ -42,6 +42,7 @@ impl DeclaredRecipe for Settings {
         limit: CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -147,9 +148,11 @@ pub fn query_store_options(row: &crate::row::NativeRow) -> Result<Vec<SettingRow
         .collect::<Result<_>>()?;
     ordered(values)
 }
+#[cfg(any(test, feature = "native-test-support"))]
 pub async fn read<R: SqlServerSession>(reader: &mut R, kind: Kind, limit: usize) -> Result<Vec<SettingRow>> {
     Ok(read_family(reader, kind, limit, None).await?.values)
 }
+#[cfg(any(test, feature = "native-test-support"))]
 pub async fn read_current<R: SqlServerSession>(
     reader: &mut R,
     kind: Kind,
@@ -157,6 +160,14 @@ pub async fn read_current<R: SqlServerSession>(
     owner: &crate::local_source::Context,
 ) -> Result<Vec<SettingRow>> {
     Ok(read_family(reader, kind, limit, Some(owner)).await?.values)
+}
+
+/// A readable replica works by its own value of a scoped setting, or by the primary's if it has none.
+/// https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-database-scoped-configurations-transact-sql
+pub fn settle_for_replica(rows: &mut [SettingRow]) {
+    for row in rows.iter_mut().filter(|row| row.catalog == SettingsCatalog::Scoped) {
+        row.value_in_use = row.value_for_secondary.clone().or_else(|| row.value.clone());
+    }
 }
 
 pub struct FamilyRead {

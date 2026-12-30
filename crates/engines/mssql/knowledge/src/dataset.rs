@@ -132,12 +132,13 @@ impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
         source: &impl CollectionSource,
         read: ReadHeader<'_, Host>,
     ) -> Option<bool> {
-        let (target, _) = source.target_partition();
+        let (target, partition) = source.target_partition();
         match dataset.unscoped_read(target, read.is_bare) {
             UnscopedRead::Refused => Some(false),
             UnscopedRead::Processor(processor) => Some(processor.fits(source, read)),
-            UnscopedRead::ChangeCapture(_)
-            | UnscopedRead::RequestMeasurement
+            // What a copy knows of the changes is the database's, whenever its process started.
+            UnscopedRead::ChangeCapture(_) => crate::replica::is_database_copy(target, partition).then_some(true),
+            UnscopedRead::RequestMeasurement
             | UnscopedRead::NativeMeasurement
             | UnscopedRead::PlanCacheSummary
             | UnscopedRead::Standard => None,
@@ -161,11 +162,13 @@ impl LocalResourceRead {
         }
     }
 
+    /// A copy of a database in Azure can hide when it started.
     pub fn accepts_partition(self, target: &CollectionTarget, partition: &SourcePartition) -> bool {
-        target.database().is_some()
+        let is_known = target.database().is_some()
             && matches!(partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
             && partition.is_qualified()
-            && (self == Self::Measurement || crate::read_sources::owns_local_catalog_partition(target, partition))
+            && (self == Self::Measurement || crate::read_sources::owns_local_catalog_partition(target, partition));
+        is_known || crate::replica::is_database_copy(target, partition)
     }
 }
 
@@ -299,7 +302,6 @@ impl IncidentFamily {
     }
 
     /// The route to a database does not make server-wide worker counts database-local.
-    /// Each selected member needs its own native process epoch, even for a single point.
     pub fn qualify(
         self,
         target: &CollectionTarget,
@@ -311,10 +313,6 @@ impl IncidentFamily {
         }
         let in_a_pool = matches!(target, CollectionTarget::Shared(owner) if owner.kind == SharedResourceKind::Pool);
         let measurement = match (self, target) {
-            // SQL Server withheld when the pool's process started. Then two reads can't be told to be of one process.
-            (Self::MemoryFailures | Self::WorkerQueues, _) if in_a_pool && *partition == SourcePartition::Target => {
-                return Err(Issue::NativeEpochUnavailable);
-            }
             (Self::MemoryFailures | Self::WorkerQueues, _) if in_a_pool => MeasurementScope::Pool,
             (Self::MemoryFailures, CollectionTarget::Shared(_))
             | (Self::WorkerQueues, CollectionTarget::Database(_) | CollectionTarget::Shared(_)) => {
@@ -324,16 +322,21 @@ impl IncidentFamily {
             (Self::MemoryFailures, _) => return Err(Issue::SharedOwnershipUnavailable),
             _ => return Err(Issue::DatabaseReadOwnerUnavailable),
         };
-        partition.diagnostic_member(target, |kind| match kind {
+        let member = partition.diagnostic_member(target, |kind| match kind {
             SharedResourceKind::Instance => true,
             SharedResourceKind::Pool => matches!(self, Self::MemoryFailures | Self::WorkerQueues),
+            // Workers belong to the server, whichever of its databases was asked.
             SharedResourceKind::Node if self == Self::WorkerQueues => true,
-            SharedResourceKind::Node if matches!(self, Self::Cleanup | Self::TaskSpace) => {
-                crate::replica::is_database_copy(target, partition)
-            }
+            SharedResourceKind::Node => crate::replica::is_database_copy(target, partition),
             _ => false,
-        })?;
-        Ok(measurement)
+        });
+        match member {
+            // What a server shows now is there, whenever that was started. But its name has to be the name of one alone.
+            Err(Issue::NativeEpochUnavailable) if in_a_pool || crate::replica::names_one_copy(target, partition) => {
+                Ok(measurement)
+            }
+            other => other.map(|_| measurement),
+        }
     }
 }
 
@@ -428,6 +431,18 @@ mod tests {
         assert!(measurement.accepts_partition(&database, &on(SharedResourceKind::Node)));
         assert!(!catalog.accepts_partition(&database, &on(SharedResourceKind::Node)), "a catalog has one instance");
         assert!(!measurement.accepts_partition(&database, &SourcePartition::Target));
+        let mut in_azure = DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None);
+        in_azure.incarnation = Some("logical-guid".into());
+        let namespace = NativeIdentity::new("logical-guid").qualified("kind", crate::replica::LOGICAL_DATABASE);
+        let native = crate::replica::member(None, Some("BusinessCritical"), Some(false)).unwrap();
+        let copy = SharedResourceIdentity { namespace, native, ..member(SharedResourceKind::Node) };
+        let in_azure = in_azure.into();
+        for epoch in [None, Some("start".into())] {
+            let partition = SourcePartition::InstanceLocal { member: Some(copy.clone()), epoch };
+            let accepts = [catalog, measurement].map(|read| read.accepts_partition(&in_azure, &partition));
+            assert_eq!(accepts, [true; 2], "{partition:?}");
+            assert!(!catalog.accepts_partition(&database, &partition), "it is a copy of another database");
+        }
         assert!(!measurement.accepts_partition(&CollectionTarget::Shared(member(instance)), &on(instance)));
         for (member, epoch) in [(None, Some("start".into())), (Some(member(instance)), None)] {
             assert!(!measurement.accepts_partition(&database, &SourcePartition::InstanceLocal { member, epoch }));
@@ -438,28 +453,51 @@ mod tests {
     fn what_a_request_holds_on_azure_belongs_to_the_copy_of_the_database_that_was_asked() {
         use crate::replica::{LOGICAL_DATABASE, member};
         use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity};
+        const REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7288";
         let mut database = DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None);
         database.incarnation = Some("logical-guid".into());
         let target = CollectionTarget::from(database);
-        let copy_of = |logical: &str| SourcePartition::InstanceLocal {
-            member: Some(SharedResourceIdentity {
+        let copy = |logical: &str, tier: (Option<&str>, &str), writable, epoch: Option<&str>| {
+            let member = SharedResourceIdentity {
                 engine: crate::ID,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new(logical).qualified("kind", LOGICAL_DATABASE),
-                native: member(None, Some("GeneralPurpose"), Some(true)).unwrap(),
-            }),
-            epoch: Some("start".into()),
+                native: member(tier.0, Some(tier.1), Some(writable)).unwrap(),
+            };
+            SourcePartition::InstanceLocal { member: Some(member), epoch: epoch.map(str::to_owned) }
         };
-        for family in [IncidentFamily::Cleanup, IncidentFamily::TaskSpace] {
+        let copy_of = |logical: &str| copy(logical, (None, "GeneralPurpose"), true, Some("start"));
+        for (family, scope) in [
+            (IncidentFamily::Cleanup, MeasurementScope::Database),
+            (IncidentFamily::TaskSpace, MeasurementScope::Database),
+            // The workers are those of the server that runs this copy.
+            (IncidentFamily::WorkerQueues, MeasurementScope::Server),
+        ] {
             let of = |partition| family.qualify(&target, &partition);
-            assert_eq!(of(copy_of("logical-guid")), Ok(MeasurementScope::Database), "{family:?}");
-            let foreign = of(copy_of("another-guid"));
-            assert_eq!(foreign, Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable), "{family:?}");
+            assert_eq!(of(copy_of("logical-guid")), Ok(scope), "{family:?}");
+            let foreign = match scope {
+                MeasurementScope::Server => Ok(scope),
+                _ => Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable),
+            };
+            assert_eq!(of(copy_of("another-guid")), foreign, "{family:?}");
+            // What it shows now is there, whenever its server was started. But two copies that only answer reads can have
+            // the same name, and then only the start tells them apart.
+            for (tier, writable, is_one) in [
+                ((None, "GeneralPurpose"), true, true),
+                ((Some(REPLICA), "Hyperscale"), true, true),
+                ((Some(REPLICA), "Hyperscale"), false, true),
+                ((None, "BusinessCritical"), false, false),
+            ] {
+                let hides_its_start = of(copy("logical-guid", tier, writable, None));
+                let expected =
+                    if is_one { Ok(scope) } else { Err(DiagnosticInputIneligibility::NativeEpochUnavailable) };
+                assert_eq!(hides_its_start, expected, "{family:?}: {tier:?}, writable: {writable}");
+            }
         }
     }
 
     #[test]
-    fn the_counts_of_a_pool_belong_to_the_pool_and_the_start_of_its_process() {
+    fn the_counts_of_a_pool_belong_to_the_pool_that_answered() {
         use culprit_model::{NativeIdentity, SharedResourceIdentity};
         let owner = |kind| SharedResourceIdentity {
             engine: crate::ID,
@@ -476,17 +514,16 @@ mod tests {
         let server = owner(SharedResourceKind::Instance);
         let served = SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: Some("start".into()) };
         let server = CollectionTarget::Shared(server);
+        // A pool that hides its start also refuses the read of its workers. So only its events come without the start.
         for family in [IncidentFamily::MemoryFailures, IncidentFamily::WorkerQueues] {
-            assert_eq!(family.qualify(&target, &process(Some("start"))), Ok(MeasurementScope::Pool), "{family:?}");
-            for hidden in [SourcePartition::Target, process(None)] {
-                let refused = family.qualify(&target, &hidden);
-                assert_eq!(refused, Err(DiagnosticInputIneligibility::NativeEpochUnavailable), "{hidden:?}");
+            for start in [Some("start"), None] {
+                assert_eq!(family.qualify(&target, &process(start)), Ok(MeasurementScope::Pool), "{family:?}");
             }
             assert_eq!(family.qualify(&server, &served), Ok(MeasurementScope::Server));
-            assert_eq!(
-                family.qualify(&server, &SourcePartition::Target),
-                Err(DiagnosticInputIneligibility::SharedOwnershipUnavailable)
-            );
+            for owner in [&target, &server] {
+                let refused = family.qualify(owner, &SourcePartition::Target);
+                assert_eq!(refused, Err(DiagnosticInputIneligibility::SharedOwnershipUnavailable), "{family:?}");
+            }
         }
         assert_eq!(
             IncidentFamily::Cleanup.qualify(&target, &process(Some("start"))),

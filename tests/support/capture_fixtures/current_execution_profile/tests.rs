@@ -318,7 +318,7 @@ fn later_authenticated_request_parent_enrolls_without_rebinding_first_or_recursi
                 let SourcePartition::InstanceLocal { member, .. } = &mut request.partition else { panic!() };
                 member.as_mut().unwrap().native.id = "foreign-member".into();
             }
-            "epoch" => request.epoch = "foreign-epoch".into(),
+            "epoch" => request.epoch = Some("foreign-epoch".into()),
             "clock" => request.original_observed_at = "2020-01-01T12:00:30Z".into(),
             _ => request.original.key.session.generation = "foreign-login".into(),
         }

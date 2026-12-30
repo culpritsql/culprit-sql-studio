@@ -285,6 +285,7 @@ pub struct ActivityReader<R> {
     /// Unknown before the source is read, and then the poll doesn't ask for them.
     statement_names: bool,
     census_scope: census_scope::CensusScope,
+    asks_for_a_replica: bool,
 }
 impl<R> ActivityReader<R> {
     fn request_fields(&self) -> sql::RequestFields {
@@ -308,7 +309,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
             request_page_server_read_capability: page_server_reads::Availability::Unknown,
             statement_names: false,
             census_scope: census_scope::CensusScope::Database,
+            asks_for_a_replica: false,
         }
+    }
+
+    /// What the connection asked the server for. The poll says it if the server gave something else.
+    pub fn asking_for_a_replica(self, asks_for_a_replica: bool) -> Self {
+        Self { asks_for_a_replica, ..self }
     }
     pub fn select_census_scope(&mut self, scope: census_scope::CensusScope) {
         self.census_scope = scope;

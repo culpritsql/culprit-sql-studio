@@ -9,8 +9,13 @@ use crate::capture_fixtures::{
     observations::memory_failure_evidence,
     task_space::task_space_evidence_cases,
 };
-use culprit_model::Counter;
-use culprit_model::{coverage::StateSourceCoverage, identity::SessionLifecycle, plan::digest, time::SourceContinuity};
+use culprit_model::{Counter, UnplacedAnswer};
+use culprit_model::{
+    coverage::{HiddenStart, StateSourceCoverage},
+    identity::SessionLifecycle,
+    plan::digest,
+    time::SourceContinuity,
+};
 use culprit_mssql::native_failures::extended_events::MSSQL_DATABASE_EVENTS_SOURCE;
 use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
@@ -26,7 +31,8 @@ pub enum DiagnosticOriginalCase {
     MemoryEmpty,
     MemoryChanged,
     MemoryPool,
-    MemoryAmbiguousPool,
+    /// The login may not see when the process of the pool was started.
+    MemoryPoolWithoutItsStart,
     MysqlError,
     MysqlWarning,
     PostgresFailure,
@@ -158,15 +164,14 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
         return history(case, &qualified);
     }
     let (mut source, rows) = match case {
-        Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryAmbiguousPool => {
+        Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryPoolWithoutItsStart => {
             let (mut source, mut rows) = memory_failure_evidence();
-            if case == MemoryPool {
+            if matches!(case, MemoryPool | MemoryPoolWithoutItsStart) {
                 let CollectionTarget::Shared(pool) = &source.target else { unreachable!() };
-                source.partition = SourcePartition::InstanceLocal {
-                    member: Some(pool.clone()),
-                    epoch: qualified.partition.native_epoch().map(str::to_owned),
-                };
-            } else if case != MemoryAmbiguousPool {
+                let start = qualified.partition.native_epoch().filter(|_| case == MemoryPool);
+                source.partition =
+                    SourcePartition::InstanceLocal { member: Some(pool.clone()), epoch: start.map(str::to_owned) };
+            } else {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &qualified.partition else {
                     unreachable!()
                 };
@@ -236,12 +241,15 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
     };
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = rows.len() as u32;
-    if matches!(case, Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryAmbiguousPool) {
+    if matches!(case, Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryPoolWithoutItsStart) {
+        let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+        let hidden = (case == MemoryPoolWithoutItsStart).then_some(HiddenStart { answer, ran_since: None });
         snapshot.sources[0] = StateSourceCoverage::observed(
             culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
             rows.len() as u32,
             true,
-        );
+        )
+        .with_hidden_start(hidden);
     }
     if case == CleanupPartial {
         let coverage = snapshot

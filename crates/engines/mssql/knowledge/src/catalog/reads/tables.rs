@@ -7,7 +7,8 @@ use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration};
 use crate::dataset::DatabaseAnalysis;
 use crate::reads::{
-    Cost, DatasetRead, DeclaredRecipe, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
+    Cost, DatasetRead, DeclaredRecipe, OnStandby, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts,
+    WithoutRights,
 };
 use crate::row::{
     NativeRow, RowError, decode_rows, invalid_data, optional_boolean, optional_text, optional_text_count, text,
@@ -141,6 +142,7 @@ impl DeclaredRecipe for Tables {
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

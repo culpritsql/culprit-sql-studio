@@ -22,6 +22,8 @@ mod first_hour;
 mod first_minutes;
 mod full_queue;
 #[cfg(all(feature = "mssql", debug_assertions))]
+mod hidden_start;
+#[cfg(all(feature = "mssql", debug_assertions))]
 mod investigation_case;
 mod late_rows;
 #[cfg(all(feature = "mssql", debug_assertions))]
@@ -37,6 +39,8 @@ mod one_shortage;
 mod own_server_hours;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod parallel_tasks;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod readable_copy;
 #[cfg(all(feature = "mssql-native-tests", debug_assertions))]
 mod real_trouble;
 mod returning_history;

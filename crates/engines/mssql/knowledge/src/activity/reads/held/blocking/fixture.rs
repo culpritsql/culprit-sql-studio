@@ -248,7 +248,7 @@ pub async fn lookup_from(server: Server<'_>, waiter: NativeRow) -> BlockingLooku
             code: current.code.as_ref().map(|code| &code.identity),
         }
         .into_owned(),
-        epoch: frame.snapshot.epoch.clone().unwrap(),
+        epoch: Some(frame.snapshot.epoch.clone().unwrap()),
         query_hash: current.query_hash.clone(),
         owner_sessions: owners,
         waits_for_lock: true,

@@ -220,11 +220,20 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
         !self.retired.load(Ordering::Acquire)
     }
     /// The other part, the role and the held connection prove that one run of one server answers all of the read, and the
-    /// guard holds it to them. A shared resource always needs both parts, because its reads come from many connections.
+    /// guard holds it to them. An instance always needs both parts, because its reads come from many connections. A pool
+    /// can be read by its name.
     fn spares_hidden_part(&self, context: &NativeReadContext) -> bool {
-        let CollectionTarget::Database(database) = &context.target else { return false };
-        context.partition.hidden_part().is_some()
-            && context.database_writable.is_some() == S::servers_have_role(&database.engine)
+        let is_one_server = match &context.target {
+            CollectionTarget::Database(database) => {
+                context.database_writable.is_some() == S::servers_have_role(&database.engine)
+            }
+            CollectionTarget::Shared(owner) => {
+                context.database_writable.is_none() && serves_shared(owner, &context.partition)
+            }
+            CollectionTarget::ConfiguredConnection(_) => false,
+        };
+        is_one_server
+            && context.partition.hidden_part().is_some()
             && self.approval_is_active()
             && context.is_valid()
             && match self.scope() {
@@ -292,9 +301,7 @@ fn is_run_of<Source>(scope: &DiagnosticScope<Source>, context: &NativeReadContex
 fn serves_shared(owner: &SharedResourceIdentity, partition: &SourcePartition) -> bool {
     match owner.kind {
         SharedResourceKind::Instance => partition.epoch_for_member(owner).is_some(),
-        SharedResourceKind::Pool => {
-            *partition == SourcePartition::Target || partition.epoch_for_member(owner).is_some()
-        }
+        SharedResourceKind::Pool => *partition == SourcePartition::Target || partition.member() == Some(owner),
         SharedResourceKind::Node | SharedResourceKind::Cluster => false,
     }
 }
@@ -326,11 +333,14 @@ mod tests {
     #[test]
     fn a_pool_is_read_by_name_or_in_its_own_process_and_a_server_only_in_a_process() {
         let process = |kind| SourcePartition::InstanceLocal { member: Some(owner(kind)), epoch: Some("start".into()) };
+        let hides_its_start = |kind| SourcePartition::InstanceLocal { member: Some(owner(kind)), epoch: None };
         let (pool, server) = (SharedResourceKind::Pool, SharedResourceKind::Instance);
         for (kind, partition, allowed) in [
             (pool, SourcePartition::Target, true),
             (pool, process(pool), true),
+            (pool, hides_its_start(pool), true),
             (pool, process(server), false),
+            (server, hides_its_start(server), false),
             (server, process(server), true),
             (server, SourcePartition::Target, false),
             (SharedResourceKind::Node, process(SharedResourceKind::Node), false),

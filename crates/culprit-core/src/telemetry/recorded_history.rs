@@ -220,6 +220,7 @@ impl CollectionDescription {
             measurement_scope,
             native_epoch,
             only_writer: false,
+            hidden_start: None,
         };
         scope.is_valid().then_some(scope).ok_or_else(invalid)
     }

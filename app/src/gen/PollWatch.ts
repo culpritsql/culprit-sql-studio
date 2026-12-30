@@ -4,6 +4,7 @@ import type { EndedCase } from "./EndedCase";
 import type { LongRequest } from "./LongRequest";
 import type { PausingRequest } from "./PausingRequest";
 import type { ShortWaits } from "./ShortWaits";
+import type { SourcePartition } from "./SourcePartition";
 import type { SpokenFor } from "./SpokenFor";
 import type { UtcInstant } from "./UtcInstant";
 import type { WatchMark } from "./WatchMark";
@@ -16,6 +17,14 @@ export type PollWatch = {
  * The source scope that the polls read.
  */
 scope_id: string, 
+/**
+ * The server that was polled, in the run that it was in.
+ */
+partition: SourcePartition, 
+/**
+ * The last poll didn't say when its server was started, and the sessions are followed all the same.
+ */
+hides_its_start?: boolean, 
 /**
  * When the last one was taken.
  */

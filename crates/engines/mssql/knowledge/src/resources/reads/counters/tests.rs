@@ -33,6 +33,7 @@ fn frame(target: CollectionTarget, pool: bool) -> CounterFrame {
                 before: point("2026-01-01T00:00:00Z"),
                 after: point("2026-01-01T00:00:01Z"),
                 native: None,
+                process: None,
             }
         }),
         coverage: StateSourceCoverage::collected("waits".into(), 0),

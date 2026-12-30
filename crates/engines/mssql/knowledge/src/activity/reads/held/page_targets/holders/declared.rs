@@ -13,8 +13,8 @@ use crate::{
     local_source::Detail,
     read_sources::activity::PAGE_WAIT_TARGETS,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OwnRead, ReadId, ReadRow, Recipe,
-        Repeats, Shared, Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OnStandby, OwnRead, ReadId, ReadRow,
+        Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     request_work::page_waits::holders::PageTaskHolderObservation,
     rights,
@@ -47,6 +47,7 @@ impl DeclaredRecipe for PageTaskHolders {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

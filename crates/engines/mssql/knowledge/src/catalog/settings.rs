@@ -2,7 +2,7 @@
 use crate::{query_store::options::OptionNature, read_sources, resources::pool::settings};
 use culprit_check_kit::own_settings::OwnSettings;
 use culprit_model::{
-    MeasurementScope, Platform,
+    MeasurementScope, Platform, SharedResourceKind,
     catalog::{MAX_NATIVE_SETTING_VALUE_BYTES, Setting},
     ids::valid_evidence_key,
     products::ProductDescriptor,
@@ -86,7 +86,8 @@ impl SettingsCatalog {
         matches!(option.value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes").then_some(true)
     }
 
-    /// The server catalog reports configured and effective values separately.
+    /// The server catalog reports configured and effective values separately. A scoped setting has an effective one only
+    /// on a readable replica.
     /// Pool measurements have their own context and cannot act as ordinary settings.
     pub fn application(
         self,
@@ -95,7 +96,11 @@ impl SettingsCatalog {
         effective: Option<&str>,
         default_value: Option<&str>,
     ) -> Option<Setting> {
-        let value = if self == Self::Server { effective? } else { configured? };
+        let value = match self {
+            Self::Server => effective?,
+            Self::Scoped => effective.or(configured)?,
+            Self::Database | Self::QueryStore | Self::Pool => configured?,
+        };
         let scope = self.application_scope()?;
         Some(Setting {
             name: if self == Self::QueryStore { format!("{QUERY_STORE_PREFIX}{name}") } else { name.to_owned() },
@@ -257,11 +262,16 @@ impl OwnSettings for MssqlSettingsFormat {
         self.deployment()?.display_platform()
     }
 
-    /// Azure SQL Database hides its instances, so its database speaks for itself.
+    /// Azure SQL Database hides its instances, so its database speaks for itself. A readable copy says which one it is.
     fn partition(self, read: &NativeReadContext) -> Option<&SourcePartition> {
         let is_owned = match self {
             Self::Server | Self::ManagedInstance => read.names_its_instance(),
-            Self::AzureSqlDatabase => read.names_only_its_database(),
+            Self::AzureSqlDatabase => {
+                let member = read.partition.member();
+                read.names_only_its_database()
+                    || member.is_some_and(|member| member.kind == SharedResourceKind::Node)
+                        && crate::operations::is_of_one_database(read)
+            }
         };
         is_owned.then_some(&read.partition)
     }
@@ -370,6 +380,9 @@ mod tests {
             native: culprit_model::NativeIdentity::new("instance"),
         };
         let epoch = Some(culprit_model::plan::digest(b"recovery"));
+        let copy = SharedResourceIdentity { kind: SharedResourceKind::Node, ..instance.clone() };
+        let on_a_copy = SourcePartition::InstanceLocal { member: Some(copy), epoch: epoch.clone() };
+        let on_a_copy = NativeReadContext { database_writable: Some(false), ..read(Some("logical-guid"), on_a_copy) };
         let on_an_instance = read(None, SourcePartition::InstanceLocal { member: Some(instance), epoch });
         let on_its_own = read(Some("logical-guid"), SourcePartition::Target);
         let formats =
@@ -378,6 +391,7 @@ mod tests {
             let hides_them = format == MssqlSettingsFormat::AzureSqlDatabase;
             assert_eq!(format.partition(&on_an_instance).is_some(), !hides_them, "{format:?}");
             assert_eq!(format.partition(&on_its_own).is_some(), hides_them, "{format:?}");
+            assert_eq!(format.partition(&on_a_copy).is_some(), hides_them, "{format:?}");
             assert!(format.partition(&read(None, SourcePartition::Target)).is_none(), "nobody knows which database");
         }
     }

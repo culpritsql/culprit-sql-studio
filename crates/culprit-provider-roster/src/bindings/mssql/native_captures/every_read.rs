@@ -553,7 +553,7 @@ fn without_a_word<'a>(whole: &CollectionDescription, partial: &'a CollectionDesc
 
 fn names_what_to_grant(error: &Error, platform: &str) -> bool {
     match error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref()) {
-        Some(SourceRefusal::MissingRight { rights }) => says_what_to_grant(rights, platform),
+        Some(SourceRefusal::MissingRight { rights, .. }) => says_what_to_grant(rights, platform),
         _ => false,
     }
 }

@@ -1328,6 +1328,48 @@ Validation reads saved metadata, checks unattended authentication and configures
 opens no database, object-storage or warehouse connections and creates no runtime state. `collect schema` generates DDL, mappings, canonical
 queries and native ingestion assets without opening a workspace or applying anything to a service.
 
+### A read-only replica
+
+A replica runs its own sessions and has its own waits, memory and tempdb. The polls of the primary don't see any of
+that, so observe a replica beside its primary, with a connection and a target of its own. SQL Server sends a connection
+to a replica only if it asks for one with `applicationIntent`:
+
+```toml
+[connections.shop]
+engine = "mssql"
+environment = "production"
+host = "REPLACE_SERVER.database.windows.net"
+port = 1433
+database = "shop"
+auth = "entra"
+
+[connections.shop-replica]
+engine = "mssql"
+environment = "production"
+host = "REPLACE_SERVER.database.windows.net"
+port = 1433
+database = "shop"
+auth = "entra"
+options = { applicationIntent = "ReadOnly" }
+```
+
+| Replica | How to reach it |
+|---|---|
+| Azure SQL Database with read scale-out, in an elastic pool too: Premium, Business Critical, or Hyperscale with a high-availability replica | The host and the database of the primary, with `applicationIntent` |
+| Named replica of Hyperscale | Its own database name and server. It needs no option |
+| Always On availability group | The listener as the host and a database of the group, with `applicationIntent`. The group needs a [read-only routing list](https://learn.microsoft.com/sql/database-engine/availability-groups/windows/configure-read-only-routing-for-an-availability-group-sql-server). Without a listener, use the replica's own server as the host |
+
+Give each connection its own target, with an `id` of its own. Replicas have their own compute, so a replica also gets
+another `admission_group` than its primary. The databases of one pool still share a group on their replicas.
+
+If a database has several replicas behind one name, the server chooses one for each new connection.
+
+A server without a replica takes the connection to the primary and raises no error. Each poll then says that it shows
+the sessions of the primary.
+
+The fleet view of a warehouse has one row for a database, and it shows the newest analysis of any connection to it. If
+you observe a primary and its replica, the row can therefore show the replica while the primary has an open incident.
+
 The Kubernetes and Helm examples copy the ConfigMap data during initialization. The collector reads the same
 private, regular configuration file that validation checked, from a read-only mount at `/run/culprit`.
 Roll out a new pod to apply a configuration or connection change. The Helm chart includes the ConfigMap checksum
@@ -3919,6 +3961,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `incident-not-followed` | 200 | An incident couldn't take a sample within the last hour, because its step breaks a rule of Culprit. The text names the connection, the kind of incident and the rule. See [what a sample can lack](#overdue-and-failing-reads). |
 | `incident-without-room` | 200 | Within the last hour the open incidents of a database took all the room that they may, so an incident couldn't open or stayed as it was. The text names the connection and the kind of incident. See [what a sample can lack](#overdue-and-failing-reads). |
 | `incident-forgotten` | 200 | Within the last hour the saved incidents of a database had no room left, and one had to go while the server was being asked about it. The text names the connection and the kind of incident. See [what a sample can lack](#overdue-and-failing-reads). |
+| `server-forgotten` | 200 | Within the last hour more servers had one database than the collector can remember, so it forgot what the last polls of one of them had seen. The text names the connection. See [what a sample can lack](#overdue-and-failing-reads). |
 | `analysis-failed` | 200 | Analyses have failed. |
 | `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
 | `work-failing` | 200 | Single pieces of a stage failed. The text says how many are tried again, how many were given up within a day, and names one of them with its place in the code. |
@@ -4186,6 +4229,10 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   being asked about it. Nobody uses that answer. What was found before stays in the archive. Incidents that are over or
   uncertain go first, so this only happens when none of those is left. The event names the newest such incident in
   `incident` and what opens such an incident in `opened_by`, and `samples` counts all of them.
+- `server-forgotten`: more servers have this database than the collector can remember. It keeps what the last polls saw
+  for each server, for up to 64 servers of one database and 384 KiB in all. Then the server that was silent for longest
+  goes. This is named only if it was polled within the last 15 minutes. An incident there that takes two polls to tell can
+  open late or end late. A server that nobody has polled for 25 hours leaves without a word.
 - Any other reason is the rule that the sample broke.
 
 A question or a diagnosis can need a sample that has left the outbox. The collector then reads it from the archive. Of a
@@ -4354,6 +4401,13 @@ be read, and `missing="member"` means that the server that answered couldn't be 
 can't tell whether a session in the next poll is still the same one. The polls keep their rows, and the CLI says the
 same after each poll. Each database is checked by itself, so the others keep their session incidents.
 
+In elastic pools and in Basic, S0 and S1 databases, Azure SQL Database shows the start time only to the server's
+administrators and to members of `##MS_ServerStateReader##`. The collector follows the sessions there without it, because SQL Server never gives two
+sessions the same number and login time. The metric stays absent, and the CLI names the role after each poll. If a
+restart could have gone unseen, the incident says between which two reads. Outside Hyperscale, all copies of a database
+that only answer reads have the same name. Without the start nobody knows which one answered. So no incident opens there,
+and the metric is 1.
+
 `culprit_collector_schedule_resting_definitions` counts the query texts and plans that SQL Server didn't deliver in time
 although each was asked for alone, and that the collector doesn't ask for right now. Each of them comes back after its
 rest. Until then the hours that need it stay incomplete, and their queries say that the text or plan didn't arrive in
@@ -4382,7 +4436,8 @@ If any SQL Server read ends because an answer can't be used, `stopped_read.refus
 what the reader expected there and what came instead (no such column, `NULL`, another type, a number out of range or a
 value that can't stand there), or how many rows came. It never has the value. A replication source that can't be used
 says the same in its own coverage, and the other sources of that read stay.
-The event of a complete capture lists the sources it couldn't read in `unavailable_sources`, each with its reason. A list
+The event of a complete capture lists the sources it couldn't read in `unavailable_sources`, each with its reason. A
+source that has only a part because the login lacks a right is there too, and the CLI names that right. A list
 of tables, indexes or anything else that a schema has is in `cut_lists` if a limit ended it before its last row. For
 replication, the three results differ: if the replica changed during the read, the capture is incomplete with
 `source-changed`, and nothing is published. If the server had no row for its own replica, the source is unavailable

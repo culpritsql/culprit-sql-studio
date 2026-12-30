@@ -182,6 +182,12 @@ fn last_batches() -> String {
     )
 }
 
+/// What of [`query`] runs for these texts. The rest is for sessions whose last batch somebody asks for.
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) fn that_runs(sql: &str, wanted: &str) -> String {
+    if wanted.contains("session=\"") { sql.to_owned() } else { sql.replace(&last_batches(), "BEGIN") }
+}
+
 /// Which part of the text a row wants, and how long that is. `x` is the text.
 const PART: &str = "OUTER APPLY(SELECT CASE WHEN t.begins<=DATALENGTH(x.text) THEN
  CASE WHEN t.ends=-1 OR CONVERT(bigint,t.ends)+2>DATALENGTH(x.text) THEN DATALENGTH(x.text)-t.begins

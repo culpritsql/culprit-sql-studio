@@ -7,7 +7,7 @@ use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::platform::INSTANCE_RESOURCE_EDITIONS;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{Cost, DeclaredRecipe, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::resources::instance::pressure::instance_pressure_sql;
 use crate::rights;
 use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
@@ -40,6 +40,7 @@ impl DeclaredRecipe for SystemHealthDeadlocks {
         limit: CaptureLimit::Source(budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {

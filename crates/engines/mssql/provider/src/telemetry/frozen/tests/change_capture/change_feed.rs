@@ -119,6 +119,25 @@ async fn independent_completed_scan_error_partial_tail_and_native_owner_or_clock
     }
 }
 
+/// No page of the documentation says whether a readable copy has these rows. CDC's says that it has none.
+#[tokio::test]
+async fn a_readable_copy_is_asked_for_the_change_feed_and_no_rows_there_prove_nothing() {
+    for (role, state) in [("READ_WRITE", SourceState::Empty), ("READ_ONLY", SourceState::Partial)] {
+        let mut rows = native_replies();
+        for index in [2, 11] {
+            let database = rows[index].as_ref().unwrap()[0].clone();
+            rows[index] = Ok(vec![replace(&database, &[("updateability", Val::Text(role.into()))])]);
+        }
+        (rows[5], rows[7]) = (Ok(vec![]), Ok(vec![]));
+        let (mut reader, _) =
+            reader_with_replies(rows, MssqlChangeCaptureFamily::ChangeFeed, &CollectionBudget::default(), Some(1));
+        let frame = reader.observe().await.unwrap();
+        assert_eq!([&frame.sources[1].state, &frame.sources[2].state], [&state, &state], "{role}");
+        assert!(reader.verify().await.unwrap());
+        let _ = reader.close().await;
+    }
+}
+
 #[tokio::test]
 async fn source_caller_total_reserves_setup_and_cannot_fund_the_final_native_guard() {
     let mut requested = CollectionBudget { max_queries: 12, ..Default::default() };

@@ -1515,6 +1515,8 @@
   "refine.presentation.cost_of_the_statements": "The associated statements used {cost}.",
   "refine.presentation.latest_activity": "Latest activity: {runs}.",
   "refine.queries.scan_came_with_plan_change": "{history, select, yes {The scan came with the plan change: plan {from} read about {before} pages a run, plan {to} read about {after}.} other {The scan came with the plan change: plan {from} read about {before} pages a run, plan {to} reads about {after}.}}",
+  "refine.where_to_change.primary": "This scan read a replica. Make the change on the primary. The replica then gets it too.",
+  "refine.where_to_change.writable": "This database is read-only. If it is a snapshot, change the database it was made from. Otherwise, make it writable first.",
   "refine.writes.bloat_caveat": "{engine}'s statistics also estimate about {bytes} of {table} ({share}) as empty space: these dead rows. VACUUM makes it reusable; rewrite the table (pg_repack) only if the estimate stays high after a vacuum.",
   "refine.writes.cold": "{handle} changed {rows} of these rows and wrote {bytes} of WAL for them: an update that isn't HOT logs the new row version and an entry in every index, and the first change to each page after a checkpoint logs the whole page.",
   "refine.writes.cold_note": "Wrote {bytes} of WAL.",

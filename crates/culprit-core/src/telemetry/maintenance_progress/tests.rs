@@ -256,7 +256,7 @@ fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
         partition: source.partition,
         database_writable: snapshot.context.database_writable,
         source: source.source,
-        epoch: snapshot.context.partition.native_epoch().unwrap().into(),
+        epoch: Some(snapshot.context.partition.native_epoch().unwrap().into()),
         original_observed_at: "2020-01-01T11:59:59.5Z".into(),
         statement_identity: point.statement.clone(),
         original,
@@ -325,7 +325,7 @@ fn exact_original_member_epoch_role_actor_and_statement_are_needed_for_a_matched
                 let focus = changed.result.focus.as_mut().unwrap();
                 let SourcePartition::InstanceLocal { epoch, .. } = &mut focus.partition else { unreachable!() };
                 *epoch = Some("another-process".into());
-                focus.epoch = "another-process".into();
+                focus.epoch = Some("another-process".into());
             }
             "role" => changed.result.focus.as_mut().unwrap().database_writable = Some(false),
             "actor" => edit_pg_point(&mut changed, |point| {

@@ -10,8 +10,8 @@ use crate::{
     local_source::Detail,
     read_sources::query_store::COMPILATION_GATEWAYS,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OwnRead, ReadId, ReadRow, Recipe,
-        Repeats, Shared, Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OnStandby, OwnRead, ReadId, ReadRow,
+        Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     request_work::compiler::{CompilerWaiterObservation, GATEWAY_SQL},
     rights,
@@ -36,12 +36,13 @@ impl DeclaredRecipe for CompilerAdmission {
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
-        rights: rights::STATE,
+        rights: rights::ONE_RUN,
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES],
         limit: CaptureLimit::Source(compiler_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -79,6 +80,7 @@ impl DeclaredRecipe for SharedCompilerAdmission {
         limit: CaptureLimit::Source(compiler_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

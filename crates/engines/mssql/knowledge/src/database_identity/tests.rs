@@ -2,6 +2,7 @@ use super::*;
 use crate::query_store::reads::window_sql::fixture::{azure_row, row as window_row};
 use crate::query_store::reads::window_sql::metadata_sql;
 use crate::row::{Val, replace};
+use crate::session::ReadError;
 use crate::session::scripted::{FakeRead, refusal};
 use culprit_model::ErrorCode;
 use culprit_protocol::{CollectionStop, CollectionTarget};

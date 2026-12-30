@@ -107,7 +107,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
         partition: source.partition.clone(),
         database_writable: Some(true),
         source: source.source.clone(),
-        epoch: source.partition.native_epoch().unwrap().into(),
+        epoch: source.partition.native_epoch().map(str::to_owned),
         original_observed_at: "2020-01-01T12:00:00Z".into(),
         statement_identity: victim.statement_identity.clone(),
         original: victim.clone(),
@@ -211,7 +211,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
     source.source = "mssql-blocking".into();
     source.observation = SourceObservation::focused_blocking(
         ActivitySnapshotDescription {
-            epoch: Some(focus.epoch.clone()),
+            epoch: focus.epoch.clone(),
             database_writable: Some(true),
             observed_from: "2020-01-01T12:00:01Z".into(),
             at: "2020-01-01T12:00:01.1Z".into(),

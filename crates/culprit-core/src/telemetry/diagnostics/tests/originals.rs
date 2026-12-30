@@ -65,6 +65,7 @@ fn database_queue(
         },
         measurement_scope: measurement,
         only_writer: false,
+        hidden_start: None,
     };
     let mut point = reference("queue");
     point.source_scope_id = scope.receipt_scope_id()?;

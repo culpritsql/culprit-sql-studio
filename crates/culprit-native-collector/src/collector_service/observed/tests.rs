@@ -145,6 +145,7 @@ async fn the_first_refusal_of_a_read_reaches_the_log_as_a_monitoring_gap() {
         unavailable_sources: vec![],
         cut_lists: vec![],
         untracked_sessions: None,
+        hidden_start: None,
         resting_definitions: None,
         capture: None,
         next_allowed_seconds: None,

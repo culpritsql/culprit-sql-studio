@@ -15,8 +15,8 @@ use culprit_model::{EngineId, MeasurementScope, Result};
 #[cfg(engine_owns = "conditions")]
 use culprit_protocol::own_rows::{Lends, RowView};
 use culprit_protocol::{
-    CollectionTarget, DiagnosticInputIneligibility, derived_diagnosis::responsibility::Named,
-    diagnostic_revision::Moment,
+    CollectionTarget, DiagnosticInputIneligibility, collector_fleet::MissingIdentity,
+    derived_diagnosis::responsibility::Named, diagnostic_revision::Moment,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::LazyLock};
@@ -222,8 +222,20 @@ pub(super) fn qualify(
     source: &CollectionDescription,
 ) -> Option<Result<(EngineConditionSource, MeasurementScope), DiagnosticInputIneligibility>> {
     let family = rules_of(&source.target.engine())?.family(source)?;
-    let measured = family.qualify(&source.target, &source.partition, &source.source);
+    let measured = family.qualify(&source.target, &source.partition, &source.source).and_then(|measured| {
+        let misses_its_start = source.partition.hidden_part() == Some(MissingIdentity::Epoch);
+        if misses_its_start && !says_why_its_start_is_missing(source) {
+            return Err(DiagnosticInputIneligibility::NativeEpochUnavailable);
+        }
+        Ok(measured)
+    });
     Some(measured.map(|measured| (family, measured)))
+}
+
+/// An incident without the start of its server tells the person why it's missing. A capture that doesn't say it is broken.
+fn says_why_its_start_is_missing(source: &CollectionDescription) -> bool {
+    let snapshot = source.observation.snapshot();
+    snapshot.is_some_and(|snapshot| snapshot.sources.iter().any(|read| read.hidden_start.is_some()))
 }
 
 /// What the engine of this capture says about the trouble in one of its rows. `None` if the words are the host's.

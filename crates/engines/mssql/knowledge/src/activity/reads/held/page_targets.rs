@@ -192,6 +192,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<PageWaitCapture> {
         let initial = context::initial_scan(self, include_shared).await?;
         if let Some((original, _)) = original {
+            initial.authority.require_run()?;
             let current = initial.capture_context()?;
             let context = NativeReadContext {
                 target: current.database.into(),

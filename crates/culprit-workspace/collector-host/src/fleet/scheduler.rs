@@ -380,6 +380,13 @@ struct Admission {
     waiting_focus: Option<Duration>,
     when_busy: WhenBusy,
 }
+/// Which server answered, as far as that decides what it offers. It gets another edition or version only with another
+/// start, but a copy can become the primary while it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnsweredBy {
+    pub started: Option<String>,
+    pub writable: Option<bool>,
+}
 pub struct Scheduler<N> {
     jobs: Vec<ScheduledJob<N>>,
     routes: BTreeMap<String, Route>,
@@ -392,8 +399,8 @@ pub struct Scheduler<N> {
     held_targets: BTreeSet<String>,
     /// What its server doesn't offer. Not saved, so every run of the collector asks once.
     not_offered: BTreeSet<String>,
-    /// The last start of its server that each job has heard of.
-    server_starts: BTreeMap<String, String>,
+    /// What each job last heard of its server.
+    answered_by: BTreeMap<String, AnsweredBy>,
     silent: SilentDatabases,
     families: BTreeMap<String, Duration>,
     /// When a kind of question last had an answer about a statement in this run, by the family of the question.
@@ -516,7 +523,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             held: BTreeSet::new(),
             held_targets: BTreeSet::new(),
             not_offered: BTreeSet::new(),
-            server_starts: BTreeMap::new(),
+            answered_by: BTreeMap::new(),
             silent,
             families,
             statements: BTreeMap::new(),
@@ -562,11 +569,10 @@ impl<N: Clone + Eq> Scheduler<N> {
             && self.focused.is_empty()
             && self.jobs.iter().all(|pending| self.not_offered.contains(&pending.job.key))
     }
-    /// The server that answered this job says when it started. It gets another edition or version only with another start,
-    /// so then it's asked again for what it didn't offer.
-    pub fn server_started(&mut self, job: &Job<N>, start: &str) {
-        let before = self.server_starts.insert(job.key.clone(), start.to_owned());
-        if before.is_some_and(|before| before != start) {
+    /// It's asked again for what it didn't offer once it is another one than before.
+    pub fn answered_by(&mut self, job: &Job<N>, server: AnsweredBy) {
+        let before = self.answered_by.insert(job.key.clone(), server.clone());
+        if before.is_some_and(|before| before != server) {
             let keys = self.keys_of(&job.target);
             self.not_offered.retain(|key| !keys.contains(key));
         }

@@ -57,7 +57,7 @@ async fn seen_by<R: SqlServerSession>(mut original: ActivityReader<R>) -> (Block
         ends: Vec::new(),
         locks: Vec::new(),
         origin,
-        epoch: frame.snapshot.epoch.clone().unwrap(),
+        epoch: Some(frame.snapshot.epoch.clone().unwrap()),
         query_hash: current.query_hash.clone(),
         owner_sessions: owners,
         waits_for_lock: true,

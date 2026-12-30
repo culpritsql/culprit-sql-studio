@@ -131,7 +131,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         partition: parent_source.partition.clone(),
         database_writable: Some(true),
         source: parent_source.source.clone(),
-        epoch: parent_source.observation.activity().unwrap().epoch.clone().unwrap(),
+        epoch: parent_source.observation.activity().unwrap().epoch.clone(),
         original_observed_at: parent_source.observation.activity().unwrap().at.clone(),
         original: page.request.clone(),
         statement_identity: page.statement_identity.clone(),

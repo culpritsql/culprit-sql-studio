@@ -13,10 +13,18 @@ fn with_a_history() -> FleetInventory {
 }
 
 #[test]
-fn what_a_server_doesnt_have_is_asked_once_for_each_start_and_the_polls_go_on() {
+fn what_a_server_doesnt_have_is_asked_once_until_it_starts_again_or_becomes_the_primary() {
     let mut scheduler = Scheduler::new(&with_a_history(), "one").unwrap();
     let mut now = Duration::ZERO;
-    for (hour, start, expected) in [(1, "monday", 1), (2, "monday", 0), (3, "tuesday", 1), (4, "tuesday", 0)] {
+    let hours = [
+        ("monday", false, 1),
+        ("monday", false, 0),
+        ("tuesday", false, 1),
+        ("tuesday", false, 0),
+        ("tuesday", true, 1),
+        ("tuesday", true, 0),
+    ];
+    for (hour, (start, writable, expected)) in (1..).zip(hours) {
         let (mut asked, mut polls) = (0, 0);
         while now < HOUR * hour {
             now += scheduler.wait(now);
@@ -28,7 +36,7 @@ fn what_a_server_doesnt_have_is_asked_once_for_each_start_and_the_polls_go_on() 
             } else {
                 polls += 1;
                 scheduler.finish(now, Outcome::Complete).unwrap();
-                scheduler.server_started(&job, start);
+                scheduler.answered_by(&job, AnsweredBy { started: Some(start.into()), writable: Some(writable) });
             }
         }
         assert_eq!(asked, expected, "hour {hour}");

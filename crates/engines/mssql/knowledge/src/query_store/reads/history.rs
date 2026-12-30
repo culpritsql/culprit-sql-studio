@@ -19,7 +19,7 @@ use crate::query_store::{QUERY_STORE, QueryStoreReadMode};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Cost, DeclaredRecipe, Hidden, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+    Cost, DeclaredRecipe, Hidden, Lacking, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
 };
 use crate::resources::{instance::pressure::instance_pressure_sql, reads::sql as resources};
 use crate::rights;
@@ -57,6 +57,7 @@ impl DeclaredRecipe for QueryHistory {
         limit: CaptureLimit::Inclusive(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

@@ -3,7 +3,8 @@ use crate::capture_fixtures::cleanup::CleanupCase;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::source_id;
 use culprit_model::{
-    coverage::{SourceState, StateSourceCoverage},
+    UnplacedAnswer,
+    coverage::{HiddenStart, SourceState, StateSourceCoverage},
     derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue},
     t,
 };
@@ -70,7 +71,7 @@ async fn hyperscale_cleanup_replays_under_the_observed_logical_database_and_repl
 }
 
 #[tokio::test]
-async fn hyperscale_cleanup_rejects_mismatched_namespaces_incomplete_replica_identity_and_missing_epochs() {
+async fn hyperscale_cleanup_rejects_mismatched_namespaces_incomplete_replica_identity_and_unexplained_missing_epochs() {
     let (original, records) = hyperscale_cleanup();
     let corruptions: [fn(&mut culprit_model::SharedResourceIdentity); 5] = [
         |member| member.namespace.id = "unrelated-database".into(),
@@ -97,6 +98,16 @@ async fn hyperscale_cleanup_rejects_mismatched_namespaces_incomplete_replica_ide
     assert!(matches!(
         diagnostic_original_input_qualification(Some(&missing_epoch)),
         DiagnosticInputQualification::Ineligible { .. }
+    ));
+    let mut hidden_epoch = missing_epoch;
+    let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+    let SourceObservation::Snapshot { snapshot, .. } = &mut hidden_epoch.observation else { unreachable!() };
+    for source in &mut snapshot.sources {
+        *source = source.clone().with_hidden_start(Some(HiddenStart { answer: answer.clone(), ran_since: None }));
+    }
+    assert!(matches!(
+        diagnostic_original_input_qualification(Some(&hidden_epoch)),
+        DiagnosticInputQualification::Qualified { .. }
     ));
 }
 
@@ -222,7 +233,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
         input: basis_original.original().clone(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![active_episode.clone()],

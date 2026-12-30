@@ -52,9 +52,7 @@ impl Proof {
     fn answered_by(self) -> Option<LocalResourceRead> {
         match self {
             Self::Database(DatabaseAuthority::Catalog) => Some(LocalResourceRead::Catalog),
-            Self::Database(DatabaseAuthority::LocalDatabase | DatabaseAuthority::LocalFiles) => {
-                Some(LocalResourceRead::Measurement)
-            }
+            Self::Database(DatabaseAuthority::LocalDatabase) => Some(LocalResourceRead::Measurement),
             Self::Database(DatabaseAuthority::AzureOnly(_)) | Self::Server => None,
         }
     }
@@ -208,11 +206,11 @@ impl<R: PointRead> DatabasePoint for Rows<R> {
             partition: observed.owner.partition()?,
             window: observed.window.clone(),
             database_writable: match &observed.owner {
-                Identity::CatalogDatabase(_) => Some(true),
-                Identity::LocalDatabase(database) => database.activity.writable,
-                _ => None,
+                // Its rows belong to the database, and no server is named with them.
+                Identity::Database(primary) if primary.is_writable() => None,
+                owner => owner.database_writable(),
             },
-            coverage,
+            coverage: observed.owner.hides().mark(coverage),
             rows,
         })
     }

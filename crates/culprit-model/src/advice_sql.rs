@@ -58,13 +58,34 @@ impl AdviceFragment {
 #[derive(Clone, Copy, Debug)]
 pub struct AdviceFragmentSet {
     groups: &'static [&'static [AdviceFragment]],
+    changes_no_data: &'static [AdviceFragment],
 }
 
 impl AdviceFragmentSet {
-    pub const EMPTY: Self = Self { groups: &[] };
+    pub const EMPTY: Self = Self { groups: &[], changes_no_data: &[] };
 
     pub const fn new(groups: &'static [&'static [AdviceFragment]]) -> Self {
-        Self { groups }
+        Self { groups, changes_no_data: &[] }
+    }
+
+    /// The fragments that begin a statement which also works on a replica: it reads, ends a session, or changes a
+    /// setting of the server itself.
+    pub const fn changing_no_data(self, fragments: &'static [AdviceFragment]) -> Self {
+        Self { changes_no_data: fragments, ..self }
+    }
+
+    pub fn fragments(self) -> impl Iterator<Item = AdviceFragment> {
+        self.groups.iter().flat_map(|group| group.iter().copied())
+    }
+
+    /// Whether the statement has to run where the database can be written to.
+    pub fn changes_data(self, sql: &AdviceSql) -> bool {
+        !sql.parts().iter().any(|part| match part {
+            AdvicePart::Product { text } => {
+                self.changes_no_data.iter().any(|fragment| fragment.as_str() == text.as_str())
+            }
+            _ => false,
+        })
     }
 
     /// Return the checked-in static [`AdviceFragment`] byte-equal to `candidate`, if registered.

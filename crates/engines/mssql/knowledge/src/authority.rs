@@ -62,8 +62,12 @@ pub struct AzureDatabaseAuthority {
 
 impl AzureDatabaseAuthority {
     pub fn matches(&self, context: &NativeReadContext) -> bool {
+        context.partition == SourcePartition::Target && self.names_database_of(context)
+    }
+
+    /// The same, if a copy of the database may answer too.
+    pub(crate) fn names_database_of(&self, context: &NativeReadContext) -> bool {
         context.is_valid()
-            && context.partition == SourcePartition::Target
             && native_guid(&self.logical_guid)
             && native_guid(&self.physical_guid)
             && context.target.database().is_some_and(|db| {

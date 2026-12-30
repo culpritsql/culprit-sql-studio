@@ -190,7 +190,7 @@ async fn pool_resource_history_and_settings_bind_shared_measurements_and_setting
     let (driver, trace) = scripted::provider(
         "fixture.invalid",
         1433,
-        None,
+        Some(1),
         vec![
             Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])]),
             Ok(vec![pool_member()]),

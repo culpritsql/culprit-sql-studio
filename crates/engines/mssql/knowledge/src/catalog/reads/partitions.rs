@@ -7,8 +7,8 @@ use crate::catalog::partitions::{Boundary, MssqlPartitionBoundary};
 use crate::catalog::sql::CatalogWindow;
 use crate::dataset::DatabaseAnalysis;
 use crate::reads::{
-    Cost, DatasetRead, DeclaredRecipe, MaskedText, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts,
-    WithoutRights,
+    Cost, DatasetRead, DeclaredRecipe, MaskedText, OnStandby, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared,
+    Texts, WithoutRights,
 };
 use crate::row::{NativeRow, RowError, invalid_data};
 use crate::safety::{Admission, DeclaredSql, Owner};
@@ -69,6 +69,7 @@ impl DeclaredRecipe for Partitions {
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

@@ -3,7 +3,7 @@ use super::super::*;
 use crate::instance::test_support::{epoch, metadata};
 use crate::read::ReadResult;
 use crate::resources::test_support::refusal;
-use crate::resources::test_support::{FakeRead, replace};
+use crate::resources::test_support::{FakeRead, replace, with_native_role};
 use crate::telemetry::frozen;
 use crate::telemetry::frozen::FrozenCapture;
 use crate::value::{Rec, Val};
@@ -236,13 +236,19 @@ async fn cancelled_or_unconfirmed_original_read_stops_without_dispatching_siblin
     }
 }
 #[tokio::test]
-async fn missing_or_nonprimary_owner_and_unsupported_platform_never_read_settings() {
-    for (field, value) in [
-        ("database_guid", Val::Null),
-        ("recovery_fork_guid", Val::Null),
-        ("updateability", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ] {
+async fn a_readable_member_answers_with_the_settings_that_hold_there() {
+    let mut source = settings_source(with_native_role(replies(), Some("READ_ONLY")), &budget());
+    let frame = source.observe().await.unwrap();
+    assert_eq!(frame.context.database_writable, Some(false));
+    assert!(frame.coverage.iter().all(|source| source.state == SourceState::Collected));
+    assert!(source.verify().await.unwrap());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+#[tokio::test]
+async fn missing_owner_and_unsupported_platform_never_read_settings() {
+    for (field, value) in
+        [("database_guid", Val::Null), ("recovery_fork_guid", Val::Null), ("updateability", Val::Null)]
+    {
         let mut rows = replies();
         rows[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[(field, value)])]);
         let mut source = settings_source(rows, &budget());

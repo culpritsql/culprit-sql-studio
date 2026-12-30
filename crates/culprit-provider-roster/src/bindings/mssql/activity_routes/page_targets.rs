@@ -136,7 +136,7 @@ pub(super) fn wait_focus_from(description: &CollectionDescription, page: &PageWa
             },
             target: description.target.clone(),
             source: culprit_core::source_id::SESSIONS.into(),
-            epoch: epoch.clone(),
+            epoch: Some(epoch.clone()),
             original_observed_at: page.observed_from.clone(),
             statement_identity: original.statement_identity.clone(),
             original,

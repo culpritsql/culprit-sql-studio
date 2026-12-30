@@ -60,11 +60,11 @@ pub fn observe_diagnostic_later_read(
         }
     }
     let mut episodes = prior.to_vec();
-    let (watch, ended, recorded) = previous.map(DiagnosticCheckpoint::remembered).unwrap_or_default();
+    let (watches, ended, recorded) = previous.map(DiagnosticCheckpoint::remembered).unwrap_or_default();
     // One without a question left belongs to the history alone.
     let open = revisions.iter().map(|revision| &revision.episode).filter(|episode| episode.retained_in_checkpoint());
     episodes.extend(open.cloned());
-    let commit = DiagnosticFocusUpdate::publish(&source.target, input, watch, ended, recorded, episodes, revisions)?;
+    let commit = DiagnosticFocusUpdate::publish(&source.target, input, watches, ended, recorded, episodes, revisions)?;
     Ok(commit.with_focuses(focuses))
 }
 

@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.read_refused.only_on_primary": "b0ced858b431315c4f972e1c46bcca3f9f00b3ac5ded952a7feb2dec518dac61",
       "common.error.system_detail": "deabc364445e25e3be0493fceb83c27cd840b4e3e244667ed8cb4340dd99dbaf",
       "common.error.system_detail_at_path": "0e86607df6c28d6ea9a3b298eff173cf42fc724e88574a656a9d15ede0d754e4",
       "ui.beyond_time.storage.about": "ceb4f2c0e0981cb2e7f79392f190993cb2b38b127653466c8b55e05e0333cf0d"
@@ -23,6 +24,7 @@
   "collection.failure_kinds.enough": "{kinds, plural, one {# of those left out is frequent enough for an incident too. None was opened for it.} other {# of those left out are frequent enough for an incident too. None was opened for them.}}",
   "collection.first_tables": "{source} was read for only {read} of the {of} tables. One read takes no more.",
   "collection.hidden_query_memory": "This login sees only the requests of its own database. If other databases share the memory for queries, some of those who had it can be missing.",
+  "collection.hidden_start": "The server doesn't say when it was started, because the login lacks {permission}. Culprit still follows the sessions, but it can't always tell whether the server was restarted between two reads.",
   "collection.invalid_source": "The telemetry source returned missing, invalid or unsupported fields.",
   "collection.load.age": "The sample was {age} old.",
   "collection.load.high": "{resource, select, cpu {The CPU load} memory {The memory use} workers {The use of workers} reads {The I/O load} log {The load of log writes} grants {The number of waits for query memory} other {The load}} on {scope, select, database {the database} pool {the elastic pool} other {the server}} was too high for this read: {metric} was {value}, and Culprit's limit is {limit}.",
@@ -39,6 +41,7 @@
   "collection.no_connection.signing_in_hint": "The server can be reached, so it is probably too busy, or something that it runs for every sign-in hangs, for example a trigger. Check whether other applications can still sign in.",
   "collection.no_connection.unanswered": "{address} didn't accept a connection within {waited}. No statement was sent to it.",
   "collection.no_connection.unanswered_hint": "Either the server can't be reached, or it is too busy or too full to answer. Check the host, the port, and any firewall or VPN in between, and whether other applications still get a connection.",
+  "collection.not_a_replica": "This connection asks for a read-only replica, but the server connected it to the primary, so these are the sessions of the primary. Check that the database has a replica and that the server routes read-only connections to it.",
   "collection.not_in_time": "The server needed more than {limit} for {source}. That's the longest that this read may take, so nothing of it was read.",
   "collection.partial.kept_history": "{source} has only the entries that the server still keeps. Older ones can be missing.",
   "collection.partial.left_out": "The server didn't return everything that belongs to {source}. What is here is right, and the rest is unknown.",
@@ -51,7 +54,9 @@
   "collection.partial.unknown_database": "The server doesn't say for every entry of {source} to which database it belongs.",
   "collection.partial.unknown_server": "Culprit doesn't know which server {source} is from. Another copy of the database can answer the next time.",
   "collection.question_rests": "Culprit didn't ask this time, because of how the question ended before. It asks again from {until} on.",
+  "collection.read_refused.every_read": "The login may not read {view}, because it lacks the right {right}. Every read asks there first which database answers, so nothing can be collected here without it.",
   "collection.read_refused.not_offered": "This kind of server doesn't have what the read asks for, so there is nothing to collect.",
+  "collection.read_refused.only_on_primary": "Only the writable primary of this database has what the read asks for, so there is nothing to collect here.",
   "collection.read_refused.release": "Culprit doesn't make this read by itself on {found}. It is approved for {approved}.",
   "collection.read_refused.right": "The login doesn't have the right {right}, which this read needs.",
   "collection.read_refused.switched_off": "This read needs {setting} to be switched on, and that isn't so on this server.",

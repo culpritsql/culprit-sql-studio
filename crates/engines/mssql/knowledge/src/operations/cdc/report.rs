@@ -3,6 +3,8 @@ use super::{MssqlCdcData, MssqlCdcObservation};
 use crate::{
     facts::snapshot::FactIn,
     operations::change_capture::{ChangeCapturePoint, ChangeCaptureRow, digits, lent_rows},
+    operations::reads::cdc::ChangeDataCapture,
+    reads::DeclaredRecipe as _,
 };
 use culprit_model::{
     ErrorCode, Result, SourceState, format,
@@ -51,7 +53,8 @@ pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<CdcRepor
         limitations.push(t!("view.cdc.limit.partial"));
     }
     if context.database_writable == Some(false) {
-        limitations.push(t!("view.cdc.limit.read_only"));
+        limitations
+            .extend(ChangeDataCapture::RECIPE.on_standby.lacks().map(|words| culprit_model::i18n::t(words, &[])));
     }
     for source in sources {
         if let Some(stop) = source.stopped {

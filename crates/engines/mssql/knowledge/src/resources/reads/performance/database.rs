@@ -7,7 +7,8 @@ use crate::local_source::Context;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, Recipe, Repeats, WithoutRights,
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Repeats,
+    WithoutRights,
 };
 use crate::resources::COUNTER_COLUMNS;
 use crate::resources::performance::{
@@ -46,6 +47,7 @@ impl DeclaredRecipe for DatabasePerformanceCounters {
         limit: CaptureLimit::Inclusive(database_counter_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -148,10 +150,8 @@ fn require_owner(owner: &Context) -> Result<()> {
             culprit_model::t!("collection.unsupported"),
         ));
     }
-    owner.require_server()?;
-    if !owner.is_qualified()
-        || owner.activity.writable != Some(true)
-        || owner.connection_generation().is_none_or(|generation| generation == 0)
+    owner.require_run()?;
+    if owner.connection_generation().is_none_or(|generation| generation == 0)
         || !database_performance_name_is_admissible(&owner.activity.database.database)
     {
         return Err(CollectionStop::SourceUnavailable.error());

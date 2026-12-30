@@ -6,8 +6,8 @@ use crate::catalog::columns::{MssqlColumnDefinition, NativeColumn};
 use crate::catalog::sql::{CatalogWindow, column_window};
 use crate::dataset::DatabaseAnalysis;
 use crate::reads::{
-    Cost, DatasetRead, DeclaredRecipe, MaskedText, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts,
-    WithoutRights,
+    Cost, DatasetRead, DeclaredRecipe, MaskedText, OnStandby, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared,
+    Texts, WithoutRights,
 };
 use crate::row::{NativeRow, RowError};
 use crate::safety::{Admission, DeclaredSql, Owner};
@@ -59,6 +59,7 @@ impl DeclaredRecipe for Columns {
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

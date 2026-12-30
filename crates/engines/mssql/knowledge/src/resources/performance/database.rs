@@ -50,7 +50,7 @@ impl<'a> DatabaseCounterRead<'a> {
         let coverage = Self::population(sources).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if context.target.engine() != crate::ID
             || !context.has_qualified_local_owner()
-            || context.database_writable != Some(true)
+            || context.database_writable.is_none()
             || !matches!(&context.partition, SourcePartition::InstanceLocal {member: Some(member), epoch: Some(epoch)}
                 if member.kind == SharedResourceKind::Instance && native.key().ok().as_ref() == Some(epoch))
             || !validate_database_performance_identity(native)

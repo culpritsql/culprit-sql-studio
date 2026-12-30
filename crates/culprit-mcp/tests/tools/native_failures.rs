@@ -125,7 +125,7 @@ fn provider(spec: &ConnectionSpec, forward_live: bool) -> Result<Box<dyn Provide
     let native: Box<dyn Provider> = if spec.engine == Some(culprit_portable_roster::engine_ids::MSSQL) {
         assert_eq!(spec.host, "127.0.0.1");
         culprit_provider_roster::mssql::test_support::bind(
-            culprit_mssql_provider::native_test_support::loopback_statement_provider(spec.port.unwrap()),
+            culprit_mssql_provider::native_test_support::unencrypted_provider(spec)?,
         )
     } else {
         culprit_workspace::registry::provider(spec)?

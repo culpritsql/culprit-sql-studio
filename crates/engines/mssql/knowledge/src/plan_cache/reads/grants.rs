@@ -21,7 +21,8 @@ use crate::{
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     read_sources,
     reads::{
-        Cost, DatasetRead, DeclaredRecipe, PagedRead, Process, ReadId, ReadRow, Recipe, Repeats, Saved, WithoutRights,
+        Cost, DatasetRead, DeclaredRecipe, OnStandby, PagedRead, Process, ReadId, ReadRow, Recipe, Repeats, Saved,
+        WithoutRights,
     },
     rights,
     safety::{Admission, DeclaredSql, streams},
@@ -223,6 +224,7 @@ impl DeclaredRecipe for StatementGrants {
         limit: CaptureLimit::Inclusive(Clone::clone),
         cost: Cost::Unmeasured("only Azure SQL Database answers it"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -268,7 +270,7 @@ impl CacheRecipe for StatementGrants {
     type Layout = Layout;
     type Row = StatementGrantStatistics;
     const SOURCE: &'static str = Self::SAVED.source;
-    const AUTHORITY: CacheAuthority = CacheAuthority::AzurePrimary;
+    const AUTHORITY: CacheAuthority = CacheAuthority::AzureDatabase;
     async fn layout<R: SqlServerSession>(
         &self,
         reader: &mut R,

@@ -29,17 +29,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let owner = database_context::initial(self).await?;
-        owner.require_server()?;
-        if !owner.is_qualified() {
-            return Err(CollectionStop::SourceUnavailable.error());
-        }
+        owner.require_run()?;
         if !owner.activity.version()?.supports_optimizer_gateways() {
             return Err(Error::new(
                 ErrorCode::Unsupported,
                 culprit_model::t!("provider.mssql.compiler_gateways.unavailable_version"),
             ));
         }
-        super::participants::matches_owner(origin, &lookup.epoch, &owner)?;
+        super::participants::matches_owner(origin, lookup.epoch.as_deref(), &owner)?;
         let shared = lookup.shared.as_ref().map(|(resource, partition)| (resource, partition));
         let target = shared_target(&owner, shared)?;
         let mut waiter = None;
@@ -104,7 +101,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !owner.same_source(&after) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        super::participants::matches_owner(origin, &lookup.epoch, &after)?;
+        super::participants::matches_owner(origin, lookup.epoch.as_deref(), &after)?;
         let mut context = owner.completed(&after)?;
         context.target = target;
         if let Some((_, partition)) = shared {

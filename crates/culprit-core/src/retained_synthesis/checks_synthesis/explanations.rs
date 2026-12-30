@@ -365,6 +365,9 @@ impl<'a> IncidentExplanations<'a> {
         let unexplained = !answer.add(CasePart::Report, report)?;
         source_answers::append(&self.originals, episode, roster, &mut answer)?;
         let seen = answer.part(CasePart::Opening, self.originals.resolve(&episode.first))?.flatten();
+        if seen.is_some_and(|(original, _)| original.source().only_can_be_read()) {
+            answer.case.add_limitation(message!("view.synthesis.limit.read_only_database"));
+        }
         let seen = seen.and_then(|(poll, position)| match &poll.records()[position].row().record {
             TelemetryRecord::Activity(actor) => Some((poll, &**actor)),
             _ => None,
@@ -441,7 +444,7 @@ impl<'a> IncidentExplanations<'a> {
         for reason in self.originals.refused().values().filter(|reason| !answer.knows(reason)).collect::<Vec<_>>() {
             answer.go_without(CasePart::Other, reason.clone());
         }
-        say_if_the_end_is_unseen(episode, &mut answer.case);
+        say_what_is_left_open(episode, &mut answer.case);
         let Answer { case, refused } = answer;
         let explained = case.judge(episode.signal.declared().responsible);
         Ok(Answered { explained, earlier, history, interval, refused })
@@ -645,9 +648,9 @@ impl SeenInPoll {
     }
 }
 
-/// The trouble may still be there, so the answer keeps what to do about it. But nobody has seen how it went on.
-fn say_if_the_end_is_unseen(episode: &DiagnosticEpisode, case: &mut CaseExplanation) {
-    for said in culprit_checks::following::open_end(episode) {
+/// The trouble may still be there, so the answer keeps what to do about it. But nobody has seen all of how it went on.
+fn say_what_is_left_open(episode: &DiagnosticEpisode, case: &mut CaseExplanation) {
+    for said in culprit_checks::following::left_open(episode) {
         case.add_limitation(said);
     }
 }

@@ -137,7 +137,7 @@ fn log_rate_request() -> CollectionRequest {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: original.database_writable,
-            epoch: Some(original.epoch),
+            epoch: original.epoch,
             at: original.original_observed_at.clone(),
             observed_from: original.original_observed_at.clone(),
             observed_until: original.original_observed_at.clone(),

@@ -122,7 +122,7 @@ impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
             }
             revisions.push(revision);
         }
-        let DiagnosticCheckpoint { target, watch, ended, recorded, .. } = self.previous.clone();
-        DiagnosticCommit::publish(&target, self.input, watch, ended, recorded, episodes, revisions)
+        let DiagnosticCheckpoint { target, watches, ended, recorded, .. } = self.previous.clone();
+        DiagnosticCommit::publish(&target, self.input, watches, ended, recorded, episodes, revisions)
     }
 }

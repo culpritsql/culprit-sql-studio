@@ -5,6 +5,7 @@ pub mod fixture;
 pub use declared::HyperscaleLogComponents;
 
 use crate::facts::{MssqlFact, snapshot::FactIn};
+use crate::reads::DeclaredRecipe as _;
 use crate::rights::database_right;
 use crate::row::{
     NativeRow, RowError, count, fits_bigint, integer, invalid_data, optional_count, optional_counter, optional_text,
@@ -108,6 +109,12 @@ pub fn components_sql(with_configured_rate: bool) -> String {
     )
 }
 
+/// A server that hides whether anybody can write to its database doesn't get the question either.
+fn require_writer(writable: Option<bool>) -> Result<()> {
+    HyperscaleLogComponents::RECIPE.on_standby.admits(writable)?;
+    require_primary(writable)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     database_id: u32,
@@ -121,7 +128,8 @@ impl Layout {
         {
             return Err(Error::new(ErrorCode::Unsupported, t!("view.hyperscale_log_components.unavailable")));
         }
-        require_primary(match optional_text(row, "updateability")?.as_deref() {
+        // In another tier the primary has no such numbers either.
+        require_writer(match optional_text(row, "updateability")?.as_deref() {
             Some("READ_WRITE") => Some(true),
             Some("READ_ONLY") => Some(false),
             _ => None,

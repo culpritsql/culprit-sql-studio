@@ -20,7 +20,7 @@ pub struct ActivityFocus {
     pub actor: ActivityKey,
     pub scope: ActivityScopeBasis,
     pub statement_identity: Option<NativeIdentity>,
-    pub epoch: String,
+    pub epoch: Option<String>,
 }
 
 pub struct ActivityFrame {
@@ -106,7 +106,7 @@ impl<S: Session> CaptureReader<S> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let clocks = ActivityClocks::read(before, &after)?;
-        let epoch = clocks.server_witness(focus.map(|f| f.epoch.as_str()));
+        let epoch = clocks.server_witness(focus.map(|asked| asked.epoch.as_deref().unwrap_or_default()));
         let partition = partition(before, epoch.clone());
         let context = NativeReadContext {
             target: target.clone().into(),

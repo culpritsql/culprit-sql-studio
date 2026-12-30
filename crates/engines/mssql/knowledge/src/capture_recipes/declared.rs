@@ -14,7 +14,7 @@ use crate::source_read::logical::LogicalRead;
 use crate::sources::{ARCHIVE, SCAN_SOURCES};
 use culprit_protocol::recipes::{DeclaredReads, RecipeSubject, rights_among};
 use culprit_protocol::scan_sources::{contains_id, same_id};
-use culprit_protocol::{DatasetFields, RecipePurpose};
+use culprit_protocol::{DatasetFields, RecipePurpose, declared_reads::OnStandby};
 
 /// Every column is required. A recipe that has no value for one says so in its row. The reader is private, so only this
 /// file can write a row, and nothing opens a capture without one.
@@ -33,6 +33,7 @@ pub struct CaptureRead {
     /// What the login needs. A refusal names it, in the incident, in the log and in the metric.
     pub rights: crate::rights::Rights,
     pub limit: CaptureLimit,
+    pub on_standby: OnStandby,
     /// What the read uses of the server at most. The session carries it from here to the check of the load.
     pub uses: Uses,
     /// Whether the recipe comes with a built-in profile that admits its statements. Without one its cost is unqualified.
@@ -149,6 +150,7 @@ impl CaptureRead {
             sources,
             rights: recipe.rights,
             limit: recipe.limit,
+            on_standby: recipe.on_standby,
             uses: match recipe.cost {
                 Cost::Measured(uses) => uses,
                 Cost::Unmeasured(_) => Uses::UNMEASURED,

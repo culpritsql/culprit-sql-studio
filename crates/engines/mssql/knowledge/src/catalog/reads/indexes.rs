@@ -9,8 +9,8 @@ use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
 use crate::catalog::sql::{CatalogWindow, INDEX_USE};
 use crate::dataset::DatabaseAnalysis;
 use crate::reads::{
-    Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, MaskedText, PartWithRights, Process, ReadId, ReadRow, Recipe,
-    Repeats, Saved, Shared, Texts, WithoutRights,
+    Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, MaskedText, OnStandby, PartWithRights, Process, ReadId,
+    ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
 };
 use crate::row::{
     NativeRow, RowError, boolean, decode_rows, invalid_data, optional_boolean, optional_count, optional_text,
@@ -239,6 +239,7 @@ impl DeclaredRecipe for Indexes {
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

@@ -119,7 +119,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
         partition: original_source.partition.clone(),
         database_writable: Some(true),
         source: original_source.source.clone(),
-        epoch: EPOCH.into(),
+        epoch: Some(EPOCH.into()),
         original_observed_at: "2020-01-01T12:00:00Z".into(),
         statement_identity: waiter.statement_identity.clone(),
         original: waiter.clone(),

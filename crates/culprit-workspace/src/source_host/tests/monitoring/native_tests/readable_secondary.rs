@@ -86,7 +86,7 @@ async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
         partition: baseline.source.partition.clone(),
         database_writable: snapshot.database_writable,
         source: baseline.source.source.clone(),
-        epoch: snapshot.epoch.clone().unwrap(),
+        epoch: snapshot.epoch.clone(),
         original_observed_at: snapshot.at.clone(),
         statement_identity: actor.statement_identity.clone(),
         original: actor.as_ref().clone(),
@@ -95,7 +95,7 @@ async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
     let (point, metrics, queries) = Box::pin(fixture.recovery_endpoint(focus.request_origin())).await;
     let metrics = ReadWorkMetrics::from(metrics);
     assert!(point.is_valid());
-    assert_eq!(point.native_epoch().as_deref(), Some(focus.epoch.as_str()));
+    assert_eq!(point.native_epoch().as_deref(), focus.epoch.as_deref());
     assert_eq!(point.conflicts.identity.id, "pg_stat_database_conflicts");
     assert_eq!(point.replay.measurements.identity.id, "pg_recovery");
     assert_eq!(queries, 6, "the same endpoint decoder pays setup, both native bounds and one endpoint");

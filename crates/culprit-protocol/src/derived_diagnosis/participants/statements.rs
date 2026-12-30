@@ -755,7 +755,7 @@ impl DerivedUnproven {
     pub(crate) fn is_valid(&self) -> bool {
         match self {
             Self::UntestedLock { native_kind } | Self::UntestedSituation { native_kind } => bounded(native_kind),
-            Self::Refused { refusal: SourceRefusal::MissingRight { rights } } => {
+            Self::Refused { refusal: SourceRefusal::MissingRight { rights, .. } } => {
                 !rights.is_empty() && rights.iter().all(|right| bounded(right))
             }
             Self::Refused { refusal: refusal @ SourceRefusal::SwitchedOff { setting, .. } } => {

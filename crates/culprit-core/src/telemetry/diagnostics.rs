@@ -64,6 +64,7 @@ impl CollectionDescription {
             population: DiagnosticPopulation::Activity { population: frame.population },
             measurement_scope: frame.scope,
             only_writer: self.is_from_only_writer(),
+            hidden_start: frame.coverage.hidden_start.clone(),
         };
         if !value.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));

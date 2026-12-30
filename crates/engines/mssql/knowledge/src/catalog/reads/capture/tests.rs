@@ -1,6 +1,7 @@
 use super::*;
 use crate::catalog::reads::indexes::{self, IndexState, Indexes};
 use crate::session::StreamDeclaration;
+use culprit_model::DatabaseIdentity;
 use fixture::known_objects;
 
 #[test]
@@ -21,8 +22,10 @@ fn only_retained_indexes_with_withheld_usage_report_the_pool_right() {
         let mut capture = CatalogCapture::<Indexes>::new(Indexes::SAVED.source, opening);
         capture.observed = Some(ObservedCatalog {
             authority: Authority::Azure {
-                database: DatabaseIdentity::server(crate::ID, "db", "fixture.invalid", 1433, None),
-                physical: "first".into(),
+                owner: AzureDatabase::Primary {
+                    database: DatabaseIdentity::server(crate::ID, "db", "fixture.invalid", 1433, None),
+                    physical: "first".into(),
+                },
                 observed_from: "2026-11-10T07:01:00Z".into(),
             },
             engine: crate::test_support::engine(),

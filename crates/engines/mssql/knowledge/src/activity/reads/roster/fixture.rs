@@ -1,7 +1,8 @@
 //! The roster of a server whose sessions are described by the rows of the second statement.
 //!
 //! These rows carry a few columns more than SQL Server returns, for what only the roster knows: `scope_basis` and
-//! `no_current_request`, the oldest transaction and the connection of an idle session.
+//! `no_current_request`, the oldest transaction, the connection of an idle session, and whether the session is one of
+//! [`OF_THE_SERVER`].
 use super::{AT, DATABASE, MOST_ENTRIES, REQUESTS, Roster, SESSIONS, SessionNumber};
 use crate::activity::reads::{query_memory, session_context::RESERVED_PAGES};
 use crate::reads::Answers;
@@ -14,6 +15,9 @@ const ELSEWHERE: i64 = 9;
 
 /// The workload group of a request, in the rows of the later reading too.
 pub const REQUEST_GROUP: &str = "request_group_id";
+
+/// SQL Server's own sessions have this column. The first statement lists their requests, but not them.
+pub const OF_THE_SERVER: &str = "session_of_the_server";
 
 /// Whether this is the first statement of a poll.
 pub fn asks_who_is_there(sql: &str) -> bool {
@@ -87,7 +91,7 @@ pub fn of(rows: &[NativeRow]) -> NativeRow {
             Some(4) => ELSEWHERE,
             _ => number(row, "session_database_id").unwrap_or(OWN_DATABASE),
         };
-        if !sessions.iter().any(|(known, _)| *known == session) {
+        if row.get(OF_THE_SERVER).is_none() && !sessions.iter().any(|(known, _)| *known == session) {
             let open = number(row, "open_transaction_count").unwrap_or(0);
             sessions.push((session, format!("{session},{database},{open},{login},{state};")));
             if let Some(id) = words(row, "transaction_id").or(number(row, "transaction_id").map(|id| id.to_string())) {

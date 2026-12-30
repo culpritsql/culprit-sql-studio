@@ -73,6 +73,7 @@ pub type ResourceHistoryPage = culprit_protocol::CollectionReadFields<ResourceHi
 
 pub struct ResourceHistoryHeader {
     pub target: culprit_protocol::CollectionTarget,
+    pub partition: culprit_protocol::SourcePartition,
     pub inventory: ResourceHistoryInventory,
 }
 

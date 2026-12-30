@@ -112,7 +112,7 @@ async fn total_seven_cannot_spend_the_set_reservation_or_omit_final_membership()
         ..Default::default()
     };
     let actual = bounded_budget(&caller);
-    assert_eq!(actual.max_queries, 8);
+    assert_eq!(actual.max_queries, 9);
     assert_eq!(actual.max_snapshot_rows, 3);
     assert_eq!(actual.page_rows, 2);
     assert_eq!(actual.page_bytes, 1024);
@@ -217,14 +217,14 @@ async fn cancellation_debt_never_triggers_membership_followup_or_verified_finish
 }
 
 #[tokio::test]
-async fn foreign_requested_pool_unknown_native_member_and_secondary_stop_before_data_or_admission() {
+async fn foreign_requested_pool_and_unknown_native_member_or_role_stop_before_data_or_admission() {
     for (name, value) in [
         ("pool_name", Val::Text("foreign-pool".into())),
         ("server_name", Val::Text("foreign-server".into())),
         ("pool_name", Val::Null),
         ("incarnation", Val::Text("00000000-0000-0000-0000-000000000000".into())),
         ("database_id", Val::Int(0)),
-        ("updateability", Val::Text("READ_ONLY".into())),
+        ("updateability", Val::Null),
     ] {
         let mut rows = replies();
         rows[1] = Ok(vec![replace(&member(BEFORE), &[(name, value)])]);

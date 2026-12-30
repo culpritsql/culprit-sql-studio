@@ -18,7 +18,7 @@ use crate::{
     recipes::RecipeSubject,
     scan_sources::{ArchiveSources, contains_id},
 };
-use culprit_model::i18n::Message;
+use culprit_model::{Result, error::SourceRefusal, i18n::CatalogKey};
 use std::marker::PhantomData;
 
 /// The name of a read in schedules, logs and incidents. It knows its read, so one recipe can't take what it doesn't say
@@ -96,16 +96,35 @@ impl<Servers: Copy> Approval<Servers> {
 }
 
 /// Whether a database that nobody can write to answers the read, such as a standby or a copy that only serves reads.
+///
+/// The reasons are for the user, in the words of the engine. `Promises::on_standby` compares them with what a server says.
 #[derive(Clone, Copy, Debug)]
 pub enum OnStandby {
+    /// As much as the primary.
     Answers,
-    /// It has nothing to read there, or refuses. The reason is for the user, in the words of the engine.
-    Nothing(fn() -> Message),
+    /// Only the primary has a part of it. The report of the read says so.
+    WithoutAPart(CatalogKey<'static>),
+    /// Only the primary has it.
+    Nothing(CatalogKey<'static>),
 }
 
 impl OnStandby {
-    pub const fn answers(self) -> bool {
-        matches!(self, Self::Answers)
+    /// Before the statements of the read. `writable` is `None` if the server doesn't say it, which refuses nothing here.
+    pub fn admits(self, writable: Option<bool>) -> Result<()> {
+        match self {
+            Self::Nothing(words) if writable == Some(false) => {
+                Err(culprit_model::locate_error!(SourceRefusal::only_on_primary(words).into_error()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// What a copy doesn't have, for the report of the read.
+    pub const fn lacks(self) -> Option<CatalogKey<'static>> {
+        match self {
+            Self::Answers => None,
+            Self::WithoutAPart(words) | Self::Nothing(words) => Some(words),
+        }
     }
 }
 

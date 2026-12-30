@@ -31,7 +31,7 @@ impl LookupContext {
         self.authority.matches_frame(&frame.context)
     }
     pub fn same_source(&self, other: &Self) -> bool {
-        self.authority.same_source(&other.authority)
+        self.authority.same_database(&other.authority)
             && self.unavailable == other.unavailable
             && self.same_shared_source(other)
     }
@@ -56,13 +56,14 @@ impl LookupContext {
         } else {
             PageTargetIdentityBasis::LocalDatabaseFileEpoch
         };
-        Ok((basis, self.authority.native_identity()?))
+        Ok((basis, self.authority.kept_identity()?))
     }
     pub fn capture_context(&self) -> Result<super::ActivityContext> {
         self.authority.capture_context()
     }
     pub fn unavailable(&self) -> Option<PageWaitResolution> {
-        self.unavailable.or_else(|| (!self.authority.is_qualified()).then_some(PageWaitResolution::UnverifiedSource))
+        self.unavailable
+            .or_else(|| self.authority.require_database().is_err().then_some(PageWaitResolution::UnverifiedSource))
     }
     pub fn shared_for(&self, address: super::PageAddress) -> Option<&super::shared_tempdb::Context> {
         self.shared.as_ref().filter(|_| super::shared_tempdb::Context::accepts(address))

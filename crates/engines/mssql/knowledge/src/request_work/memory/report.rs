@@ -537,7 +537,9 @@ fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>
     match &group.stored_limits {
         None => {
             words.push(message!("view.request_memory.tempdb.limits_unavailable"));
-            let refusal = |right: &String| SourceRefusal::MissingRight { rights: vec![right.clone()] }.message();
+            let refusal = |right: &String| {
+                SourceRefusal::MissingRight { rights: vec![right.clone()], every_read_asks: None }.message()
+            };
             words.extend(group.limits_need.as_ref().map(refusal));
         }
         Some(limits) => {

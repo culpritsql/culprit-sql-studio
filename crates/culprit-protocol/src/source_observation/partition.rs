@@ -7,7 +7,7 @@ use crate::{
     ActivityCaptureHeader, CollectionTarget, DatasetFields, NativeDatasetRules, PagedCaptureHeader,
     SampleHistoryHeader, SnapshotCaptureHeader, SourcePartition,
 };
-use culprit_model::{MeasurementScope, SharedResourceKind};
+use culprit_model::{MeasurementScope, SharedResourceKind, StateSourceCoverage};
 
 impl<Dataset, Settings, Request, Blocking, Scope, Fact>
     SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
@@ -109,6 +109,10 @@ impl<Dataset, Settings, Request, Blocking, Source: DiagnosticSource, Fact>
         target: &CollectionTarget,
         partition: &SourcePartition,
     ) -> bool {
+        // One copy that names itself is known also if it hides its start, as long as the source says so.
+        let is_known = |source: &StateSourceCoverage| {
+            partition.is_qualified() || partition.member().is_some() && source.hidden_start.is_some()
+        };
         match self {
             // Local synthesis reuses the original partition, including explicit uncertainty.
             Self::DerivedDiagnosis(description) => {
@@ -131,11 +135,12 @@ impl<Dataset, Settings, Request, Blocking, Source: DiagnosticSource, Fact>
                 {
                     return false;
                 }
-                partition.is_qualified() || (!snapshot.coverage.complete_scope && snapshot.is_valid())
+                is_known(&snapshot.coverage) || (!snapshot.coverage.complete_scope && snapshot.is_valid())
             }
             Self::Snapshot { snapshot, header: None, scope: None } => {
                 partition.is_qualified()
-                    || (snapshot.is_valid() && snapshot.sources.iter().all(|source| !source.complete_scope))
+                    || snapshot.is_valid()
+                        && snapshot.sources.iter().all(|source| !source.complete_scope || is_known(source))
             }
             // The provisional page supplies the names. Its final snapshot supplies the coverage.
             Self::PagedSnapshot { snapshot, header: None, scope: None } => {

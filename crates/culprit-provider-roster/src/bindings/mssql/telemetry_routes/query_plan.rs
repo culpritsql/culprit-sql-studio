@@ -264,13 +264,12 @@ async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_auth
     let sql = trace_sql(&trace);
     assert!(sql.iter().any(|sql| sql.contains("sys.dm_user_db_resource_governance")));
     assert!(sql.iter().all(|sql| !sql.contains("sys.database_recovery_status")));
-    for (field, value) in [
-        ("incarnation", Val::Null),
-        ("physical_incarnation", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ] {
-        let (mut invalid, _) =
-            source(vec![Ok(vec![edition(5)]), Ok(vec![replace(&identity, &[(field, value)])])], &request(), Some(1));
+    for field in ["incarnation", "physical_incarnation", "updateability"] {
+        let (mut invalid, _) = source(
+            vec![Ok(vec![edition(5)]), Ok(vec![replace(&identity, &[(field, Val::Null)])])],
+            &request(),
+            Some(1),
+        );
         assert!(invalid.describe().await.is_err(), "{field}");
         assert_eq!(invalid.query_count(), 2);
         assert_eq!(invalid.close().await, SourceShutdown::Quiescent);
@@ -302,14 +301,9 @@ async fn cancellation_missing_authority_wrong_selection_final_changes_and_query_
         assert_eq!(trace.close_count(), 1);
     }
 
-    for (field, value) in [
-        ("database_guid", Val::Null),
-        ("recovery_fork_guid", Val::Null),
-        ("updateability", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ] {
+    for field in ["database_guid", "recovery_fork_guid", "updateability"] {
         let mut rows = replies();
-        rows[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[(field, value)])]);
+        rows[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[(field, Val::Null)])]);
         let (mut source, _) = source(rows, &request(), Some(1));
         assert!(source.describe().await.is_err(), "{field}");
         assert_eq!(source.query_count(), 4);

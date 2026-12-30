@@ -58,7 +58,6 @@ impl<N: RequestSession, L: ActivityLock> CurrentExecutionPrerequisite<RequestPoi
                 crate::request_work::matches_identity(&request.original.key, request.original.scope, statement)
             })
             && request.database_writable.is_some()
-            && request.partition.native_epoch().is_some()
             && Self::exchange(request) == *exchange_wait
             && ObservationBounds::new(&request.original_observed_at, observed_until).is_some()
     }

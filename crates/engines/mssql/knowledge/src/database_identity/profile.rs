@@ -1,9 +1,9 @@
-//! Database profile and primary-only identity projections of one held session.
-use super::{GovernanceProjection, GovernanceRead, read_azure_detail};
+//! What kind of server one held session reached.
+use super::GovernanceProjection;
 use crate::query_store::reads::catalog_sql as sql;
 use crate::row::{integer, invalid_data as malformed};
 use crate::session::{ReadError, SqlServerSession};
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, error::SourceRefusal, t};
+use culprit_model::{Error, ErrorCode, Result, error::SourceRefusal, t};
 pub struct DatabaseProfile {
     pub edition: i64,
     pub configured_log_rates: Result<bool>,
@@ -54,37 +54,4 @@ pub async fn observed_profile<R: SqlServerSession>(
         GovernanceProjection::ConfiguredLogRates => crate::resources::log_rates::capability(row),
     };
     Ok(DatabaseProfile { edition, configured_log_rates })
-}
-
-pub async fn identity<R: SqlServerSession>(
-    session: &mut R,
-    host: &str,
-    port: u16,
-) -> Result<(DatabaseIdentity, String)> {
-    let context = identity_detail(session, host, port, GovernanceProjection::Identity).await?;
-    Ok((context.database, context.physical_incarnation))
-}
-
-/// Query Store history is a logical-database authority replicated to readable members. Reading it does not
-/// authorize replica-local operational sources or establish that this member captured the retained executions.
-pub struct DatabaseContext {
-    pub database: DatabaseIdentity,
-    pub physical_incarnation: String,
-    pub configured_log_rates: Result<Option<crate::resources::log_rates::ConfiguredLogRateLimits>>,
-}
-
-pub async fn identity_detail<R: SqlServerSession>(
-    session: &mut R,
-    host: &str,
-    port: u16,
-    detail: GovernanceProjection,
-) -> Result<DatabaseContext> {
-    let read = read_azure_detail(session, detail).await?;
-    crate::row::require_primary(read.context.writable)?;
-    resolved_database_context(read, host, port)
-}
-
-fn resolved_database_context(read: GovernanceRead, host: &str, port: u16) -> Result<DatabaseContext> {
-    let (database, physical_incarnation) = read.context.history_identity(host, port)?;
-    Ok(DatabaseContext { database, physical_incarnation, configured_log_rates: read.configured_log_rates })
 }

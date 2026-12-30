@@ -70,6 +70,7 @@ reason_codes! {
     IncidentNotFollowed, "incident-not-followed", false;
     IncidentWithoutRoom, "incident-without-room", false;
     IncidentForgotten, "incident-forgotten", false;
+    ServerForgotten, "server-forgotten", false;
     AnalysisFailed, "analysis-failed", false;
     AnalysisWaits, "analysis-waits", false;
     WorkFailing, "work-failing", false;

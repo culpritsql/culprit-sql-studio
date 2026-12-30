@@ -1,9 +1,12 @@
 use super::super::current_request_work_fixture::{
-    Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, authority, cache, io, native_origin, point, replies, without_finished_run,
+    Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, authority, cache, io, native_origin, origin_on, point, replies,
+    without_finished_run,
 };
 use super::super::*;
+use crate::activity::reads::held::database_context::fixture::epoch_fields;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
-use crate::instance::fixture::{epoch, metadata};
+use crate::instance::fixture::{azure_metadata, epoch, metadata};
+use crate::local_source::Context;
 use crate::request_work::MssqlCurrentPlanUnavailable;
 use crate::request_work::original::{
     MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, NativeCurrentWorkRead,
@@ -309,6 +312,41 @@ async fn current_request_capture_future_retains_large_native_contexts_on_their_h
     drop(future);
     assert_eq!(reader.query_count(), 0);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// A pool doesn't show when its server was started. The request is the one that the poll saw all the same.
+#[tokio::test]
+async fn a_server_that_hides_its_start_answers_as_any_other_and_names_the_right_that_shows_it() {
+    let context = |at: &str, shows_its_start: bool| {
+        let mut says = epoch_fields(shows_its_start);
+        says.extend([("observed_at", Val::Text(at.into())), ("updateability", Val::Text("READ_WRITE".into()))]);
+        Ok(vec![replace(&crate::activity::reads::held::database_context::fixture::row(5), &says)])
+    };
+    let asked_by_a_poll = async |shows_its_start| {
+        let mut poll = io(vec![Ok(vec![azure_metadata()]), context("2020-01-01T06:00:00Z", shows_its_start)]);
+        origin_on(&Context::read(&mut poll, "fixture.invalid", 1433).await.unwrap(), None)
+    };
+    let read = async |origin: &NativeRequestOrigin, shows_its_start| {
+        let mut rows = vec![Ok(vec![azure_metadata()]), context("2020-01-01T06:00:00Z", shows_its_start)];
+        rows.extend(replies().drain(3..7));
+        rows.push(context("2020-01-01T06:00:01Z", shows_its_start));
+        let (read, mut reader) = read_native(rows, origin).await;
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        read
+    };
+    let (shown, hidden) = (asked_by_a_poll(true).await, asked_by_a_poll(false).await);
+    let whole = read(&shown, true).await.unwrap();
+    let without = read(&hidden, false).await.unwrap();
+    assert_eq!(whole.coverage.hidden_from(), None);
+    assert_eq!(without.coverage.hidden_from().unwrap().right.as_deref(), Some("##MS_ServerStateReader##"));
+    assert!(without.coverage.complete_scope && without.coverage.is_valid());
+    assert_eq!((without.observations, without.outcome.binding), (whole.observations, FocusedRequestBinding::Matched));
+
+    // Asked about a known run of the server, it needs to see that run again.
+    let refused = read(&shown, false).await.err().unwrap();
+    let says = refused.diagnostic().unwrap().refusal.as_ref().unwrap().message().render();
+    assert!(says.contains("##MS_ServerStateReader##"), "{says}");
+    assert!(read(&hidden, true).await.is_err(), "nobody knows whether it's the run that the poll saw");
 }
 
 /// The cache is asked twice. An entry can lose its plan, or belong to another database, before either look.

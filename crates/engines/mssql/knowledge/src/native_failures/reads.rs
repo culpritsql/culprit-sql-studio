@@ -10,7 +10,7 @@ use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, INSTANCE_RESOURCE_EDITI
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Cost, DeclaredRecipe, ForeignRow, MaskedText, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared, Texts,
+    Cost, DeclaredRecipe, ForeignRow, MaskedText, OnStandby, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared, Texts,
     WithoutRights,
 };
 use crate::rights;
@@ -64,6 +64,7 @@ impl DeclaredRecipe for NativeFailures {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -106,6 +107,7 @@ impl DeclaredRecipe for DatabaseNativeFailures {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("only Azure SQL Database answers it"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

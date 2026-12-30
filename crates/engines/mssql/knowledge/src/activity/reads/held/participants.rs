@@ -355,17 +355,17 @@ impl<R: SqlServerSession> ActivityReader<R> {
 
 pub fn matches_owner(
     focus: culprit_protocol::request_work::RequestOrigin<'_>,
-    epoch: &str,
+    epoch: Option<&str>,
     owner: &crate::local_source::Context,
 ) -> Result<()> {
-    owner.require_server()?;
-    if focus.database_writable.is_none() || !owner.is_qualified() {
+    owner.require_run()?;
+    if focus.database_writable.is_none() {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     let context = owner.capture_context()?;
     if focus.target.database() != Some(&context.database)
         || *focus.partition != owner.source_partition()?
-        || context.epoch.as_deref() != Some(epoch)
+        || context.epoch.as_deref() != epoch
         || owner.activity.writable != focus.database_writable
         || ObservationBounds::new(focus.observed_at, &owner.activity.at).is_none()
     {

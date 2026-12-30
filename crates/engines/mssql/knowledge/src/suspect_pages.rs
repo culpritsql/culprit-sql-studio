@@ -16,8 +16,8 @@ use crate::{
     operations::reads::Kind,
     publication::LocalPointKind,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, ForeignRow, ReadId, ReadRow, Recipe, Repeats, Shared,
-        Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, ForeignRow, OnStandby, ReadId, ReadRow, Recipe,
+        Repeats, Shared, Texts, WithoutRights,
     },
     safety::{Admission, DeclaredSql, Owner},
 };
@@ -72,6 +72,7 @@ impl DeclaredRecipe for SuspectPages {
         limit: CaptureLimit::Inclusive(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -410,13 +411,13 @@ fn description_context(description: &CollectionDescription<SuspectPages>) -> Res
     }
     match &description.scope {
         SuspectPagesScope::Scan { .. } if description.partition == SourcePartition::Target => Ok(None),
-        SuspectPagesScope::Selected { native_database, database_writable: true } => {
+        SuspectPagesScope::Selected { native_database, database_writable } => {
             let context = NativeReadContext {
                 target: description.target.clone(),
                 partition: description.partition.clone(),
                 observed_from: observed_from.to_string(),
                 observed_until: observed_until.to_string(),
-                database_writable: Some(true),
+                database_writable: Some(*database_writable),
             };
             let encoded = serde_json::to_vec(native_database).map_err(|_| crate::row::invalid_data())?;
             let authority = LocalDatabaseAuthority {
@@ -511,8 +512,9 @@ pub fn validate_read(read: &SuspectPagesRead) -> Result<()> {
         SuspectPagesScope::Scan { database_writable } => {
             database_writable.zip(row.database_writable).is_none_or(|(scope, observed)| scope == observed)
         }
-        SuspectPagesScope::Selected { native_database, .. } => {
-            native_database.id == row.native_database_id.to_string() && row.database_writable == Some(true)
+        SuspectPagesScope::Selected { native_database, database_writable } => {
+            native_database.id == row.native_database_id.to_string()
+                && row.database_writable == Some(*database_writable)
         }
     };
     if !valid_sample(sample)

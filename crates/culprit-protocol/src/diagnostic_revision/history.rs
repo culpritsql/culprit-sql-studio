@@ -1,8 +1,8 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
 use super::kept_answers::{self, KeptAnswer};
 use super::{
-    AfterRestart, DiagnosticRevision, EarlierIncident, FocusIntent, Miss, Moments, NotFollowed, OldMoment, Recurrence,
-    RevisionEpisode, StatementPause, Told, UnseenEnd,
+    AfterRestart, DiagnosticRevision, EarlierIncident, FocusIntent, HiddenRun, Miss, Moments, NotFollowed, OldMoment,
+    Recurrence, RevisionEpisode, StatementPause, Told, UnseenEnd,
 };
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
@@ -45,6 +45,7 @@ pub enum TransitionViolation {
     GoesOnIn,
     Queue,
     EarlierIncident,
+    HiddenRun,
     Investigation,
     Told,
 }
@@ -130,6 +131,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub earlier: Option<EarlierIncident>,
+    /// Set when polls of this incident didn't say when their server was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden_run: Option<Box<HiddenRun>>,
     /// The read of the query history that says most about the statements of this incident. It can come long after the
     /// incident is over.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -217,7 +222,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
     ) -> culprit_model::Result<Self> {
         let id = episode_id(&scope, &signal, &evidence)?;
         let lifecycle = observed_lifecycle(&signal);
-        Ok(Self {
+        let mut new = Self {
             id,
             scope,
             signal,
@@ -246,9 +251,12 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             not_followed: None,
             unseen_end: None,
             earlier: None,
+            hidden_run: None,
             query_history: None,
             investigation_event: None,
-        })
+        };
+        new.hidden_run = HiddenRun::of(&new.scope);
+        Ok(new)
     }
 }
 
@@ -428,6 +436,7 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
             not_followed,
             unseen_end,
             earlier,
+            hidden_run,
             query_history,
             investigation_event,
         } = self;
@@ -460,6 +469,7 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
             not_followed: not_followed.clone(),
             unseen_end: unseen_end.clone(),
             earlier: earlier.clone(),
+            hidden_run: hidden_run.clone(),
             query_history: query_history.clone(),
             investigation_event: investigation_event.clone(),
         }
@@ -479,6 +489,7 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
             && self.recurrence.as_ref().is_none_or(Recurrence::is_valid)
             && self.queue.as_ref().is_none_or(SeenQueue::is_valid)
             && self.following_is_consistent()
+            && self.hidden_run_is_consistent()
             && kept_answers::are_valid(&self.answers)
             && self.first_seen_at <= self.last_seen_at
             && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
@@ -531,7 +542,7 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
             self.signal.after_restart() == Some(AfterRestart::GoesOn)
                 && self.scope.matches_participant_of_any_run(focus)
         };
-        (is_of_its_run || is_of_the_next_run())
+        (is_of_its_run || is_of_the_next_run() || self.is_known_in_the_run_of(focus))
             && self.matches_activity_receipt(&focus.parent, &focus.original_observed_at)
     }
 
@@ -586,9 +597,10 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     }
 
     /// Whether a capture with this scope ID can belong to the incident. As for a scope that outlives a run, only the
-    /// description of the capture proves it for a trouble that a restart doesn't end.
+    /// description of the capture proves it for a trouble that a restart doesn't end, and for a server that hides its start.
     fn spans_receipt(&self, id: &str) -> bool {
         self.scope.spans_receipts(&self.first.source_scope_id, id)
+            || self.hidden_run.is_some()
             || self.signal.after_restart() == Some(AfterRestart::GoesOn)
     }
 
@@ -618,7 +630,8 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
 
     /// The original, most recent and peak captures are positive evidence. None can double as recovery.
     pub fn accepts_recovery(&self, proof: &DiagnosticRecoveryProof) -> bool {
-        if !self.scope.partition.is_qualified()
+        let follows_sessions = self.scope.follows_sessions() || self.hidden_run.is_some();
+        if !(self.scope.partition.is_qualified() || follows_sessions)
             || !proof.qualifies(&self.first, |id| self.spans_receipt(id))
             || proof.capture().capture == self.latest.capture
             || self.peak.as_ref().is_some_and(|peak| proof.capture().capture == peak.capture)
@@ -649,7 +662,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
                 RecoveryBasis::Replication(trigger),
                 DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. },
             ) => has_epoch && self.last_seen_at <= *observed_at && trigger.accepts_recovery(point),
-            (RecoveryBasis::Population { .. }, DiagnosticRecoveryProof::CompleteScope { .. }) => has_epoch,
+            (RecoveryBasis::Population { .. }, DiagnosticRecoveryProof::CompleteScope { .. }) => follows_sessions,
             (RecoveryBasis::QuietHours, DiagnosticRecoveryProof::QuietHours { since, .. }) => {
                 self.last_seen_at <= *since
             }
@@ -748,6 +761,9 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         if self.earlier != next.earlier {
             return Err(TransitionViolation::EarlierIncident);
         }
+        if !self.hidden_run_follows(next) {
+            return Err(TransitionViolation::HiddenRun);
+        }
         // Later analysis can settle a pending question. A recurrence needs its own opening receipt, unless the quiet hours
         // were a pause.
         let shows_nothing_new = self.latest == next.latest && self.peak == next.peak;
@@ -837,6 +853,7 @@ mod tests {
             measurement_scope: culprit_model::MeasurementScope::Server,
             native_epoch: None,
             only_writer: false,
+            hidden_start: None,
         };
         let seen = UtcInstant::parse("2026-10-01T10:00:00.120Z").unwrap();
         EpisodeHistory {
@@ -868,6 +885,7 @@ mod tests {
             not_followed: None,
             unseen_end: None,
             earlier: None,
+            hidden_run: None,
             query_history: None,
             investigation_event: None,
         }

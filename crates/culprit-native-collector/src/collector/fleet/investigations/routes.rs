@@ -120,8 +120,7 @@ impl RouteBinding {
             });
         }
         self.source.diagnostic_scope().is_ok_and(|current| {
-            current.native_epoch.is_some()
-                && current.partition.is_qualified()
+            current.follows_sessions()
                 && self
                     .source
                     .captured_range()
@@ -206,7 +205,7 @@ impl RouteBindings {
         if Self::recorded_baseline(source) {
             return true;
         }
-        let local_scope = scope.native_epoch.is_some() && scope.partition.is_qualified();
+        let local_scope = scope.follows_sessions();
         let context = source.source_read_context();
         let acquired_history = source.query_history().is_some_and(|history| {
             context.as_ref().is_ok_and(|context| {

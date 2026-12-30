@@ -49,10 +49,17 @@ pub fn recordings() -> Vec<Answers> {
             (&["sys.dm_db_task_space_usage"], vec![task(0), task(1)]),
         ]
     };
-    let of_a_client = answers(Val::Text("AB".repeat(64)), details(0, &sql));
+    let handle = Val::Text("AB".repeat(64));
+    let of_a_client = answers(handle.clone(), details(0, &sql));
     let mut cut = of_a_client.clone();
     cut.pop();
-    cut.push((&["sys.dm_db_task_space_usage", ">=@P2"], vec![task(500)]));
+    // It holds 1 GB, so it opens an incident.
+    let holds_much = [
+        ("sql_handle", handle),
+        ("user_allocated_pages", Val::Int(131_072)),
+        ("internal_allocated_pages", Val::Int(9_007_199_254_740_993)),
+    ];
+    cut.push((&["sys.dm_db_task_space_usage", ">=@P2"], vec![replace(&task(500), &holds_much)]));
     cut.push((&["sys.dm_db_task_space_usage"], (0..=MAX_NATIVE_ROWS as i64).map(task).collect()));
     vec![of_a_client, answers(procedure(), of_procedure(0, &sql)), cut]
 }

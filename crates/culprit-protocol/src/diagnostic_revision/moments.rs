@@ -311,7 +311,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         if self.signal.is_moment() || self.signal.after_restart() == Some(AfterRestart::GoesOn) {
             self.scope.same_records(scope)
         } else {
-            self.scope.same_scope(scope)
+            self.scope.same_scope(scope) || self.follows_without_the_start(scope)
         }
     }
 

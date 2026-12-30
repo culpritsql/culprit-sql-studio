@@ -1,7 +1,9 @@
 //! What the tests of every engine ask a read of its table. So a new read needs no test for any of this.
-use super::RowsOfReads;
+use super::{OnStandby, RowsOfReads};
 use crate::{DefinitionFields, activity::ACTIVITY_TEXTS};
-use culprit_model::{Error, plan::DefinitionPayload};
+use culprit_model::{
+    Error, ErrorCode, SourceState, StateSourceCoverage, error::SourceRefusal, plan::DefinitionPayload,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -27,6 +29,42 @@ pub struct PlayedRow<'a, Record> {
     pub is_kept: bool,
     /// What an export and every report have of it. `None` if it can't be exported.
     pub exported: Option<Record>,
+}
+
+/// What a server said to a read, as far as a copy of its database has to say the same.
+#[derive(Debug)]
+pub struct Answered {
+    sources: Vec<(String, SourceState, Option<ErrorCode>)>,
+    rows: Vec<Value>,
+}
+
+impl Answered {
+    pub fn new<'a>(sources: impl IntoIterator<Item = &'a StateSourceCoverage>, rows: &[impl Serialize]) -> Self {
+        let said = |source: &StateSourceCoverage| (source.source.clone(), source.state, source.error_code);
+        let rows = rows.iter().map(|row| serde_json::to_value(row).unwrap()).collect();
+        Self { sources: sources.into_iter().map(said).collect(), rows }
+    }
+
+    /// A value can be another one, because a row says which server it is from.
+    fn says_as_much_as(&self, other: &Self) -> bool {
+        self.sources == other.sources
+            && self.rows.len() == other.rows.len()
+            && self.rows.iter().zip(&other.rows).all(|(here, there)| fills(here, there))
+    }
+}
+
+/// Whether `here` has a value at each place where `there` has one.
+fn fills(here: &Value, there: &Value) -> bool {
+    match (here, there) {
+        (_, Value::Null) => true,
+        (Value::Object(here), Value::Object(there)) => {
+            there.iter().all(|(name, value)| fills(here.get(name).unwrap_or(&Value::Null), value))
+        }
+        (Value::Array(here), Value::Array(there)) => {
+            here.len() == there.len() && here.iter().zip(there).all(|(here, there)| fills(here, there))
+        }
+        (here, there) => std::mem::discriminant(here) == std::mem::discriminant(there),
+    }
 }
 
 /// Follows the rows of one read through all of its recordings.
@@ -79,6 +117,32 @@ impl Promises {
                 }
                 Some(_) => {}
             }
+        }
+    }
+
+    /// The declaration says what a copy of the database that nobody can write to answers.
+    pub fn on_standby(
+        &mut self,
+        on: &str,
+        declared: OnStandby,
+        primary: Result<&Answered, &Error>,
+        copy: Result<&Answered, &Error>,
+    ) {
+        let keeps = match (declared, primary, copy) {
+            (OnStandby::Answers, Ok(primary), Ok(copy)) => copy.says_as_much_as(primary),
+            (OnStandby::WithoutAPart(_), Ok(primary), Ok(copy)) => !copy.says_as_much_as(primary),
+            // Nobody here has it, and both give the same reason.
+            (_, Err(here), Err(there)) => here.message == there.message,
+            (OnStandby::Nothing(words), Ok(_), Err(refused)) => {
+                let refusal = refused.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
+                refusal == Some(&SourceRefusal::only_on_primary(words))
+            }
+            _ => false,
+        };
+        if !keeps {
+            self.broken.push(format!(
+                "{on} declares for a copy that only can be read: {declared:?}. It says {copy:?}, and its primary {primary:?}"
+            ));
         }
     }
 

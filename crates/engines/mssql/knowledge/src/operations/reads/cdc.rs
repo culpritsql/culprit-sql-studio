@@ -8,7 +8,8 @@ use crate::operations::reads::change_capture::{Changes, bounded_budget, changes,
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, Recipe, Repeats, WithoutRights,
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Repeats,
+    WithoutRights,
 };
 use crate::rights;
 use crate::row::NativeRow;
@@ -16,9 +17,9 @@ use crate::row::{RowError, invalid_data, optional_boolean, optional_count, optio
 use crate::safety::{Admission, DeclaredSql, snapshot::admitted};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::Result;
 use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_model::time::canonical_time;
+use culprit_model::{Result, catalog_key};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use culprit_protocol::{DatasetFields, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
@@ -40,6 +41,7 @@ impl DeclaredRecipe for ChangeDataCapture {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::WithoutAPart(catalog_key!("view.cdc.limit.read_only")),
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

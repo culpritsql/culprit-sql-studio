@@ -8,8 +8,8 @@ use crate::{
     local_source::Detail,
     platform::ENGINE_EDITION_ENTERPRISE,
     reads::{
-        Cost, DeclaredRecipe, ForeignRow, Lacking, NestedTexts, OwnRead, PartWithRights, ReadId, ReadRow, Recipe,
-        Repeats, Shared, Texts, WithoutRights,
+        Cost, DeclaredRecipe, ForeignRow, Lacking, NestedTexts, OnStandby, OwnRead, PartWithRights, ReadId, ReadRow,
+        Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     replication::{
         LAYOUT, availability_sql_for_scope,
@@ -57,6 +57,7 @@ impl DeclaredRecipe for ReadableSecondaryRecovery {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql { admission: Admission::Endpoint(Detail::Authority), statements: |_, _| Ok(statements()) },

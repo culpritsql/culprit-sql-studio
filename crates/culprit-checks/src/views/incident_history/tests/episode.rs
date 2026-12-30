@@ -385,6 +385,7 @@ pub(super) fn opened_as(signal: Waits) -> Revision {
         measurement_scope: MeasurementScope::Database,
         native_epoch: Some("started".into()),
         only_writer: false,
+        hidden_start: None,
     };
     let history = EpisodeHistory::start(scope, signal, at(0), waiting_in("first")).unwrap();
     DiagnosticRevision::between(None, Episode(history), at(1).as_str()).unwrap().unwrap()

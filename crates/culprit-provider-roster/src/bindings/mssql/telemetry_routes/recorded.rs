@@ -1,24 +1,21 @@
 //! Plays each read of SQL Server's table against the servers that its declaration recorded, opened as the host opens it, and
 //! checks what every read has to keep. So a new read needs no test here.
 mod asked;
+mod incidents;
 mod parts;
 
 use super::{scheduled::capture, *};
 use crate::{mssql::MssqlFact, searched::is_searched_for_incidents};
-use asked::{request, request_if_any};
+use asked::{asks_about_a_poll, question_of, request};
 use culprit_core::facts::EngineFact;
 use culprit_model::{
-    Error, ErrorCode, Source, SourceState, StateSourceCoverage,
+    Error, ErrorCode, SourceState, StateSourceCoverage,
     coverage::MissingRight,
     error::{DatabaseFailure, SourceRefusal},
 };
 use culprit_mssql::{
     capture_recipes::DECLARED_READS,
-    reads::{
-        CUSTOMER_VALUE, Hidden, PagedRead, PartWithRights, PointRead, RECORDED_DATABASE, ReadVisitor, SelectedRead,
-        Tried,
-    },
-    rights::{self, Permission, View},
+    reads::{CUSTOMER_VALUE, PagedRead, PointRead, RECORDED_DATABASE, ReadVisitor, SelectedRead, Tried},
     row::{NativeRow, Val, replace},
     session::stops_remaining_reads,
     sources,
@@ -26,13 +23,15 @@ use culprit_mssql::{
 use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
     native_test_support::scripted::recorded::{
-        Asked, Lacks, Needed, Product, RealColumns, Recorded, Sent, asks_for_columns, provider,
+        Asked, Lacks, Needed,
+        OnlyRead::{IsACopy, IsSetSo},
+        Product, RealColumns, Recorded, Sent, asks_for_columns, elastic_pool, provider,
     },
 };
 use culprit_protocol::{
     DefinitionFields, RecipePurpose, SampleHistoryHeader,
     collector_fleet::IntervalDiscoveryRequest,
-    declared_reads::test_support::{Decisions, is_at, texts_in},
+    declared_reads::test_support::{Answered, Decisions, Promises, is_at, texts_in},
     own_rows::OwnStateRow,
 };
 use futures_util::FutureExt;
@@ -78,7 +77,10 @@ async fn play(
         OpenedBy::Somebody => binding.telemetry_source(TelemetryRequest::Ordinary(request)),
         OpenedBy::ACollector => super::scheduled_source(&binding, request, &builtin_admission(request, || true)),
     };
-    let source = source.unwrap_or_else(|error| panic!("{} of {:?} isn't opened: {error:?}", read.id, server.product));
+    let source = match source {
+        Ok(source) => source,
+        Err(error) => return Played { answer: Err(error), asked: Asked::default() },
+    };
     let intervals = match (opened_by, read.reader()) {
         (OpenedBy::ACollector, Reader::QueryHistory) => closed_intervals(&binding).await,
         _ => Ok(()),
@@ -201,7 +203,7 @@ async fn statements_of(
 async fn sent_to(read: &CaptureRead, server: &Recorded) -> culprit_model::Result<Vec<Sent>> {
     let mut sent = Vec::new();
     for (server, opened_by) in opened(read, std::slice::from_ref(server)) {
-        let request = request_if_any(read, server).await?;
+        let request = question_of(read, server, None).await?;
         let lacks = server.rights(read);
         for lacks in std::iter::once(None).chain(lacks.iter().map(Some)) {
             sent.extend(play(read, &request, (server, opened_by), lacks).await.asked.sent);
@@ -227,7 +229,7 @@ pub(in crate::bindings::mssql) async fn answered_on(major: i64) -> (BTreeSet<&'s
     for read in DECLARED {
         for server in Recorded::of_release(read, major) {
             let answer = caught(async {
-                let request = request_if_any(read, &server).await?;
+                let request = question_of(read, &server, None).await?;
                 play(read, &request, (&server, OpenedBy::Somebody), None).await.answer.map(|_| true)
             });
             match answer.await {
@@ -260,11 +262,20 @@ pub(in crate::bindings::mssql) fn sources(
     }
 }
 
+/// The archive and the export take it. Without a right the capture says less about its server than usual.
+fn is_kept(capture: &CollectionDescription, record: &TelemetryRecord) -> culprit_model::Result<()> {
+    record.validate_retained_native_row(capture)?;
+    export(capture, record).map(|_| ())
+}
+
+fn export(capture: &CollectionDescription, record: &TelemetryRecord) -> culprit_model::Result<ExportedRecord> {
+    let identity = CaptureIdentity { observation_id: "a-recorded-read".into(), revision: None };
+    ExportedRecord::new(capture, &identity, record.clone())
+}
+
 /// The record as an export and every report have it.
 fn exported(on: &str, capture: &CollectionDescription, record: &TelemetryRecord) -> TelemetryRecord {
-    let identity = CaptureIdentity { observation_id: "a-recorded-read".into(), revision: None };
-    let exported = ExportedRecord::new(capture, &identity, record.clone());
-    exported.unwrap_or_else(|error| panic!("{on}: its row can't be exported: {error:?}")).record
+    export(capture, record).unwrap_or_else(|error| panic!("{on}: its row can't be exported: {error:?}")).record
 }
 
 /// The reads that show an incident first elsewhere, and on Azure SQL Database never lead to one.
@@ -438,6 +449,54 @@ async fn a_text_depends_on_the_columns_that_the_server_itself_has() {
 /// The releases of the servers that the live jobs start.
 const LIVE_RELEASES: [i64; 4] = [14, 15, 16, 17];
 
+/// A copy of the database and one that somebody set to read-only have their own sessions, memory and tempdb. What only the
+/// primary has is in the declaration of the read, with the reason.
+#[tokio::test]
+async fn a_database_that_only_can_be_read_answers_as_its_reads_declare() {
+    let mut wrong = Vec::new();
+    for (read, servers) in recorded() {
+        let mut promises = Promises::default();
+        for ((server, opened_by), why) in
+            opened(read, &servers).into_iter().flat_map(|one| [(one, IsACopy), (one, IsSetSo)])
+        {
+            let on = format!("{} on {:?} for {opened_by:?}, {why:?}", read.id, server.product);
+            let (writable, copy) = (server.clone(), server.read_only(why));
+            let mut said = Vec::new();
+            for server in [&writable, &copy] {
+                let request = request(read, server).await;
+                let answer = play(read, &request, (server, opened_by), None).await.answer;
+                said.push(answer.map(|(capture, records)| {
+                    for record in &records {
+                        let archived = record.validate_retained_native_row(&capture);
+                        assert!(archived.is_ok(), "{on}: the archive refuses its own row: {archived:?}");
+                        exported(&on, &capture, record);
+                    }
+                    Answered::new(sources(&capture).into_iter().filter_map(|(_, coverage)| coverage), &records)
+                }));
+            }
+            let [here, there] = [&said[0], &said[1]].map(Result::as_ref);
+            promises.on_standby(&on, read.on_standby, here, there);
+        }
+        wrong.extend(promises.broken);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+#[tokio::test]
+async fn a_poll_says_when_its_connection_asked_for_a_replica_and_got_the_primary() {
+    let (read, servers) = recorded().find(|(read, _)| read.id == "mssql.activity").unwrap();
+    for server in &servers {
+        for (server, not_a_replica) in [(server.clone(), true), (server.read_only(IsACopy), false)] {
+            let request = request(read, &server).await;
+            let binding = MssqlBinding::bind(provider(&server, None).0.asking_for_a_replica());
+            let mut source = binding.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
+            let (poll, _) = capture(source.as_mut(), &request).await.unwrap();
+            let coverage = &poll.observation.activity().unwrap().coverage;
+            assert_eq!(coverage.not_a_replica, not_a_replica, "{:?}", server.product);
+        }
+    }
+}
+
 /// Its snapshot names only the sources of its own platform, so its servers report them together.
 const REPORTS_BY_PLATFORM: &str = "mssql.replication";
 
@@ -584,36 +643,87 @@ fn keeps_its_promises(
 #[tokio::test]
 async fn a_missing_right_leaves_a_gap_that_names_it() {
     let (mut withheld, mut wrong) = (0, Vec::new());
+    let mut asked_in_a_pool = BTreeSet::new();
     for (read, servers) in recorded() {
         let mut idle = BTreeSet::new();
         let mut needed = BTreeSet::new();
         let mut found = BTreeMap::new();
         let mut never_played: Vec<_> = Tried::of(read).parts.iter().collect();
+        let (mut never_asked, mut answers_without_its_role) = (false, false);
         for (server, opened_by) in opened(read, &servers) {
             // Both answers are to one question.
             let request = request(read, server).await;
-            let whole = play(read, &request, (server, opened_by), None).await.answer.unwrap();
+            let Played { answer, asked } = play(read, &request, (server, opened_by), None).await;
+            let whole = answer.unwrap();
+            if server.is_a_database_in_a_pool() {
+                asked_in_a_pool
+                    .extend(asked.sent.iter().flat_map(|sent| elastic_pool::read_by(&sent.sql)).map(str::to_owned));
+            }
             for lacks in server.rights(read) {
                 let on =
                     format!("{} on {:?} for {opened_by:?} without {}", read.id, server.product, lacks.right.name());
-                let played = play(read, &request, (server, opened_by), Some(&lacks)).await;
+                let mut played = play(read, &request, (server, opened_by), Some(&lacks)).await;
+                if let Needed::InAPool { for_all, .. } = lacks.needed {
+                    let undeclared = |played: &Played| {
+                        let roles = played.asked.closed.iter().map(|view| (view, elastic_pool::role(view)));
+                        let missing = roles.filter(|(_, role)| !server.declared_in_a_pool(read).contains(role));
+                        let said =
+                            missing.map(|(view, role)| format!("{on} asks {view} and doesn't declare {}", role.name()));
+                        said.collect::<Vec<_>>()
+                    };
+                    wrong.extend(undeclared(&played));
+                    let own_question = match asks_about_a_poll(read, server) {
+                        true => Some(question_of(read, server, Some(&lacks)).await.ok()),
+                        false => None,
+                    };
+                    never_asked |= matches!(own_question, Some(None)) && !for_all;
+                    // The login can lose the role after the poll. Then a refusal that names it is enough. A poll without the
+                    // role leads to a question that has to be answered, or to none.
+                    if let (Err(error), Some(own_question)) = (&played.answer, &own_question) {
+                        if !names(error, &lacks) || is_bare(error) || stops_remaining_reads(error) {
+                            wrong.push(format!("{on} fails with {error:?}, and an earlier poll had the role"));
+                        }
+                        let Some(request) = own_question else {
+                            withheld += 1;
+                            continue;
+                        };
+                        played = play(read, request, (server, opened_by), Some(&lacks)).await;
+                        wrong.extend(undeclared(&played));
+                    }
+                    answers_without_its_role |= played.answer.is_ok() && !matches!(own_question, Some(None));
+                }
+                if let Ok((capture, records)) = &played.answer {
+                    let kept = records.iter().try_for_each(|record| is_kept(capture, record));
+                    wrong.extend(kept.err().map(|error| format!("{on} has a row that nobody keeps: {error:?}")));
+                }
+                let seen = |answer| match lacks.needed {
+                    Needed::InAPool { .. } => Seen::in_answer(answer).on_any_run(),
+                    _ => Seen::in_answer(answer),
+                };
                 // A statement can ask for something that the read doesn't keep. Without it the answer is still the whole one.
-                let is_whole =
-                    played.answer.as_ref().is_ok_and(|answer| Seen::in_answer(answer) == Seen::in_answer(&whole));
-                if !played.asked.withheld || is_whole && !matches!(lacks.needed, Needed::ByParts(_)) {
-                    idle.insert((server.product.with_the_same_rights(), lacks.right));
+                let is_whole = played.answer.as_ref().is_ok_and(|answer| seen(answer) == seen(&whole));
+                if is_whole && matches!(lacks.needed, Needed::InAPool { for_all: true, .. }) {
+                    wrong.push(format!("{on} has all of its answer, and the read declares the role for all of it"));
+                }
+                if !played.asked.withheld
+                    || is_whole && !matches!(lacks.needed, Needed::ByParts(_) | Needed::InAPool { .. })
+                {
+                    let declares_it =
+                        !matches!(lacks.needed, Needed::InAPool { .. }) || !server.declared_in_a_pool(read).is_empty();
+                    if declares_it {
+                        idle.insert((server.product.with_the_same_rights(), lacks.right));
+                    }
                     continue;
                 }
                 needed.insert((server.product.with_the_same_rights(), lacks.right));
                 withheld += 1;
-                if let Needed::ByParts(parts) = &lacks.needed {
+                if let Needed::ByParts(parts) | Needed::InAPool { parts, for_all: false } = &lacks.needed {
                     never_played.retain(|other| !parts.iter().any(|part| std::ptr::eq(*other, *part)));
-                    let whole = Seen::in_answer(&whole);
                     let declared: Vec<_> = parts.iter().flat_map(|part| part.lacks).copied().collect();
                     let missing = match &played.answer {
                         Ok(answer) => {
                             let (missing, wrong) =
-                                parts::check(&whole, &Seen::in_answer(answer), &declared, lacks.right.name());
+                                parts::check(&seen(&whole), &seen(answer), &declared, lacks.right.name());
                             let at = (server.product.with_the_same_rights(), lacks.right);
                             let (_, seen) = found.entry(at).or_insert_with(|| (declared, BTreeSet::new()));
                             seen.extend(missing);
@@ -658,76 +768,22 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
         for (product, right) in idle.difference(&needed) {
             wrong.push(format!("{} on {product:?} declares {}, and no statement needs it", read.id, right.name()));
         }
+        if never_asked && !answers_without_its_role {
+            wrong.push(format!("{} is never asked in a pool without the role, and it doesn't declare that", read.id));
+        }
         for part in never_played {
             wrong.push(format!("{} declares a part, and no recorded server keeps it from a login: {part:?}", read.id));
         }
     }
+    let decided: BTreeSet<_> = elastic_pool::decided().map(str::to_owned).collect();
+    for view in asked_in_a_pool.difference(&decided) {
+        wrong.push(format!("who sees {view} in a pool? The section \"Permissions\" of its page says it"));
+    }
+    for view in decided.difference(&asked_in_a_pool) {
+        wrong.push(format!("no read asks a database in a pool for {view}"));
+    }
     assert!(withheld > 0, "no read of the table needs a right");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-/// What a database in an elastic pool shows only to a role on the server, as Microsoft's page of each view says. It's the
-/// same on Basic, S0 and S1.
-static CLOSED_IN_A_POOL: PartWithRights = PartWithRights {
-    rights: rights::OPEN,
-    hides: &[
-        Hidden::View("sys.dm_db_log_space_usage"),
-        Hidden::View("sys.dm_os_tasks"),
-        Hidden::View("sys.dm_tran_session_transactions"),
-        Hidden::View("sys.dm_tran_persistent_version_store_stats"),
-    ],
-    lacks: &[],
-};
-
-#[tokio::test]
-async fn in_a_pool_a_login_with_rights_on_the_database_alone_misses_four_sources_and_learns_the_role() {
-    const READER: Permission = Permission::Role(View::State);
-    const PERFORMANCE_READER: Permission = Permission::Role(View::PerformanceState);
-    let lacks = Lacks { right: READER, needed: Needed::ByParts(vec![&CLOSED_IN_A_POOL]), has: vec![] };
-    let closed = [
-        ("mssql.cleanup", vec![&sources::OPEN_TRANSACTIONS, &sources::PERSISTENT_VERSION_STORE]),
-        (
-            "mssql.operational",
-            vec![
-                &sources::LOG_CAPACITY,
-                &sources::WORKER_QUEUE,
-                &sources::OPEN_TRANSACTIONS,
-                &sources::PERSISTENT_VERSION_STORE,
-            ],
-        ),
-    ];
-    for (id, closed) in closed {
-        let (read, servers) = recorded().find(|(read, _)| read.id == id).unwrap();
-        let pools: Vec<_> = servers.into_iter().filter(|server| server.product == Product::ElasticPool).collect();
-        assert!(!pools.is_empty(), "{id}");
-        for (server, opened_by) in opened(read, &pools) {
-            let request = request(read, server).await;
-            let whole = play(read, &request, (server, opened_by), None).await.answer.unwrap();
-            let (capture, records) = play(read, &request, (server, opened_by), Some(&lacks)).await.answer.unwrap();
-            let seen = self::sources(&capture);
-            for ((name, source), (_, before)) in seen.iter().zip(self::sources(&whole.0)) {
-                let source = source.unwrap();
-                if !closed.iter().any(|closed| closed.name == *name) {
-                    assert_eq!(Some(source), before, "{id}: {name} needs no role");
-                    continue;
-                }
-                assert_eq!((source.state, source.complete_scope), (SourceState::Unavailable, false), "{id}: {name}");
-                let told = source.missing_rows_message().unwrap().render();
-                assert!(told.contains(READER.name()), "{id}: {told}");
-                let either_does = *name == sources::PERSISTENT_VERSION_STORE.name;
-                assert_eq!(told.contains(PERFORMANCE_READER.name()), either_does, "{id}: {told}");
-            }
-            let has_a_row = |source: &Source, records: &[TelemetryRecord]| {
-                records.iter().any(
-                    |record| matches!(record, TelemetryRecord::Operational(row) if row.source.as_str() == source.name),
-                )
-            };
-            for source in &closed {
-                assert!(has_a_row(source, &whole.1) && !has_a_row(source, &records), "{id}: {}", source.name);
-            }
-            assert_eq!(whole.1.len() - records.len(), closed.len(), "{id}: every other row is there");
-        }
-    }
 }
 
 /// They leave out what the login may not see.
@@ -771,7 +827,7 @@ fn is_bare(error: &Error) -> bool {
 
 fn names(error: &Error, lacks: &Lacks) -> bool {
     let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
-    matches!(refusal, Some(SourceRefusal::MissingRight { rights }) if has(rights, lacks))
+    matches!(refusal, Some(SourceRefusal::MissingRight { rights, .. }) if has(rights, lacks))
 }
 
 fn has(rights: &[String], lacks: &Lacks) -> bool {

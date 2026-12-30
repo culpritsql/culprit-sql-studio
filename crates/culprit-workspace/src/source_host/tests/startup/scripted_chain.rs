@@ -1,9 +1,11 @@
 //! Sessions of the scripted server that wait for each other's locks. One poll finds them. By the time that the collector
 //! asks for more they are gone, and the server knows only what it still keeps about them.
 
-use super::scripted_server::{Server, native, text, with};
+use super::scripted_server::{Server, text, with};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_mssql::activity::reads::held::fixture::census_row;
+use culprit_mssql::activity::reads::roster::fixture::OF_THE_SERVER;
+use culprit_mssql::replication::recovery::is_redo;
 use culprit_mssql::request_work::lock_proof::recorded;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
@@ -119,7 +121,7 @@ impl Member {
 
     /// `knows` is whether our login sees a session. Of any other one SQL Server says only the number.
     fn row(&self, server: &Server, now: DateTime<Utc>, knows: impl Fn(i64) -> bool) -> NativeRow {
-        let began = text(native(now - TimeDelta::milliseconds(self.ms)));
+        let began = text(server.native(now - TimeDelta::milliseconds(self.ms)));
         if self.state == State::Sleeps {
             let idle = server.row(&census_row(self.session, None, "Sleeping"), now);
             let transaction = [
@@ -135,9 +137,9 @@ impl Member {
             State::Sleeps => unreachable!(),
         };
         let request = server.row(&census_row(self.session, Some(0), "Running"), now);
-        let since = if knows(blocker) { text(native(server.since)) } else { Val::Null };
+        let since = if knows(blocker) { text(server.native(server.since)) } else { Val::Null };
         let waited = if matches!(wait, Val::Null) { Val::Null } else { Val::Int(self.ms) };
-        with(
+        let request = with(
             &request,
             &[
                 ("request_generation", began.clone()),
@@ -155,8 +157,18 @@ impl Member {
                 ("blocking_session_id", Val::Int(blocker)),
                 ("blocker_generation", since),
             ],
-        )
+        );
+        if is_redo(self.command) { of_the_server(request) } else { request }
     }
+}
+
+/// SQL Server names no program and no text for what it does itself.
+fn of_the_server(request: NativeRow) -> NativeRow {
+    let unnamed =
+        ["program_name", "host_name", "client_interface_name", "sql_handle", "statement_start", "statement_end"];
+    let mut columns: Vec<_> = unnamed.into_iter().map(|name| (name, Val::Null)).collect();
+    columns.extend([("login_name", text("sa")), ("state", text("background")), (OF_THE_SERVER, Val::Bool(true))]);
+    with(&request, &columns)
 }
 
 impl Chain {

@@ -70,10 +70,6 @@ pub enum MssqlPoolScopeQualification {
 }
 impl MssqlPoolCurrentPoint {
     pub fn is_valid(&self) -> bool {
-        self.database_writable && self.is_valid_for_operational()
-    }
-    /// The independent operational profile accepts either actual known role. Wait/history policies remain primary-only.
-    pub fn is_valid_for_operational(&self) -> bool {
         crate::platform::EngineEdition::from_native(self.engine_edition.into())
             .is_ok_and(crate::platform::EngineEdition::is_azure_database)
             && self.pool.is_valid()
@@ -114,11 +110,8 @@ impl MssqlPoolCurrentPoint {
         MssqlPoolScopeQualification::Qualified
     }
     pub fn same_membership(&self, other: &Self) -> bool {
-        self.is_valid() && other.is_valid() && self.same_operational_membership(other)
-    }
-    pub fn same_operational_membership(&self, other: &Self) -> bool {
-        self.is_valid_for_operational()
-            && other.is_valid_for_operational()
+        self.is_valid()
+            && other.is_valid()
             && self.pool == other.pool
             && self.member == other.member
             && self.database_id == other.database_id
@@ -139,6 +132,9 @@ pub struct MssqlPoolCurrentAuthority {
     /// Present only for the explicit current operational pool profile. Wait-only reads do not acquire it.
     #[serde(deserialize_with = "Option::deserialize")]
     pub native: Option<Box<MssqlPoolNativeAuthority>>,
+    /// The start of the process whose waits these are, if a readable copy answered. The primary's belong to the pool.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub process: Option<String>,
 }
 impl MssqlPoolCurrentAuthority {
     /// Whether the capture is the read of this pool.
@@ -188,7 +184,8 @@ impl MssqlPoolCurrentAuthority {
     }
 
     pub fn partition(&self) -> SourcePartition {
-        partition_of(&self.before.pool, self.native.as_ref().and_then(|native| native.before.start()))
+        let start = self.native.as_ref().and_then(|native| native.before.start());
+        partition_of(&self.before.pool, start.or(self.process.as_deref()))
     }
 
     pub fn matches_original(
@@ -213,13 +210,14 @@ impl MssqlPoolCurrentAuthority {
     }
 
     pub fn is_valid(&self) -> bool {
-        (if self.native.is_some() {
-            self.before.same_operational_membership(&self.after)
-        } else {
-            self.before.same_membership(&self.after)
-        }) && ObservationBounds::new(&self.before.observed_at, &self.after.observed_at).is_some()
-            && (self.native.is_some() || self.before.database_writable)
-            && self.native.as_deref().is_none_or(|native| native.is_valid_for(&self.before))
+        self.before.same_membership(&self.after)
+            && ObservationBounds::new(&self.before.observed_at, &self.after.observed_at).is_some()
+            && match (&self.native, &self.process) {
+                (Some(native), None) => native.is_valid_for(&self.before),
+                (None, Some(start)) => !self.before.database_writable && culprit_model::valid_digest(start),
+                (None, None) => self.before.database_writable,
+                (Some(_), Some(_)) => false,
+            }
     }
     pub fn accepts_sources(&self, sources: &[StateSourceCoverage]) -> bool {
         if let Some(native) = &self.native {

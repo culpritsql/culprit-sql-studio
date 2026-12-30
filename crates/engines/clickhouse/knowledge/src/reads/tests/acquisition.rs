@@ -422,7 +422,7 @@ fn one_request() -> ActivityFocus {
         actor: request.actor.clone(),
         scope: ActivityScopeBasis::SessionDatabase,
         statement_identity: Some(request.statement_identity.clone()),
-        epoch,
+        epoch: Some(epoch),
     }
 }
 

@@ -1055,7 +1055,7 @@ async fn revision_capture() -> EvidenceCapture {
         input: parent,
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![revision.episode.clone()],

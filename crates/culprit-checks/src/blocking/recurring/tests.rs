@@ -47,7 +47,8 @@ impl Polls {
     fn take(&mut self, second: i64, poll: &Poll) {
         let (hour, minute) = (16 + second / 3_600, second / 60 % 60);
         let at = UtcInstant::parse(&format!("2026-08-01T{hour:02}:{minute:02}:{:02}Z", second % 60)).unwrap();
-        let mut watch = watched(self.watch.as_ref(), "scope", &at, !matches!(poll, Incomplete));
+        let mut watch =
+            watched(self.watch.as_ref(), (&SourcePartition::Target, "scope"), &at, !matches!(poll, Incomplete));
         if let Seen(waiters) = poll {
             let id = self.open.as_ref().map_or(self.ended.len() as u32 + 1, |(id, _)| *id);
             let case = self.open.as_ref().map(|(_, case)| case);
@@ -145,7 +146,7 @@ fn another_server_counts_its_own_polls() {
     let mut polls = Polls::default();
     polls.every_minute(0..30, |_| Seen(1));
     let at = polls.watch.as_ref().unwrap().at.clone();
-    let other = watched(polls.watch.as_ref(), "other", &at, true);
+    let other = watched(polls.watch.as_ref(), (&SourcePartition::Target, "other"), &at, true);
     assert_eq!((other.reached.polls, other.reached.covered_ms.get(), other.ended.len()), (1, 0, 0));
     let (_, case) = polls.open.unwrap();
     let again = seen_again(Some(&case), case.waited_for.clone(), 1, 0, &other);

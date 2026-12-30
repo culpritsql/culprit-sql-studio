@@ -124,7 +124,7 @@ async fn blocking_focus() -> ActivityRequestFocus {
         partition: description.partition.clone(),
         database_writable: native.database_writable,
         source: description.source.clone(),
-        epoch: native.epoch.clone().unwrap(),
+        epoch: native.epoch.clone(),
         original_observed_at: native.at.clone(),
         statement_identity: original.statement_identity.clone(),
         original: *original,
@@ -175,7 +175,7 @@ fn declared() -> RecipeDescriptor {
 pub(in crate::bindings::mssql) fn admission(request: &CollectionRequest) -> Option<SourceProfileAdmission> {
     let CollectionSelection::Activity { focus: Some(focus), .. } = &request.selection else { return None };
     let scope = DiagnosticScope {
-        native_epoch: Some(focus.epoch.clone()),
+        native_epoch: focus.epoch.clone(),
         target: focus.target.clone(),
         partition: focus.partition.clone(),
         source: focus.source.clone(),
@@ -184,6 +184,7 @@ pub(in crate::bindings::mssql) fn admission(request: &CollectionRequest) -> Opti
         },
         measurement_scope: MeasurementScope::Database,
         only_writer: false,
+        hidden_start: None,
     };
     let recipe = declared();
     let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else {

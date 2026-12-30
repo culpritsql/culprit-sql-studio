@@ -13,7 +13,6 @@ use crate::mssql::{EngineFact, MssqlFact};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::SourceState,
-    error::ErrorCode,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
 };
@@ -286,17 +285,14 @@ async fn boxed_factory_pages_reuse_the_shared_native_owner_without_global_databa
 }
 
 #[tokio::test]
-async fn azure_factory_retains_native_identity_and_primary_admission_before_task_inventory() {
+async fn azure_factory_retains_native_identity_and_asks_no_database_of_an_unknown_role_for_its_tasks() {
     for role in [Some("READ_WRITE"), Some("READ_ONLY"), None] {
-        let mut rows = replies(5, 12);
-        rows[1] = Ok(vec![replace(
-            &authority(5, 12),
-            &[("updateability", role.map(|role| Val::Text(role.into())).unwrap_or(Val::Null))],
-        )]);
-        let (mut source, trace) = source(rows, &request(), Some(1));
+        let (mut source, trace) = source(with_native_role(replies(5, 12), role), &request(), Some(1));
         let description = source.describe().await;
-        if role == Some("READ_WRITE") {
+        if role.is_some() {
             let description = description.unwrap();
+            let writable = description.observation.local_resource_writable().map(|(_, writable)| writable);
+            assert_eq!(writable, Some(role == Some("READ_WRITE")));
             assert_eq!(description.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
             assert!(description.partition.is_qualified());
             assert_eq!(drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await.len(), 2);
@@ -375,14 +371,18 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
 }
 
 #[tokio::test]
-async fn source_question_reuses_native_task_reader_on_a_known_readable_member_without_changing_default_policy() {
-    for writable in [true, false] {
-        let req = question_request(writable).await;
+async fn the_schedule_and_a_question_ask_a_readable_member_like_the_primary() {
+    for (writable, asked) in [(true, true), (true, false), (false, true), (false, false)] {
+        let req = if asked { question_request(writable).await } else { request() };
         let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
         let (mut source, trace) = source(with_native_role(replies(3, 16), Some(role)), &req, Some(1));
         let description = source.describe().await.unwrap();
         assert!(description.matches_request(&req).is_ok());
-        assert_eq!(description.observation.execution_context().unwrap().database_writable, Some(writable));
+        let said = match description.observation.execution_context() {
+            Some(question) => question.database_writable,
+            None => description.observation.local_resource_writable().map(|(_, writable)| writable),
+        };
+        assert_eq!(said, Some(writable));
         assert_eq!(drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await.len(), 2);
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), BOXED_QUERIES);
@@ -390,8 +390,4 @@ async fn source_question_reuses_native_task_reader_on_a_known_readable_member_wi
         assert_eq!(trace.close_count(), 1);
         assert_eq!(trace_sql(&trace).iter().filter(|sql| sql.contains("FROM sys.dm_db_task_space_usage")).count(), 1);
     }
-    let (mut ordinary, _) = source(with_native_role(replies(3, 16), Some("READ_ONLY")), &request(), Some(1));
-    assert_eq!(ordinary.describe().await.unwrap_err().code, ErrorCode::Unsupported);
-    assert_eq!(ordinary.query_count(), 3);
-    assert_eq!(ordinary.close().await, SourceShutdown::Quiescent);
 }

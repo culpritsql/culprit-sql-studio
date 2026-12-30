@@ -9,7 +9,7 @@ use crate::{
     focused_recipe::MssqlFocusedRecipeKind,
     local_source::Detail,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, NestedTexts, OwnRead,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, NestedTexts, OnStandby, OwnRead,
         PartWithRights, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     request_work::memory::ExecutionGrantObservation,
@@ -50,6 +50,7 @@ impl DeclaredRecipe for CurrentRequestMemory {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -81,7 +82,7 @@ impl DeclaredRecipe for FocusedRequestMemory {
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
-        rights: rights::STATE,
+        rights: rights::ONE_RUN,
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES, LIMITS_OF_GROUPS],
         limit: CaptureLimit::Source(bounded_budget),
@@ -93,6 +94,7 @@ impl DeclaredRecipe for FocusedRequestMemory {
             at_high_cpu: None,
         }),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

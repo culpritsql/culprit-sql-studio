@@ -137,6 +137,9 @@ pub const OBJECT_STATE: Rights =
 pub const QUERY_STORE: Rights = STATE;
 /// Workers, tasks and the plan cache.
 pub const SERVER_STATE: Rights = rights![SINCE_2022, OLDER_OR_MANAGED, AZURE, IN_A_POOL];
+/// What the sessions do now that an earlier poll saw. Such a question is about one run of the server, and a pool doesn't say
+/// without the role when that began.
+pub const ONE_RUN: Rights = SERVER_STATE;
 /// What the whole server keeps about objects, beside their names.
 pub const SERVER_STATE_OF_OBJECTS: Rights = rights![
     SINCE_2022.to_every_row(DEFINED),
@@ -178,6 +181,9 @@ pub const SERVER_START: Rights = rights![IN_A_POOL];
 /// The tasks of the requests that a login may see. Only a pool keeps them from a login that sees the requests.
 pub const TASKS: Rights = rights![IN_A_POOL];
 
+/// The finished runs of a plan. Only a pool keeps them from a login that sees the plan.
+pub const FINISHED_RUNS: Rights = rights![IN_A_POOL];
+
 /// What a page in memory belongs to. Microsoft's page for `sys.dm_db_page_info` names a right on the database everywhere,
 /// but SQL Server 2019 and 2022 refuse that one, even for a page of the login's own database.
 pub const PAGE_OWNER: Rights = rights![
@@ -211,7 +217,8 @@ const OF_SUSPECT_PAGES: &[Permission] = &[Permission::Rows(Table::SuspectPages)]
 pub const SUSPECT_PAGES: Rights = rights![SINCE_2022.and(OF_SUSPECT_PAGES), BEFORE_2022.and(OF_SUSPECT_PAGES)];
 const OF_BACKUPS: &[Permission] = &[Permission::Rows(Table::Backups)];
 /// Azure SQL Database lists the backups of a database in a view of its own.
-pub const BACKUP_HISTORY: Rights = rights![SINCE_2022.and(OF_BACKUPS), OLDER_OR_MANAGED.and(OF_BACKUPS), AZURE];
+pub const BACKUP_HISTORY: Rights =
+    rights![SINCE_2022.and(OF_BACKUPS), OLDER_OR_MANAGED.and(OF_BACKUPS), AZURE, IN_A_POOL];
 const SERVICES: Right = Right::on(Permission::Server(View::SecurityState), &[Platform::Since2022]);
 /// Whether the service that runs the jobs is there, and since when. It's a right of its own since SQL Server 2022.
 pub const SERVER_SERVICES: Rights = rights![SERVICES, OLDER_OR_MANAGED];

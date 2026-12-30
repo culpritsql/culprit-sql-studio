@@ -37,7 +37,7 @@ fn native_lookup_of(
             code: original.code.as_ref().map(|code| &code.identity),
         }
         .into_owned(),
-        epoch,
+        epoch: Some(epoch),
         query_hash: original.query_hash.clone(),
         shared: None,
         ran: None,

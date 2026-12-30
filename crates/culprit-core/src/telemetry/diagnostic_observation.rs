@@ -91,22 +91,33 @@ pub fn observe_diagnostic_activity<'l>(
     let native = frame.native();
     let at = culprit_model::UtcInstant::parse(&native.at).map_err(|_| culprit_model::locate_error!(invalid()))?;
     let scope = source.diagnostic_scope()?;
-    let before = previous.and_then(|checkpoint| checkpoint.watch.as_ref());
+    let polled = (&scope.partition, input.source_scope_id.as_str());
+    let before = previous.and_then(|checkpoint| checkpoint.watches.of(&scope));
+    let before = before.map(|watch| watch.in_scope(polled));
+    let before = before.as_deref();
     let sees_all_waits = frame.sees_all(SessionKind::Waits);
-    let mut watch = watched(before, &input.source_scope_id, &at, sees_all_waits);
+    let mut watch = watched(before, polled, &at, sees_all_waits);
+    watch.hides_its_start = scope.hidden_start.is_some();
     let requests = || rows.iter().map(|row| row.observation);
     let sees_every_request = frame.sees_all(SessionKind::Runs);
     watch_pauses(requests(), sees_every_request, before, &mut watch);
     let long = long_requests(requests(), sees_every_request, before, limits, &mut watch);
-    let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
+    // The poll can be the first read of a new process. Then it speaks for everything that lived in the one before, also for
+    // what another source saw there.
+    let ended_by_restart = |episode: &DiagnosticEpisode| {
+        episode.history().ended_by_new_process(&scope, input, &at, native.server_started_at())
+    };
+    let batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
+    let mut batch = batch.without(|episode| ended_by_restart(episode).is_some());
     let mut focuses = Vec::new();
     let mut too_short = Vec::new();
     let classified = ActivityEvidence::select_frame(&frame, policy, |row| known_limit_ms(&row.key, &long))?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
     let waits = lock_waits(&frame);
-    // Without an actual native member/generation, these are private capture-local points only. Keeping one
-    // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
-    if scope.partition.continuity_gap().is_none() {
+    let can_be_followed = scope.partition.is_qualified() || scope.hidden_start.is_some();
+    // If nobody can tell whether the next poll sees the same sessions, these are private capture-local points only. Keeping
+    // one unresolvable durable episode per poll would exhaust the working set without establishing continuity.
+    if can_be_followed {
         let (mut cases, unnamed) = waits::behind_sessions(&frame, &waits, batch.ongoing());
         let mut of_requests = Vec::new();
         let blocked = |key: &ActivityKey| DiagnosticSignal::Activity {
@@ -212,14 +223,12 @@ pub fn observe_diagnostic_activity<'l>(
     }
     let mut batch = batch.watched(watch.clone());
     let clock_went_back = batch.clock_went_back();
-    // The poll can be the first read of a new process. Then it speaks for everything that lived in the one before, also for
-    // what another source saw there.
     batch.review_absences(is_unseen_for_long, |episode| {
-        if let Some(ended) = episode.history().ended_by_new_process(&scope, input, &at, native.server_started_at()) {
+        if let Some(ended) = ended_by_restart(episode) {
             let issue = (episode.owes_primary_analysis() && !was_answered(episode)).then(|| too_late(episode));
             return Some(Absence { miss: Miss::Over(ended), issue });
         }
-        if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
+        if !can_be_followed || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
             return None;
         }
         // Only a missing actor in a complete native inventory can prove recovery.

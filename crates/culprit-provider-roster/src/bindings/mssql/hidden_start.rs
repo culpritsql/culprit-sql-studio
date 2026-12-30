@@ -10,6 +10,7 @@ use culprit_model::plan::digest;
 use culprit_model::{DatabaseIdentity, Error, ErrorCode, NativeIdentity, SourceState, UnplacedAnswer};
 use culprit_mssql::activity::reads::held::database_context::fixture::epoch_fields;
 use culprit_mssql::row::NativeRow;
+use culprit_mssql::session::{ReadResult, scripted::refusal};
 use culprit_mssql_provider::native_test_support::scripted::{
     self, activity_metadata, azure_metadata, database_context, replace,
 };
@@ -72,7 +73,7 @@ fn pool(replica: &str, start: Option<&str>, writable: bool) -> NativeReadContext
 
 fn named_right(error: &Error) -> Option<Vec<String>> {
     match error.diagnostic()?.refusal.as_ref()? {
-        SourceRefusal::MissingRight { rights } => Some(rights.clone()),
+        SourceRefusal::MissingRight { rights, .. } => Some(rights.clone()),
         _ => None,
     }
 }
@@ -175,9 +176,12 @@ fn a_part_that_no_right_shows_is_a_reason_of_its_own() {
 
 /// One poll of the collector, with what the server says about itself before and after the sessions.
 async fn polled(before: NativeRow, after: NativeRow) -> (culprit_model::Result<CollectionDescription>, usize) {
-    let (request, admission) = approved(None);
     let sessions = vec![activity_metadata(42), activity_metadata(43)];
-    let replies = vec![Ok(vec![azure_metadata()]), Ok(vec![before]), Ok(sessions), Ok(vec![after])];
+    answered(vec![Ok(vec![azure_metadata()]), Ok(vec![before]), Ok(sessions), Ok(vec![after])]).await
+}
+
+async fn answered(replies: Vec<ReadResult<Vec<NativeRow>>>) -> (culprit_model::Result<CollectionDescription>, usize) {
+    let (request, admission) = approved(None);
     let (driver, _) = scripted::provider("fixture.invalid", 1433, CONNECTION, replies).unwrap();
     let mut source = MssqlBinding::bind(driver)
         .telemetry_source(TelemetryRequest::Profiled { request: &request, profile: &admission })
@@ -206,8 +210,8 @@ async fn the_collectors_poll_answers_in_a_pool_and_names_the_role_that_shows_the
     let poll = description.observation.activity().unwrap();
     assert_eq!((rows, poll.database_writable), (with_start, Some(true)));
     assert_eq!(description.activity_read_context().unwrap().partition.native_epoch(), None);
-    assert_eq!(poll.coverage.state, SourceState::Partial);
-    assert_eq!(poll.coverage.unplaced.as_ref().unwrap().right.as_deref(), Some(ROLE));
+    assert_eq!((poll.coverage.state, &poll.coverage.unplaced), (SourceState::Collected, &None));
+    assert_eq!(poll.coverage.hidden_start.as_ref().unwrap().answer.right.as_deref(), Some(ROLE));
     assert!(poll.coverage.missing_rows_message().unwrap().render().contains(ROLE));
 
     let (taken_away, _) = polled(open, closed).await;
@@ -215,4 +219,18 @@ async fn the_collectors_poll_answers_in_a_pool_and_names_the_role_that_shows_the
     assert_eq!(named_right(&error), Some(vec![ROLE.to_owned()]));
     let class = &error.diagnostic().unwrap().class;
     assert!(matches!(class, Some(FailureClass::Database { kind: DatabaseFailure::Permission, .. })), "{class:?}");
+}
+
+/// Every read asks this view first. Microsoft's page and a real pool disagree on whether a pool shows it.
+#[tokio::test]
+async fn a_poll_that_may_not_ask_which_database_answers_names_the_view_the_right_and_what_stays_unread() {
+    let refused = refusal(ErrorCode::PermissionDenied, 300);
+    let (described, _) = answered(vec![Ok(vec![azure_metadata()]), Err(refused)]).await;
+    let error = described.unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_ne!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    let said = error.diagnostic().unwrap().refusal.as_ref().unwrap().message().render();
+    for part in ["sys.dm_user_db_resource_governance", "VIEW DATABASE STATE", ROLE, "nothing can be collected here"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
 }

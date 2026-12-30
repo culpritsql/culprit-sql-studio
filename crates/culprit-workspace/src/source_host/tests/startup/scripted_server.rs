@@ -4,7 +4,7 @@
 use super::every_analysis::WrittenDown;
 use super::scripted_chain::{Chain, attribute};
 use super::scripted_deadlock::ScriptedDeadlock;
-use super::shard::{self, Archive, Samples, Warehouse, schedule};
+use super::shard::{self, Archive, COPY, Samples, Warehouse, schedule};
 use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
@@ -49,9 +49,43 @@ pub(super) const SOON_SLOW_MS: i64 = SLOW_MS - 45_000;
 /// SQL that a customer wrote. Nobody asked the server for it.
 pub(super) const CUSTOMER_TEXT: &str = "UPDATE orders SET card = '4111-1111'";
 
-/// The server's own clock is two hours ahead of UTC.
-pub(super) fn native(at: DateTime<Utc>) -> String {
-    (at + TimeDelta::hours(2)).format("%Y-%m-%dT%H:%M:%S%.6f").to_string()
+/// The server that runs a database in Azure, for a test in which it matters which one it is and since when it runs.
+#[derive(Clone)]
+pub(super) struct RunsOn {
+    /// `database_edition`. Only Hyperscale names its replicas.
+    pub(super) tier: &'static str,
+    /// An elastic pool and the smallest tiers show it only to a server role. The same goes for most of what the server does
+    /// beside its sessions and requests.
+    pub(super) shows_its_start: bool,
+    pub(super) started: DateTime<Utc>,
+    /// Since when the connection of the collector is open. `None` if each read opens another one.
+    pub(super) connected: Option<DateTime<Utc>>,
+}
+
+impl RunsOn {
+    /// What it says of itself in the rows that ask for it, and in the others only about its tier.
+    fn says(&self, now: DateTime<Utc>, is_asked: bool) -> Vec<(&'static str, Val)> {
+        let mut says = vec![("database_edition", text(self.tier))];
+        says.extend((self.tier != "Hyperscale").then_some(("replica_id", Val::Null)));
+        if is_asked {
+            let shown = |value| if self.shows_its_start { value } else { Val::Null };
+            says.extend([
+                ("local_epoch_visible", Val::Bool(self.shows_its_start)),
+                ("local_process_id", shown(Val::Int(11))),
+                ("local_started_ticks", shown(Val::Int(1_000))),
+                ("local_now_ticks", shown(Val::Int(1_000 + (now - self.started).num_milliseconds()))),
+                ("local_started_without_offset", shown(text(local(self.started, 0)))),
+                ("collector_session_id", Val::Int(71)),
+                ("collector_login_without_offset", text(local(self.connected.unwrap_or(now), 0))),
+            ]);
+        }
+        says
+    }
+}
+
+/// On a clock that is so many hours ahead of UTC.
+fn local(at: DateTime<Utc>, ahead: i64) -> String {
+    (at + TimeDelta::hours(ahead)).format("%Y-%m-%dT%H:%M:%S%.6f").to_string()
 }
 
 pub(super) fn text(value: impl Into<String>) -> Val {
@@ -121,7 +155,11 @@ pub(super) type Stall = Box<dyn Fn(&str, &[SqlParameter], DateTime<Utc>) -> bool
 /// What the scripted server answers, and what it was asked.
 pub(super) struct Server {
     database: String,
+    /// The connection that leads to it.
+    pub(super) connection: String,
     pub(super) edition: i64,
+    /// `None` if a test doesn't ask who runs the database. Its clock is then two hours ahead of UTC.
+    pub(super) runs_on: Option<RunsOn>,
     pub(super) since: DateTime<Utc>,
     /// One census each. Later ones find nobody waiting.
     pub(super) waits: Vec<Vec<Wait>>,
@@ -153,6 +191,8 @@ pub(super) struct Server {
     followup: VecDeque<Reply>,
     pub(super) scripts: Vec<Script>,
     pub(super) lacks: Option<Right>,
+    /// The login may not read this view at all.
+    pub(super) refuses: Option<&'static str>,
     /// The numbers with which this server isn't as idle as the others when a read asks for its load.
     pub(super) load: Vec<(&'static str, Val)>,
     /// When a read asked for it.
@@ -174,7 +214,9 @@ impl Server {
         let (followup, statements) = (VecDeque::new(), vec![]);
         Self {
             database: database.into(),
+            connection: database.into(),
             edition: AZURE,
+            runs_on: None,
             since,
             waits,
             as_polled: |row| row,
@@ -193,6 +235,7 @@ impl Server {
             followup,
             scripts: vec![],
             lacks: None,
+            refuses: None,
             load: vec![],
             load_checks: vec![],
             work: None,
@@ -203,13 +246,27 @@ impl Server {
         }
     }
 
+    /// A server that has a copy of this database and only answers reads. Its process is another one.
+    pub(super) fn copy_of(database: &str, waits: Vec<Vec<Wait>>) -> Self {
+        Self { connection: format!("{database}{COPY}"), ..Self::new(database, waits) }
+    }
+
+    fn is_copy(&self) -> bool {
+        self.connection.ends_with(COPY)
+    }
+
+    /// The server's own clock. In Azure SQL Database it is always UTC.
+    pub(super) fn native(&self, at: DateTime<Utc>) -> String {
+        local(at, if self.runs_on.is_some() { 0 } else { 2 })
+    }
+
     pub(super) fn row(&self, row: &NativeRow, now: DateTime<Utc>) -> NativeRow {
         let mut changed = vec![
             ("observed_at", text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())),
-            ("native_observed_at", text(native(now))),
-            ("session_generation", text(native(self.since))),
-            ("last_request_start", text(native(self.since))),
-            ("last_request_end", text(native(self.since))),
+            ("native_observed_at", text(self.native(now))),
+            ("session_generation", text(self.native(self.since))),
+            ("last_request_start", text(self.native(self.since))),
+            ("last_request_end", text(self.native(self.since))),
         ];
         let has = |name: &str| row.columns().any(|(column, _)| column == name);
         for name in ["database_name", "catalog_database_name", "session_database", "session_database_name"] {
@@ -232,11 +289,22 @@ impl Server {
             own.into_iter().chain([("incarnation", Val::Null), ("physical_incarnation", Val::Null)]).collect()
         };
         changed.extend(ids.into_iter().filter(|(name, _)| has(name)));
+        let of_copy = [
+            ("updateability", text("READ_ONLY")),
+            ("replica_id", text("5b1f0a52-6c0e-4d0b-9b57-3b8f6f2f9e11")),
+            ("local_process_id", Val::Int(12)),
+            ("local_started_ticks", Val::Int(50)),
+        ];
+        changed.extend(of_copy.into_iter().filter(|(name, _)| self.is_copy() && has(name)));
         let hidden = self.lacks.map(|right| match right {
             Right::SeeTasks => ("task_visibility", Val::Bool(false)),
             Right::SeePages => ("page_permission", Val::Int(0)),
         });
         changed.extend(hidden.filter(|(name, _)| has(name)));
+        if let Some(runs_on) = &self.runs_on {
+            let is_asked = has("local_epoch_visible");
+            changed.extend(runs_on.says(now, is_asked).into_iter().filter(|(name, _)| is_asked || has(name)));
+        }
         let server = scripted::database_context(self.edition);
         if self.edition != AZURE && has("server_version") {
             // Every row that names the server says the same about it.
@@ -249,7 +317,12 @@ impl Server {
     /// A request that the last poll found, as the server shows it now.
     pub(super) fn found(&self, session: i64, now: DateTime<Utc>) -> Option<NativeRow> {
         let last = self.waits.get(self.censuses.checked_sub(1)?)?;
-        last.iter().find(|wait| wait.session == session).map(|wait| self.waiting(wait, now))
+        last.iter().find(|wait| wait.session == session).map(|wait| self.polled(wait, now))
+    }
+
+    /// A question about a request has to find the statement that the poll saw.
+    fn polled(&self, wait: &Wait, now: DateTime<Utc>) -> NativeRow {
+        (self.as_polled)(self.waiting(wait, now))
     }
 
     fn waiting(&self, wait: &Wait, now: DateTime<Utc>) -> NativeRow {
@@ -265,7 +338,7 @@ impl Server {
         };
         let began = self.first_census.unwrap() - TimeDelta::milliseconds(wait.ms);
         let ms = Val::Int((now - began).num_milliseconds());
-        let began = text(native(began));
+        let began = text(self.native(began));
         let (owner, login) = match wait.owner {
             Owner::Login => (NAMED, Some(self.since)),
             Owner::Nobody => (0, None),
@@ -282,7 +355,7 @@ impl Server {
                 ("wait_resource", if wait.page.is_empty() { Val::Null } else { text(wait.page) }),
                 ("wait_ms", ms),
                 ("blocking_session_id", Val::Int(owner)),
-                ("blocker_generation", login.map_or(Val::Null, |login| text(native(login)))),
+                ("blocker_generation", login.map_or(Val::Null, |login| text(self.native(login)))),
                 ("payload", text(CUSTOMER_TEXT)),
             ],
         )
@@ -298,8 +371,19 @@ impl Server {
         let before = self.statements.last().map_or("", |(sql, _)| sql.as_str());
         let script = self.scripts.iter().copied().find(|script| (script.asks)(before, sql));
         self.statements.push((sql.into(), parameters.len()));
+        if self.refuses.is_some_and(|view| sql.contains(view)) || self.wants_a_role(sql) {
+            // The read ends here, so what its script has left isn't for the next one.
+            self.followup.clear();
+            return Err(scripted::refusal(culprit_model::ErrorCode::PermissionDenied, 300));
+        }
         if self.stalls.take_if(|stalls| stalls(sql, parameters, now)).is_some() {
             return Err(ScriptError::Stopped(CollectionStop::TimedOut));
+        }
+        // Who answers is never an empty list. A question whose request is gone ends early, and this asks again which
+        // server it was.
+        let is_left = matches!(self.followup.front(), Some(Ok(rows)) if rows.is_empty());
+        if is_left && sql.contains("local_epoch_visible") {
+            self.followup.clear();
         }
         if self.followup.is_empty()
             && let Some(script) = script
@@ -325,6 +409,15 @@ impl Server {
         let sets = replies.inspect_err(|_| self.followup.clear())?;
         let observed = |row: &NativeRow| self.row(row, now);
         Ok(sets.iter().map(|rows| rows.iter().map(observed).collect()).collect())
+    }
+
+    /// Whether the statement ends with an error, because the login has rights on its database alone. The question who
+    /// answers gets an answer without the start.
+    fn wants_a_role(&self, sql: &str) -> bool {
+        let is_strict = self.runs_on.as_ref().is_some_and(|runs_on| !runs_on.shows_its_start);
+        is_strict
+            && !sql.contains("local_epoch_visible")
+            && !scripted::recorded::elastic_pool::closed(sql).ends.is_empty()
     }
 
     /// What an idle server answers to the check of its load. `None` for any other statement.
@@ -409,7 +502,7 @@ impl Server {
                 let Some(wait) = last.filter(|wait| wait.ms >= LASTING_MS) else {
                     return vec![with(&context, &[("session_id", Val::Null)])];
                 };
-                let waiting = self.waiting(wait, now);
+                let waiting = self.polled(wait, now);
                 let columns = waiting.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
                 let row = with(&page_targets::page_wait(wait.session, wait.kind, wait.page), &columns);
                 if wait.page.is_empty() {
@@ -537,9 +630,11 @@ fn installed(servers: &Servers) -> ProviderRegistration {
     let deadlocks = servers.lock().unwrap().values().any(|server| server.deadlocks.is_some());
     let servers = servers.clone();
     let factory = move |connection: &ConnectionSpec, _: crate::ProviderReadContext| {
-        let (servers, database) = (servers.clone(), connection.database.clone().unwrap());
+        let database = connection.database.clone().unwrap();
+        let to_copy = connection.options.get("applicationIntent").is_some_and(|intent| intent == "ReadOnly");
+        let (servers, server) = (servers.clone(), if to_copy { database + COPY } else { database });
         let answer: scripted::BatchHandler = Arc::new(move |sql, parameters, limits| {
-            (servers.lock().unwrap().get_mut(&database).unwrap().answer(sql, parameters, limits.len()), None)
+            (servers.lock().unwrap().get_mut(&server).unwrap().answer(sql, parameters, limits.len()), None)
         });
         Ok(culprit_provider_roster::mssql::test_support::bind(scripted::batch_provider(
             "fixture.invalid",
@@ -630,9 +725,9 @@ impl Collector {
 
     /// Each server with its pool. The warehouse can batch, for the first time and be done after the second.
     pub(super) async fn with(servers: Vec<(Server, &str)>, batching: Option<(Duration, Duration)>) -> Self {
-        let databases = servers.iter().map(|(server, pool)| (server.database.clone(), *pool)).collect::<Vec<_>>();
+        let databases = servers.iter().map(|(server, pool)| (server.connection.clone(), *pool)).collect::<Vec<_>>();
         let databases = databases.iter().map(|(database, pool)| (database.as_str(), *pool)).collect::<Vec<_>>();
-        let servers = servers.into_iter().map(|(server, _)| (server.database.clone(), server)).collect();
+        let servers = servers.into_iter().map(|(server, _)| (server.connection.clone(), server)).collect();
         let servers = Arc::new(Mutex::new(servers));
         Self::reading(&databases, installed(&servers), servers, batching).await
     }
@@ -743,7 +838,7 @@ impl Collector {
 
     /// How many scripted questions about this database have their answer. Each script names its recipe as the collector does.
     fn answers(&self, server: &Server) -> usize {
-        self.log.ended(&server.database, |ended| server.scripts.iter().any(|script| script.recipe == ended))
+        self.log.ended(&server.connection, |ended| server.scripts.iter().any(|script| script.recipe == ended))
     }
 
     /// True from the first sample on that came after this was true.
@@ -900,11 +995,16 @@ impl Delivered {
 
     /// Every revision of every page wait, in order. A request that lasts gets other incidents too.
     pub(super) fn incidents(&self, database: &str) -> BTreeMap<&str, Vec<&Row>> {
+        let mut incidents = self.all_incidents(database);
+        incidents.retain(|_, revisions| string(revisions[0], "Title").starts_with("Page-wait"));
+        incidents
+    }
+
+    /// Every revision of every incident, in order.
+    pub(super) fn all_incidents(&self, connection: &str) -> BTreeMap<&str, Vec<&Row>> {
         let mut incidents = BTreeMap::<_, Vec<_>>::new();
-        for row in self.incidents.iter().filter(|row| string(row, "ConnectionAlias") == database) {
-            if string(row, "Title").starts_with("Page-wait") {
-                incidents.entry(string(row, "EpisodeId")).or_default().push(row);
-            }
+        for row in self.incidents.iter().filter(|row| string(row, "ConnectionAlias") == connection) {
+            incidents.entry(string(row, "EpisodeId")).or_default().push(row);
         }
         for revisions in incidents.values_mut() {
             revisions.sort_by_key(|row| string(row, "Revision").parse::<u32>().unwrap());

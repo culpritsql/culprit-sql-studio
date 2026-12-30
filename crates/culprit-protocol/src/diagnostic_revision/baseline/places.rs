@@ -19,7 +19,7 @@ fn a_new_incident_waits_until_one_may_go_and_no_open_one_ends_for_it() {
         controller_version: 1,
         target: scope.target.clone(),
         input: evidence("earlier").capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: (0..MAX_DIAGNOSTIC_EPISODES).map(earlier).collect::<Vec<_>>(),

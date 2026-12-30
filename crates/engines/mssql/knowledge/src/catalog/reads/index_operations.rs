@@ -18,7 +18,7 @@ use crate::{
     },
     dataset::DatabaseAnalysis,
     platform,
-    reads::{Cost, DatasetRead, DeclaredRecipe, Process, ReadId, Recipe, Repeats, Saved, WithoutRights},
+    reads::{Cost, DatasetRead, DeclaredRecipe, OnStandby, Process, ReadId, Recipe, Repeats, Saved, WithoutRights},
     rights,
     safety::{Admission, DeclaredSql, Owner},
 };
@@ -69,6 +69,7 @@ impl DeclaredRecipe for IndexOperations {
         limit: CaptureLimit::Source(limits::index_operations),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

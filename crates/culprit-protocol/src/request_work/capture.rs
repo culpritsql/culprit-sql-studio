@@ -1,5 +1,5 @@
 //! A request-bound point carries its own observed role and the exact native request it followed.
-use super::{FocusedRequestOutcome, RequestWorkEvidence};
+use super::{FocusedRequestOutcome, RequestOrigin, RequestWorkEvidence};
 use crate::{
     DatasetFields, DiagnosticEvidenceRef, NativeReadContext, StateSnapshotDescription,
     activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
@@ -110,7 +110,8 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
     }
 
     pub fn accepts_read(&self, context: &NativeReadContext, coverage: &StateSourceCoverage) -> bool {
-        self.is_valid_for(context) && (context.has_qualified_local_owner() || !coverage.complete_scope)
+        let asked = self.focus.as_deref().map(ActivityRequestFocus::request_origin);
+        self.is_valid_for(context) && (!coverage.complete_scope || knows_its_server(asked, context))
     }
 
     pub fn read_context<D>(
@@ -156,6 +157,11 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
     pub fn expected_actor(&self) -> Option<&ActivityKey> {
         self.focus.as_ref().map(|focus| &focus.original.key)
     }
+}
+
+/// Where a server hides its start, only a question about one of its sessions can have a whole answer.
+fn knows_its_server(asked: Option<RequestOrigin<'_>>, context: &NativeReadContext) -> bool {
+    context.has_qualified_local_owner() || asked.is_some_and(|request| request.follows_scope(context))
 }
 
 #[cfg(test)]

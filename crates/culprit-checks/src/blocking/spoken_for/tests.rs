@@ -4,13 +4,14 @@ use crate::blocking::{
     watched,
 };
 use culprit_model::Counter;
+use culprit_protocol::SourcePartition;
 
 fn at(minute: i64, second: i64) -> UtcInstant {
     UtcInstant::parse(&format!("2026-12-26T07:{minute:02}:{second:02}Z")).unwrap()
 }
 
 fn poll(before: Option<&PollWatch>, minute: i64) -> PollWatch {
-    watched(before, &"5".repeat(64), &at(minute, 0), true)
+    watched(before, (&SourcePartition::Target, &"5".repeat(64)), &at(minute, 0), true)
 }
 
 fn waiter(id: &str) -> Point {

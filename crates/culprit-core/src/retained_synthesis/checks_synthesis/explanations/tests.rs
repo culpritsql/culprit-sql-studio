@@ -261,7 +261,7 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     unobserved.lifecycle = DiagnosticLifecycle::NoLongerObserved;
     let last = IncidentExplanations::new(&[&poll]).for_episode_in(&unobserved, &roster).unwrap().explanation;
     let says_all_of = |explanation: &IncidentExplanation, episode: &DiagnosticEpisode| {
-        let said = culprit_checks::following::open_end(episode);
+        let said = culprit_checks::following::left_open(episode);
         assert!(!said.is_empty());
         said.iter().all(|sentence| explanation.limitations.contains(sentence))
     };

@@ -175,7 +175,7 @@ where
         }
         let Some(signal) = incident.own_signal() else { return Ok(FocusPlan::NotRequired) };
         if matches!(signal, MssqlDiagnosticSignal::PageWait { .. }) {
-            let plan = signal.plan_page_wait(incident.scope().native_epoch.is_some(), request, seen);
+            let plan = signal.plan_page_wait(incident.scope().follows_sessions(), request, seen);
             return Ok(plan.bind(|focus| Self::PageWait { focus, waiters: None }));
         }
         let Some(about) = signal.question_about_request() else { return Ok(FocusPlan::NotRequired) };

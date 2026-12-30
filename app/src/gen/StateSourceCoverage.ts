@@ -5,6 +5,7 @@ import type { CollectionStop } from "./CollectionStop";
 import type { CostliestPart } from "./CostliestPart";
 import type { ErrorCode } from "./ErrorCode";
 import type { FailureKindsPart } from "./FailureKindsPart";
+import type { HiddenStart } from "./HiddenStart";
 import type { ListedTables } from "./ListedTables";
 import type { MissingRight } from "./MissingRight";
 import type { OtherMembers } from "./OtherMembers";
@@ -59,6 +60,11 @@ unread_lock_waits?: UnreadLockWaits,
  */
 unplaced?: UnplacedAnswer, 
 /**
+ * Set when the server hides when it was started, and its sessions can still be followed from one read to the next. All
+ * rows are there, unlike with `unplaced`. It's rare, so it doesn't make every value larger that holds a coverage.
+ */
+hidden_start?: HiddenStart, 
+/**
  * Why nobody knows for whom some of the sessions wait that wait for a lock: one reason for each question without an
  * answer. The other rows are complete.
  */
@@ -112,6 +118,10 @@ all_rows?: number,
  * never a second one, so that no other copy took them at that time.
  */
 only_writer?: boolean, 
+/**
+ * Set when the connection asks for a read-only replica, and the server gave it the copy that takes the writes.
+ */
+not_a_replica?: boolean, 
 /**
  * Set when a list that was read in several parts lacks tables, or has some that were gone at its end.
  */

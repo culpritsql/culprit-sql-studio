@@ -33,8 +33,8 @@ pub(super) async fn read<R: SqlServerSession>(
     limit: usize,
     owner: &Context,
 ) -> Result<Vec<NativeRow>> {
-    owner.require_server()?;
-    if !owner.is_qualified() || owner.connection_generation().is_none() {
+    owner.require_run()?;
+    if owner.connection_generation().is_none() {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     owner.check_transport(reader.connection_generation())?;

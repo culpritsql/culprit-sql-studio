@@ -11,7 +11,10 @@ use crate::{
     capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
     local_source::Detail,
     platform,
-    reads::{Cost, DeclaredRecipe, Hidden, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights},
+    reads::{
+        Cost, DeclaredRecipe, Hidden, Lacking, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats,
+        WithoutRights,
+    },
     rights,
     safety::{Admission, DeclaredSql, activity::chosen_sessions},
 };
@@ -19,7 +22,7 @@ use culprit_model::identity::SharedResourceKind;
 use culprit_protocol::{RecipePurpose, activity::ACTIVITY_SESSIONS_SOURCE, recipes::RecipeSubject};
 
 /// The open transactions. Everybody is listed without them, and an idle session then doesn't say what it still holds.
-pub(in crate::activity::reads::held) const TRANSACTIONS: PartWithRights = PartWithRights {
+const TRANSACTIONS: PartWithRights = PartWithRights {
     rights: rights::TRANSACTIONS,
     hides: &[
         Hidden::Column("session_transactions"),
@@ -55,6 +58,7 @@ impl DeclaredRecipe for DatabaseActivity {
         limit: CaptureLimit::Source(census_budget),
         cost: Cost::Measured(USES),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -91,6 +95,7 @@ impl DeclaredRecipe for InstanceActivity {
         limit: CaptureLimit::Source(census_budget),
         cost: Cost::Measured(USES),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: true,
         sql: DeclaredSql {

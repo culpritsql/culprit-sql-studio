@@ -91,7 +91,7 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
         partition: source.partition.clone(),
         database_writable: original.database_writable,
         source: source.source.clone(),
-        epoch: original.epoch.clone().unwrap(),
+        epoch: original.epoch.clone(),
         original_observed_at: original.at.clone(),
         statement_identity: waiter.statement_identity.clone(),
         original: waiter.clone(),

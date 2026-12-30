@@ -4,6 +4,7 @@ import type { ErrorCode } from "./ErrorCode";
 import type { MssqlPoolSettingsPoint } from "./MssqlPoolSettingsPoint";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { SharedResourceIdentity } from "./SharedResourceIdentity";
+import type { SourcePartition } from "./SourcePartition";
 
 export type MssqlPoolSettingsMembership = { 
 /**
@@ -18,6 +19,10 @@ elastic_pool_error: ErrorCode | null,
  * The original native member route: logical server plus logical and physical database GUIDs.
  */
 member: NativeIdentity, member_observed_at: string, database_writable: boolean, 
+/**
+ * The readable copy that answered. The primary answers for the pool and its databases.
+ */
+partition: SourcePartition, 
 /**
  * Absent when layout or permission prevents the current settings row from being read.
  */

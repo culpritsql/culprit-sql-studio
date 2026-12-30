@@ -1,10 +1,11 @@
 //! Servers that answer a read as its declaration recorded it. So a new read needs no script of its own.
+use super::elastic_pool;
 use crate::{
     activity::reads::{
         IdentityDetail, held::database_context::fixture::epoch_fields, roster::fixture::asks_who_is_there,
         visibility::SERVER_STATE,
     },
-    backup_history::fixture::{azure_authority, local},
+    backup_history::fixture::{DATABASE, PHYSICAL, azure_authority, local},
     capture_recipes::CaptureRead,
     instance::{
         AUTHORITY_CHECKS,
@@ -32,6 +33,7 @@ use crate::{
     safety::{Admission, Owner},
     session::{CLOCK, ReadError, scripted::refusal},
     sql_parameter::SqlParameter,
+    statement_texts,
 };
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionSubject, QueryIdGeneration, recipes::RecipeSubject};
@@ -173,6 +175,14 @@ pub enum Needed {
     ByTheRead,
     /// Only these parts of the answer, because a login lacks a right for all of them. The server refuses nothing.
     ByParts(Vec<&'static PartWithRights>),
+    /// What a pool keeps from a login without a role, whatever the read declares.
+    InAPool {
+        parts: Vec<&'static PartWithRights>,
+        /// Whether the read says that nothing of it is there without the role.
+        for_all: bool,
+    },
+    /// Only when the server was started. Real pools are less strict than the pages about them.
+    ForTheStart,
 }
 
 impl Lacks {
@@ -191,6 +201,30 @@ impl Lacks {
         let in_a_text =
             |name: &str| sql.split('\'').skip(1).step_by(2).any(|text| mentions(text, name) && text.contains(' '));
         let reads = |name: &str| in_the_code(name) || in_a_text(name);
+        if proof && matches!(self.needed, Needed::InAPool { .. } | Needed::ForTheStart) {
+            let hidden = |rows: &Vec<NativeRow>| self.without(&[&Hidden::ServerStart], sql, rows);
+            let kept: Vec<_> = results.iter().map(hidden).collect();
+            return kept.iter().any(Option::is_some).then(|| {
+                Ok(kept.into_iter().zip(results).map(|(kept, whole)| kept.unwrap_or(whole.clone())).collect())
+            });
+        }
+        if matches!(self.needed, Needed::ForTheStart) {
+            return None;
+        }
+        if let Needed::InAPool { parts, .. } = &self.needed {
+            let closed = elastic_pool::closed(sql);
+            if !closed.ends.is_empty() {
+                return Some(Err(refusal(ErrorCode::PermissionDenied, 300)));
+            }
+            if closed.costs.is_empty() {
+                return None;
+            }
+            let hides: Vec<_> = parts.iter().flat_map(|part| part.hides).collect();
+            let kept: Vec<_> = results.iter().map(|rows| self.without(&hides, sql, rows)).collect();
+            return kept.iter().any(Option::is_some).then(|| {
+                Ok(kept.into_iter().zip(results).map(|(kept, whole)| kept.unwrap_or(whole.clone())).collect())
+            });
+        }
         if let Needed::ByParts(parts) = &self.needed {
             // Only the proof asks when the server started. What else a part hides is in the statements of the read.
             let is_here = |hidden: &&Hidden| matches!(hidden, Hidden::ServerStart) == proof;
@@ -295,7 +329,7 @@ fn asked_for(name: &str) -> Permission {
 }
 
 /// Whether the text has this name, or a longer one if it ends with `_`. So `sysjobs` isn't in `sysjobsteps`.
-fn mentions(text: &str, name: &str) -> bool {
+pub(super) fn mentions(text: &str, name: &str) -> bool {
     let goes_on = |after: &str| after.starts_with(|next: char| next.is_ascii_alphanumeric() || next == '_');
     text.match_indices(name).any(|(at, _)| name.ends_with('_') || !goes_on(&text[at + name.len()..]))
 }
@@ -360,8 +394,19 @@ pub struct Sent {
 pub struct Asked {
     pub sent: Vec<Sent>,
     pub withheld: bool,
+    /// What the read asked of it that a pool shows only to a role, beside the start of the server.
+    pub closed: BTreeSet<&'static str>,
     /// Each statement with its texts.
     questions: Vec<String>,
+}
+
+/// Why nobody can write to a database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnlyRead {
+    /// Its server has a copy of the primary's database. The catalog is the primary's, too.
+    IsACopy,
+    /// Somebody set it to read-only, or it is a snapshot.
+    IsSetSo,
 }
 
 /// One server that answers a read, with the subject that it proves.
@@ -432,7 +477,7 @@ impl Recorded {
         let recordings = (tried.recordings)();
         assert!(!recordings.is_empty(), "{} has no recording", read.id);
         let (recordings, plays) = (&recordings, &plays);
-        let servers = admitted(read, tried.parts).into_iter().flat_map(|(product, subject)| {
+        let servers = admitted(read).into_iter().flat_map(|(product, subject)| {
             recordings.iter().filter_map(move |recording| {
                 let product = plays(product, recording)?;
                 let answer = |(parts, rows): &Answer| (*parts, rows.iter().map(|row| on(product, row)).collect());
@@ -457,6 +502,27 @@ impl Recorded {
         self
     }
 
+    /// The same server when its database only can be read. It says so in all of its answers, and nothing else is different.
+    pub fn read_only(&self, why: OnlyRead) -> Self {
+        let there = |(name, value): (&str, &Val)| {
+            let is_writable =
+                name.ends_with("updateability") && matches!(value, Val::Text(text) if text == "READ_WRITE");
+            let is_set = name == "is_read_only" && why == OnlyRead::IsSetSo;
+            let said = if is_writable {
+                Val::Text("READ_ONLY".into())
+            } else if is_set {
+                Val::Bool(true)
+            } else {
+                value.clone()
+            };
+            (name.to_owned(), said)
+        };
+        let row = |row: &NativeRow| NativeRow::new(row.columns().map(there));
+        let all =
+            |answers: &[Answer]| answers.iter().map(|(parts, rows)| (*parts, rows.iter().map(row).collect())).collect();
+        Self { proofs: all(&self.proofs), answers: all(&self.answers), ..self.clone() }
+    }
+
     /// Each part of what the read declares for this product, which a login can lack alone.
     pub fn rights(&self, read: &CaptureRead) -> Vec<Lacks> {
         let right = self.product.right(read.rights);
@@ -475,12 +541,35 @@ impl Recorded {
                 parts.entry(right).or_default().push(part);
             }
         }
+        if self.is_a_database_in_a_pool() {
+            // Without any role the login misses all of these together.
+            let of_a_role = parts.extract_if(.., |right, _| matches!(right, Permission::Role(_)));
+            let parts = of_a_role.flat_map(|(_, parts)| parts).collect();
+            let for_all = right.is_some_and(|right| right.all().any(|one| one == ROLE));
+            lacks.push(Lacks { right: ROLE, needed: Needed::InAPool { parts, for_all }, has: vec![] });
+        }
         lacks.extend(parts.into_iter().map(|(right, parts)| Lacks {
             right,
             needed: Needed::ByParts(parts),
             has: vec![],
         }));
         lacks
+    }
+
+    /// A login of Azure SQL Database that sees everything but the start of the server.
+    pub fn without_the_start(&self) -> Option<Lacks> {
+        let hides_it = self.product.platforms().contains(&Platform::Azure);
+        hides_it.then(|| Lacks { right: ROLE, needed: Needed::ForTheStart, has: vec![] })
+    }
+
+    pub fn is_a_database_in_a_pool(&self) -> bool {
+        self.product == Product::ElasticPool && self.subject == CollectionSubject::Database
+    }
+
+    /// What the read declares for a login of a pool, for all of its answer and for its parts.
+    pub fn declared_in_a_pool(&self, read: &CaptureRead) -> Vec<Permission> {
+        let declared = self.parts.iter().map(|part| part.rights).chain([read.rights]).flat_map(Rights::each);
+        declared.filter(|right| right.on.contains(&Platform::ElasticPool)).flat_map(Right::all).collect()
     }
 
     /// Each right that a statement asks for, although the read declares it neither for all of its answer nor for a part.
@@ -524,6 +613,11 @@ impl Recorded {
             results.iter_mut().for_each(|rows| rows.retain(|row| is_listed(row, parameters)));
         }
         asked.sent.push(Sent { sql: sql.to_owned(), parameters: parameters.to_vec(), row_limits: limits.to_vec() });
+        if !proof && lacks.is_some_and(|lacks| matches!(lacks.needed, Needed::InAPool { .. })) {
+            let elastic_pool::Closed { ends, costs } =
+                elastic_pool::closed(&statement_texts::that_runs(sql, &question));
+            asked.closed.extend(ends.into_iter().chain(costs));
+        }
         let refused = results.iter().any(|rows| is_refusal(rows));
         let withheld = lacks.filter(|_| !refused).and_then(|lacks| {
             let recorded = self.without_right(&question, lacks.right.name()).filter(|_| !proof);
@@ -558,7 +652,9 @@ impl Recorded {
                 named.push(self.in_turn(answer, before));
             }
         }
-        let named = named.into_iter().map(|answer| (false, answer));
+        // A recording can be of another copy than the usual one. It proves itself with the same statement.
+        let is_proof = asked.contains(WHO_ANSWERS);
+        let named = named.into_iter().map(|answer| (is_proof, answer));
         let proofs = self.proofs.iter().filter(fits).map(|answer| (true, answer));
         let other = self.answers.iter().filter(|(parts, _)| parts.is_empty()).map(|answer| (false, answer));
         let found: Vec<_> = named.chain(proofs).chain(other).take(count).collect();
@@ -610,7 +706,7 @@ fn is_listed(row: &NativeRow, parameters: &[SqlParameter]) -> bool {
     parameters.iter().any(|parameter| matches!(parameter, SqlParameter::Integer(listed) if *listed == id))
 }
 
-fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, CollectionSubject)> {
+fn admitted(read: &CaptureRead) -> Vec<(Product, CollectionSubject)> {
     // Only a server without a database of its own is asked as an instance. The statements are the same for both.
     let of_database = read.subjects.iter().any(|subject| subject.is_database());
     let subject = if of_database { CollectionSubject::Database } else { instance_subject() };
@@ -628,13 +724,9 @@ fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, Colle
         ]),
         Admission::State(owners) => owners.iter().flat_map(|owner| of_owner(*owner, read.subjects)).collect(),
     };
-    // A pool can want another right for the same read than a database of its own.
-    let mut declared = parts.iter().flat_map(|part| part.rights.each()).chain(read.rights.each());
+    // Every database can be in a pool, which refuses more than a database of its own.
     let pooled = (Product::ElasticPool, CollectionSubject::Database);
-    if servers.contains(&(Product::AzureDatabase, CollectionSubject::Database))
-        && declared.any(|right| right.on.contains(&Platform::ElasticPool))
-        && !servers.contains(&pooled)
-    {
+    if servers.contains(&(Product::AzureDatabase, CollectionSubject::Database)) && !servers.contains(&pooled) {
         servers.push(pooled);
     }
     servers.retain(|(product, _)| read.editions.is_empty() || read.editions.contains(&product.edition()));
@@ -687,6 +779,8 @@ fn database(edition: i64) -> NativeRow {
     NativeRow::new(database.columns().map(|(name, value)| (name, value.clone())).chain(allowed))
 }
 
+const WHO_ANSWERS: &str = "AS catalog_database_id,sd.name AS catalog_database_name";
+
 /// What proves the server, the database or the pool, its clock and the load. Every read asks for them in the same way,
 /// and all at one time.
 fn proofs(product: Product) -> Vec<Answer> {
@@ -697,7 +791,7 @@ fn proofs(product: Product) -> Vec<Answer> {
     vec![
         (&[AUTHORITY_CHECKS[0]], at_the_proof(&server)),
         (&[AUTHORITY_CHECKS[1]], vec![epoch(100)]),
-        (&["AS catalog_database_id,sd.name AS catalog_database_name"], at_the_proof(&database(product.edition()))),
+        (&[WHO_ANSWERS], at_the_proof(&database(product.edition()))),
         (&["sys.dm_db_resource_stats"], vec![pressure(false)]),
         (&["sys.dm_elastic_pool_resource_stats"], vec![pool_pressure(AT)]),
         (&["scheduler_population_rows"], at_the_proof(&instance_pressure_row())),
@@ -711,7 +805,7 @@ fn proofs(product: Product) -> Vec<Answer> {
             &["sys.dm_user_db_resource_governance WHERE database_id=DB_ID() AND database_name=DB_NAME()"],
             vec![azure_authority()],
         ),
-        (&[MEMBERS], members()),
+        (&[MEMBERS], members().iter().map(|member| on(product, member)).collect()),
         (&[CLOCK], at_the_proof(&clock)),
         (
             &["AS configured_log_rate_capability FROM"],
@@ -734,7 +828,7 @@ fn with_log_limits(database: &NativeRow) -> NativeRow {
     NativeRow::new(database.columns().map(|(name, value)| (name, value.clone())).chain(limits))
 }
 
-/// A recorded row as this server has it: with the number of its database, its own release and its clock.
+/// A recorded row as this server has it: with the number and the names of its database, its own release and its clock.
 fn on(product: Product, row: &NativeRow) -> NativeRow {
     let mut here: Vec<_> = row.columns().map(|(name, value)| (name, value_on(product, name, value))).collect();
     let has = |column: &str| row.columns().any(|(name, _)| name == column);
@@ -760,6 +854,11 @@ fn value_on(product: Product, column: &str, recorded: &Val) -> Val {
         "major" => Val::Text(product.major().to_string()),
         "observed_at" | "counter_observed_at" | "profiles_observed_from" => Val::Text(AT.into()),
         PAGE_SERVERS => Val::Int(product.page_server_reads()),
+        // Azure names the database in several answers, and all of them are about the same one.
+        "incarnation" | "logical_database_guid" if matches!(recorded, Val::Text(_)) => Val::Text(DATABASE.into()),
+        "physical_incarnation" | "physical_database_guid" if matches!(recorded, Val::Text(_)) => {
+            Val::Text(PHYSICAL.into())
+        }
         // The rows of the catalog come from a database with another number.
         "database_id" if *recorded == Val::Int(5) => Val::Int(RECORDED_DATABASE),
         _ => recorded.clone(),

@@ -49,6 +49,13 @@ pub(crate) fn is_only_writer(target: &CollectionTarget, partition: &SourcePartit
     writable == Some(true) && hyperscale_id(target, partition).is_some()
 }
 
+/// Whether the member's name stands for one copy alone. Outside of Hyperscale all copies that are only read have the same
+/// name, so without the start of its process nobody knows which one answered.
+pub(crate) fn names_one_copy(target: &CollectionTarget, partition: &SourcePartition) -> bool {
+    hyperscale_id(target, partition).is_some()
+        || database_member(target, partition, DATABASE_COMPUTE) == Some("READ_WRITE")
+}
+
 /// Whether the partition is one copy of this very database, on Hyperscale or on another tier.
 pub(crate) fn is_database_copy(target: &CollectionTarget, partition: &SourcePartition) -> bool {
     hyperscale_id(target, partition).is_some()
@@ -154,6 +161,9 @@ mod tests {
         ] {
             assert_eq!(is_database_copy(&target, &partition), named, "{partition:?}");
             assert_eq!(hyperscale_id(&target, &partition), hyperscale, "{partition:?}");
+            // Without the start of its process, a copy that is only read outside of Hyperscale could be any of them.
+            let shared = partition.member().is_some_and(|member| member.native.id == "READ_ONLY");
+            assert_eq!(names_one_copy(&target, &partition), named && !shared, "{partition:?}");
         }
     }
 }

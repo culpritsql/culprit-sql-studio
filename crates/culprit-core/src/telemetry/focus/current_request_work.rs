@@ -12,7 +12,7 @@ impl DiagnosticEpisode {
     pub fn matches_current_request_work_focus(&self, focus: &ActivityRequestFocus) -> bool {
         self.matches_request_origin(focus)
             && focus.is_current_request_work_focus()
-            && focus.partition.native_epoch().is_some()
+            && focus.partition.member().is_some()
             && self.signal.asks_about_its_work()
     }
 
@@ -64,7 +64,9 @@ impl DiagnosticEpisode {
             Ok(focus) => focus,
             Err(part) => return Ok(part.into()),
         };
-        if let Some(part) = focus.partition.missing_part() {
+        // Without a start the question goes out only if the poll said that the server hides it.
+        let hides_its_start = focus.epoch.is_none() && focus.partition.hidden_part() == Some(MissingIdentity::Epoch);
+        if let Some(part) = focus.partition.missing_part().filter(|_| !hides_its_start) {
             return Ok(part.into());
         }
         if !focus.is_current_request_work_focus() {

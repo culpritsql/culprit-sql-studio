@@ -5,8 +5,8 @@ use crate::{
     capture_recipes::{CaptureLimit, Reader, Selects, limits},
     dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, Unscoped, UnscopedRead},
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, MaskedText, OwnRead, ReadId, ReadRow, Recipe,
-        Repeats, Shared, Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, MaskedText, OnStandby, OwnRead, ReadId, ReadRow,
+        Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     rights,
     safety::{Admission, DeclaredSql, Owner},
@@ -38,6 +38,7 @@ impl DeclaredRecipe for Tuning {
         limit: CaptureLimit::Source(limits::query_tuning),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::activity::reads::visibility;
 use crate::capture_recipes::{CaptureRead, DECLARED, Selects};
-use crate::focused_recipe;
+use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::platform::{BOXED_EDITIONS, ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE};
 use crate::reads::Tried;
 use crate::source_read::{self, MssqlQuestion};
@@ -97,6 +97,8 @@ fn a_follow_up_that_needs_a_role_on_the_server_says_what_is_known_without_it() {
     for read in DECLARED.iter().filter(|read| read.rights.each().any(is_role)) {
         let asked: Vec<_> = MssqlQuestion::ALL.iter().map(|question| source_read::definition(*question)).collect();
         let told = match read.selects {
+            // No incident asks these. Whoever asks is told that the read was refused, and why.
+            Selects::Focused(crate::reads::kinds_of_reads!()) => continue,
             Selects::Focused(kind) => focused_recipe::missing_right(kind),
             Selects::Question(question) => source_read::definition(question).policy.missing_right.map(|told| told()),
             Selects::Dataset(dataset) => {
@@ -172,6 +174,21 @@ fn a_declared_right_only_reads() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// So a play on a database in a pool counts for Basic, S0 and S1 as well: Microsoft's pages keep the same from a login there.
+#[test]
+fn a_role_that_a_pool_wants_is_the_one_of_the_small_service_objectives_too() {
+    let mut roles = 0;
+    for read in DECLARED {
+        let of_parts = Tried::of(read).parts.iter().flat_map(|part| part.rights.each());
+        for right in read.rights.each().chain(of_parts) {
+            let pooled = right.on.iter().filter(|platform| POOLED.contains(platform)).count();
+            assert!(pooled == 0 || right.on == POOLED, "{} wants {right:?}", read.id);
+            roles += usize::from(pooled > 0);
+        }
+    }
+    assert!(roles > 0);
+}
+
 #[test]
 fn a_right_is_named_with_its_platforms() {
     let named: Vec<_> = BACKUP_HISTORY.named.iter().map(DeclaredRight::to_string).collect();
@@ -181,6 +198,7 @@ fn a_right_is_named_with_its_platforms() {
             "VIEW SERVER PERFORMANCE STATE + SELECT ON msdb.dbo.backupset (SQL Server 2022+)",
             "VIEW SERVER STATE + SELECT ON msdb.dbo.backupset (SQL Server 2012-2019, Azure SQL Managed Instance)",
             "VIEW DATABASE STATE (Azure SQL Database)",
+            "##MS_ServerStateReader## (Azure SQL elastic pool, Basic, S0, S1)",
         ]
     );
 }

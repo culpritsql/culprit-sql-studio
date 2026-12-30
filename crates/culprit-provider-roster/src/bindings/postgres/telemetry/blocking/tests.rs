@@ -727,12 +727,13 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         target: original.target.clone(),
         partition: original.partition.clone(),
         source: original.source.clone(),
-        native_epoch: Some(original.epoch.clone()),
+        native_epoch: original.epoch.clone(),
         population: DiagnosticPopulation::Activity {
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         },
         measurement_scope: culprit_model::MeasurementScope::Database,
         only_writer: false,
+        hidden_start: None,
     };
     let request = request(original);
     let recipe =

@@ -86,7 +86,7 @@ fn fixture_from(
         partition: original_source.partition.clone(),
         database_writable: original.database_writable,
         source: original_source.source.clone(),
-        epoch: original.epoch.clone().unwrap(),
+        epoch: original.epoch.clone(),
         original_observed_at: original.at.clone(),
         statement_identity: waiter.statement_identity.clone(),
         original: waiter.clone(),
@@ -372,7 +372,7 @@ fn original_checkpoint(focus: &ActivityRequestFocus) -> (CollectionDescription, 
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: original.target.clone(),
         input: focus.parent.capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode],
@@ -762,11 +762,16 @@ fn a_chain_that_is_gone_leaves_its_statements_if_the_server_still_knew_them() {
                 ..ChainAnswer::about(&ChainMember::of(&asked.focus.original))
             }];
         }
-        let watch = culprit_checks::blocking::watched(None, &asked.focus.parent.source_scope_id, &at, true);
-        let checkpoint = DiagnosticCheckpoint { watch: Some(watch), ..checkpoint };
+        let watch = culprit_checks::blocking::watched(
+            None,
+            (&asked.focus.partition, &asked.focus.parent.source_scope_id),
+            &at,
+            true,
+        );
+        let checkpoint = DiagnosticCheckpoint { watches: watch.into(), ..checkpoint };
         let update =
             analyze_diagnostic_blocking(&source, &input, &[], &checkpoint, "2026-11-13T11:00:01Z", None).unwrap();
-        let remembered: Vec<_> = update.checkpoint.watch.iter().flat_map(|watch| watch.captures()).collect();
+        let remembered: Vec<_> = update.checkpoint.watches.iter().flat_map(|watch| watch.captures()).collect();
         assert_eq!(
             remembered,
             if known { vec![&input] } else { vec![] },

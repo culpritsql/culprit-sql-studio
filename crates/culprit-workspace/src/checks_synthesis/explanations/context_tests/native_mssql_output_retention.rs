@@ -319,8 +319,9 @@ fn client_wait(
 ) -> Result<(DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope)> {
     let source = basis.source()?;
     let update = observed(basis, Some(before), policy)?;
-    let still =
-        |checkpoint: &DiagnosticCheckpoint| checkpoint.watch.as_ref().map(|watch| format!("{:?}", watch.short.still));
+    let still = |checkpoint: &DiagnosticCheckpoint| {
+        checkpoint.watches.iter().map(|watch| format!("{:?}", watch.short.still)).collect::<Vec<_>>()
+    };
     let episode = output_episode(&update.checkpoint, output).cloned().unwrap_or_else(|| {
         let (first, now) = (still(before), still(&update.checkpoint));
         panic!("no case of the client that has stopped. The poll has {}\nThe first remembered {first:?}\nThis one remembers {now:?}", shown(basis, output))
@@ -379,7 +380,7 @@ fn resolve_episode(
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
-        watch: Some(after_quiet_minutes(episode)),
+        watches: after_quiet_minutes(episode).into(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode.clone()],

@@ -282,17 +282,17 @@ impl BlockingScope {
         if !release.supports_blocking() {
             return Err(SourceRefusal::unapproved_release(&release.product(), BLOCKING_RELEASES).into_error());
         }
-        if activity.writable != Some(true) {
+        if activity.writable.is_none() {
             return Err(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::t!("collection.unsupported"),
             ));
         }
-        authority.require_server()?;
-        if !authority.is_qualified() || !authority.database_wide {
+        authority.require_run()?;
+        if !authority.database_wide {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        participants::matches_owner(focus.origin.as_origin(), &focus.epoch, authority)?;
+        participants::matches_owner(focus.origin.as_origin(), focus.epoch.as_deref(), authority)?;
         let azure = activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
         Ok(if azure { Self::AzureDatabase } else { Self::Instance })
     }

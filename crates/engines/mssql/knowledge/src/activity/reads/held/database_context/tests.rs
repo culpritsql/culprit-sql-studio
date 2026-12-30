@@ -179,8 +179,8 @@ async fn two_readable_copies_of_a_database_share_a_name_and_never_a_question() {
         code: None,
     };
     let epoch = partition.native_epoch().unwrap();
-    matches_owner(focus, epoch, &first).unwrap();
-    let refused = matches_owner(focus, epoch, &second).unwrap_err();
+    matches_owner(focus, Some(epoch), &first).unwrap();
+    let refused = matches_owner(focus, Some(epoch), &second).unwrap_err();
     assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged);
 }
 

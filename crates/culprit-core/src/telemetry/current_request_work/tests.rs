@@ -252,7 +252,7 @@ pub(in crate::telemetry) fn focus(
         partition: original_source.partition,
         database_writable: input.context.database_writable,
         source: original_source.source,
-        epoch: input.context.partition.native_epoch().unwrap().into(),
+        epoch: Some(input.context.partition.native_epoch().unwrap().into()),
         original_observed_at: "2020-01-01T12:00:00Z".into(),
         statement_identity: Some(statement_identity.clone()),
         original,

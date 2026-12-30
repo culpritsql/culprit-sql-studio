@@ -150,6 +150,8 @@ impl JobExecutionAssessment {
                     chosen_by: None,
                     time_limit_ms: None,
                     only_writer: false,
+                    not_a_replica: false,
+                    hidden_start: None,
                 }
                 .is_valid()
                     && sources.insert(&source.source)

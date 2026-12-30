@@ -36,6 +36,8 @@ impl Eq for Context {}
 pub struct Membership {
     pub pool: Option<Context>,
     pub route: NativeIdentity,
+    /// Whether the primary answered. Each readable copy of a pool has resources of its own.
+    pub writable: bool,
 }
 
 pub async fn identity<R: SqlServerSession>(io: &mut R) -> Result<(Membership, String)> {
@@ -43,12 +45,7 @@ pub async fn identity<R: SqlServerSession>(io: &mut R) -> Result<(Membership, St
 }
 
 fn decode_membership(row: &NativeRow) -> Result<(Membership, String)> {
-    crate::row::require_primary(crate::row::database_writable(row)?)?;
-    decode_known_membership(row)
-}
-/// Independent read-only operational DMVs do not inherit the historical primary-only source policy.
-fn decode_known_membership(row: &NativeRow) -> Result<(Membership, String)> {
-    crate::row::database_writable(row)?.ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+    let writable = crate::row::database_writable(row)?.ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     let observed_at = canonical_time(&text(row, "observed_at")?)?;
     let route = NativeIdentity::new(text(row, "server_name")?)
         .qualified("logical_database_guid", text(row, "incarnation")?)
@@ -58,7 +55,7 @@ fn decode_known_membership(row: &NativeRow) -> Result<(Membership, String)> {
     }
     let pool_name = match row.columns().find(|(key, _)| *key == "pool_name").map(|(_, value)| value) {
         Some(crate::row::Val::Null) => {
-            return Ok((Membership { pool: None, route }, observed_at));
+            return Ok((Membership { pool: None, route, writable }, observed_at));
         }
         Some(crate::row::Val::Text(name)) if !name.trim().is_empty() => name,
         _ => return Err(invalid_data()),
@@ -76,7 +73,7 @@ fn decode_known_membership(row: &NativeRow) -> Result<(Membership, String)> {
     if !context.identity.is_valid() {
         return Err(invalid_data());
     }
-    Ok((Membership { pool: Some(context), route }, observed_at))
+    Ok((Membership { pool: Some(context), route, writable }, observed_at))
 }
 
 pub async fn inventory<R: SqlServerSession>(io: &mut R, window: &Window) -> Result<Inventory> {

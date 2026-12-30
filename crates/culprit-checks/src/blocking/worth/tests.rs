@@ -8,7 +8,7 @@ use crate::blocking::{
 };
 use culprit_check_kit::incident_limit::{DeclaredTrouble, WaitLimit};
 use culprit_model::UtcInstant;
-use culprit_protocol::{activity::ActivityCounters, blocking::RecordedCrowd};
+use culprit_protocol::{SourcePartition, activity::ActivityCounters, blocking::RecordedCrowd};
 
 /// The name of what several requests wait for, or nothing, and from when on their wait counts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,7 +62,7 @@ impl Polls {
 
     fn after(&mut self, seconds: u32, complete: bool, groups: &[(Pool, &[Point])], open: bool) -> Vec<String> {
         let at = UtcInstant::parse(&format!("2026-11-13T11:{:02}:{:02}Z", seconds / 60, seconds % 60)).unwrap();
-        let mut watch = watched(self.last.as_ref(), &"a".repeat(64), &at, complete);
+        let mut watch = watched(self.last.as_ref(), (&SourcePartition::Target, &"a".repeat(64)), &at, complete);
         let seen = groups.iter().flat_map(|(pool, rows)| rows.iter().map(|row| SharedWait::of_one(*pool, row)));
         // Whoever waits for a lock names the session that they wait for.
         let names = |case: &SharedWait<'_, Pool, Point>, row: &Point| {
@@ -86,7 +86,7 @@ fn two<'w>(last: &'w Option<PollWatch>, at: &'w UtcInstant) -> TwoPolls<'w> {
 /// The first row stands for everybody whom the server only counted.
 fn counted(polls: &mut Polls, minute: u32, at_least: u32, longest_ms: u64, named: &[Point]) -> usize {
     let at = UtcInstant::parse(&format!("2026-11-13T11:{minute:02}:00Z")).unwrap();
-    let mut watch = watched(polls.last.as_ref(), &"a".repeat(64), &at, true);
+    let mut watch = watched(polls.last.as_ref(), (&SourcePartition::Target, &"a".repeat(64)), &at, true);
     let head = request("51");
     let counted = Some(CountedWaiters { at_least, longest_ms: Some(Counter::new(longest_ms)) });
     let seen = SharedWait { waiting: named.iter().collect(), counted, ..SharedWait::of_one(SMALL, &head) };
@@ -388,7 +388,7 @@ fn an_open_case_of_a_client_goes_on_whatever_the_request_does() {
 /// The server only counted those who wait for a lock, and one request stands for them. The read has none of them.
 fn long_queue(polls: &mut Polls, seconds: u32, at_least: u32) -> usize {
     let at = UtcInstant::parse(&format!("2026-11-13T11:{:02}:{:02}Z", seconds / 60, seconds % 60)).unwrap();
-    let mut watch = watched(polls.last.as_ref(), &"a".repeat(64), &at, false);
+    let mut watch = watched(polls.last.as_ref(), (&SourcePartition::Target, &"a".repeat(64)), &at, false);
     let stands_for_all = request::<std::convert::Infallible>("51");
     let counted = Some(CountedWaiters { at_least, longest_ms: None });
     let seen = SharedWait { waiting: vec![], counted, ..SharedWait::of_one(ALONE, &stands_for_all) };

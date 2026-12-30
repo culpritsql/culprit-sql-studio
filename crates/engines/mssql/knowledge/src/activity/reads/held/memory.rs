@@ -131,6 +131,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !initial.database_wide {
             return Err(ActivityContext::visibility_error(&native_context, &initial.activity)?);
         }
+        if initial.activity.writable.is_none() {
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
+            ));
+        }
         let identity = IdentityDetail::for_native_edition(initial.activity.edition);
         if self.options.identity == IdentityDetail::AzureDatabase && identity != IdentityDetail::AzureDatabase {
             return Err(culprit_model::Error::new(
@@ -138,11 +144,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 culprit_model::t!("collection.azure_sql_only"),
             ));
         }
-        if identity == IdentityDetail::AzureDatabase {
-            crate::row::require_primary(initial.activity.writable)?;
-        }
         if let Some(focus) = focus {
-            super::participants::matches_owner(focus.origin.as_origin(), &focus.epoch, &initial)?;
+            super::participants::matches_owner(focus.origin.as_origin(), focus.epoch.as_deref(), &initial)?;
         }
         if let Some(expected) = focus.and_then(|focus| focus.execution.as_ref())
             && !expected.matches_context(&initial.completed(&initial)?)
@@ -206,7 +209,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let activity = ActivityFrame { context: context.clone(), records };
         activity.validate()?;
-        let complete_scope = initial.is_qualified()
+        let complete_scope = initial.require_database().is_ok()
             && grants.iter().all(|row| row.request_association == RequestGrantAssociation::GenerationChecked);
         Ok(MemoryFrame { context, owner: initial, complete_scope, choice, activity, grants, unread })
     }

@@ -13,8 +13,8 @@ use crate::{
     },
     read_sources::query_store::QUERY_COMPILATION,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OwnRead, ReadId, ReadRow, Recipe,
-        Repeats, Shared, Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OnStandby, OwnRead, ReadId, ReadRow,
+        Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     rights,
     safety::{Admission, DeclaredSql, Owner},
@@ -42,6 +42,7 @@ impl DeclaredRecipe for QueryCompilation {
         limit: CaptureLimit::Inclusive(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

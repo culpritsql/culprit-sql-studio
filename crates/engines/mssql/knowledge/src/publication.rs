@@ -179,7 +179,7 @@ struct PageParticipant<'a> {
     key: String,
     parent: &'a DiagnosticEvidenceRef,
     source: &'a str,
-    epoch: &'a str,
+    epoch: Option<&'a str>,
     original_observed_at: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     statement_identity: Option<&'a NativeIdentity>,
@@ -199,7 +199,7 @@ impl<'a> PublishedPageWait<'a> {
                 key: result.focus.key()?,
                 parent: &participant.parent,
                 source: &participant.source,
-                epoch: &participant.epoch,
+                epoch: participant.epoch.as_deref(),
                 original_observed_at: &participant.original_observed_at,
                 statement_identity: participant.statement_identity.as_ref(),
                 resource: &result.focus.resource,

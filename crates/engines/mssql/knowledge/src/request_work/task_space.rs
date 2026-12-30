@@ -176,6 +176,7 @@ pub type NativeTaskSpaceSnapshot = TaskSpaceSnapshot<crate::activity::MssqlActiv
 pub struct TaskSpaceRead {
     pub context: culprit_protocol::NativeReadContext,
     pub snapshot: NativeTaskSpaceSnapshot,
+    pub hidden: crate::local_source::HiddenServer,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     /// What the list lacks although no part of the read failed.
     pub part: Option<culprit_model::coverage::SourcePart>,
@@ -194,10 +195,11 @@ impl TaskSpaceRead {
             return Err(crate::row::invalid_data());
         }
         let count = u32::try_from(snapshot.observations.len()).map_err(|_| crate::row::invalid_data())?;
-        Ok(culprit_model::StateSourceCoverage::observed(source.into(), count, self.failure.is_none())
+        let coverage = culprit_model::StateSourceCoverage::observed(source.into(), count, self.failure.is_none())
             .with_unread_counts(self.unread_counts.clone())
             .with_part(self.part.clone())
-            .with_failure(self.failure.clone()))
+            .with_failure(self.failure.clone());
+        Ok(self.hidden.mark(coverage))
     }
 }
 

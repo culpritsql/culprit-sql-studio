@@ -237,7 +237,7 @@ fn original_focus(source: &CollectionDescription, name: &str, command: Maintenan
         partition: source.partition.clone(),
         database_writable: Some(true),
         source: source.source.clone(),
-        epoch: source.partition.native_epoch().unwrap().into(),
+        epoch: source.partition.native_epoch().map(str::to_owned),
         original_observed_at: ORIGINAL_AT.into(),
         statement_identity: actor.statement_identity.clone(),
         original: *actor,

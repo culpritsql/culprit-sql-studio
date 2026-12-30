@@ -1,10 +1,6 @@
 //! Follows the same deadlock from read to read: each time it's an incident, and one finding says that it comes back.
 use culprit_core::{DerivedFinding, telemetry::*};
-use culprit_model::{
-    Digest, NativeIdentity, Severity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
-    ledger::EarlierPages,
-};
-use culprit_portable_roster::engine_ids;
+use culprit_model::{Digest, Severity, SourceContinuity, ledger::EarlierPages};
 use culprit_protocol::{EventHistoryDescription, SourcePartition};
 
 use super::operational_tests::{
@@ -94,14 +90,8 @@ fn each_deadlock_is_an_incident_and_the_third_of_a_day_is_one_finding_that_links
 
 #[test]
 fn a_deadlock_that_no_incident_tells_is_a_finding_the_first_time() {
-    // The read names a server without a database of its own there, so nobody can say whose incident it would be.
-    let member = SharedResourceIdentity {
-        engine: engine_ids::MSSQL,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("fixture-network"),
-        native: NativeIdentity::new("db-host-1"),
-    };
-    let partition = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("fixture-start".into()) };
+    // The read doesn't say which server answered, so nobody can say whose incident it would be.
+    let partition = SourcePartition::InstanceLocal { member: None, epoch: Some("fixture-start".into()) };
     let read = read_in(8, partition);
     assert_eq!(diagnostic_original_source_kind(read.source()), None);
     let [row] = <[_; 1]>::try_from(found(&read, &mut EarlierPages::default())).ok().unwrap();

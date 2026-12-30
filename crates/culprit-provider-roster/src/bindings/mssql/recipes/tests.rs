@@ -87,7 +87,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.tables", 11),
             ("mssql.foreign-keys", 4),
             ("mssql.columns", 3),
-            ("mssql.statistics", 3),
+            ("mssql.statistics", 4),
             ("mssql.indexes", 8),
             ("mssql.check-constraints", 4),
             ("mssql.query-compilation", 8),
@@ -769,7 +769,7 @@ fn pool_current_wait_baseline_is_bounded_and_distinct_from_database_waits() {
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, vec![RecipeSubject::Shared(SharedResourceKind::Pool)]);
-    assert_eq!(recipe.budget.max_queries, 8);
+    assert_eq!(recipe.budget.max_queries, 9, "a readable copy also says when its process started");
     assert_eq!(recipe.budget.max_snapshot_rows, 500);
     assert_eq!(recipe.budget.statement_timeout_ms, 1000);
     assert_eq!(recipe.budget.total_timeout_ms, 15000);
@@ -988,7 +988,7 @@ fn instance_waits_are_explicit_unqualified_and_share_the_original_pool_envelope_
     assert!(matches!(instance.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(instance.version, 2);
     assert_eq!(instance.budget, pool.budget, "the shared envelope retains every existing pool ceiling");
-    assert_eq!(instance.budget.max_queries, 8);
+    assert_eq!(instance.budget.max_queries, 9);
     assert_eq!(instance.budget.max_snapshot_rows, 500);
     assert_eq!(database.subjects, [RecipeSubject::Database]);
     assert!(matches!(database.admission, RecipeAdmission::BuiltinSafety(_)));

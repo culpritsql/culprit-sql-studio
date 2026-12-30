@@ -13,7 +13,7 @@ use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{Cost, DeclaredRecipe, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::rights;
 use crate::row::{NativeRow, RowError, invalid_data};
 use crate::safety::{Admission, DeclaredSql, streams};
@@ -51,6 +51,7 @@ impl DeclaredRecipe for StatementPlans {
             at_high_cpu: None,
         }),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

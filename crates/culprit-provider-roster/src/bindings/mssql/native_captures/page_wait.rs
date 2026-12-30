@@ -269,7 +269,7 @@ fn select_original(capture: &Captured) -> Result<Option<(ActivityWaitFocus, Aske
                 parent: capture.reference(ordinal)?,
                 target: context.target.clone(),
                 source: capture.source()?.source.clone(),
-                epoch: native.epoch.clone().unwrap(),
+                epoch: native.epoch.clone(),
                 original_observed_at: native.at.clone(),
                 statement_identity: original.statement_identity.clone(),
                 original: original.as_ref().clone(),

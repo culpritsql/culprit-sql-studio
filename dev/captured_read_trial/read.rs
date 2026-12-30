@@ -6,8 +6,8 @@ use crate::{
     catalog::{EDITIONS, expression, object_identity, sql::expression_projection},
     dataset::DatabaseAnalysis,
     reads::{
-        Asked, Cost, DatasetRead, DeclaredRecipe, Found, MaskedText, PointRead, Process, Proof, ReadId, ReadRow,
-        Recipe, Repeats, Saved, Shared, Texts, WithoutRights, one_statement,
+        Asked, Cost, DatasetRead, DeclaredRecipe, Found, MaskedText, OnStandby, PointRead, Process, Proof, ReadId,
+        ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights, one_statement,
     },
     rights,
     row::{NativeRow, RowError, boolean, code, invalid_data, text},
@@ -80,6 +80,7 @@ impl DeclaredRecipe for SecurityPredicates {
         limit: CaptureLimit::Source(limits::catalog),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

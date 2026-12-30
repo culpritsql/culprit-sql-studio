@@ -38,7 +38,7 @@ pub(super) fn focus_from_frame(
         partition: description.partition.clone(),
         database_writable: snapshot.database_writable,
         source: description.source.clone(),
-        epoch: snapshot.epoch.clone().unwrap(),
+        epoch: snapshot.epoch.clone(),
         original_observed_at: snapshot.at.clone(),
         statement_identity: actor.statement_identity.clone(),
         original: actor.as_ref().clone(),

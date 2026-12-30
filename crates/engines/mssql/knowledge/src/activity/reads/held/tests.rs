@@ -6,6 +6,7 @@ use crate::session::scripted::refusal;
 use culprit_model::SourceState;
 use culprit_protocol::SourcePartition;
 
+mod hidden_start;
 mod replicas;
 mod request_page_server_reads;
 
@@ -366,7 +367,7 @@ async fn denied_optional_authority_retains_native_actors_but_cannot_authorize_fo
         assert_eq!(frame.rows.len(), 1);
         assert!(frame.snapshot.epoch.is_none());
         assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
-        let owner = culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE.named);
+        let owner = culprit_model::SourceFailure::missing(crate::rights::AZURE_SERVER_STATE.named);
         assert_eq!(frame.snapshot.coverage.failure(), Some(owner));
         assert!(!frame.snapshot.coverage.complete_scope);
         assert_eq!(reader.query_count(), 4);

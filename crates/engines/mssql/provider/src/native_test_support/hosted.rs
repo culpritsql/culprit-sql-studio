@@ -293,20 +293,13 @@ pub async fn refused_loopback_reader(
     Ok((provider, owned.admission_elapsed_ms))
 }
 
-/// Run the actual statement adapter against a fake TDS peer on loopback in a debug/test build.
-pub fn loopback_statement_provider(port: u16) -> crate::MssqlProvider {
-    let host = std::net::Ipv4Addr::LOCALHOST.to_string();
-    let mut config = tiberius::Config::new();
-    config.host(&host);
-    config.port(port);
-    config.encryption(tiberius::EncryptionLevel::NotSupported);
-    config.authentication(tiberius::AuthMethod::sql_server("fixture", "fixture"));
-    crate::MssqlProvider {
-        endpoint_host: host,
-        endpoint_port: port,
-        environment: culprit_model::Environment::Development,
-        pool: std::sync::Arc::new(crate::Pool::new(config, None)),
-    }
+/// The provider that the product builds for this connection, for a fake TDS peer on loopback. It has no certificate.
+pub fn unencrypted_provider(
+    spec: &culprit_protocol::connection::ConnectionSpec,
+) -> culprit_model::Result<crate::MssqlProvider> {
+    let mut provider = crate::MssqlProvider::new(spec)?;
+    std::sync::Arc::get_mut(&mut provider.pool).expect("nobody else has the new pool").turn_off_encryption();
+    Ok(provider)
 }
 
 pub use crate::relational_inputs::native_tests::{

@@ -610,7 +610,7 @@ pub(crate) struct Pool {
     #[cfg(any(test, feature = "native-test-support"))]
     recv_buffer_bytes: Option<u32>,
     config: Config,
-    redirect: RedirectPolicy,
+    pub(crate) redirect: RedirectPolicy,
     transport: Option<Arc<dyn ConnectionTransport>>,
     idle: Mutex<Vec<IdleClient>>,
     uncertain: culprit_read::ReadFence,
@@ -633,6 +633,11 @@ impl Pool {
     pub(crate) fn with_recv_buffer_bytes(mut self, bytes: u32) -> Self {
         self.recv_buffer_bytes = Some(bytes);
         self
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) fn turn_off_encryption(&mut self) {
+        self.config.encryption(EncryptionLevel::NotSupported);
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
@@ -675,6 +680,10 @@ impl Pool {
     }
     pub(crate) fn when_busy(&self) -> WhenBusy {
         *self.when_busy.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub(crate) fn asks_for_a_replica(&self) -> bool {
+        self.redirect.read_only_intent
     }
 
     /// From here on, no read starts on a session that this journal doesn't name.

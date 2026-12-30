@@ -1,7 +1,7 @@
-use crate::database_identity::profile::identity;
+use crate::database_identity::azure::AzureDatabase;
 use crate::query_store::reads::history::settings;
 use crate::row::{NativeRow, Val};
-use crate::session::scripted::FakeRead;
+use crate::session::scripted::{FakeRead, refusal};
 use culprit_model::ErrorCode;
 use culprit_protocol::wait_semantics::WaitCaptureState;
 
@@ -33,8 +33,9 @@ async fn unknown_native_mode_is_unavailable_without_followup_or_configuration_ch
     assert!(!reader.calls[0].sql.contains("ALTER"));
 }
 
+/// Query Store has the same rows on every copy. What a server counts itself is another matter.
 #[tokio::test]
-async fn logical_history_on_a_readable_replica_does_not_authorize_local_primary_only_sources() {
+async fn the_history_of_a_readable_copy_is_the_databases_and_a_current_read_asks_which_copy_it_is() {
     let row = NativeRow::of(&[
         ("database_name", Val::Text("fixture".into())),
         ("incarnation", Val::Text("logical".into())),
@@ -51,9 +52,11 @@ async fn logical_history_on_a_readable_replica_does_not_authorize_local_primary_
     assert_eq!(physical, "physical");
     assert_eq!(history.calls.len(), 1);
 
-    let mut operational = FakeRead::new(vec![Ok(vec![row])]);
-    let error = identity(&mut operational, "fixture.invalid", 1433).await.err().unwrap();
-    assert_eq!(error.code, ErrorCode::Unsupported);
-    assert_eq!(operational.calls.len(), 1);
+    let refused = refusal(ErrorCode::PermissionDenied, 300);
+    let mut operational = FakeRead::new(vec![Ok(vec![row]), Err(refused)]);
+    let error = AzureDatabase::read(&mut operational, "fixture.invalid", 1433).await.err().unwrap();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(operational.calls.len(), 2);
     assert_eq!(history.calls[0].sql, operational.calls[0].sql, "one native identity projection/decoder");
+    assert!(operational.calls[1].sql.contains("'ReplicaID'"), "{}", operational.calls[1].sql);
 }

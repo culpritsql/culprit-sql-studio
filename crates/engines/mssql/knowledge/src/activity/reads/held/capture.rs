@@ -12,6 +12,7 @@ pub struct PendingActivityFrame {
     authority: ActivityAuthorityPolicy,
     census_scope: super::census_scope::CensusScope,
     profile: Option<super::ActivityApproval>,
+    asks_for_a_replica: bool,
 }
 pub struct CompletedActivityFrame {
     pub context: NativeReadContext,
@@ -124,7 +125,7 @@ impl PendingActivityFrame {
             MetadataProjection::Blocking(focus) => reader.observe_blocking_baseline(focus, before.required()?).await?,
         };
         census_scope.validate_initial_frame(before.context.as_ref(), &baseline.frame.context)?;
-        Ok(Self { baseline, before, authority, census_scope, profile })
+        Ok(Self { baseline, before, authority, census_scope, profile, asks_for_a_replica: reader.asks_for_a_replica })
     }
     /// The original paid bound remains owned by this pending frame through its existing final recheck.
     pub fn native_authority(&self) -> Result<&Context> {
@@ -182,7 +183,7 @@ impl PendingActivityFrame {
     }
 
     fn complete(self, after: AuthorityRead, connection: Option<u64>) -> Result<CompletedActivityFrame> {
-        let Self { mut baseline, before, authority, census_scope, profile } = self;
+        let Self { mut baseline, before, authority, census_scope, profile, asks_for_a_replica } = self;
         census_scope.validate_authority(after.context.as_ref(), connection)?;
         // Administrative candidates preserve the pre-existing stronger refusal of changed observed authority,
         // including when that authority cannot establish a qualified native member.
@@ -225,9 +226,17 @@ impl PendingActivityFrame {
             }
             _ => false,
         };
+        let hidden_start = match (&before.context, &after.context) {
+            (Some(before), Some(after)) if !qualified => {
+                let sessions: Vec<_> = baseline.frame.records.iter().map(|record| &record.facts.key.session).collect();
+                before.hidden_start(after, &sessions)?
+            }
+            _ => None,
+        };
+        let follows_sessions = qualified || hidden_start.is_some();
         let database_wide =
             [&before.context, &after.context].into_iter().flatten().all(|context| context.database_wide);
-        if !database_wide || !qualified {
+        if !database_wide || !follows_sessions {
             baseline.coverage.state = culprit_model::SourceState::Partial;
             baseline.coverage.complete_scope = false;
             let failure = if database_wide {
@@ -241,6 +250,8 @@ impl PendingActivityFrame {
         if qualified {
             let started_at = before.context.as_ref().and_then(Context::server_started_at);
             baseline.coverage = baseline.coverage.with_server_start(started_at);
+        } else if hidden_start.is_some() {
+            baseline.coverage = baseline.coverage.with_hidden_start(hidden_start);
         } else {
             let unplaced = before.context.as_ref().and_then(Context::unplaced);
             baseline.coverage = baseline.coverage.with_unplaced(unplaced);
@@ -276,7 +287,8 @@ impl PendingActivityFrame {
             database_writable = None;
             scope = MeasurementScope::Server;
         }
-        let only_writer = qualified && crate::replica::is_only_writer(&target, &partition, database_writable);
+        let only_writer = follows_sessions && crate::replica::is_only_writer(&target, &partition, database_writable);
+        let not_a_replica = asks_for_a_replica && database_writable == Some(true);
         let observations = baseline.frame.records.len() as u32;
         let activity = ActivitySnapshotDescription {
             epoch: context.epoch,
@@ -289,7 +301,7 @@ impl PendingActivityFrame {
             native_rows: baseline.native_rows,
             counted: baseline.counted,
             observations,
-            coverage: baseline.coverage.from_only_writer(only_writer),
+            coverage: baseline.coverage.from_only_writer(only_writer).with_not_a_replica(not_a_replica),
         };
         if !activity.is_valid() {
             return Err(CollectionStop::SourceChanged.error());

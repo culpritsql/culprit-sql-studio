@@ -1,6 +1,6 @@
 //! Portable capture framing shared by native request-work points.
 use crate::activity::{CodeIdentity, RequestWork};
-use crate::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use crate::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition, collector_fleet::MissingIdentity};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
@@ -138,6 +138,18 @@ impl RequestOrigin<'_> {
             && self.matches_owner(&context.target, &context.partition, context.database_writable)
     }
 
+    /// Like [`Self::matches_scope`], also if the server hid both times when it started. Whoever reads there has to know that
+    /// a session of this server can be found again without that.
+    pub fn follows_scope(&self, context: &NativeReadContext) -> bool {
+        let hides_its_start = || {
+            context.is_valid()
+                && self.partition.hidden_part() == Some(MissingIdentity::Epoch)
+                && self.database_writable.is_some()
+                && self.is_owned_by(&context.target, &context.partition, context.database_writable)
+        };
+        self.matches_scope(context) || hides_its_start()
+    }
+
     /// Reject a contradictory lookup before opening a reader. A matching
     /// execution declaration does not replace the live context check.
     pub fn matches_execution(&self, scope: &crate::LocalResourceReadScope) -> bool {
@@ -151,9 +163,11 @@ impl RequestOrigin<'_> {
 
     fn matches_owner(&self, target: &CollectionTarget, partition: &SourcePartition, writable: Option<bool>) -> bool {
         matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-            && self.target.same_resource(target)
-            && self.partition == partition
-            && self.database_writable == writable
+            && self.is_owned_by(target, partition, writable)
+    }
+
+    fn is_owned_by(&self, target: &CollectionTarget, partition: &SourcePartition, writable: Option<bool>) -> bool {
+        self.target.same_resource(target) && self.partition == partition && self.database_writable == writable
     }
 
     /// Whether a later row, which knows nothing but the statement, still shows the work of this request.
@@ -261,7 +275,7 @@ impl FocusedRequestOutcome {
                             FocusedRequestBinding::UnverifiedOriginalScope => {
                                 !context.has_qualified_local_owner() || *original.partition == SourcePartition::Target
                             }
-                            _ => original.matches_scope(context),
+                            _ => original.follows_scope(context),
                         }
                 }
             }
@@ -400,6 +414,27 @@ mod tests {
         current.database_writable = Some(false);
         assert!(original.scope_changed(&current));
         assert!(!original.matches_scope(&current));
+
+        // Without the start of the server only a caller that can follow its sessions may go on.
+        let mut hidden = current.clone();
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut hidden.partition else { unreachable!() };
+        let start = epoch.take();
+        assert!(!original.follows_scope(&hidden), "the question knows the start, and the server hides it now");
+        let hidden_partition = hidden.partition.clone();
+        original = RequestOrigin { partition: &hidden_partition, database_writable: Some(false), ..original };
+        assert!(original.follows_scope(&hidden) && !original.matches_scope(&hidden));
+        hidden.database_writable = Some(true);
+        assert!(!original.follows_scope(&hidden), "another role");
+        hidden.database_writable = Some(false);
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut hidden.partition else { unreachable!() };
+        *epoch = start;
+        assert!(
+            !original.follows_scope(&hidden),
+            "the server shows its start now, and nobody knows whether it's the same"
+        );
+        hidden.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
+        assert!(!original.follows_scope(&hidden), "nobody knows which server answers");
+
         assert!(original.matches_point(&actor, Some(&statement_identity), "2026-03-04T12:00:05Z"));
         assert!(!original.matches_point(&actor, Some(&statement_identity), "2026-03-04T12:00:04Z"));
         assert!(!original.matches_point(&actor, None, "2026-03-04T12:00:05Z"));

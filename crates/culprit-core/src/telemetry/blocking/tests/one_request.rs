@@ -62,7 +62,7 @@ fn long_request() -> (CollectionDescription, ActivityRequestFocus, DiagnosticChe
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: poll.target.clone(),
         input: focus.parent.capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode],

@@ -36,13 +36,17 @@ pub struct MssqlRedoRequest {
     #[serde(deserialize_with = "Option::deserialize")]
     pub reader_session: Option<NativeActivityIdentity>,
 }
+/// Whether SQL Server itself runs this, to repeat on a replica what the primary has changed.
+pub fn is_redo(command: &str) -> bool {
+    matches!(command, "DB STARTUP" | "PARALLEL REDO TASK" | "PARALLEL REDO HELP TASK")
+}
 impl MssqlRedoRequest {
     fn is_valid(&self) -> bool {
         (1..=i16::MAX as u32).contains(&self.session_id)
             && self.request_id <= i32::MAX as u32
             && crate::replication::samples::local_time(&self.session_generation_without_offset)
             && self.started_without_offset.as_deref().is_none_or(crate::replication::samples::local_time)
-            && matches!(self.command.as_str(), "DB STARTUP" | "PARALLEL REDO TASK" | "PARALLEL REDO HELP TASK")
+            && is_redo(&self.command)
             && self
                 .wait_type
                 .as_deref()

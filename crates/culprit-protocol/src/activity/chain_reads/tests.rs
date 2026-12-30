@@ -115,7 +115,7 @@ fn said(answers: Vec<ChainAnswer>, missing: &[(AnswerPart, MissingReason)]) -> S
             partition: SourcePartition::InstanceLocal { member: None, epoch: None },
             database_writable: Some(true),
             source: "blocking".into(),
-            epoch: "started".into(),
+            epoch: Some("started".into()),
             original_observed_at: "2026-11-13T10:59:59Z".into(),
             original: (),
             statement_identity: None,

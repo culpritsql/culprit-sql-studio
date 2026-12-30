@@ -378,19 +378,22 @@ pub fn diagnostic_original_source_kind(source: &CollectionDescription) -> Option
 pub(in crate::telemetry) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
     let (kind, measurement_scope) =
         qualification::qualify(source).map_err(|_| culprit_model::locate_error!(invalid()))?;
+    // Query history remains in its data namespace. The present acquisition process is not a historical executor.
+    let native_epoch = match source.query_history() {
+        Some(history) => history.query_ids.id(),
+        None => source.partition.native_epoch(),
+    };
+    let sources = source.observation.snapshot().into_iter().flat_map(|snapshot| &snapshot.sources);
+    let hidden_start = sources.filter(|_| native_epoch.is_none()).find_map(|read| read.hidden_start.clone());
     let scope = DiagnosticScope {
         target: source.target.clone(),
         partition: source.partition.clone(),
         source: source.source.clone(),
         population: DiagnosticPopulation::Source { source: kind, range: source.observation.range()?.canonical()? },
         measurement_scope,
-        // Query history remains in its data namespace. The present acquisition process is not a historical executor.
-        native_epoch: match source.query_history() {
-            Some(history) => history.query_ids.id(),
-            None => source.partition.native_epoch(),
-        }
-        .map(str::to_owned),
+        native_epoch: native_epoch.map(str::to_owned),
         only_writer: source.is_from_only_writer(),
+        hidden_start,
     };
     scope.is_valid().then_some(scope).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }

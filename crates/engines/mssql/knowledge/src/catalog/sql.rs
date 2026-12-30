@@ -96,6 +96,9 @@ ORDER BY fk.parent_object_id,fk.object_id OPTION(MAXDOP 1)
 }
 pub const CATALOG_CHANGED: &str = "culprit_statistics_catalog_changed";
 // Limit the statistics themselves. A table may have no statistics or many of them.
+/// A readable replica makes temporary statistics when it needs newer ones. SQL Server keeps them itself, a restart
+/// removes them, and nobody can update them, so they aren't in the list.
+/// https://learn.microsoft.com/sql/relational-databases/statistics/statistics#statistics-options
 fn statistics_metadata(window: CatalogWindow) -> String {
     let predicate = window.objects("AND", "t.object_id") + &window.objects("AND", "st.object_id");
     format!(
@@ -104,7 +107,7 @@ SELECT TOP (@P1) t.object_id,t.create_date,t.name AS table_name,s.name AS schema
  st.stats_id,st.name AS stats_name,st.auto_created,st.user_created,st.no_recompute
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
 JOIN sys.stats st ON st.object_id=t.object_id
-WHERE t.is_ms_shipped=0 {predicate} ORDER BY t.object_id,st.stats_id"#
+WHERE t.is_ms_shipped=0 AND st.is_temporary=0 {predicate} ORDER BY t.object_id,st.stats_id"#
     )
 }
 

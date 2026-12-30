@@ -336,9 +336,9 @@ fn reservation_authenticates_the_original_page_and_entire_native_roster_before_a
             }
             "scope" => {
                 let original = &mut focus.waiter.participant;
-                original.epoch = "another-native-process".into();
+                original.epoch = Some("another-native-process".into());
                 let SourcePartition::InstanceLocal { epoch, .. } = &mut original.partition else { unreachable!() };
-                *epoch = Some(original.epoch.clone());
+                *epoch = original.epoch.clone();
             }
             "role" => focus.waiter.participant.database_writable = Some(false),
             _ => unreachable!(),

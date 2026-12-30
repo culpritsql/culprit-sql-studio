@@ -64,10 +64,13 @@ pub(super) async fn read(
     let mut sources = Vec::new();
     for family in FAMILIES {
         let Some(_) = before.scope.observed() else {
+            // Both are for the role that shows the state of the pool. A smaller one shows the counters and hides the start.
             let code = match before.scope {
-                MssqlPoolNativeScope::Unavailable { reason: MssqlPoolNativeLimitation::VisibilityUnavailable } => {
-                    ErrorCode::PermissionDenied
-                }
+                MssqlPoolNativeScope::Unavailable {
+                    reason:
+                        MssqlPoolNativeLimitation::VisibilityUnavailable
+                        | MssqlPoolNativeLimitation::ProcessEpochUnavailable,
+                } => ErrorCode::PermissionDenied,
                 _ => ErrorCode::Unsupported,
             };
             let failure = SourceFailure::coded(code, RIGHTS);

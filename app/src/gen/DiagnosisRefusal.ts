@@ -15,4 +15,4 @@ opened_by: string, } | { "kind": "forgotten", incident: string,
 /**
  * As for one that didn't take the sample.
  */
-opened_by: string, };
+opened_by: string, } | { "kind": "server-forgotten" };

@@ -8,23 +8,23 @@ use serde_json::Value;
 #[test]
 fn original_export_sha256_uses_the_canonical_record_without_a_line_terminator() {
     let bytes = concat!(
-        r#"{"format_version":100,"representation_version":8,"capture":{"observation_id":"fixture","revision":null},"#,
+        r#"{"format_version":101,"representation_version":8,"capture":{"observation_id":"fixture","revision":null},"#,
         r#""batch_id":"4d0a88c95ae7faee9e32f5a5bdae8c606d36bff61985fb7701ade1f5395b731b","#,
         r#""record_id":null,"record":{"waiting":null}}"#,
     );
     let export = ExportedRecord::<Value>::decode_current(bytes.as_bytes()).unwrap();
     assert_eq!(export.batch_id, batch_id("fixture", TelemetryStream::QueryWaits).unwrap());
     assert_eq!(serde_json::to_string(&export).unwrap(), bytes);
-    assert_eq!(export.payload_sha256().unwrap(), "b9cfa24cbdf5a135c07e7dfaf2edcb828f2f556715cdc59002eda8a14000cbe9");
+    assert_eq!(export.payload_sha256().unwrap(), "c3ec58a1285bb2c542fceb2f1337a5a70add76a5605749c746690aa34b8dc18d");
 }
 
 #[test]
 fn unsupported_original_versions_are_refused_before_the_native_record() {
     use culprit_model::{ErrorDetail, error_detail::DeliveryProblem};
     for (bytes, problem) in [
-        (r#"{"format_version":99,"representation_version":8}"#, DeliveryProblem::UnsupportedSchema),
-        (r#"{"format_version":100,"representation_version":7,"record":false}"#, DeliveryProblem::UnsupportedSchema),
-        (r#"{"format_version":100,"representation_version":8,"record":false}"#, DeliveryProblem::Integrity),
+        (r#"{"format_version":100,"representation_version":8}"#, DeliveryProblem::UnsupportedSchema),
+        (r#"{"format_version":101,"representation_version":7,"record":false}"#, DeliveryProblem::UnsupportedSchema),
+        (r#"{"format_version":101,"representation_version":8,"record":false}"#, DeliveryProblem::Integrity),
     ] {
         let error = ExportedRecord::<String>::decode_current(bytes.as_bytes()).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(problem)));
@@ -52,7 +52,7 @@ impl SavedInvestigation<Value> for Proof {
 #[test]
 fn manifest_keeps_nulls_and_omits_only_absent_investigation_provenance() {
     let bytes = concat!(
-        r#"{"format_version":100,"capture":{"observation_id":"fixture","revision":null},"#,
+        r#"{"format_version":101,"capture":{"observation_id":"fixture","revision":null},"#,
         r#""started_at":"2020-01-01T00:00:00Z","finished_at":null,"request":{"budget":1},"#,
         r#""description":null,"status":{"state":"incomplete","reason":"pending"},"#,
         r#""source_queries":0,"read_metrics":null,"directory_synced":false,"files":[],"#,

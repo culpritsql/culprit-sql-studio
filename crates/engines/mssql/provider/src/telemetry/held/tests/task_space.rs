@@ -2,13 +2,13 @@ use super::*;
 use crate::instance::test_support::{epoch, metadata};
 use crate::local_source::Context;
 use crate::read::{Parameter, ReadError, ReadResult};
-use crate::resources::test_support::{FakeRead, replace};
+use crate::resources::test_support::{FakeRead, replace, with_native_role};
 use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, SharedResourceKind};
 use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
 use culprit_mssql_knowledge::activity::reads::held::tempdb::fixture::task;
-use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_mssql_knowledge::session::{SqlServerSession, scripted::refusal};
 use culprit_protocol::{CollectionStop, LocalResourceReadScope};
 use std::sync::{
     Mutex,
@@ -156,15 +156,6 @@ async fn question_scope(writable: bool) -> LocalResourceReadScope {
     LocalResourceReadScope::from_context(&execution).unwrap()
 }
 
-fn with_native_role(mut rows: Vec<ReadResult<Vec<Rec>>>, role: Option<&str>) -> Vec<ReadResult<Vec<Rec>>> {
-    for rows in rows.iter_mut().flatten() {
-        for row in rows {
-            *row = replace(row, &[("updateability", role.map(|role| Val::Text(role.into())).unwrap_or(Val::Null))]);
-        }
-    }
-    rows
-}
-
 #[tokio::test]
 async fn boxed_reader_reuses_the_shared_native_owner_without_global_database_authority() {
     // A managed instance has the view whatever version it calls itself.
@@ -196,17 +187,14 @@ async fn boxed_reader_reuses_the_shared_native_owner_without_global_database_aut
 }
 
 #[tokio::test]
-async fn azure_reader_retains_native_identity_and_primary_admission_before_task_inventory() {
+async fn azure_reader_retains_native_identity_and_asks_no_database_of_an_unknown_role_for_its_tasks() {
     for role in [Some("READ_WRITE"), Some("READ_ONLY"), None] {
-        let mut rows = replies(5, 12);
-        rows[1] = Ok(vec![replace(
-            &authority(5, 12),
-            &[("updateability", role.map(|role| Val::Text(role.into())).unwrap_or(Val::Null))],
-        )]);
+        let rows = with_native_role(replies(5, 12), role);
         let (mut source, trace) = source(FakeRead::new(rows), None, &default_budget());
         let read = source.observe().await;
-        if role == Some("READ_WRITE") {
+        if role.is_some() {
             let read = read.unwrap();
+            assert_eq!(read.context.database_writable, Some(role == Some("READ_WRITE")));
             assert_eq!(read.context.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
             assert!(read.context.partition.is_qualified());
             assert_eq!(read.snapshot.observations.len(), 2);
@@ -229,7 +217,7 @@ async fn azure_reader_retains_native_identity_and_primary_admission_before_task_
 }
 
 #[tokio::test]
-async fn unsupported_native_profiles_permissions_and_missing_socket_proof_refuse_before_task_inventory() {
+async fn unsupported_native_profiles_and_missing_socket_proof_refuse_before_task_inventory_and_a_right_does_there() {
     let budget = default_budget();
     for (edition, major) in [(3, 15), (6, 16)] {
         let (mut source, trace) = source(FakeRead::new(replies(edition, major)), None, &budget);
@@ -239,14 +227,13 @@ async fn unsupported_native_profiles_permissions_and_missing_socket_proof_refuse
     }
     let mut rows = replies(3, 16);
     rows[2] = Ok(vec![replace(&authority(3, 16), &[("task_space_permission", Val::Int(0))])]);
+    rows[3] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let (mut denied, trace) = source(FakeRead::new(rows), None, &budget);
     assert_eq!(denied.observe().await.err().unwrap().code, ErrorCode::PermissionDenied);
-    assert_eq!(denied.query_count(), 3);
+    assert_eq!(denied.query_count(), 4);
     assert_eq!(denied.close().await, SourceShutdown::Quiescent);
-    assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("FROM sys.dm_db_task_space_usage")));
-    for (field, value) in
-        [("updateability", Val::Text("READ_ONLY".into())), ("database_guid", Val::Null), ("database_wide", Val::Int(0))]
-    {
+    assert!(trace.queries.lock().unwrap()[3].contains("FROM sys.dm_db_task_space_usage"));
+    for (field, value) in [("updateability", Val::Null), ("database_guid", Val::Null), ("database_wide", Val::Int(0))] {
         let mut rows = replies(3, 16);
         rows[2] = Ok(vec![replace(&authority(3, 16), &[(field, value)])]);
         let (mut unavailable, trace) = source(FakeRead::new(rows), None, &budget);
@@ -373,13 +360,13 @@ fn bounded_budget_includes_session_setup_and_clamps_limits() {
 }
 
 #[tokio::test]
-async fn source_question_reuses_native_task_reader_on_a_known_readable_member_without_changing_default_policy() {
+async fn the_schedule_and_a_question_ask_a_readable_member_like_the_primary() {
     let budget = default_budget();
-    for writable in [true, false] {
-        let scope = question_scope(writable).await;
+    for (writable, asked) in [(true, true), (true, false), (false, true), (false, false)] {
+        let scope = if asked { Some(question_scope(writable).await) } else { None };
         let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
         let (mut source, trace) =
-            self::source(FakeRead::new(with_native_role(replies(3, 16), Some(role))), Some(scope), &budget);
+            self::source(FakeRead::new(with_native_role(replies(3, 16), Some(role))), scope, &budget);
         let read = source.observe().await.unwrap();
         assert_eq!(read.context.database_writable, Some(writable));
         assert_eq!(read.snapshot.observations.len(), 2);
@@ -392,11 +379,6 @@ async fn source_question_reuses_native_task_reader_on_a_known_readable_member_wi
             1
         );
     }
-    let (mut ordinary, _) =
-        self::source(FakeRead::new(with_native_role(replies(3, 16), Some("READ_ONLY"))), None, &budget);
-    assert_eq!(ordinary.observe().await.err().unwrap().code, ErrorCode::Unsupported);
-    assert_eq!(ordinary.query_count(), 3);
-    assert_eq!(ordinary.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]

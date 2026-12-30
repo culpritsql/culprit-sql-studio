@@ -91,9 +91,9 @@ pub struct ErrorDiagnostic {
 }
 
 impl ErrorDiagnostic {
-    /// The read isn't for this kind of server.
+    /// The server answered that it doesn't have what the read asks for, as long as it is what it is now.
     pub fn is_not_offered(&self) -> bool {
-        matches!(self.refusal, Some(SourceRefusal::NotOffered { .. }))
+        matches!(self.refusal, Some(SourceRefusal::NotOffered { .. } | SourceRefusal::OnlyOnPrimary { .. }))
     }
 
     /// Only a stable, code-owned locator can originate a saved quarantine rule.

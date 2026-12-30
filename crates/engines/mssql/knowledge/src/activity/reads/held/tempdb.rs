@@ -11,6 +11,7 @@ use super::participants::{Check, RequestState};
 use super::{
     ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows, visibility::refused,
 };
+use crate::local_source::HiddenServer;
 use crate::recorded_troubles::RecordedCase;
 use crate::request_work::task_space::{
     HeldTemporarySpace, NativeTaskSpace as TaskSpaceObservation, NativeTaskSpaceSnapshot as TaskSpaceSnapshot,
@@ -25,7 +26,7 @@ use crate::sql_parameter::SqlParameter;
 use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{ActivityKey, ObservationBounds, Result, SourceFailure, coverage::UnreadCount};
-use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope};
+use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope, SourcePartition};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_NATIVE_ROWS: usize = 200;
@@ -46,6 +47,8 @@ pub struct TaskSpaceCapture {
     pub limited: bool,
     /// SQL Server answered a login without the documented right, so other tasks may be missing.
     pub partly_visible: bool,
+    pub partition: SourcePartition,
+    pub hidden: HiddenServer,
     pub context_complete: bool,
     pub failure: Option<SourceFailure>,
 }
@@ -84,23 +87,16 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(invalid_data());
         }
         self.observed = true;
+        // Without the documented right SQL Server decides. A real pool can show more than the page says.
         let (initial, documented) = self.task_space_context(None).await?;
-        // A regular read stays quiet without the documented right. One that was asked for lets SQL Server decide.
-        if !documented && matches!(profile, TaskSpaceProfile::Collection) {
-            return Err(hidden());
-        }
         admit_profile(&initial, profile)?;
-        if let Some(expected) = expected
-            && !expected.matches_context(&initial.completed(&initial)?)
-        {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Some(expected) = expected {
+            initial.require_shown_run()?;
+            if !expected.matches_context(&initial.completed(&initial)?) {
+                return Err(CollectionStop::SourceChanged.error());
+            }
         }
         self.options.identity = super::IdentityDetail::for_native_edition(initial.activity.edition);
-        if initial.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
-            && !matches!(profile, TaskSpaceProfile::Question)
-        {
-            crate::row::require_primary(initial.activity.writable)?;
-        }
         let limit = (self.options.budget.max_snapshot_rows as usize).min(MAX_NATIVE_ROWS);
         let native = self
             .io
@@ -132,8 +128,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let others: Vec<_> = native.iter().filter(|row| !listed.has(row)).take(limit - listed.tasks.len()).collect();
         listed.add(others, |row| self.decode_task(row, &context))?;
         let ListedTasks { tasks: mut observations, requests, unread_counts } = listed;
-        // An empty part of the tasks can't mean that none of them uses tempdb.
-        if !documented && observations.is_empty() {
+        // An empty part of the tasks can't mean that none of them uses tempdb. A regular read keeps it as such a part and
+        // comes again at its usual time. Whoever asked for the tasks has no answer.
+        let is_regular = matches!(profile, TaskSpaceProfile::Collection);
+        if !documented && observations.is_empty() && !is_regular {
             return Err(hidden());
         }
         let mut frame = ActivityFrame { context: context.clone(), records: requests.into_values().collect() };
@@ -151,7 +149,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let after = self.task_space_checks(&frame, &indices).await?;
         attach_requests(&mut observations, frame, &before.rows, &after.rows)?;
         let (final_context, _) = self.task_space_context(Some(&initial)).await?;
-        if !initial.same_source(&final_context)
+        if !initial.same_database(&final_context)
             || ObservationBounds::new(&context.at, &final_context.activity.at).is_none()
         {
             return Err(CollectionStop::SourceChanged.error());
@@ -163,6 +161,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let context_failure = before.failure.or(after.failure).or(detail_failure);
         let context_complete = context_failure.is_none()
             && observations.iter().all(|row| row.request_context() == TaskRequestContext::CheckedAtBounds);
+        let sessions = observations.iter().filter_map(|row| Some(&row.request.as_ref()?.key.session));
+        let partition = initial.source_partition()?;
+        let hidden = initial.hides(&final_context, &sessions.collect::<Vec<_>>(), &partition)?;
         let snapshot = TaskSpaceSnapshot {
             source: crate::sources::TASK_SPACE.name.into(),
             observed_from: initial.activity.at.clone(),
@@ -178,6 +179,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             unread_counts,
             limited,
             partly_visible: !documented,
+            partition,
+            hidden,
             context_complete,
             failure: context_failure
                 .or(failure)
@@ -244,7 +247,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         observed_until: &str,
     ) -> Result<bool> {
         let (after, _) = self.task_space_context(Some(initial)).await?;
-        Ok(initial.same_source(&after) && ObservationBounds::new(observed_until, &after.activity.at).is_some())
+        Ok(initial.same_database(&after) && ObservationBounds::new(observed_until, &after.activity.at).is_some())
     }
 
     async fn task_space_context(
@@ -260,10 +263,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !context.database_wide {
             return Err(ActivityContext::visibility_error(&row, &context.activity)?);
         }
-        context.require_server()?;
-        if !context.is_qualified() {
-            return Err(CollectionStop::SourceUnavailable.error());
-        }
+        context.require_database()?;
         Ok((context, boolean(&row, "task_space_permission")?))
     }
 }
@@ -326,10 +326,7 @@ fn admit_profile(context: &super::database_context::Context, profile: TaskSpaceP
         TaskSpaceProfile::Scan => activity.version()?.supports_catalog(),
         TaskSpaceProfile::Collection | TaskSpaceProfile::Question => activity.version()?.supports_task_space(),
     };
-    let unqualified_boxed_role = matches!(profile, TaskSpaceProfile::Collection)
-        && activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
-        && activity.writable != Some(true);
-    if !supported || unqualified_boxed_role {
+    if !supported {
         return Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,
             culprit_model::t!("collection.unsupported"),

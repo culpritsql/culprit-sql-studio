@@ -86,7 +86,7 @@ where
                 membership.fits_capture(source, snapshot) && partition.is_qualified_for(target)
             }
             Self::MssqlReplicationScope { scope, database_writable } => {
-                scope.fits_capture(source, snapshot, *database_writable) && partition.is_qualified_for(target)
+                scope.fits_capture(source, snapshot, *database_writable)
             }
             _ => self.focused_partition_is_consistent(source, snapshot),
         }

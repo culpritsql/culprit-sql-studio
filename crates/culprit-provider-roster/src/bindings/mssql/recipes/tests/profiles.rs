@@ -103,6 +103,7 @@ fn execution_scope(request: &CollectionRequest, recipe: &RecipeDescriptor) -> Re
         },
         measurement_scope: culprit_model::MeasurementScope::Database,
         only_writer: false,
+        hidden_start: None,
     };
     RecipeCostScope::from_diagnostic(&scope, &recipe.selector)
 }

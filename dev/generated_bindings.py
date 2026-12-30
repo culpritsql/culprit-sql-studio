@@ -119,7 +119,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     NativeDefinitionReference StatementReferences NativeMeasurementKey RuntimeMeasurement RuntimeMetricKey RuntimeMetricUnit RuntimeMetric StatementCounter WaitMeasurement
     ExplainMode ResultSet SnapshotOptions StatementCheck
     ObservedWaitResource WaitResourceKind
-    NativeValue OriginalName BeforeFix UnfinishedIndexOperation
+    NativeValue OriginalName BeforeFix WhereToChange UnfinishedIndexOperation
     AttachedIndexPart MissingIndexPart MissingIndexParts PartitionKind PartOwner PresentIndexPart RelationName
     FileIoCounters FileSize FileSizeLimit
     StatementOrigin StatementTemporaryWork
@@ -133,7 +133,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix LimitedResource MeasuredLoad MeasurementScope WaitScope SignalScope FileKind
-    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadAnswer UnreadCount UnreadValues ChosenBy UnreadLog WhyPartial UnreadLockWaits UnplacedAnswer MissingRight QueryMemoryGap UnlistedQueryMemory UnlistedReservations ClosedSource ClosedSources ListedTables UnopenedTables OtherMember OtherMembers CostliestPart CallsWithoutEntry ActivityKey RequestCode CodeIdentity CodePhase NameLookup CodeContent ActivityScopeBasis BaselinePurpose BaselineReference CounterReading FailureKindsPart
+    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadAnswer UnreadCount UnreadValues ChosenBy UnreadLog WhyPartial UnreadLockWaits UnplacedAnswer HiddenStart MissingRight QueryMemoryGap UnlistedQueryMemory UnlistedReservations ClosedSource ClosedSources ListedTables UnopenedTables OtherMember OtherMembers CostliestPart CallsWithoutEntry ActivityKey RequestCode CodeIdentity CodePhase NameLookup CodeContent ActivityScopeBasis BaselinePurpose BaselineReference CounterReading FailureKindsPart
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
@@ -199,8 +199,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ActivityCaptureHeader DiagnosisRefusal DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
     DiagnosticLifecycle PagedCaptureHeader PagedSnapshotDescription
     DiagnosticRecoveryProof
-    CaseLink Contended EarlierTexts EndedCase KnownBy LongRequest LongRun LongRuns PausingRequest PollWatch RecordedCrowd RunKey SameWait SeenQueue ShortWaits SpokenFor StillRequest UnmeasuredWait UsualRun UsualRunOf WaitCrowd WaitHead WaitRecurrence WatchMark
-    EarlierIncident EndedStatement NotFollowed Recurrence StatementPause StatementRecurrence AnsweredPart AnsweredSession KeptAnswer
+    CaseLink Contended EarlierTexts EndedCase KnownBy LongRequest LongRun LongRuns PausingRequest PollWatch PollWatches RecordedCrowd RunKey SameWait SeenQueue ShortWaits SpokenFor StillRequest UnmeasuredWait UsualRun UsualRunOf WaitCrowd WaitHead WaitRecurrence WatchMark
+    EarlierIncident HiddenRun RunGap EndedStatement NotFollowed Recurrence StatementPause StatementRecurrence AnsweredPart AnsweredSession KeptAnswer
     QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry QueryIdGeneration IntervalRecording PartlyRecorded
     SampleHistoryHeader SnapshotCaptureHeader SourceReadHeader StateSnapshotDescription TelemetryCollection
     NativeRuntimePopulation NativeRuntimePopulationCatalog

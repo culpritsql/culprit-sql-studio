@@ -5,7 +5,7 @@ use crate::{
         capture::CatalogHeader,
         sql::{CatalogWindow, object_numbers},
     },
-    database_identity::{GovernanceProjection, acquisition::DatabaseAcquisition, profile},
+    database_identity::{GovernanceProjection, acquisition::DatabaseAcquisition, azure::AzureDatabase, profile},
     dataset::LocalResourceRead,
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     reads::{DatasetRead, Listed, PagedRead, PagesOfOneOwner},
@@ -15,13 +15,13 @@ use crate::{
     sql_parameter::limit_parameter,
 };
 use culprit_model::{
-    DatabaseIdentity, Engine, GrammarProfile, Result, SourceFailure,
+    Engine, GrammarProfile, Result, SourceFailure,
     catalog::MAX_CATALOG_EXPRESSION_BYTES,
     coverage::UnreadCount,
     error::{DeclaredRight, SourceRefusal},
     serialization::json_size,
 };
-use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope, SourcePartition};
+use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope};
 pub use object_list::ObjectsOf;
 use object_list::{ObjectList, kept_rows};
 use std::{convert::Infallible, time::Duration};
@@ -87,20 +87,13 @@ pub(crate) fn expression_limit(budget: &CollectionBudget) -> usize {
 }
 
 enum Authority {
-    Azure { database: DatabaseIdentity, physical: String, observed_from: String },
+    Azure { owner: AzureDatabase, observed_from: String },
     Local(Box<DatabaseAcquisition>),
 }
 impl Authority {
     fn initial(&self) -> Result<NativeReadContext> {
         match self {
-            Self::Azure { database, observed_from, .. } => Ok(NativeReadContext {
-                target: database.clone().into(),
-                partition: SourcePartition::Target,
-                observed_from: observed_from.clone(),
-                observed_until: observed_from.clone(),
-                // profile::identity only returns a primary with observed write authority.
-                database_writable: Some(true),
-            }),
+            Self::Azure { owner, observed_from } => owner.read_context(observed_from, observed_from),
             Self::Local(owner) => owner.owner(),
         }
     }
@@ -168,9 +161,9 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         }
         let profile = profile::observed_profile(io, GovernanceProjection::Identity).await?;
         let (authority, visible) = if profile.edition == ENGINE_EDITION_AZURE_SQL_DATABASE {
-            let (database, physical) = profile::identity(io, &self.host, self.port).await?;
+            let owner = AzureDatabase::read(io, &self.host, self.port).await?;
             let (observed_from, visible) = clock(io).await?;
-            (Authority::Azure { database, physical, observed_from }, visible)
+            (Authority::Azure { owner, observed_from }, visible)
         } else {
             let owner = DatabaseAcquisition::read_catalog(io, &self.host, self.port, profile.edition).await?;
             (Authority::Local(Box::new(owner)), clock(io).await?.1)
@@ -266,17 +259,17 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             Statements::One(room) => (room.is_cut_short(), None),
         };
         let (observed_until, execution, complete, visible) = match authority {
-            Authority::Azure { database, physical, .. } => {
-                let current = profile::identity(io, &self.host, self.port).await?;
-                if database != &current.0 || physical != &current.1 {
+            Authority::Azure { owner, observed_from } => {
+                if *owner != owner.recheck(io, &self.host, self.port).await? {
                     return Ok(SnapshotRecheck::changed());
                 }
                 let (at, visible) = clock(io).await?;
+                let context = owner.read_context(observed_from, &at)?;
                 if let Some(guard) = io.read_binding() {
-                    let context = NativeReadContext { observed_until: at.clone(), ..authority.initial()? };
                     guard.verify_final(&context, io.connection_generation())?;
                 }
-                (at, None, visible, visible)
+                // How often an index is used is counted by each copy for itself.
+                (at, (!owner.is_writable()).then(|| Box::new(context)), visible, visible)
             }
             Authority::Local(before) => {
                 let after = before.recheck(io, &self.host, self.port).await?;

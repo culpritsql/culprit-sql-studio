@@ -78,7 +78,7 @@ fn request(database: &str, query: Option<&str>, plan: Option<&'static str>, ran_
         partition: SourcePartition::Target,
         database_writable: Some(true),
         source: "activity".into(),
-        epoch: "started".into(),
+        epoch: Some("started".into()),
         original_observed_at: "2026-11-13T10:00:00Z".into(),
         original: RequestPoint {
             session_context: Some(Box::new(ActivitySessionContext {
@@ -158,13 +158,13 @@ fn a_request_that_began_after_the_read_was_not_seen_by_it() {
 fn a_native_wait_belongs_to_named_work_on_the_request_database_and_instance_only() {
     use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
     let mut focus = request("orders", Some("hash"), None, Some(50));
-    let instance = SharedResourceIdentity {
+    let member = Some(SharedResourceIdentity {
         engine: focus.target.engine(),
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("deployment"),
         native: NativeIdentity::new("first"),
-    };
-    focus.partition = SourcePartition::InstanceLocal { member: Some(instance), epoch: Some(focus.epoch.clone()) };
+    });
+    focus.partition = SourcePartition::InstanceLocal { member, epoch: focus.epoch.clone() };
     focus.original.wait = Some(crate::activity::ActivityWait {
         class: None,
         identified_resources: vec![],

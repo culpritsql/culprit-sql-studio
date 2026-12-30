@@ -13,8 +13,8 @@ use crate::{
     },
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
     reads::{
-        Asked, Cost, DatasetRead, DeclaredRecipe, Found, PointRead, Process, Proof, ReadId, ReadRow, Recipe, Repeats,
-        Saved, Shared, Texts, WithoutRights,
+        Asked, Cost, DatasetRead, DeclaredRecipe, Found, OnStandby, PointRead, Process, Proof, ReadId, ReadRow, Recipe,
+        Repeats, Saved, Shared, Texts, WithoutRights,
     },
     rights,
     row::{NativeRow, integer, invalid_data},
@@ -61,6 +61,7 @@ impl DeclaredRecipe for MemoryFailures {
         limit: CaptureLimit::Source(limits::memory_failure),
         cost: Cost::Unmeasured("only Azure SQL Database answers it"),
         repeats: Repeats::EverySeconds(300),
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {

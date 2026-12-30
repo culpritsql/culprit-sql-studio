@@ -12,7 +12,7 @@ use crate::operations::transactions::{MssqlCleanupHorizon, oldest_open_transacti
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Cost, DeclaredRecipe, Hidden, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+    Cost, DeclaredRecipe, Hidden, Lacking, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
 };
 use crate::resources::sample::{ResourcePoint, ResourceSample};
 use crate::rights;
@@ -23,7 +23,9 @@ use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::SqlServerSession;
 use crate::sources;
-use culprit_model::{ObservationBounds, SharedResourceKind, SourceFailure, StateSourceCoverage, locate_error};
+use culprit_model::{
+    NativeActivityIdentity, ObservationBounds, SharedResourceKind, SourceFailure, StateSourceCoverage, locate_error,
+};
 use culprit_model::{Result, Source};
 use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
 use culprit_protocol::{
@@ -65,6 +67,7 @@ impl DeclaredRecipe for Cleanup {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -78,9 +81,11 @@ impl DeclaredRecipe for Cleanup {
     };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
-        use crate::row::{NativeRow, Val};
+        use crate::row::{NativeRow, Val, replace};
+        // Open for half an hour, so it opens an incident.
+        let began = ("transaction_generation", Val::Text("2020-01-01T07:30:00.1533333".into()));
         vec![vec![
-            (&[open_transactions::OLDEST], vec![open_transactions::fixture::row()]),
+            (&[open_transactions::OLDEST], vec![replace(&open_transactions::fixture::row(), &[began])]),
             (&[version_store::SQL], vec![version_store::fixture::row()]),
             (&[persistent::LAYOUT], vec![persistent::fixture::layout(3, 16, 1, 1)]),
             (&["is_accelerated_database_recovery_on AS int) AS adr"], vec![NativeRow::of(&[("adr", Val::Int(1))])]),
@@ -345,7 +350,7 @@ impl FrozenDeclaration for Capture {
         if let Some(approval) = &self.profile {
             approval.check_release(context.activity.edition, context.activity.major)?;
             approval.guard().bind_server(
-                &context.database_read(&context.activity.at)?,
+                &context.sessions_read(&context.activity.at)?,
                 context.unplaced().as_ref(),
                 context.connection_generation(),
             )?;
@@ -376,7 +381,10 @@ impl FrozenDeclaration for Capture {
         if ObservationBounds::new(&context.activity.at, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let read = CleanupRead { context: context.database_read(&until)?, sources, observations: records };
+        let saved = context.sessions_read(&until)?;
+        let hidden = context.hides(&context, &sessions(&records), &saved.partition)?;
+        let sources = sources.into_iter().map(|source| hidden.mark(source)).collect();
+        let read = CleanupRead { context: saved, sources, observations: records };
         self.observed = Some((context, until));
         Ok(read)
     }
@@ -398,7 +406,7 @@ impl FrozenDeclaration for Capture {
         }
         if let Some(profile) = &self.profile {
             profile.guard().verify_server(
-                &original.database_read(&after.activity.at)?,
+                &original.sessions_read(&after.activity.at)?,
                 after.unplaced().as_ref(),
                 after.connection_generation(),
             )?;
@@ -406,7 +414,16 @@ impl FrozenDeclaration for Capture {
         Ok(true)
     }
 }
-/// Nothing says that a later read reaches the same process, so no incident follows one of its sessions.
+/// The sessions that have the oldest transactions open.
+fn sessions(rows: &[CleanupRow]) -> Vec<&NativeActivityIdentity> {
+    let horizons =
+        rows.iter().filter_map(|row| if let CleanupRow::Horizon(horizon) = row { Some(horizon) } else { None });
+    let holders = horizons.flat_map(|horizon| [&horizon.oldest_confirmed, &horizon.oldest_unattributed_versioning]);
+    holders.flatten().map(|holder| &holder.session).collect()
+}
+
+/// It says what held back the cleanup at that time. Whether an incident can follow the session of it is for
+/// [`crate::dataset::IncidentFamily::qualify`].
 fn is_known_by_its_database(target: &CollectionTarget, partition: &SourcePartition) -> bool {
     let is_named_so = *partition == SourcePartition::Target
         || partition.hidden_part() == Some(culprit_protocol::collector_fleet::MissingIdentity::Epoch);

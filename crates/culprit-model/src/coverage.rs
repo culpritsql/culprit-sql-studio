@@ -759,6 +759,38 @@ impl UnreadCount {
     }
 }
 
+/// A server that hides when it was started, and names itself. An engine says this only where the name stands for one
+/// server alone, and where the key of a session never comes back there, also after a restart. So a session can be followed,
+/// and only what has no such key can be of another run.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct HiddenStart {
+    /// What the server hides, and the right that shows it.
+    pub answer: UnplacedAnswer,
+    /// The server was already running at this time, by its own clock, because a session of the read has been there since
+    /// then. `None` if none of them shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ran_since: Option<UtcInstant>,
+}
+
+impl HiddenStart {
+    /// Whether the server that was read is certainly the same run as the one that was read at `before`.
+    pub fn ran_through_since(&self, before: &UtcInstant) -> bool {
+        self.ran_since.as_ref().is_some_and(|since| since < before)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.answer.is_valid() && self.answer.right.is_some()
+    }
+
+    pub fn message(&self) -> crate::i18n::Message {
+        let permission = self.answer.right.as_deref().unwrap_or(&self.answer.missing);
+        crate::message!("collection.hidden_start", permission = permission)
+    }
+}
+
 /// How many entries of a list one capture read, when it takes the ones that cost the server the most first.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -1251,7 +1283,9 @@ impl MissingRight {
     /// `None` if the right isn't known. Whoever shows the source has words for that.
     fn message(&self) -> Option<crate::i18n::Message> {
         match self {
-            Self::Named { rights } => Some(SourceRefusal::MissingRight { rights: rights.clone() }.message()),
+            Self::Named { rights } => {
+                Some(SourceRefusal::MissingRight { rights: rights.clone(), every_read_asks: None }.message())
+            }
             Self::NotKnown => None,
         }
     }
@@ -1291,7 +1325,7 @@ impl SourceFailure {
     pub fn of(error: &Error, rights: &[impl Display]) -> Self {
         let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
         match refusal {
-            Some(SourceRefusal::MissingRight { rights }) => {
+            Some(SourceRefusal::MissingRight { rights, .. }) => {
                 Self { missing_right: Some(MissingRight::Named { rights: rights.clone() }), ..error.code.into() }
             }
             None if error.is_about_a_right() => Self::missing(rights),
@@ -1418,6 +1452,11 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unplaced: Option<UnplacedAnswer>,
+    /// Set when the server hides when it was started, and its sessions can still be followed from one read to the next. All
+    /// rows are there, unlike with `unplaced`. It's rare, so it doesn't make every value larger that holds a coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden_start: Option<Box<HiddenStart>>,
     /// Why nobody knows for whom some of the sessions wait that wait for a lock: one reason for each question without an
     /// answer. The other rows are complete.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1472,6 +1511,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub only_writer: bool,
+    /// Set when the connection asks for a read-only replica, and the server gave it the copy that takes the writes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub not_a_replica: bool,
     /// Set when a list that was read in several parts lacks tables, or has some that were gone at its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1503,6 +1546,10 @@ impl StateSourceCoverage {
 
     pub fn from_only_writer(self, only_writer: bool) -> Self {
         Self { only_writer, ..self }
+    }
+
+    pub fn with_not_a_replica(self, not_a_replica: bool) -> Self {
+        Self { not_a_replica, ..self }
     }
 
     /// What the source did deliver stays.
@@ -1551,6 +1598,28 @@ impl StateSourceCoverage {
     /// Every row is there, but nobody knows which run of the server they are from. So the source is partial.
     pub fn with_unplaced(self, unplaced: Option<UnplacedAnswer>) -> Self {
         Self { unplaced, ..self }
+    }
+
+    /// The same source if the server hides which run of it answered. Its rows count for their own time, and nobody can
+    /// compare them with another answer. So it isn't complete, and it says what is hidden.
+    pub fn of_unknown_run(mut self, hidden: Option<&UnplacedAnswer>) -> Self {
+        let answered = matches!(self.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
+        if let Some(hidden) = hidden.filter(|_| answered) {
+            self.state = SourceState::Partial;
+            self.complete_scope = false;
+            self.unplaced = Some(hidden.clone());
+        }
+        self
+    }
+
+    /// Every row is there. Only the start of the server isn't, see [`HiddenStart`].
+    pub fn with_hidden_start(self, hidden_start: Option<HiddenStart>) -> Self {
+        Self { hidden_start: hidden_start.map(Box::new), ..self }
+    }
+
+    /// What the server didn't say about who it is or which run of it answered.
+    pub fn hidden_from(&self) -> Option<&UnplacedAnswer> {
+        self.unplaced.as_ref().or(self.hidden_start.as_ref().map(|start| &start.answer))
     }
 
     /// Every session is there, only the start of its wait isn't.
@@ -1720,6 +1789,7 @@ impl StateSourceCoverage {
         let texts = texts.map(|unread| unread.message(crate::message!("collection.unread_texts")));
         let index_use = self.unread_use_message();
         let unplaced = self.unplaced.as_ref().map(UnplacedAnswer::message);
+        let unplaced = unplaced.or_else(|| self.hidden_start.as_deref().map(HiddenStart::message));
         let placed = self.unplaced.as_ref().is_none_or(|answer| answer.right.is_none());
         // Rows of an unknown server already say which right would show it.
         let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
@@ -1727,6 +1797,7 @@ impl StateSourceCoverage {
             self.unproven_right.as_deref().map(|right| closed::not_proven(right, self.source.as_str().into()));
         let counts = self.unread_counts_message();
         let late = self.not_in_time_message();
+        let another_copy = self.not_a_replica.then(|| crate::message!("collection.not_a_replica"));
         let values = self.unread_values.as_ref().map(|values| values.message(&self.source));
         let of_sessions = [waits, blockers, transactions, applications, memory, texts, index_use, unplaced];
         let of_rows = [
@@ -1745,7 +1816,7 @@ impl StateSourceCoverage {
             unproven,
             late,
         ];
-        let known = of_rows.into_iter().chain(of_sessions);
+        let known = [another_copy].into_iter().chain(of_rows).chain(of_sessions);
         let messages = known.flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
@@ -1853,6 +1924,7 @@ impl StateSourceCoverage {
             unread_log: None,
             unread_lock_waits: None,
             unplaced: None,
+            hidden_start: None,
             unread_blockers: Vec::new(),
             unread_transactions: None,
             unread_client_waits: None,
@@ -1865,6 +1937,7 @@ impl StateSourceCoverage {
             server_started_at: None,
             all_rows: None,
             only_writer: false,
+            not_a_replica: false,
             tables: None,
             unopened_tables: None,
             other_members: None,
@@ -1941,6 +2014,10 @@ impl StateSourceCoverage {
                 .as_ref()
                 .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
             && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
+            && self
+                .hidden_start
+                .as_ref()
+                .is_none_or(|start| self.unplaced.is_none() && self.server_started_at.is_none() && start.is_valid())
             && [&self.unread_transactions, &self.unread_client_waits, &self.unread_texts, &self.unread_use]
                 .into_iter()
                 .flatten()
@@ -2048,6 +2125,48 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_start_leaves_the_rows_whole_and_says_which_right_shows_it() {
+        let whole = || StateSourceCoverage::observed("fixture".into(), 2, true);
+        let at = |minute| UtcInstant::parse(&format!("2026-12-30T10:{minute:02}:00Z")).unwrap();
+        let answer = UnplacedAnswer::new("started_at", Some("A product")).needs("SEE THE START");
+        let start = HiddenStart { answer: answer.clone(), ran_since: Some(at(5)) };
+        let hidden = whole().with_hidden_start(Some(start.clone()));
+        assert!(hidden.is_valid());
+        assert_eq!((hidden.state, hidden.complete_scope), (SourceState::Collected, true));
+        assert!(hidden.missing_rows_message().unwrap().render().contains("SEE THE START"));
+        assert_eq!(hidden.hidden_from(), Some(&answer));
+        assert_eq!((whole().hidden_from(), whole().missing_rows_message()), (None, None));
+
+        assert!(start.ran_through_since(&at(6)));
+        assert!(!start.ran_through_since(&at(5)) && !start.ran_through_since(&at(4)));
+        assert!(!HiddenStart { ran_since: None, ..start.clone() }.ran_through_since(&at(6)));
+
+        let nameless = HiddenStart { answer: UnplacedAnswer::new("started_at", None), ran_since: None };
+        assert!(!whole().with_hidden_start(Some(nameless)).is_valid(), "nobody could do anything about it");
+        assert!(!hidden.clone().with_server_start(Some(at(1))).is_valid(), "it isn't hidden then");
+        assert!(!hidden.with_unplaced(Some(answer)).is_valid(), "one of the two says it");
+    }
+
+    #[test]
+    fn an_answer_of_an_unknown_run_isnt_complete_and_names_what_is_hidden() {
+        let hidden = UnplacedAnswer::new("started_at", Some("A product")).needs("SEE THE START");
+        let of_unknown_run = |source: StateSourceCoverage| source.of_unknown_run(Some(&hidden));
+        for (rows, complete) in [(2, true), (0, true), (2, false)] {
+            let whole = StateSourceCoverage::observed("fixture".into(), rows, complete);
+            let source = of_unknown_run(whole.clone());
+            assert!(source.is_valid(), "{source:?}");
+            assert_eq!((source.state, source.complete_scope), (SourceState::Partial, false));
+            assert_eq!((source.records, source.hidden_from()), (rows, Some(&hidden)));
+            assert_eq!(whole.clone().of_unknown_run(None), whole);
+        }
+        let denied = StateSourceCoverage::unavailable("fixture".into(), crate::ErrorCode::PermissionDenied, None);
+        let irrelevant = StateSourceCoverage::not_applicable("fixture".into());
+        for nothing in [denied, irrelevant] {
+            assert_eq!(of_unknown_run(nothing.clone()), nothing, "it has no rows that could be of another run");
+        }
+    }
+
+    #[test]
     fn rows_without_a_value_say_how_many_and_why() {
         let source = StateSourceCoverage::collected("sequences".into(), 9);
         let without = |locked, no_room, too_many| {
@@ -2131,7 +2250,9 @@ mod tests {
             assert_eq!(outcome.reason_text().unwrap(), words);
             // A right that the login lacks is another reason, and doesn't take the place of this one.
             let failure = SourceFailure::missing(&["SEE STATE"]);
-            let hidden = SourceRefusal::MissingRight { rights: vec!["SEE STATE".into()] }.message().render();
+            let hidden = SourceRefusal::MissingRight { rights: vec!["SEE STATE".into()], every_read_asks: None }
+                .message()
+                .render();
             let outcome = read_outcome(&first.with_failure(Some(failure)), rows as usize, true).unwrap();
             let said = outcome.reason_text().unwrap();
             assert!(said.contains(words) && said.contains(&*hidden), "{said}");
@@ -2367,7 +2488,7 @@ mod tests {
     #[test]
     fn a_source_says_which_right_its_reader_lacks_with_rows_and_without() {
         let hidden = SourceFailure::missing(&["SEE STATE"]);
-        let words = SourceRefusal::MissingRight { rights: vec!["SEE STATE".into()] }.message();
+        let words = SourceRefusal::MissingRight { rights: vec!["SEE STATE".into()], every_read_asks: None }.message();
         let stopped = Some(CollectionStop::SourceUnavailable);
         let unread = StateSourceCoverage::unavailable("sessions".into(), hidden.clone(), stopped);
         let partial = StateSourceCoverage::observed("sessions".into(), 1, false).with_failure(Some(hidden.clone()));

@@ -29,6 +29,7 @@ pub(crate) fn incident(signal: Signal) -> HistoryOf<Episode> {
         measurement_scope: MeasurementScope::Server,
         native_epoch: None,
         only_writer: false,
+        hidden_start: None,
     };
     EpisodeHistory::start(scope, signal, at(0), evidence("first")).unwrap()
 }

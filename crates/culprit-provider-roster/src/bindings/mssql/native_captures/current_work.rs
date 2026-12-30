@@ -153,10 +153,9 @@ fn request_focus(captured: &Captured, session: &NativeActivityIdentity) -> Resul
         source: source.source.clone(),
         database_writable: context.database_writable,
         parent: captured.reference(*ordinal)?,
-        epoch: native
-            .epoch
-            .clone()
-            .ok_or_else(|| culprit_model::error::Error::invalid("native Activity epoch absent"))?,
+        epoch: Some(
+            native.epoch.clone().ok_or_else(|| culprit_model::error::Error::invalid("native Activity epoch absent"))?,
+        ),
         original_observed_at: native.at.clone(),
         statement_identity: row.statement_identity.clone(),
         original: (**row).clone(),

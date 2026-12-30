@@ -141,7 +141,7 @@ impl RecipeSelection for RecipeSelector {
                 RecipeCostScope::RecordedExecution(original) => {
                     RecordedExecutionFocus::selector_for_scope(original).as_ref() == Some(self)
                 }
-                _ if scope.native_epoch().is_none() || !scope.partition().is_qualified() => false,
+                _ if !scope.names_its_server() => false,
                 RecipeCostScope::Activity(_) => !matches!(self, Self::Collection(_)),
                 RecipeCostScope::SharedResource { .. } => self.permits_shared_execution(),
                 RecipeCostScope::NativeRead(execution) => self.matches_execution(execution),

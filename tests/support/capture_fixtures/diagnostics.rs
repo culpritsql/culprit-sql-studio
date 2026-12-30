@@ -142,7 +142,7 @@ fn diagnostic_evidence_partition(
         input: parent.clone(),
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![revision.episode.clone()],

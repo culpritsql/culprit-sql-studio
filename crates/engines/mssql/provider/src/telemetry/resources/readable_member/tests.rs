@@ -10,7 +10,10 @@ use culprit_model::{
     ErrorCode, MeasurementScope,
     resources::{DataIoAccounting, ResourceLimitBasis},
 };
-use culprit_mssql_knowledge::resources::readable_history::MssqlReadableResourceLimitation;
+use culprit_mssql_knowledge::{
+    activity::reads::held::database_context::fixture::epoch_fields,
+    resources::readable_history::MssqlReadableResourceLimitation,
+};
 use culprit_protocol::SourcePartition;
 
 fn scripted_reader(replies: Vec<ReadResult<Vec<Rec>>>) -> fixtures::Reader {
@@ -107,6 +110,32 @@ async fn non_hyperscale_readers_keep_current_member_unknown_and_never_turn_pid_o
     let _ = source.close().await;
 }
 
+/// The history doesn't say which copy it is from. So it costs nothing that a pool hides when this one was started.
+#[tokio::test]
+async fn a_readonly_copy_that_hides_its_start_still_answers_and_one_without_a_name_says_what_is_missing() {
+    let without = |fields: &[(&'static str, Val)]| {
+        let mut data = replies(1);
+        for index in [2, 4, 6, 7] {
+            data[index].as_mut().unwrap()[0] = replace(&data[index].as_ref().unwrap()[0], fields);
+        }
+        data
+    };
+    let mut source = scripted_reader(without(&epoch_fields(false)));
+    let ResourceHistoryInventory::Readable(history) = source.observe().await.unwrap().inventory else {
+        panic!("expected readable resource history")
+    };
+    assert!(matches!(
+        history.current_reader.partition,
+        SourcePartition::InstanceLocal { member: Some(_), epoch: None }
+    ));
+    assert_eq!(page(&mut source).await.unwrap().len(), 2);
+    assert!(source.recheck().await.unwrap());
+
+    let nameless: Vec<_> = epoch_fields(false).into_iter().chain([("replica_id", Val::Null)]).collect();
+    let refused = scripted_reader(without(&nameless)).observe().await.err().expect("it could be any copy");
+    assert!(refused.message.contains("ReplicaID"), "{refused:?}");
+}
+
 #[tokio::test]
 async fn initial_and_paired_native_role_process_member_and_database_changes_refuse_the_same_held_read() {
     for index in [2, 4, 6, 7] {
@@ -143,13 +172,14 @@ async fn initial_and_paired_native_role_process_member_and_database_changes_refu
 }
 
 #[tokio::test]
-async fn unknown_epoch_role_or_foreign_page_profile_does_not_gain_history_authority() {
+async fn a_nameless_copy_without_a_start_an_unknown_role_or_a_foreign_page_profile_gains_no_history_authority() {
     for changes in [
         vec![
             ("local_epoch_visible", Val::Bool(false)),
             ("local_started_ticks", Val::Null),
             ("local_now_ticks", Val::Null),
             ("local_started_without_offset", Val::Null),
+            ("replica_id", Val::Null),
         ],
         vec![("updateability", Val::Null)],
     ] {

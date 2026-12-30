@@ -6,7 +6,8 @@ use culprit_model::{
     serialization::json_size,
 };
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, MAX_DIAGNOSTIC_EPISODES, collector_diagnostics::forget_oldest,
+    CollectionBudget, CollectionSubject, MAX_DIAGNOSTIC_EPISODES, blocking::MAX_WATCHES_BYTES,
+    collector_diagnostics::forget_oldest,
 };
 use std::cmp::Reverse;
 
@@ -49,8 +50,9 @@ fn diagnostic_request(
 }
 
 /// So much of the state belongs to what the polls remember, also when they remember less. That grows with a sample, and
-/// a state full of incidents would otherwise refuse the whole sample for it.
-pub(super) const MEMORY_BYTES: i64 = 256 * 1024;
+/// a state full of incidents would otherwise refuse the whole sample for it. The polls of all servers take the most.
+pub(super) const MEMORY_BYTES: i64 = 512 * 1024;
+const _: () = assert!(MAX_WATCHES_BYTES as i64 + 128 * 1024 <= MEMORY_BYTES);
 
 /// Incidents that may go leave until the state and the step fit. If they still don't, the steps are named that have to
 /// give way so that all others can be saved. No active incident ends for the lack of room.
@@ -239,14 +241,14 @@ pub(super) fn checkpoint_parts(
         input: checkpoint.input.clone(),
         part: part as u32,
         parts: MAX_DIAGNOSTIC_EPISODES as u32,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![],
     };
     let mut parts = Vec::new();
     let mut part = DiagnosticCheckpointPart {
-        watch: checkpoint.watch.clone(),
+        watches: checkpoint.watches.clone(),
         ended: checkpoint.ended.clone(),
         recorded: checkpoint.recorded.clone(),
         ..empty(0)

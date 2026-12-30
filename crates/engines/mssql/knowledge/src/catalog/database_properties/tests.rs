@@ -18,6 +18,14 @@ fn catalog_read_only_and_connected_updateability_are_independent_and_native_text
     assert!(point.is_valid());
     assert_eq!(point.catalog_read_only, Some(false));
     assert_eq!(point.writable(), Some(false));
+    assert!(point.is_readable_replica());
+    for (catalog_read_only, updateability) in
+        [(Some(true), "READ_ONLY"), (None, "READ_ONLY"), (Some(false), "READ_WRITE")]
+    {
+        let updateability = Some(updateability.to_owned());
+        let other = DatabasePropertiesObservation { catalog_read_only, updateability, ..point.clone() };
+        assert!(!other.is_readable_replica(), "{catalog_read_only:?}");
+    }
     point.catalog_state.code = Some(255);
     assert_eq!(point.catalog_state.description.as_deref(), Some("ONLINE"));
     assert_eq!(point.state(DatabasePropertyCodeKind::CatalogState), None);

@@ -57,7 +57,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
                 shared_execution: true,
                 whole_poll: Some(WholePoll::Latest),
             },
-            missing_right: None,
+            missing_right: Some(|| message!("view.page_waits.missing_right")),
         },
         MssqlFocusedRecipeKind::PageWaitTasks => FocusedRules {
             dataset: MssqlDataset::PageWaitTargets,
@@ -77,7 +77,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
                 shared_execution: false,
                 whole_poll: None,
             },
-            missing_right: None,
+            missing_right: Some(|| message!("view.page_writers.missing_right")),
         },
         MssqlFocusedRecipeKind::PageTaskHolders => FocusedRules {
             dataset: MssqlDataset::PageTaskHolders,
@@ -97,7 +97,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
                 shared_execution: false,
                 whole_poll: Some(WholePoll::Latest),
             },
-            missing_right: None,
+            missing_right: Some(|| message!("view.blocking_statements.missing_right")),
         },
         MssqlFocusedRecipeKind::RequestMemory => FocusedRules {
             dataset: MssqlDataset::CurrentRequestMemory,
@@ -107,7 +107,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
                 shared_execution: false,
                 whole_poll: Some(WholePoll::Latest),
             },
-            missing_right: None,
+            missing_right: Some(|| message!("view.request_memory.missing_right")),
         },
         MssqlFocusedRecipeKind::CompilationAdmission => FocusedRules {
             dataset: MssqlDataset::CompilerAdmission,
@@ -117,7 +117,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
                 shared_execution: true,
                 whole_poll: Some(WholePoll::Latest),
             },
-            missing_right: None,
+            missing_right: Some(|| message!("view.compiler_admission.missing_right")),
         },
         MssqlFocusedRecipeKind::CacheEntryMemory => FocusedRules {
             dataset: MssqlDataset::CacheEntryMemory,

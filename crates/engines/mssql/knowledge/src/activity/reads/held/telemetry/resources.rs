@@ -94,7 +94,7 @@ impl HeldRequest for TaskSpaceRequest {
         let snapshot = captured.snapshot;
         let context = NativeReadContext {
             target: captured.context.activity.database.clone().into(),
-            partition: captured.context.source_partition()?,
+            partition: captured.partition,
             observed_from: snapshot.observed_from.clone(),
             observed_until: snapshot.observed_until.clone(),
             database_writable: captured.context.activity.writable,
@@ -107,6 +107,7 @@ impl HeldRequest for TaskSpaceRequest {
             TaskSpaceRead {
                 context,
                 snapshot,
+                hidden: captured.hidden,
                 unread_counts: captured.unread_counts,
                 part: if captured.limited {
                     Some(SourcePart::FirstRows { of: None })
@@ -154,12 +155,14 @@ impl HeldRequest for GrantRequest {
             observed_from,
             observed_until: captured.context.at,
         };
+        let hidden = captured.owner.hides(&captured.owner, &[], &context.partition)?;
         let output_context = self.0.as_ref().is_some_and(|lookup| lookup.execution.is_some()).then(|| context.clone());
         let proof = GrantProof { owner: captured.owner, output_context };
         Ok((
             GrantRead {
                 context,
                 complete_scope: captured.complete_scope,
+                hidden,
                 participants,
                 choice: captured.choice,
                 grants: captured.observations,

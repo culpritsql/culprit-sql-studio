@@ -466,7 +466,7 @@ async fn retain_focused_parent_on(
         source: focus.source.clone(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-            epoch: Some(focus.epoch.clone()),
+            epoch: focus.epoch.clone(),
             database_writable: focus.database_writable,
             observed_from: focus.original_observed_at.clone(),
             observed_until: focus.original_observed_at.clone(),

@@ -512,6 +512,8 @@ fn export_protocol_declarations() {
     crate::archive_metrics::ArchiveRootRead::export(&config).unwrap();
     crate::archive_metrics::DamagedRows::export(&config).unwrap();
     diagnostic_revision::EarlierIncident::export(&config).unwrap();
+    diagnostic_revision::HiddenRun::export(&config).unwrap();
+    diagnostic_revision::RunGap::export(&config).unwrap();
     diagnostic_revision::AnsweredPart::export(&config).unwrap();
     diagnostic_revision::AnsweredSession::export(&config).unwrap();
     diagnostic_revision::KeptAnswer::export(&config).unwrap();
@@ -876,6 +878,7 @@ fn export_protocol_declarations() {
     blocking::LongRuns::export(&config).unwrap();
     blocking::PausingRequest::export(&config).unwrap();
     blocking::PollWatch::export(&config).unwrap();
+    blocking::PollWatches::export(&config).unwrap();
     blocking::RecordedCrowd::export(&config).unwrap();
     blocking::ShortWaits::export(&config).unwrap();
     blocking::SpokenFor::export(&config).unwrap();

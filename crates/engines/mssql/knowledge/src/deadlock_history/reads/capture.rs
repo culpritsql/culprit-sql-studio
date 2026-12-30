@@ -2,7 +2,7 @@
 use super::{ConfiguredDatabaseSession, continued::Limits, native, native::Covered, system_health};
 use crate::{
     activity::profile::ActivityReadApproval,
-    database_identity::profile,
+    database_identity::{azure::AzureDatabase, profile},
     deadlock_history::DeadlockHistoryHeader,
     reads::DeclaredRecipe,
     resources::reads::{admission::admit_resources, instance_admission::admit_instance_resources},
@@ -84,7 +84,7 @@ pub struct EventRead<R> {
     offset: usize,
 }
 enum EventOwner {
-    Database { physical: String, session: Option<ConfiguredDatabaseSession> },
+    Database { owner: AzureDatabase, session: Option<ConfiguredDatabaseSession> },
     Instance { instance: Box<crate::instance::Context>, target: system_health::ConfiguredTarget },
 }
 
@@ -172,10 +172,10 @@ impl<R: SqlServerSession> EventRead<R> {
         let (from, until) = self.request.bounds;
         let deadlocks = self.request.budget.max_snapshot_rows as usize;
         let covered = match self.owner.as_mut().ok_or_else(invalid_data)? {
-            EventOwner::Database { physical, session: Some(session) } => {
+            EventOwner::Database { owner, session: Some(session) } => {
                 admit_resources(&mut self.io).await.map_err(ReadError::into_error)?;
                 session
-                    .events(&mut self.io, physical, &from.to_rfc3339(), &until.to_rfc3339())
+                    .events(&mut self.io, owner.physical()?, &from.to_rfc3339(), &until.to_rfc3339())
                     .await
                     .map_err(|failure| failure.error)?
             }
@@ -240,34 +240,19 @@ impl<R: SqlServerSession> EventRead<R> {
             CollectionSubject::Database => {
                 profile::ensure_offered(&mut self.io, super::database::DatabaseDeadlocks::RECIPE.editions).await?;
                 self.check_platform(5, 12)?;
-                let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
+                let owner = AzureDatabase::read(&mut self.io, &self.host, self.port).await?;
                 let at = self
-                    .database_clock(&database.database)
+                    .database_clock(&owner.database().database)
                     .await?
                     .ok_or_else(|| CollectionStop::SourceChanged.error())?;
-                let target: CollectionTarget = database.into();
+                let context = owner.read_context(&at, &at)?;
                 if let Some(profile) = self.profile() {
-                    profile.bind_native(
-                        &NativeReadContext {
-                            target: target.clone(),
-                            partition: SourcePartition::Target,
-                            observed_from: at.clone(),
-                            observed_until: at.clone(),
-                            database_writable: Some(true),
-                        },
-                        self.io.connection_generation(),
-                    )?;
+                    profile.bind_native(&context, self.io.connection_generation())?;
                 }
+                let NativeReadContext { target, partition, .. } = context;
                 let session = ConfiguredDatabaseSession::probe(&mut self.io).await?;
                 let unavailable_error = session.is_none().then_some(culprit_model::ErrorCode::Unsupported);
-                (
-                    target,
-                    SourcePartition::Target,
-                    at.clone(),
-                    at,
-                    unavailable_error,
-                    EventOwner::Database { physical, session },
-                )
+                (target, partition, at.clone(), at, unavailable_error, EventOwner::Database { owner, session })
             }
             CollectionSubject::Shared { .. } => {
                 let (instance, initial_at) = crate::instance::read(&mut self.io).await?;
@@ -354,32 +339,23 @@ impl<R: SqlServerSession> EventRead<R> {
             profile.check_connection(self.io.connection_generation())?;
         }
         let database_owner = match self.owner.as_ref().ok_or_else(invalid_data)? {
-            EventOwner::Database { physical, session } => Some((physical.clone(), session.is_some())),
+            EventOwner::Database { owner, session } => Some((owner.clone(), session.is_some())),
             EventOwner::Instance { .. } => None,
         };
         if let Some((expected, configured)) = database_owner {
-            let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
-            if expected != physical
-                || self.description.as_ref().is_none_or(|description| description.target.database() != Some(&database))
-            {
+            if expected != expected.recheck(&mut self.io, &self.host, self.port).await? {
                 return Ok(false);
             }
             if let Some(profile) = self.profile().cloned() {
-                let Some(final_at) = self.database_clock(&database.database).await? else { return Ok(false) };
+                let Some(final_at) = self.database_clock(&expected.database().database).await? else {
+                    return Ok(false);
+                };
                 let initial_at = self.initial_at.as_ref().ok_or_else(invalid_data)?;
                 if ObservationBounds::new(initial_at, &final_at).is_none() {
                     return Ok(false);
                 }
-                profile.verify_final(
-                    &NativeReadContext {
-                        target: database.clone().into(),
-                        partition: SourcePartition::Target,
-                        observed_from: initial_at.clone(),
-                        observed_until: final_at,
-                        database_writable: Some(true),
-                    },
-                    self.io.connection_generation(),
-                )?;
+                profile
+                    .verify_final(&expected.read_context(initial_at, &final_at)?, self.io.connection_generation())?;
             }
             if !configured {
                 let current_session = ConfiguredDatabaseSession::probe(&mut self.io).await?;

@@ -16,8 +16,8 @@ use crate::{
     capture_recipes::{CaptureLimit, limits},
     dataset::DatabaseAnalysis,
     reads::{
-        Asked, Cost, DatasetRead, DeclaredRecipe, Found, PointRead, Process, Proof, ReadId, ReadRow, Recipe, Repeats,
-        Saved, WithoutRights,
+        Asked, Cost, DatasetRead, DeclaredRecipe, Found, OnStandby, PointRead, Process, Proof, ReadId, ReadRow, Recipe,
+        Repeats, Saved, WithoutRights,
     },
     rights,
     safety::{Admission, DeclaredSql, Owner},
@@ -184,6 +184,7 @@ impl DeclaredRecipe for MissingIndexes {
         limit: CaptureLimit::Source(limits::catalog),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

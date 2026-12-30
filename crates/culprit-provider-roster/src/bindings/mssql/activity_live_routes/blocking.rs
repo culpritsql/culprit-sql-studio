@@ -185,7 +185,7 @@ async fn chain_of(sessions: Vec<NativeRow>) -> (ActivityRequestFocus, AskedChain
         partition: description.partition.clone(),
         database_writable: snapshot.database_writable,
         source: description.source.clone(),
-        epoch: snapshot.epoch.clone().unwrap(),
+        epoch: snapshot.epoch.clone(),
         original_observed_at: snapshot.at.clone(),
         statement_identity: current.statement_identity.clone(),
         original: current,
@@ -356,14 +356,12 @@ async fn bound_missing_or_changed_blocking_participant_and_unverified_owner_keep
 #[tokio::test]
 async fn bound_blocking_refuses_unknown_role_prelogin_origin_and_foreign_target_before_or_during_read() {
     let original = blocking_focus().await;
-    for role in [None, Some(false)] {
-        let mut wrong = original.clone();
-        wrong.database_writable = role;
-        let request = blocking_request(wrong, CollectionBudget::default());
-        let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-        assert!(MssqlBinding::bind(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
-        assert!(trace.calls().is_empty());
-    }
+    let mut without_role = original.clone();
+    without_role.database_writable = None;
+    let request = blocking_request(without_role, CollectionBudget::default());
+    let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
+    assert!(MssqlBinding::bind(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
+    assert!(trace.calls().is_empty());
     let mut prelogin = original.clone();
     prelogin.original.session_context = Some(Box::new(ActivitySessionContext {
         lifecycle: SessionLifecycle::PoolResetPrelogin,

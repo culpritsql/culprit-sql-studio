@@ -3,10 +3,10 @@ use super::*;
 use crate::activity::reads::held::database_context::fixture::row;
 use crate::instance::fixture::{epoch, metadata};
 use crate::row::{Val, replace};
-use crate::session::scripted::FakeRead;
+use crate::session::scripted::{FakeRead, refusal};
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::{Error, ErrorCode};
+use culprit_model::{Error, ErrorCode, error::SourceRefusal};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 #[tokio::test]
@@ -25,6 +25,35 @@ async fn a_backwards_observation_clock_or_changed_transport_cannot_finish_the_so
     reader.generation = 2;
     let after = before.recheck(&mut reader, "fixture.invalid", 1433).await.unwrap();
     assert_eq!(CollectionStop::from_error(&before.completed(&after).unwrap_err()), CollectionStop::SourceChanged);
+}
+
+/// Every read of Azure SQL Database begins with one of these two statements.
+#[tokio::test]
+async fn a_server_that_refuses_the_first_view_is_told_with_its_right_and_with_what_stays_unread() {
+    for (code, number) in [(ErrorCode::PermissionDenied, 300), (ErrorCode::PermissionDenied, 262)] {
+        let denied = || Err(refusal(code, number));
+        let mut of_server = FakeRead::new(vec![Ok(vec![azure_platform()]), denied()]);
+        let mut of_database = FakeRead::new(vec![denied()]);
+        for error in [
+            Context::read(&mut of_server, "fixture.invalid", 1433).await.err().unwrap(),
+            crate::database_identity::read_azure(&mut of_database).await.unwrap_err(),
+        ] {
+            let diagnostic = error.diagnostic().unwrap();
+            let Some(SourceRefusal::MissingRight { rights, every_read_asks }) = &diagnostic.refusal else {
+                panic!("{error:?}")
+            };
+            assert_eq!(every_read_asks.as_deref(), Some("sys.dm_user_db_resource_governance"));
+            let named = ["VIEW DATABASE STATE (Azure SQL", "##MS_ServerStateReader## (Azure SQL elastic pool, Basic"];
+            assert!(rights.len() == 2 && rights.iter().zip(named).all(|(right, name)| right.starts_with(name)));
+            assert_ne!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+            let said = error.to_string();
+            assert!(said.contains("nothing can be collected here"), "{said}");
+            assert!(diagnostic.native_code().is_some(), "the number of the server's own error stays");
+        }
+    }
+    let mut busy = FakeRead::new(vec![Err(refusal(ErrorCode::QueryFailed, 1205))]);
+    let error = crate::database_identity::read_azure(&mut busy).await.unwrap_err();
+    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref()), None);
 }
 
 struct GenerationalRead {

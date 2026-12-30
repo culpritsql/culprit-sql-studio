@@ -61,7 +61,8 @@ struct Log(Samples);
 
 impl ServiceReporter for Log {
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
-        if event.schedule == "mssql.activity" {
+        let may_be_refused = self.0.missing_rights.lock().unwrap().is_some() && event.refused_followup.is_some();
+        if event.schedule == "mssql.activity" || may_be_refused {
             return self.0.collection(event);
         }
         assert_eq!(event.status, CollectionStatus::Complete, "{}: {:?}", event.schedule, event.diagnostic);
@@ -94,9 +95,16 @@ async fn collected(server: Server, seconds: u64) -> Collector {
 /// One start of the service. Another one after it is a restart.
 async fn works(collector: &Collector, seconds: u64) {
     let log = Log::default();
+    let hides_its_start = |server: &Server| server.runs_on.as_ref().is_some_and(|on| !on.shows_its_start);
+    if collector.servers.lock().unwrap().values().any(hides_its_start) {
+        // Only a question that needs the start may be refused there, with the name of the role that shows it.
+        *log.0.missing_rights.lock().unwrap() = Some(vec![]);
+    }
     let time = tokio::time::sleep(Duration::from_secs(seconds));
     shard::during(&collector.runtime, &collector.config, &log, time).await;
     shard::everything_is_delivered(&collector.runtime, &collector.config, &log).await;
+    let refused = log.0.missing_rights.into_inner().unwrap().unwrap_or_default();
+    assert!(refused.iter().all(|one| one.says.contains("##MS_ServerStateReader##")), "{refused:#?}");
 }
 
 /// The first of so many hours is about to end. The collector works at the end of each one and rests in between, because an

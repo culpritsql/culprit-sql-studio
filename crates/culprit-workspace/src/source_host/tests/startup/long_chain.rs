@@ -22,7 +22,7 @@ const NAMES: &str = "names";
 
 /// Every name is as long as SQL Server allows, and every caller runs a statement of its own. The session that the others
 /// wait for has a transaction open.
-fn as_polled(row: NativeRow) -> NativeRow {
+pub(super) fn as_polled(row: NativeRow) -> NativeRow {
     let long = |name: &str| text(format!("{name:ö<128}"));
     let row = with(&row, &[("program_name", long("app")), ("login_name", long("login")), ("host_name", long("host"))]);
     let Some(&Val::Int(session)) = row.columns().find(|(name, _)| *name == "session_id").map(|(_, id)| id) else {
@@ -95,23 +95,25 @@ fn name(_: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     ])])]
 }
 
-#[tokio::test(start_paused = true)]
-async fn an_incident_with_twenty_callers_names_the_statement_and_the_procedure() {
-    let caller = |index| Wait {
-        session: 301 + index,
-        kind: "LCK_M_S",
-        page: PROCEDURE,
-        ms: 3_000 + index,
-        has_statement: true,
-        owner: Owner::Login,
-    };
-    let mut server = Server::new(SHOP, vec![(0..CALLERS).map(caller).collect()]);
-    server.as_polled = as_polled;
-    server.scripts = vec![
+pub(super) fn scripts() -> Vec<Script> {
+    vec![
         Script { recipe: TEXTS, asks: |_, sql| sql.contains("AS last_handle"), answers: texts },
         Script { recipe: LOCKS, asks: |_, sql| asks_about_heads(sql), answers: lock },
         Script { recipe: NAMES, asks: |_, sql| sql.contains("/locks/lock"), answers: name },
-    ];
+    ]
+}
+
+/// It waits for the lock that the named session has.
+pub(super) fn caller(index: i64) -> Wait {
+    let (kind, page, owner) = ("LCK_M_S", PROCEDURE, Owner::Login);
+    Wait { session: 301 + index, kind, page, ms: 3_000 + index, has_statement: true, owner }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_incident_with_twenty_callers_names_the_statement_and_the_procedure() {
+    let mut server = Server::new(SHOP, vec![(0..CALLERS).map(caller).collect()]);
+    server.as_polled = as_polled;
+    server.scripts = scripts();
     let collector = Collector::new(vec![server]).await;
     // A follow-up that isn't complete fails the test here.
     collector.polls(3).await;

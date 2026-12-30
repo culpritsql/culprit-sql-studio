@@ -6,16 +6,16 @@ use super::{SOURCE, locked_objects, metadata_locks, output_context, participants
 use crate::reads::Answers;
 use crate::{
     activity::reads::{
-        IdentityDetail,
-        held::{census::TRANSACTIONS, telemetry::participants::blocking_budget},
-        page_server_reads::Availability,
-        roster,
+        IdentityDetail, held::telemetry::participants::blocking_budget, page_server_reads::Availability, roster,
         sql::RequestFields,
     },
     capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
     local_source::Detail,
     platform::CATALOG_EDITIONS,
-    reads::{Cost, DeclaredRecipe, Hidden, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights},
+    reads::{
+        Cost, DeclaredRecipe, Hidden, Lacking, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats,
+        WithoutRights,
+    },
     request_work::lock_proof,
     resources::{instance::pressure::instance_pressure_sql, reads::sql::DATABASE},
     rights,
@@ -42,9 +42,9 @@ impl DeclaredRecipe for BlockingChain {
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: CATALOG_EDITIONS,
-        rights: rights::STATE,
+        rights: rights::ONE_RUN,
         without_rights: WithoutRights::Refused,
-        parts: &[NAMES, TRANSACTIONS],
+        parts: &[NAMES],
         limit: CaptureLimit::Source(blocking_budget),
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
@@ -60,6 +60,7 @@ impl DeclaredRecipe for BlockingChain {
             at_high_cpu: None,
         }),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

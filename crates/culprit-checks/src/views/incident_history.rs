@@ -418,7 +418,7 @@ fn recorded_reasons<E: ReportedEpisode>(
     predecessor_selected: bool,
 ) -> Vec<Message> {
     let episode = revision.episode.history();
-    reasons.extend(following::open_end(&revision.episode));
+    reasons.extend(following::left_open(&revision.episode));
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }

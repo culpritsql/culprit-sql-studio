@@ -6,9 +6,7 @@ use crate::memory_failures::{
 use crate::memory_failures::{MemoryFailureSnapshot, explain};
 use crate::test_support::memory_failures::observation;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceId, SourceOutcome, SourceState};
-use culprit_protocol::{
-    DiagnosticInputIneligibility, DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport,
-};
+use culprit_protocol::{DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport};
 use serde_json::json;
 
 #[test]
@@ -173,26 +171,6 @@ fn a_memory_event_says_when_it_happened_and_only_the_sizes_that_sql_server_gave(
     for (used, target) in [(0, 4000), (4100, 0), (-1, 4000)] {
         let unknown = words(used, target);
         assert!(unknown.ends_with("native diagnostic factor."), "{unknown}");
-    }
-}
-
-#[test]
-fn a_pool_whose_start_is_hidden_says_why_no_incident_opens_and_which_right_is_missing() {
-    let hidden =
-        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::NativeEpochUnavailable };
-    let foreign =
-        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::OriginalSourceUnavailable };
-    for (kind, input, said) in [
-        (SharedResourceKind::Pool, hidden, true),
-        (SharedResourceKind::Pool, QUALIFIED, false),
-        (SharedResourceKind::Pool, foreign, false),
-        (SharedResourceKind::Instance, hidden, false),
-    ] {
-        let limits = report(kind, vec![observation()], input).limitations;
-        let named = limits.iter().map(ToString::to_string).any(|limit| {
-            limit.contains("when the process of this pool started") && limit.contains("##MS_ServerStateReader##")
-        });
-        assert_eq!(named, said, "{kind:?} {input:?}");
     }
 }
 

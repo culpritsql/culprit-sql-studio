@@ -76,7 +76,7 @@ impl Capture {
         let (edition, major) = match owner {
             subject::Identity::LocalDatabase(owner) => (owner.activity.edition, owner.activity.major),
             subject::Identity::Instance(owner) => (owner.engine_edition(), owner.major),
-            subject::Identity::Database { .. } | subject::Identity::PoolNative(_) => {
+            subject::Identity::Database(_) | subject::Identity::PoolNative(_) => {
                 (crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE, 12)
             }
             _ => return Err(CollectionStop::SourceChanged.error()),
@@ -141,9 +141,9 @@ impl Capture {
         owner: &subject::Identity,
         rows: &mut Populations,
     ) -> Result<(String, bool, Option<StateSourceCoverage>)> {
-        if let subject::Identity::Database { database, .. } = owner {
+        if let subject::Identity::Database(owner) = owner {
             let read = crate::catalog::reads::database_properties::read(io).await?;
-            if database.database != read.database {
+            if owner.database().database != read.database {
                 return Err(CollectionStop::SourceChanged.error());
             }
             let coverage = match read.properties {
@@ -293,7 +293,7 @@ impl FrozenDeclaration for Capture {
         } else {
             (point::families(), GovernanceProjection::ConfiguredLogRates)
         };
-        let of_a_database = subject::DatabaseAuthority::LocalFiles;
+        let of_a_database = subject::DatabaseAuthority::LocalDatabase;
         let read = subject::read_detail(io, &self.subject, &self.host, self.port, detail, of_a_database).await?;
         let owner = read.identity;
         self.admit_profile(&owner)?;
@@ -354,11 +354,7 @@ impl FrozenDeclaration for Capture {
             partition: owner.partition()?,
             observed_from: from,
             observed_until: until.clone(),
-            database_writable: match &owner {
-                subject::Identity::LocalDatabase(local) => local.activity.writable,
-                subject::Identity::Database { .. } => Some(true),
-                _ => None,
-            },
+            database_writable: owner.database_writable(),
         };
         let only_writer =
             crate::replica::is_only_writer(&context.target, &context.partition, context.database_writable);

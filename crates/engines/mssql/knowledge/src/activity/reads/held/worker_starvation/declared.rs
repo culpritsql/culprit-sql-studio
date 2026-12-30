@@ -10,8 +10,8 @@ use crate::{
     platform::CATALOG_EDITIONS,
     read_sources::activity::WORKER_QUEUE,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OwnRead, ReadId, ReadRow, Recipe,
-        Repeats, Shared, Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OnStandby, OwnRead, ReadId, ReadRow,
+        Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     request_work::workers::{MssqlWorkerRequest, MssqlWorkerStarvationPoint},
     rights,
@@ -58,6 +58,7 @@ impl DeclaredRecipe for WorkerStarvation {
             at_high_cpu: None,
         }),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

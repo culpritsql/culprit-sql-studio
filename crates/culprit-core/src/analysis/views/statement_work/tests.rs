@@ -323,6 +323,7 @@ fn report_for(
             unread_values: None,
             chosen_by: None,
             unproven_right: None,
+            not_a_replica: false,
             unknown_rest: false,
             why_partial: None,
             server_started_at: None,
@@ -331,6 +332,7 @@ fn report_for(
             unopened_tables: None,
             time_limit_ms: None,
             only_writer: false,
+            hidden_start: None,
         },
         observations: observations.iter().map(|row| (*row).clone()).collect(),
     };

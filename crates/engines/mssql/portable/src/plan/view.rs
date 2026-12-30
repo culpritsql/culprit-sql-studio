@@ -106,7 +106,9 @@ fn explain_schema(schema: &MssqlCurrentTypeSchema) -> Option<PlanCurrentTypeSche
             at = &schema.observed_at
         ),
         MssqlCurrentTypeSchemaStatus::Restricted => {
-            let right = |right: &String| SourceRefusal::MissingRight { rights: vec![right.clone()] }.message();
+            let right = |right: &String| {
+                SourceRefusal::MissingRight { rights: vec![right.clone()], every_read_asks: None }.message()
+            };
             let mut words = vec![message!("view.plan_type_schema.restricted")];
             words.extend(schema.missing_right.as_ref().map(right));
             Message::paragraph(words).render()

@@ -43,11 +43,10 @@ impl crate::session::FrozenDeclaration for Capture {
     async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CacheEntryFrame> {
         self.original = None;
         let before = Context::read(io, &self.host, self.port).await?;
-        before.require_azure_primary()?;
-        before.require_server()?;
-        if !before.is_qualified()
-            || culprit_protocol::database_resource_id(&before.activity.database)?
-                != self.focus.context.target.telemetry_id()?
+        before.require_azure()?;
+        before.require_run()?;
+        if culprit_protocol::database_resource_id(&before.activity.database)?
+            != self.focus.context.target.telemetry_id()?
             || before.source_partition()? != self.focus.context.partition
             || self.focus.context.database_writable.is_some_and(|role| before.activity.writable != Some(role))
             || self.focus.statements.iter().any(|statement| statement.database_id != before.database_id)

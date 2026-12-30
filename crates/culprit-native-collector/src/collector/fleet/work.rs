@@ -310,17 +310,16 @@ pub(super) fn completed_for(
     let of_snapshot = |is_named: fn(&&StateSourceCoverage) -> bool| {
         snapshot.map(|snapshot| snapshot.sources.iter().filter(is_named).cloned().collect()).unwrap_or_default()
     };
-    let unavailable_sources = of_snapshot(|source| source.state == culprit_model::SourceState::Unavailable);
+    let unavailable_sources =
+        of_snapshot(|source| source.state == culprit_model::SourceState::Unavailable || source.missing_right.is_some());
     let is_list = snapshot.is_some_and(|snapshot| snapshot.dataset.is_catalog());
     let cut_lists = if is_list { of_snapshot(|source| source.cut_message().is_some()) } else { vec![] };
-    let untracked_sessions = manifest
-        .description
-        .as_ref()
-        .and_then(|description| Some((description, description.observation.activity()?)))
-        .and_then(|(description, poll)| {
-            let answer = poll.coverage.unplaced.clone();
-            description.partition.continuity_gap().map(|missing| UntrackedSessions { missing, answer })
-        });
+    let poll = manifest.description.as_ref().and_then(|read| Some((read, &read.observation.activity()?.coverage)));
+    let hidden_start = poll.and_then(|(_, coverage)| coverage.hidden_start.clone());
+    let untracked_sessions = poll.filter(|_| hidden_start.is_none()).and_then(|(read, coverage)| {
+        let answer = coverage.unplaced.clone();
+        read.partition.continuity_gap().map(|missing| UntrackedSessions { missing, answer })
+    });
     let diagnostic = diagnostic.filter(|_| manifest.status != CollectionStatus::Complete).map(|value| *value);
     Ok(WorkResult {
         source: manifest.description,
@@ -334,6 +333,7 @@ pub(super) fn completed_for(
             unavailable_sources,
             cut_lists,
             untracked_sessions,
+            hidden_start,
             resting_definitions: None,
             capture: Some(manifest.capture),
             error_code,
@@ -449,6 +449,7 @@ pub(super) fn failure_for(
             unavailable_sources: vec![],
             cut_lists: vec![],
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             capture: None,
             error_code: Some(error.code),

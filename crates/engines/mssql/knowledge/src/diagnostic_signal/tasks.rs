@@ -153,7 +153,7 @@ impl MssqlDiagnosticSignal {
             && point.task == &focus.task
             && Some(point.database_writable) == original.database_writable
             && scope.source == original.source
-            && scope.native_epoch.as_deref() == Some(original.epoch.as_str())
+            && scope.native_epoch == original.epoch
             && scope.partition == original.partition
             && scope.target == original.target
     }

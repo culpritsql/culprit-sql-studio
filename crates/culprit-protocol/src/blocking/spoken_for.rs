@@ -110,6 +110,8 @@ mod tests {
         }
         let watch = |spoken_for| PollWatch {
             scope_id: "a".repeat(64),
+            partition: crate::SourcePartition::Target,
+            hides_its_start: false,
             at: at(1),
             reached: WatchMark { polls: 1, covered_ms: Counter::new(0) },
             ended: vec![],

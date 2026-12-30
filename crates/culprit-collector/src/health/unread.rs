@@ -3,6 +3,7 @@
 use super::{Schedule, State, readiness::NOTHING_READ};
 use crate::service::name_text;
 use culprit_model::{
+    SourceState,
     error::{DatabaseFailure, FailureClass},
     error_detail::CollectionStop,
     format,
@@ -212,7 +213,8 @@ impl LimitedSources {
     /// What a complete read lacks. A source that it doesn't name is there again.
     pub(super) fn record(&mut self, event: &FleetCollectionEvent, now: Instant) {
         let limited = event.unavailable_sources.iter().filter_map(|source| {
-            let stop = source.stopped.filter(|stop| {
+            let nothing_came = source.state == SourceState::Unavailable;
+            let stop = source.stopped.filter(|_| nothing_came).filter(|stop| {
                 matches!(stop, CollectionStop::RowLimit | CollectionStop::ByteLimit | CollectionStop::TimedOut)
             })?;
             let since = self.0.get(&source.source).map_or(now, |known| known.since);

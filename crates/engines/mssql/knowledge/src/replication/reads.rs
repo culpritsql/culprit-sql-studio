@@ -135,13 +135,12 @@ pub async fn local_secondary<R: SqlServerSession>(
     reader: &mut R,
     owner: &crate::local_source::Context,
 ) -> Result<(AvailabilityReplicaSample, String, Option<HiddenRows>)> {
-    owner.require_server()?;
+    owner.require_run()?;
     if !crate::replication::permits_local_recovery(
         owner.activity.edition,
         owner.activity.major,
         owner.activity.writable,
-    ) || !owner.is_qualified()
-    {
+    ) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     let (part, at) = read_for_scope(reader, owner.activity.edition, Selection::AvailabilityGroup, 1, true).await?;

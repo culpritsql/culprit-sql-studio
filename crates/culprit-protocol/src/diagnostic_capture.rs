@@ -8,7 +8,7 @@ use ts_rs::TS;
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeReadContext,
     SourcePartition,
-    blocking::PollWatch,
+    blocking::{PollWatch, PollWatches},
     capture_digest, capture_id,
     diagnostic_revision::{EndedStatement, Recorded, RevisionEvidence, are_valid},
     invalid_page,
@@ -347,6 +347,9 @@ pub enum DiagnosisRefusal {
         /// As for one that didn't take the sample.
         opened_by: String,
     },
+    /// Too many servers have this database. What the last polls of one of them had seen is lost, although it is probably
+    /// still polled. An incident there that takes two polls can open late, or end late.
+    ServerForgotten,
 }
 
 impl DiagnosisRefusal {
@@ -372,6 +375,7 @@ impl DiagnosisRefusal {
             Self::Unfollowed { .. } => "incident-not-followed",
             Self::NoRoom { .. } => "incident-without-room",
             Self::Forgotten { .. } => "incident-forgotten",
+            Self::ServerForgotten => "server-forgotten",
         }
     }
 
@@ -384,7 +388,11 @@ impl DiagnosisRefusal {
             | Self::Question { rule, .. }
             | Self::Incident { rule, .. }
             | Self::Unfollowed { rule, .. } => rule.as_deref(),
-            Self::ClockWentBack | Self::HistoryMissing | Self::NoRoom { .. } | Self::Forgotten { .. } => None,
+            Self::ClockWentBack
+            | Self::HistoryMissing
+            | Self::NoRoom { .. }
+            | Self::Forgotten { .. }
+            | Self::ServerForgotten => None,
         }
     }
 
@@ -400,7 +408,8 @@ impl DiagnosisRefusal {
             | Self::Incident { .. }
             | Self::Unfollowed { .. }
             | Self::NoRoom { .. }
-            | Self::Forgotten { .. } => false,
+            | Self::Forgotten { .. }
+            | Self::ServerForgotten => false,
         }
     }
 
@@ -416,7 +425,8 @@ impl DiagnosisRefusal {
             | Self::Incident { .. }
             | Self::Unfollowed { .. }
             | Self::NoRoom { .. }
-            | Self::Forgotten { .. } => false,
+            | Self::Forgotten { .. }
+            | Self::ServerForgotten => false,
         }
     }
 
@@ -432,7 +442,8 @@ impl DiagnosisRefusal {
             | Self::Answer { .. }
             | Self::Quarantined { .. }
             | Self::Question { .. }
-            | Self::Incident { .. } => None,
+            | Self::Incident { .. }
+            | Self::ServerForgotten => None,
         }
     }
 
@@ -452,7 +463,8 @@ impl DiagnosisRefusal {
             | Self::Quarantined { .. }
             | Self::Question { .. }
             | Self::Incident { .. }
-            | Self::Forgotten { .. } => None,
+            | Self::Forgotten { .. }
+            | Self::ServerForgotten => None,
         }
     }
 
@@ -629,8 +641,8 @@ pub struct DiagnosticCheckpoint<Episode> {
     pub controller_version: u32,
     pub target: CollectionTarget,
     pub input: DiagnosticCaptureRef,
-    /// `None` before the first activity poll.
-    pub watch: Option<PollWatch>,
+    /// Empty before the first activity poll.
+    pub watches: PollWatches,
     /// The statements whose incident ended last, the newest at the end.
     pub ended: Vec<EndedStatement>,
     /// What the reads that no poll makes leave to the next ones.
@@ -641,8 +653,8 @@ pub struct DiagnosticCheckpoint<Episode> {
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
     /// What the next checkpoint takes over, unless its own read says something newer.
-    pub fn remembered(&self) -> (Option<PollWatch>, Vec<EndedStatement>, Vec<Recorded>) {
-        (self.watch.clone(), self.ended.clone(), self.recorded.clone())
+    pub fn remembered(&self) -> (PollWatches, Vec<EndedStatement>, Vec<Recorded>) {
+        (self.watches.clone(), self.ended.clone(), self.recorded.clone())
     }
 
     /// Pin or retain exactly the evidence behind the current episodes and what the polls remember. The checkpoint input
@@ -657,7 +669,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
                 }
             }
         }
-        for capture in self.watch.iter().flat_map(PollWatch::captures) {
+        for capture in self.watches.iter().flat_map(PollWatch::captures) {
             visit(&capture.capture.observation_id)?;
         }
         Ok(())
@@ -688,7 +700,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.watch.as_ref().is_none_or(PollWatch::is_valid)
+        self.watches.is_valid_for(&self.target)
             && are_valid(&self.ended)
             && Recorded::are_valid(&self.recorded)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
@@ -720,7 +732,7 @@ pub struct DiagnosticCheckpointPart<Episode> {
     pub parts: u32,
     /// Only the first part has this, `ended` and `recorded`. So how much they take changes nothing about how large an
     /// incident can be.
-    pub watch: Option<PollWatch>,
+    pub watches: PollWatches,
     pub ended: Vec<EndedStatement>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<Recorded>>", optional)]
@@ -734,13 +746,13 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             && self.parts <= MAX_DIAGNOSTIC_EPISODES as u32
             && self.part < self.parts
             && (self.part == 0 || !self.episodes.is_empty() && !self.remembers_something())
-            && self.watch.as_ref().is_none_or(PollWatch::is_valid)
+            && self.watches.is_valid_for(&self.target)
             && are_valid(&self.ended)
             && Recorded::are_valid(&self.recorded)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }
     fn remembers_something(&self) -> bool {
-        self.watch.is_some() || !self.ended.is_empty() || !self.recorded.is_empty()
+        !self.watches.is_empty() || !self.ended.is_empty() || !self.recorded.is_empty()
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -766,7 +778,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             controller_version: first.controller_version,
             target: first.target.clone(),
             input: first.input.clone(),
-            watch: first.watch.clone(),
+            watches: first.watches.clone(),
             ended: first.ended.clone(),
             recorded: first.recorded.clone(),
             episodes: Vec::new(),

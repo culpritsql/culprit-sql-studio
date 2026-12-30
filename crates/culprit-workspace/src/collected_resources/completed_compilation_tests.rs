@@ -149,7 +149,7 @@ impl Fixture {
             target: input.source.target.clone(),
             partition: input.source.partition.clone(),
             source: input.source.source.clone(),
-            epoch: read.partition.native_epoch().unwrap().into(),
+            epoch: Some(read.partition.native_epoch().unwrap().into()),
             database_writable: read.database_writable,
             original_observed_at: input.source.observation.activity().unwrap().at.clone(),
             original: actor.as_ref().clone(),

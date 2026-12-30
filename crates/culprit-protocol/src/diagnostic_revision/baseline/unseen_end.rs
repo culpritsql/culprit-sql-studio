@@ -20,7 +20,7 @@ fn next(before: &Episode, minute: u32, miss: Option<fn() -> Miss>) -> Option<Epi
         controller_version: 1,
         target: history.scope.target.clone(),
         input: evidence("earlier").capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![before.clone()],

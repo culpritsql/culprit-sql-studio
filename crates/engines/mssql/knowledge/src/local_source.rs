@@ -8,15 +8,19 @@ use crate::row::{NativeRow, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{
-    Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
-    SourceFailure, UnplacedAnswer, UtcInstant,
+    Error, ErrorCode, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity,
+    SharedResourceKind, SourceFailure, UnplacedAnswer, UtcInstant,
+    coverage::HiddenStart,
     error::{DatabaseFailure, SourceRefusal},
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+mod hidden;
 pub(crate) mod instance_batch;
+mod logins;
 pub mod process;
+pub use hidden::HiddenServer;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Context {
@@ -36,6 +40,10 @@ pub struct Context {
     login: Option<String>,
     process: Option<process::ProcessEpoch>,
     connection_generation: Option<u64>,
+    /// Whether the server's local time was UTC. It says only in local time when a session logged in.
+    clock_is_utc: bool,
+    /// Since when the collector's own connection is open.
+    connected_since: Option<UtcInstant>,
 }
 impl Context {
     /// Observe source authority through the caller's existing bounded native reader.
@@ -78,18 +86,64 @@ impl Context {
     /// For a read that needs one server for its own time only.
     pub fn require_database(&self) -> Result<()> {
         self.require_server()?;
-        if self.is_qualified() || self.is_known_by_its_database() {
-            return Ok(());
-        }
-        Err(match self.unplaced() {
+        (self.is_qualified() || self.is_known_by_its_database()).then_some(()).ok_or_else(|| self.hidden_server())
+    }
+    /// The same server for a read that needs it for its own time only.
+    pub fn same_database(&self, after: &Self) -> bool {
+        self.require_database().is_ok() && after.require_database().is_ok() && self.same_observed_source(after)
+    }
+    /// For a read that needs one run of the server, for example because it compares two answers of its views.
+    pub fn require_run(&self) -> Result<()> {
+        self.require_server()?;
+        self.is_qualified().then_some(()).ok_or_else(|| self.hidden_server())
+    }
+    /// For a question about a run that the caller compares with this one. It names a right that hides the run. If something
+    /// else is missing, no right would show it, and the caller finds that this isn't the run it asks about.
+    pub fn require_shown_run(&self) -> Result<()> {
+        self.require_server()?;
+        self.unplaced().map_or(Ok(()), |_| Err(self.hidden_server()))
+    }
+    /// For a question about a session, see [`Self::follows_sessions`].
+    pub fn require_sessions(&self) -> Result<()> {
+        self.require_server()?;
+        (self.is_qualified() || self.follows_sessions()).then_some(()).ok_or_else(|| self.hidden_server())
+    }
+    /// The same server, and a session that it named before is still the same one.
+    pub fn same_sessions(&self, after: &Self) -> bool {
+        let follows = self.follows_sessions() && after.follows_sessions();
+        self.same_source(after) || follows && self.same_server_for_database(after)
+    }
+    /// What it hides, with the right that shows it.
+    fn hidden_server(&self) -> Error {
+        match self.unplaced() {
             Some(answer) => SourceRefusal::hidden_server(&answer).into_error(),
             None => CollectionStop::SourceUnavailable.error(),
-        })
+        }
+    }
+    /// Whether the server hides only when it was started. SQL Server never gives two sessions the same number and the same
+    /// time of login, so its sessions can be followed without the start, as long as one copy alone has this name.
+    fn follows_sessions(&self) -> bool {
+        self.is_known_by_its_database()
+            && self.process.is_none()
+            && self.database_wide
+            && self.source_partition().is_ok_and(|partition| {
+                crate::replica::names_one_copy(&self.activity.database.clone().into(), &partition)
+            })
     }
     /// What such a read records as its place and time.
     pub fn database_read(&self, observed_until: &str) -> Result<NativeReadContext> {
         let is_only_one = self.activity.writable == Some(true) && self.is_known_by_its_database();
-        let partition = if is_only_one { SourcePartition::Target } else { self.source_partition()? };
+        self.read_of(if is_only_one { SourcePartition::Target } else { self.source_partition()? }, observed_until)
+    }
+    /// The same for a read whose rows name sessions. An incident can follow them on one copy of the database, so the read
+    /// says which one it was, also if that hides its start.
+    pub fn sessions_read(&self, observed_until: &str) -> Result<NativeReadContext> {
+        if !self.follows_sessions() {
+            return self.database_read(observed_until);
+        }
+        self.read_of(self.source_partition()?, observed_until)
+    }
+    fn read_of(&self, partition: SourcePartition, observed_until: &str) -> Result<NativeReadContext> {
         let context = NativeReadContext {
             target: self.activity.database.clone().into(),
             partition,
@@ -112,14 +166,15 @@ impl Context {
             && self.activity.request_page_server_read_capability == frame.request_page_server_read_capability
             && frame.epoch.as_ref().is_none_or(|epoch| self.activity.epoch.as_ref() == Some(epoch))
     }
-    pub fn require_azure_primary(&self) -> Result<()> {
+    /// For a read of Azure SQL Database that can do without a part of who its server is. A copy has to say which one it is.
+    pub fn require_azure(&self) -> Result<()> {
         if self.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             return Err(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::t!("collection.azure_sql_only"),
             ));
         }
-        crate::row::require_primary(self.activity.writable)
+        if self.activity.writable == Some(true) { Ok(()) } else { self.require_database() }
     }
     pub fn same_source(&self, other: &Self) -> bool {
         self.is_qualified() && other.is_qualified() && self.same_observed_source(other)
@@ -163,13 +218,20 @@ impl Context {
         let login = self.login.as_deref().unwrap_or(instance::UNKNOWN_LOGIN);
         Err(ActivityContext::hides_other_logins(&crate::probe::monitoring_grant(edition, major, login, login)))
     }
+    /// The name of the database for what it keeps itself, such as its pages. It has no run of the server if that hides when
+    /// it started.
+    pub fn kept_identity(&self) -> Result<NativeIdentity> {
+        if self.is_known_by_its_database() { self.azure_copy() } else { self.native_identity() }
+    }
+    fn azure_copy(&self) -> Result<NativeIdentity> {
+        Ok(NativeIdentity::new(self.activity.database.incarnation.as_ref().ok_or_else(invalid_data)?)
+            .qualified("kind", crate::replica::LOGICAL_DATABASE)
+            .qualified("physical_database_guid", self.physical_database.as_ref().ok_or_else(invalid_data)?)
+            .qualified("replica_id", self.azure_member().ok_or_else(invalid_data)?.id))
+    }
     pub fn native_identity(&self) -> Result<NativeIdentity> {
         let identity = if self.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
-            NativeIdentity::new(self.activity.database.incarnation.as_ref().ok_or_else(invalid_data)?)
-                .qualified("kind", crate::replica::LOGICAL_DATABASE)
-                .qualified("physical_database_guid", self.physical_database.as_ref().ok_or_else(invalid_data)?)
-                .qualified("replica_id", self.azure_member().ok_or_else(invalid_data)?.id)
-                .qualified("process_epoch", self.process.as_ref().ok_or_else(invalid_data)?.key()?)
+            self.azure_copy()?.qualified("process_epoch", self.process.as_ref().ok_or_else(invalid_data)?.key()?)
         } else {
             let mut identity = NativeIdentity::new(self.database_id.to_string())
                 .qualified("kind", "sql-server-local-database-recovery-epoch")
@@ -189,7 +251,8 @@ impl Context {
         Ok(identity)
     }
     /// This is a CURRENT retained-history reader fence, not the member/epoch of any historical sample.
-    /// It names a member only on Hyperscale, where the samples name their replica too.
+    /// It names a member on Hyperscale, where the samples name their replica too, and where nothing else says who reads,
+    /// because the server hides its start.
     pub fn readable_resource_history_reader(&self) -> Result<NativeReadContext> {
         if self.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
             || self.activity.writable != Some(false)
@@ -199,13 +262,14 @@ impl Context {
         {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        let process = self.process.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+        if self.process.is_none() {
+            self.require_database()?;
+        }
+        let epoch = self.process.as_ref().map(process::ProcessEpoch::key).transpose()?;
+        let member = self.source_instance().filter(|_| self.activity.replica_id.is_some() || epoch.is_none());
         let context = NativeReadContext {
             target: self.activity.database.clone().into(),
-            partition: SourcePartition::InstanceLocal {
-                member: self.source_instance().filter(|_| self.activity.replica_id.is_some()),
-                epoch: Some(process.key()?),
-            },
+            partition: SourcePartition::InstanceLocal { member, epoch },
             observed_from: self.activity.at.clone(),
             observed_until: self.activity.at.clone(),
             database_writable: Some(false),
@@ -235,6 +299,22 @@ impl Context {
     fn azure_member(&self) -> Option<NativeIdentity> {
         let ActivityContext { replica_id, database_edition, writable, .. } = &self.activity;
         crate::replica::member(replica_id.as_deref(), database_edition.as_deref(), *writable)
+    }
+
+    /// What a poll says that was read from here to `after`, if its sessions can be followed although the start is hidden.
+    pub fn hidden_start(&self, after: &Self, sessions: &[&NativeActivityIdentity]) -> Result<Option<HiddenStart>> {
+        if !self.follows_sessions() || !after.follows_sessions() {
+            return Ok(None);
+        }
+        if !self.same_server_for_database(after) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        // The name of the writable copy goes to another server after a failover. The connection of the collector ends with
+        // that, and somebody else's session can have been there while that server was only read.
+        let names_the_server = self.activity.replica_id.is_some();
+        let others = sessions.iter().filter(|_| names_the_server).filter_map(|session| logins::other(self, session));
+        let ran_since = self.connected_since.clone().into_iter().chain(others).min();
+        Ok(self.unplaced().map(|answer| HiddenStart { answer, ran_since }))
     }
 
     /// What Azure SQL Database didn't say about the member or its process.
@@ -401,7 +481,11 @@ async fn read_projection<R: SqlServerSession>(
     let rows = reader
         .query(&query(identity, detail), vec![SqlParameter::Integer(1)], 1)
         .await
-        .map_err(ReadError::into_error)?;
+        .map_err(ReadError::into_error)
+        .map_err(|error| match identity {
+            IdentityDetail::AzureDatabase => crate::database_identity::refused(error),
+            IdentityDetail::Endpoint => error,
+        })?;
     projection(reader, address, identity, instance, qualification_error, rows)
 }
 fn projection<R: SqlServerSession>(
@@ -461,6 +545,8 @@ pub fn decode(
         login: optional_text(row, "reader_login")?,
         process,
         connection_generation: None,
+        clock_is_utc: logins::clock_is_utc(row),
+        connected_since: logins::own(row),
     };
     Ok(context)
 }

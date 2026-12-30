@@ -21,7 +21,9 @@ pub(crate) mod selected;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub use culprit_protocol::declared_reads::test_support::CUSTOMER_VALUE;
-pub use culprit_protocol::declared_reads::{MaskedText, NestedTexts, ReadId, ReadRow, Repeats, Shared, Texts};
+pub use culprit_protocol::declared_reads::{
+    MaskedText, NestedTexts, OnStandby, ReadId, ReadRow, Repeats, Shared, Texts,
+};
 pub use declaration::{
     Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, PartWithRights, Process, Recipe, Saved,
     WithoutRights,

@@ -20,7 +20,8 @@ use culprit_evidence::delivery::{
     sign_in::SignIn,
 };
 use culprit_model::{
-    Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::StateSourceCoverage,
+    Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, UnplacedAnswer,
+    coverage::{HiddenStart, StateSourceCoverage},
     native_counters::NativeCounterSample,
 };
 use culprit_mssql::dataset::MssqlDataset;
@@ -443,6 +444,17 @@ fn one_instance() -> SourcePartition {
     SourcePartition::InstanceLocal { member: Some(member), epoch: Some("fixture-start".into()) }
 }
 
+/// The copy of an Azure database that takes its writes. Nobody may see when its server was started.
+fn writable_copy(created_as: &str) -> SourcePartition {
+    let member = SharedResourceIdentity {
+        engine: engine_ids::MSSQL,
+        kind: SharedResourceKind::Node,
+        namespace: NativeIdentity::new(created_as).qualified("kind", "azure-sql-logical-database"),
+        native: NativeIdentity::new("READ_WRITE").qualified("kind", "azure-sql-database-compute"),
+    };
+    SourcePartition::InstanceLocal { member: Some(member), epoch: None }
+}
+
 /// What the databases answer.
 pub(super) struct Reads {
     activity: Recorded,
@@ -450,6 +462,8 @@ pub(super) struct Reads {
     snapshots: Vec<(SnapshotDataset, Recorded)>,
     /// What each read of this dataset shows, by its time.
     shown: Option<(SnapshotDataset, Shown)>,
+    /// What the server says instead of its start. `None` if it shows it.
+    hidden_start: Option<HiddenStart>,
 }
 
 pub(super) type Shown = Box<dyn Fn(chrono::DateTime<chrono::Utc>) -> culprit_core::Observation + Send + Sync>;
@@ -478,7 +492,14 @@ impl Reads {
             }
         }
         let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
-        Self { activity: (fixture.source, replica_activity_original().1), snapshots, shown: None }
+        Self { activity: (fixture.source, replica_activity_original().1), snapshots, shown: None, hidden_start: None }
+    }
+
+    /// The same databases, and their login may not see when the server was started.
+    pub(super) fn hiding_the_start(mut self) -> Self {
+        let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+        self.hidden_start = Some(HiddenStart { answer, ran_since: None });
+        self
     }
 
     /// The same databases, and every read of this dataset has this one row.
@@ -575,15 +596,19 @@ impl Reads {
                             None => unrecorded(*dataset),
                         };
                         rows = found;
+                        let coverage = StateSourceCoverage::collected(found_in, rows.len() as u32);
                         let snapshot = StateSnapshotDescription {
                             dataset: *dataset,
                             observed_from: at(1),
                             observed_until: at(0),
                             records: rows.len() as u32,
-                            sources: vec![StateSourceCoverage::collected(found_in, rows.len() as u32)],
+                            sources: vec![coverage.with_hidden_start(self.hidden_start.clone())],
                         };
                         source.observation = if shown.is_some() || *dataset == SnapshotDataset::Cleanup {
-                            source.partition = one_instance();
+                            source.partition = match &self.hidden_start {
+                                Some(_) => writable_copy(&format!("created-as-{database}")),
+                                None => one_instance(),
+                            };
                             SourceObservation::local_resource(snapshot, true)
                         } else {
                             SourceObservation::plain_snapshot(snapshot)
@@ -607,6 +632,9 @@ pub(super) fn schedule(id: impl Into<String>, every_seconds: u32, collection: Sc
     FleetSchedule { id: id.into(), every_seconds, jitter_seconds: 0, collection, budget }
 }
 
+/// What the name of a connection ends with if it asks for a readable copy of the database that it names before.
+pub(super) const COPY: &str = "-copy";
+
 /// Every database has the same schedules. The second name is the pool it shares with others.
 pub(super) fn config(root: &Path, databases: &[(&str, &str)], schedules: &[FleetSchedule]) -> CollectorConfig {
     let mut config = external_config(root);
@@ -616,7 +644,9 @@ pub(super) fn config(root: &Path, databases: &[(&str, &str)], schedules: &[Fleet
     config.source_credentials.clear();
     for (name, group) in databases {
         let mut connection = connections.store.get("fixture").unwrap();
-        (connection.id, connection.database) = (String::new(), Some((*name).into()));
+        let copy_of = name.strip_suffix(COPY);
+        connection.options.extend(copy_of.map(|_| ("applicationIntent".to_owned(), "ReadOnly".to_owned())));
+        (connection.id, connection.database) = (String::new(), Some(copy_of.unwrap_or(name).into()));
         connections.store.put(name, connection).unwrap();
         config.source_credentials.insert((*name).into(), "source".into());
         let mut target = fixture.clone();
@@ -835,9 +865,18 @@ pub(super) struct Samples {
     pub(super) outages: Mutex<Vec<Option<ArchiveOutage>>>,
     /// The limit that new work waits for.
     pub(super) full: Mutex<Vec<OutboxProblem>>,
-    /// The right that each refused follow-up needs, for a test whose login lacks one. Without a list, every sample has
-    /// to be complete.
-    pub(super) missing_rights: Mutex<Option<Vec<String>>>,
+    /// The refused follow-ups, for a test whose login lacks a right. Without a list, every sample has to be complete.
+    pub(super) missing_rights: Mutex<Option<Vec<RefusedQuestion>>>,
+}
+
+/// A question that a server refused because the login lacks a right.
+#[derive(Clone, Debug)]
+pub(super) struct RefusedQuestion {
+    pub(super) recipe: String,
+    /// What a person reads about the refusal, with the name of the right.
+    pub(super) says: String,
+    /// And about what is known without the answer.
+    pub(super) known: Option<String>,
 }
 
 impl ServiceReporter for Samples {
@@ -847,11 +886,12 @@ impl ServiceReporter for Samples {
         }
         self.ended.lock().unwrap().entry(event.connection.clone()).or_default().push(event.schedule.clone());
         if let (Some(rights), Some(refused)) = (&mut *self.missing_rights.lock().unwrap(), &event.refused_followup) {
-            assert!(refused.missing_right.is_some());
-            rights.push(event.diagnostic.as_ref().unwrap().refusal.as_ref().unwrap().message().render());
+            let refusal = event.diagnostic.as_ref().unwrap().refusal.as_ref().unwrap();
+            let (recipe, says) = (event.schedule.clone(), refusal.message().render());
+            rights.push(RefusedQuestion { recipe, says, known: refused.missing_right.clone() });
             return Ok(());
         }
-        assert_eq!(event.status, CollectionStatus::Complete, "{}: {:?}", event.schedule, event.diagnostic);
+        assert_eq!(event.status, CollectionStatus::Complete, "{event:?}");
         let sample = (Instant::now(), event.capture.as_ref().unwrap().observation_id.clone());
         self.taken.lock().unwrap().entry(event.connection.clone()).or_default().push(sample);
         Ok(())

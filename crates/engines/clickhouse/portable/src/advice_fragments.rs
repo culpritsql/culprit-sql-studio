@@ -23,7 +23,8 @@ culprit_model::declare_advice_fragments! {
     };
 }
 
-pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[ENGINE_FRAGMENTS]);
+pub const ADVICE_FRAGMENTS: AdviceFragmentSet =
+    AdviceFragmentSet::new(&[ENGINE_FRAGMENTS]).changing_no_data(&[KILL_QUERY_PREFIX, DEADLOCK_FOR_UPDATE]);
 
 pub static ADVICE_SYNTAX: AdviceSyntax = AdviceSyntax {
     dot: DOT,

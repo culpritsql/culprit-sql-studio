@@ -8,6 +8,7 @@ use crate::blocking::{
 use culprit_check_kit::incident_limit::{Trouble, WaitLimit};
 use culprit_model::{Counter, UtcInstant};
 use culprit_protocol::{
+    SourcePartition,
     activity::ActivityCounters,
     blocking::{Contended, PollWatch},
     collector_fleet::ActivityPolicy,
@@ -45,7 +46,7 @@ impl Polls {
         let at = UtcInstant::parse(&format!("2026-11-13T11:{ran:02}:00Z")).unwrap();
         let before = self.last.as_ref();
         let policy = ActivityPolicy::default();
-        let mut watch = watched(before, &"a".repeat(64), &at, true);
+        let mut watch = watched(before, (&SourcePartition::Target, &"a".repeat(64)), &at, true);
         watch_pauses(&rows, true, before, &mut watch);
         let long = long_requests(&rows, true, before, RunLimits::from(&policy), &mut watch);
         let too_long = |row: &Point| {

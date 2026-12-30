@@ -28,7 +28,7 @@ impl MssqlReplicationScope {
     }
     pub fn is_valid_for(&self, context: &NativeReadContext) -> bool {
         self.is_valid()
-            && context.has_qualified_local_owner()
+            && context.names_its_database()
             && context.database_writable.is_some()
             && crate::replica::hyperscale_id(&context.target, &context.partition)
                 .is_some_and(|id| id.eq_ignore_ascii_case(&self.replica_id))

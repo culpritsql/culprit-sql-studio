@@ -63,6 +63,7 @@ async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverag
     let released = captured.snapshot.observations.iter().map(|row| row.user_deallocated_pages).collect::<Vec<_>>();
     assert_eq!(released, [Some(Counter::new(0)), None]);
     let read = crate::request_work::task_space::TaskSpaceRead {
+        hidden: Default::default(),
         context: culprit_protocol::NativeReadContext {
             target: captured.context.activity.database.clone().into(),
             partition: captured.context.source_partition().unwrap(),
@@ -103,34 +104,48 @@ async fn changed_missing_or_recycled_request_checks_keep_native_counts_without_s
     }
 }
 
+/// SQL Server decides whether it shows them, also to a regular read. An incident can open from the tasks that it shows.
 #[tokio::test]
-async fn a_regular_read_without_the_right_stops_before_the_tasks_and_names_the_right() {
-    let mut reader = reader(vec![Ok(vec![without_the_right()])]);
-    let error = reader.capture_task_space_telemetry().await.err().unwrap();
-    assert_eq!(error.code, ErrorCode::PermissionDenied);
-    assert!(error.hint.unwrap().contains("##MS_ServerStateReader##"));
-    assert_eq!(reader.query_count(), 1);
-    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_task_space_usage")));
-    assert!(reader.session().calls[0].sql.contains("'Basic','S0','S1','ElasticPool','System'"));
-}
+async fn tasks_that_come_without_the_right_are_kept_as_a_part_and_never_read_as_none() {
+    for is_regular in [false, true] {
+        let answer = async |answers| {
+            let mut reader = reader(answers);
+            let captured = match is_regular {
+                true => reader.capture_task_space_telemetry().await,
+                false => reader.capture_task_space().await,
+            };
+            (captured, reader)
+        };
+        let mut answered = replies(vec![task(0)]);
+        answered[0] = Ok(vec![without_the_right()]);
+        let (captured, reader) = answer(answered).await;
+        let captured = captured.unwrap();
+        assert_eq!(captured.snapshot.observations.len(), 1);
+        assert!(captured.partly_visible && !captured.limited);
+        let missing = format!("{:?}", captured.failure.unwrap());
+        assert!(missing.contains("##MS_ServerStateReader##"), "{missing}");
+        assert!(reader.session().calls[0].sql.contains("'Basic','S0','S1','ElasticPool','System'"));
+        assert!(!answer(replies(vec![task(0)])).await.0.unwrap().partly_visible);
 
-/// A person or an incident asked for these tasks, so SQL Server decides whether it shows them.
-#[tokio::test]
-async fn tasks_asked_for_without_the_right_are_kept_as_a_part_and_never_read_as_none() {
-    let mut answered = replies(vec![task(0)]);
-    answered[0] = Ok(vec![without_the_right()]);
-    let captured = reader(answered).capture_task_space().await.unwrap();
-    assert_eq!(captured.snapshot.observations.len(), 1);
-    assert!(captured.partly_visible && !captured.limited);
-    assert!(!reader(replies(vec![task(0)])).capture_task_space().await.unwrap().partly_visible);
-
-    let nothing = super::fixture::no_task();
-    for answer in [Ok(vec![nothing]), Err(refusal(ErrorCode::PermissionDenied, 300))] {
-        let mut reader = reader(vec![Ok(vec![without_the_right()]), answer]);
-        let error = reader.capture_task_space().await.err().unwrap();
-        assert_eq!(error.code, ErrorCode::PermissionDenied);
-        assert!(error.hint.unwrap().contains("##MS_ServerStateReader##"));
-        assert_eq!(reader.query_count(), 2);
+        let nothing = || Ok(vec![super::fixture::no_task()]);
+        let mut unanswered = vec![Err(refusal(ErrorCode::PermissionDenied, 300))];
+        if is_regular {
+            // A quiet database is no refusal. That would let the next read wait for longer, and it can be the one that matters.
+            let without = || Ok(vec![without_the_right()]);
+            let (captured, _) = answer(vec![without(), nothing(), without()]).await;
+            let captured = captured.unwrap();
+            assert!(captured.snapshot.observations.is_empty() && captured.partly_visible);
+            assert!(format!("{:?}", captured.failure).contains("##MS_ServerStateReader##"));
+        } else {
+            unanswered.push(nothing());
+        }
+        for refused in unanswered {
+            let (captured, reader) = answer(vec![Ok(vec![without_the_right()]), refused]).await;
+            let error = captured.err().unwrap();
+            assert_eq!(error.code, ErrorCode::PermissionDenied);
+            assert!(error.hint.unwrap().contains("##MS_ServerStateReader##"));
+            assert_eq!(reader.query_count(), 2);
+        }
     }
 }
 

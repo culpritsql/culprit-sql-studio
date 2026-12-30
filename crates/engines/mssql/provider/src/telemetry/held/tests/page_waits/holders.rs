@@ -31,7 +31,7 @@ pub(super) fn holder_lookup(captured: &PagePopulationRead) -> HolderLookup {
     let page = &captured.snapshot.observations[0];
     HolderLookup {
         origin: origin(captured),
-        epoch: captured.context.partition.native_epoch().unwrap().to_owned(),
+        epoch: Some(captured.context.partition.native_epoch().unwrap().to_owned()),
         query_hash: page.request.query_hash.clone(),
         participant_wait_type: page.request.wait.as_ref().and_then(|wait| wait.native_type.clone()),
         key: page.key().unwrap(),

@@ -9,7 +9,7 @@ use culprit_model::{SourceState, UnplacedAnswer};
 use culprit_protocol::activity::ActivityFrame as NativeActivityFrame;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
-const OTHER_REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7289";
+pub(super) const OTHER_REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7289";
 
 fn replies(row: NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![Ok(vec![authority(&row)]), Ok(vec![row.clone()]), Ok(vec![authority(&row)])]
@@ -70,6 +70,21 @@ async fn only_the_writable_copy_of_a_hyperscale_database_says_that_no_other_one_
     assert!(!says(&[("updateability", Val::Null)]).await.0);
 }
 
+/// Without a replica the server takes the connection to the primary and raises no error.
+#[tokio::test]
+async fn a_poll_that_asked_for_a_replica_says_when_it_got_the_primary() {
+    let says = async |asks: bool, role: &str| {
+        let row = replace(&metadata(42), &[("updateability", Val::Text(role.into()))]);
+        let mut owner = reader(replies(row), IdentityDetail::AzureDatabase).asking_for_a_replica(asks);
+        let frame = crate::activity::reads::held::census::capture(&mut owner, None).await.unwrap();
+        assert_eq!(frame.snapshot.coverage.state, SourceState::Collected, "its rows are whole");
+        frame.snapshot.coverage.missing_rows_message().map(|said| said.render())
+    };
+    assert_eq!(says(true, "READ_WRITE").await, Some(culprit_model::t!("collection.not_a_replica")));
+    assert_eq!(says(true, "READ_ONLY").await, None);
+    assert_eq!(says(false, "READ_WRITE").await, None);
+}
+
 /// The rows of the tiers without a replica ID follow Microsoft's documentation. None was recorded there.
 #[tokio::test]
 async fn a_poll_follows_a_database_without_replica_ids_and_says_why_it_cannot_follow_another() {
@@ -93,6 +108,7 @@ async fn a_poll_follows_a_database_without_replica_ids_and_says_why_it_cannot_fo
         assert_eq!(frame.rows.len(), 1);
     }
 
+    // This session doesn't say which connection it is. With that, the poll can follow the sessions, see `hidden_start`.
     for (database_wide, right) in [(1, "##MS_ServerStateReader##"), (0, "VIEW DATABASE STATE")] {
         let mut native = replies(replace(&tier("Standard"), &[("database_wide", Val::Int(database_wide))]));
         for index in [0, 2] {
@@ -155,9 +171,9 @@ async fn member_role_and_native_process_changes_during_one_reader_stop_publicati
     }
 }
 
-struct Reconnecting {
-    inner: FakeRead,
-    after: usize,
+pub(super) struct Reconnecting {
+    pub inner: FakeRead,
+    pub after: usize,
 }
 #[async_trait::async_trait]
 impl SqlServerSession for Reconnecting {

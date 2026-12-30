@@ -45,7 +45,7 @@ fn plan_of(statement: i64, origin: &[(&str, Val)]) -> NativeRow {
 }
 
 fn progress(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
-    let (session, point) = running(server, parameters, now);
+    let (session, point) = running(server, parameters, now).unwrap();
     let request = server.found(session, now).unwrap();
     let worker = |task| with(&profile::task("", task), &columns(&request));
     let workers = || [1, 2].map(|task| with(&worker(task), &[("worker_session_id", Val::Int(session))])).to_vec();

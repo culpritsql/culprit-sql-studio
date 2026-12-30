@@ -1,6 +1,7 @@
 //! A sample about three incidents: two are open, and one opens.
 use super::*;
 use crate::{
+    blocking::PollWatches,
     collector_diagnostics::{IncidentViolation, UpdateViolation},
     diagnostic_revision::{EarlierIncident, EpisodeHistory, NotFollowed, TransitionViolation},
     source_read::tests::{
@@ -25,9 +26,9 @@ fn seen_again(before: &Episode, row: &str) -> Episode {
 fn checkpoint(input: &str, mut episodes: Vec<Episode>) -> Checkpoint {
     episodes.sort_by(|one, other| one.0.id.cmp(&other.0.id));
     let target = incident(Signal::Waits).scope.target;
-    let (watch, ended, recorded) = (None, vec![], vec![]);
+    let (watches, ended, recorded) = (PollWatches::default(), vec![], vec![]);
     let input = evidence(input).capture_ref();
-    DiagnosticCheckpoint { controller_version: 1, target, input, watch, ended, recorded, episodes }
+    DiagnosticCheckpoint { controller_version: 1, target, input, watches, ended, recorded, episodes }
 }
 /// Each incident of the next sample, together with what it was before.
 fn update(steps: &[(Option<&Episode>, Episode)]) -> Update {

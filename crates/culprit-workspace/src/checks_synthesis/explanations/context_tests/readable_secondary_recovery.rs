@@ -335,7 +335,7 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: episode.scope.target.clone(),
             input: episode.latest.capture_ref(),
-            watch: None,
+            watches: Default::default(),
             ended: vec![],
             recorded: vec![],
             episodes: vec![episode.clone()],

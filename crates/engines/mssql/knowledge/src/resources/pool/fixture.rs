@@ -45,7 +45,7 @@ pub fn authority(from: &str, until: &str) -> MssqlPoolCurrentAuthority {
         database_writable: true,
         observed_at: at.into(),
     };
-    MssqlPoolCurrentAuthority { before: point(from), after: point(until), native: None }
+    MssqlPoolCurrentAuthority { before: point(from), after: point(until), native: None, process: None }
 }
 
 /// The same looks around a read of the pool's process. Without `start` the login may not see the process.

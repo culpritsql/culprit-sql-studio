@@ -133,7 +133,7 @@ where
             || frame.context().target != participant.target
             || frame.context().partition != participant.partition
             || frame.source_name() != participant.source
-            || frame.native().epoch.as_ref() != Some(&participant.epoch)
+            || frame.native().epoch != participant.epoch
             || frame.native().database_writable != participant.database_writable
             || frame.native().at != participant.original_observed_at
         {

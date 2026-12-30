@@ -57,7 +57,7 @@ impl<Dataset, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
     pub fn unplaced(&self) -> Option<&UnplacedAnswer> {
         let of_state = self.snapshot().into_iter().flat_map(|snapshot| &snapshot.sources);
         let of_sessions = self.activity().map(|sessions| &sessions.coverage);
-        of_state.chain(of_sessions).find_map(|source| source.unplaced.as_ref())
+        of_state.chain(of_sessions).find_map(|source| source.hidden_from())
     }
 
     /// A snapshot inherits the recorded target and partition. Only a declared native role

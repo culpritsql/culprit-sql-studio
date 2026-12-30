@@ -551,7 +551,7 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: active_rev.episode.scope.target.clone(),
         input: active_rev.episode.latest.capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![active_rev.episode.clone()],

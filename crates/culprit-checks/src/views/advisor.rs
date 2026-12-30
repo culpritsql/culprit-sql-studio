@@ -5,11 +5,11 @@
 use crate::heavy_query::RewriteCatalog;
 use crate::index_changes::{IndexChange, IndexChanges};
 use crate::indexes::{catalog::CatalogReview, filter_groups::ScanGroup, foreign_keys::FK_OWN_FINDING_ROWS};
-use crate::refine::{RefinableFinding, RefinePlan, RefineTable};
+use crate::refine::{RefinableFinding, RefinePlan, RefineTable, where_to_change};
 use crate::table_catalog::TableCatalogIndex;
 use crate::workload_evidence::RecordedStatements;
 use culprit_model::finding::{FindingRole, SubjectKind};
-use culprit_model::refinement::BeforeFix;
+use culprit_model::refinement::{BeforeFix, WhereToChange};
 use culprit_model::{
     Capability, LocalizedText, ServerInfo, SourceOutcome,
     i18n::{Message, ReportText},
@@ -19,7 +19,7 @@ use culprit_plans::insights::PlanInput;
 
 use culprit_check_kit::counter_period::CounterWindow;
 use culprit_check_kit::index_findings::{advice_query, links::CatalogLinks, lower_set};
-use culprit_model::catalog::{ConstraintIssue, ForeignKey};
+use culprit_model::catalog::{ConstraintIssue, ForeignKey, Setting};
 use culprit_model::plan::PortablePlan;
 use culprit_model::{
     EngineId, format, t,
@@ -160,6 +160,7 @@ pub struct Advisor<'a, F, P, C, V, W, T: RefineTable> {
     pub findings: &'a [F],
     pub workload: Option<&'a Workload<P, C, V, W>>,
     pub sources: &'a [SourceOutcome],
+    pub settings: &'a [Setting],
     pub reading: CounterWindow,
 }
 
@@ -299,12 +300,13 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
     fn notes(&self, skipped: usize, small_foreign_keys: usize) -> Vec<String> {
         let catalog = self.catalog;
         let profile = catalog.profile;
-        let mut notes: Vec<String> = profile
+        let elsewhere = WhereToChange::of(self.settings).map(|place| where_to_change::said(place).render());
+        let mut notes: Vec<String> = elsewhere.into_iter().collect();
+        let sources = profile
             .server_policy(self.server.wire())
             .ok()
-            .and_then(|policy| profile.index_advice_sources(policy, self.workload.is_some()))
-            .into_iter()
-            .collect();
+            .and_then(|policy| profile.index_advice_sources(policy, self.workload.is_some()));
+        notes.extend(sources);
         if !self.server.wire().has(Capability::IndexUsage) {
             notes.push(t!("view.advisor.note.no_index_usage"));
         } else if !catalog.usage.covers_week() {

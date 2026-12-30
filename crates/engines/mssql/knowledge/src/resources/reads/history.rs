@@ -7,7 +7,7 @@ use crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
 use crate::read_sources::resources::{POOL_RESOURCES, RESOURCES};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{Cost, DeclaredRecipe, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::resources::database_history as sample;
 use crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use crate::resources::reads::sql;
@@ -50,6 +50,7 @@ impl DeclaredRecipe for ResourceHistory {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("only Azure SQL Database answers it"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -94,6 +95,7 @@ impl DeclaredRecipe for PoolResourceHistory {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("only Azure SQL Database answers it"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

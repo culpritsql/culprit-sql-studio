@@ -140,6 +140,7 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         past_load: false,
         times: Default::default(),
         untracked_sessions: None,
+        hidden_start: None,
         resting_definitions: None,
     };
     health.collection(&event).unwrap();

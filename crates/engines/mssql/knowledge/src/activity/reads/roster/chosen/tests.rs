@@ -257,6 +257,40 @@ fn blocker() -> NativeRow {
     with_session(&idle(55), "Sleeping")
 }
 
+/// On a replica the redo repeats what the primary has changed, and a query there can hold it up. It runs in a session of
+/// SQL Server itself, which the list of sessions doesn't have.
+#[test]
+fn a_redo_that_waits_for_a_query_is_shown_with_it_and_no_other_work_of_the_server_is() {
+    let own = |number, command: &str| {
+        let row = [("session_id", Val::Int(number)), ("command", Val::Text(command.into())), ("login_name", Val::Null)];
+        replace(&waiter(), &row)
+    };
+    let waits = |number, blocker, wait| request(number, HERE, (blocker, wait, 40_000), 900_000_000);
+    let requests = [
+        waits(21, 55, "LCK_M_SCH_M"),
+        waits(22, 55, "LCK_M_S"),
+        waits(23, 0, "PARALLEL_REDO_WORKER_WAIT_WORK"),
+        waits(24, 90, "LCK_M_SCH_M"),
+    ];
+    let first = answer(&[session(55, HERE, 1)], &requests, &[]);
+    let redo = |number| own(number, "PARALLEL REDO TASK");
+    let second = [redo(21), own(22, "GHOST CLEANUP"), redo(23), redo(24), blocker()];
+    let roster = Roster::read(&first, true).unwrap();
+    let chosen = roster.choose(10);
+    let rows = chosen.rows(&second).unwrap();
+    let sessions: Vec<_> = rows.iter().map(|(row, _)| shown(row, "session_id")).collect();
+    assert_eq!(sessions, ["55", "21"], "the query comes first, because it holds the redo up");
+    assert!(is_unknown(&rows[1].0, "elapsed_ms"), "a redo runs as long as its database is there");
+    assert_eq!(rows[1].1.scope, ActivityScopeBasis::RequestDatabase);
+    // If the redo went on in between, nobody can say any more that it was one.
+    assert_eq!(chosen.rows(&[blocker()]).unwrap().len(), 1);
+    let later = replace(&redo(21), &[("request_generation", Val::Text(CLOCK.into()))]);
+    assert_eq!(chosen.rows(&[later, blocker()]).unwrap().len(), 1);
+    // A question about the redo finds the same chain.
+    let chain = roster.choose_chain(21, 10);
+    assert_eq!((chain.chain.iter().copied().collect::<Vec<_>>(), chain.is_cut_off), (vec![21, 55], false));
+}
+
 #[test]
 fn a_session_that_goes_on_has_the_details_of_the_second_statement() {
     let rows = seen_twice(55, &[waiter(), blocker()]);

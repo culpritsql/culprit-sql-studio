@@ -526,6 +526,9 @@ impl ServiceReporter for Reporter<'_> {
                 incident = incident,
                 incidents = culprit_model::format::count(samples as f64)
             ),
+            DiagnosisRefusal::ServerForgotten => {
+                culprit_model::t!("collector.server_forgotten", connection = connection)
+            }
         });
         Ok(())
     }
@@ -1391,6 +1394,18 @@ mod tests {
             });
             assert_eq!(read_events(output), [expected]);
         }
+    }
+
+    #[test]
+    fn a_server_whose_last_polls_are_forgotten_is_reported_without_an_incident_or_a_rule() {
+        use super::*;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        Reporter::new(&out).diagnosis_refused("orders", &DiagnosisRefusal::ServerForgotten, 3).unwrap();
+        let expected = serde_json::json!({
+            "kind":"diagnosis-refused","connection":"orders","reason":"server-forgotten","samples":3
+        });
+        assert_eq!(read_events(output), [expected]);
     }
 
     #[test]

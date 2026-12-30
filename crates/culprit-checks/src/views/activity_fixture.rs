@@ -366,7 +366,7 @@ pub(super) fn focus(source: &Source, rows: &[Point]) -> ActivityRequestFocus<Poi
         partition: source.partition.clone(),
         database_writable: Some(true),
         source: SOURCE.into(),
-        epoch: "started".into(),
+        epoch: Some("started".into()),
         original_observed_at: source.snapshot.at.clone(),
         statement_identity: original.statement_identity.clone(),
         original,

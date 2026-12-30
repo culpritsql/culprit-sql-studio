@@ -2,7 +2,7 @@
 use crate::collector_fleet::MissingIdentity;
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, StateSourceCoverage, UnplacedAnswer,
-    error::ErrorDiagnostic,
+    coverage::HiddenStart, error::ErrorDiagnostic,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -74,7 +74,8 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_coverage: Option<SourceState>,
-    /// The sources of a complete capture that couldn't be read, each with its reason. The others have their rows.
+    /// The sources of a complete capture that couldn't be read, or only in part because the login lacks a right. Each has
+    /// its reason. The others have their rows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<StateSourceCoverage>>", optional)]
     pub unavailable_sources: Vec<StateSourceCoverage>,
@@ -88,6 +89,11 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub untracked_sessions: Option<UntrackedSessions>,
+    /// The server hid only when it was started. The sessions of this activity poll are followed all the same, but a restart
+    /// between two polls can stay unseen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden_start: Option<Box<HiddenStart>>,
     /// How many query texts and plans the server didn't deliver in time although each was asked for alone. They rest before
     /// the next try. Only a query history knows it.
     #[serde(skip_serializing_if = "Option::is_none")]

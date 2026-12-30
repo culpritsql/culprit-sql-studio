@@ -20,7 +20,8 @@ pub mod report;
 
 pub struct CompilerLookup {
     pub origin: NativeRequestOrigin,
-    pub epoch: String,
+    /// `None` if the server hid it from the poll.
+    pub epoch: Option<String>,
     pub query_hash: Option<String>,
     pub shared: Option<(SharedResourceIdentity, SourcePartition)>,
     /// What the poll had recorded of everybody who waited to compile. `None` if nobody asks for their texts.

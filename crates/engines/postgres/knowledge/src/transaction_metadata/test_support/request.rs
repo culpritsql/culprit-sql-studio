@@ -91,7 +91,7 @@ pub(in crate::transaction_metadata) fn continuation(previous_key: String) -> Tra
         partition: observed.partition,
         database_writable: observed.database_writable,
         source: "postgres-activity".into(),
-        epoch: "generation".into(),
+        epoch: Some("generation".into()),
         original_observed_at: at.into(),
         statement_identity: original.statement_identity.clone(),
         original,

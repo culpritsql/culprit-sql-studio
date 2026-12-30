@@ -10,6 +10,7 @@ use crate::blocking::{
 use culprit_check_kit::incident_limit::{Trouble, WaitLimit};
 use culprit_model::{ActivityKey, Counter, UtcInstant, plan::ActivityClient};
 use culprit_protocol::{
+    SourcePartition,
     activity::ActivityCounters,
     blocking::{Contended, KnownClient, PollWatch},
 };
@@ -29,7 +30,7 @@ impl Polls {
     /// The cases that this poll shows, one a minute.
     fn take(&mut self, minute: u32, rows: &[Point]) -> Vec<Told> {
         let at = UtcInstant::parse(&format!("2026-11-13T11:{minute:02}:00Z")).unwrap();
-        let mut watch = watched(self.last.as_ref(), &"a".repeat(64), &at, true);
+        let mut watch = watched(self.last.as_ref(), (&SourcePartition::Target, &"a".repeat(64)), &at, true);
         let waits = rows.iter().map(|row| match row.wait_for_client().filter(|_| is_at_client(row)) {
             Some(client) => (WaitsFor(Some(Contended::Client(client)), WaitLimit::CLIENT), row),
             None => (WaitsFor(None, WaitLimit::WAIT), row),

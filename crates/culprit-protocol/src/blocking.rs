@@ -24,6 +24,7 @@ mod seen;
 mod shortage;
 mod spoken_for;
 mod waits;
+mod watches;
 pub use client::{ClientWait, KnownClient};
 pub use earlier_texts::{EarlierTexts, MAX_EARLIER_READS};
 pub use long_runs::{
@@ -38,6 +39,7 @@ pub use seen::{MAX_SEEN_WAITS, SeenWait, SeenWaits, ShortWait};
 pub use shortage::LiveShortage;
 pub use spoken_for::{CaseLink, KnownBy, MAX_SPOKEN_FOR, SampledWait, SpokenFor};
 pub use waits::{SeenQueue, WaitHead, WaitNode, WaitPlace, WaitPosition};
+pub use watches::{MAX_WATCHES, MAX_WATCHES_BYTES, PollWatches, REMEMBERED_HOURS};
 
 /// The authenticated owner and stream membership are established when the native frame is opened.
 /// Only a settled original and complete read can support additional same-point lock conclusions.

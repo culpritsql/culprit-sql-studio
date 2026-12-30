@@ -6,7 +6,8 @@ use crate::catalog::sql::CatalogWindow;
 use crate::catalog::statistics::MssqlStatisticsSnapshot;
 use crate::dataset::DatabaseAnalysis;
 use crate::reads::{
-    Cost, DatasetRead, DeclaredRecipe, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
+    Cost, DatasetRead, DeclaredRecipe, OnStandby, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts,
+    WithoutRights,
 };
 use crate::row::{NativeRow, RowError, decode_rows, optional_text};
 use crate::safety::{Admission, DeclaredSql, Owner};
@@ -53,7 +54,7 @@ pub struct Statistics;
 impl DeclaredRecipe for Statistics {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.statistics"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,
@@ -63,6 +64,7 @@ impl DeclaredRecipe for Statistics {
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

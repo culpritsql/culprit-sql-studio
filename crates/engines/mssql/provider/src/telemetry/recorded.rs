@@ -1,7 +1,8 @@
 //! A provider whose server answers a read as its declaration recorded it. So a new read needs no script of its own.
 use crate::{MssqlProvider, read::scripted};
+pub use culprit_mssql_knowledge::test_support::elastic_pool;
 pub use culprit_mssql_knowledge::test_support::recorded::{
-    Asked, Lacks, Needed, Product, RealColumns, Recorded, Sent, asks_for_columns,
+    Asked, Lacks, Needed, OnlyRead, Product, RealColumns, Recorded, Sent, asks_for_columns,
 };
 use culprit_mssql_knowledge::test_support::recorded::{HOST, PORT};
 use std::sync::{Arc, Mutex};

@@ -47,12 +47,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
             Some((resource, partition)) => context::initial_shared_focus(self, resource, partition).await?,
             None => context::initial(self).await?,
         };
+        initial.authority.require_run()?;
         let current = initial.capture_context()?;
         if current.writable.is_none() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         if current.database != *origin.target.database().ok_or_else(invalid_data)?
-            || current.epoch.as_deref() != Some(lookup.epoch.as_str())
+            || current.epoch != lookup.epoch
             || initial.authority.source_partition()? != *origin.partition
             || current.writable != origin.database_writable
             || !chronological(&[&canonical_time(origin.observed_at)?, &current.at])

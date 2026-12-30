@@ -20,7 +20,8 @@ culprit_model::declare_advice_fragments! {
     };
 }
 
-pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[family::SHARED_FRAGMENTS, ENGINE_FRAGMENTS]);
+pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[family::SHARED_FRAGMENTS, ENGINE_FRAGMENTS])
+    .changing_no_data(&[TERMINATE_SESSION_PREFIX, family::DEADLOCK_FOR_UPDATE, family::INSPECT_SLOT]);
 
 pub static ADVICE_SYNTAX: AdviceSyntax = AdviceSyntax {
     dot: family::DOT,

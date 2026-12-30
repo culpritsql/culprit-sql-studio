@@ -106,7 +106,7 @@ async fn focus(harness: &Harness, captured: &CaptureIdentity) -> ActivityRequest
         partition: input.source.partition.clone(),
         database_writable: native.database_writable,
         source: input.source.source.clone(),
-        epoch: native.epoch.clone().unwrap(),
+        epoch: native.epoch.clone(),
         original_observed_at: native.at.clone(),
         original: original.as_ref().clone(),
         statement_identity: original.statement_identity.clone(),

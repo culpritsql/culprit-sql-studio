@@ -18,8 +18,8 @@ use crate::{
     },
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     reads::{
-        Answer, AskedAbout, Captured, Cost, DatasetRead, DeclaredRecipe, Process, ReadId, Recipe, Repeats, Saved,
-        SelectedRead, WithoutRights,
+        Answer, AskedAbout, Captured, Cost, DatasetRead, DeclaredRecipe, OnStandby, Process, ReadId, Recipe, Repeats,
+        Saved, SelectedRead, WithoutRights,
     },
     rights,
     row::{NativeRow, Val, integer, invalid_data, optional_boolean, optional_code, optional_text, text},
@@ -62,12 +62,13 @@ impl DeclaredRecipe for FullTextPopulations {
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
-        rights: rights::STATE_AND_DEFINITION,
+        rights: rights::SERVER_STATE_AND_DEFINITION,
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::Source(limits),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -321,7 +322,7 @@ async fn read(
     let mut coverage = match (permission, layout) {
         (Some(false), _) => StateSourceCoverage::unavailable(
             MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
-            SourceFailure::missing(rights::STATE.named),
+            SourceFailure::missing(rights::SERVER_STATE.named),
             None,
         ),
         (_, Some(false)) => {

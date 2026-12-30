@@ -189,6 +189,7 @@ async fn physically_complete_native_rows_can_advance_without_claiming_semantic_r
 
 #[tokio::test]
 async fn an_activity_poll_names_what_keeps_its_sessions_from_being_followed() {
+    use culprit_model::coverage::HiddenStart;
     use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, UnplacedAnswer};
     use culprit_protocol::{SourcePartition, UntrackedSessions, collector_fleet::MissingIdentity};
 
@@ -202,14 +203,21 @@ async fn an_activity_poll_names_what_keeps_its_sessions_from_being_followed() {
     };
     let answer = UnplacedAnswer::new("process_start", None).needs("SEE STATE");
     let gap = UntrackedSessions { missing: MissingIdentity::Epoch, answer: Some(answer.clone()) };
-    for (epoch, answer, gap) in [(Some("start"), None, None), (None, Some(answer), Some(gap))] {
+    let hidden = Box::new(HiddenStart { answer: answer.clone(), ran_since: None });
+    for (epoch, answer, hidden, gap) in [
+        (Some("start"), None, None, None),
+        (None, Some(answer), None, Some(gap)),
+        // Only the start is hidden, so the sessions are followed and the event says which right shows it.
+        (None, None, Some(hidden), None),
+    ] {
         source.partition =
             SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: epoch.map(str::to_owned) };
         let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
         snapshot.epoch = epoch.map(str::to_owned);
         snapshot.coverage =
-            StateSourceCoverage::observed(source.source.clone(), snapshot.observations, epoch.is_some());
+            StateSourceCoverage::observed(source.source.clone(), snapshot.observations, answer.is_none());
         snapshot.coverage.unplaced = answer.clone();
+        snapshot.coverage.hidden_start = hidden.clone();
         let root = tempfile::tempdir().unwrap();
         let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
         let mut outbox = outbox(&root.path().join("outbox")).await;
@@ -227,6 +235,6 @@ async fn an_activity_poll_names_what_keeps_its_sessions_from_being_followed() {
         .await
         .unwrap();
         assert_eq!(polled.event.status, CollectionStatus::Complete);
-        assert_eq!(polled.event.untracked_sessions, gap);
+        assert_eq!((polled.event.untracked_sessions, polled.event.hidden_start), (gap, hidden));
     }
 }

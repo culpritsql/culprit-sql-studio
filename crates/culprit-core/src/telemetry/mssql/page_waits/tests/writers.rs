@@ -72,7 +72,7 @@ fn writer_session_authority_requires_both_waiter_and_every_candidate_generation(
             else {
                 panic!("Activity")
             };
-            native.epoch = Some(original.epoch.clone());
+            native.epoch = original.epoch.clone();
             native.database_writable = original.database_writable;
             native.at = original.original_observed_at.clone();
             native.observed_from = native.at.clone();

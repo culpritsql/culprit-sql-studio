@@ -3,7 +3,8 @@ use crate as culprit_portable_roster;
 #[cfg(feature = "native-profile")]
 use culprit_model::WaitPolicyPeriod;
 use culprit_model::{
-    CleanupEvidence, EngineId, PlanningStep, ReadUnit, ServerInfo, SessionIdFormat, WriteLog, WriteRows, key, wire_name,
+    AdviceSql, CleanupEvidence, EngineId, PlanningStep, ReadUnit, ServerInfo, SessionIdFormat, WriteLog, WriteRows,
+    key, wire_name,
 };
 use std::borrow::Cow;
 
@@ -1106,4 +1107,29 @@ fn table_write_counters_unavailable_with_replica_marker_matrix() {
         let expected = engine.id() == culprit_portable_roster::engine_ids::POSTGRES;
         assert_eq!(engine.replica_table_write_counters_unavailable(), expected, "{engine}");
     }
+}
+
+/// A replica refuses what changes data. What only reads, or ends a session, works there too.
+#[test]
+fn each_engine_says_which_of_its_proposals_also_work_on_a_replica() {
+    let mut working = std::collections::BTreeSet::new();
+    for engine in crate::builtin_roster().engines() {
+        let fragments = engine.dialect().advice_fragments();
+        for fragment in fragments.fragments() {
+            let statement = fragment.as_str().lines().find(|line| !line.starts_with("--")).unwrap_or_default();
+            let begins = |words: &[&str]| words.iter().any(|word| statement.starts_with(word));
+            let changes = fragments.changes_data(&AdviceSql::from_fragment(fragment));
+            let label = format!("{}: {:?}", engine.id(), fragment.as_str());
+            if begins(&["SELECT ", "KILL ", "ALTER SYSTEM ", "SET GLOBAL ", "SET PERSIST ", "EXEC sp_configure "]) {
+                assert!(!changes, "{label}");
+                working.insert(engine.id().to_string());
+            }
+            let changing =
+                ["CREATE ", "DROP ", "ALTER TABLE ", "ALTER INDEX ", "ALTER DATABASE ", "ANALYZE ", "REINDEX "];
+            if begins(&changing) || begins(&["VACUUM ", "UPDATE STATISTICS ", "EXEC sp_query_store_"]) {
+                assert!(changes, "{label}");
+            }
+        }
+    }
+    assert!(["mssql", "mysql", "postgres"].iter().all(|engine| working.contains(*engine)), "{working:?}");
 }

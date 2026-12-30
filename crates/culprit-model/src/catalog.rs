@@ -528,6 +528,9 @@ impl TableStorage {
 /// The setting a source records when the connection reached a replica. Its counters describe that replica only.
 pub const REPLICA_SETTING: &str = "replica";
 
+/// The setting a source records when the database itself is set to read-only, or is a snapshot of another one.
+pub const READ_ONLY_SETTING: &str = "database read-only";
+
 /// Native key order is authoritative when a plain column list would change the distribution.
 #[cfg(not(culprit_browser_catalog))]
 pub enum PrimaryKeyDdl {

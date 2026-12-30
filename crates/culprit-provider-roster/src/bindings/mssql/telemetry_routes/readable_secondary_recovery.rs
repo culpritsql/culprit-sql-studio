@@ -282,7 +282,7 @@ async fn request() -> CollectionRequest {
         partition: description.partition.clone(),
         database_writable: activity.database_writable,
         source: description.source.clone(),
-        epoch: activity.epoch.clone().unwrap(),
+        epoch: activity.epoch.clone(),
         original_observed_at: activity.at.clone(),
         statement_identity: original.statement_identity.clone(),
         original: *original,

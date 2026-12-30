@@ -18,8 +18,8 @@ use crate::read_sources::query_store::PLAN_CACHE;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Lacking, OwnRead, PartWithRights, ReadId, Recipe,
-    Repeats, WithoutRights,
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Lacking, OnStandby, OwnRead, PartWithRights, ReadId,
+    Recipe, Repeats, WithoutRights,
 };
 use crate::rights;
 use crate::row::{NativeRow, RowError, invalid_data};
@@ -56,6 +56,7 @@ impl DeclaredRecipe for CachedDefinitions {
         limit: CaptureLimit::Inclusive(Clone::clone),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

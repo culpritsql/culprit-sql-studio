@@ -52,6 +52,7 @@ fn source() -> CollectionDescription {
                     before,
                     after: point("2026-11-21T00:00:02Z"),
                     native: None,
+                    process: None,
                 }),
             }),
         ),

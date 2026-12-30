@@ -13,8 +13,8 @@ use crate::{
     local_source::{self, Detail},
     platform::CATALOG_EDITIONS,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared,
-        Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, ReadRow, Recipe, Repeats,
+        Shared, Texts, WithoutRights,
     },
     rights,
     row::invalid_data,
@@ -88,6 +88,7 @@ impl DeclaredRecipe for BackupHistory {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -146,7 +147,8 @@ impl ReadRow for MssqlBackupHistoryObservation {
 
 fn statements() -> Vec<String> {
     let profiles = [MssqlBackupHistoryProfile::AzureSqlDatabase, MssqlBackupHistoryProfile::SqlServerMsdb];
-    let mut statements = vec![local_source::query(IdentityDetail::Endpoint, Detail::Authority)];
+    let owners = [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase];
+    let mut statements = owners.map(|owner| local_source::query(owner, Detail::Authority)).to_vec();
     statements.extend(profiles.into_iter().flat_map(|profile| [metadata_sql(profile), history_sql(profile)]));
     under_load(statements)
 }

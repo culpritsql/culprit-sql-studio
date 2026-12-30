@@ -3,7 +3,7 @@ use crate::capture_budgets::bounded;
 use crate::instance::test_support::{epoch, metadata};
 use crate::read::ReadError;
 use crate::resources::test_support::refusal;
-use crate::resources::test_support::{FakeRead, replace};
+use crate::resources::test_support::{FakeRead, replace, with_native_role};
 use crate::telemetry::state::tests::clock;
 use crate::value::{Rec, Val};
 use culprit_model::Counter;
@@ -150,11 +150,9 @@ async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_auth
         original.trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_user_db_resource_governance"))
     );
     assert!(original.trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("sys.database_recovery_status")));
-    for (field, value) in [
-        ("incarnation", Val::Null),
-        ("physical_incarnation", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ] {
+    for (field, value) in
+        [("incarnation", Val::Null), ("physical_incarnation", Val::Null), ("updateability", Val::Null)]
+    {
         let mut invalid = capture_with_replies(
             vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![replace(&identity, &[(field, value)])])],
             &budget,
@@ -192,14 +190,23 @@ async fn cancellation_or_unconfirmed_native_work_stops_siblings_and_preserves_or
 }
 
 #[tokio::test]
-async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory() {
+async fn a_readable_member_answers_for_its_tuning_like_the_primary() {
     let budget = CollectionBudget::default();
-    for (field, value) in [
-        ("database_guid", Val::Null),
-        ("recovery_fork_guid", Val::Null),
-        ("updateability", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ] {
+    let mut capture = capture_with_replies(with_native_role(replies(), Some("READ_ONLY")), &budget);
+    let frame = capture.observe().await.unwrap();
+    let QueryPlanRows::Tuning(rows) = &frame.rows else { panic!("tuning rows") };
+    assert!(rows.iter().any(|row| matches!(row, TuningRow::ForcedPlan(_))));
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.query_count(), 19);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn missing_local_authority_never_dispatches_tuning_inventory() {
+    let budget = CollectionBudget::default();
+    for (field, value) in
+        [("database_guid", Val::Null), ("recovery_fork_guid", Val::Null), ("updateability", Val::Null)]
+    {
         let mut rows = replies();
         rows[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[(field, value)])]);
         let mut capture = capture_with_replies(rows, &budget);

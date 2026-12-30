@@ -50,6 +50,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.observed = true;
         let origin = focus.origin.as_origin();
         let before = Box::new(super::database_context::initial(self).await?);
+        before.require_run()?;
         request_work::admit(&before, origin)?;
         self.options.identity = IdentityDetail::for_native_edition(before.activity.edition);
         let first = Box::new(self.current_work_point(origin.actor, before.activity.writable).await?);

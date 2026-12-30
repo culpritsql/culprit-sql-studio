@@ -246,7 +246,7 @@ fn validate_native_focus(focus: &HolderLookup) -> Result<()> {
     if !focus.address.matches_focused_target(&focus.task.resource, &focus.target)
         || origin.target.database().is_none()
         || !matches!(origin.partition, SourcePartition::InstanceLocal { .. })
-        || !origin.partition.is_qualified()
+        || origin.partition.member().is_none()
         || origin.database_writable.is_none()
         || origin.statement_identity.and_then(RequestLocator::from_identity).is_none()
     {
@@ -259,10 +259,11 @@ fn validate_native_focus(focus: &HolderLookup) -> Result<()> {
 
 fn validate_original_context(focus: &HolderLookup, initial: &context::LookupContext) -> Result<()> {
     let origin = focus.origin.as_origin();
+    initial.authority.require_run()?;
     let current = initial.capture_context()?;
     if current.database != *origin.target.database().ok_or_else(invalid_data)?
         || initial.authority.source_partition()? != *origin.partition
-        || current.epoch.as_deref() != Some(focus.epoch.as_str())
+        || current.epoch != focus.epoch
         || current.writable != origin.database_writable
         || !chronological(&[&canonical_time(&focus.original_observed_until)?, &current.at])
     {

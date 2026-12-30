@@ -2,7 +2,9 @@ use super::*;
 use crate::{NativeRecordIdentity, SourcePartition, TelemetryStream, custody::EvidenceOrigin};
 use FocusedRequestBinding::{Matched, ParticipantChanged};
 use FocusedRequestMembership::{NotObserved, Observed};
-use culprit_model::{CaptureIdentity, DatabaseIdentity, EngineId, NativeActivityIdentity};
+use culprit_model::{
+    CaptureIdentity, DatabaseIdentity, EngineId, NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind,
+};
 
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:00:01Z";
@@ -40,11 +42,45 @@ fn asked() -> Box<ActivityRequestFocus<()>> {
         partition: SourcePartition::InstanceLocal { member: None, epoch: None },
         database_writable: Some(true),
         source: "activity".into(),
-        epoch: "started".into(),
+        epoch: Some("started".into()),
         original_observed_at: "2020-01-01T05:59:59Z".into(),
         original: (),
         statement_identity: None,
     })
+}
+
+#[test]
+fn an_answer_without_the_start_is_whole_only_about_a_session_of_the_same_server() {
+    let on = |member: &str| SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: EngineId::from_static("made-up"),
+            kind: SharedResourceKind::Node,
+            namespace: NativeIdentity::new("cluster"),
+            native: NativeIdentity::new(member),
+        }),
+        epoch: None,
+    };
+    let focus = asked();
+    let NativeRecordIdentity::Activity(actor) = &focus.parent.native_key else { unreachable!() };
+    let knows = |polled: Option<&SourcePartition>, read: &SourcePartition| {
+        let context = snapshot(1, true).read_context(&focus.target, read, Some(true));
+        let asked = polled.map(|partition| RequestOrigin {
+            target: &focus.target,
+            partition,
+            database_writable: Some(true),
+            observed_at: &focus.original_observed_at,
+            actor,
+            statement_identity: None,
+            code: None,
+        });
+        knows_its_server(asked, &context)
+    };
+    assert!(knows(Some(&on("one")), &on("one")));
+    assert!(!knows(Some(&on("one")), &on("two")));
+    assert!(!knows(None, &on("one")), "nobody asked about a session");
+    let SourcePartition::InstanceLocal { member, .. } = on("one") else { unreachable!() };
+    let started = SourcePartition::InstanceLocal { member, epoch: Some("started".into()) };
+    assert!(knows(None, &started));
 }
 
 #[test]

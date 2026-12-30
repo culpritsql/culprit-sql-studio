@@ -105,7 +105,10 @@ fn a_right_has_the_name_of_this_server() {
 #[test]
 fn a_refusal_knows_its_right_better_than_the_declaration() {
     let mut coverage = Coverage::default().on_platforms(&[NEW]);
-    coverage.source_failed(&WAITS, &SourceRefusal::MissingRight { rights: vec!["SEE THIS".into()] }.into_error());
+    coverage.source_failed(
+        &WAITS,
+        &SourceRefusal::MissingRight { rights: vec!["SEE THIS".into()], every_read_asks: None }.into_error(),
+    );
     coverage.source_failed(&OPEN, &refused());
     let closed = coverage.closed();
     assert_eq!(closed[0].right, named("SEE THIS"));

@@ -10,6 +10,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::request_work::NativeRequestOrigin;
 use culprit_protocol::{
     DefinitionContentKind, DefinitionFields, NativeReadContext,
@@ -251,7 +252,7 @@ pub fn current_work_origin<N: RequestSession, L: ActivityLock>(
         &focus.source,
         focus.database_writable,
         &focus.partition,
-        &focus.epoch,
+        focus.epoch.as_deref(),
     )?;
     Ok(focus.request_origin().into_owned())
 }
@@ -264,7 +265,7 @@ fn validate_current_work_focus(
     source: &str,
     database_writable: Option<bool>,
     partition: &culprit_protocol::SourcePartition,
-    epoch: &str,
+    epoch: Option<&str>,
 ) -> Result<()> {
     if !accepts_profile
         || !has_session_generation_authority
@@ -276,7 +277,8 @@ fn validate_current_work_focus(
     {
         return Err(culprit_protocol::CollectionStop::InvalidPage.error());
     }
-    if database_writable.is_none() || !partition.is_qualified() || partition.native_epoch() != Some(epoch) {
+    let is_known = partition.is_qualified() || partition.hidden_part() == Some(MissingIdentity::Epoch);
+    if database_writable.is_none() || !is_known || partition.native_epoch() != epoch {
         return Err(culprit_protocol::CollectionStop::SourceUnavailable.error());
     }
     Ok(())
@@ -308,7 +310,7 @@ mod focus_validation_tests {
                 ACTIVITY_SESSIONS_SOURCE,
                 Some(true),
                 &qualified,
-                "ep1"
+                Some("ep1")
             )
             .is_ok()
         );
@@ -320,7 +322,7 @@ mod focus_validation_tests {
                 ACTIVITY_SESSIONS_SOURCE,
                 Some(false),
                 &qualified,
-                "ep1",
+                Some("ep1"),
             )
             .is_ok()
         );
@@ -334,7 +336,7 @@ mod focus_validation_tests {
                 ACTIVITY_SESSIONS_SOURCE,
                 None,
                 &SourcePartition::Target,
-                "wrong",
+                Some("wrong"),
             ),
             validate_current_work_focus(
                 true,
@@ -343,7 +345,7 @@ mod focus_validation_tests {
                 ACTIVITY_SESSIONS_SOURCE,
                 None,
                 &SourcePartition::Target,
-                "wrong",
+                Some("wrong"),
             ),
             validate_current_work_focus(
                 true,
@@ -352,7 +354,7 @@ mod focus_validation_tests {
                 ACTIVITY_SESSIONS_SOURCE,
                 None,
                 &SourcePartition::Target,
-                "wrong",
+                Some("wrong"),
             ),
             validate_current_work_focus(
                 true,
@@ -361,7 +363,7 @@ mod focus_validation_tests {
                 "other-source",
                 None,
                 &SourcePartition::Target,
-                "wrong",
+                Some("wrong"),
             ),
         ] {
             assert_eq!(CollectionStop::from_error(&err.unwrap_err()), CollectionStop::InvalidPage);
@@ -369,7 +371,15 @@ mod focus_validation_tests {
 
         // Stage 2: SourceUnavailable when authority passes but writability, partition, or epoch fails.
         for err in [
-            validate_current_work_focus(true, true, established, ACTIVITY_SESSIONS_SOURCE, None, &qualified, "ep1"),
+            validate_current_work_focus(
+                true,
+                true,
+                established,
+                ACTIVITY_SESSIONS_SOURCE,
+                None,
+                &qualified,
+                Some("ep1"),
+            ),
             validate_current_work_focus(
                 true,
                 true,
@@ -377,7 +387,7 @@ mod focus_validation_tests {
                 ACTIVITY_SESSIONS_SOURCE,
                 Some(true),
                 &SourcePartition::Target,
-                "ep1",
+                Some("ep1"),
             ),
             validate_current_work_focus(
                 true,
@@ -386,7 +396,7 @@ mod focus_validation_tests {
                 ACTIVITY_SESSIONS_SOURCE,
                 Some(true),
                 &qualified,
-                "ep2",
+                Some("ep2"),
             ),
         ] {
             assert_eq!(CollectionStop::from_error(&err.unwrap_err()), CollectionStop::SourceUnavailable);

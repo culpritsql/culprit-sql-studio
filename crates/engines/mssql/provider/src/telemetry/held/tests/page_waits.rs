@@ -32,7 +32,7 @@ pub(super) fn wait_lookup(captured: &PagePopulationRead) -> PageWaitLookup {
     let wait = page.request.wait.as_ref().unwrap();
     PageWaitLookup {
         origin: origin(captured),
-        epoch: captured.context.partition.native_epoch().unwrap().to_owned(),
+        epoch: Some(captured.context.partition.native_epoch().unwrap().to_owned()),
         query_hash: page.request.query_hash.clone(),
         wait_type: wait.native_type.clone().unwrap(),
         resource: wait.identified_resources[0].clone(),

@@ -349,7 +349,7 @@ pub(super) fn continuation(
 }
 /// One poll without the wait says nothing, so the polls before it saw nobody wait for a quarter of an hour either.
 pub(super) fn recover_after_quiet_minutes(trial: &Trial, episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode {
-    let mut watch = trial.checkpoint.watch.clone().unwrap();
+    let mut watch = trial.checkpoint.watches.of(&episode.scope.partition).unwrap().clone();
     watch.reached.polls += 16;
     watch.reached.covered_ms = Counter::new(watch.reached.covered_ms.get() + 16 * 60_000);
     let (mut source, _) = parent(at);
@@ -363,7 +363,7 @@ pub(super) fn recover_after_quiet_minutes(trial: &Trial, episode: DiagnosticEpis
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
-        watch: Some(watch),
+        watches: watch.into(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode.clone()],

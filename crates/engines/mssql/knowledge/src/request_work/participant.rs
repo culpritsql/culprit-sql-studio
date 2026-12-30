@@ -155,7 +155,7 @@ fn local_wait<N: RequestSession, L: ActivityLock>(
         || !focus.is_valid()
         || focus.original.work() == RequestWork::Unnamed
         || focus.original.scope != ActivityScopeBasis::RequestDatabase
-        || focus.partition.native_epoch().is_none()
+        || focus.partition.member().is_none()
     {
         return None;
     }

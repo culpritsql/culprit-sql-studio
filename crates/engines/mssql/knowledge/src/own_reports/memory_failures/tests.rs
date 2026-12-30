@@ -1,6 +1,7 @@
 use super::super::tests::{granted_policy, redacted_policy};
 use super::*;
 use crate::dataset::MssqlDataset;
+use crate::local_source::{HiddenServer, process};
 use crate::test_support::memory_failures::observation;
 use culprit_model::{
     CaptureIdentity, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
@@ -42,6 +43,9 @@ fn read((target, partition): (CollectionTarget, SourcePartition), kept: Kept<'_>
         MssqlFact::<(), (), ()>::MssqlOutOfMemory(Box::new(failure))
     });
     let coverage = StateSourceCoverage::collected(SOURCE.into(), 2);
+    let hides_its_start = matches!(&partition, SourcePartition::InstanceLocal { epoch: None, .. });
+    let hidden = hides_its_start.then(|| HiddenServer::without_its_start(process::hidden_in_a_pool()));
+    let coverage = hidden.unwrap_or_default().mark(coverage);
     let source = ObservedSourceId::new(SOURCE);
     let sample = ObservedSample::plain(&source, "one of the rows", MeasurementScope::Server);
     let made = saved(&OwnRead {
@@ -76,12 +80,21 @@ fn a_saved_read_says_whether_an_incident_can_start_from_it() {
     assert_eq!(report.incident_input, DiagnosticInputQualification::Qualified { source });
     assert_eq!(report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [0, 1]);
     assert_eq!(report.source_state, Some(SourceState::Collected));
+    assert!(report.source_reason.is_none());
 
-    let pool = CollectionTarget::Shared(resource(SharedResourceKind::Pool));
-    let report = read((pool, SourcePartition::Target), Kept::Everything).unwrap();
-    let reason = DiagnosticInputIneligibility::NativeEpochUnavailable;
+    let pool = resource(SharedResourceKind::Pool);
+    let target = CollectionTarget::Shared(pool.clone());
+    let hides_its_start = SourcePartition::InstanceLocal { member: Some(pool), epoch: None };
+    let report = read((target.clone(), hides_its_start), Kept::Everything).unwrap();
+    assert_eq!(report.incident_input, DiagnosticInputQualification::Qualified { source }, "each failure has its time");
+    assert_eq!(report.entries.len(), 2);
+    let reason = report.source_reason.unwrap();
+    assert!(reason.contains("doesn't say when it was started") && reason.contains("##MS_ServerStateReader##"));
+
+    let report = read((target, SourcePartition::Target), Kept::Everything).unwrap();
+    let reason = DiagnosticInputIneligibility::SharedOwnershipUnavailable;
     assert_eq!(report.incident_input, DiagnosticInputQualification::Ineligible { reason });
-    assert_eq!(report.entries.len(), 2, "the failures are there although nobody knows when the process started");
+    assert_eq!(report.entries.len(), 2, "the failures are there although nobody knows which pool answered");
 }
 
 #[test]

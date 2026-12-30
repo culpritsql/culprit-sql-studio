@@ -5,6 +5,7 @@ use super::{
     focused::ActivityRequestMemoryFocusResult,
 };
 use crate::activity::reads::held::blocking::RecordedWork;
+use crate::local_source::HiddenServer;
 use crate::request_work::{
     asked_texts::{self, AskedTexts},
     participant::{MssqlRequestFocus, is_result_output},
@@ -24,7 +25,8 @@ pub mod fixture;
 
 pub struct GrantLookup {
     pub origin: NativeRequestOrigin,
-    pub epoch: String,
+    /// `None` if the server hid it from the poll.
+    pub epoch: Option<String>,
     /// The output-wait investigation also requires this qualified local execution owner.
     pub execution: Option<LocalResourceReadScope>,
     /// What the poll had recorded of everybody whom the question names. `None` if it asks for no texts of others.
@@ -40,6 +42,7 @@ pub enum GrantParticipants {
 pub struct GrantRead {
     pub context: NativeReadContext,
     pub complete_scope: bool,
+    pub hidden: HiddenServer,
     pub participants: Option<GrantParticipants>,
     /// Set if there were more requests than the read describes.
     pub choice: Option<Choice>,
@@ -54,7 +57,7 @@ impl GrantRead {
         let records = u32::try_from(self.grants.len()).map_err(|_| CollectionStop::InvalidPage.error())?;
         let part = self.part(records);
         let unlisted = self.choice.as_ref().filter(|_| part.is_some()).and_then(Choice::unlisted);
-        Ok(culprit_model::StateSourceCoverage::observed(
+        let coverage = culprit_model::StateSourceCoverage::observed(
             culprit_model::Source::CURRENT_REQUEST_MEMORY.name.into(),
             records,
             self.complete_scope,
@@ -62,7 +65,8 @@ impl GrantRead {
         .with_part(self.why_partial().map(SourcePart::Because))
         .with_part(part)
         .with_query_memory(unlisted)
-        .with_unread_counts(self.unread_counts.clone()))
+        .with_unread_counts(self.unread_counts.clone());
+        Ok(self.hidden.mark(coverage))
     }
 }
 

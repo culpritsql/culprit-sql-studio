@@ -98,7 +98,11 @@ pub struct ActivityRequestFocus<Row> {
     #[ts(optional)]
     pub database_writable: Option<bool>,
     pub source: String,
-    pub epoch: String,
+    /// The run of the server that was read. `None` only if the poll said that its server hides it, see
+    /// [`HiddenStart`](culprit_model::coverage::HiddenStart).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub epoch: Option<String>,
     /// The original native observation clock, distinct from a later lookup's bounds.
     pub original_observed_at: String,
     /// Original SQL availability, counters and client context remain owned by this exact parent row.
@@ -131,9 +135,9 @@ impl<N: NativeSessionDetails, L> RequestPoint<N, L> {
 }
 
 impl<N: NativeSessionDetails, L> ActivityRequestFocus<RequestPoint<N, L>> {
-    /// A native wait may be attributed to named work only on its own database and server epoch.
+    /// A native wait may be attributed to named work only on its own database and server.
     fn named_local_wait_type(&self) -> Option<&str> {
-        self.partition.native_epoch()?;
+        self.partition.member()?;
         if self.original.work() == super::RequestWork::Unnamed
             || self.original.scope != ActivityScopeBasis::RequestDatabase
         {
@@ -178,9 +182,13 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         if !native.is_valid() || parent.scope_id != reference.source_scope_id {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        let Some(epoch) = &native.epoch else { return Ok(Err(MissingIdentity::Epoch)) };
-        if !partition.is_qualified() {
-            return Ok(Err(partition.missing_part().unwrap_or(MissingIdentity::Member)));
+        if native.coverage.hidden_start.is_none() {
+            if native.epoch.is_none() {
+                return Ok(Err(MissingIdentity::Epoch));
+            }
+            if !partition.is_qualified() {
+                return Ok(Err(partition.missing_part().unwrap_or(MissingIdentity::Member)));
+            }
         }
         if !N::profile_for_engine(&target.engine())
             .is_some_and(|profile| original.has_session_generation_authority_for_profile(profile))
@@ -200,7 +208,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             partition: partition.clone(),
             database_writable: native.database_writable,
             source: parent.source.to_owned(),
-            epoch: epoch.clone(),
+            epoch: native.epoch.clone(),
             original_observed_at: native.at.clone(),
             original: original.clone().with_a_short_text(),
             statement_identity: original.statement_identity.clone(),
@@ -322,7 +330,8 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
                 self.source == parent.source
                     && self.parent.source_scope_id == parent.scope_id
                     && snapshot.is_valid()
-                    && snapshot.epoch.as_deref() == Some(self.epoch.as_str())
+                    && snapshot.epoch == self.epoch
+                    && (self.epoch.is_some() || snapshot.coverage.hidden_start.is_some())
                     && snapshot.database_writable == self.database_writable
                     && snapshot.at == self.original_observed_at
             })
@@ -355,14 +364,17 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         self.parent.is_valid()
             && self.parent.stream == TelemetryStream::ActivityObservations
             && matches!(&self.parent.native_key, NativeRecordIdentity::Activity(key) if *key == self.original.key)
-            && self.partition.is_qualified_for(&self.target)
-            && match &self.partition {
-                SourcePartition::Target => true,
-                SourcePartition::InstanceLocal { epoch, .. } => epoch.as_deref() == Some(self.epoch.as_str()),
+            && self.partition.is_valid_for(&self.target)
+            && match (&self.partition, &self.epoch) {
+                (SourcePartition::Target, epoch) => epoch.is_some(),
+                (partition, Some(epoch)) => {
+                    partition.is_qualified() && partition.native_epoch() == Some(epoch.as_str())
+                }
+                (partition, None) => partition.hidden_part() == Some(MissingIdentity::Epoch),
             }
             && self.target.database().is_some()
             && valid_key(&self.source)
-            && valid_key(&self.epoch)
+            && self.epoch.as_deref().is_none_or(valid_key)
             && self.original_observed_at.len() <= 64
             && canonical_time(&self.original_observed_at).is_ok()
             && self.original.is_valid()

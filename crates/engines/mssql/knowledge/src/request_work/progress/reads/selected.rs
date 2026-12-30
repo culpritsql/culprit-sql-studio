@@ -31,8 +31,8 @@ pub async fn read<R: SqlServerSession>(
     plan: &NativeIdentity,
     limit: usize,
 ) -> Result<SelectedProfiles> {
-    owner.require_server()?;
-    if limit == 0 || limit > MAX_EXECUTION_PROFILE_ROWS || !owner.is_qualified() {
+    owner.require_run()?;
+    if limit == 0 || limit > MAX_EXECUTION_PROFILE_ROWS {
         return Err(invalid_data());
     }
     let (key, statement) = original.selector().ok_or_else(invalid_data)?;

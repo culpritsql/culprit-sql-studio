@@ -7,7 +7,7 @@ use super::{
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
     DiagnosticLifecycle, DiagnosticRecoveryProof, MAX_DIAGNOSTIC_EPISODES,
-    blocking::{CaseLink, EndedCase, PollWatch, RecordedCrowd, SampledWait, WaitCrowd},
+    blocking::{CaseLink, EndedCase, PollWatch, PollWatches, RecordedCrowd, SampledWait, WaitCrowd},
     collector_diagnostics::may_go,
     collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_capture::fits_checkpoint,
@@ -39,7 +39,9 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     observed: BTreeSet<String>,
     /// So many incidents can't make room for others any more.
     staying: usize,
-    /// What the polls have covered so far. Other evidence leaves it as it was.
+    /// What the polls of each server left. Other evidence leaves it as it was.
+    watches: PollWatches,
+    /// What this observation leaves, if it is a poll.
     watch: Option<PollWatch>,
     /// The statements whose incident ended last, the newest at the end.
     ended: Vec<EndedStatement>,
@@ -112,7 +114,8 @@ where
             happened,
             observed: BTreeSet::new(),
             staying: previous.map_or(0, |checkpoint| checkpoint.episodes.iter().filter(|one| !may_go(*one)).count()),
-            watch: previous.and_then(|checkpoint| checkpoint.watch.clone()),
+            watch: None,
+            watches: previous.map(|checkpoint| checkpoint.watches.clone()).unwrap_or_default(),
             ended: previous.map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
             recorded,
             failed,
@@ -125,6 +128,19 @@ where
     pub fn watched(mut self, watch: PollWatch) -> Self {
         self.watch = Some(watch);
         self
+    }
+
+    /// These don't go on, whatever this poll shows: it is of another run of the server, or it may be of one and they are
+    /// about something that the next run has as well.
+    pub fn without(mut self, has_ended: impl Fn(&Episode) -> bool) -> Self {
+        self.active.retain(|_, episode| !has_ended(episode));
+        self
+    }
+
+    fn found(&self, episode: &Episode) -> Episode {
+        let mut next = episode.clone();
+        next.history_mut().find_in(self.scope);
+        next
     }
 
     /// The incidents of this scope that haven't ended.
@@ -244,10 +260,10 @@ where
 
     /// This input shows that an incident is about the same as another one, which speaks for both from now on.
     pub fn goes_on_in(&mut self, episode: &Episode, other: CaseLink, proof: DiagnosticRecoveryProof) {
-        let mut joined = episode.clone();
+        let mut joined = self.found(episode);
         joined.history_mut().goes_on_in = Some(other);
         joined.history_mut().stop_asking_in_general(&DiagnosticAnalysisIssue::AskedByAnother);
-        let next = self.absent(&joined, Absence { miss: Miss::Over(proof), issue: None }, |_, _| false);
+        let next = self.absent(joined, Absence { miss: Miss::Over(proof), issue: None }, |_, _| false);
         self.follow(episode.history().id.clone(), &episode.history().signal, next);
     }
 
@@ -258,7 +274,8 @@ where
         reference: &DiagnosticEvidenceRef,
     ) -> Result<Episode> {
         if let Some(before) = before {
-            let mut next = before.clone();
+            let mut next = self.found(before);
+            next.history_mut().goes_on_at(self.scope, self.at);
             next.history_mut().observe(self.at, reference)?;
             return Ok(next);
         }
@@ -284,6 +301,7 @@ where
         let refused = self.clock_went_back();
         for episode in self.unobserved() {
             if let Some(Absence { miss, issue }) = assess(episode) {
+                let found = self.found(episode);
                 let (miss, issue) = match miss {
                     Miss::Over(proof) if !refused && episode.history().is_ended_by(&proof, self.at) => {
                         (Miss::Over(proof), issue)
@@ -295,7 +313,7 @@ where
                     miss => (miss, issue),
                 };
                 let history = episode.history();
-                let next = self.absent(episode, Absence { miss, issue }, &is_long);
+                let next = self.absent(found, Absence { miss, issue }, &is_long);
                 self.follow(history.id.clone(), &history.signal, next);
             }
         }
@@ -303,11 +321,10 @@ where
 
     fn absent(
         &self,
-        episode: &Episode,
+        mut next: Episode,
         Absence { miss, issue }: Absence,
         is_long: impl Fn(&UtcInstant, &UtcInstant) -> bool,
     ) -> Result<Episode> {
-        let mut next = episode.clone();
         next.history_mut().mark_absent(miss, self.at, is_long)?;
         if next.history().lifecycle == DiagnosticLifecycle::Resolved {
             next = next.settle_recovery()?;
@@ -352,7 +369,8 @@ where
                 continue;
             }
             let before = self.active.get(key).copied();
-            let case = self.watch.as_ref().and_then(|watch| case_of(watch, sampled));
+            let watch = self.watch.as_ref().or_else(|| self.watches.of(self.scope));
+            let case = watch.and_then(|watch| case_of(watch, sampled));
             let opens = opens_its_own(opens_a_case, case.as_ref());
             if before.map_or(!opens, |episode| episode.history().was_seen_after(self.at)) {
                 continue;
@@ -496,9 +514,8 @@ where
             if history.lifecycle != DiagnosticLifecycle::Resolved {
                 continue;
             }
-            if let Some(watch) = &mut self.watch
-                && let Some(seen) = history.seen_waits()
-            {
+            let watch = self.watch.as_mut().or_else(|| self.watches.of_mut(self.scope));
+            if let Some((watch, seen)) = watch.zip(history.seen_waits()) {
                 watch.remember(EndedCase {
                     id: history.id.clone(),
                     waited_for: seen.waited_for.clone(),
@@ -515,6 +532,9 @@ where
                 recurrence::remember(&mut self.ended, ended);
             }
         }
+        if self.watch.is_some_and(|watch| self.watches.keep(watch)) {
+            refusals.push(DiagnosisRefusal::ServerForgotten);
+        }
         let mut current = self.prior;
         for revision in &self.revisions {
             current.insert(revision.episode.history().id.as_str(), &revision.episode);
@@ -526,7 +546,7 @@ where
         let commit = DiagnosticCommit::publish(
             &self.scope.target,
             self.input,
-            self.watch,
+            self.watches,
             self.ended,
             Recorded::joined(self.recorded, self.failed),
             episodes,

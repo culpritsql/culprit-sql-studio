@@ -341,6 +341,7 @@ fn an_investigation_keeps_its_own_request_from_the_selection_to_the_retained_ran
         measurement_scope: culprit_model::MeasurementScope::Database,
         native_epoch: None,
         only_writer: false,
+        hidden_start: None,
     };
     assert!(RecordedExecutionFocus::is_asked_in(&diagnostic, SnapshotDataset::Operational, &selected));
     let CollectionTarget::Database(database) = &mut diagnostic.target else { unreachable!() };

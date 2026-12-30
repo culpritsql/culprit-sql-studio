@@ -1,7 +1,7 @@
 //! A parallel request whose worker waits for a page that another request holds.
 
 use super::investigation_case::{Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told, columns};
-use super::scripted_server::{AZURE, Answers, Owner, Reply, Right, SLOW_MS, Script, Server, Wait, native, text, with};
+use super::scripted_server::{AZURE, Answers, Owner, Reply, Right, SLOW_MS, Script, Server, Wait, text, with};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::ErrorCode;
 use culprit_mssql::row::{NativeRow, Val};
@@ -27,7 +27,7 @@ fn tasks(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> 
 
 fn holders(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     let task = waiting_task(server, now, 6_000).unwrap();
-    let began = text(native(now - TimeDelta::seconds(9)));
+    let began = text(server.native(now - TimeDelta::seconds(9)));
     let holder = with(
         &server.row(&activity_metadata(HOLDER), now),
         &[("request_generation", began.clone()), ("transaction_start", began), ("elapsed_ms", Val::Int(9_000))],

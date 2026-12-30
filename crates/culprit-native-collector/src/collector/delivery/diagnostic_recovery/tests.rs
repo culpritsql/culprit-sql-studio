@@ -189,7 +189,7 @@ impl CapturedInvestigation {
             input: self.original.capture_ref(),
             part: 0,
             parts: 1,
-            watch: None,
+            watches: Default::default(),
             ended: vec![],
             recorded: vec![],
             episodes: vec![revision.episode.clone()],

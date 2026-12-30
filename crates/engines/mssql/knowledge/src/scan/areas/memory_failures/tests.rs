@@ -91,6 +91,21 @@ async fn opt_in_spec_a_verified_pool_snapshot_retains_duplicates_scope_and_no_in
     assert!(reader.calls.iter().all(|call| !call.sql.contains("dm_xe") && !call.sql.contains("sys.dm_exec_requests")));
 }
 
+/// A copy has a memory of its own, in a pool and outside of one.
+#[tokio::test]
+async fn a_scan_of_a_readable_copy_shows_its_memory_failures() {
+    let copy = replace(&identity_row(), &[("updateability", Val::Text("READ_ONLY".into()))]);
+    let alone = replace(&copy, &[("pool_name", Val::Null)]);
+    for (context, scope) in [(copy, MeasurementScope::Pool), (alone, MeasurementScope::Server)] {
+        let answers = [vec![context.clone()], vec![platform(5)], vec![row()], vec![context]];
+        let mut reader = FakeRead::new(answers.map(Ok).into());
+        let (snapshot, coverage) = collect_from(&mut reader, true, 5).await;
+        assert_eq!(state(&coverage), SourceState::Collected);
+        let snapshot = snapshot.unwrap();
+        assert_eq!((snapshot.scope, snapshot.observations.len()), (scope, 1));
+    }
+}
+
 #[tokio::test]
 async fn unpooled_context_remains_unowned_but_its_physical_route_is_still_verified() {
     let before = replace(&identity_row(), &[("pool_name", Val::Null)]);

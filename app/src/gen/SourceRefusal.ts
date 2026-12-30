@@ -14,7 +14,12 @@ found: string, approved: Array<string>, } | { "kind": "missing-right",
 /**
  * One for each kind of platform on which it has another name, with these platforms.
  */
-rights: Array<string>, } | { "kind": "switched-off", 
+rights: Array<string>, 
+/**
+ * What the login may not read, if every read of this server asks it first. Then nothing can be collected without
+ * the right.
+ */
+every_read_asks?: string, } | { "kind": "switched-off", 
 /**
  * As the server calls it.
  */

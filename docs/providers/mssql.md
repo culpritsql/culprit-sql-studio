@@ -30,7 +30,19 @@ culprit conn add shop-priv --env prod --ssh bastion@10.0.1.5 --ssh-key ~/.ssh/id
 
 ### Read-only replicas
 
-Save read-scale or Availability Group secondaries as a separate connection with `ApplicationIntent=ReadOnly`. Routing intent asks the listener for a read-only member; it does not prove which physical replica answered, guarantee every secondary was visited, or prevent writes on its own.
+Save a readable replica as a connection of its own. A read-scale replica in Azure and a secondary behind a listener need `applicationIntent = "ReadOnly"`; a named replica of Hyperscale has a name of its own. If the server connects such a connection to the primary, each poll says so. The [collector guide](../collector.md#a-read-only-replica) has an example.
+
+Culprit asks a replica for the same evidence as its primary, except where only the primary has it:
+
+| What a replica shows | Evidence |
+|---|---|
+| Its own | Sessions, requests, blocking, waits, memory, tempdb, the plan cache, deadlocks, the load of the server or the pool, missing indexes, how often an index was used, index operations and damaged pages |
+| The same as the primary | Tables, columns, indexes, constraints, triggers, partitions, statistics and settings. A scoped setting can have a value for replicas (`value_for_secondary`), and then that one counts. Temporary statistics of a replica are left out, because SQL Server keeps them itself |
+| The primary's | Query Store and its history. A trouble in it is one incident, also if Culprit observes both |
+| Nothing | Change data capture and the log components of Hyperscale. The answer names the reason |
+| Not documented | The change feed, automatic tuning, full-text populations, the version cleanup, and the backups of Azure SQL Database. Culprit asks, and never takes an empty answer of a replica as proof |
+
+A replica can't be changed. A finding of such a scan therefore says that its fix has to run on the primary. If the database is only set to read-only, or is a snapshot, the finding says that instead.
 
 | Evidence area | Scope on replicas and secondary populations |
 |---|---|
@@ -67,7 +79,7 @@ GRANT VIEW DEFINITION TO [culprit_reader];
 
 - **SQL Server 2017–2019**: Replace the `PERFORMANCE STATE` grants above with `GRANT VIEW SERVER STATE TO [culprit_reader];` in `master` and `GRANT VIEW DATABASE STATE TO [culprit_reader];` in the target database.
 - **Azure SQL Database**: Grant `VIEW DATABASE STATE` and `SHOWPLAN` inside the target user database. `VIEW DATABASE PERFORMANCE STATE` alone isn't enough for the collector's activity poll.
-- **Azure SQL elastic pools, Basic, S0 and S1**: These rights on the database are enough for the sessions, the requests, Query Store and the database's own counters. For the [locks](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-tran-locks-transact-sql) Microsoft asks for the server role `##MS_ServerStateReader##`. Culprit asks for them without the role too, and uses what Azure shows. If Azure refuses, an incident still names who blocks whom, the locked table and the blocker's SQL. It then calls a running statement of the blocker only probable, and can't say whether the last request of an idle one took the lock. Azure doesn't show the open transactions of the sessions without the role either, and neither a poll nor an incident can then say since when one has been open. Live doesn't show which lock a session waits for. Both name the role. The server role `##MS_ServerStateReader##` can also give the collector access to workers, tasks, running plans, the plan cache, the oldest open transaction, how full the log is, the persistent version store and [index usage](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-index-usage-stats-transact-sql). If Azure denies the usage read, Culprit keeps the index list and sizes, marks usage as unknown and names the missing role. The collector's regular reads work the same way: without the role only these sources are missing, and each gap names it. Only that role shows when the server started. A capture of the log components of a Hyperscale database has all of them without it, counts as partial and names the role.
+- **Azure SQL elastic pools, Basic, S0 and S1**: These rights on the database are enough for the sessions, the requests, Query Store and the database's own counters. For the [locks](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-tran-locks-transact-sql) Microsoft asks for the server role `##MS_ServerStateReader##`. Culprit asks for them without the role too, and uses what Azure shows. If Azure refuses, an incident still names who blocks whom, the locked table and the blocker's SQL. It then calls a running statement of the blocker only probable, and can't say whether the last request of an idle one took the lock. Azure doesn't show the open transactions of the sessions without the role either, and neither a poll nor an incident can then say since when one has been open. Live doesn't show which lock a session waits for. Both name the role. The server role `##MS_ServerStateReader##` can also give the collector access to workers, tasks, running plans, the plan cache, the oldest open transaction, how full the log is, the persistent version store and [index usage](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-index-usage-stats-transact-sql). If Azure denies the usage read, Culprit keeps the index list and sizes, marks usage as unknown and names the missing role. The collector's regular reads work the same way: without the role only these sources are missing, and each gap names it. Only that role shows when the server started. An incident opens without it too, except on a copy outside Hyperscale that only answers reads: all of these copies have the same name, and without the start nobody knows which one answered. To know that the server ran through between two polls, Culprit looks whether its own connection is still the same one, and on Hyperscale also whether a session that it saw before is still there. If it can't know, an incident about a page or another shared resource goes on and says that nobody knows whether the server restarted in between. An incident about a blocker that only its session number identifies ends then, and if the blocking goes on, a new one opens. A question about a running request leaves out what its finished runs have used, and names the role. Some questions are about one run of the server: who holds the locks of a chain, which page a request waits for and who writes to it, who has the memory for queries, and what holds up a compilation. The collector doesn't ask these without the start, and the incident names the role. A capture of the log components of a Hyperscale database has all of them without it, counts as partial and names the role.
 - **Query Store (recommended)**: Enable Query Store with wait capture for time-windowed intervals, plan regression tracking and wait-category attribution:
 
 ```sql
@@ -128,6 +140,11 @@ Heavy DMV projections are disabled during ordinary scans and Live polling so rou
 - **Four exact 8-KiB page counters per task**: User allocations, user deallocations, internal allocations and internal deallocations per `(session_id, request_id, exec_context_id)`.
 - **Strict attribution**: Cached temp tables, deferred drop cleanup and earlier statements in the same batch affect task counters. Checked current SQL is attached as an investigation candidate—not proof of peak footprint, spill duration or allocator ownership.
 - **Hard ceiling**: Capped at 200 task rows + 1 overflow witness, 1-second statement timeout and 5-second total budget, with no server-side sort, plan XML fetch or OS stack walk.
+- **Rights in an elastic pool, on Basic, S0 and S1**: Microsoft's page asks for the server role
+  `##MS_ServerStateReader##`. Culprit asks without it too. If SQL Server shows tasks, an incident can open from them, and
+  the answer says that others may be missing and names the role. If it shows none, a regular read keeps that as a part of
+  the answer, and a scan or a question has no answer. If it refuses, the regular read rests for longer each time, up to 15
+  minutes. Each of these answers names the role.
 
 ### Automatic collector jobs
 
@@ -173,15 +190,14 @@ empty buffer only describes the currently retained events.
 
 - **Shared hosting scope**: Reports instance-wide (Managed Instance) or elastic-pool / hosting-level memory events rather than blaming the current database or a specific query.
 - **Bounded projection**: Reads at most 128 rows without server-side sorting, joins or JSON parsing inside a 3-second statement / 10-second total budget. If the server keeps more, Culprit asks for the times of all of them, up to 4,096, and then for the newest ones. The report and the incidents then say back to when the list goes. It is keeping offset-free native event timestamps separate from UTC capture bounds.
-- **Incidents**: On a Managed Instance an event opens an incident of the instance. In an elastic pool it opens an
-  incident of the pool, if SQL Server tells the login when the pool's process started. Culprit asks nothing more after
-  an event of a pool, because SQL Server names neither the database nor the statement, and each question looks at one
-  database.
+- **Incidents**: On a Managed Instance an event opens an incident of the instance, and in an elastic pool one of the
+  pool. Culprit asks nothing more after an event of a pool, because SQL Server names neither the database nor the
+  statement, and each question looks at one database.
 - **Rights in an elastic pool, on Basic, S0 and S1**: Two server roles matter here, according to Microsoft's
   documentation. The view itself needs `##MS_ServerPerformanceStateReader##`, and a right on the database isn't enough.
   Without it SQL Server refuses the read, no event is stored, and the answer names that role. The start of the pool's
-  process needs `##MS_ServerStateReader##`. Without it the events are stored and shown, but no incident opens, and the
-  report names this role.
+  process needs `##MS_ServerStateReader##`. An incident opens without it too, because each event says when it happened,
+  and the answer names this role.
 - **An empty view**: It doesn't mean that memory was enough. SQL Server doesn't record every event.
 
 ## Schema and indexes

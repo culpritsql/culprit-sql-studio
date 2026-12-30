@@ -17,7 +17,7 @@ use crate::{
     local_source::Detail,
     read_sources::activity::PAGE_WAIT_TARGETS,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, NestedTexts, OwnRead,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, NestedTexts, OnStandby, OwnRead,
         PartWithRights, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     request_work::page_waits::{
@@ -91,6 +91,7 @@ impl DeclaredRecipe for PageWaitTargets {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -127,6 +128,7 @@ impl DeclaredRecipe for PageWaitTasks {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -163,6 +165,7 @@ impl DeclaredRecipe for SharedTempdbPageWaitTargets {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -193,12 +196,13 @@ impl DeclaredRecipe for FocusedPageWait {
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
-        rights: rights::STATE,
+        rights: rights::ONE_RUN,
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES, OBJECTS],
         limit: CaptureLimit::Source(focused_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -236,6 +240,7 @@ impl DeclaredRecipe for FocusedSharedTempdbPageWait {
         limit: CaptureLimit::Source(focused_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

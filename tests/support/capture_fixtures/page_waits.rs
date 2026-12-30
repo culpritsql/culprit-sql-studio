@@ -271,7 +271,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             source: manifest.source.source.clone(),
             partition: manifest.source.partition.clone(),
             database_writable: Some(true),
-            epoch: "native-original-database-epoch".into(),
+            epoch: Some("native-original-database-epoch".into()),
             original_observed_at: original_at,
             parent: DiagnosticEvidenceRef::from_export(
                 &manifest.source,

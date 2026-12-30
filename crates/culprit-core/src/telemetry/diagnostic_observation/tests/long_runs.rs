@@ -9,7 +9,7 @@ use culprit_model::{Counter, workload::family::WorkExtent};
 use culprit_mssql::{activity::session_context::MssqlRequestExecution, request_work::mssql_request_statement_identity};
 use culprit_portable_roster::engine_ids::MSSQL;
 use culprit_protocol::{
-    ActivityBlockingStatus, DiagnosticAnalysisStatus,
+    ActivityBlockingStatus, DiagnosticAnalysisStatus, SourcePartition,
     blocking::{UsualRun, UsualRunOf},
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
@@ -154,7 +154,8 @@ fn an_incident_ends_after_an_hour_without_a_run_that_takes_too_long() {
     let after = |quiet_minutes: u64, last: Vec<ActivityObservation>| {
         let mut polls = Polls::default();
         polls.see(1, |minute| calls("60", LOAD, 6 + minute));
-        let watch = polls.before.as_mut().and_then(|checkpoint| checkpoint.watch.as_mut()).unwrap();
+        let watch =
+            polls.before.as_mut().and_then(|checkpoint| checkpoint.watches.of_mut(&SourcePartition::Target)).unwrap();
         // The last poll adds one minute.
         watch.reached.covered_ms = Counter::new(watch.reached.covered_ms.get() + (quiet_minutes - 1) * MINUTE_MS);
         let update = polls.take(3, last);

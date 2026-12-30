@@ -171,8 +171,10 @@ impl<'a, Row: ActivityFrameEntry, Source> ActivityFrameEvidence<'a, Row, Source>
         &self.context
     }
 
+    /// Whether the sessions of this poll can be followed from one poll to the next.
     pub fn is_qualified(&self) -> bool {
         self.context.partition.is_qualified() && self.native.epoch.is_some()
+            || self.context.partition.member().is_some() && self.native.coverage.hidden_start.is_some()
     }
 
     pub fn read_complete(&self) -> bool {

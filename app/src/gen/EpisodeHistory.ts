@@ -10,6 +10,7 @@ import type { DiagnosticScope } from "./DiagnosticScope";
 import type { EarlierIncident } from "./EarlierIncident";
 import type { EpisodeRevision } from "./EpisodeRevision";
 import type { HeavyWork } from "./HeavyWork";
+import type { HiddenRun } from "./HiddenRun";
 import type { KeptAnswer } from "./KeptAnswer";
 import type { Moments } from "./Moments";
 import type { NotFollowed } from "./NotFollowed";
@@ -95,6 +96,10 @@ unseen_end?: UnseenEnd,
  * opens.
  */
 earlier?: EarlierIncident, 
+/**
+ * Set when polls of this incident didn't say when their server was started.
+ */
+hidden_run?: HiddenRun, 
 /**
  * The read of the query history that says most about the statements of this incident. It can come long after the
  * incident is over.

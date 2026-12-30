@@ -5,7 +5,7 @@ pub(super) mod pool_operational;
 pub use pool_operational::pool_operational_fixture;
 
 #[cfg(test)]
-use super::{point, subject};
+use super::point;
 #[cfg(test)]
 use crate::{
     SourceReadMetrics,

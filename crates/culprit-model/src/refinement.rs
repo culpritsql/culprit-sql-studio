@@ -1,4 +1,5 @@
 //! Why analysis changed a detector's finding. Decisions describe evidence and policy, independently of rendered prose.
+use crate::catalog::{READ_ONLY_SETTING, REPLICA_SETTING, Setting};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -18,18 +19,49 @@ pub struct RefinementDecision {
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub enum RefinementOutcome {
-    Historical { basis: HistoryBasis, last_seen: Option<String>, quiet_seconds: Option<f64> },
-    Quiet { last_seen: String, seconds: f64 },
-    LastExecution { last_seen: Option<String> },
-    InsufficientEvidence { missing_queries: Vec<String> },
-    FixWithheld { basis: FixWithholdingBasis },
+    Historical {
+        basis: HistoryBasis,
+        last_seen: Option<String>,
+        quiet_seconds: Option<f64>,
+    },
+    Quiet {
+        last_seen: String,
+        seconds: f64,
+    },
+    LastExecution {
+        last_seen: Option<String>,
+    },
+    InsufficientEvidence {
+        missing_queries: Vec<String>,
+    },
+    FixWithheld {
+        basis: FixWithholdingBasis,
+    },
     HistoricalVerification,
-    Absorbed { into: String },
-    EvidenceTransferred { into: String, queries: Vec<String> },
-    ColumnsCovered { by: Vec<String>, columns: Vec<String> },
-    Covered { by: Vec<String> },
-    BeforeFix { first: BeforeFix },
-    Presentation { aspect: PresentationAspect },
+    Absorbed {
+        into: String,
+    },
+    EvidenceTransferred {
+        into: String,
+        queries: Vec<String>,
+    },
+    ColumnsCovered {
+        by: Vec<String>,
+        columns: Vec<String>,
+    },
+    Covered {
+        by: Vec<String>,
+    },
+    BeforeFix {
+        first: BeforeFix,
+    },
+    /// The fix can't run where the scan was.
+    FixElsewhere {
+        place: WhereToChange,
+    },
+    Presentation {
+        aspect: PresentationAspect,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +83,29 @@ pub enum HistoryBasis {
 pub enum FixWithholdingBasis {
     StatementsStopped,
     InsufficientMeasuredWork,
+}
+
+/// Where a change has to happen when nobody can make it over the connection that was read.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum WhereToChange {
+    /// The scan read a replica.
+    Primary,
+    /// The database first has to be made writable.
+    WritableDatabase,
+}
+
+impl WhereToChange {
+    pub fn of(settings: &[Setting]) -> Option<Self> {
+        let recorded = |name| settings.iter().any(|setting| setting.name == name);
+        if recorded(REPLICA_SETTING) {
+            Some(Self::Primary)
+        } else {
+            recorded(READ_ONLY_SETTING).then_some(Self::WritableDatabase)
+        }
+    }
 }
 
 /// What a person does before the fix.

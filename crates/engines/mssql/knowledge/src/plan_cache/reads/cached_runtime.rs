@@ -18,7 +18,7 @@ use crate::{
     },
     read_sources::query_store::PLAN_CACHE,
     reads::{
-        Cost, DatasetRead, DeclaredRecipe, PagedRead, Process, ReadId, ReadRow as _, Recipe, Repeats, Saved,
+        Cost, DatasetRead, DeclaredRecipe, OnStandby, PagedRead, Process, ReadId, ReadRow as _, Recipe, Repeats, Saved,
         WithoutRights,
     },
     rights,
@@ -140,6 +140,7 @@ impl DeclaredRecipe for CachedRuntime {
         limit: CaptureLimit::Inclusive(Clone::clone),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

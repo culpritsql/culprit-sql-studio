@@ -7,7 +7,8 @@ use crate::{
     capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
     local_source::Detail,
     reads::{
-        Cost, DeclaredRecipe, NestedTexts, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
+        Cost, DeclaredRecipe, Hidden, Lacking, NestedTexts, OnStandby, OwnRead, PartWithRights, ReadId, ReadRow,
+        Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     request_work::original::{MssqlCurrentRequestWorkObservation, record_work},
     rights,
@@ -15,6 +16,13 @@ use crate::{
 };
 use culprit_model::{MeasurementScope, Result};
 use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
+
+/// The text and the plan come in one statement with the finished runs of that plan.
+const TEXT_AND_PLAN: PartWithRights = PartWithRights {
+    rights: rights::FINISHED_RUNS,
+    hides: &[Hidden::View("sys.dm_exec_query_stats")],
+    lacks: &[Lacking::Field("statement"), Lacking::Field("current_plan")],
+};
 
 /// What one running request has done so far, and the plan that it runs with.
 pub struct CurrentRequestWork;
@@ -28,7 +36,7 @@ impl DeclaredRecipe for CurrentRequestWork {
         editions: &[],
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
-        parts: &[],
+        parts: &[TEXT_AND_PLAN],
         limit: CaptureLimit::Source(request_budget),
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
@@ -38,6 +46,7 @@ impl DeclaredRecipe for CurrentRequestWork {
             at_high_cpu: Some("it says what keeps the processor busy, from counters in memory"),
         }),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

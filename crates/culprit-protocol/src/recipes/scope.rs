@@ -29,7 +29,9 @@ pub enum RecipeCostScope<Source> {
 }
 
 impl<Source> From<DiagnosticScope<Source>> for RecipeCostScope<Source> {
-    fn from(scope: DiagnosticScope<Source>) -> Self {
+    /// The oldest session changes from poll to poll, and what a read costs doesn't depend on it.
+    fn from(mut scope: DiagnosticScope<Source>) -> Self {
+        scope.hidden_start.iter_mut().for_each(|start| start.ran_since = None);
         Self::Activity(scope)
     }
 }
@@ -39,7 +41,7 @@ impl<Source: RecipeDiagnostic> RecipeCostScope<Source> {
         if Source::recorded_selector(original).as_ref() == Some(selector) {
             Self::RecordedExecution(original.clone())
         } else {
-            Self::Activity(original.clone())
+            original.clone().into()
         }
     }
 
@@ -122,6 +124,14 @@ impl<Source: RecipeDiagnostic> RecipeCostScope<Source> {
             Self::NativeRead(scope) => scope.partition().native_epoch(),
             Self::SharedResource { partition: SourcePartition::InstanceLocal { epoch, .. }, .. } => epoch.as_deref(),
             Self::SharedResource { .. } => None,
+        }
+    }
+
+    /// Whether the server that is asked is known. If it hides its start, that's enough for a question about a session.
+    pub fn names_its_server(&self) -> bool {
+        match self {
+            Self::Activity(scope) => scope.follows_sessions(),
+            _ => self.native_epoch().is_some() && self.partition().is_qualified(),
         }
     }
 }

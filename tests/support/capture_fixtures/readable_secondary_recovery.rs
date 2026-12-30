@@ -124,7 +124,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
             source: focus.source.clone(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-                epoch: Some(focus.epoch),
+                epoch: focus.epoch,
                 database_writable: Some(false),
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:00Z".into(),

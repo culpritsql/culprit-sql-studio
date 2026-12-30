@@ -254,8 +254,17 @@ fn blocking_statements(activity: &Captured) -> Result<CollectionSelection> {
         .ok_or_else(|| missing("no request for the statements of this chain"))
 }
 
-/// The first request of this database that a question fits, from the end: the incident's own come last.
+/// The first request of this database that a question fits, from the end: the incident's own come last. Such a question is
+/// about one run of the server.
 fn request(activity: &Captured, fits: impl Fn(&ActivityRequestFocus) -> bool) -> Result<ActivityRequestFocus> {
+    request_on_any_run(activity, |focus| focus.epoch.is_some() && fits(focus))
+}
+
+/// The same for a question that is also asked where the server hides when it started.
+fn request_on_any_run(
+    activity: &Captured,
+    fits: impl Fn(&ActivityRequestFocus) -> bool,
+) -> Result<ActivityRequestFocus> {
     let source = activity.source()?;
     let native = source.observation.activity().ok_or_else(|| missing("no activity"))?;
     let context = activity.activity_context()?;
@@ -270,7 +279,7 @@ fn request(activity: &Captured, fits: impl Fn(&ActivityRequestFocus) -> bool) ->
             source: source.source.clone(),
             database_writable: context.database_writable,
             parent: activity.reference(ordinal)?,
-            epoch: native.epoch.clone().ok_or_else(|| missing("no start time of the server"))?,
+            epoch: native.epoch.clone(),
             original_observed_at: native.at.clone(),
             statement_identity: row.statement_identity.clone(),
             original: row.as_ref().clone(),
@@ -289,7 +298,7 @@ fn running(activity: &Captured) -> Result<ActivityRequestFocus> {
 }
 
 fn request_of(activity: &Captured, application: Option<&str>) -> Result<ActivityRequestFocus> {
-    request(activity, |focus| {
+    request_on_any_run(activity, |focus| {
         let client = focus.original.client.as_ref().and_then(|client| client.application.as_deref());
         focus.is_current_request_work_focus() && (application.is_none() || client == application)
     })
@@ -315,6 +324,9 @@ fn page_wait(activity: &Captured, tempdb: bool) -> Result<ActivityWaitFocus> {
 }
 
 fn page_tasks(activity: &Captured, context: &NativeReadContext) -> Result<CollectionSelection> {
+    if !context.has_qualified_local_owner() {
+        return Err(missing("this poll can't say which run of the server the tasks belong to"));
+    }
     let requests = activity.with_activity_frame(MssqlDiagnosticFocus::page_wait_task_requests)?;
     if requests.is_empty() {
         return Err(missing("no request waits for a page"));

@@ -160,7 +160,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let after = Box::new(before.recheck(&mut self.io, &self.host, self.port).await?);
         let context = before.completed(&after)?;
-        if !before.same_source(&after)
+        if !before.same_sessions(&after)
             || self.io.connection_generation() != before.connection_generation()
             || observations.iter().any(|row| {
                 !ObservationBounds::new(&context.observed_from, &context.observed_until)
@@ -184,6 +184,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 .with_part(is_gone)
                 .with_unread_counts(self.unread_of_record())
         };
+        // Whoever approved this read has to know why the start is missing.
+        let coverage = coverage.with_hidden_start(before.hidden_start(&after, &[])?);
         let outcome = FocusedRequestOutcome { binding, membership };
         Ok(NativeCurrentWorkRead { context, coverage, outcome, observations })
     }
@@ -419,12 +421,16 @@ pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
     if !supported {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
-    context.require_server()?;
-    if !context.is_qualified() || context.connection_generation().is_none_or(|n| n == 0) {
+    // What was asked about a known run of the server needs to know it again.
+    match origin.partition.hidden_part() {
+        Some(_) => context.require_sessions()?,
+        None => context.require_run()?,
+    }
+    if context.connection_generation().is_none_or(|n| n == 0) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     let current = context.completed(context)?;
-    if !origin.matches_scope(&current)
+    if !origin.follows_scope(&current)
         || origin.recorded_statement()?.qualifiers.get("database_id") != Some(&context.database_id.to_string())
         || ObservationBounds::new(origin.observed_at, &current.observed_from).is_none()
     {

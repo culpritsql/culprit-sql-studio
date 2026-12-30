@@ -36,6 +36,7 @@ mod client_waits;
 mod compiler_admission;
 mod current_request_work;
 mod further_questions;
+mod hidden_start;
 mod investigations;
 mod limits;
 mod log_rate;
@@ -275,7 +276,8 @@ fn page_waiter(session: &str, waited_ms: u64) -> ActivityObservation {
 /// The next poll is the one that finds the page quiet for long enough.
 fn after_fifteen_quiet_minutes(checkpoint: &DiagnosticCheckpoint) -> DiagnosticCheckpoint {
     let mut later = checkpoint.clone();
-    let reached = &mut later.watch.as_mut().unwrap().reached;
+    let polled = later.watches.iter().last().unwrap().partition.clone();
+    let reached = &mut later.watches.of_mut(&polled).unwrap().reached;
     reached.polls += 15;
     reached.covered_ms = culprit_model::Counter::new(reached.covered_ms.get() + 15 * 60_000);
     later
@@ -1264,7 +1266,7 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
         input: checkpoint.input,
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: checkpoint.episodes,

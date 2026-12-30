@@ -507,7 +507,7 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
 }
 
 #[test]
-fn shared_failures_belong_to_one_start_of_an_instance_or_a_pool_and_a_pool_without_that_start_opens_nothing() {
+fn shared_failures_belong_to_one_run_of_an_instance_or_to_a_pool_whether_or_not_that_shows_its_start() {
     use culprit_model::MeasurementScope;
     for (case, scope) in [(Case::Memory, MeasurementScope::Server), (Case::MemoryPool, MeasurementScope::Pool)] {
         let (source, rows) = diagnostic_original_evidence(case);
@@ -552,15 +552,15 @@ fn shared_failures_belong_to_one_start_of_an_instance_or_a_pool_and_a_pool_witho
                 .is_ok_and(|eligible| !eligible)
         );
     }
-    let (pool, pool_rows) = diagnostic_original_evidence(Case::MemoryAmbiguousPool);
+    let (pool, pool_rows) = diagnostic_original_evidence(Case::MemoryPoolWithoutItsStart);
     assert_eq!(pool_rows.len(), 2);
-    assert_eq!(
+    // Nobody knows when the process of this pool was started. Each event still says when it happened.
+    assert_eq!(pool.partition.native_epoch(), None);
+    assert!(matches!(
         diagnostic_original_input_qualification(Some(&pool)),
-        DiagnosticInputQualification::Ineligible {
-            reason: culprit_protocol::DiagnosticInputIneligibility::NativeEpochUnavailable
-        }
-    );
-    assert!(culprit_core::telemetry::diagnostic_custody::eligible_source(&pool, None).is_ok_and(|eligible| !eligible));
+        DiagnosticInputQualification::Qualified { .. }
+    ));
+    assert!(culprit_core::telemetry::diagnostic_custody::eligible_source(&pool, None).is_ok_and(|eligible| eligible));
     let mut partial = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut partial.observation else { unreachable!() };
     snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 2, false);
@@ -885,7 +885,7 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
 }
 
 /// What the polls remember: in a case of theirs, this process waited for a lock at that time.
-fn polls_saw(process: u32, at: &str, known_by: KnownBy) -> PollWatch {
+fn polls_saw(server: &SourcePartition, process: u32, at: &str, known_by: KnownBy) -> PollWatch {
     let at = culprit_model::UtcInstant::parse(at).unwrap();
     let generation = "2020-01-01T11:00:00Z".to_owned();
     let request = culprit_model::ActivityKey {
@@ -899,6 +899,8 @@ fn polls_saw(process: u32, at: &str, known_by: KnownBy) -> PollWatch {
     let case = CaseLink { id: "c".repeat(64), first_seen_at: at.clone(), known_by };
     PollWatch {
         scope_id: "5".repeat(64),
+        partition: server.clone(),
+        hides_its_start: false,
         at: at.clone(),
         reached: WatchMark { polls: 1, covered_ms: culprit_model::Counter::new(0) },
         ended: vec![],
@@ -917,8 +919,9 @@ fn a_sampled_storage_wait_opens_no_second_incident_for_a_wait_that_has_one() {
     let opened = observe(&source, &rows, None, "storage-alone");
     let [alone] = &opened.checkpoint.episodes[..] else { panic!("without the lock view it is the only sign") };
     assert_eq!(alone.goes_on_in, None);
+    let polls_saw = |process, at, known_by| polls_saw(&source.partition, process, at, known_by);
     let after = |watch: PollWatch, rows: &[TelemetryRecord]| {
-        let before = DiagnosticCheckpoint { watch: Some(watch), episodes: vec![], ..opened.checkpoint.clone() };
+        let before = DiagnosticCheckpoint { watches: watch.into(), episodes: vec![], ..opened.checkpoint.clone() };
         observe(&source, rows, Some(&before), "storage-after-a-poll").checkpoint.episodes.len()
     };
     let between = "2020-01-01T11:59:10Z";
@@ -944,11 +947,11 @@ fn a_sampled_storage_wait_opens_no_second_incident_for_a_wait_that_has_one() {
 
     // The poll came after the samples had opened an incident. That one ends with the name of the other.
     let before =
-        DiagnosticCheckpoint { watch: Some(polls_saw(4711, between, KnownBy::Name)), ..opened.checkpoint.clone() };
+        DiagnosticCheckpoint { watches: polls_saw(4711, between, KnownBy::Name).into(), ..opened.checkpoint.clone() };
     let next = observe(&source, &rows, Some(&before), "storage-again");
     let [same] = &next.checkpoint.episodes[..] else { panic!("no second incident") };
     assert_eq!((&same.id, same.goes_on_in.as_ref().map(|case| case.id.clone())), (&alone.id, Some("c".repeat(64))));
-    let without = DiagnosticCheckpoint { watch: None, ..next.checkpoint.clone() };
+    let without = DiagnosticCheckpoint { watches: Default::default(), ..next.checkpoint.clone() };
     let later = observe(&source, &rows, Some(&without), "storage-once-more");
     assert_eq!(later.checkpoint.episodes[0].goes_on_in, same.goes_on_in, "it stays");
 }

@@ -82,7 +82,8 @@ struct SeenSession {
     number: SessionNumber,
     database: i64,
     open_transactions: i64,
-    login: String,
+    /// `None` for a session of SQL Server itself. The list has only those of users.
+    login: Option<String>,
     state: String,
 }
 
@@ -149,14 +150,20 @@ impl SeenSession {
             number: number.parse().ok()?,
             database: database.parse().ok()?,
             open_transactions: open_transactions.parse().ok()?,
-            login: native_time(login).ok()?,
+            login: Some(native_time(login).ok()?),
             state: state.into(),
         })
     }
 
+    /// The session of SQL Server itself that runs this request.
+    fn of_the_server(request: &SeenRequest) -> Self {
+        let (number, database, state) = (request.session, request.database, request.state.clone());
+        Self { number, database, open_transactions: 0, login: None, state }
+    }
+
     fn is_signed_in(&self) -> bool {
         let lifecycle = MssqlSessionContext::lifecycle_from_native_state(&self.state);
-        MssqlSessionContext::login_is_established(&self.login, lifecycle)
+        self.login.as_ref().is_some_and(|login| MssqlSessionContext::login_is_established(login, lifecycle))
     }
 }
 
@@ -233,6 +240,9 @@ pub struct Roster {
     /// The one that the poll looks at. `None` if it looks at the whole instance.
     database: Option<i64>,
     sessions: BTreeMap<SessionNumber, SeenSession>,
+    /// Those without an entry in that list that wait for the lock of somebody who has one. On a replica, whoever reads a
+    /// table can hold up the changes that come from the primary.
+    held_up_by_users: BTreeMap<SessionNumber, SeenSession>,
     requests: BTreeMap<SessionNumber, Vec<SeenRequest>>,
     /// A list reached its limit, so somebody is missing who can matter more than those that are there.
     is_cut_off: bool,
@@ -256,6 +266,14 @@ impl Roster {
         if numbers.len() < sessions.len() || running.len() < requests.len() {
             return Err(invalid_data());
         }
+        let waits_for_a_user = |request: &&SeenRequest| {
+            !numbers.contains(&request.session)
+                && request.wait.as_deref().is_some_and(is_lock_wait_type)
+                && request.waits_for.session().is_some_and(|blocker| numbers.contains(&blocker))
+        };
+        let held_up_by_users = requests.iter().filter(waits_for_a_user);
+        let held_up_by_users =
+            held_up_by_users.map(|request| (request.session, SeenSession::of_the_server(request))).collect();
         let mut by_session = BTreeMap::<_, Vec<_>>::new();
         for request in requests {
             by_session.entry(request.session).or_default().push(request);
@@ -266,6 +284,7 @@ impl Roster {
             own_database,
             database: of_database.then_some(own_database),
             sessions: sessions.into_iter().map(|session| (session.number, session)).collect(),
+            held_up_by_users,
             requests: by_session,
             is_cut_off,
             transactions: OpenTransactions::read(answer),

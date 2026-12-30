@@ -60,6 +60,9 @@ test("a refused read names every right that would have helped", () => {
   const gap = { reason: { kind: "refused" as const, refusal: { kind: "missing-right" as const, rights: ["VIEW FIRST", "VIEW SECOND"] } }, when: [] };
   const words = gapWords(gap, session);
   expect(words).toContain("VIEW FIRST"); expect(words).toContain("VIEW SECOND");
+  const every = { ...gap, reason: { ...gap.reason, refusal: { ...gap.reason.refusal, every_read_asks: "sys.first_view" } } };
+  const nothing = gapWords(every, session);
+  for (const said of ["sys.first_view", "VIEW FIRST", "VIEW SECOND"]) expect(nothing).toContain(said);
 });
 
 test("a read that needs a setting says what stays unknown and how to switch it on", () => {
@@ -776,6 +779,7 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     "switched-off": { kind: "switched-off", setting: "track_activities", switch_on: null },
     "not-offered": { kind: "not-offered", elsewhere: null },
     "hidden-server": { kind: "hidden-server", answer: { missing: "ReplicaID", product: "Hyperscale" } },
+    "only-on-primary": { kind: "only-on-primary", words: "view.hyperscale_log_components.primary_only" },
   } satisfies Record<SourceRefusal["kind"], SourceRefusal>;
 
   for (const [kind, refusal] of Object.entries(refusals)) {

@@ -33,7 +33,7 @@ pub(super) fn bind_resource_header(
             ),
         ),
     };
-    CollectionDescription::of_read(header.target, culprit_protocol::SourcePartition::Target, source, observation)
+    CollectionDescription::of_read(header.target, header.partition, source, observation)
 }
 
 pub(crate) fn bind_resource_discovery(

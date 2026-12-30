@@ -93,6 +93,8 @@ pub struct MssqlPoolSettingsMembership {
     pub member: NativeIdentity,
     pub member_observed_at: String,
     pub database_writable: bool,
+    /// The readable copy that answered. The primary answers for the pool and its databases.
+    pub partition: culprit_protocol::SourcePartition,
     /// Absent when layout or permission prevents the current settings row from being read.
     #[serde(deserialize_with = "Option::deserialize")]
     pub point: Option<MssqlPoolSettingsPoint>,
@@ -115,9 +117,7 @@ impl MssqlPoolSettingsMembership {
         partition: &culprit_protocol::SourcePartition,
         snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
     ) -> bool {
-        *partition == culprit_protocol::SourcePartition::Target
-            && self.matches_target(target)
-            && self.matches_snapshot(snapshot)
+        *partition == self.partition && self.matches_target(target) && self.matches_snapshot(snapshot)
     }
 
     pub fn matches_snapshot<D>(
@@ -150,7 +150,10 @@ impl MssqlPoolSettingsMembership {
             && ["logical_database_guid", "physical_database_guid"]
                 .into_iter()
                 .all(|key| self.member.qualifiers.get(key).is_some_and(|value| crate::authority::native_guid(value)))
-            && self.database_writable
+            && match &self.partition {
+                culprit_protocol::SourcePartition::Target => self.database_writable,
+                copy => !self.database_writable && copy.member().is_some(),
+            }
             && self.member_observed_at.len() <= 64
             && canonical_time(&self.member_observed_at).is_ok()
             && self.point.as_ref().is_none_or(|point| {
@@ -189,7 +192,7 @@ impl MssqlPoolSettingsMembership {
 
     pub fn matches_target(&self, target: &CollectionTarget) -> bool {
         self.is_valid()
-            && target.is_valid()
+            && self.partition.is_valid_for(target)
             && match target {
                 CollectionTarget::Database(database) => database == &self.database,
                 CollectionTarget::ConfiguredConnection(_) => false,

@@ -32,6 +32,12 @@ fn a_missing_right_a_setting_and_another_product_rest_one_read_and_not_its_serve
             "The login doesn't have the right PROCESS, which this read needs.",
         ),
         (
+            SourceRefusal::missing_for_every_read("sys.who_am_i", &[DeclaredRight::everywhere("PROCESS")]),
+            ErrorCode::PermissionDenied,
+            "The login may not read sys.who_am_i, because it lacks the right PROCESS. Every read asks there first which \
+             database answers, so nothing can be collected here without it.",
+        ),
+        (
             SourceRefusal::switched_off("performance_schema"),
             ErrorCode::Unsupported,
             "This read needs performance_schema to be switched on, and that isn't so on this server.",
@@ -40,6 +46,12 @@ fn a_missing_right_a_setting_and_another_product_rest_one_read_and_not_its_serve
             SourceRefusal::NOT_OFFERED,
             ErrorCode::Unsupported,
             "This kind of server doesn't have what the read asks for, so there is nothing to collect.",
+        ),
+        (
+            // Its engine says what exactly the copy lacks.
+            SourceRefusal::only_on_primary(crate::catalog_key!("collection.azure_sql_primary_only")),
+            ErrorCode::Unsupported,
+            "Background collection requires a confirmed Azure SQL primary replica",
         ),
     ] {
         let error = refusal.clone().into_error();
@@ -93,6 +105,12 @@ fn a_text_that_no_engine_wrote_for_a_setting_is_not_shown() {
         assert!(!refusal.is_worded(), "{words}");
         assert_eq!(refusal.message(), SourceRefusal::NOT_OFFERED.message(), "{words}");
     }
+    let saved = serde_json::json!({"kind": "only-on-primary", "words": "collection.nobody_wrote_this"});
+    let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
+    assert!(!refusal.is_worded());
+    assert!(
+        refusal.message().render().starts_with("Only the writable primary of this database has what the read asks for")
+    );
 }
 
 /// The collector stops asking for what a server doesn't have. Any other refusal can end while the server runs.
@@ -102,6 +120,8 @@ fn only_what_a_server_does_not_have_counts_as_not_offered() {
     assert!(not_offered(SourceRefusal::NOT_OFFERED.into_error()));
     assert!(not_offered(SourceRefusal::offered_elsewhere("collection.read_refused.not_offered").into_error()));
     assert!(!not_offered(SourceRefusal::switched_off("lock_history").into_error()));
+    let primary_only = crate::catalog_key!("collection.azure_sql_primary_only");
+    assert!(not_offered(SourceRefusal::only_on_primary(primary_only).into_error()));
     assert!(!not_offered(SourceRefusal::unapproved_release("MySQL 9", &["MySQL 8.4"]).into_error()));
     assert!(!not_offered(crate::locate_error!(CollectionStop::InvalidPage.error())), "it refused nothing");
 }
@@ -110,7 +130,10 @@ fn only_what_a_server_does_not_have_counts_as_not_offered() {
 fn a_server_that_hides_itself_names_the_right_that_shows_it_and_otherwise_what_is_missing() {
     let start = UnplacedAnswer::new("sqlserver_start_time", Some("Hyperscale"));
     let right = SourceRefusal::hidden_server(&start.clone().needs("##MS_ServerStateReader##"));
-    assert_eq!(right, SourceRefusal::MissingRight { rights: vec!["##MS_ServerStateReader##".into()] });
+    assert_eq!(
+        right,
+        SourceRefusal::MissingRight { rights: vec!["##MS_ServerStateReader##".into()], every_read_asks: None }
+    );
     assert_eq!(right.into_error().code, ErrorCode::PermissionDenied);
 
     let refusal = SourceRefusal::hidden_server(&start);

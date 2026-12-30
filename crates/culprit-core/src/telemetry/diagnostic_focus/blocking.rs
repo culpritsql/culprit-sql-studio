@@ -104,7 +104,9 @@ pub(super) fn with_texts_remembered(
     mut update: DiagnosticFocusUpdate,
     read: Option<&ChainRead<'_, ActivityObservation>>,
 ) -> Result<DiagnosticFocusUpdate> {
-    if let Some((read, watch)) = read.zip(update.checkpoint.watch.as_mut()) {
+    if let Some(read) = read
+        && let Some(watch) = update.checkpoint.watches.of_mut(&read.focus.partition)
+    {
         remember_texts(read, watch)?;
     }
     Ok(update)

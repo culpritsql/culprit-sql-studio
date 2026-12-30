@@ -111,15 +111,23 @@ async fn native_catalog_hints_keep_empty_partial_and_invisible_metadata_distinct
 }
 
 #[tokio::test]
-async fn native_hints_refuse_read_only_unknown_role_and_foreign_rows_before_optional_association_work() {
-    for writable in [Some(false), None] {
-        let mut replies = script(8, true, true, false, authority(8, Some(true), FINAL));
-        replies[3] = Ok(vec![authority(8, writable, FROM)]);
-        let mut source = capture(FakeRead::new(replies).with_generation(1), &catalog_budget());
-        assert!(source.observe().await.is_err());
-        assert_eq!(source.query_count(), 4);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
+async fn a_readable_member_names_the_indexes_that_its_own_queries_miss() {
+    let mut replies = script(8, true, true, false, authority(8, Some(false), FINAL));
+    replies[3] = Ok(vec![authority(8, Some(false), FROM)]);
+    let mut source = capture(FakeRead::new(replies).with_generation(1), &catalog_budget());
+    assert_eq!(source.observe().await.unwrap().rows.len(), 1);
+    assert!(source.verify().await.unwrap());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn native_hints_refuse_an_unknown_role_and_foreign_rows_before_optional_association_work() {
+    let mut replies = script(8, true, true, false, authority(8, Some(true), FINAL));
+    replies[3] = Ok(vec![authority(8, None, FROM)]);
+    let mut source = capture(FakeRead::new(replies).with_generation(1), &catalog_budget());
+    assert!(source.observe().await.is_err());
+    assert_eq!(source.query_count(), 4);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let mut replies = script(8, true, true, false, authority(8, Some(true), FINAL));
     replies[6] = Ok(vec![replace(
         &culprit_mssql_knowledge::catalog::reads::missing_indexes::fixture::row(),

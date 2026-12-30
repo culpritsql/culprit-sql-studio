@@ -7,7 +7,10 @@ use culprit_model::{
     NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_protocol::activity::{ActivityBlockingFocusResult, ChainMember};
+use culprit_protocol::{
+    SourcePartition,
+    activity::{ActivityBlockingFocusResult, ChainMember},
+};
 use std::collections::BTreeMap;
 
 const READ_AT: &str = "2026-11-13T10:00:00Z";
@@ -48,7 +51,7 @@ fn poll<T>(rows: &[Point], look: impl FnOnce(SeenAt<'_, '_, Point>) -> T) -> T {
 
 fn watch() -> PollWatch {
     let scope = receipt(&request("1")).source_scope_id;
-    watched(None, &scope, &UtcInstant::parse(AT).unwrap(), true)
+    watched(None, (&SourcePartition::Target, &scope), &UtcInstant::parse(AT).unwrap(), true)
 }
 
 fn chain_read<'f>(
@@ -168,8 +171,13 @@ fn a_read_is_remembered_for_one_day() {
     let (result, capture) = (read(&[(&runs("60", "handle:1", Some("AB")), "UPDATE orders")]), capture("earlier"));
     let mut watch = watch();
     remember_texts(&chain_read(&result, &capture), &mut watch).unwrap();
-    let after = |at: &str| watched(Some(&watch), &watch.scope_id, &UtcInstant::parse(at).unwrap(), true).texts.len();
+    let after = |at: &str| {
+        watched(Some(&watch), (&SourcePartition::Target, &watch.scope_id), &UtcInstant::parse(at).unwrap(), true)
+            .texts
+            .len()
+    };
     assert_eq!((after("2026-11-14T10:00:30Z"), after("2026-11-14T11:00:00Z")), (1, 0));
-    let restarted = watched(Some(&watch), &"0".repeat(64), &UtcInstant::parse(AT).unwrap(), true);
+    let restarted =
+        watched(Some(&watch), (&SourcePartition::Target, &"0".repeat(64)), &UtcInstant::parse(AT).unwrap(), true);
     assert!(restarted.texts.is_empty(), "the server gives the same names to other statements now");
 }

@@ -77,7 +77,9 @@ impl BackupAuthority {
             && match self {
                 Self::Msdb { database } => version.is_local_instance() && database.matches(context),
                 Self::Azure { database, .. } => {
-                    version.is_azure_database() && context.database_writable == Some(true) && database.matches(context)
+                    version.is_azure_database()
+                        && crate::operations::is_of_one_database(context)
+                        && database.names_database_of(context)
                 }
             }
     }
@@ -296,8 +298,9 @@ impl BackupHistoryCoverage for MssqlBackupHistoryScope {
         let qualifiers = &self.native_database.qualifiers;
         match self.profile {
             MssqlBackupHistoryProfile::AzureSqlDatabase => {
-                context.partition == SourcePartition::Target
-                    && context.database_writable == Some(true)
+                // A readable copy is a node of its database. Azure shows no instance.
+                crate::operations::is_of_one_database(context)
+                    && context.partition.member().is_none_or(|member| member.kind == SharedResourceKind::Node)
                     && database.incarnation.as_ref().is_some_and(|id| id == &self.native_database.id)
                     && qualifiers.get("kind").is_some_and(|kind| kind == "azure-sql-logical-database")
                     && qualifiers.contains_key("physical_database_guid")
@@ -597,7 +600,10 @@ pub fn last_full_backup(report: &BackupHistoryReport) -> Option<FullBackup<'_>> 
         })
         .collect();
     if finished.is_empty() {
-        if report.source.stopped.is_some() {
+        // Nothing says whether Azure lists its backups to a readable copy too.
+        let is_azure_copy = report.scope.profile == MssqlBackupHistoryProfile::AzureSqlDatabase
+            && report.context.database_writable != Some(true);
+        if report.source.stopped.is_some() || is_azure_copy {
             return None;
         }
         let created = report.scope.native_database.qualifiers.get("database_created_without_offset")?;

@@ -5,7 +5,8 @@ use crate::dataset::{MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, Recipe, Repeats, WithoutRights,
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Repeats,
+    WithoutRights,
 };
 use crate::resources::processor::{
     MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, PROCESSOR_TOPOLOGY_SOURCE, Topology,
@@ -36,6 +37,7 @@ impl DeclaredRecipe for ProcessCpu {
         limit: CaptureLimit::Inclusive(|caller| ProcessorRead::ProcessCpu.budget(caller)),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

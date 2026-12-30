@@ -188,7 +188,7 @@ fn shared_cost_scope_retains_native_owner_without_inventing_activity_population_
     assert!(intent.qualification.scope().as_activity().is_none());
     assert_ne!(
         intent.qualification.scope().native_epoch(),
-        Some(intent.focus.activity_participant().unwrap().epoch.as_str())
+        intent.focus.activity_participant().unwrap().epoch.as_deref()
     );
     assert_eq!(intent.focus.target(), &shared.scenario.episode.scope.target);
     assert_eq!(intent.subject(), CollectionSubject::Shared { resource: shared.member });

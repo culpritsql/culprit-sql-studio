@@ -10,7 +10,8 @@ use crate::{
     local_source::Detail,
     platform::CATALOG_EDITIONS,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, Recipe, Repeats, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Repeats,
+        WithoutRights,
     },
     rights,
     safety::{Admission, DeclaredSql, activity::load_and_final_proof},
@@ -29,7 +30,7 @@ impl DeclaredRecipe for ChainStatements {
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: CATALOG_EDITIONS,
-        rights: rights::STATE,
+        rights: rights::ONE_RUN,
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Source(budget),
@@ -41,6 +42,7 @@ impl DeclaredRecipe for ChainStatements {
             at_high_cpu: None,
         }),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

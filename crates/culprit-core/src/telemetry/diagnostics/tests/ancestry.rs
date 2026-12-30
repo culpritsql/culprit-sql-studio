@@ -8,7 +8,8 @@ use crate::telemetry::{
 };
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_protocol::{
-    DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_EPISODES, collector_diagnostics::forget_oldest,
+    DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_EPISODES, blocking::PollWatches,
+    collector_diagnostics::forget_oldest,
 };
 #[test]
 fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_peak_and_report_roles() {
@@ -95,7 +96,7 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
         controller_version: row.controller_version,
         target: prior.scope.target.clone(),
         input: prior.latest.capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![prior],
@@ -108,7 +109,7 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
             controller_version: row.controller_version,
             target: row.episode.scope.target.clone(),
             input: reference("qualified-empty-original").capture_ref(),
-            watch: None,
+            watches: Default::default(),
             ended: vec![],
             recorded: vec![],
             episodes: vec![],
@@ -147,7 +148,7 @@ fn an_incident_that_is_over_gets_a_better_answer_only_as_the_successor_of_its_en
         controller_version: row.controller_version,
         target: over.scope.target.clone(),
         input: hour,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![],
@@ -189,7 +190,7 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
             controller_version: row.controller_version,
             target: row.episode.scope.target.clone(),
             input: row.episode.latest.capture_ref(),
-            watch: None,
+            watches: Default::default(),
             ended: vec![],
             recorded: vec![],
             episodes: vec![],
@@ -231,7 +232,7 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: incidents[0].scope.target.clone(),
             input: reference("baseline").capture_ref(),
-            watch: None,
+            watches: Default::default(),
             ended: vec![],
             recorded: vec![],
             episodes: kept.iter().map(|index| incidents[*index].clone()).collect(),
@@ -284,7 +285,7 @@ fn an_incident_that_the_server_is_being_asked_about_makes_room_last() {
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: incidents[0].scope.target.clone(),
             input: reference("baseline").capture_ref(),
-            watch: None,
+            watches: Default::default(),
             ended: vec![],
             recorded: vec![],
             episodes: kept.iter().map(|index| incidents[*index].clone()).collect(),
@@ -326,8 +327,16 @@ fn a_new_incident_finds_room_among_as_many_uncertain_ones_as_a_checkpoint_holds(
         .collect::<Vec<_>>();
     let (target, input) = (incidents[0].scope.target.clone(), reference("baseline").capture_ref());
     let publish = |incidents: &[DiagnosticEpisode]| {
-        DiagnosticFocusUpdate::publish(&target, &input, None, vec![], vec![], incidents.to_vec(), vec![])
-            .map(|commit| commit.checkpoint)
+        DiagnosticFocusUpdate::publish(
+            &target,
+            &input,
+            PollWatches::default(),
+            vec![],
+            vec![],
+            incidents.to_vec(),
+            vec![],
+        )
+        .map(|commit| commit.checkpoint)
     };
     let kept = publish(&incidents).unwrap().episodes;
     assert_eq!(kept[0], incidents[0]);

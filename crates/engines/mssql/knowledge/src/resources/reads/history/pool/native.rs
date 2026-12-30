@@ -98,16 +98,14 @@ impl Context {
         Ok(Self { current, scope, process })
     }
     pub async fn recheck(&self, reader: &mut impl SqlServerSession) -> Result<Self> {
-        let current = self.current.recheck_native(reader).await?;
+        let current = self.current.recheck(reader).await?;
         Self::with_current(reader, current).await
     }
     pub fn partition(&self) -> SourcePartition {
         partition_of(&self.current.point.pool, self.scope.start())
     }
     pub fn confirms(&self, after: &Self, last_at: &str) -> bool {
-        self.current.confirms_native(&after.current, last_at)
-            && self.scope == after.scope
-            && self.process == after.process
+        self.current.confirms(&after.current, last_at) && self.scope == after.scope && self.process == after.process
     }
     pub fn authority(&self, after: &Self) -> Result<MssqlPoolCurrentAuthority> {
         if !self.confirms(after, &self.current.point.observed_at) {
@@ -117,6 +115,7 @@ impl Context {
             before: self.current.point.clone(),
             after: after.current.point.clone(),
             native: Some(Box::new(MssqlPoolNativeAuthority { before: self.scope.clone(), after: after.scope.key()? })),
+            process: None,
         };
         if !authority.is_valid() {
             return Err(invalid_data());

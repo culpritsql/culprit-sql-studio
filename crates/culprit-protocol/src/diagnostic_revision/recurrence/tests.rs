@@ -62,6 +62,7 @@ fn open() -> History {
             measurement_scope: MeasurementScope::Database,
             native_epoch: None,
             only_writer: false,
+            hidden_start: None,
         },
         signal: (),
         revision: EpisodeRevision::FIRST,
@@ -90,6 +91,7 @@ fn open() -> History {
         not_followed: None,
         unseen_end: None,
         earlier: None,
+        hidden_run: None,
         investigation_event: None,
     }
 }

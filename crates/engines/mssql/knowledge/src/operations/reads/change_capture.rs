@@ -223,7 +223,9 @@ impl crate::session::FrozenDeclaration for Capture {
             let result = population.read(self.family, io, context.database_id, limit).await;
             match result {
                 Ok(Changes { points: rows, limited, unread_counts }) => {
-                    let mut coverage = StateSourceCoverage::observed(name.into(), rows.len() as u32, !limited)
+                    // Nothing says whether a readable copy has the change feed's rows, so no rows there prove nothing.
+                    let shows_all = !limited && (!rows.is_empty() || context.activity.writable == Some(true));
+                    let mut coverage = StateSourceCoverage::observed(name.into(), rows.len() as u32, shows_all)
                         .with_unread_counts(unread_counts);
                     if limited {
                         coverage.stopped = Some(CollectionStop::RowLimit);
@@ -322,7 +324,7 @@ fn change_feed_unavailable(
     let supported = status.native_major >= 16
         || crate::platform::EngineEdition::from_native(status.native_edition)
             .is_ok_and(crate::platform::EngineEdition::is_managed);
-    let code = if !supported || writable != Some(true) {
+    let code = if !supported {
         Some(ErrorCode::Unsupported)
     } else if status.has_permission() != Some(true) {
         Some(ErrorCode::PermissionDenied)

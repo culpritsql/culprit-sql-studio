@@ -72,7 +72,7 @@ where
         match (provisional, scope, header) {
             (None, None, None) => Ok(Some(Self::plain_snapshot(snapshot))),
             (None, None, Some(SnapshotCompletionHeader::LocalResource { execution })) => {
-                if !execution.has_qualified_local_owner()
+                if !execution.names_its_database()
                     || execution.target != *target
                     || execution.partition != *partition
                     || !same_time(&snapshot.observed_from, &execution.observed_from)

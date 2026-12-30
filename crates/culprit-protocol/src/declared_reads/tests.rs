@@ -1,10 +1,11 @@
 use super::{
-    test_support::{CUSTOMER_VALUE, Decisions, PlayedRow, Promises},
+    test_support::{Answered, CUSTOMER_VALUE, Decisions, PlayedRow, Promises},
     *,
 };
 use crate::{DefinitionContentKind, DefinitionFields};
 use culprit_model::{
-    MeasurementScope, Result, Source,
+    ErrorCode, MeasurementScope, Result, Source, StateSourceCoverage, catalog_key,
+    error::SourceRefusal,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use serde::{Deserialize, Serialize};
@@ -293,4 +294,69 @@ fn a_read_says_what_only_its_own_recording_leads_to() {
 #[test]
 fn a_read_that_nothing_played_is_named() {
     assert_eq!(Decisions::default().broken(["locks"]), ["locks: nothing played it"]);
+}
+
+const REASON: CatalogKey<'static> = catalog_key!("collection.azure_sql_primary_only");
+
+#[test]
+fn only_a_copy_that_says_it_can_not_be_written_is_refused_what_only_the_primary_has() {
+    for (on_standby, writable, is_refused) in [
+        (OnStandby::Nothing(REASON), Some(false), true),
+        (OnStandby::Nothing(REASON), Some(true), false),
+        (OnStandby::Nothing(REASON), None, false),
+        (OnStandby::WithoutAPart(REASON), Some(false), false),
+        (OnStandby::Answers, Some(false), false),
+    ] {
+        let refusal = on_standby.admits(writable).err().map(|error| error.diagnostic().unwrap().refusal.clone());
+        let expected = is_refused.then(|| Some(SourceRefusal::only_on_primary(REASON)));
+        assert_eq!(refusal, expected, "{on_standby:?} {writable:?}");
+    }
+    assert!(OnStandby::Answers.lacks().is_none() && OnStandby::WithoutAPart(REASON).lacks().is_some());
+}
+
+#[test]
+fn a_copy_has_to_answer_as_its_read_declares() {
+    let answered = |complete, rows: Value| {
+        Answered::new(&[StateSourceCoverage::observed("rules".into(), 1, complete)], rows.as_array().unwrap())
+    };
+    let primary = answered(true, json!([{"writable": true, "rules": [{"name": "a", "ends": null}]}]));
+    let as_much = answered(true, json!([{"writable": false, "rules": [{"name": "b", "ends": 1}]}]));
+    let incomplete = answered(false, json!([{"writable": false, "rules": [{"name": "a", "ends": null}]}]));
+    let without_a_row = answered(true, json!([]));
+    let without_a_rule = answered(true, json!([{"writable": false, "rules": []}]));
+    let without_a_name = answered(true, json!([{"writable": false, "rules": [{"name": null, "ends": null}]}]));
+    let without_a_column = answered(true, json!([{"writable": false}]));
+    let of_another_kind = answered(true, json!([{"writable": 0, "rules": [{"name": "a", "ends": null}]}]));
+    let refused = SourceRefusal::only_on_primary(REASON).into_error();
+    let failed = culprit_model::Error::new(ErrorCode::Unsupported, "it failed");
+    let keeps = |on_standby, copy: Result<&Answered, &culprit_model::Error>| {
+        let mut promises = Promises::default();
+        promises.on_standby("a read", on_standby, Ok(&primary), copy);
+        promises.broken.is_empty()
+    };
+    let (part, nothing) = (OnStandby::WithoutAPart(REASON), OnStandby::Nothing(REASON));
+    for (on_standby, copy, expected) in [
+        (OnStandby::Answers, Ok(&primary), true),
+        (OnStandby::Answers, Ok(&as_much), true),
+        (OnStandby::Answers, Ok(&incomplete), false),
+        (OnStandby::Answers, Ok(&without_a_row), false),
+        (OnStandby::Answers, Ok(&without_a_rule), false),
+        (OnStandby::Answers, Ok(&without_a_name), false),
+        (OnStandby::Answers, Ok(&without_a_column), false),
+        (OnStandby::Answers, Ok(&of_another_kind), false),
+        (OnStandby::Answers, Err(&refused), false),
+        (part, Ok(&without_a_rule), true),
+        (part, Ok(&as_much), false),
+        (part, Err(&refused), false),
+        (nothing, Err(&refused), true),
+        (nothing, Err(&failed), false),
+        (nothing, Ok(&primary), false),
+    ] {
+        assert_eq!(keeps(on_standby, copy), expected, "{on_standby:?} {copy:?}");
+    }
+    for (primary, copy, expected) in [(&failed, &failed, true), (&failed, &refused, false)] {
+        let mut promises = Promises::default();
+        promises.on_standby("a read", nothing, Err(primary), Err(copy));
+        assert_eq!(promises.broken.is_empty(), expected, "{primary:?} {copy:?}");
+    }
 }

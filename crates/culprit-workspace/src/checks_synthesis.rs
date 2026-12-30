@@ -192,6 +192,8 @@ mod saved_storage_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
+mod stated_use_tests;
+#[cfg(test)]
 mod statement_counter_tests;
 #[cfg(test)]
 mod test_support;

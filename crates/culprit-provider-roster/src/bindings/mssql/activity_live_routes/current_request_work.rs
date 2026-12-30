@@ -2,6 +2,7 @@
 
 use culprit_core::telemetry::SnapshotInput;
 use culprit_model::Counter;
+pub(super) use culprit_mssql::activity::reads::held::current_request_work_fixture::{SQL, cache, point};
 use culprit_mssql::request_work::original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWorkObservation};
 
 use super::*;
@@ -15,65 +16,6 @@ use culprit_model::{
 };
 use culprit_mssql_host::native::capture_budgets;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
-
-pub(super) const SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-current-request-secret'";
-pub(super) const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-current-request-secret'" /></Statements></Batch></BatchSequence></ShowPlanXML>"#;
-
-pub(super) fn point(at: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("ordinal", Val::Int(0)),
-        ("observed_at", Val::Text(at.into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("checked_session_id", Val::Int(42)),
-        ("checked_session_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
-        ("checked_request_id", Val::Int(0)),
-        ("checked_request_generation", Val::Text("2020-01-01T05:59:00.0030000".into())),
-        ("checked_sql_handle", Val::Text("AABB".into())),
-        ("checked_begin", Val::Int(0)),
-        ("checked_end", Val::Int(-1)),
-        ("checked_database_id", Val::Int(7)),
-        ("checked_plan_handle", Val::Text("CCDD".into())),
-        ("checked_query_hash", Val::Text("0123456789ABCDEF".into())),
-        ("checked_plan_hash", Val::Text("0123456789ABCDEF".into())),
-        ("checked_wait_type", Val::Null),
-        ("checked_wait_resource", Val::Null),
-        ("work_database_id", Val::Int(7)),
-        ("work_elapsed_ms", Val::Int(60_000)),
-        ("work_cpu_ms", Val::Int(3_200)),
-        ("work_reads", Val::Int(9_007_199_254_740_993)),
-        ("work_writes", Val::Int(0)),
-        ("work_logical_reads", Val::Null),
-        ("work_rows_returned", Val::Int(42)),
-    ])
-}
-
-pub(super) fn cache(at: &str, generation: i64) -> NativeRow {
-    NativeRow::of(&[
-        ("ordinal", Val::Int(0)),
-        ("observed_at", Val::Text(at.into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("plan_handle", Val::Text("0xCCDD".into())),
-        ("sql_handle", Val::Text("0xAABB".into())),
-        ("statement_start_offset", Val::Int(0)),
-        ("statement_end_offset", Val::Int(-1)),
-        ("creation_time", Val::Text("2020-01-01T05:59:00.003".into())),
-        ("plan_generation_num", Val::Int(generation)),
-        ("database_id", Val::Int(7)),
-        ("query_hash", Val::Text("0x0123456789ABCDEF".into())),
-        ("source_text_bytes", Val::Int((SQL.encode_utf16().count() * 2) as i64)),
-        ("text_complete", Val::Bool(true)),
-        ("text_prefix", Val::Text(SQL.into())),
-        ("engine_internal", Val::Int(0)),
-        ("cloud_internal", Val::Int(0)),
-        ("statement_bytes", Val::Int((SQL.encode_utf16().count() * 2) as i64)),
-        ("statement", Val::Text(SQL.into())),
-        ("plan_bytes", Val::Int((XML.encode_utf16().count() * 2) as i64)),
-        ("plan", Val::Text(XML.into())),
-        ("statement_changing", Val::Bool(false)),
-        ("plan_changing", Val::Bool(false)),
-        ("encrypted", Val::Bool(false)),
-    ])
-}
 
 pub(super) fn replies() -> Replies {
     vec![

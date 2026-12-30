@@ -138,7 +138,7 @@ fn blocking_answer(
 /// What the polls left after they had seen nobody wait for 16 minutes. An incident goes on until 15 of them have passed,
 /// because the next request can wait for the same in a moment. No test sits through them.
 fn after_quiet_minutes(episode: &DiagnosticEpisode) -> PollWatch {
-    let scope = &episode.latest.source_scope_id;
+    let scope = (&episode.scope.partition, episode.latest.source_scope_id.as_str());
     let mut watch = culprit_checks::blocking::watched(None, scope, &episode.last_seen_at, true);
     watch.reached.polls += 16;
     watch.reached.covered_ms = Counter::new(16 * 60 * 1_000);
@@ -165,7 +165,7 @@ fn answered_lock_wait(
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
         input: basis.original().clone(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode],
@@ -224,7 +224,7 @@ fn active_checkpoint(revisions: &[DiagnosticRevision]) -> DiagnosticCheckpointPa
         input: latest.latest.capture_ref(),
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: episodes.filter(DiagnosticEpisode::retained_in_checkpoint).collect(),

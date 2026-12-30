@@ -50,7 +50,7 @@ impl ObservedDatabase {
                     self.owner.read_context(self.window.observed_from.as_str(), self.window.observed_until.as_str())?
                 }
             };
-            guard.verify_final(&context, reader.connection_generation())?;
+            guard.verify_server(&context, after.unplaced().as_ref(), reader.connection_generation())?;
         }
         Ok(true)
     }
@@ -99,7 +99,7 @@ impl<D: DatabasePoint> FrozenDeclaration for PointCapture<D> {
                 Identity::CatalogDatabase(owner) => owner.owner()?,
                 owner => owner.read_context(&started.from, &started.from)?,
             };
-            guard.bind_native(&context, io.connection_generation())?;
+            guard.bind_server(&context, started.owner.unplaced().as_ref(), io.connection_generation())?;
         }
         let rows = self.point.read(io, &started).await?;
         let observed = started.finish(io).await?;

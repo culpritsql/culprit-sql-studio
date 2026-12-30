@@ -1,7 +1,7 @@
 use super::super::*;
 use crate::instance::test_support::{epoch, metadata};
 use crate::read::{ReadResult, ReadSession};
-use crate::resources::test_support::{FakeRead, replace};
+use crate::resources::test_support::{FakeRead, replace, with_native_role};
 use crate::telemetry::frozen::tests::{Scripted, scripted};
 use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::local_point::{LocalPoint, LocalPointSample};
@@ -158,10 +158,18 @@ async fn cancellation_timeout_or_pressure_never_dispatches_or_finishes_a_new_ori
     }
 }
 #[tokio::test]
-async fn unsupported_platform_unknown_or_readonly_owner_refuses_before_counter_dispatch() {
-    for (field, value) in
-        [("updateability", Val::Null), ("updateability", Val::Text("READ_ONLY".into())), ("database_guid", Val::Null)]
-    {
+async fn a_readable_member_answers_with_its_own_counters() {
+    let mut source = source(with_native_role(replies(), Some("READ_ONLY")), &budget());
+    let frame = source.observe().await.unwrap();
+    assert_eq!(frame.coverage.state, SourceState::Collected);
+    assert_eq!(frame.context.database_writable, Some(false));
+    assert!(source.verify().await.unwrap());
+    assert_eq!(source.query_count(), 11);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+#[tokio::test]
+async fn unsupported_platform_or_unknown_owner_refuses_before_counter_dispatch() {
+    for (field, value) in [("updateability", Val::Null), ("database_guid", Val::Null)] {
         let mut rows = replies();
         rows[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[(field, value)])]);
         let mut source = source(rows, &budget());

@@ -6,8 +6,8 @@ use crate::{
     dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, OwnRead, PartWithRights, ReadId,
-        ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, OnStandby, OwnRead, PartWithRights,
+        ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     resources::hyperscale_log_components::{
         HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, LAYOUT, bounded_budget, components_sql,
@@ -16,7 +16,7 @@ use crate::{
     safety::{Admission, DeclaredSql, Owner},
     source_read::logical::LogicalRead,
 };
-use culprit_model::{MeasurementScope, Result, derived_diagnosis::EvidenceUse};
+use culprit_model::{MeasurementScope, Result, catalog_key, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{DatasetFields, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 
 /// How much log each part of a Hyperscale database lets its primary replica write now.
@@ -39,6 +39,7 @@ impl DeclaredRecipe for HyperscaleLogComponents {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::UnmeasuredButWritesNoLog("only Hyperscale on Azure SQL Database answers it"),
         repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Nothing(catalog_key!("view.hyperscale_log_components.primary_only")),
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {

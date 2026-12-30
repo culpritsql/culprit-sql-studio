@@ -2,7 +2,7 @@
 //! compiles in Query Store. The log components exist on Azure SQL Database only.
 use super::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow, RecordedQuery};
 use crate::activity::reads::IdentityDetail;
-use crate::database_identity::{GovernanceProjection, profile};
+use crate::database_identity::{GovernanceProjection, azure::AzureDatabase, profile};
 use crate::local_source::Context;
 use crate::query_store::identity::query_id_generation;
 use crate::query_store::reads::compilation::{CompilationLayout, Recording, recording};
@@ -19,16 +19,13 @@ use culprit_protocol::{
 use std::convert::Infallible;
 enum Authority {
     /// An export from Azure SQL Database. Query Store is the same on every replica there, so the process doesn't count.
-    Azure {
-        database: DatabaseIdentity,
-        physical: String,
-    },
+    Azure(AzureDatabase),
     Server(Box<Context>),
 }
 impl Authority {
     fn database(&self) -> &DatabaseIdentity {
         match self {
-            Self::Azure { database, .. } => database,
+            Self::Azure(owner) => owner.database(),
             Self::Server(context) => &context.activity.database,
         }
     }
@@ -104,16 +101,16 @@ impl LogicalCapture {
         }
         let one_server = self.needs_one_server();
         if azure && !one_server && self.read == LogicalRead::QueryCompilation {
-            let (database, physical) = profile::identity(io, &self.host, self.port).await?;
+            let owner = AzureDatabase::read(io, &self.host, self.port).await?;
             let (observed_from, _) = native_clock(io).await?;
             let header = LogicalHeader {
                 read: self.read,
-                target: database.clone().into(),
-                partition: SourcePartition::Target,
+                target: owner.database().clone().into(),
+                partition: owner.partition()?,
                 observed_from,
                 execution: None,
             };
-            return Ok((Authority::Azure { database, physical }, header));
+            return Ok((Authority::Azure(owner), header));
         }
         let (context, _) = crate::local_source::read_initial(
             io,
@@ -123,11 +120,8 @@ impl LogicalCapture {
             crate::local_source::Detail::Authority,
         )
         .await?;
-        if azure && !one_server {
-            context.require_azure_primary()?;
-        }
         if one_server || self.focus.is_some() {
-            context.require_server()?;
+            context.require_shown_run()?;
         }
         let actual = context.completed(&context)?;
         if let Some(focus) = &self.focus {
@@ -207,9 +201,8 @@ impl crate::session::StreamDeclaration for LogicalCapture {
         };
         let all_kept = original.most_kept(self.limit).is_none_or(|most| self.rows <= most);
         let (observed_until, unplaced, complete, execution) = match &original.authority {
-            Authority::Azure { database, physical } => {
-                let current = profile::identity(io, &self.host, self.port).await?;
-                if database != &current.0 || physical != &current.1 {
+            Authority::Azure(owner) => {
+                if *owner != owner.recheck(io, &self.host, self.port).await? {
                     return Ok(SnapshotRecheck::changed());
                 }
                 (native_clock(io).await?.0, None, true, None)

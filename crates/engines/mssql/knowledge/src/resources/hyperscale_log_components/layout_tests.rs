@@ -1,8 +1,9 @@
 use super::fixture::{layout_row, native_row};
-use super::{Layout, read_layout};
+use super::{HyperscaleLogComponents, Layout, read_layout};
+use crate::reads::DeclaredRecipe as _;
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
-use culprit_model::Counter;
+use culprit_model::{Counter, error::SourceRefusal};
 
 #[tokio::test]
 async fn exact_supported_layout_requires_positive_same_read_native_profile_and_column_contract() {
@@ -45,4 +46,19 @@ fn the_admitted_native_layout_rejects_late_database_and_value_mutations() {
     }
     database.engine = culprit_model::EngineId::from_static("postgres");
     assert!(layout.component(&native_row(), &database).is_err());
+}
+
+/// A replica that hides its role could be the primary, so nothing says that it has no such numbers.
+#[test]
+fn a_replica_names_the_reason_of_the_declaration_and_a_hidden_role_does_not() {
+    let refused_in = |tier: &str, role: Val| {
+        let changed = [("updateability", role), ("database_edition", Val::Text(tier.into()))];
+        let error = Layout::decode(&replace(&layout_row(), &changed)).unwrap_err();
+        error.diagnostic().and_then(|diagnostic| diagnostic.refusal.clone())
+    };
+    let refused = |role| refused_in("Hyperscale", role);
+    let words = HyperscaleLogComponents::RECIPE.on_standby.lacks().unwrap();
+    assert_eq!(refused(Val::Text("READ_ONLY".into())), Some(SourceRefusal::only_on_primary(words)));
+    assert_eq!(refused(Val::Null), None);
+    assert_eq!(refused_in("BusinessCritical", Val::Text("READ_ONLY".into())), None, "its primary has none either");
 }

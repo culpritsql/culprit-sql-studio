@@ -1248,6 +1248,12 @@ such a text. Each of these servers also runs the commands that a finding about a
 gives,
 [exactly as they're written](../crates/engines/mssql/provider/src/query_store/native_tests/plan_commands.rs).
 
+An elastic pool refuses more than a database of its own, and so do Basic, S0 and S1.
+[One list](../crates/engines/mssql/knowledge/src/test_support/elastic_pool.rs) says which views Microsoft's pages open there
+only to a role on the server. The play refuses them by this list, whatever the read declares. So it fails if a read loses
+rows and doesn't declare the role, or declares another one. It also fails for a view that nobody has decided about yet: the
+section "Permissions" of its page says who sees it.
+
 The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case
 it names the reads that show it first and lists those that it asks for, or says that the first report is the whole
 story, that another case asks, or why nobody asks. Some kinds exist on every engine, such as a lock wait. The others

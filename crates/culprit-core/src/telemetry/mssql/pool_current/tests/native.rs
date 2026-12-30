@@ -96,35 +96,39 @@ fn final_digest_membership_reused_ids_duplicate_groups_and_wrong_epoch_are_not_r
         assert!(!original.partition_is_consistent(), "{change}");
     }
 }
+/// The primary answers for the pool. A copy has waits of its own, and they count only with the start of its process.
 #[test]
-fn actual_readonly_role_is_operational_context_and_cannot_promote_the_primary_only_wait_contract() {
-    let mut original = native_source();
-    let SourceObservation::Snapshot {
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority, .. })),
-        ..
-    } = &mut original.observation
-    else {
-        panic!()
+fn a_readable_copy_is_context_for_the_pool_and_its_waits_have_to_name_its_process() {
+    let as_a_copy = |mut original: CollectionDescription, process: Option<String>| {
+        let SourceObservation::Snapshot {
+            header: None,
+            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority })),
+            ..
+        } = &mut original.observation
+        else {
+            panic!()
+        };
+        authority.before.database_writable = false;
+        authority.after.database_writable = false;
+        authority.process = process;
+        let partition = authority.partition();
+        (original, partition)
     };
-    authority.before.database_writable = false;
-    authority.after.database_writable = false;
-    assert!(!authority.before.is_valid());
-    assert!(authority.before.is_valid_for_operational());
-    assert!(original.partition_is_consistent());
-    assert_eq!(original.snapshot_read_context().unwrap().database_writable, Some(false));
-    let mut wait = source();
-    let SourceObservation::Snapshot {
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority, .. })),
-        ..
-    } = &mut wait.observation
-    else {
-        panic!()
-    };
-    authority.before.database_writable = false;
-    authority.after.database_writable = false;
-    assert!(!wait.partition_is_consistent());
+    let (operational, partition) = as_a_copy(native_source(), None);
+    assert_eq!(operational.partition, partition);
+    assert!(operational.partition_is_consistent());
+    assert_eq!(operational.snapshot_read_context().unwrap().database_writable, Some(false));
+
+    let start = "b".repeat(64);
+    let (nameless, _) = as_a_copy(source(), None);
+    assert!(!nameless.partition_is_consistent(), "they would pass for the waits of the primary");
+    let (mut waits, partition) = as_a_copy(source(), Some(start.clone()));
+    assert!(!waits.partition_is_consistent(), "the capture has to be of the same process");
+    waits.partition = partition;
+    assert!(waits.partition_is_consistent());
+    assert_eq!(waits.partition.native_epoch(), Some(start.as_str()));
+    let (malformed, _) = as_a_copy(waits, Some("yesterday".into()));
+    assert!(!malformed.partition_is_consistent());
 }
 #[test]
 fn hyperscale_requires_positive_native_replica_identity_not_role_name_or_startup_key() {
