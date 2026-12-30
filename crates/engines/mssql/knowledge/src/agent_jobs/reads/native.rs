@@ -342,17 +342,14 @@ fn context_coverage(
     after: &ContextRead,
 ) -> StateSourceCoverage {
     let count = u32::from(before.point().is_some()) + u32::from(after.point().is_some());
-    let failure = before.failure().or_else(|| after.failure());
+    let denied = [MssqlAgentObject::Sessions, MssqlAgentObject::Services]
+        .into_iter()
+        .filter_map(|object| metadata.capability(object))
+        .find(|capability| capability.access == MssqlAgentAccess::PermissionDenied);
+    let denied = denied.map(|capability| SourceFailure::missing(&needed(capability.object)));
+    let failure = before.failure().or_else(|| after.failure()).or(denied);
     if count == 0 {
-        let denied = metadata
-            .capability(MssqlAgentObject::Sessions)
-            .into_iter()
-            .chain(metadata.capability(MssqlAgentObject::Services))
-            .find(|capability| capability.access == MssqlAgentAccess::PermissionDenied);
-        let failure = failure.unwrap_or_else(|| {
-            denied
-                .map_or(ErrorCode::Unsupported.into(), |capability| SourceFailure::missing(&needed(capability.object)))
-        });
+        let failure = failure.unwrap_or_else(|| ErrorCode::Unsupported.into());
         return StateSourceCoverage::unavailable(agent_jobs::CONTEXT.into(), failure, None);
     }
     let complete = metadata.visibility == MssqlAgentVisibility::Sysadmin
@@ -372,7 +369,7 @@ fn context_coverage(
 /// What a login needs for this one object.
 fn needed(object: MssqlAgentObject) -> Vec<String> {
     match object {
-        MssqlAgentObject::Services => rights::INSTANCE_STATE.iter().map(ToString::to_string).collect(),
+        MssqlAgentObject::Services => rights::SERVER_SERVICES.iter().map(ToString::to_string).collect(),
         table => vec![format!("SELECT ON {}", table.native_name())],
     }
 }
