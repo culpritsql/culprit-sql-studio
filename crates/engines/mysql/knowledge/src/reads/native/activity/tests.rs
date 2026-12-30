@@ -50,7 +50,8 @@ fn baseline_keeps_ordinary_sessions_and_short_native_requests_without_owner_or_s
 fn missing_native_current_statement_stays_session_context_with_partial_coverage() {
     crate::reads::testing::complete(async {
         for enabled in [false, true] {
-            let mut reader = Read::with(vec![Ok(consumers(enabled)), Ok(vec![row(1, "Query", false)])]);
+            let runs_for_long = row_with(1, "Query", false, &[("seconds", 40u64.into())]);
+            let mut reader = Read::with(vec![Ok(consumers(enabled)), Ok(vec![runs_for_long])]);
             let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
             assert_eq!(frame.observations.len(), 1);
             let row = frame.observations.into_iter().next().unwrap();
@@ -60,6 +61,30 @@ fn missing_native_current_statement_stays_session_context_with_partial_coverage(
             assert!(row.waiting_on_lock.is_none());
             assert!(!frame.coverage.complete_scope);
             assert_eq!(frame.coverage.state, culprit_model::SourceState::Partial);
+        }
+    });
+}
+
+/// Seen on MySQL 8.0 with eight sessions that ran short statements: one of 33 rows had no statement any more.
+#[test]
+fn a_statement_that_ends_between_the_two_lists_of_the_server_leaves_the_poll_complete() {
+    let ended = |changes: &[(&str, Value)]| row_with(2, "Query", false, changes);
+    let waits = ("state", Value::from("Waiting for table metadata lock"));
+    crate::reads::testing::complete(async {
+        for (recorded, row, is_complete) in [
+            (true, ended(&[]), true),
+            (true, ended(&[("seconds", 1u64.into())]), true),
+            // The first statement of a new session.
+            (true, ended(&[("event_id", Value::Null), ("end_event_id", Value::Null)]), true),
+            (true, ended(&[("seconds", 2u64.into())]), false),
+            (true, ended(&[("instrumented", "NO".into())]), false),
+            (true, ended(&[waits]), false),
+            (false, ended(&[]), false),
+        ] {
+            let mut reader = Read::with(vec![Ok(consumers(recorded)), Ok(vec![self::row(1, "Sleep", false), row])]);
+            let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
+            assert_eq!(frame.coverage.fully_observed(), is_complete, "{:?}", frame.observations[1]);
+            assert!(!frame.observations[1].idle && frame.observations[1].key.request.is_none());
         }
     });
 }

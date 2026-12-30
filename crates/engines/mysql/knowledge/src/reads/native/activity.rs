@@ -133,7 +133,9 @@ pub async fn observe<R: QueryRead>(
                 of_tables.push(observations.len());
             }
             validate_census_row(row, &observation, &meta.connection.database_name, &at)?;
-            fully_represented &= observation.idle || observation.key.request.is_some();
+            fully_represented &= observation.idle
+                || observation.key.request.is_some()
+                || instrumented && has_just_ended(row, &observation)?;
             observations.push(observation);
         } else {
             fully_represented = false;
@@ -243,6 +245,18 @@ async fn unlisted_waiters<R: QueryRead>(
     }
     earlier.asked(!threads.is_empty());
     Ok(UnlistedWaiters { threads, missing: true, stopped })
+}
+
+/// How long the server may take from its list of sessions to its list of statements.
+const BETWEEN_THE_LISTS_SECONDS: u64 = 1;
+
+/// Whether the statement of a session that seems to run ended while the server made its two lists. Nothing is missing then:
+/// the session ran nothing. A server with many short statements has such a session in nearly every poll, so without this no
+/// poll there could show that a wait is over. Whoever runs for longer has a statement that the server doesn't record.
+fn has_just_ended(row: &Rec, observation: &MysqlActivityPoint) -> Result<bool> {
+    let is_recorded = row.native_text("instrumented")?.as_deref() == Some("YES");
+    let is_new = row.unsigned("seconds")?.is_some_and(|seconds| seconds <= BETWEEN_THE_LISTS_SECONDS);
+    Ok(is_recorded && is_new && observation.wait.is_none())
 }
 
 /// Since when isn't known: only the list of the transactions has that.

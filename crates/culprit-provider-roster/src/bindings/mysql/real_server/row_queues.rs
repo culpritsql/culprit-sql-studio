@@ -362,6 +362,45 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
     control.disconnect().await.unwrap();
 }
 
+/// The server makes its list of the sessions and that of their statements one after the other. A statement that ends in
+/// between is no gap, so a server with much short work doesn't keep its incidents open.
+#[tokio::test]
+#[ignore = "requires the owned MySQL or MariaDB fixture"]
+async fn a_poll_of_sessions_with_short_statements_is_complete() {
+    const SESSIONS: usize = 20;
+    const POLLS: usize = 50;
+    let fixture = OwnedServer::open();
+    let mut control = fixture.control().await;
+    let version: String = control.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let mut work = JoinSet::new();
+    for _ in 0..SESSIONS {
+        let mut session = fixture.control().await;
+        session.query_drop("USE culprit_smoke").await.unwrap();
+        work.spawn(async move {
+            loop {
+                session.query_drop("SELECT BENCHMARK(20000, MD5('a short statement'))").await.unwrap();
+            }
+        });
+    }
+    let mut captures = OwnedCaptures::new().unwrap();
+    let (mut partial, mut at_work) = (Vec::new(), 0);
+    for _ in 0..POLLS {
+        let polled = fixture.capture_request(&mut captures, "short-statements", poll()).await;
+        let frame = polled.source().unwrap().observation.activity().unwrap();
+        at_work += frame.observations;
+        if !frame.can_show_absence() {
+            partial.push(frame.coverage.clone());
+        }
+    }
+    work.shutdown().await;
+    control.disconnect().await.unwrap();
+    assert!(partial.is_empty(), "{version}: {} of {POLLS} polls lack something: {partial:#?}", partial.len());
+    // While a statement begins or ends, the server's list has no database for its session, so a poll can lack that one. Whoever
+    // waits is in the middle of a statement.
+    let most = POLLS * SESSIONS;
+    assert!(at_work as usize >= most - most / 20, "{version}: the polls saw {at_work} sessions together, not {most}");
+}
+
 /// The lock that the readers want goes together with the one that is held. They only stand behind the writer, who waits as
 /// well. So a poll names the writer for them, and still all of them are one incident: that of the one who has the row.
 #[tokio::test]
