@@ -20,7 +20,7 @@ use culprit_mssql_provider::{
     capture_recipes::DECLARED,
     native_test_support::{
         Handles, HeldRights, HeldRow, LoginChange, ON_ITS_DATABASE, OwnedSourceFixture, a_table, ask, finish_case,
-        leave_a_failure, release_and_database, scripted::recorded::Sent,
+        leave_a_failure, refused_text, release_and_database, scripted::recorded::Sent,
     },
 };
 use culprit_protocol::SourceShutdown;
@@ -199,6 +199,42 @@ async fn a_real_server_answers_every_statement_of_every_read() {
         assert!(needed.contains(part), "this server answers it now, so the reason is wrong: {part}: {why}");
     }
     assert!(started.elapsed() < FOR_THE_STATEMENTS, "the live jobs have no more time for it");
+}
+
+/// The newest release that a live job has. Azure understands at least as much.
+const NEWEST: i64 = *EVERY.end();
+
+/// No live job has what only Azure answers, and some texts need more rows than a recording has. The newest SQL Server can
+/// still read all of them, and finds a word in the wrong place. A view or a column that only Azure has is no fault here.
+#[tokio::test]
+#[ignore = "requires the owned SQL Server of the live jobs"]
+async fn the_newest_server_can_read_the_text_of_every_declared_statement() {
+    let fixture = OwnedSourceFixture::open("culprit-every-text").await.expect("the owned SQL Server");
+    let provider = fixture.provider();
+    let [release, _] = release_and_database(&provider).await.unwrap();
+    if release != NEWEST {
+        println!("release {release} doesn't know every word that Azure knows, so only release {NEWEST} is asked");
+        return;
+    }
+    let planted = refused_text(&provider, "SELECT /* culprit */ name FROM WHERE name=@P1").await.unwrap();
+    assert!(planted.is_some_and(|refused| refused.is_syntax), "the server has to find a mistake");
+    let mut texts = BTreeMap::<String, BTreeSet<&str>>::new();
+    for read in DECLARED {
+        for text in read.sql.templates(&CollectionBudget::default()).unwrap() {
+            texts.entry(text).or_default().insert(read.id);
+        }
+    }
+    let texts: Vec<_> = texts.into_iter().collect();
+    let answers = stream::iter(&texts).map(|(text, _)| refused_text(&provider, text)).buffered(AT_ONCE);
+    let mut wrong = Vec::new();
+    for ((text, reads), refused) in texts.iter().zip(answers.collect::<Vec<_>>().await) {
+        let Some(refused) = refused.unwrap() else { continue };
+        println!("release {release} says about {reads:?}: {}", refused.message);
+        if refused.is_syntax {
+            wrong.push(format!("{reads:?}: {}\n{text}", refused.message));
+        }
+    }
+    assert!(!texts.is_empty() && wrong.is_empty(), "{} failed:\n\n{}", wrong.len(), wrong.join("\n\n"));
 }
 
 /// Nothing excuses a text that the server can't read, or a name in it that the server doesn't know.

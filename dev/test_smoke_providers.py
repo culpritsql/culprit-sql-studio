@@ -435,7 +435,7 @@ class SqlServerReleases(unittest.TestCase):
         self.assertEqual({years[int(major)] for major in played.split(", ")}, started)
         self.assertLessEqual({"mssql", *smoke.MSSQL_RELEASE_IMAGES}, fixtures_in_ci())
         tests = (roster / "native_captures/every_read.rs").read_text(encoding="utf-8")
-        self.assertEqual(tests.count("#[ignore"), 2)
+        self.assertEqual(tests.count("#[ignore"), 3)
 
     def test_each_release_runs_only_these_tests_with_the_tools_that_its_image_has(self):
         for name, image in smoke.MSSQL_RELEASE_IMAGES.items():

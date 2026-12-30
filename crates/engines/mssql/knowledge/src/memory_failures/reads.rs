@@ -40,6 +40,9 @@ impl ReadRow for MssqlOutOfMemoryObservation {
 }
 
 /// What a server or an elastic pool kept about the times when it ran out of memory.
+///
+/// It has never run on a real server: only Azure SQL Database and Managed Instance support the view, and no test has one of
+/// those. The live jobs only let a SQL Server read the text of its statements.
 pub struct MemoryFailures;
 
 impl DeclaredRecipe for MemoryFailures {

@@ -30,6 +30,32 @@ pub async fn ask(
     culprit_protocol::confirm_shutdown(reader.close().await, result.map_err(crate::read::ReadError::into_error))
 }
 
+/// What the server has against the text of a statement, without running it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub is_syntax: bool,
+    pub message: String,
+}
+
+/// Whether the server can read this text. It takes any value for its parameters.
+pub async fn refused_text(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::Result<Option<Refused>> {
+    const SQL: &str = "SELECT TOP (1) /* culprit */ CONVERT(int,error_type) AS error_type,\
+                       CONCAT(error_number,N': ',error_message) AS message \
+                       FROM sys.dm_exec_describe_first_result_set(@P1,@P2,0) WHERE error_number IS NOT NULL";
+    const SYNTAX: i64 = 2;
+    let names = (1..100).map(|number| format!("@P{number}")).filter(|name| sql.contains(name.as_str()));
+    let types = names.map(|name| format!("{name} nvarchar(4000)")).collect::<Vec<_>>().join(",");
+    let mut reader = patient_reader(provider);
+    let parameters = [sql.to_owned(), types].map(culprit_mssql_knowledge::sql_parameter::SqlParameter::Text);
+    let result = reader.query(SQL, parameters.into(), 1).await.map_err(crate::read::ReadError::into_error);
+    let rows = culprit_protocol::confirm_shutdown(reader.close().await, result)?;
+    let refused = |row: &NativeRow| {
+        let is_syntax = crate::read::integer(row, "error_type")? == SYNTAX;
+        Ok(Refused { is_syntax, message: crate::read::text(row, "message")? })
+    };
+    rows.first().map(refused).transpose()
+}
+
 /// The release of a server, such as 16 for SQL Server 2022, and the number of the database that the provider signs in to.
 pub async fn release_and_database(provider: &crate::MssqlProvider) -> culprit_model::Result<[i64; 2]> {
     const SQL: &str = "SELECT /* culprit */ CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int) AS major,\
