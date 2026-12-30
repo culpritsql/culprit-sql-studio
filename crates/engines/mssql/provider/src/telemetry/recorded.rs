@@ -95,8 +95,11 @@ impl Lacks {
 
     /// What the server says instead. `None` if the login needs no such right for this statement.
     fn answer(&self, sql: &str, proof: bool, rows: &[Rec]) -> Option<Result<Vec<Rec>, ReadError>> {
-        // A name in quotes is only a question about it.
-        let reads = |name: &str| sql.split('\'').step_by(2).any(|code| code.contains(name));
+        // A name alone in quotes is only a question about it. In a longer text it's part of a statement that the server builds.
+        let reads = |name: &str| {
+            let mut texts = sql.split('\'').enumerate();
+            texts.any(|(at, text)| text.contains(name) && (at % 2 == 0 || text.contains(' ')))
+        };
         if let Needed::ByAPart(part) = self.needed {
             let hides = if proof { &[] } else { part.hides };
             if hides.iter().any(|hidden| matches!(hidden, Hidden::View(view) if reads(view))) {

@@ -14,7 +14,7 @@ use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
     native_test_support::scripted::recorded::{Asked, Lacks, Needed, Recorded},
 };
-use culprit_protocol::{DefinitionFields, SamplePayload};
+use culprit_protocol::DefinitionFields;
 use futures_util::FutureExt;
 use parts::Seen;
 use serde_json::Value;
@@ -114,7 +114,9 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             assert!(!records.is_empty(), "{on}: a recording without a row shows nothing");
             let mut keys = BTreeSet::new();
             for record in &records {
-                assert!(keys.insert(row(record).1), "{on}: two rows have the same key");
+                let (source, key, _) = row(record);
+                assert!(read.sources.contains(&source), "{on}: the row has another source: {source}");
+                assert!(keys.insert(key), "{on}: two rows have the same key");
                 keeps_its_promises(&on, &server, record, &mut masked, &mut filled);
             }
         }
@@ -155,9 +157,11 @@ fn keeps_its_promises(
     masked: &mut BTreeSet<&'static str>,
     filled: &mut BTreeSet<&'static str>,
 ) {
-    let (source, key, fact) = row(record);
-    assert!(fact.valid_sample_from(source), "{on}: its own row is invalid");
-    assert_eq!(fact.sample_key().unwrap(), key, "{on}: the row has another key");
+    let (_, key, fact) = row(record);
+    let is_a_definition = matches!(record, TelemetryRecord::ObjectDefinition(_));
+    let own_key = if is_a_definition { fact.definition_key() } else { fact.sample_key() };
+    assert_eq!(own_key.unwrap(), key, "{on}: the row has another key");
+    assert!(record.is_valid(), "{on}: its own row is invalid");
     let saved = serde_json::to_value(record).unwrap();
     let again: TelemetryRecord = serde_json::from_value(saved.clone()).unwrap();
     assert_eq!(serde_json::to_value(again).unwrap(), saved, "{on}: a saved row comes back as another one");
@@ -176,7 +180,12 @@ fn keeps_its_promises(
         }
     }
     let mut shown = fact.clone();
-    shown.redact_sample(culprit_mssql_portable::PROFILE.grammar());
+    let grammar = culprit_mssql_portable::PROFILE.grammar();
+    if is_a_definition {
+        shown.redact_definition(grammar).unwrap()
+    } else {
+        shown.redact_sample(grammar)
+    }
     let shown = serde_json::to_string(&shown).unwrap();
     assert!(!shown.contains(CUSTOMER_VALUE), "{on} shows a customer's value: {shown}");
 }
