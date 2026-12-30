@@ -21,7 +21,10 @@ pub async fn read<R: QueryRead>(reader: &mut R, limit: usize) -> Result<Observat
     let mut rows = reader.read(&query(), vec![Value::UInt((limit + 1) as u64)], limit + 1).await?;
     let truncated = rows.len() > limit;
     rows.truncate(limit);
-    let rows = rows.iter().enumerate().map(|(position, row)| decode(row, position as u32)).collect::<Result<_>>()?;
+    let mut rows = rows.iter().map(|row| decode(row, 0)).collect::<Result<Vec<_>>>()?;
+    // The server chose them by what they say. In the answer they follow each other as in the log.
+    rows.sort_by(|one, other| one.logged_at.cmp(&other.logged_at));
+    (0..).zip(&mut rows).for_each(|(position, row)| row.position = position);
     Ok(Observations { rows, truncated })
 }
 

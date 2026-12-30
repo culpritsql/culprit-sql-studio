@@ -62,13 +62,35 @@ fn missing_columns_malformed_text_and_invalid_native_epochs_never_become_zero_or
 }
 
 #[test]
-fn data_query_neither_reads_free_form_messages_nor_scans_a_filtered_or_sorted_population() {
+fn data_query_reads_no_free_form_messages_and_leaves_no_entry_out_but_by_its_limit() {
     let sql = query().to_ascii_uppercase();
     assert!(sql.contains("UNIX_TIMESTAMP(LOGGED)"));
-    assert!(sql.contains("FROM PERFORMANCE_SCHEMA.ERROR_LOG LIMIT ?"));
-    for excluded in [" DATA", "WHERE", "ORDER BY", "GROUP BY", "JOIN", "JSON", "PROCESSLIST", "THREADS", "SELECT *"] {
+    assert!(sql.contains("FROM PERFORMANCE_SCHEMA.ERROR_LOG") && sql.ends_with("LIMIT ?"));
+    for excluded in [" DATA", "WHERE", "GROUP BY", "JOIN", "JSON", "PROCESSLIST", "THREADS", "SELECT *"] {
         assert!(!sql.contains(excluded), "{excluded}: {sql}");
     }
+}
+
+/// The server keeps the oldest entries first, and notes are in it too.
+#[test]
+fn a_limit_keeps_the_newest_entry_of_each_error_before_anything_else() {
+    let sql = query();
+    let order = &sql[sql.find("ORDER BY").unwrap()..];
+    let newest_of_each = "ROW_NUMBER() OVER (PARTITION BY PRIO<>'Error', ERROR_CODE ORDER BY LOGGED DESC)";
+    assert!(order.starts_with(&format!("ORDER BY PRIO<>'Error', {newest_of_each}, LOGGED DESC")), "{order}");
+}
+
+#[test]
+fn the_answer_has_the_order_of_the_log() {
+    crate::reads::testing::complete(async {
+        let at = |micros| row(AT + micros, Value::Null, Value::Null);
+        let mut reader = Read::with(vec![Ok(vec![at(5), at(1), at(3), at(0)])]);
+        let observed = read(&mut reader, 3).await.unwrap();
+        let expected = [1, 3, 5].map(|micros| decode(&at(micros), 0).unwrap().logged_at);
+        assert_eq!(observed.rows.iter().map(|row| row.logged_at.clone()).collect::<Vec<_>>(), expected);
+        assert_eq!(observed.rows.iter().map(|row| row.position).collect::<Vec<_>>(), [0, 1, 2]);
+        assert!(observed.truncated);
+    });
 }
 
 #[test]

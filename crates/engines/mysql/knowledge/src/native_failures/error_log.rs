@@ -9,6 +9,8 @@ use ts_rs::TS;
 
 const MAX_NATIVE_MESSAGE_BYTES: usize = 65_535;
 pub const MAX_ROWS: usize = 128;
+/// The priority of an entry that can be a trouble.
+const ERROR: &str = "Error";
 
 pub const CONTEXT_SQL: &str =
     "SELECT @@GLOBAL.server_uuid AS server_uuid, @@GLOBAL.log_error_services AS log_error_services";
@@ -82,9 +84,18 @@ impl Field {
 }
 
 /// Bind row limit (`limit + 1`). Free-form `DATA` is deliberately omitted.
+///
+/// The server keeps up to 5 MB of its log, the oldest entries first. So the errors come before warnings and notes, and of
+/// each error the newest entry before the others. Then neither a crowd of notes nor one error that repeats every second
+/// hides another error.
 pub fn query() -> String {
     let fields = Field::ALL.map(Field::projection).join(", ");
-    format!("SELECT {fields} FROM performance_schema.error_log LIMIT ?")
+    let is_other = format!("PRIO<>'{ERROR}'");
+    format!(
+        "SELECT {fields} FROM performance_schema.error_log
+        ORDER BY {is_other}, ROW_NUMBER() OVER (PARTITION BY {is_other}, ERROR_CODE ORDER BY LOGGED DESC), LOGGED DESC
+        LIMIT ?"
+    )
 }
 
 pub fn decode(row: &impl NativeEvidenceRow, position: u32) -> Result<MysqlErrorLogObservation> {
@@ -170,7 +181,7 @@ const COUNTS_ONCE: [(&str, &[&str]); 4] = [
 impl MysqlErrorLogObservation {
     /// Whether this entry is a trouble, and whether one of its kind is enough for an incident.
     pub fn incident_weight(&self) -> Option<FailureWeight> {
-        if self.priority != "Error" {
+        if self.priority != ERROR {
             return None;
         }
         let code = self.error_code.as_deref().unwrap_or_default();
