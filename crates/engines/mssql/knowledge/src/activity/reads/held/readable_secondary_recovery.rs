@@ -24,7 +24,8 @@ fn validate_native(owner: &Context) -> Result<()> {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     owner.require_server()?;
-    if !owner.is_qualified() || !owner.database_wide {
+    owner.require_other_logins()?;
+    if !owner.is_qualified() {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     Ok(())

@@ -197,6 +197,7 @@ impl crate::session::FrozenDeclaration for Capture {
         io.begin_step(ReadStep::Describe);
         let before = Context::read(io, &self.host, self.port).await?;
         if let Some(guard) = io.read_binding() {
+            before.require_server()?;
             if !before.is_qualified() {
                 return Err(CollectionStop::SourceChanged.error());
             }
@@ -225,8 +226,11 @@ impl crate::session::FrozenDeclaration for Capture {
         };
         io.begin_step(ReadStep::Recheck);
         let after = before.recheck(io, &self.host, self.port).await?;
-        if io.read_binding().is_some() && !before.same_source(&after) {
-            return Err(CollectionStop::SourceChanged.error());
+        if io.read_binding().is_some() {
+            after.require_server()?;
+            if !before.same_source(&after) {
+                return Err(CollectionStop::SourceChanged.error());
+            }
         }
         let context = before.completed(&after)?;
         let (rows, sources) = observed.into_records(

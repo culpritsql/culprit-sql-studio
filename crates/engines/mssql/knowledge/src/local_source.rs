@@ -154,6 +154,15 @@ impl Context {
             None => Ok(()),
         }
     }
+    /// For a read about the requests of other logins.
+    pub fn require_other_logins(&self) -> Result<()> {
+        if self.database_wide {
+            return Ok(());
+        }
+        let ActivityContext { edition, major, .. } = self.activity;
+        let login = self.login.as_deref().unwrap_or(instance::UNKNOWN_LOGIN);
+        Err(ActivityContext::hides_other_logins(&crate::probe::monitoring_grant(edition, major, login, login)))
+    }
     pub fn native_identity(&self) -> Result<NativeIdentity> {
         let identity = if self.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             NativeIdentity::new(self.activity.database.incarnation.as_ref().ok_or_else(invalid_data)?)

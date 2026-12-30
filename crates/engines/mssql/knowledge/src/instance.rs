@@ -117,10 +117,13 @@ impl Context {
     }
 }
 
+/// What stands in a command for a login whose name nobody knows.
+pub(crate) const UNKNOWN_LOGIN: &str = "<login>";
+
 /// Every read that needs to know which server it asks ends here if the login may not see that. `login` is `None` if the
 /// server refused it before it said who asks.
 pub(crate) fn without_server_state(refused: Error, edition: i64, major: u32, login: Option<&str>) -> Error {
-    let login = login.unwrap_or("<login>");
+    let login = login.unwrap_or(UNKNOWN_LOGIN);
     let grant = crate::probe::monitoring_grant(edition, major, login, login);
     refused.with_message(culprit_model::message!("provider.mssql.activity.server_state", grant = grant))
 }
