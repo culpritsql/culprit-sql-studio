@@ -76,18 +76,59 @@ class TheServersOwnNumbers(unittest.TestCase):
             server.nobody_costs_nothing()
 
 
-    def test_runs_that_the_reader_cannot_see_stop_the_script(self):
-        server = postgres.Server(postgres.timescale_image(), postgres.SIZES["small"] | {"aggregates": 0})
-        for seen in ("0", "100"):
-            with patch.object(server, "sql", side_effect=lambda text: seen if text.startswith("SET ROLE") else "history"):
-                if seen == "100":
-                    server.grow_jobs()
-                else:
-                    with self.assertRaisesRegex(RuntimeError, "sees 0 of 100 runs"):
-                        server.grow_jobs()
+class WhenThePlacesForLocksRunOut(unittest.TestCase):
+    """The damage is that somebody else's statement fails, so that is what the script looks for."""
+
+    def test_the_log_says_who_had_no_place(self):
+        full = lambda user: line("out of shared memory", user=user).replace(",00000,", ",53200,")
+        said = full("postgres") + full(postgres.READER) + line("canceling statement", user="postgres")
+        self.assertEqual(postgres.refused_beside(said), ["postgres: out of shared memory"])
+
+    def test_a_run_that_costs_somebody_else_a_statement_has_a_fault(self):
+        ran = lambda **more: {"rows": 1, "elapsed_ms": 1, **more}
+        good = ran(used={"locked_beside": 12, "refused_beside": []})
+        harmful = ran(used={"locked_beside": 12, "refused_beside": ["postgres: out of shared memory"]})
+        proves_nothing = ran(used={"locked_beside": 0, "refused_beside": []})
+        failed = ran(used={"locked_beside": 12, "refused_beside": []}, error={"message": "out of shared memory"})
+        postgres.crowding([good, harmful, proves_nothing, failed])
+        self.assertEqual([run["faults"] for run in (good, harmful, proves_nothing, failed)], [
+            [], ["1 statements of other sessions had no place for their locks, the first: postgres: out of shared memory"],
+            ["no other session took a lock meanwhile"], ["it failed although the server had places for 150 more locks"]])
+        result = {"sizes": {"small": {"reads": {"a": {"quiet": [run()], "locks_fill_up": [good, harmful]}}}}}
+        self.assertEqual(read_cost.without_answer(["a"], result), [f"a at small: {harmful['faults'][0]}"])
+
+    def test_a_stage_with_places_left_stops_the_script(self):
+        server = postgres.Server(postgres.IMAGE, postgres.SIZES["small"])
+        for said, is_full in (("", False), (RuntimeError("SQL failed: ERROR:  out of shared memory"), True), (RuntimeError("syntax error"), False)):
+            with patch.object(server, "sql", side_effect=[said]):
+                self.assertEqual(server.has_no_place_for(300), is_full)
+        with patch.object(server, "places_left", return_value=10_000), patch.object(postgres.Statement, "__enter__"), \
+                patch.object(postgres.Statement, "__exit__") as ended, patch.object(server, "has_no_place_for", return_value=False), \
+                self.assertRaisesRegex(RuntimeError, "would prove nothing"):
+            postgres.Crowded(server, "locks_nearly_all_taken").__enter__()
+        self.assertEqual(ended.call_count, 1)
+
+    def test_a_read_and_the_session_beside_it_fit_into_the_places_that_are_left(self):
+        most = postgres.read_cost.lock_limits
+        with patch.object(read_cost, "declared", return_value="LOCKS a 64\nLOCKS b 64 and 1 of 20"):
+            own = max(most("any", 14, 0).values())
+        self.assertLess(own + postgres.LOCKS_BESIDE, postgres.PLACES_LEFT)
 
 
 class TheServersContainer(unittest.TestCase):
+    def test_a_standby_copies_its_primary_and_hides_the_password(self):
+        primary = postgres.Server(postgres.IMAGE, postgres.SIZES["medium"])
+        standby = postgres.Standby(primary)
+        with patch.object(read_cost.subprocess, "run") as docker, patch.object(primary, "sql"):
+            docker.return_value.stdout = "172.17.0.2\n"
+            standby.start()
+        words = docker.call_args.args[0]
+        self.assertIn("pg_basebackup -h 172.17.0.2", " ".join(words))
+        self.assertIn("max_connections=400", words)
+        self.assertLess(words.index("--entrypoint"), words.index(postgres.IMAGE))
+        self.assertFalse(any(secret in " ".join(words) for secret in standby.secrets))
+        self.assertEqual((docker.call_args.kwargs["env"]["PGPASSWORD"], standby.reader_password), (primary.password, primary.reader_password))
+
     def test_timescale_comes_from_the_image_that_the_providers_are_tested_with(self):
         server = postgres.Server(postgres.timescale_image(), postgres.SIZES["small"])
         with patch.object(read_cost.subprocess, "run") as docker:
@@ -112,6 +153,8 @@ if settings["reads"] == ["b"]:
     print('SKIP {{"read": "b", "why": "only a case"}}')
     sys.exit(0)
 for round in range(settings["rounds"]):
+    with open(settings["records"], "w") as records:
+        print(json.dumps({{"stream": "operational-samples", "data": {{"source": "pg_class", "name": "t_1"}}}}), file=records)
     for word, value in (("READY", {{"whole_server": False}}), ("COST", {{"answer": {{"rows": 1, "elapsed_ms": 2}}}})):
         print(word, json.dumps({{"read": settings["reads"][0], "round": round, **value}}), flush=True)
         assert sys.stdin.readline() == "\\n"
@@ -120,13 +163,13 @@ sys.exit({status} if settings["reads"] == ["a"] else 0)
 
 
 class Fingerprints(unittest.TestCase):
-    def of(self, script, reads):
+    def of(self, script, reads, ask=read_cost.fingerprints):
         with tempfile.TemporaryDirectory() as folder:
             program = Path(folder) / "tests"
             program.write_text(f"#!{sys.executable}\n{script}\n")
             program.chmod(0o700)
             with patch.object(read_cost, "built", return_value=str(program)):
-                return read_cost.fingerprints("an-engine", 14, reads)
+                return ask("an-engine", 14, reads)
 
     def test_only_reads_that_are_measured_need_statements(self):
         line = f"STATEMENTS a {'0' * 64}"
@@ -139,8 +182,22 @@ class Fingerprints(unittest.TestCase):
             self.of("import sys; print('STATEMENTS a ' + '0' * 64); sys.exit('nobody declares it')", ["a"])
 
 
+    def test_a_read_with_more_locks_than_it_declares_has_no_usable_numbers(self):
+        said = f"STATEMENTS a {'0' * 64}\nLOCKS a 64\nSTATEMENTS b {'0' * 64}\nLOCKS b 64 and 1 of 20"
+        limits = self.of(f"print({said!r})", 6400, read_cost.lock_limits)
+        self.assertEqual(limits, {"a": 64, "b": 384})
+        for read, most in limits.items():
+            within, above, unseen = run(locks=most), run(locks=most + 1), run()
+            read_cost.too_many_locks(read, [within, above, unseen], limits)
+            self.assertEqual(list(map(read_cost.why_not, (within, above, unseen))),
+                             [None, f"it had {most + 1} locks at once and declares at most {most}", None])
+
+
 class Sending(unittest.TestCase):
-    def send(self, status, counted=lambda self: self.steps.append("end") or {"cpu_ms": 1}):
+    # Nothing is known to be there.
+    PLANTED = {read: [read_cost.Planted("pg_class", 0)] for read in ("a", "b", "c")}
+
+    def send(self, status, counted=lambda self: self.steps.append("end") or {"cpu_ms": 1}, planted=None):
         class Server:
             reader_password, steps = "hidden", []
             start_counting = lambda self: self.steps.append("start")
@@ -152,10 +209,22 @@ class Sending(unittest.TestCase):
             program.chmod(0o700)
             Server.counted = counted
             with redirect_stdout(io.StringIO()) as said:
-                runs = read_cost.send(server := Server(), str(program), {"engine": "any"}, ["a", "b", "c"], 2, ("from", "until"))
+                runs = read_cost.send(server := Server(), str(program), {"engine": "any"}, ["a", "b", "c"], 2, ("from", "until"), planted or self.PLANTED)
         return runs, server.steps, said.getvalue()
 
-    GOOD = {"rows": 1, "elapsed_ms": 2, "whole_server": False, "used": {"cpu_ms": 1}}
+    GOOD = {"rows": 1, "elapsed_ms": 2, "whole_server": False, "used": {"cpu_ms": 1}, "faults": [], "seen": {"rows of pg_class": 0}}
+
+    def test_an_answer_shows_what_the_script_put_on_the_server(self):
+        named = lambda name: lambda records: sum(record["data"]["name"] == name for record in records)
+        runs, _, _ = self.send(0, planted=self.PLANTED | {"a": [read_cost.Planted("pg_class", 1, "table t_1", named("t_1"))],
+                                                          "c": [read_cost.Planted("pg_class", 1, "table t_2", named("t_2"))]})
+        self.assertIsNone(read_cost.why_not(runs["a"][0]))
+        self.assertEqual((runs["a"][0]["seen"], runs["c"][0]["seen"]), ({"table t_1 of pg_class": 1}, {"table t_2 of pg_class": 0}))
+        self.assertEqual(read_cost.why_not(runs["c"][0]), "it shows 0 of 1 table t_2 of pg_class and doesn't say why")
+
+    def test_a_read_of_which_nobody_says_what_it_has_to_show_isnt_sent(self):
+        with self.assertRaisesRegex(RuntimeError, "what it put on the server for b, c"):
+            self.send(0, planted={"a": self.PLANTED["a"], "b": []})
 
     def test_the_server_counts_from_just_before_a_run_until_just_after_it(self):
         runs, steps, said = self.send(0)
@@ -185,6 +254,106 @@ class Sending(unittest.TestCase):
         self.assertRegex(read_cost.why_not(runs["a"][-1]), "the test program ended with -9")
 
 
+class WhatAnAnswerHasToShow(unittest.TestCase):
+    def hidden(self, *planted, **part):
+        answer = {"sources": [{"source": "runs", "records": 0, "state": "partial", "complete_scope": False, **part}]}
+        return read_cost.hidden(planted, answer, [])
+
+    def test_fewer_rows_need_a_reason(self):
+        runs = read_cost.Planted("runs", 100)
+        self.assertEqual(self.hidden(runs), ["it shows 0 of 100 rows of runs and doesn't say why"])
+        self.assertEqual(self.hidden(runs, records=100), [])
+        for reason in ({"stopped": "row-limit"}, {"error_code": "lock-timeout"}):
+            self.assertEqual(self.hidden(runs, **reason), [], reason)
+        self.assertEqual(len(self.hidden(runs, state="not-applicable")), 1, "the script put them there")
+        self.assertEqual(self.hidden(read_cost.Planted("runs", 0), state="not-applicable"), [])
+        self.assertEqual(len(self.hidden(read_cost.Planted("jobs", 1))), 1, "the answer doesn't even name the source")
+
+    def test_a_part_that_is_missing_needs_a_reason_even_if_everything_planted_is_there(self):
+        answer = {"sources": [{"source": "runs", "records": 100, "state": "partial"}], "unexplained": ["runs"]}
+        self.assertEqual(read_cost.hidden([read_cost.Planted("runs", 100)], answer, []), ["it lacks a part of runs and doesn't say why"])
+
+    def test_a_right_may_only_be_missing_where_the_guide_calls_it_optional(self):
+        without = {"missing_right": {"named": ["SELECT ON runs"]}}
+        self.assertEqual(len(self.hidden(read_cost.Planted("runs", 100), **without)), 1)
+        self.assertEqual(self.hidden(read_cost.Planted("runs", 100, optional_right=True), **without), [])
+
+    def test_a_row_without_its_value_needs_a_reason_too(self):
+        value = read_cost.Planted("sequences", 3, "values", lambda records: 2, value=True)
+        rows = lambda **part: read_cost.hidden([read_cost.Planted("sequences", 3), value], {"sources": [{"source": "sequences", "state": "partial", "records": 3, **part}]}, [])
+        self.assertEqual(rows(), ["it shows 2 of 3 values of sequences and doesn't say why"])
+        self.assertEqual(rows(unread_values={"column": "last_value", "locked": 1}), [])
+        self.assertEqual(len(rows(unread_values={"locked": 1}, records=2)), 1, "a missing row isn't a missing value")
+
+    def test_a_cut_answer_still_shows_what_comes_first(self):
+        cut = {"records": 5, "stopped": "row-limit", "all_rows": 500}
+        self.assertEqual(self.hidden(read_cost.Planted("runs", 100), **cut), [])
+        first = read_cost.Planted("runs", 1, "failed runs", lambda records: 0, even_if_cut=True)
+        self.assertEqual(self.hidden(first, **cut), ["it shows 0 of 1 failed runs of runs and doesn't say why"])
+        for whole in ({"state": "unavailable", "stopped": "timed-out"}, {"error_code": "timeout"}):
+            self.assertEqual(self.hidden(first, **whole), [], "nothing came, and it says why")
+
+
+class PostgresLogin(unittest.TestCase):
+    """What the script measures is what a login gets that somebody set up with the guide."""
+
+    def server(self, image="postgres:18.6"):
+        server = postgres.Server(image, postgres.SIZES["small"])
+        server.said = []
+        server.sql = server.said.append
+        return server
+
+    def test_the_login_has_the_rights_of_the_guide_and_no_others(self):
+        for image, guide in (("postgres:18.6", "postgres"), ("timescale/timescaledb", "timescale")):
+            server = self.server(image)
+            server.let_the_reader_in()
+            said = "\n".join(server.said)
+            self.assertIn(f"PASSWORD '{server.reader_password}'", said)
+            self.assertIn(f"GRANT CONNECT ON DATABASE {postgres.DATABASE} TO {postgres.READER};", said)
+            told = [line for line in read_cost.guide_sql(guide)[0].splitlines() if line.startswith("GRANT")]
+            self.assertEqual(said.count("GRANT"), len(told) + 1, "only the schema is a right that the guide needn't name")
+
+    def test_the_membership_is_the_one_of_the_guide(self):
+        server = self.server("timescale/timescaledb")
+        server.as_the_guide_says(1)
+        self.assertRegex(server.said[0], r"GRANT owner TO culprit_reader WITH INHERIT FALSE;\n.*GRANT owner TO culprit_reader WITH SET FALSE;")
+
+    def test_a_guide_without_sql_is_a_mistake(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "any.md").write_text("# Any\n\n## Permissions and setup\n\nNone.\n\n## Else\n\n```sql\nSELECT 1;\n```\n")
+            with self.assertRaisesRegex(RuntimeError, "no SQL"):
+                read_cost.guide_sql("any", Path(folder))
+
+    def test_every_read_has_something_to_show_at_every_size(self):
+        for size in postgres.SIZES.values():
+            for stage in ("cold", "standby", "quiet", *postgres.BUSY, *read_cost.BESIDE):
+                planted = postgres.planted(size, 14, stage)
+                read_cost.expect_something([*postgres.READS, postgres.TIMESCALE], planted)
+        new = {one.source for part in postgres.planted(size, 18, "quiet").values() for one in part}
+        self.assertLessEqual({"pg_stat_io", "pg_stat_checkpointer", "pg_stat_subscription_stats"}, new)
+        self.assertFalse({"pg_stat_io", "pg_stat_checkpointer", "pg_stat_subscription_stats"} & {one.source for part in planted.values() for one in part})
+
+    def test_a_standby_shows_the_tables_of_its_primary_and_its_own_statistics(self):
+        least = {part.source: part.least for parts in postgres.planted(postgres.SIZES["medium"], 18, "standby").values() for part in parts}
+        self.assertEqual((least["pg_stat_user_tables"], least["pg_recovery"]), (2000, 1))
+        self.assertEqual({least[own] for own in ("pg_replication_slots", "pg_prepared_xacts", "pg_stat_replication")}, {0})
+        self.assertNotIn("pg_recovery", {part.source for parts in postgres.planted(postgres.SIZES["medium"], 18, "quiet").values() for part in parts})
+
+    def test_what_it_looks_for_is_counted_once_in_the_records(self):
+        session = lambda id, waits: {"stream": "activity-observations", "data": {"key": {"session": {"id": id}}, "waiting_on_lock": waits}}
+        everybody, waiting = postgres.planted(postgres.SIZES["small"], 18, "beside")["postgres.activity"]
+        records = [session("1", True), session("1", True), session("2", False)]
+        self.assertEqual((everybody.seen(records), waiting.seen(records)), (2, 1))
+        statements = postgres.planted(postgres.SIZES["small"], 18, "quiet")["postgres.statement-counters"][0]
+        self.assertEqual(statements.seen([{"data": {"body": {"statements": [1, 2]}}}, {"data": {"body": {"kind": "sum"}}}]), 2)
+        row = lambda source, name: {"stream": "operational-samples", "data": {"source": source, "body": {"name": name}}}
+        self.assertEqual(read_cost.rows_with("jobs", '"fails"')([row("jobs", "fails"), row("jobs", "job"), row("runs", "fails")]), 1)
+        counted = {"stream": "catalog", "data": {"catalog": {"identity": {"id": "1", "qualifiers": {"name": "app.t_1_id_seq"}}, "properties": {"current_value": "20"}}}}
+        listed, valued = postgres.planted(postgres.SIZES["small"], 18, "quiet")["postgres.sequences"]
+        self.assertEqual((listed.seen([counted]), valued.seen([counted, {"data": {"catalog": {"properties": {}}}}])), (1, 1))
+        self.assertEqual(read_cost.names(r'"t_\d+"')([row("jobs", "t_1"), row("jobs", "t_1"), row("jobs", "t_2")]), 2)
+
+
 class TheRecord(unittest.TestCase):
     def test_the_worst_run_counts_and_details_add_only_what_they_alone_see(self):
         stages = {"cold": [run(cpu_ms=50, physical_reads=90)], "quiet": [run(cpu_ms=4, physical_reads=0), run(cpu_ms=6, physical_reads=1)],
@@ -206,6 +375,8 @@ class TheRecord(unittest.TestCase):
         self.assertEqual(read_cost.without_answer(["a"], result), [])
         result["sizes"]["small"]["reads"]["a"]["waits_for_a_change"] = [run(answered=False)]
         self.assertEqual(read_cost.without_answer(["a", "b"], result), ["b at small: it was never sent"])
+        result["sizes"]["small"]["reads"]["a"]["waits_for_a_change"] = [run() | {"faults": ["it shows nothing"]}]
+        self.assertEqual(read_cost.without_answer(["a"], result), ["a at small: it shows nothing"], "it may fail there, but not in silence")
         result["sizes"]["small"]["reads"]["a"]["cold"] = [run(answered=False)]
         self.assertEqual(read_cost.without_answer(["a"], result), ["a at small: canceled"])
 

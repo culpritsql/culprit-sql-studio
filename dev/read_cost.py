@@ -5,6 +5,7 @@ the container, the test program that sends the reads as the collector sends them
 the numbers. Nothing here judges a number: the test beside that file compares it with the statements that the read sends today.
 """
 
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -12,8 +13,10 @@ import re
 import secrets
 import subprocess
 import tempfile
+import textwrap
 import threading
 import time
+from typing import Callable
 
 ROOT = Path(__file__).resolve().parent.parent
 # The server sees as many processors as it may use. With a quota alone it would believe that it has all of the machine's.
@@ -95,25 +98,117 @@ class Container:
         return int(re.search(r"^usage_usec (\d+)", said, re.M)[1]) / 1e6
 
 
-def built(arguments):
+def built(arguments, profile=None):
     """A test program or an example, as Cargo builds it."""
-    done = subprocess.run(["cargo", *arguments, "--message-format=json"], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
+    done = subprocess.run(["cargo", *arguments, "--message-format=json"], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True,
+                          env={**os.environ, **(profile or {})})
     programs = [message["executable"] for message in map(json.loads, done.stdout.splitlines()) if message.get("executable")]
     return programs[-1]
 
 
-def fingerprints(package, release, reads):
-    """The fingerprint of the statements that each read of an engine sends to this release, as the engine's own package says it. All that
-    are to be measured need one, so this comes before a server is filled."""
+def declared(package, release):
+    """What an engine's own package says about its reads on this release."""
     program = built(["test", "--locked", "-p", package, "--lib", "--no-run"])
     listed = subprocess.run([program, "says_what_each_read_sends", "--ignored", "--nocapture"], capture_output=True, text=True,
                             env={**os.environ, "CULPRIT_READ_COST_RELEASE": str(release)})
-    found = dict(re.findall(r"STATEMENTS (\S+) ([0-9a-f]{64})$", listed.stdout, re.M))
-    if listed.returncode or not found:
+    if listed.returncode or "STATEMENTS" not in listed.stdout:
         raise RuntimeError(f"{package} doesn't say what its reads send to release {release}:\n{listed.stdout}\n{listed.stderr}")
+    return listed.stdout
+
+
+def lock_limits(package, release, places):
+    """How many locks each read may have at once on a server with so many places for them."""
+    said = re.findall(r"LOCKS (\S+) (\d+)(?: and 1 of (\d+))?$", declared(package, release), re.M)
+    return {read: int(own) + (places // int(share) if share else 0) for read, own, share in said}
+
+
+def fingerprints(package, release, reads):
+    """The fingerprint of the statements that each read of an engine sends to this release. All that are to be measured need one, so this
+    comes before a server is filled."""
+    found = dict(re.findall(r"STATEMENTS (\S+) ([0-9a-f]{64})$", declared(package, release), re.M))
     if missing := sorted(set(reads) - set(found)):
         raise RuntimeError(f"release {release} has no statements of {', '.join(missing)}")
     return found
+
+
+def harness():
+    """The test program that sends the reads. It sends them with the collector's approvals, so it needs the collector. It's optimized as
+    the collector is, because a read waits between its statements as long as it took to read an answer."""
+    return built(["test", "--locked", "-p", "culprit-workspace", "--features", "collector", "--lib", "--no-run"],
+                 {"CARGO_PROFILE_DEV_OPT_LEVEL": "2", "CARGO_PROFILE_DEV_DEBUG": "0"})
+
+
+@dataclass(frozen=True)
+class Planted:
+    """Something that the script put on the server, and how much of it an answer has to show at least. A server can leave rows out
+    without an error, and only whoever put them there can tell."""
+
+    # The part of the answer that shows it, by the name that the read gives it.
+    source: str
+    least: int
+    what: str = "rows"
+    # Counts it in the records of the answer. Without this, the rows of that part count.
+    seen: Callable[[list], int] | None = None
+    # The login that the guide sets up may not see it. Then the answer has to name the missing right.
+    optional_right: bool = False
+    # An answer that has no room for all rows shows these first.
+    even_if_cut: bool = False
+    # A value of rows that are there. An answer can say why some have none.
+    value: bool = False
+
+
+# How an answer says that it has only a part of the rows.
+CUT = ("stopped", "all_rows", "unknown_rest", "costliest", "tables")
+
+
+def excused(one, part):
+    """Whether a part of an answer says why it doesn't show all of this. That the server has no such thing is no reason, because the script put
+    it there."""
+    if part.get("missing_right"):
+        return one.optional_right
+    if part.get("error_code") or one.value and part.get("unread_values"):
+        return True
+    return any(part.get(way) for way in CUT) and (part["state"] == "unavailable" or not one.even_if_cut)
+
+
+def shown(planted, answer, records):
+    """How much an answer shows of each thing that the script put on the server."""
+    parts = {part["source"]: part for part in answer.get("sources") or []}
+    return [one.seen(records) if one.seen else parts.get(one.source, {}).get("records", 0) for one in planted]
+
+
+def hidden(planted, answer, records):
+    """What an answer shows less of than there is, without saying why. The product itself knows of some of it, and the script of the rest."""
+    parts = {part["source"]: part for part in answer.get("sources") or []}
+    lost = [f"it lacks a part of {source} and doesn't say why" for source in answer.get("unexplained") or ()]
+    for one, count in zip(planted, shown(planted, answer, records)):
+        if count < one.least and not excused(one, parts.get(one.source, {})):
+            lost.append(f"it shows {count} of {one.least} {one.what} of {one.source} and doesn't say why")
+    return lost
+
+
+def names(pattern):
+    """Counts the different names in an answer that fit this pattern."""
+    return lambda records: len({name for record in records for name in re.findall(pattern, json.dumps(record))})
+
+
+def rows_with(source, pattern):
+    """Counts the rows of one part of an answer that have this pattern in them. Without a part, all rows of the answer."""
+    return lambda records: sum(source in (None, record["data"].get("source")) and bool(re.search(pattern, json.dumps(record))) for record in records)
+
+
+def guide_sql(guide, found_in=ROOT / "docs/providers"):
+    """The SQL that a guide tells its reader to run for the login, block by block. A login with other rights would show what nobody has."""
+    setup = (found_in / f"{guide}.md").read_text().partition("\n## Permissions and setup\n")[2].partition("\n## ")[0]
+    if not (blocks := re.findall(r"^ *```sql\n(.*?)^ *```$", setup, re.S | re.M)):
+        raise RuntimeError(f"the guide of {guide} has no SQL for the login")
+    return [textwrap.dedent(block) for block in blocks]
+
+
+def expect_something(reads, planted):
+    """Whoever adds a read also says what it has to show. This comes before a server is filled."""
+    if silent := sorted(read for read in reads if not planted.get(read)):
+        raise RuntimeError(f"the script doesn't say what it put on the server for {', '.join(silent)}")
 
 
 def each_alone(server, reads, ask):
@@ -131,14 +226,17 @@ def each_alone(server, reads, ask):
     return runs
 
 
-def send(server, harness, connection, reads, rounds, window, each=None):
-    """Send each read `rounds` times and return its runs: what it answered, and what the server counted for it. `each` gets the time
-    when a run began and ended."""
+def send(server, harness, connection, reads, rounds, window, planted, each=None):
+    """Send each read `rounds` times and return its runs: what it answered, and what the server counted for it. `planted` has for each
+    read what its answer has to show now. `each` gets the time when a run began and ended."""
+    expect_something(reads, planted)
     settings = {**connection, "rounds": rounds, "budget": BUDGET, "from": window[0], "until": window[1]}
-    return each_alone(server, reads, lambda read, finished: send_one(server, harness, {**settings, "reads": [read]}, finished, each))
+    with tempfile.TemporaryDirectory() as folder:
+        settings["records"] = str(Path(folder) / "records")
+        return each_alone(server, reads, lambda read, finished: send_one(server, harness, {**settings, "reads": [read]}, finished, planted[read], each))
 
 
-def send_one(server, harness, settings, finished, each):
+def send_one(server, harness, settings, finished, planted, each):
     """The runs of one read, from a test program of its own. It waits at both ends of a run, so nothing else falls between them."""
     said, asked, failed = [], None, None
     with tempfile.TemporaryFile("w+") as errors:
@@ -163,7 +261,12 @@ def send_one(server, harness, settings, finished, each):
                     asked, began = value, time.time()
                 else:
                     ended = time.time()
-                    finished.append({**value["answer"], "whole_server": asked["whole_server"], "used": server.counted()})
+                    answer = value["answer"]
+                    # The records themselves aren't kept.
+                    records = [json.loads(line) for line in Path(settings["records"]).read_text().splitlines()] if not why_not(answer) else None
+                    lost = [] if records is None else hidden(planted, answer, records)
+                    seen = {} if records is None else {f"{one.what} of {one.source}": count for one, count in zip(planted, shown(planted, answer, records))}
+                    finished.append({**answer, "faults": lost, "seen": seen, "whole_server": asked["whole_server"], "used": server.counted()})
                     if each:
                         each(value["read"], began, ended)
                 process.stdin.write("\n")
@@ -189,9 +292,13 @@ def send_one(server, harness, settings, finished, each):
 
 
 def why_not(run):
-    """Why this run has no answer, or nothing if it has one. A read that stops early costs less than one that answers."""
+    """Why this run has no answer, or nothing if it has one. A read that stops early costs less than one that answers, and so does one from
+    which the server hides something."""
     error = run.get("error")
-    return (error.get("message") if isinstance(error, dict) else error) or (str(run["stopped"]) if run.get("stopped") else None)
+    if isinstance(error, dict):
+        # The second sentence says what somebody can do, for example which right the login lacks.
+        error = " ".join(filter(None, (error.get("message"), error.get("hint"))))
+    return error or (str(run["stopped"]) if run.get("stopped") else None) or "; ".join(run.get("faults") or []) or None
 
 
 def incomplete(runs):
@@ -205,12 +312,20 @@ def told(name, read, runs):
     most = {field: max(run["used"].get(field) or 0 for run in runs) for field in ("cpu_ms", "duration_ms", "logical_reads")}
     without = sorted({reason for reason in map(why_not, runs) if reason})
     rows = "/".join(map(str, sorted({run.get("rows", 0) for run in runs})))
-    return (f"  {name}: {read}: {most['cpu_ms']} ms of processor, {most['duration_ms']} ms, {most['logical_reads']} pages, {rows} rows"
+    way = ", ".join(sorted({run.get("way", "never opened") for run in runs}))
+    return (f"  {name}: {read} ({way}): {most['cpu_ms']} ms of processor, {most['duration_ms']} ms, {most['logical_reads']} pages, {rows} rows"
             + (f", NO ANSWER: {'; '.join(without)}" if without else "") + (f", not all of {', '.join(lost)}" if (lost := incomplete(runs)) else ""))
 
 
+def too_many_locks(read, runs, limits):
+    """Note each run that had more locks at once than its read declares. All sessions share the server's places for them."""
+    for run in runs:
+        if (held := run["used"].get("locks") or 0) > limits[read]:
+            run.setdefault("faults", []).append(f"it had {held} locks at once and declares at most {limits[read]}")
+
+
 # What happens in these stages is told apart and isn't a cost.
-BESIDE = ("waits_for_a_change",)
+BESIDE = ("waits_for_a_change", "locks_nearly_all_taken", "locks_fill_up")
 
 
 def worst(stages, cold=("cold",), details=("detail",), beside=BESIDE):
@@ -238,7 +353,7 @@ def worst(stages, cold=("cold",), details=("detail",), beside=BESIDE):
 
 def without_answer(reads, result, beside=BESIDE, *, worst=worst, runs=lambda stage: stage, why=why_not):
     """Each read that has no usable numbers at a size, with the reason. A script whose stages look different says itself what a read cost
-    in them, which answers a stage has, and why one of them is none."""
+    in them, which answers a stage has, and why one of them is none. In the stages in `beside` a read may fail, but it has to say so."""
     lost = []
     for size, measured in result["sizes"].items():
         for read in reads:
@@ -246,6 +361,9 @@ def without_answer(reads, result, beside=BESIDE, *, worst=worst, runs=lambda sta
             if not (cost := worst(stages)) or not cost["answered"]:
                 reasons = sorted({reason for name, stage in stages.items() if name not in beside for reason in map(why, runs(stage)) if reason})
                 lost.append(f"{read} at {size}: {'; '.join(reasons) or 'it was never sent'}")
+            elif silent := sorted({reason for name, stage in stages.items() if name in beside for run in runs(stage) if isinstance(run, dict)
+                                   for reason in run.get("faults", ())}):
+                lost.append(f"{read} at {size}: {'; '.join(silent)}")
     return lost
 
 

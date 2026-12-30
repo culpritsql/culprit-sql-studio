@@ -24,6 +24,7 @@ import sys
 import time
 
 import read_cost
+from read_cost import Planted
 
 IMAGE = "postgres:18.6"
 PACKAGE = "culprit-postgres-knowledge"
@@ -45,18 +46,77 @@ def timescale_image():
 
 
 # `connections` decides how many locks the server has room for: 64 for each. The last size has many sequences and room for few locks, as a
-# server with its default settings.
+# server with its default settings. The large one has more sessions than an answer has places. One size is enough for a standby.
 SIZES = {
     "small": dict(tables=100, shapes=3, databases=5, slots=2, senders=1, prepared=2, subscriptions=2, sessions=20, waiting=4, connections=100,
                   jobs=5, runs=100, aggregates=2, memory_gb=4),
-    "medium": dict(tables=2000, shapes=3, databases=25, slots=10, senders=3, prepared=10, subscriptions=10, sessions=200, waiting=40,
+    "medium": dict(tables=2000, shapes=3, databases=25, slots=10, senders=3, prepared=10, subscriptions=10, sessions=200, waiting=40, standby=True,
                    connections=400, jobs=50, runs=10000, aggregates=10, memory_gb=4),
-    "large": dict(tables=10000, shapes=2, databases=100, slots=50, senders=10, prepared=50, subscriptions=50, sessions=1000, waiting=200,
+    "large": dict(tables=10000, shapes=2, databases=100, slots=50, senders=10, prepared=50, subscriptions=50, sessions=1100, waiting=200,
                   connections=1400, jobs=500, runs=100000, aggregates=50, memory_gb=8),
     "sequences": dict(tables=20000, shapes=0, databases=1, slots=0, senders=0, prepared=0, subscriptions=0, sessions=20, waiting=4,
                       connections=100, jobs=1, runs=10, aggregates=0, memory_gb=4),
 }
 STATEMENTS_KEPT = 20000
+# The stages in which other sessions work and wait.
+BUSY = ("beside", "detail")
+# The stages in which the server has hardly any place for another lock. In the first one that is so from the start, and in the second one
+# another session fills the places again and again while the reads run.
+CROWDED = ("locks_nearly_all_taken", "locks_fill_up")
+# So many places are left then. A session beside the reads takes 40 of them at a time, and a read declares at most 64.
+PLACES_LEFT = 150
+LOCKS_BESIDE = 40
+
+
+def planted(size, release, stage, member=True):
+    """What each read has to show in a stage, because this script put it there. `member` says whether the login belongs to the owner of the
+    jobs, which the guide leaves to its reader."""
+    # A standby has the tables and sequences of its primary, and its own statistics, sessions and slots.
+    standby, busy, tables = stage == "standby", stage in BUSY, size["tables"]
+    slots, prepared = (0, 0) if standby else (size["slots"], size["prepared"])
+    sessions = lambda waiting: lambda records: len({record["data"]["key"]["session"]["id"] for record in records if record["data"]["waiting_on_lock"] or not waiting})
+    listed = lambda records: sum(len(part) for record in records for part in lists(record, "statements"))
+    owned = lambda source, least, what, seen=None, **more: Planted(source, least, what, seen, optional_right=not member, **more)
+    return {
+        "postgres.activity": [
+            Planted("pg_stat_activity", 0 if stage == "cold" else size["sessions"] + busy * (size["waiting"] + 1), "sessions", sessions(False)),
+            Planted("pg_stat_activity", busy * size["waiting"], "sessions that wait", sessions(True), even_if_cut=True)],
+        "postgres.statement-counters": [Planted("pg_stat_statements", 1 if standby else tables * size["shapes"], "statements", listed)],
+        # Those that the script sets itself.
+        "postgres.settings": [Planted("pg_settings", 4, "settings", read_cost.names(r'"(?:shared_buffers|max_connections|track_io_timing|pg_stat_statements\.max)"'))],
+        "postgres.tables": [Planted("pg_stat_user_tables", tables, "tables", read_cost.names(r'"t_\d+"'))],
+        "postgres.indexes": [Planted("pg_index", 2 * tables, "indexes", read_cost.names(r'"t_\d+_(?:pkey|customer_state_idx)"'))],
+        "postgres.operational": [Planted(source, least) for source, least, since in (
+            ("pg_stat_database", 1, 0), ("pg_stat_database_conflicts", 1, 0), ("pg_database", 1, 0),
+            ("pg_stat_subscription_stats", size["subscriptions"], 15)) if release >= since],
+        "postgres.instance-operational": [Planted(source, 1) for source, since in (
+            ("pg_stat_archiver", 0), ("pg_stat_bgwriter", 0), ("pg_stat_statements_info", 0), ("pg_stat_wal", 0), ("shared memory allocations", 0),
+            ("pg_stat_io", 16), ("pg_stat_checkpointer", 17)) if release >= since],
+        "postgres.replication": [Planted("pg_stat_replication", busy * size["senders"]), Planted("pg_replication_slots", slots),
+                                 *([Planted("pg_recovery", 1)] if standby else [])],
+        # The script put 20 rows into each table, and one more into some of them.
+        "postgres.sequences": [Planted("pg_sequences", tables, "sequences", read_cost.names(r'"app\.t_\d+_id_seq"')),
+                               Planted("pg_sequences", tables, "sequences with their value", read_cost.rows_with(None, r'"current_value": "2[01]"'), value=True)],
+        # Every other slot is logical, and only those hold back the cleanup.
+        "postgres.cleanup": [Planted("pg_replication_slots", (slots + 1) // 2), Planted("pg_prepared_xacts", prepared)],
+        TIMESCALE: [Planted("timescale-jobs", size["jobs"], "jobs"),
+                    Planted("timescale-jobs", 1, "failed jobs", read_cost.rows_with("timescale-jobs", '"fails"'), even_if_cut=True),
+                    owned("timescale-job-runs", size["runs"], "runs"),
+                    owned("timescale-job-runs", 1, "failed runs of the last job", read_cost.rows_with("timescale-job-runs", '"fails"'), even_if_cut=True),
+                    Planted("timescale-continuous-aggregates", size["aggregates"], "continuous aggregates")],
+    }
+
+
+def lists(value, name):
+    """Every list with this name, at any depth."""
+    if isinstance(value, dict):
+        if isinstance(value.get(name), list):
+            yield value[name]
+        value = list(value.values())
+    for inner in value if isinstance(value, list) else ():
+        yield from lists(inner, name)
+
+
 # pgbench refuses to open more sessions than files.
 OPEN_FILES = ("--ulimit", "nofile=65536:65536")
 MESSAGE = re.compile(r"^(PARSE MESSAGE|BIND MESSAGE|EXECUTE MESSAGE|QUERY) STATISTICS$")
@@ -66,6 +126,23 @@ USED = re.compile(r"([\d.]+) s user, ([\d.]+) s system, ([\d.]+) s elapsed\s+!\s
 def log_rows(text):
     """What the server wrote about the reader: the session, the message and its details. The first columns are the same on each release."""
     return [{"session": row[5], "message": row[13], "detail": row[14]} for row in csv.reader(io.StringIO(text)) if len(row) > 14 and row[1] == READER]
+
+
+def refused_beside(text):
+    """What the server wrote about others that had no place for a lock."""
+    return [f"{row[1]}: {row[13]}" for row in csv.reader(io.StringIO(text)) if len(row) > 14 and row[1] != READER and row[12] == "53200"]
+
+
+def crowding(runs):
+    """Note each run beside which somebody else had no place for a lock, or that proves nothing, or that failed although it had room."""
+    for run in runs:
+        used, faults = run["used"], run.setdefault("faults", [])
+        if refused := used.get("refused_beside"):
+            faults.append(f"{len(refused)} statements of other sessions had no place for their locks, the first: {refused[0]}")
+        elif not used.get("locked_beside"):
+            faults.append("no other session took a lock meanwhile")
+        if run.get("error"):
+            faults.append(f"it failed although the server had places for {PLACES_LEFT} more locks")
 
 
 def nodes(plan):
@@ -111,12 +188,16 @@ def from_statements(rows):
 
 
 class Server(read_cost.Container):
+    OPTIONS = ("--shm-size", "2g", "--stop-timeout", "120", *OPEN_FILES)
+
     def __init__(self, image, size):
         super().__init__(memory_gb=size["memory_gb"])
         self.image, self.size = image, size
         self.reader_password = f"Cost!{secrets.token_hex(16)}Aa9"
         self.secrets.append(self.reader_password)
         self.watching, self.from_byte = None, 0
+        # How often the session beside the reads had taken its locks before the run.
+        self.locked_before = None
 
     def start(self):
         size, preload = self.size, "pg_stat_statements,auto_explain"
@@ -124,12 +205,14 @@ class Server(read_cost.Container):
             preload = f"timescaledb,{preload}"
         settings = {
             "shared_preload_libraries": preload, "pg_stat_statements.max": STATEMENTS_KEPT, "track_io_timing": "on", "shared_buffers": "1GB",
-            "max_connections": size["connections"], "wal_level": "logical", "max_replication_slots": size["slots"] + 10, "max_wal_senders": 20,
+            "max_connections": size["connections"], "wal_level": "logical", "wal_keep_size": "1GB", "max_replication_slots": size["slots"] + 10, "max_wal_senders": 20,
             "max_prepared_transactions": size["prepared"], "logging_collector": "on", "log_destination": "csvlog", "log_directory": LOG, "log_filename": "measured.log",
             "log_rotation_age": 0, "log_rotation_size": 0, "log_connections": "on", "log_disconnections": "on", "auto_explain.log_min_duration": -1,
             "auto_explain.log_analyze": "on", "auto_explain.log_buffers": "on", "auto_explain.log_format": "json"}
-        self.run(self.image, *(word for name, value in settings.items() for word in ("-c", f"{name}={value}")), port=5432,
-                 environment={"POSTGRES_PASSWORD": self.password, "POSTGRES_DB": DATABASE}, options=("--shm-size", "2g", "--stop-timeout", "120", *OPEN_FILES))
+        self.begin_with([word for name, value in settings.items() for word in ("-c", f"{name}={value}")])
+
+    def begin_with(self, settings):
+        self.run(self.image, *settings, port=5432, environment={"POSTGRES_PASSWORD": self.password, "POSTGRES_DB": DATABASE}, options=self.OPTIONS)
 
     def wait_until_ready(self):
         # While the image prepares its data, the server only listens on its socket.
@@ -152,18 +235,26 @@ class Server(read_cost.Container):
             raise RuntimeError(f"SQL failed: {self.redacted(done.stderr)[-2000:]}")
         return done.stdout.strip()
 
-    def prepare(self):
-        """The login has the rights that the documentation asks for, and those on the sequences of the measured database."""
-        self.sql(f"""CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
-CREATE ROLE {READER} LOGIN PASSWORD '{self.reader_password}' IN ROLE pg_monitor;
+    def as_the_guide_says(self, block):
+        """Run one block of the guide with the names of this server. No image has HypoPG, and no read needs it."""
+        text = read_cost.guide_sql("timescale" if "timescale" in self.image else "postgres")[block]
+        for theirs, ours in ((r"<strong-password>", self.reader_password), (r"DATABASE \w+", f"DATABASE {DATABASE}"), (r"SCHEMA \w+", "SCHEMA app"),
+                             (r"CREATE EXTENSION IF NOT EXISTS hypopg;", ""), (r"\bjob_owner\b", "owner")):
+            text = re.sub(theirs, ours, text)
+        self.sql(text)
+
+    def let_the_reader_in(self):
+        """The login gets what the guide gives it, on the objects that are there. In the schema `public` it wouldn't need the right to use it."""
+        self.as_the_guide_says(0)
+        self.sql(f"""GRANT USAGE ON SCHEMA app TO {READER};
 ALTER ROLE {READER} SET log_statement_stats = on;
-ALTER ROLE {READER} SET pg_stat_statements.track_planning = on;
-CREATE SCHEMA app; GRANT USAGE ON SCHEMA app TO {READER}; ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON SEQUENCES TO {READER};
-CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.hot SELECT i, 0 FROM generate_series(1, 64) i;""")
+ALTER ROLE {READER} SET pg_stat_statements.track_planning = on;""")
 
     def grow(self):
         """Bring the server to its size. Many tables come in several transactions, so their locks fit."""
         size = self.size
+        self.sql("""CREATE EXTENSION IF NOT EXISTS pg_stat_statements; CREATE SCHEMA app;
+CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.hot SELECT i, 0 FROM generate_series(1, 64) i;""")
         self.sql(f"""DO $$ BEGIN FOR i IN 1..{size['tables']} LOOP
  EXECUTE format('CREATE TABLE app.t_%s (id serial PRIMARY KEY, customer int NOT NULL, state smallint, note text DEFAULT ''none'', CHECK (customer > 0))', i);
  EXECUTE format('CREATE INDEX ON app.t_%s (customer, state)', i);
@@ -183,6 +274,7 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
         self.sql("\n".join(f"BEGIN; INSERT INTO app.t_{i + 10} (customer) VALUES (1); PREPARE TRANSACTION 'measured_{i}';" for i in range(size["prepared"])))
         if "timescale" in self.image:
             self.grow_jobs()
+        self.let_the_reader_in()
         self.sql("VACUUM (ANALYZE);")
 
     def grow_jobs(self):
@@ -197,23 +289,27 @@ INSERT INTO app.metrics SELECT now() - make_interval(days => d), n, d FROM gener
         for i in range(size["aggregates"]):
             self.sql(f"CREATE MATERIALIZED VIEW app.daily_{i} WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', at) AS day, device, "
                      f"max(value) + {i} AS value FROM app.metrics GROUP BY 1, 2 WITH NO DATA;")
-        # Only an owner sees the runs. For any other login the list is empty, and an empty list costs nothing.
-        self.sql(f"CREATE ROLE owner; ALTER DATABASE {DATABASE} OWNER TO owner; GRANT owner TO {READER};")
+        self.sql(f"CREATE ROLE owner; ALTER DATABASE {DATABASE} OWNER TO owner;")
         history = self.sql("SELECT oid::regclass FROM pg_class WHERE relname = 'bgw_job_stat_history' AND relkind = 'r'")
         self.sql(f"""WITH jobs AS (SELECT array_agg(job_id) AS ids FROM timescaledb_information.jobs WHERE job_id >= 1000)
 INSERT INTO {history} (job_id, pid, execution_start, execution_finish, succeeded, data)
 SELECT ids[1 + n % cardinality(ids)], 1, now() - make_interval(secs => n), now() - make_interval(secs => n - 1), n % 10 <> 0,
        CASE WHEN n % 10 = 0 THEN jsonb_build_object('error_data', jsonb_build_object('sqlerrcode', '22012', 'message', 'measured')) ELSE '{{}}' END
 FROM jobs, generate_series(1, {size['runs']}) n;""")
-        seen = int(self.sql(f"SET ROLE {READER}; SELECT count(*) FROM timescaledb_information.job_history"))
-        if seen < size["runs"]:
-            raise RuntimeError(f"the reader sees {seen} of {size['runs']} runs, so its read would look cheaper than it is")
+        # The last job fails for real. An answer that stops at its limit has to show it all the same.
+        self.sql("""CREATE PROCEDURE app.fails(job_id int, config jsonb) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'measured'; END $$;
+SELECT add_job('app.fails', '1 day', initial_start => now());""")
+        self.wait_for(lambda: self.sql("""SELECT count(*) FROM timescaledb_information.jobs JOIN timescaledb_information.job_stats USING (job_id)
+WHERE proc_name = 'fails' AND last_run_status = 'Failed'""") == "1", "the failed job")
 
     def log_size(self):
         return int(self.inside("stat", "-c", "%s", f"{LOG}/measured.csv", check=True).stdout)
 
+    def log_text(self):
+        return self.inside("tail", "-c", f"+{self.from_byte + 1}", f"{LOG}/measured.csv", check=True).stdout
+
     def read_log(self):
-        return log_rows(self.inside("tail", "-c", f"+{self.from_byte + 1}", f"{LOG}/measured.csv", check=True).stdout)
+        return log_rows(self.log_text())
 
     def settled(self):
         """The log of the reader's sessions once all of them have ended there and on the server. Before that no number is complete."""
@@ -244,6 +340,8 @@ FROM jobs, generate_series(1, {size['runs']}) n;""")
         self.sql(f"SELECT pg_stat_statements_reset('{READER}'::regrole);")
         if self.watching:
             self.sql("TRUNCATE measuring.seen;")
+        if self.locked_before is not None:
+            self.locked_before = self.locked_beside()
         self.from_byte = self.log_size()
 
     def counted(self):
@@ -256,7 +354,34 @@ FROM jobs, generate_series(1, {size['runs']}) n;""")
         if self.watching:
             used |= json.loads(self.sql("""SELECT json_build_object('locks', coalesce(max(locks), 0), 'looks', count(*),
  'strong_locks', (SELECT coalesce(json_agg(DISTINCT mode), '[]') FROM measuring.seen, unnest(modes) mode WHERE mode <> 'AccessShareLock')) FROM measuring.seen"""))
+        if self.locked_before is not None:
+            used |= {"locked_beside": self.locked_beside() - self.locked_before, "refused_beside": refused_beside(self.log_text())}
         return used
+
+    def locked_beside(self):
+        """How often the session beside the reads has taken its locks."""
+        return int(self.sql("SELECT coalesce(sum(calls), 0) FROM pg_stat_statements WHERE query LIKE '%pg_advisory_xact_lock(-%'"))
+
+    def places_left(self):
+        """How many more locks the server takes until it says that it has no place. That is more than its settings say, because the table of
+        the locks grows into the memory that the server has to spare. It never gives that back, so afterwards the number stays."""
+        self.sql("""CREATE SCHEMA IF NOT EXISTS measuring;
+CREATE OR REPLACE FUNCTION measuring.places_left() RETURNS bigint LANGUAGE plpgsql AS $$ DECLARE taken bigint := 0; BEGIN LOOP
+ BEGIN PERFORM count(pg_advisory_xact_lock(n)) FROM generate_series(taken + 1, taken + 10) n; taken := taken + 10;
+ EXCEPTION WHEN out_of_memory THEN RETURN taken; END; END LOOP; END $$;
+CREATE OR REPLACE PROCEDURE measuring.fill(most bigint) LANGUAGE plpgsql AS $$ DECLARE taken bigint; BEGIN LOOP taken := 0;
+ WHILE taken < most LOOP PERFORM count(pg_advisory_xact_lock(n)) FROM generate_series(taken + 1, least(taken + most / 30, most)) n;
+  taken := taken + most / 30; PERFORM pg_sleep(0.002); END LOOP;
+ PERFORM pg_sleep(0.1); COMMIT; PERFORM pg_sleep(0.05); END LOOP; END $$;""")
+        return int(self.sql("SELECT measuring.places_left();"))
+
+    def has_no_place_for(self, locks):
+        """Whether the server refuses so many. Without this, a stage without free places would prove nothing."""
+        try:
+            self.sql(f"SELECT count(pg_advisory_xact_lock(n)) FROM generate_series(100000001, 100000000 + {locks}) n;")
+        except RuntimeError as error:
+            return "out of shared memory" in str(error)
+        return False
 
     def nobody_costs_nothing(self):
         """Count once while no read is sent. Whatever is counted then is the script's own work."""
@@ -279,6 +404,31 @@ FROM jobs, generate_series(1, {size['runs']}) n;""")
 
     def details(self, on):
         self.sql(f"ALTER ROLE {READER} {'SET auto_explain.log_min_duration = 0' if on else 'RESET auto_explain.log_min_duration'};")
+
+
+class Standby(Server):
+    """A second server that follows the first one by streaming replication. It has the same settings, as a standby needs them."""
+
+    def __init__(self, primary):
+        super().__init__(primary.image, primary.size)
+        self.primary, self.reader_password = primary, primary.reader_password
+        self.secrets = primary.secrets
+
+    def begin_with(self, settings):
+        # The first server lets in everybody but those that replicate.
+        self.primary.inside("sh", "-ec", 'echo "host replication postgres all scram-sha-256" >> "$PGDATA/pg_hba.conf"', check=True)
+        self.primary.sql("SELECT pg_reload_conf();")
+        address = subprocess.run(["docker", "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", self.primary.name],
+                                 check=True, capture_output=True, text=True).stdout.strip()
+        copy = ('install -d -o postgres -g postgres -m 700 "$PGDATA"; '
+                f'gosu postgres pg_basebackup -h {address} -U postgres -D "$PGDATA" -X stream -c fast -R; exec docker-entrypoint.sh postgres "$@"')
+        self.run(self.image, "-ec", copy, "standby", *settings, port=5432, environment={"PGPASSWORD": self.password},
+                 options=(*self.OPTIONS, "--entrypoint", "sh"))
+
+    def wait_until_ready(self):
+        super().wait_until_ready()
+        until = self.primary.sql("SELECT pg_current_wal_lsn()")
+        self.wait_for(lambda: self.sql(f"SELECT pg_is_in_recovery() AND pg_last_wal_replay_lsn() >= '{until}'") == "t", "the standby")
 
 
 class Sessions:
@@ -376,30 +526,80 @@ def change_of_a_table(server):
                      holds=ASLEEP)
 
 
+def places_for_locks(size):
+    """https://www.postgresql.org/docs/current/runtime-config-locks.html. The server has more only while it has memory to spare."""
+    return 64 * (size["connections"] + size["prepared"])
+
+
+class Crowded:
+    """Somebody has nearly all places for locks, and a session beside the reads takes and leaves some of the last ones all the time. It may
+    not fail because of a read."""
+
+    def __init__(self, server, stage):
+        self.server = server
+        most = server.places_left() - PLACES_LEFT
+        self.holder = {
+            "locks_nearly_all_taken": lambda: Statement(server, f"BEGIN; SELECT count(pg_advisory_xact_lock(n)) FROM generate_series(1, {most}) n; "
+                                                        "SELECT pg_sleep(86400);\n", holds=ASLEEP),
+            "locks_fill_up": lambda: Statement(server, f"CALL measuring.fill({most});\n", holds="query LIKE 'CALL measuring.fill%'"),
+        }[stage]()
+        self.beside = Sessions(server, f"BEGIN;\nSELECT count(pg_advisory_xact_lock(-1000 * (:client_id + 1) - n)) FROM generate_series(1, {LOCKS_BESIDE}) n;\nCOMMIT;",
+                               1, rate=1000)
+
+    def __enter__(self):
+        self.holder.__enter__()
+        try:
+            if self.holder.holds == ASLEEP and not self.server.has_no_place_for(2 * PLACES_LEFT):
+                raise RuntimeError("the server still has places for locks, so this stage would prove nothing")
+            self.beside.__enter__()
+        except BaseException:
+            self.holder.__exit__()
+            raise
+        self.server.locked_before = 0
+        return self
+
+    def __exit__(self, *_):
+        self.server.locked_before = None
+        self.beside.__exit__()
+        self.holder.__exit__()
+
+
 def per_call(before, after):
     calls, took = (later - earlier for earlier, later in zip(before, after))
     return round(took / max(calls, 1), 4)
 
 
-def measure(server, harness, reads, rounds, keep):
-    """All stages of one size."""
+def measure(server, harness, reads, rounds, release, limits, keep):
+    """All stages of one size. `limits` says how many locks each read may have at once."""
     found = {}
     now = time.time()
     window = [time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at)) for at in (now - 3600, now)]
 
-    def stage(name, some, times):
-        connection = {"engine": "postgres", "port": server.port, "database": DATABASE, "user": READER, "options": {"sslmode": "disable"}}
-        for read, runs in read_cost.send(server, harness, connection, some, times, window).items():
+    def stage(name, some, times, member=True, on=server):
+        there = planted(server.size, release, name, member)
+        connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "options": {"sslmode": "disable"}}
+        for read, runs in read_cost.send(on, harness, connection, some, times, window, there).items():
+            read_cost.too_many_locks(read, runs, limits)
+            if name in CROWDED:
+                crowding(runs)
             found.setdefault(read, {})[name] = runs
             print(read_cost.told(name, read, runs), flush=True)
         keep(found)
 
+    if TIMESCALE in reads:
+        # Most logins don't belong to the owner of the jobs. The guide says how to change that, and only then every run has its cost.
+        stage("without_membership", [TIMESCALE], 1, member=False)
+        server.as_the_guide_says(1)
     for read in reads:
         # After a restart the server has no page in its own memory. The machine's cache of its files stays.
         server.restart()
         server.wait_until_ready()
         stage("cold", [read], 1)
-    with Sessions(server, "SELECT 1;\n\\sleep 86400 s", server.size["sessions"]):
+    asleep = "SELECT 1;\n\\sleep 86400 s"
+    if server.size.get("standby"):
+        with Standby(server) as standby, Sessions(standby, asleep, server.size["sessions"]):
+            stage("standby", reads, rounds, on=standby)
+    with Sessions(server, asleep, server.size["sessions"]):
         stage("quiet", reads, rounds)
         holder, waiting, steady = workload(server)
         with holder, waiting, steady:
@@ -417,6 +617,10 @@ def measure(server, harness, reads, rounds, keep):
                 server.details(False)
         with change_of_a_table(server):
             stage("waits_for_a_change", reads, 1)
+    # The last ones, because the server is never the same again after them, see `places_left`.
+    for name in CROWDED:
+        with Crowded(server, name):
+            stage(name, reads, 3)
     return {"cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took, "reads": found}
 
 
@@ -440,7 +644,8 @@ def main():
         result = json.loads(chosen.output.read_text())
     else:
         reads = chosen.reads or [TIMESCALE] if "timescale" in chosen.image else chosen.reads or list(READS)
-        harness = chosen.harness or read_cost.built(["test", "--locked", "-p", "culprit-workspace", "--lib", "--no-run"])
+        read_cost.expect_something(reads, planted(SIZES["small"], 18, "quiet"))
+        harness = chosen.harness or read_cost.harness()
         result = {"image": chosen.image, "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": False,
                   "budget": read_cost.BUDGET, "sizes": {}}
         for name in chosen.sizes:
@@ -450,7 +655,6 @@ def main():
                 result["server"] = server.sql("SHOW server_version")
                 result["release"] = int(server.sql("SHOW server_version_num")) // 10000
                 result.setdefault("statements", read_cost.fingerprints(PACKAGE, result["release"], reads))
-                server.prepare()
                 server.grow()
                 print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)
                 server.nobody_costs_nothing()
@@ -459,7 +663,8 @@ def main():
                     result["sizes"][name] = {"size": size, "reads": found, **(more or {})}
                     chosen.output.write_text(json.dumps(result, indent=1) + "\n")
 
-                measured = measure(server, harness, reads, chosen.rounds, keep)
+                limits = read_cost.lock_limits(PACKAGE, result["release"], places_for_locks(size))
+                measured = measure(server, harness, reads, chosen.rounds, result["release"], limits, keep)
                 keep(measured.pop("reads"), measured)
             print(f"{name}: measured after {time.monotonic() - started:.0f} s", flush=True)
         result["asked"] = sorted(reads)
