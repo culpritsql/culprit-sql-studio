@@ -947,7 +947,7 @@ fn a_server_that_is_always_busy_still_gets_each_scheduled_read_once_that_is_thre
             let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
             let index = scheduler.static_index(&job.key).unwrap();
             let read = &scheduler.jobs[index];
-            let late = seconds(now).saturating_sub(read.due);
+            let late = Moment::ago(read.late_by, read.due).age(seconds(now));
             let period = u64::from(job.schedule.every_seconds);
             let measures = !matches!(job.schedule.collection, ScheduledCollection::Activity { .. });
             let goes = scheduler.when_busy() == WhenBusy::GoesAnyway;
@@ -988,23 +988,31 @@ fn a_read_goes_past_a_busy_server_only_if_a_load_put_it_off_and_never_past_a_ref
     let mut read = Scheduler::new(&fleet, "one").unwrap().jobs.remove(0);
     (read.job.schedule, read.has_load_check) = (pools::history(), true);
     let mut pool = ResourceAdmission::default();
-    pool.learn(OutcomeKind::Pressure, &busy(Server), background("0"), seconds(1_000));
+    pool.learn(OutcomeKind::Pressure, &busy(Server), background("1"), seconds(1_000));
     let rest = pool.pressure.rests_until(background("0"));
-    // The collector was off for a day. That is no reason to go past the check.
-    (read.due, read.late_by) = (seconds(0), seconds(86_400));
+    // It was late for a day when the collector stopped, and the new one began at 1,000. Perhaps there is room by now, so
+    // the check comes first.
+    (read.due, read.late_by) = (seconds(1_000), seconds(86_400));
     assert_eq!((read.goes_anyway_at(&pool.pressure), read.load_allows_at(&pool.pressure)), (None, rest));
-    // A refusal since then puts it off for three periods, and the day before doesn't count.
-    (read.due, read.refused_at) = (seconds(1_000), seconds(1_010));
-    pool.learn(OutcomeKind::Pressure, &busy(Server), background("0"), seconds(1_010));
+    // Another read of the same server was refused since then. This one had no try, because the polls keep the rest going.
+    pool.learn(OutcomeKind::Pressure, &busy(Server), background("1"), seconds(1_010));
+    assert!(read.goes_anyway_at(&pool.pressure).unwrap() <= seconds(1_010));
+    // Refused itself, so its next try is the one that goes, but not right away.
+    read.refused_at = seconds(1_020);
+    assert_eq!(read.load_allows_at(&pool.pressure), seconds(1_080));
+    // It was late for one period, or not at all.
+    read.late_by = seconds(120);
+    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_000 + 2 * 120)));
+    read.late_by = Duration::ZERO;
     assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_000 + 3 * 120)));
-    // Not right after its last refusal either.
     read.refused_at = seconds(1_350);
     assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_410)));
-    // One that doesn't look at the load itself waits for another one that does.
-    read.refused_at = Duration::ZERO;
+    // Nobody was refused since this one was due, but it can't look at the load itself, and perhaps no other one does.
+    (read.due, read.late_by, read.refused_at) = (seconds(1_100), seconds(86_400), Duration::ZERO);
     assert_eq!(read.goes_anyway_at(&pool.pressure), None);
     read.has_load_check = false;
-    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_000 + 3 * 120)));
+    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_100 + 3 * 120)));
+    (read.due, read.late_by) = (seconds(1_000), Duration::ZERO);
     (read.refused_at, read.has_load_check) = (seconds(1_010), true);
     // A read that adds nothing to the load that is known doesn't wait for it at all.
     read.uses = ReadUse { may_run_at_high_cpu: true, ..ReadUse::EVERYTHING };
@@ -1013,6 +1021,6 @@ fn a_read_goes_past_a_busy_server_only_if_a_load_put_it_off_and_never_past_a_ref
     // Nobody has to try again sooner what the server itself refuses.
     pool.learn(OutcomeKind::Pressure, &refused_by(None), background("0"), seconds(1_400));
     let rest = pool.pressure.rests_until(background("0"));
-    assert!(rest > seconds(1_460));
+    assert_eq!(rest, seconds(1_460));
     assert_eq!(read.goes_anyway_at(&pool.pressure), Some(rest));
 }

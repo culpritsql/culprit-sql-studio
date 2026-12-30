@@ -14,10 +14,12 @@
 //! Only the answers of the source say who looks, never the declaration of a read: the same question can look at the load
 //! of a hosted database and at nothing on a server of its own.
 //!
-//! No scheduled read waits for a busy server without an end. One that was refused, or that has to wait for what another
-//! one measures, goes out when it is [`PERIODS_PUT_OFF`] of its own periods late, whatever the load is then. A collector
-//! that starts again counts from its start. The read keeps its limits. So a server that is always busy still gets a read of every five minutes about every twenty minutes, and no
-//! incident stays unseen. A question isn't sent that way, and a read that the server itself refuses rests like before.
+//! No scheduled read waits for a busy server without an end. One that a load puts off goes out when it is
+//! [`PERIODS_PUT_OFF`] of its own periods late, whatever the load is then. That is so whichever read was refused, because
+//! the polls keep a rest going and the others never get a try. The read keeps its limits. So a server that is always busy
+//! still gets a read of every five minutes about every twenty minutes, and no incident stays unseen. A restart doesn't
+//! begin that anew, but only a refusal after it shows that the server is still busy. A question isn't sent that way, and a
+//! read that the server itself refuses rests like before.
 //!
 //! An activity poll measures nothing, so it proves nothing about a load, and it goes on every minute. Only when the
 //! server refuses an activity poll itself, because its pool is full, the others wait for the next try as well.
@@ -124,6 +126,8 @@ fn cause(target: &str, scope: MeasurementScope, resource: Option<LimitedResource
 #[derive(Clone)]
 struct Rest {
     refusals: u32,
+    /// When the last read was refused for it in this run of the collector.
+    refused_at: Duration,
     /// Whether the check of a read found this. Otherwise the server refused a read itself, and only the time can show
     /// when that is over.
     by_check: bool,
@@ -152,6 +156,7 @@ impl Rest {
     /// Two rests turned out to have one cause.
     fn join(&mut self, other: &Self) {
         self.refusals = self.refusals.max(other.refusals);
+        self.refused_at = self.refused_at.max(other.refused_at);
         self.by_check |= other.by_check;
         self.reading = self.reading.take().or_else(|| other.reading.clone());
         self.holds_all |= other.holds_all;
@@ -185,6 +190,11 @@ impl Pressure {
     pub fn rests_until(&self, read: AskedRead<'_>) -> Duration {
         let is_unmeasured = self.unmeasured(read).next().is_some();
         if is_unmeasured { UNTIL_MEASURED } else { self.latest(read, |rest| rest.until).max(self.recent.until(read)) }
+    }
+
+    /// When a read was last refused for a load that this one waits for too.
+    fn refused_at(&self, read: AskedRead<'_>) -> Duration {
+        self.latest(read, |rest| rest.refused_at)
     }
 
     /// The server itself refused reads like this one, so it would only refuse the next one too.
@@ -238,6 +248,7 @@ impl Pressure {
         }
         let first = Rest {
             refusals: 0,
+            refused_at: now,
             by_check: false,
             reading: None,
             holds_all: false,
@@ -250,6 +261,7 @@ impl Pressure {
         rest.reading.clone_from(&check.reading);
         rest.holds_all |= !read.has_check;
         rest.refusals = before.saturating_add(1);
+        rest.refused_at = now;
         rest.renew(now);
         self.since = self.since.or(self.concerns_all(now).then_some(now));
         self.tried(read, now);
@@ -375,7 +387,8 @@ impl Pressure {
             let until = end(saved.until_ms, MAX_FAILURE_DELAY)?;
             let remembered = end(saved.remembered_ms, MAX_FAILURE_DELAY + FORGOTTEN_AFTER)?;
             let RestState { refusals, by_check, holds_all, .. } = *saved;
-            let rest = Rest { refusals, by_check, reading: None, holds_all, next_try, until, remembered };
+            let refused_at = Duration::ZERO;
+            let rest = Rest { refusals, refused_at, by_check, reading: None, holds_all, next_try, until, remembered };
             Ok(((saved.load.clone(), saved.resource), rest))
         };
         let mut pressure = Self { rests: saved.iter().map(rest).collect::<Result<_>>()?, ..Self::default() };
@@ -560,15 +573,22 @@ impl<N> ScheduledJob<N> {
         self.goes_anyway_at(pressure).map_or(with_room, |at| with_room.min(at))
     }
 
-    /// From when on it goes out although the load is still too high. None if no load has put it off since it was due. Only
-    /// this run of the collector counts: one that comes back after a day finds every read late, but no load did that.
+    /// From when on it goes out although the load is still too high. None if no load has put it off since it was due. After
+    /// a restart it was due when the collector came back, and how late it was before that is saved. The time without a
+    /// collector doesn't count.
     pub(super) fn goes_anyway_at(&self, pressure: &Pressure) -> Option<Duration> {
         let read = self.asked();
-        let was_put_off = self.refused_at > self.due || pressure.unmeasured(read).next().is_some();
+        let late_by = if self.refused_at.max(pressure.refused_at(read)) > self.due {
+            self.late_by
+        } else if pressure.unmeasured(read).next().is_some() {
+            // Perhaps no read looks at that load any more. Then nobody is refused, and nothing else would end this.
+            Duration::ZERO
+        } else {
+            return None;
+        };
         let period = Duration::from_secs(u64::from(self.job.schedule.every_seconds));
-        let late = self.due.saturating_add(PERIODS_PUT_OFF * period);
-        // Never right after its last refusal.
-        let at = late.max(self.refused_at.saturating_add(RESOURCE_GAP)).max(pressure.refused_by_server(read));
-        was_put_off.then_some(at)
+        let late = Moment::ago(late_by, self.due).plus(PERIODS_PUT_OFF * period);
+        // Never right after its own last refusal.
+        Some(late.max(self.refused_at.saturating_add(RESOURCE_GAP)).max(pressure.refused_by_server(read)))
     }
 }

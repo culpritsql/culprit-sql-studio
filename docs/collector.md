@@ -1869,8 +1869,8 @@ No scheduled read waits for a busy server without an end. One that was put off u
 goes out although the load is still too high, so a failed job, for example, is found late and not never. The read keeps
 all its limits and still measures the load first. On a server that never has room, a read of every five minutes runs
 about every twenty minutes, and the deadlock poll of each minute about every four. A question about an incident isn't
-sent that way, and a read that the server itself refuses goes on waiting. After a restart of the collector, the three
-periods start again.
+sent that way, and a read that the server itself refuses goes on waiting. A restart of the collector neither starts the
+three periods again nor counts the time in between.
 
 SQL Server can also refuse a login or a statement because the database, or its elastic pool, is at its limit: errors
 10928, 10929, 40501 and 49918 to 49920. That names no load, so the whole admission group waits, whatever its reads use.
