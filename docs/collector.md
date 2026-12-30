@@ -1560,9 +1560,9 @@ refusal that no right of the read explains, for example a login without access t
 `missing-right`, `unapproved-release` or `switched-off`, and `needs` names the right, the approved releases or the
 setting.
 
-Two reads exist on Azure SQL Database only: the resource history and the deadlock history of one database. An address
-doesn't say which product answers, because each can have a name of your own. So both ask the server for its edition first,
-and they send nothing else to another product. The read is complete with that answer, also if you scheduled it yourself:
+Three reads exist on Azure SQL Database only: the resource history, the deadlock history and the logged failures of one
+database. An address doesn't say which product answers, because each can have a name of your own. So they ask the server
+for its edition first, and they send nothing else to another product. The read is complete with that answer, also if you scheduled it yourself:
 the event has the status `complete` and says that this kind of server doesn't have what the read asks for, and
 `culprit_collector_schedule_native_coverage` is `not-applicable`. That's no gap, and it doesn't make the collector unready.
 The read isn't tried again until the collector or the server starts anew. The collector learns of a new start of the server

@@ -2,12 +2,14 @@
 //! `culprit_events` ring buffers. Never queries `sys.dm_xe_session_targets` on server sessions, never touches Azure's
 //! internal `dl` session, and never starts or alters an Extended Events session.
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::database_identity::{self, GovernanceProjection, profile};
 use crate::deadlock_history::reads::database as deadlock_session;
 use crate::event_files::{self, FILES, FilePlace, KeptPlace};
 use crate::native_failures::extended_events::{
     ExtendedEventsFrame, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot, mark_deadlocks,
 };
 use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, INSTANCE_RESOURCE_EDITIONS};
+use crate::query_store::reads::catalog_sql;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
@@ -21,8 +23,9 @@ use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use crate::{database_identity, instance, sources};
+use crate::{instance, sources};
 use culprit_model::coverage::{SourcePart, UnreadLog, WhyPartial};
+use culprit_model::error::SourceRefusal;
 use culprit_model::plan::{DefinitionPayload, NativeLogLimits, PayloadUnavailable, digest};
 use culprit_model::time::{ObservationBounds, canonical_time};
 use culprit_model::{
@@ -120,7 +123,7 @@ impl DeclaredRecipe for DatabaseNativeFailures {
             statements: |_, _| {
                 let deadlocks = deadlock_session::CONFIGURATION;
                 Ok(vec![
-                    PLATFORM_EDITION.to_owned(),
+                    catalog_sql::edition(GovernanceProjection::Identity),
                     DATABASE_CONFIGURATION.to_owned(),
                     database_target_sql(),
                     deadlocks.to_owned(),
@@ -374,8 +377,6 @@ JOIN sys.database_event_session_fields n ON n.event_session_id=c.event_session_i
 WHERE c.name=@P1 AND target.name=N'ring_buffer' AND target.package=N'package0'
  AND (SELECT COUNT_BIG(*) FROM sys.database_event_session_targets x WHERE x.event_session_id=c.event_session_id)=1
 OPTION(MAXDOP 1)"#;
-
-pub const PLATFORM_EDITION: &str = "SELECT /* culprit */ CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition";
 
 /// What one answer with failures may hold.
 #[derive(Clone, Copy)]
@@ -696,10 +697,7 @@ impl crate::session::FrozenDeclaration for Capture {
                 frame
             }
             CollectionSubject::Database => {
-                let edition = read_edition(io).await?;
-                if edition != ENGINE_EDITION_AZURE_SQL_DATABASE {
-                    return Err(Error::new(ErrorCode::Unsupported, t!("collection.azure_sql_only")));
-                }
+                profile::ensure_offered(io, DatabaseNativeFailures::RECIPE.editions).await?;
                 let database = database_identity::read_azure(io).await?;
                 let captured = read_database_session(io, &database, &self.host, self.port, self.room).await?;
                 self.state = Some(VerifiedOwner::DatabaseSession {
@@ -977,12 +975,6 @@ fn decode_whole_event(
     row.is_valid().then_some(row)
 }
 
-async fn read_edition<R: SqlServerSession>(io: &mut R) -> Result<i64> {
-    let rows = io.query(PLATFORM_EDITION, vec![], 1).await.map_err(ReadError::into_error)?;
-    let [row] = rows.as_slice() else { return Err(invalid_data()) };
-    integer(row, "edition")
-}
-
 fn source_error(error: ReadError) -> Error {
     let error = error.into_error();
     if error.detail.is_none() {
@@ -992,8 +984,10 @@ fn source_error(error: ReadError) -> Error {
     }
 }
 
+/// Somebody has to create this session. Until then the collector names it once and goes on with its other reads.
 fn database_session_required() -> Error {
-    Error::new(ErrorCode::Unsupported, t!("provider.mssql.native_failures.session_required"))
+    let off = SourceRefusal::switched_off("EVENT SESSION culprit_events");
+    Error::new(ErrorCode::Unsupported, t!("provider.mssql.native_failures.session_required")).with_refusal(off)
 }
 
 fn unsupported() -> Error {

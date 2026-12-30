@@ -511,6 +511,11 @@ async fn missing_config_oversized_targets_permissions_and_database_session_guard
         coverage.outcomes().into_iter().find(|o| o.source == sources::NATIVE_FAILURES.name).unwrap().state,
         SourceState::Unavailable
     );
+    assert_eq!(
+        database_session_required().diagnostic().and_then(|diagnostic| diagnostic.refusal.clone()),
+        Some(SourceRefusal::switched_off("EVENT SESSION culprit_events")),
+        "the collector names it once and doesn't call it a failure"
+    );
     assert!(io_azure.calls.iter().all(|call| !call.sql.contains("'dl'") && !call.sql.contains("N'dl'")));
     assert!(io_azure.calls.iter().any(|call| {
         call.parameters.iter().any(|param| matches!(param, SqlParameter::Text(value) if value == DATABASE_SESSION))

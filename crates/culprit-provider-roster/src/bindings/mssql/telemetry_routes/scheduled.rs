@@ -5,6 +5,7 @@
 use super::*;
 use culprit_core::telemetry::TelemetryCollection;
 use culprit_model::{Result, SharedResourceKind, error::SourceRefusal, error_detail::CollectionStop};
+use culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
 use culprit_mssql_provider::{
     MssqlProvider,
     capture_recipes::{CaptureRead, DECLARED},
@@ -123,18 +124,24 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
 }
 
 /// No address says what kind of server answers there. So a read that only one product has asks the server first, and any
-/// other one gets no other statement.
+/// other one gets no other statement. That also goes for a read of Azure SQL Database that a collector may schedule and
+/// nobody does yet, because a person can ask any server for it.
 #[tokio::test]
 async fn a_read_that_the_server_doesnt_have_ends_after_the_question_for_its_edition() {
     let declaration = crate::mssql::declaration();
     let is_scheduled = |read: &&CaptureRead| read.builtin_safety && read.purpose == RecipePurpose::Baseline;
     let of_a_database = |read: &&CaptureRead| read.subjects.contains(&RecipeSubject::Database);
     // Without a list a read answers everywhere.
-    let not_everywhere = DECLARED.iter().filter(is_scheduled).filter(of_a_database).filter(|r| !r.editions.is_empty());
+    let not_everywhere = DECLARED.iter().filter(of_a_database).filter(|r| r.builtin_safety && !r.editions.is_empty());
     let mut said = std::collections::BTreeMap::new();
     for read in not_everywhere {
         let id = read.id;
         let recipe = declaration.recipes.iter().find(|recipe| recipe.id == id).unwrap();
+        let is_scheduled = is_scheduled(&read);
+        let is_only_on_azure = read.editions == [ENGINE_EDITION_AZURE_SQL_DATABASE];
+        if !is_scheduled && (!is_only_on_azure || recipe.selector.discoverable_collection().is_none()) {
+            continue;
+        }
         let request = request(recipe, CollectionSubject::Database);
         for edition in [2, 3, 4, 8].into_iter().filter(|edition| !read.editions.contains(edition)) {
             let own = NativeRow::of(&[("edition", Val::Int(edition))]);
@@ -142,8 +149,12 @@ async fn a_read_that_the_server_doesnt_have_ends_after_the_question_for_its_edit
             let (provider, trace) =
                 scripted::provider("shop.database.windows.net", 1433, Some(1), vec![Ok(vec![own])]).unwrap();
             let binding = MssqlBinding::bind(provider);
-            let mut source =
-                super::scheduled_source(&binding, &request, &builtin_admission(&request, || true)).unwrap();
+            let source = if is_scheduled {
+                super::scheduled_source(&binding, &request, &builtin_admission(&request, || true))
+            } else {
+                binding.telemetry_source(TelemetryRequest::Ordinary(&request))
+            };
+            let mut source = source.unwrap();
             let error = source.describe().await.err().unwrap();
             assert!(error.diagnostic().is_some_and(|d| d.is_not_offered()), "{id} on {edition}: {error:?}");
             said.insert(id, error.message.clone());
@@ -170,4 +181,5 @@ async fn a_read_that_the_server_doesnt_have_ends_after_the_question_for_its_edit
         assert_eq!(words, expected, "{id}");
     }
     assert!(elsewhere.iter().all(|(id, _)| said.contains_key(id)), "{said:?}");
+    assert!(said.contains_key("mssql.database-native-failures"), "{said:?}");
 }
