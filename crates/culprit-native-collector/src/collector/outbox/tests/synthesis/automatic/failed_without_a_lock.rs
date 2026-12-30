@@ -12,6 +12,7 @@ use crate::collector::{
 };
 use culprit_core::{
     Observation,
+    source_id::NATIVE_FAILURES,
     telemetry::{SnapshotDataset, StateSnapshotDescription},
 };
 use culprit_model::{Counter, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
@@ -86,11 +87,11 @@ async fn fail(outbox: &mut Outbox, server: &str) {
             observed_from: "2020-01-01T06:31:00Z".into(),
             observed_until: "2020-01-01T06:31:01Z".into(),
             records: 1,
-            sources: vec![StateSourceCoverage::collected("native-failures".into(), 1)],
+            sources: vec![StateSourceCoverage::collected(NATIVE_FAILURES.into(), 1)],
         }),
     };
     let key = event.key().unwrap();
-    let row = Observation::engine_sample("native-failures", key, MssqlFact::MssqlExtendedEvent(Box::new(event)).into());
+    let row = Observation::engine_sample(NATIVE_FAILURES, key, MssqlFact::MssqlExtendedEvent(Box::new(event)).into());
     captured_fixture(outbox, source, vec![TelemetryRecord::Operational(row)]).await;
     diagnose(outbox, CollectionSubject::Shared { resource }).await;
 }

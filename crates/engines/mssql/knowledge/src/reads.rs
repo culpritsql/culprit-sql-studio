@@ -159,6 +159,9 @@ macro_rules! every_read {
                 crate::resources::reads::history::managed_instance::ManagedInstanceResourceHistory => ;
                 crate::deadlock_history::reads::database::DatabaseDeadlocks => ;
                 crate::deadlock_history::reads::system_health::SystemHealthDeadlocks => ;
+                crate::native_failures::reads::NativeFailures
+                    => MssqlExtendedEvent(culprit_mssql_portable::plan::MssqlExtendedEventObservation);
+                crate::native_failures::reads::DatabaseNativeFailures => ;
             }
         }
     };

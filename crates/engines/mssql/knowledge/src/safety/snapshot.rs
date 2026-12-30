@@ -51,18 +51,6 @@ pub(crate) fn agent_jobs() -> Vec<String> {
     statements
 }
 
-/// What the event session of the whole server kept.
-pub(crate) fn native_failures() -> Vec<String> {
-    use crate::native_failures::reads::{SYSTEM_HEALTH_CONFIGURATION, newest_events_sql, system_health_events_sql};
-    vec![SYSTEM_HEALTH_CONFIGURATION.to_owned(), newest_events_sql(), system_health_events_sql(false)]
-}
-
-/// What the event session of one Azure SQL database kept.
-pub(crate) fn database_native_failures() -> Vec<String> {
-    use crate::native_failures::reads::{DATABASE_CONFIGURATION, PLATFORM_EDITION, database_target_sql};
-    vec![PLATFORM_EDITION.to_owned(), DATABASE_CONFIGURATION.to_owned(), database_target_sql()]
-}
-
 /// A read that starts once the load of its server or of its database allows it.
 pub(crate) fn under_load(mut object: Vec<String>) -> Vec<String> {
     object.extend([sql::DATABASE.latest(), crate::resources::instance::pressure::instance_pressure_sql()]);

@@ -147,7 +147,6 @@ macro_rules! declare_facts {
             MssqlOperationalSpace(Box<MssqlOperationalSpace>),
             DatabaseProperties(Box<DatabasePropertiesObservation>),
             MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-            MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
             MssqlAgentJob(Box<MssqlAgentJob>),
             MssqlAgentStep(Box<MssqlAgentStep>),
             MssqlAgentHistory(Box<MssqlAgentHistory>),
@@ -407,7 +406,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
             Self::MssqlQueryCompilation(compilation) => fields.add(Sql, "statement", &compilation.statement),
             Self::MssqlCachedDefinition(definition) => {
                 fields.add(Sql, "statement/payload", &definition.statement.payload);
@@ -515,7 +513,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             facts_of_reads!() => Err(crate::row::invalid_data()),
             Self::MssqlCdc(point) => point.key(),
             Self::MssqlChangeFeed(point) => point.key(),
-            Self::MssqlExtendedEvent(obs) => obs.key(),
             Self::MssqlAgentJob(point) => point.key(),
             Self::MssqlAgentStep(point) => point.key(),
             Self::MssqlAgentHistory(point) => point.key(),
@@ -644,7 +641,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlOperationalSpace(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
-            | Self::MssqlExtendedEvent(_)
             | Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
@@ -713,7 +709,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::MssqlExtendedEvent(obs) => obs.redact(),
             Self::MssqlQueryCompilation(compilation) => {
                 compilation.statement.redact_for_grammar(grammar);
             }
@@ -1018,7 +1013,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
         match self {
             Self::MssqlOperationalSpace(space) => space.scope.into(),
             Self::MssqlInstanceResources(_)
-            | Self::MssqlExtendedEvent(_)
             | Self::MssqlAgentJob(_)
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
@@ -1043,7 +1037,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlInstanceResources(point) => {
                 source == crate::resources::instance::INSTANCE_RESOURCES_SOURCE && point.is_valid()
             }
-            Self::MssqlExtendedEvent(obs) => obs.is_valid(),
             Self::MssqlAgentJob(point) => source == crate::agent_jobs::JOBS && point.is_valid(),
             Self::MssqlAgentStep(point) => source == crate::agent_jobs::STEPS && point.is_valid(),
             Self::MssqlAgentHistory(point) => source == crate::agent_jobs::HISTORY && point.is_valid(),

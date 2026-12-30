@@ -9,7 +9,6 @@ use crate::agent_jobs;
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_source::Detail;
-use crate::native_failures;
 use crate::operations::{cdc, change_capture::MssqlChangeCaptureFamily, change_feed, reads::change_capture};
 use crate::plan_cache::reads::capture::{retained_definitions, statement_plans};
 use crate::plan_cache::reads::summary::summary_sql;
@@ -501,44 +500,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::admitted(change_capture::templates(MssqlChangeCaptureFamily::ChangeFeed))),
         },
         reader: Reader::ChangeCapture,
-    },
-    CaptureRead {
-        id: "mssql.native-failures",
-        version: 2,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(DatasetFields::NativeFailures),
-        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
-        editions: platform::INSTANCE_RESOURCE_EDITIONS,
-        sources: &[read_sources::native_failures::NATIVE_FAILURES.id],
-        rights: rights::INSTANCE_STATE,
-        limit: CaptureLimit::Source(native_failures::reads::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::InstanceEpoch]),
-            statements: |_, _| Ok(snapshot::native_failures()),
-        },
-        reader: Reader::NativeFailures,
-    },
-    CaptureRead {
-        id: "mssql.database-native-failures",
-        version: 1,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(DatasetFields::NativeFailures),
-        subjects: &[RecipeSubject::Database],
-        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
-        sources: &[read_sources::native_failures::NATIVE_FAILURES.id],
-        rights: rights::AZURE_STATE,
-        limit: CaptureLimit::Source(native_failures::reads::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureIdentity]),
-            statements: |_, _| Ok(snapshot::database_native_failures()),
-        },
-        reader: Reader::NativeFailures,
     },
     CaptureRead {
         id: "mssql.replication",

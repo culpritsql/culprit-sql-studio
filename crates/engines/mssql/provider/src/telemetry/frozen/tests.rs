@@ -10,7 +10,6 @@ use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::{
     agent_jobs::reads::inventory::AgentJobsRequest,
     catalog::reads::settings::capture::SettingsRequest,
-    native_failures::reads::NativeFailuresRequest,
     operations::{change_capture::MssqlChangeCaptureFamily, reads::cleanup::CleanupRequest},
     query_store::snapshot::QueryPlanPoint,
     replication::reads::capture::ReplicationRequest,
@@ -215,20 +214,6 @@ pub(in crate::telemetry) async fn change_capture(read: &CaptureRead) -> Vec<Capt
         let sources =
             |frame: &Frame<MssqlChangeCaptureFamily>| frame.sources.iter().map(|row| row.source.clone()).collect();
         captures.push(objects::answered(read, family, server, answers.collect(), sources).await);
-    }
-    captures
-}
-
-pub(in crate::telemetry) async fn native_failures(read: &CaptureRead) -> Vec<Captured> {
-    use crate::native_failures::tests::{database_replies, instance_replies};
-    let script = if read.id == "mssql.native-failures" {
-        ("a server", crate::jobs::tests::fixtures::request().0, instance_replies())
-    } else {
-        ("Azure SQL Database", CollectionSubject::Database, database_replies())
-    };
-    let mut captures = servers(read, NativeFailuresRequest, vec![script], |_| Vec::new()).await;
-    for capture in &mut captures {
-        capture.sources = given_by_core(read);
     }
     captures
 }

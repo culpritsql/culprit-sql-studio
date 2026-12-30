@@ -207,5 +207,5 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
     attention.position = 2;
     attention.kind = MssqlExtendedEventKind::DeadlockReport { graphs: 1 };
     rows.push(wrap(attention));
-    capture(culprit_portable_roster::engine_ids::MSSQL, "retained-event-format-corpus", rows, false)
+    capture(culprit_portable_roster::engine_ids::MSSQL, culprit_core::source_id::NATIVE_FAILURES, rows, false)
 }

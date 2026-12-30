@@ -1,4 +1,5 @@
-use crate::row::{NativeRow, Val};
+use crate::reads::{Answers, CUSTOMER_VALUE};
+use crate::row::{NativeRow, Val, replace};
 
 pub fn sys_health_config() -> NativeRow {
     NativeRow::of(&[
@@ -62,10 +63,12 @@ pub fn database_session() -> NativeRow {
 }
 
 pub fn database_ring() -> NativeRow {
-    let ring_xml = format!(
-        "<RingBufferTarget truncated=\"0\" eventCount=\"1\" droppedCount=\"0\">{}</RingBufferTarget>",
-        error_xml("2026-10-11T12:00:01.1000000Z", 1222, 16, false)
-    );
+    ring_of(&error_xml("2026-10-11T12:00:01.1000000Z", 1222, 16, false))
+}
+
+fn ring_of(event: &str) -> NativeRow {
+    let ring_xml =
+        format!("<RingBufferTarget truncated=\"0\" eventCount=\"1\" droppedCount=\"0\">{event}</RingBufferTarget>");
     NativeRow::of(&[
         ("observed_until", Val::Text("2026-10-11T12:00:02Z".into())),
         ("target_bytes", Val::Int((ring_xml.len() * 2) as i64)),
@@ -80,4 +83,35 @@ pub fn azure_database() -> NativeRow {
         ("physical_incarnation", Val::Text("00000000-0000-0000-0000-000000000002".into())),
         ("updateability", Val::Text("READ_WRITE".into())),
     ])
+}
+
+/// Half a minute before the recording's clock.
+const RECORDED_AT: &str = "2020-01-01T05:59:30.2234567Z";
+
+/// A query that waited too long for a lock.
+fn recorded_error() -> String {
+    let sql = format!(
+        "<action name=\"sql_text\" package=\"sqlserver\"><value>SELECT '{CUSTOMER_VALUE}'</value></action></event>"
+    );
+    error_xml(RECORDED_AT, 1222, 16, false).replace("</event>", &sql)
+}
+
+/// A server whose own files kept one failure.
+pub fn recorded_files() -> Answers {
+    let event = xel_row("/var/opt/mssql/log/system_health_0_100.xel", 512, RECORDED_AT, &recorded_error());
+    vec![
+        (&["AS file_path_type"], vec![sys_health_config()]),
+        (&["AS unread_file"], vec![newest_events(1)]),
+        (&["f.event_xml"], vec![event]),
+    ]
+}
+
+/// A database whose own event session kept one failure in its memory.
+pub fn recorded_ring() -> Answers {
+    let session = [("generation", Val::Text("2020-01-01T05:55:00.0000000".into()))];
+    let ring = [("observed_until", Val::Text("2020-01-01T06:00:00Z".into()))];
+    vec![
+        (&["AS generation"], vec![replace(&database_session(), &session)]),
+        (&["AS target_xml"], vec![replace(&ring_of(&recorded_error()), &ring)]),
+    ]
 }

@@ -61,7 +61,6 @@ mod lost_read;
 mod memory_clerks {
     mod native_tests;
 }
-mod native_failures;
 pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};
 pub use telemetry::LogicalCapture;
 #[cfg(test)]

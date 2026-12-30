@@ -1,12 +1,20 @@
 //! Non-flushing Extended Events acquisition for SQL Server `system_health` files and approved Azure SQL Database
 //! `culprit_events` ring buffers. Never queries `sys.dm_xe_session_targets` on server sessions, never touches Azure's
 //! internal `dl` session, and never starts or alters an Extended Events session.
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::event_files::{self, FILES};
 use crate::native_failures::extended_events::{
     ExtendedEventsFrame, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,
 };
-use crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
+use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, INSTANCE_RESOURCE_EDITIONS};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{
+    Cost, DeclaredRecipe, MaskedText, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
+};
+use crate::rights;
 use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text, text};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
@@ -15,8 +23,11 @@ use crate::{database_identity, instance, sources};
 use culprit_model::coverage::UnreadLog;
 use culprit_model::plan::{NativeLogLimits, digest};
 use culprit_model::time::{ObservationBounds, canonical_time};
-use culprit_model::{Error, ErrorCode, Result, SharedResourceKind, t};
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SourcePartition};
+use culprit_model::{Error, ErrorCode, MeasurementScope, Result, SharedResourceKind, t};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DefinitionContentKind,
+    RecipePurpose, SourcePartition, recipes::RecipeSubject,
+};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -31,6 +42,98 @@ const MAX_DATABASE_EVENTS: usize = 256;
 const MAX_DATABASE_RING_BYTES: i64 = 4 * 1024 * 1024;
 const MAX_SOURCE_QUERIES: u32 = 8;
 pub const DATABASE_SESSION: &str = "culprit_events";
+
+/// The failures of a whole server, from the files of the event session that SQL Server always runs.
+pub struct NativeFailures;
+/// The failures of one Azure SQL database, from the event session that somebody made for Culprit.
+pub struct DatabaseNativeFailures;
+
+impl DeclaredRecipe for NativeFailures {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.native-failures"),
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: INSTANCE_RESOURCE_EDITIONS,
+        rights: rights::INSTANCE_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::InstanceEpoch]),
+            statements: |_, _| {
+                let events = system_health_events_sql(false);
+                Ok(vec![SYSTEM_HEALTH_CONFIGURATION.to_owned(), newest_events_sql(), events])
+            },
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![fixture::recorded_files()]
+    }
+}
+
+impl OwnRead for NativeFailures {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::NativeFailures);
+    const SOURCES: &'static [&'static str] = &[sources::NATIVE_FAILURES.name];
+    const READER: Reader = Reader::NativeFailures;
+}
+
+impl DeclaredRecipe for DatabaseNativeFailures {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.database-native-failures"),
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
+        rights: rights::AZURE_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(bounded_budget),
+        cost: Cost::Unmeasured("only Azure SQL Database answers it"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureIdentity]),
+            statements: |_, _| {
+                Ok(vec![PLATFORM_EDITION.to_owned(), DATABASE_CONFIGURATION.to_owned(), database_target_sql()])
+            },
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![fixture::recorded_ring()]
+    }
+}
+
+impl OwnRead for DatabaseNativeFailures {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::NativeFailures);
+    const SOURCES: &'static [&'static str] = &[sources::NATIVE_FAILURES.name];
+    const READER: Reader = Reader::NativeFailures;
+}
+
+impl ReadRow for MssqlExtendedEventObservation {
+    const TEXTS: Texts<Self> = Texts::Masked(&[MaskedText {
+        kind: DefinitionContentKind::Sql,
+        at: "statement",
+        text: |event| Some(&event.statement),
+        // It also takes the secrets out of what the client calls itself.
+        mask: |event, _| event.redact(),
+    }]);
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Server;
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}
 
 // Persistent server catalog views do not read target_data and never force session-target flushing.
 pub const SYSTEM_HEALTH_CONFIGURATION: &str = r#"SELECT TOP(2) /* culprit */
