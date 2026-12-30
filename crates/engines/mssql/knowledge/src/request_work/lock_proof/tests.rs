@@ -271,8 +271,8 @@ async fn clr_code_stays_in_question_without_the_start_of_a_request() {
 fn an_error_about_the_start_of_a_request_costs_nothing_else() {
     let sql = sql::query();
     let parts = sql.split("BEGIN TRY").collect::<Vec<_>>();
-    let [_, list, facts, parameters, kind, start] = parts.as_slice() else { panic!("{} parts", parts.len()) };
-    assert!(list.contains("INSERT @lock"));
+    let [_, list, cursors, facts, parameters, kind, start] = parts.as_slice() else { panic!("{} parts", parts.len()) };
+    assert!(list.contains("INSERT @lock") && cursors.contains("INSERT @cursor"));
     assert!(facts.contains("INSERT @fact") && parameters.contains("dm_exec_sql_text"));
     assert!(kind.contains("dm_exec_procedure_stats") && !kind.contains("dm_exec_input_buffer"));
     let (tried, caught) = start.split_once("END TRY").unwrap();

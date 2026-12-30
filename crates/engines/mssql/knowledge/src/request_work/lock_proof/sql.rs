@@ -59,8 +59,9 @@ const LISTED: &str =
    AND (h.entity_id IS NULL OR l.resource_associated_entity_id=h.entity_id)
    AND (h.partition_id IS NULL OR l.resource_lock_partition=h.partition_id) OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1);";
 
-// A refused view costs only its own answer. sys.dm_exec_cursors refuses nothing: it returns no rows, as for a session
-// without a cursor. `all_visible` tells the two apart.
+// A refused view costs only its own answer. On SQL Server, sys.dm_exec_cursors refuses nothing: it returns no rows, as for a
+// session without a cursor. `all_visible` tells the two apart. Microsoft's page wants a right on the server and says nothing
+// about Azure SQL Database. In an elastic pool the list of locks is refused, so this view is asked there, and may be refused too.
 //
 // The views change while this runs. What they say is about the transaction, and the request must have the same
 // transaction and the same statement before the first of them and after the last. An idle session must not have begun
@@ -105,8 +106,13 @@ SELECT @clr=CONVERT(int,value_in_use) FROM sys.configurations WHERE name=N'clr e
 DECLARE @lock table(session_id smallint,mode nvarchar(60),status nvarchar(60),owner nvarchar(60),owner_id bigint);
 {LISTED}
 DECLARE @cursor table(session_id smallint PRIMARY KEY,cursors int);
-IF @list<>'read' INSERT @cursor SELECT h.session_id,(SELECT COUNT(*) FROM sys.dm_exec_cursors(h.session_id))
- FROM @head h OPTION(MAXDOP 1);
+IF @list<>'read'
+BEGIN TRY
+ INSERT @cursor SELECT h.session_id,(SELECT COUNT(*) FROM sys.dm_exec_cursors(h.session_id)) FROM @head h OPTION(MAXDOP 1);
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
+END CATCH;
 DECLARE @fact table(session_id smallint PRIMARY KEY,requests int,transaction_name nvarchar(32),transaction_type int,
  opened_by_user bit,enlisted bit,bound bit,module_type varchar(2),native bit,event_type nvarchar(256),sent_as_such bit,
  named_parameters bit, connections int,began_in_last_request bit);
