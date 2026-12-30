@@ -1884,6 +1884,12 @@ first, counted in its own periods. The next one waits until the server has reste
 the last one, but at least 2 and at most 60 seconds. In a simulated pool of 20 databases that are polled every five
 minutes, no read waited longer than five of its periods.
 
+A read keeps its turn for one round of the polls, so that a long one finds a place between them. A poll that only waits
+for such a turn isn't due until then, and a read that finds no place in its round goes back in line. A server can also
+refuse the reads that go past its load, and then one follows a minute. In a simulated hour in which a server with two
+databases refused everything, a query history had its turn after 958 seconds at the latest, and a deadlock poll after
+509. A server that is only busy is far from that.
+
 SQL Server can also refuse a login or a statement because the database, or its elastic pool, is at its limit: errors
 10928, 10929, 40501 and 49918 to 49920. That names no load, so the whole admission group waits, whatever its reads use.
 If an activity poll was refused like that, the other activity polls of the group wait for the next try as well, until

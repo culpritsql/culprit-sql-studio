@@ -95,7 +95,7 @@ struct ScheduledJob<N> {
     last_start: Option<Duration>,
     /// When it was last refused in this run because a load was too high.
     refused_at: Duration,
-    /// When it was last refused in this run although it went out past such a load.
+    /// When it was last refused in this run although it went out past such a load, or gave up its turn to do so.
     turned_away_at: Option<Duration>,
     longest: Duration,
     is_measured: bool,
@@ -608,11 +608,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             self.periodic_admission_at(pending, now, &deadlines) == Some(now)
                 && fits(Due::Scheduled(&pending.job.schedule))
         };
-        let past_load = self.next_past_load(now, starts);
-        let starts = |pending: &ScheduledJob<N>| {
-            let is_next = || past_load.get(pending.job.resource.as_str()) == Some(&pending.job.key.as_str());
-            starts(pending) && (self.when_busy_at(pending, now) == WhenBusy::WaitsForRoom || is_next())
-        };
+        let when_busy_at = |pending: &ScheduledJob<N>| self.when_busy_at(pending, now, &deadlines.past_load);
         // Only a poll goes before a question about an incident. But a full pool refuses one question after the other,
         // for hours. After each refusal, a read that the pool owes a turn goes before its next question.
         let goes_before_questions = |pending: &&ScheduledJob<N>| {
@@ -658,6 +654,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
             .map(|(index, _)| index);
+        let when_busy = scheduled.map(|index| when_busy_at(&self.jobs[index])).unwrap_or_default();
+        let passed_over = scheduled.and_then(|index| self.passed_over(now, &self.jobs[index], &deadlines.past_load));
         let follow_up = follow_up.filter(|_| scheduled.is_none()).map(|(key, _)| key.clone());
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let mut postponed = Duration::ZERO;
@@ -676,6 +674,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             (rested, ready, Work::Focused(pending.job.clone()))
         } else {
             let Some(index) = scheduled else { return Ok(None) };
+            if let Some(read) = passed_over {
+                self.jobs[read].turned_away_at = Some(now);
+            }
             self.jobs[index].turn = self.sequence;
             let pending = &self.jobs[index];
             (self.rest_before(pending), self.periodic_ready_at(pending), Work::Scheduled(pending.job.clone()))
@@ -694,10 +695,6 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .map(|pending| native_reservation(&pending.job.budget))
             .max();
-        let when_busy = match &work {
-            Work::Scheduled(job) => self.when_busy_at(&self.jobs[self.static_index(&job.key)?], now),
-            Work::Focused(_) => WhenBusy::WaitsForRoom,
-        };
         let key = work.key();
         self.active = Some(Admission { key, rested, postponed, ready, started: now, waiting_focus, when_busy });
         Ok(Some(work))
@@ -905,7 +902,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             .iter()
             .filter(|pending| !self.is_held(&pending.job))
             .filter(|pending| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident);
-        polls.map(|poll| self.periodic_ready_at(poll)).min().map_or(RESOURCE_GAP, |due| due.saturating_sub(now))
+        let turns = self.turns_past_load();
+        polls.map(|poll| self.ready_in_turn_at(poll, &turns)).min().map_or(RESOURCE_GAP, |due| due.saturating_sub(now))
     }
     fn focus_admission_at(
         &self,

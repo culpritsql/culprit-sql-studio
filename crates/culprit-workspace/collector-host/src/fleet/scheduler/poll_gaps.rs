@@ -2,7 +2,7 @@
 //! start although a poll comes soon asks here whether every poll behind it would still be in time.
 use super::{
     CollectionBudget, Duration, FleetSchedule, FocusStatus, FocusedAdmission, FocusedJob, Outcome, OutcomeKind,
-    ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation,
+    ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation, pressure::TurnsPastLoad,
 };
 
 /// How long a read that finds no such place goes on looking for one. Then it starts anyway, or it never would beside
@@ -114,13 +114,13 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
 
     /// When the first poll is due that hasn't had a turn since the last read of another kind or the last question started.
-    pub(super) fn next_poll_without_turn(&self) -> Option<Duration> {
+    pub(super) fn next_poll_without_turn(&self, turns: &TurnsPastLoad<'_>) -> Option<Duration> {
         let is_poll =
             |pending: &&ScheduledJob<N>| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident;
         let other = self.jobs.iter().filter(|pending| !is_poll(pending)).filter_map(|pending| pending.last_start).max();
         let other = self.last_question().max(other)?;
         let without_turn = self.polls().filter(|pending| pending.last_start.is_none_or(|last| last < other));
-        without_turn.map(|pending| self.periodic_ready_at(pending)).min()
+        without_turn.map(|pending| self.ready_in_turn_at(pending, turns)).min()
     }
 
     /// Whether a first question about a live request has rested and would go before the polls in the end. A longer one
@@ -151,7 +151,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// that is due goes first.
     pub fn has_time_for(&self, now: Duration, takes: Duration) -> bool {
         !self.until_next_poll(now).is_zero()
-            && self.latest_poll().is_none_or(|latest| now.saturating_add(takes) <= latest)
+            && self.latest_poll(&self.turns_past_load()).is_none_or(|latest| now.saturating_add(takes) <= latest)
     }
 
     fn polls(&self) -> impl Iterator<Item = &ScheduledJob<N>> {
@@ -165,18 +165,20 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// done on a slow one.
     pub fn leaves(&self, now: Duration) -> Duration {
         let longest = self.polls().filter_map(ScheduledJob::longest).max().unwrap_or_default();
-        self.latest_poll().map_or(Duration::MAX, |latest| latest.saturating_sub(now).max(longest))
+        let latest = self.latest_poll(&self.turns_past_load());
+        latest.map_or(Duration::MAX, |latest| latest.saturating_sub(now).max(longest))
     }
 
     /// When the slot has to be free again after a read. Its pool rests before its next poll.
-    pub(super) fn free_by(&self) -> Option<Duration> {
-        self.latest_poll().map(|latest| latest.saturating_sub(ScheduleClass::poll_gap()))
+    pub(super) fn free_by(&self, turns: &TurnsPastLoad<'_>) -> Option<Duration> {
+        self.latest_poll(turns).map(|latest| latest.saturating_sub(ScheduleClass::poll_gap()))
     }
 
     /// When the next poll has to start, so that none of them starts too late. They run one after the other, so each one
     /// also has to leave the time that the next ones need.
-    fn latest_poll(&self) -> Option<Duration> {
-        let mut polls = self.polls().map(|pending| (self.periodic_ready_at(pending), pending)).collect::<Vec<_>>();
+    fn latest_poll(&self, turns: &TurnsPastLoad<'_>) -> Option<Duration> {
+        let ready = self.polls().map(|pending| (self.ready_in_turn_at(pending, turns), pending));
+        let mut polls = ready.collect::<Vec<_>>();
         polls.sort_by_key(|(ready, pending)| (*ready, pending.turn));
         let mut following: Option<(Duration, &str)> = None;
         for (ready, pending) in polls.into_iter().rev() {

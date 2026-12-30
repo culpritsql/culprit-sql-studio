@@ -27,6 +27,10 @@
 //! 60 seconds. Then it asks for the load itself before it reads. So what all of them cost together doesn't grow with the
 //! number of databases. If the server refuses even the one that goes past its load, the next one follows in a minute.
 //!
+//! The rest often ends at the moment when a poll is due that wants to go past the load as well, and a poll goes before
+//! any read that can start. So the read whose turn it is keeps it for a whole round of the polls, and until then a poll that
+//! only waits for such a turn counts as one that isn't due. A read that finds no place in its round goes back in line.
+//!
 //! An activity poll measures nothing, so it proves nothing about a load, and it goes on every minute. Only when the
 //! server refuses an activity poll itself, because its pool is full, the others wait for the next try as well.
 use super::deadlines::OWED_AFTER;
@@ -49,6 +53,16 @@ const FORGOTTEN_AFTER: Duration = MAX_FAILURE_DELAY;
 const PERIODS_PUT_OFF: u32 = 3;
 /// Nobody knows when a read will find room, and no collector runs for so long.
 const UNTIL_MEASURED: Duration = Duration::from_secs(1 << 40);
+
+/// The read that goes past the load of its pool next, and from when on another one may do so instead.
+#[derive(Clone, Copy)]
+pub(super) struct Turn<'a> {
+    first: &'a str,
+    others_from: Duration,
+}
+
+/// By the name of the pool.
+pub(super) type TurnsPastLoad<'a> = BTreeMap<&'a str, Turn<'a>>;
 
 /// What the source's own check of its load said about a read.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -563,28 +577,72 @@ impl<N: Clone + Eq> Scheduler<N> {
         pool.map_or(Duration::ZERO, |pool| pending.load_allows_at(&pool.pressure))
     }
 
-    pub(super) fn when_busy_at(&self, pending: &ScheduledJob<N>, now: Duration) -> WhenBusy {
-        let pool = self.resources.get(&pending.job.resource);
-        let at = pool.and_then(|pool| pending.goes_anyway_at(&pool.pressure));
-        if at.is_some_and(|at| at <= now) { WhenBusy::GoesAnyway } else { WhenBusy::WaitsForRoom }
-    }
-
-    /// For each pool the read that goes past its load now, if one can start: the one that is late by the most of its own
-    /// periods.
-    pub(super) fn next_past_load(
-        &self,
-        now: Duration,
-        starts: impl Fn(&ScheduledJob<N>) -> bool,
-    ) -> BTreeMap<&str, &str> {
-        let mut latest = BTreeMap::<&str, &ScheduledJob<N>>::new();
-        for read in self.jobs.iter().filter(|read| self.when_busy_at(read, now) == WhenBusy::GoesAnyway && starts(read))
-        {
-            let first = latest.entry(&read.job.resource).or_insert(read);
-            if read.put_off_for(now) > first.put_off_for(now) {
-                *first = read;
+    /// Whose turn it is in each pool: of the reads that may go past its load when the turn begins, the one that is late by
+    /// the most of its own periods. One that can't start within the round leaves the turn to the others.
+    pub(super) fn turns_past_load(&self) -> TurnsPastLoad<'_> {
+        let waiting = self.jobs.iter().filter(|read| !self.is_held(&read.job)).filter_map(|read| {
+            let pool = self.resources.get(&read.job.resource)?;
+            Some((read, read.goes_anyway_at(&pool.pressure)?))
+        });
+        let waiting = waiting.collect::<Vec<_>>();
+        let mut begins = BTreeMap::<&str, Duration>::new();
+        for (read, at) in &waiting {
+            begins.entry(&read.job.resource).and_modify(|first| *first = (*at).min(*first)).or_insert(*at);
+        }
+        let round = Duration::from_secs(u64::from(self.poll_round().unwrap_or_default()));
+        let mut turns = BTreeMap::<&str, (&ScheduledJob<N>, Turn<'_>)>::new();
+        for (read, at) in waiting {
+            let begin = begins[read.job.resource.as_str()];
+            let others_from = begin.saturating_add(round);
+            let schedule = &read.job.schedule;
+            if at > begin
+                || self.periodic_ready_at(read) > others_from
+                || !(ScheduleClass::short_batch(schedule) || self.leaves_gap(&schedule.budget))
+            {
+                continue;
+            }
+            let turn = Turn { first: &read.job.key, others_from };
+            let (first, kept) = turns.entry(&read.job.resource).or_insert((read, turn));
+            if read.put_off_for(begin) > first.put_off_for(begin) {
+                (*first, *kept) = (read, turn);
             }
         }
-        latest.into_iter().map(|(pool, read)| (pool, read.job.key.as_str())).collect()
+        turns.into_iter().map(|(pool, (_, turn))| (pool, turn)).collect()
+    }
+
+    /// The read of this pool whose turn it was, if another one goes past the load now.
+    pub(super) fn passed_over(
+        &self,
+        now: Duration,
+        started: &ScheduledJob<N>,
+        turns: &TurnsPastLoad<'_>,
+    ) -> Option<usize> {
+        let turn = turns.get(started.job.resource.as_str()).filter(|turn| turn.first != started.job.key)?;
+        let is_over = self.when_busy_at(started, now, turns) == WhenBusy::GoesAnyway;
+        self.jobs.iter().position(|read| is_over && read.job.key == turn.first)
+    }
+
+    fn goes_past_load_at(&self, pending: &ScheduledJob<N>, turns: &TurnsPastLoad<'_>) -> Option<Duration> {
+        let at = pending.goes_anyway_at(&self.resources.get(&pending.job.resource)?.pressure)?;
+        let another = turns.get(pending.job.resource.as_str()).filter(|turn| turn.first != pending.job.key);
+        Some(another.map_or(at, |turn| at.max(turn.others_from)))
+    }
+
+    /// When it can start as far as its own rests are concerned, and without taking the turn of another read.
+    pub(super) fn ready_in_turn_at(&self, pending: &ScheduledJob<N>, turns: &TurnsPastLoad<'_>) -> Duration {
+        self.periodic_ready_at(pending).max(self.leaves_turn_until(pending, turns))
+    }
+
+    /// Until when a read leaves another one its turn. It doesn't wait for that if it finds room before.
+    fn leaves_turn_until(&self, pending: &ScheduledJob<N>, turns: &TurnsPastLoad<'_>) -> Duration {
+        let Some(pool) = self.resources.get(&pending.job.resource) else { return Duration::ZERO };
+        let past_load = self.goes_past_load_at(pending, turns);
+        past_load.map_or(Duration::ZERO, |at| at.min(pending.finds_room_at(&pool.pressure)))
+    }
+
+    pub(super) fn when_busy_at(&self, pending: &ScheduledJob<N>, now: Duration, turns: &TurnsPastLoad<'_>) -> WhenBusy {
+        let at = self.goes_past_load_at(pending, turns);
+        if at.is_some_and(|at| at <= now) { WhenBusy::GoesAnyway } else { WhenBusy::WaitsForRoom }
     }
 }
 
@@ -602,10 +660,13 @@ impl<N> ScheduledJob<N> {
 
     /// From when on the loads that it shares let it start.
     pub(super) fn load_allows_at(&self, pressure: &Pressure) -> Duration {
-        let read = self.asked();
-        let asks = read.is_poll || self.measures;
-        let with_room = if asks { pressure.next_poll(read) } else { pressure.rests_until(read) };
+        let with_room = self.finds_room_at(pressure);
         self.goes_anyway_at(pressure).map_or(with_room, |at| with_room.min(at))
+    }
+
+    fn finds_room_at(&self, pressure: &Pressure) -> Duration {
+        let read = self.asked();
+        if read.is_poll || self.measures { pressure.next_poll(read) } else { pressure.rests_until(read) }
     }
 
     /// From when on it goes out although the load is still too high. None if no load has put it off since it was due. After
@@ -630,7 +691,7 @@ impl<N> ScheduledJob<N> {
     }
 
     /// How many of its periods it has waited to go past a load. That goes on while others are refused. But if it was
-    /// refused itself although it went past the load, the others have their turn before its next one.
+    /// refused itself although it went past the load, or found no place in its turn, the others have theirs first.
     fn put_off_for(&self, now: Duration) -> f64 {
         let waited = match self.turned_away_at {
             Some(at) if at > self.due => now.saturating_sub(at),
