@@ -22,6 +22,7 @@ use crate::session::{
     source_failure,
 };
 use crate::subject::{self, observation::HeldSubject};
+use culprit_model::coverage::{SourcePart, WhyPartial};
 use culprit_model::time::canonical_time;
 use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage, UtcInstant, error::DeclaredRight};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext, slow_source};
@@ -151,7 +152,7 @@ impl Capture {
                     rows.push(OperationalBatch::new(
                         DATABASE_PROPERTIES_SOURCE,
                         OperationalPopulation::DatabaseProperties(Box::new(point)),
-                        true,
+                        None,
                     ))?
                 }
                 Err(error) => source_failure(DATABASE_PROPERTIES_SOURCE.into(), error, rights::OPEN.named)?,
@@ -260,9 +261,9 @@ impl Populations {
         let count = batch.population.record_count();
         self.remaining = self.remaining.checked_sub(count).ok_or_else(|| CollectionStop::RowLimit.error())?;
         let coverage =
-            StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.complete_scope)
-                .with_part(batch.part.clone())
+            StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.failure.is_none())
                 .with_unread_counts(batch.population.unread_counts().to_vec())
+                .with_part(batch.part.clone())
                 .with_failure(batch.failure.clone());
         self.batches.push(batch);
         Ok(coverage)
@@ -315,7 +316,7 @@ impl FrozenDeclaration for Capture {
                     let batch = OperationalBatch::new(
                         CONFIGURED_LOG_RATES_SOURCE,
                         OperationalPopulation::ConfiguredLogRates(Box::new(point)),
-                        false,
+                        Some(SourcePart::Because(WhyPartial::UnknownServer)),
                     );
                     batch.validate()?;
                     rows.push(batch)?

@@ -57,10 +57,9 @@ impl OperationalPopulation {
 pub struct OperationalBatch {
     pub source: &'static str,
     pub population: OperationalPopulation,
-    pub complete_scope: bool,
-    pub failure: Option<SourceFailure>,
-    /// What a list that had no room for all of its rows says.
+    /// What the rows lack. A part that is missing always has a reason, here or as the failure.
     pub part: Option<SourcePart>,
+    pub failure: Option<SourceFailure>,
 }
 impl OperationalBatch {
     /// Recheck fallible native keys and source semantics before a family spends more of the caller's budget.
@@ -116,13 +115,13 @@ impl OperationalBatch {
         }
         Ok(())
     }
-    pub fn new(source: &'static str, population: OperationalPopulation, complete_scope: bool) -> Self {
-        Self { source, population, complete_scope, failure: None, part: None }
+    pub fn new(source: &'static str, population: OperationalPopulation, part: Option<SourcePart>) -> Self {
+        Self { source, population, part, failure: None }
     }
-    /// The server has `of` of them. Without more than this batch brings, nothing is missing.
+    /// The server has `of` of them. Without more than this batch brings, no row is missing.
     pub fn among(mut self, of: u64) -> Self {
         let read = self.population.record_count() as u64;
-        self.part = (of > read).then_some(SourcePart::FirstRows { of: Some(of) });
+        self.part = (of > read).then_some(SourcePart::FirstRows { of: Some(of) }).or(self.part);
         self
     }
 }

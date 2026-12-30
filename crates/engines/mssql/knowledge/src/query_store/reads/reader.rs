@@ -100,7 +100,11 @@ impl<R: SqlServerSession> Reader<R> {
         use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
         ConfiguredLogRateRead::from_original(
             context,
-            culprit_model::StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), 1, false),
+            culprit_model::StateSourceCoverage::partial(
+                CONFIGURED_LOG_RATES_SOURCE.into(),
+                1,
+                culprit_model::coverage::WhyPartial::UnknownServer,
+            ),
             Some(point),
             true,
         )

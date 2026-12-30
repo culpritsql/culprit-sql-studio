@@ -6,7 +6,10 @@ use super::validate_blocking_focus;
 use crate::activity::reads::held::blocking::RecordedWork;
 use crate::request_work::asked_texts::AskedTexts;
 use crate::rights;
-use culprit_model::{ObservationBounds, Result, StateSourceCoverage, coverage::SourceFailure};
+use culprit_model::{
+    ObservationBounds, Result, StateSourceCoverage,
+    coverage::{SourceFailure, SourcePart, WhyPartial},
+};
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, NativeReadContext, StateSnapshotDescription,
     activity::{
@@ -45,7 +48,8 @@ pub(crate) fn accepts<N: RequestSession, L: ActivityLock>(
 /// A refused lookup names its right. Without it, the gap would look like texts that the server no longer has.
 fn coverage(said: &ChainAnswers) -> StateSourceCoverage {
     let refused = said.refused_statements().map(|code| SourceFailure::coded(code, rights::STATE.named));
-    StateSourceCoverage::observed(SOURCE.into(), 0, !said.has_gaps()).with_failure(refused)
+    let why = (said.has_gaps() && refused.is_none()).then_some(SourcePart::Because(WhyPartial::LeftOut));
+    StateSourceCoverage::observed(SOURCE.into(), 0, !said.has_gaps()).with_part(why).with_failure(refused)
 }
 
 /// Decide only after the poll has named the whole chain. A client batch on either side is worth saving.

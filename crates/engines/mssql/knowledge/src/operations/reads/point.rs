@@ -6,7 +6,10 @@ use crate::operations::reads as native;
 use crate::resources::processor::MAX_MSSQL_PROCESSOR_OBSERVATIONS;
 use crate::session::{ReadError, SqlServerSession};
 use crate::{resources::reads as resources, subject::Identity};
-use culprit_model::{Result, Source};
+use culprit_model::{
+    Result, Source,
+    coverage::{SourcePart, WhyPartial},
+};
 use culprit_protocol::CollectionStop;
 
 #[derive(Clone, Copy)]
@@ -99,7 +102,7 @@ impl Family {
         owner: Option<&Identity>,
     ) -> Result<Option<OperationalBatch>> {
         let source = self.source().name;
-        let complete = |population| Some(OperationalBatch::new(source, population, true));
+        let complete = |population| Some(OperationalBatch::new(source, population, None));
         let population = match self {
             Self::InstanceResources => {
                 if limit == 0 {
@@ -109,16 +112,12 @@ impl Family {
                     .await
                     .map_err(ReadError::into_error)?
                     .observation()?;
-                let complete = point.has_complete_population();
-                return Ok(Some(OperationalBatch::new(
-                    source,
-                    Population::InstanceResources(Box::new(point)),
-                    complete,
-                )));
+                let part = unless(point.has_complete_population(), WhyPartial::LeftOut);
+                return Ok(Some(OperationalBatch::new(source, Population::InstanceResources(Box::new(point)), part)));
             }
             Self::MemoryClerks => {
                 let clerks = resources::memory_clerks::read(reader, limit).await?;
-                let batch = OperationalBatch::new(source, Population::Counters(clerks.largest), true);
+                let batch = OperationalBatch::new(source, Population::Counters(clerks.largest), None);
                 return Ok(Some(batch.among(clerks.all)));
             }
             Self::Schedulers => Population::Counters(resources::schedulers::read(reader, limit).await?),
@@ -130,9 +129,8 @@ impl Family {
                 return Ok(Some(OperationalBatch {
                     source,
                     population: Population::Counters(read.counters),
-                    complete_scope: read.complete_scope,
+                    part: read.part,
                     failure: read.failure,
-                    part: None,
                 }));
             }
             Self::ProcessorTopology => {
@@ -151,8 +149,8 @@ impl Family {
             ),
             Self::Cleanup(family) => {
                 let Some(row) = family.read(reader).await? else { return Ok(None) };
-                let complete = row.complete_scope(true);
-                return Ok(Some(OperationalBatch::new(source, Population::Cleanup(Box::new(row)), complete)));
+                let part = row.part();
+                return Ok(Some(OperationalBatch::new(source, Population::Cleanup(Box::new(row)), part)));
             }
             Self::Operation(kind) => Population::Storage(Box::new(native::read(reader, kind, limit).await?)),
             Self::FileIo => Population::Files(
@@ -166,17 +164,21 @@ impl Family {
             }
             Self::Queue(kind) => {
                 let sample = native::queues::read(reader, kind).await?;
-                let complete = sample.is_whole();
-                return Ok(Some(OperationalBatch::new(source, Population::Queue(sample), complete)));
+                let part = unless(sample.is_whole(), WhyPartial::UnknownDatabase);
+                return Ok(Some(OperationalBatch::new(source, Population::Queue(sample), part)));
             }
         };
         Ok(complete(population))
     }
 }
 pub fn performance_batch(read: crate::resources::performance::PerformanceRead) -> OperationalBatch {
-    let (complete, left_out) = (read.resource_governor_complete, read.resource_governor_left_out);
+    let part = unless(read.resource_governor_complete, WhyPartial::LeftOut);
+    let left_out = read.resource_governor_left_out;
     let sets = read.into_counter_sets().collect::<Vec<_>>();
     let all = sets.len() as u64 + left_out;
-    let source = crate::sources::PERFORMANCE_COUNTERS.name;
-    OperationalBatch::new(source, Population::Counters(sets), complete).among(all)
+    OperationalBatch::new(crate::sources::PERFORMANCE_COUNTERS.name, Population::Counters(sets), part).among(all)
+}
+/// Why rows aren't all, unless they are.
+pub(super) fn unless(whole: bool, why: WhyPartial) -> Option<SourcePart> {
+    (!whole).then_some(SourcePart::Because(why))
 }

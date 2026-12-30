@@ -32,7 +32,7 @@ async fn native_tempdb_consumers_keep_independent_exact_bytes_without_collecting
     );
     let mut io = FakeRead::new(vec![Ok(vec![layout_row()]), Ok(vec![row(), pool])]);
     let read = read(&mut io, &native, 64).await.unwrap().unwrap();
-    assert!(read.complete_scope);
+    assert!(read.part.is_none() && read.failure.is_none());
     assert_eq!(read.counters.len(), 3);
     assert_eq!(read.counters[0].properties["metadata_enabled"], "1");
     let known = &read.counters[1];
@@ -77,7 +77,7 @@ async fn native_disabled_unknown_unsupported_and_permission_states_never_turn_in
     let native = owner(3, "16").await;
     let mut disabled = FakeRead::new(vec![Ok(vec![replace(&layout_row(), &[("metadata_enabled", Val::Int(0))])])]);
     let disabled_read = read(&mut disabled, &native, 64).await.unwrap().unwrap();
-    assert!(disabled_read.complete_scope);
+    assert!(disabled_read.part.is_none() && disabled_read.failure.is_none());
     assert_eq!(disabled_read.counters.len(), 1);
     assert_eq!(disabled_read.counters[0].properties["metadata_enabled"], "0");
     assert_eq!(disabled.calls.len(), 1);
@@ -94,7 +94,6 @@ async fn native_disabled_unknown_unsupported_and_permission_states_never_turn_in
             assert!(read(&mut io, &native, 64).await.is_err(), "{field}");
         } else {
             let observed = read(&mut io, &native, 64).await.unwrap().unwrap();
-            assert!(!observed.complete_scope);
             assert_eq!(observed.counters.len(), 1);
             let expected = match field {
                 "permission" => Some(SourceFailure::missing(crate::rights::INSTANCE_STATE.named)),
@@ -103,6 +102,8 @@ async fn native_disabled_unknown_unsupported_and_permission_states_never_turn_in
                 _ => None,
             };
             assert_eq!(observed.failure, expected);
+            let unknown = expected.is_none().then_some(SourcePart::Because(WhyPartial::LeftOut));
+            assert_eq!(observed.part, unknown, "what is missing has one reason");
             if field == "metadata_enabled" {
                 assert_eq!(observed.counters[0].properties["metadata_enabled_state"], "native-null");
                 assert!(!observed.counters[0].properties.contains_key("metadata_enabled"));
@@ -172,14 +173,14 @@ async fn bounded_overflow_retains_positive_partial_consumers_without_a_complete_
     let second = replace(&row(), &[("memory_consumer_id", Val::Int(43))]);
     let mut io = FakeRead::new(vec![Ok(vec![layout_row()]), Ok(vec![row(), second])]);
     let result = read(&mut io, &native, 2).await.unwrap().unwrap();
-    assert!(!result.complete_scope);
+    assert_eq!(result.part, Some(SourcePart::FirstRows { of: None }), "a cut list says so");
     assert_eq!(result.counters.len(), 2);
     assert_eq!(io.calls[1].limit, 2);
     assert!(matches!(io.calls[1].parameters[0], SqlParameter::Integer(2)));
     let mut io = FakeRead::new(vec![Ok(vec![layout_row()]), Ok(vec![])]);
     let empty = read(&mut io, &native, 1000).await.unwrap().unwrap();
     assert_eq!(empty.counters.len(), 1, "the native feature point remains even without consumer rows");
-    assert!(empty.complete_scope);
+    assert!(empty.part.is_none() && empty.failure.is_none());
     assert_eq!(io.calls[1].limit, 65);
     let mut io = FakeRead::new(vec![]);
     assert!(read(&mut io, &native, 0).await.is_err());

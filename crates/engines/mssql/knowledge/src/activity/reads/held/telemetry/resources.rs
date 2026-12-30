@@ -7,7 +7,10 @@ use crate::request_work::{
     workers::{MAX_WORKER_TASKS, MAX_WORKER_WAITERS, WorkerReadScope, WorkerStarvationRead},
 };
 use crate::{local_source::Context, row::invalid_data, statement_texts};
-use culprit_model::{ObservationBounds, Result};
+use culprit_model::{
+    ObservationBounds, Result,
+    coverage::{SourcePart, WhyPartial},
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, LocalResourceReadScope, NativeReadContext};
 
 pub fn compiler_budget(caller: &CollectionBudget) -> CollectionBudget {
@@ -105,7 +108,11 @@ impl HeldRequest for TaskSpaceRequest {
                 context,
                 snapshot,
                 unread_counts: captured.unread_counts,
-                complete_scope: !captured.limited && !captured.partly_visible && captured.context_complete,
+                part: if captured.limited {
+                    Some(SourcePart::FirstRows { of: None })
+                } else {
+                    (!captured.context_complete).then_some(SourcePart::Because(WhyPartial::RequestsGone))
+                },
                 failure: captured.failure,
             },
             proof,

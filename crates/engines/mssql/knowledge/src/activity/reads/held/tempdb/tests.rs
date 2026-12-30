@@ -72,7 +72,7 @@ async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverag
         },
         snapshot: captured.snapshot,
         unread_counts: captured.unread_counts,
-        complete_scope: true,
+        part: None,
         failure: None,
     };
     let coverage = read.coverage().unwrap();

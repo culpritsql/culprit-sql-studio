@@ -7,7 +7,9 @@ use super::{
 use crate::row::{is_address, is_bigint, is_nonzero_address};
 use culprit_model::Counter;
 use culprit_model::{
-    ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, plan::digest,
+    ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, SourceFailure,
+    coverage::{SourcePart, WhyPartial},
+    plan::digest,
     time::ObservationBounds,
 };
 use culprit_protocol::source_read::SourceReadExecutionScope;
@@ -347,11 +349,20 @@ impl WorkerStarvationRead {
 
 impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
     pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
+        let is_cut = self.tasks_limited || self.waits_limited;
+        let part = if is_cut {
+            Some(SourcePart::FirstRows { of: None })
+        } else {
+            (!self.is_complete_scope() && !self.partly_visible).then_some(SourcePart::Because(WhyPartial::RequestsGone))
+        };
+        let hidden = self.partly_visible.then(|| SourceFailure::missing(crate::rights::SERVER_STATE.named));
         culprit_model::StateSourceCoverage::observed(
             crate::source_read::WORKER_QUEUE_SOURCE.into(),
             1,
-            self.is_complete_scope(),
+            hidden.is_none(),
         )
+        .with_part(part)
+        .with_failure(hidden)
     }
 
     pub fn is_complete_scope(&self) -> bool {
