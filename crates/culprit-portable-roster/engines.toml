@@ -45,7 +45,7 @@ plan_rules = [
 ]
 
 # datasets names the types of the datasets and questions that only this engine has. They are variants of the unions of its
-# host. An engine that has some and doesn't say so doesn't compile.
+# host. An engine that has some and doesn't say so doesn't compile. Without a question, it asks none about an open case.
 # histories says that an engine compares its counters over several captures.
 # signal is the type of the signals that open and carry on a case of this engine alone.
 # gauge is the type of the numbers with which this engine shows that a replica falls behind.
