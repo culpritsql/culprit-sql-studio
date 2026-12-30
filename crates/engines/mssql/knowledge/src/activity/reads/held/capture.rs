@@ -2,7 +2,7 @@
 use super::database_context::Context;
 use super::{ActivityBaseline, ActivityFrame, ActivityReader, database_context};
 use crate::{activity::reads::query_memory::Reservations, rights};
-use culprit_model::{ErrorCode, MeasurementScope, Result, SourceFailure};
+use culprit_model::{Error, ErrorCode, MeasurementScope, Result, SourceFailure, error::DatabaseFailure};
 use culprit_protocol::activity::ActivityPopulation;
 use culprit_protocol::{ActivitySnapshotDescription, CollectionStop, NativeReadContext, SourcePartition};
 
@@ -104,6 +104,9 @@ impl PendingActivityFrame {
         } else {
             AuthorityRead::unobserved()
         };
+        if !census_scope.is_database() {
+            before.required()?;
+        }
         census_scope.validate_authority(before.context.as_ref(), reader.io.connection_generation())?;
         if let Some(profile) = &profile {
             let context = before.context.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
@@ -118,17 +121,14 @@ impl PendingActivityFrame {
             MetadataProjection::Standard if profile.is_some() => return Err(CollectionStop::SourceChanged.error()),
             MetadataProjection::Standard => reader.observe_baseline().await?,
             MetadataProjection::Census => reader.observe_census_baseline().await?,
-            MetadataProjection::Blocking(focus) => {
-                let owner = before.context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-                reader.observe_blocking_baseline(focus, owner).await?
-            }
+            MetadataProjection::Blocking(focus) => reader.observe_blocking_baseline(focus, before.required()?).await?,
         };
         census_scope.validate_initial_frame(before.context.as_ref(), &baseline.frame.context)?;
         Ok(Self { baseline, before, authority, census_scope, profile })
     }
     /// The original paid bound remains owned by this pending frame through its existing final recheck.
     pub fn native_authority(&self) -> Result<&Context> {
-        self.before.context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())
+        self.before.required()
     }
     pub fn require_complete(&mut self) -> Result<()> {
         if let Some(error) = self.baseline.restriction.take() {
@@ -323,6 +323,18 @@ impl AuthorityRead {
     }
     fn unobserved() -> Self {
         Self { context: None, failure: None }
+    }
+    /// For a question that means nothing without the server that it's about. If that server refused to say who it is, the
+    /// refusal is the answer.
+    fn required(&self) -> Result<&Context> {
+        let is_refused = self.failure.as_ref().map(SourceFailure::code) == Some(ErrorCode::PermissionDenied);
+        self.context.as_ref().ok_or_else(|| {
+            if is_refused {
+                Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None)
+            } else {
+                CollectionStop::SourceUnavailable.error()
+            }
+        })
     }
     fn admit(result: Result<Context>, policy: ActivityAuthorityPolicy) -> Result<Self> {
         match result {
