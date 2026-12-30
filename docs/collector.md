@@ -1445,7 +1445,9 @@ list, and Standard mode preserves supplied schedules. Neither mode changes nativ
 cancellation, cooldown, recovery-debt or credential guards.
 
 Standard requests a 60-second period for bounded activity and deadlock polls, two minutes per Query Store
-step, an hour for statistics and six hours for catalog inventory. Other baselines start at five minutes.
+step, an hour for statistics and sequences and six hours for the rest of the catalog inventory. Other baselines start at
+five minutes, and at one minute if an incident of theirs can't wait longer, like a stalled thread pool or a lost Galera
+cluster.
 These are healthy scheduling targets. The planner accounts for the workspace and each shared resource.
 Runtime admission reserves time for startup, the full source timeout and shutdown before the next incident
 deadline. Elapsed time, statement count, transferred bytes and available native CPU and logical read counters
