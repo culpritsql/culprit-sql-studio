@@ -73,6 +73,12 @@ impl crate::Provider for YugabyteBinding {
     }
 }
 
+/// For the tests of other packages. The boundary guard keeps it out of every program.
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    pub use crate::yugabyte::captures::bind_yugabyte_activity;
+}
+
 mod builtin_safety;
 mod captures;
 mod interactive;

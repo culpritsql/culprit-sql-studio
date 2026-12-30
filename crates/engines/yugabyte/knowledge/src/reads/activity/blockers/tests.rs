@@ -44,7 +44,7 @@ impl QueryRead for Server {
             return Ok(vec![]);
         }
         assert!(sql.contains("yb_lock_status"), "{sql}");
-        assert_eq!(self.asked, 0, "a poll asks once");
+        assert!(self.asked < 2, "a poll asks once, and once more after a gap");
         let ArrayParameter::Text(named) = named else { panic!("the transactions are texts") };
         self.asked += 1;
         self.named = named;
@@ -218,6 +218,8 @@ struct Told {
     frame: ActivityFrame<BackendPoint>,
     last: LastAnswer,
     server: Server,
+    /// It waited before it asked the view again.
+    paused: bool,
 }
 
 impl Told {
@@ -247,11 +249,17 @@ impl Told {
 }
 
 fn ask_server(poll: Polled, mut server: Server, last: Option<&LastAnswer>) -> Told {
-    let (frame, last) = ready(poll.with_last_question(&mut server, last, Some(&Forgetful))).unwrap();
+    let mut paused = false;
+    let pause = |time: std::time::Duration| {
+        assert!(time.as_millis() > 767, "the longest gap that was measured");
+        paused = true;
+        std::future::ready(())
+    };
+    let (frame, last) = ready(poll.with_last_question(&mut server, last, Some(&Forgetful), pause)).unwrap();
     assert!(frame.snapshot.is_valid(), "{:?}", frame.snapshot);
     assert!(frame.rows.iter().all(BackendPoint::is_valid), "{:#?}", frame.rows);
     assert_eq!(frame.context.observed_until, frame.snapshot.observed_until);
-    Told { frame, last, server }
+    Told { frame, last, server, paused }
 }
 
 fn ask(rows: Vec<BackendPoint>, replies: Vec<Result<Vec<Row>>>) -> Told {
@@ -646,4 +654,108 @@ fn only_an_active_storage_wait_uses_a_slot_for_a_named_transaction() {
     other.wait.as_mut().unwrap().native_type = Some("IO: DataFileRead".into());
     let waiting = poll(vec![holder(), other, waiter()]);
     assert_eq!(waiting.asked_by_name(), [WAITER]);
+}
+
+/// Four sessions wait for the holder, one of them on another node.
+fn four_wait() -> Vec<Row> {
+    let waits = [WAITER, SECOND, THIRD].map(|waiter| wait(Some(waiter), HOLDER, "1", NODE));
+    [&waits[..], &[wait(Some(OTHER), HOLDER, "1", NODE)]].concat()
+}
+
+const SECOND: &str = "1f1d3c2b5a694870b1c2d3e4f5061728";
+const THIRD: &str = "2f1d3c2b5a694870b1c2d3e4f5061728";
+
+fn three_waiters() -> Vec<BackendPoint> {
+    let waiter = |(pid, name)| session(pid, Some("StorageFlush"), Some(name), 30_000);
+    [(2, WAITER), (3, SECOND), (4, THIRD)].map(waiter).to_vec()
+}
+
+fn later(rows: Vec<BackendPoint>, replies: Vec<Result<Vec<Row>>>, last: &LastAnswer) -> Told {
+    ask_server(poll(rows), Server { replies: replies.into(), ..Server::default() }, Some(last))
+}
+
+/// The view leaves somebody out while the server checks again for whom they wait. That mustn't end an incident.
+#[test]
+fn a_gap_in_the_view_is_no_end_of_a_wait() {
+    let everybody = || [vec![holder()], three_waiters()].concat();
+    let nobody = || Ok(vec![seen(&[])]);
+    let before = ask(everybody(), vec![Ok(four_wait())]);
+    assert_eq!((before.waiters(1), before.paused), (Some((4, Some(9_000))), false));
+    let gap = later(everybody(), vec![nobody(), Ok(four_wait())], &before.last);
+    assert_eq!((gap.waiters(1), gap.paused), (Some((4, Some(9_000))), true));
+    assert_eq!(gap.waits(2), before.waits(2));
+    assert_eq!(gap.last, before.last);
+    // They still wait for the storage, and longer than a gap lasts the view doesn't know them. So it isn't for a lock.
+    let over = later(everybody(), vec![nobody(), nobody()], &gap.last);
+    assert_eq!((over.waiters(1), over.waits(2).0, over.paused), (Some((0, None)), Some(false), true));
+    let calm = later(everybody(), vec![nobody()], &over.last);
+    assert_eq!((calm.waiters(1), calm.paused), (Some((0, None)), false), "nobody waited in the last look");
+}
+
+#[test]
+fn a_wait_whose_requests_are_gone_is_over_at_once() {
+    let ours = || vec![wait(Some(WAITER), HOLDER, "1", NODE)];
+    let before = ask(vec![holder(), waiter()], vec![Ok(ours())]);
+    let nobody = || vec![Ok(vec![seen(&[])])];
+    let idle = session(2, None, Some(WAITER), 5);
+    let computes = session(2, Some("OnCpu_Active"), Some(WAITER), 30_000);
+    let computes = BackendPoint { wait: None, ..computes };
+    let next_holder = session(1, None, Some(OTHER), 5_000);
+    for (rows, why) in [
+        (vec![holder()], "its session is gone"),
+        (vec![holder(), idle], "it runs nothing"),
+        (vec![holder(), computes], "it waits for nothing"),
+        (vec![next_holder, waiter()], "the transaction is over"),
+    ] {
+        let told = later(rows, nobody(), &before.last);
+        assert_eq!((told.waiters(1), told.paused, told.server.asked), (Some((0, None)), false, 1), "{why}");
+    }
+}
+
+#[test]
+fn who_waits_on_another_node_can_only_be_in_a_gap() {
+    for elsewhere in [wait(Some(OTHER), HOLDER, "1", NODE), wait(None, HOLDER, "1", NODE)] {
+        let before = ask(vec![holder()], vec![Ok(vec![elsewhere.clone()])]);
+        let gap = later(vec![holder()], vec![Ok(vec![seen(&[])]), Ok(vec![elsewhere])], &before.last);
+        assert_eq!((gap.waiters(1), gap.paused), (Some((1, Some(9_000))), true));
+    }
+}
+
+/// Each of two looks can miss somebody else.
+#[test]
+fn the_second_look_doesn_t_forget_what_the_first_one_saw() {
+    let other_holder = || session(5, None, Some(OTHER), 60_000);
+    let everybody = || [vec![holder(), other_holder()], three_waiters()].concat();
+    let (first, second) = (wait(Some(WAITER), HOLDER, "1", NODE), wait(Some(SECOND), OTHER, "1", NODE));
+    let before = ask(everybody(), vec![Ok(vec![first.clone(), second.clone()])]);
+    let told = later(everybody(), vec![Ok(vec![second]), Ok(vec![first])], &before.last);
+    assert_eq!((told.waiters(1).unwrap().0, told.waiters(5).unwrap().0), (1, 1));
+    assert_eq!((told.waits(2).0, told.waits(3).0, told.paused), (Some(true), Some(true), true));
+}
+
+/// After a minute the server starts the transaction of a waiting statement anew. The poll has read the old name by then.
+#[test]
+fn a_waiter_whose_transaction_starts_anew_is_not_free() {
+    let before = ask(vec![holder(), waiter()], vec![Ok(vec![wait(Some(WAITER), HOLDER, "1", NODE)])]);
+    let told = later(vec![holder(), waiter()], vec![Ok(vec![wait(Some(OTHER), HOLDER, "1", NODE)])], &before.last);
+    assert_eq!((told.waiters(1), told.paused), (Some((1, Some(9_000))), false));
+    assert_eq!((told.waits(2).0, told.waits(2).2), (None, ActivityBlockingStatus::Unknown));
+}
+
+/// Then nobody knows whether they still wait, and the next poll asks again.
+#[test]
+fn without_a_second_look_nobody_is_free() {
+    let before = ask(vec![holder(), waiter()], vec![Ok(vec![wait(Some(WAITER), HOLDER, "1", NODE)])]);
+    let nobody = |at: &str| Ok(vec![seen(&[("observed_at", Some(at))])]);
+    let late = later(vec![holder(), waiter()], vec![nobody("2026-01-17T10:00:01.000001Z")], &before.last);
+    assert_eq!((late.waiters(1), late.waits(2).0, late.paused, late.unread()), (None, None, false, None));
+    let failed =
+        later(vec![holder(), waiter()], vec![nobody(VIEWED), Err(CollectionStop::TimedOut.error())], &before.last);
+    assert_eq!((failed.waiters(1), failed.waits(2).0, failed.paused), (None, None, true));
+    assert_eq!(failed.unread(), Some(UnreadAnswer::Stopped(CollectionStop::TimedOut)));
+    for unknown in [late, failed] {
+        assert_ne!(unknown.last, calm(), "a poll without a long transaction asks again too");
+        let next = later(vec![holder(), waiter()], vec![nobody(VIEWED)], &unknown.last);
+        assert_eq!((next.waiters(1), next.paused), (Some((0, None)), false), "it stays unknown for one poll");
+    }
 }

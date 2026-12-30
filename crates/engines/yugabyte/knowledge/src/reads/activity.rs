@@ -23,14 +23,15 @@ use crate::{
 };
 
 /// The session's own setup, one question about the server at either bound, one local frame, and then the lock view with the
-/// session history or one question for the SQL of new statements, within a short deadline.
+/// session history or one question for the SQL of new statements, within a short deadline. The view is asked once more if it
+/// leaves out somebody who may still wait.
 ///
 /// Measured on 2026.1.2 with two processors. What counts is that each poll has a new session, because the first use of a
 /// catalog fetches it from the cluster's master: 340 ms of CPU for the sessions, and 450 to 750 ms with the locks. In a
 /// session that stays open they take 10 and 20 to 75 ms. 280 idle sessions cost about as much as none. A node without a
 /// free processor doesn't always answer within the second, and then the poll fails.
 pub(super) const LIMIT: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: MOST_SESSIONS, page_rows: MOST_SESSIONS, max_queries: 6, ..TELEMETRY };
+    CollectionBudget { max_snapshot_rows: MOST_SESSIONS, page_rows: MOST_SESSIONS, max_queries: 7, ..TELEMETRY };
 
 pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<String>> {
     let poll = crate::activity::selected_query(server.compatibility, read.limit.max_snapshot_rows as usize + 1);

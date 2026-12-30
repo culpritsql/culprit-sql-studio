@@ -122,7 +122,7 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
         let bounded = bounded_request(registration, &request);
         bounded.validate().unwrap();
         if matches!(registration.route, Route::Activity) {
-            assert_eq!(bounded.budget.max_queries, 6);
+            assert_eq!(bounded.budget.max_queries, 7, "one of them asks the lock view once more");
             assert_eq!(bounded.budget.max_snapshot_rows, culprit_protocol::activity::MOST_SESSIONS);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);

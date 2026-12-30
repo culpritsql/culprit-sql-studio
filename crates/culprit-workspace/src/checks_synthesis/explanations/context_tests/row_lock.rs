@@ -9,6 +9,7 @@ use culprit_protocol::{
 
 mod mysql;
 mod postgres;
+mod yugabyte;
 
 /// The poll, what the question about its wait brought back, and the published diagnosis.
 struct Told {
@@ -28,6 +29,24 @@ fn of_the_database(selection: CollectionSelection, budget: CollectionBudget) -> 
     CollectionRequest { subject: CollectionSubject::Database, selection, budget }
 }
 
+/// What the rules make of a poll, after those before it.
+fn followed(poll: &EvidenceCapture, before: Option<&DiagnosticCheckpoint>, at: &str) -> DiagnosticObservationUpdate {
+    let original = poll.verified_original().unwrap();
+    let references: Vec<_> =
+        (0..original.records().len()).map(|position| original.reference(position).unwrap()).collect();
+    let rows: Vec<_> = original
+        .records()
+        .iter()
+        .zip(&references)
+        .map(|(row, reference)| {
+            let TelemetryRecord::Activity(observation) = &row.row().record else { panic!("a poll has sessions") };
+            DiagnosticActivityRow { reference, observation }
+        })
+        .collect();
+    let limits = ActivityPolicy::default();
+    observe_diagnostic_activity(original.source(), original.original(), &rows, before, &limits, at).unwrap()
+}
+
 /// The first row of the poll is the one that waits. `ask` answers the question about it.
 async fn told(
     polled: FrozenObservation,
@@ -37,25 +56,12 @@ async fn told(
 ) -> Told {
     let basis = retained(polled.description, polled.records, sequence).await;
     let (episode, focus) = {
-        let original = basis.verified_original().unwrap();
-        let references: Vec<_> =
-            (0..original.records().len()).map(|position| original.reference(position).unwrap()).collect();
-        let rows: Vec<_> = original
-            .records()
-            .iter()
-            .zip(&references)
-            .map(|(row, reference)| {
-                let TelemetryRecord::Activity(observation) = &row.row().record else { panic!("a poll has sessions") };
-                DiagnosticActivityRow { reference, observation }
-            })
-            .collect();
-        let limits = ActivityPolicy::default();
-        let begun =
-            observe_diagnostic_activity(original.source(), original.original(), &rows, None, &limits, times.polled)
-                .unwrap();
+        let begun = followed(&basis, None, times.polled);
         let is_wait = |episode: &DiagnosticEpisode| matches!(episode.signal, DiagnosticSignal::LockWait { .. });
         let episode = begun.checkpoint.episodes.into_iter().find(is_wait).expect("the poll alone is enough for a case");
-        let planned = episode.plan_focus(original.source(), rows[0].observation, &references[0]).unwrap();
+        let original = basis.verified_original().unwrap();
+        let TelemetryRecord::Activity(waiter) = &original.records()[0].row().record else { panic!("a session") };
+        let planned = episode.plan_focus(original.source(), waiter, &original.reference(0).unwrap()).unwrap();
         let DiagnosticFocusPlan::Ready(focus) = planned else { panic!("the wait asks who holds the row") };
         let DiagnosticFocus::Blocking { focus, .. } = *focus else { panic!("a question about locks") };
         (episode, focus)

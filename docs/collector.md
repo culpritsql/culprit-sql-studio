@@ -1440,6 +1440,10 @@ so its capture says that this isn't known. On a node with two processors a poll 
 of it is the new session, for which YugabyteDB fetches its catalog from the master. A node without a free processor
 doesn't always answer within the second that a statement may take, and then the poll fails and the next one asks again.
 
+YugabyteDB takes waiting requests out of its lock view for a moment, up to 0.8 seconds, about 30 and 60 seconds after their
+wait began. If somebody who waited in the last poll is missing there and their session still waits for the storage, Culprit
+asks the view once more after 1.5 seconds. So such a moment doesn't end an incident.
+
 Each node counts its own statements, so `yugabyte.statement-counters` is about the node that answered. Its tables and
 indexes are those of the whole database, and only how often an index was read is about that node. Such a read costs 0.3 to 0.6 seconds of CPU, and most of that is the new session.
 The settings of YugabyteDB aren't in the table, because no saved settings can be compared for it yet.
