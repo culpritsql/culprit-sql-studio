@@ -389,8 +389,9 @@ async fn bound_blocking_refuses_unknown_role_prelogin_origin_and_foreign_target_
 }
 
 fn schema_actors() -> Vec<NativeRow> {
+    let object = ("wait_resource", Val::Text("OBJECT: 7:245575913:0 ".into()));
     vec![
-        replace(&waiter(), &[("wait_type", Val::Text("LCK_M_SCH_S".into()))]),
+        replace(&waiter(), &[("wait_type", Val::Text("LCK_M_SCH_S".into())), object.clone()]),
         replace(
             &waiter(),
             &[
@@ -398,6 +399,7 @@ fn schema_actors() -> Vec<NativeRow> {
                 ("sql_handle", Val::Text("CD".repeat(64))),
                 ("query_hash", Val::Text("FEDCBA9876543210".into())),
                 ("wait_type", Val::Text("LCK_M_SCH_M".into())),
+                object,
                 ("blocking_session_id", Val::Int(66)),
             ],
         ),
@@ -415,7 +417,7 @@ fn lock_entry(session: i32, mode: &str, status: &str, address: u64, context_id: 
                 "subtype": "",
                 "database_id": 7,
                 "description": "",
-                "associated_entity_id": "12345",
+                "associated_entity_id": "245575913",
                 "lock_partition": 0,
                 "created_without_offset": "2019-01-01T00:00:00",
             },

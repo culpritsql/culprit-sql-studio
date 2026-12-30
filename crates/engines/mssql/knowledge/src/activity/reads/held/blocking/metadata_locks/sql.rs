@@ -4,11 +4,15 @@
 use crate::activity::locks::{MssqlObjectLockMode, list::unless_refused};
 use crate::activity::reads::held::participants::LOCK_CHECK_COLUMNS;
 
-/// Also those of sessions outside of the cohort.
+/// Also those of sessions outside of the cohort, but only on the objects that the cohort waited for. To keep a million locks on
+/// other objects wrote 1.3 GB to tempdb and took 14 seconds. The waits are few, so all of them are kept: they show whether
+/// somebody waits for something else by now. A spool would write to tempdb what this saves.
 const LISTED: &str = "  INSERT @on_objects SELECT l.request_session_id,l.resource_subtype,l.resource_description,l.resource_associated_entity_id,
   l.resource_lock_partition,l.request_mode,l.request_status,l.request_owner_type,l.request_owner_id,l.request_owner_guid,
   CONVERT(varchar(16),l.lock_owner_address,2),l.request_request_id,l.request_exec_context_id
-  FROM sys.dm_tran_locks l WHERE l.resource_type=N'OBJECT' AND l.resource_database_id=DB_ID() OPTION(MAXDOP 1);";
+  FROM sys.dm_tran_locks l WHERE l.resource_type=N'OBJECT' AND l.resource_database_id=DB_ID()
+  AND(l.request_status<>N'GRANT' OR EXISTS(SELECT 1 FROM @wanted o WHERE o.object_id=l.resource_associated_entity_id))
+  OPTION(MAXDOP 1,FORCE ORDER,LOOP JOIN,NO_PERFORMANCE_SPOOL);";
 
 /// What a lock says of itself. The same columns are kept in each list below.
 const LOCK: &str = "l.session_id,l.subtype,l.description,l.object_id,l.lock_partition,l.mode,l.status,l.owner_type,l.owner_id,l.owner_guid,
@@ -98,11 +102,14 @@ BEGIN
  FROM @selected a LEFT JOIN sys.dm_exec_sessions s ON s.session_id=a.session_id
  LEFT JOIN @requests r ON r.session_id=a.session_id AND r.request_id=a.request_id
  LEFT JOIN @requests population ON population.session_id=s.session_id OPTION(MAXDOP 1,FORCE ORDER,LOOP JOIN);
+ -- What the cohort waited for when its requests were read. An index on the numbers would make a sort worth its price.
+ DECLARE @wanted table(id int IDENTITY PRIMARY KEY,object_id bigint);
+ INSERT @wanted SELECT CASE WHEN n.value('@database[1]','int')=DB_ID() THEN n.value('@id[1]','bigint') END
+ FROM @targets.nodes('/activity/object') t(n);
  -- The list is read once, so it also has to say which sessions outside of the cohort hold what the cohort waits for.
  DECLARE @on_objects table({LOCK_COLUMNS});
 {LISTED}
- -- A job can hold a lock on each of thousands of tables. The answer is about the ones that somebody of the cohort waits for, and
- -- the others would only push these out of the list.
+ -- By now somebody can wait for nothing, or for something else. The answer is about what is waited for now.
  DECLARE @waited table(id int IDENTITY PRIMARY KEY,object_id bigint,subtype nvarchar(60),lock_partition int);
  INSERT @waited SELECT l.object_id,l.subtype,l.lock_partition FROM @on_objects l JOIN @selected a ON a.session_id+0=l.session_id
  WHERE l.status IN(N'WAIT',N'CONVERT') OPTION(MAXDOP 1,FORCE ORDER,LOOP JOIN);
@@ -246,7 +253,8 @@ mod tests {
             assert!(!sql.contains(sorts), "{sorts}");
         }
         assert_eq!(sql.matches("UNION").count(), sql.matches("UNION ALL").count());
-        let joins = sql.split(';').filter(|statement| statement.contains(" JOIN ") || statement.contains(" APPLY("));
+        let from_a_table = [" JOIN ", " APPLY(", "FROM sys.dm_tran_locks"];
+        let joins = sql.split(';').filter(|statement| from_a_table.iter().any(|part| statement.contains(part)));
         for statement in joins {
             let hints = statement.rsplit_once("OPTION(").unwrap_or_else(|| panic!("{statement}")).1;
             assert!(hints.contains("LOOP JOIN") && hints.contains("MAXDOP 1"), "{statement}");
@@ -285,11 +293,14 @@ mod tests {
         ));
         let near = statement(&sql, "INSERT @near SELECT ");
         assert!(!near.contains("@selected") && !near.contains("WHERE l."), "every session and every lock: {near}");
-        let held = sql.split_once("INSERT @on_objects").unwrap().1.split_once(';').unwrap().0;
-        assert!(
-            held.ends_with(
-                "FROM sys.dm_tran_locks l WHERE l.resource_type=N'OBJECT' AND l.resource_database_id=DB_ID() OPTION(MAXDOP 1)"
-            )
+        let held =
+            statement(&sql, "INSERT @on_objects SELECT ").split_once("FROM sys.dm_tran_locks l WHERE ").unwrap().1;
+        assert_eq!(
+            held.split_whitespace().collect::<Vec<_>>().join(" "),
+            "l.resource_type=N'OBJECT' AND l.resource_database_id=DB_ID() AND(l.request_status<>N'GRANT' OR \
+             EXISTS(SELECT 1 FROM @wanted o WHERE o.object_id=l.resource_associated_entity_id)) \
+             OPTION(MAXDOP 1,FORCE ORDER,LOOP JOIN,NO_PERFORMANCE_SPOOL)",
+            "whoever holds one of these objects, and nothing else that they hold"
         );
     }
 }

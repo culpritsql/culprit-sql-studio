@@ -8,11 +8,14 @@ use crate::resources::reads::history::fixture::instance_pressure_row;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 
+/// What everybody in this chain waits for, as SQL Server names it.
+const OBJECT: &str = "OBJECT: 7:245575913:0 ";
+
 pub fn actors() -> Vec<NativeRow> {
     vec![
         replace(
             &crate::activity::reads::held::blocking::fixture::waiter(),
-            &[("wait_type", Val::Text("LCK_M_SCH_S".into()))],
+            &[("wait_type", Val::Text("LCK_M_SCH_S".into())), ("wait_resource", Val::Text(OBJECT.into()))],
         ),
         replace(
             &crate::activity::reads::held::blocking::fixture::waiter(),
@@ -21,6 +24,7 @@ pub fn actors() -> Vec<NativeRow> {
                 ("sql_handle", Val::Text("CD".repeat(64))),
                 ("query_hash", Val::Text("FEDCBA9876543210".into())),
                 ("wait_type", Val::Text("LCK_M_SCH_M".into())),
+                ("wait_resource", Val::Text(OBJECT.into())),
                 ("blocking_session_id", Val::Int(66)),
             ],
         ),
@@ -39,7 +43,7 @@ pub fn native_lock(session: i32, mode: &str, status: &str, address: u64) -> Nati
             subtype: Some(String::new()),
             database_id: 7,
             description: Some(String::new()),
-            associated_entity_id: "12345".into(),
+            associated_entity_id: "245575913".into(),
             lock_partition: 0,
             created_without_offset: Some("2019-01-01T00:00:00".into()),
         },

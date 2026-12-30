@@ -70,6 +70,15 @@ pub(super) fn locked_database(resource: &str) -> Option<i32> {
     Numbers::of(resource).map(|numbers| numbers.database)
 }
 
+/// The database and the object of a lock on a whole object.
+pub(super) fn locked_object(resource: &str) -> Option<(i32, i32)> {
+    let Numbers { database, entity } = Numbers::of(resource)?;
+    match entity {
+        Entity::Object(id) => Some((database, id)),
+        Entity::Rows(_) => None,
+    }
+}
+
 /// A lock that a session of the chain waited for when the poll saw it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WantedName {

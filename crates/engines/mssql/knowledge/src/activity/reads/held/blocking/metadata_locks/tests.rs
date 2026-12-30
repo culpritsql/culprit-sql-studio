@@ -5,12 +5,12 @@ use crate::activity::locks::{
     MssqlActivityLock, MssqlObjectLockAvailability, MssqlObjectLockMode, MssqlObjectLockPoint,
 };
 use crate::activity::reads::held::ActivityReader;
-use crate::activity::reads::held::blocking::fixture::{from_server, lookup_from, lookup_of, reader, waiter};
+use crate::activity::reads::held::blocking::fixture::{SESSIONS, from_server, lookup_from, lookup_of, reader, waiter};
 use crate::activity::reads::held::blocking::metadata_locks::data::{NativeEntry, NativeTask};
 use crate::activity::reads::held::fixture::without_statement;
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::roster::fixture::position;
-use crate::row::Val;
+use crate::row::{Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
@@ -82,10 +82,61 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
         panic!()
     };
     assert!(cohort.contains("session=\"66\"") && cohort.contains("request=\"-1\""));
+    let object = "<object database=\"7\" id=\"245575913\"/></activity>";
+    assert!(
+        cohort.ends_with(object) && cohort.matches("<object ").count() == 1,
+        "both wait for the same one: {cohort}"
+    );
     assert!(*limit > 0 && *limit <= 512);
     assert!(observed.frame.context.target.database().unwrap().incarnation.is_none());
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     assert_eq!(current.session().closed, 1);
+}
+
+/// It lists only the locks on what the sessions waited for a moment before.
+#[tokio::test]
+async fn nothing_is_said_about_the_holders_of_an_object_that_nobody_asked_for() {
+    let mut moved = entries();
+    for entry in &mut moved {
+        if let NativeEntry::Lock(lock) = entry
+            && lock.session_id != 42
+        {
+            lock.resource.associated_entity_id = "777".into();
+        }
+    }
+    let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
+    let mut current = reader(replies(endpoint(moved.clone()), endpoint(moved)), CollectionBudget::default());
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    let [point] = object_points(&observed.frame.rows, "55")[..] else { panic!() };
+    assert_eq!(point.availability, MssqlObjectLockAvailability::Limited);
+    assert!(point.resource.is_none() && point.blockers.is_empty() && !point.snapshot_complete);
+    let [other] = object_points(&observed.frame.rows, "42")[..] else { panic!() };
+    assert_eq!(other.availability, MssqlObjectLockAvailability::Observed, "its own object was asked for");
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+/// The server lists only the locks on these objects, so none may be missing.
+#[tokio::test]
+async fn the_list_is_asked_for_every_object_that_one_of_the_sessions_waits_for() {
+    for (gatekeeper, asked) in [
+        ("OBJECT: 9:-7:2 ", "<object database=\"7\" id=\"245575913\"/><object database=\"9\" id=\"-7\"/></activity>"),
+        ("KEY: 7:72057594043432960 (8194443284a0)", "/><object database=\"7\" id=\"245575913\"/></activity>"),
+    ] {
+        let mut values = replies(endpoint(entries()), endpoint(entries()));
+        let sessions = values[SESSIONS].as_mut().unwrap();
+        for (row, resource) in sessions.iter_mut().zip(["OBJECT: 7:245575913:0 [COMPILE]", gatekeeper]) {
+            *row = replace(row, &[("wait_resource", Val::Text(resource.into()))]);
+        }
+        let lookup = lookup_of(sessions[0].clone()).await;
+        let mut current = reader(values, CollectionBudget::default());
+        current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        for list in [sql::query(), sql::settled()] {
+            let call = current.session().calls.iter().find(|call| call.sql == list).unwrap();
+            let sent = |parameter: &SqlParameter| matches!(parameter, SqlParameter::Text(xml) if xml.ends_with(asked));
+            assert!(call.parameters.iter().any(sent), "{gatekeeper}: {:?}", call.parameters);
+        }
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 /// The columns of the list were checked on Enterprise 2022 only. Another edition names the blocker without it.
