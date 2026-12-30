@@ -3,6 +3,7 @@ use crate::activity::reads::visibility;
 use crate::capture_recipes::{CaptureRead, DECLARED, Selects};
 use crate::focused_recipe;
 use crate::platform::{BOXED_EDITIONS, ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE};
+use crate::reads::Tried;
 use crate::source_read::{self, MssqlQuestion};
 use culprit_model::SharedResourceKind;
 use culprit_protocol::{CollectionBudget, recipes::RecipeSubject};
@@ -128,6 +129,24 @@ fn on_sql_server_a_right_on_the_database_does_not_show_what_a_page_belongs_to() 
         assert_eq!(on(PAGE_OWNER, platform), [right]);
         assert_eq!(on(PAGE_OWNER, platform), on(STATE, platform));
     }
+}
+
+/// People grant what a gap names. So Culprit never asks for a right that lets its login change something.
+#[test]
+fn a_declared_right_only_reads() {
+    const TO_CHANGE: [&str; 4] = ["ALTER", "CONTROL", "CREATE", "IMPERSONATE"];
+    let mut wrong = Vec::new();
+    let parts = |read: &CaptureRead| Tried::of(read.id).into_iter().flat_map(|read| read.parts).map(|part| part.rights);
+    let of_reads = DECLARED.iter().flat_map(|read| parts(read).chain([read.rights]).map(|rights| (read.id, rights)));
+    let of_sources = crate::sources::ALL.iter().map(|source| (source.name, source.needs));
+    for (name, right) in
+        of_reads.chain(of_sources).flat_map(|(name, rights)| rights.iter().map(move |right| (name, right)))
+    {
+        if right.right.split(|letter: char| !letter.is_alphanumeric()).any(|word| TO_CHANGE.contains(&word)) {
+            wrong.push((name, right.to_string()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
