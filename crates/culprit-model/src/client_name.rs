@@ -10,12 +10,23 @@ use ts_rs::TS;
 ///
 /// Reading a stored record keeps the name as it is, because the record's digest covers it. What is made of the record
 /// for a reader takes [`ClientName::shown`], and JSON for a reader is written that way.
+///
+/// A client can also choose a name of any length. A new one is cut to [`ClientName::MOST_BYTES`] and ends with `…` then,
+/// because one record that is too long would cost the whole answer of the server that it came with.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[ts(type = "string")]
 pub struct ClientName(String);
 
 impl ClientName {
+    /// The longest name that a record holds.
+    pub const MOST_BYTES: usize = 512;
+
+    /// Whether the name isn't longer than a record allows. Only one that was read from a stored record can be.
+    pub fn fits(&self) -> bool {
+        self.0.len() <= Self::MOST_BYTES
+    }
+
     /// This name without the passwords that a stored record can still hold in it.
     pub fn shown(&self) -> Self {
         Self::from(&self.0)
@@ -41,7 +52,14 @@ impl Serialize for ClientName {
 
 impl<T: AsRef<str>> From<T> for ClientName {
     fn from(name: T) -> Self {
-        Self(without_secrets(name.as_ref()).into_owned())
+        // A cut can take away what shows that a password stands before it, and `…` can be longer than the password. So the
+        // name is cut after the passwords are out.
+        let mut name = without_secrets(name.as_ref()).into_owned();
+        if name.len() > Self::MOST_BYTES {
+            name.truncate(name.floor_char_boundary(Self::MOST_BYTES - CUT.len_utf8()));
+            name.push(CUT);
+        }
+        Self(name)
     }
 }
 
@@ -64,6 +82,9 @@ impl fmt::Display for ClientName {
         formatter.write_str(&without_secrets(&self.0))
     }
 }
+
+/// Stands for what is missing in a name.
+const CUT: char = '…';
 
 /// What a password or a key is called, in lower case and without `_`, `-` and spaces.
 const SECRETS: [&str; 15] = [
@@ -114,7 +135,7 @@ pub fn without_secrets(name: &str) -> Cow<'_, str> {
     for secret in secrets {
         if secret.start >= at {
             shown.push_str(&name[at..secret.start]);
-            shown.push('…');
+            shown.push(CUT);
         }
         at = at.max(secret.end);
     }
@@ -335,6 +356,32 @@ mod tests {
             let kept: String = shown.split('…').collect();
             assert!(kept.len() <= name.len() && shown.split('…').all(|part| name.contains(part)), "{name:?}");
         }
+    }
+
+    #[test]
+    fn a_name_that_is_longer_than_a_record_allows_is_cut_between_two_characters_and_says_so() {
+        for (name, characters) in [("a".repeat(512), 512), ("ф".repeat(256), 256), ("報".repeat(170), 170)] {
+            let kept = ClientName::from(&name);
+            assert_eq!((&*kept, kept.chars().count()), (&*name, characters), "it fits");
+        }
+        for name in ["a".repeat(513), "ф".repeat(255) + "xyz", "報".repeat(255), "🔑".repeat(255)] {
+            let kept = ClientName::from(&name);
+            let beginning = kept.strip_suffix('…').expect("it says that it's cut");
+            assert!(kept.fits() && kept.len() > ClientName::MOST_BYTES - 4, "{} bytes", kept.len());
+            assert!(name.starts_with(beginning));
+            assert_eq!(kept.shown(), kept, "a second pass changes nothing");
+        }
+    }
+
+    #[test]
+    fn a_name_that_grows_when_its_passwords_are_taken_out_still_fits() {
+        let name = "-p a ".repeat(100);
+        assert!(name.len() <= ClientName::MOST_BYTES && without_secrets(&name).len() > ClientName::MOST_BYTES);
+        let kept = ClientName::from(&name);
+        assert!(kept.fits() && !kept.contains('a'));
+        // The password is out before the cut, also if the cut falls into it or takes away the address behind it.
+        let address = format!("{}postgres://reader:{}@replica.example", "x".repeat(480), "pa55".repeat(20));
+        assert!(!ClientName::from(address).contains("pa55"));
     }
 
     /// Work that grew with the square of the length would take minutes here.

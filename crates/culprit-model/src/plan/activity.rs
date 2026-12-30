@@ -13,9 +13,7 @@ pub struct ActivityClient {
 }
 impl ActivityClient {
     pub fn is_valid(&self) -> bool {
-        [&self.application, &self.user, &self.host]
-            .into_iter()
-            .all(|value| value.as_deref().is_none_or(|value| value.len() <= 512))
+        [&self.application, &self.user, &self.host].into_iter().flatten().all(ClientName::fits)
     }
 
     /// The login and the application, which together recognize the same program another time. `None` if one of them isn't

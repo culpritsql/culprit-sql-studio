@@ -661,7 +661,7 @@ impl DerivedParticipant {
             && self.narrowed.iter().all(DerivedNarrowing::is_valid)
             && self.unproven.iter().all(DerivedUnprovenAt::is_valid)
             && self.client.as_ref().is_none_or(ActivityClient::is_valid)
-            && self.client_library.as_deref().is_none_or(|library| library.len() <= MAX_TEXT_BYTES)
+            && self.client_library.as_ref().is_none_or(ClientName::fits)
             && self.client_process_id.as_deref().is_none_or(bounded)
             && valid_receipts(&self.evidence)
             && self.receipts().next().is_some()

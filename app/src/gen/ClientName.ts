@@ -6,5 +6,8 @@
  *
  * Reading a stored record keeps the name as it is, because the record's digest covers it. What is made of the record
  * for a reader takes [`ClientName::shown`], and JSON for a reader is written that way.
+ *
+ * A client can also choose a name of any length. A new one is cut to [`ClientName::MOST_BYTES`] and ends with `…` then,
+ * because one record that is too long would cost the whole answer of the server that it came with.
  */
 export type ClientName = string;

@@ -270,7 +270,7 @@ impl<Native: NativeSessionDetails> ActivitySessionContext<Native> {
 
     pub fn is_valid_for(&self, key: &ActivityKey, idle: bool) -> bool {
         self.client_process_id.as_deref().is_none_or(valid_activity_label)
-            && self.client_library.as_deref().is_none_or(|value| value.len() <= 512)
+            && self.client_library.as_ref().is_none_or(ClientName::fits)
             && self.native.as_deref().is_none_or(|native| native.is_valid_in(self, key, idle))
     }
 }
