@@ -241,35 +241,34 @@ pub(super) fn counter(sample: &NativeReplicationSample, key: &str) -> Option<u64
     })
 }
 
+/// The read asks the same questions whatever its budget, so one that has room for all of them names the server, and one
+/// that lacks a single query says that it stopped instead of returning channels of a server that nobody names.
 #[tokio::test]
 #[ignore = "requires the smoke supervisor's disposable two-channel replica"]
 async fn incident_owner_cost_on_a_minimal_monitor() {
-    // The closing identity check reuses the grants from this connection, so 16 queries now cover the uptime check.
-    // With one fewer the monitor must still return both channels without naming an owner.
-    const QUERIES_WITH_OWNER: u32 = 16;
+    // The closing identity check reuses the grants from this connection, so these cover the uptime check too.
+    const QUERIES: u32 = 15;
     let fixture = Fixture::open().await;
-    let mut qualified_count = 0;
     for round in 0..6 {
-        for candidate in [round % 2 == 0, round % 2 != 0] {
-            let max_queries = if candidate { QUERIES_WITH_OWNER } else { QUERIES_WITH_OWNER - 1 };
-            let cap = CollectionBudget { max_queries, ..budget() };
-            let capture = capture::collect(&fixture, Login::Monitor, cap).await;
-            assert_eq!(capture.manifest.status, CollectionStatus::Complete);
-            let source = capture.manifest.description.as_ref().unwrap();
-            let qualified = source.observation.snapshot_acquisition_context().is_some();
-            qualified_count += usize::from(qualified);
-            assert!(capture.manifest.source_queries <= max_queries);
-            assert!(candidate || !qualified);
-            assert_eq!(source.observation.snapshot().unwrap().records, 2);
-            let metrics = &capture.manifest.read_metrics.as_ref().unwrap().templates;
-            let elapsed = metrics.iter().map(|m| m.client_elapsed_ms).sum::<f64>();
-            let charged = metrics.iter().map(|m| m.charged_value_bytes.get()).sum::<u64>();
-            let rows = metrics.iter().map(|m| m.rows_decoded.get()).sum::<u64>();
-            eprintln!(
-                "channel-owner-cost product={:?} candidate={candidate} qualified={qualified} queries={} rows={rows} charged_bytes={charged} client_ms={elapsed:.3}",
-                fixture.native.flavor, capture.manifest.source_queries
-            );
-        }
+        let cap = CollectionBudget { max_queries: QUERIES, ..budget() };
+        let capture = capture::collect(&fixture, Login::Monitor, cap).await;
+        assert_eq!(capture.manifest.status, CollectionStatus::Complete);
+        let source = capture.manifest.description.as_ref().unwrap();
+        assert!(source.observation.snapshot_acquisition_context().is_some(), "round {round} names no server");
+        assert_eq!(capture.manifest.source_queries, QUERIES);
+        assert_eq!(source.observation.snapshot().unwrap().records, 2);
+        let metrics = &capture.manifest.read_metrics.as_ref().unwrap().templates;
+        let elapsed = metrics.iter().map(|m| m.client_elapsed_ms).sum::<f64>();
+        let charged = metrics.iter().map(|m| m.charged_value_bytes.get()).sum::<u64>();
+        let rows = metrics.iter().map(|m| m.rows_decoded.get()).sum::<u64>();
+        eprintln!(
+            "channel-owner-cost product={:?} queries={} rows={rows} charged_bytes={charged} client_ms={elapsed:.3}",
+            fixture.native.flavor, capture.manifest.source_queries
+        );
     }
-    assert!(qualified_count > 0, "the monitoring account must produce a verified incident input");
+    let cap = CollectionBudget { max_queries: QUERIES - 1, ..budget() };
+    let stopped = capture::collect(&fixture, Login::Monitor, cap).await.manifest;
+    assert_eq!(stopped.status, CollectionStatus::Incomplete(CollectionStop::QueryLimit));
+    let named = stopped.description.and_then(|source| source.observation.snapshot_acquisition_context().cloned());
+    assert_eq!(named, None);
 }

@@ -15,6 +15,12 @@ fn locked(number: usize) -> String {
     format!("locked_{number:03}")
 }
 
+async fn in_the_database(fixture: &OwnedServer) -> support::Conn {
+    let mut session = fixture.control().await;
+    session.query_drop("USE culprit_smoke").await.unwrap();
+    session
+}
+
 /// What the read saw, and which tables it says it couldn't look at.
 async fn listed(fixture: &OwnedServer, captures: &mut OwnedCaptures, dataset: SnapshotDataset) -> Listed {
     let request = CollectionRequest {
@@ -51,7 +57,7 @@ impl Listed {
 #[ignore = "requires an owned server"]
 async fn a_change_that_holds_many_tables_costs_a_list_only_those_and_no_time() {
     let fixture = OwnedServer::open();
-    let mut control = fixture.control().await;
+    let mut control = in_the_database(&fixture).await;
     let version: String = control.query_first("SELECT VERSION()").await.unwrap().unwrap();
     let opens_each_table = version.contains("MariaDB");
     let columns = "(id INT AUTO_INCREMENT PRIMARY KEY, amount INT, KEY by_amount (amount))";
@@ -62,12 +68,12 @@ async fn a_change_that_holds_many_tables_costs_a_list_only_those_and_no_time() {
     control.query_drop("CREATE TABLE without_a_key (amount INT)").await.unwrap();
     // The server takes the tables of a change in the order of their names, and holds them until it has the last one.
     control.query_drop(format!("CREATE TABLE z_in_use {columns}")).await.unwrap();
-    let mut forgotten = fixture.control().await;
+    let mut forgotten = in_the_database(&fixture).await;
     forgotten.query_drop("BEGIN").await.unwrap();
     forgotten.query_drop("SELECT COUNT(*) FROM z_in_use").await.unwrap();
     let names = (0..LOCKED).map(locked).chain(["z_in_use".to_owned()]);
     let change = names.map(|name| format!("{name} TO {name}_old")).collect::<Vec<_>>().join(", ");
-    let mut migration = fixture.control().await;
+    let mut migration = in_the_database(&fixture).await;
     let renames = tokio::spawn(async move { migration.query_drop(format!("RENAME TABLE {change}")).await });
     let waits = Instant::now();
     let renaming: u64 = loop {

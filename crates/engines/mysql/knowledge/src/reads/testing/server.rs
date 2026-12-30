@@ -90,7 +90,7 @@ impl Server {
                     .into()
             }
             _ if sql == error_log::query() => self.failures(at),
-            _ if sql.starts_with("SHOW GLOBAL ") => self.variables(sql, at),
+            _ if sql.contains("SHOW GLOBAL ") => self.variables(sql, at),
             _ if sql == operations::replication_query(self.flavor(), self.version) => vec![self.channel()],
             _ if sql.contains(" AS purge_limit") => self.innodb_metrics(at),
             _ if sql.contains(" AS member_state") => self.members(at),
