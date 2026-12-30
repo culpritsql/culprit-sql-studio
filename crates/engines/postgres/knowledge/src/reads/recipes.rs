@@ -163,12 +163,7 @@ macro_rules! recipes {
 
 const PAGES: CollectionBudget = CollectionBudget::upper_limits();
 /// A short list that a schedule reads. On PostgreSQL 14 to 18 none of them took more than 0.3 s in all.
-const SHORT_LIST: CollectionBudget = CollectionBudget {
-    statement_timeout_ms: TELEMETRY.statement_timeout_ms,
-    total_timeout_ms: TELEMETRY.total_timeout_ms,
-    max_queries: 8,
-    ..PAGES
-};
+const SHORT_LIST: CollectionBudget = CollectionBudget { max_queries: 8, ..TELEMETRY };
 /// The row that says what the read covers, and as many holders as one answer can have.
 const CLEANUP: CollectionBudget =
     CollectionBudget { max_snapshot_rows: MAX_RETENTION_HOLDERS as u32 + 1, ..SHORT_LIST };

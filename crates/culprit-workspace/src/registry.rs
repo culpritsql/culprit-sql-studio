@@ -248,7 +248,7 @@ mod tests {
 
     /// The collector's configuration allows more than this, for long lists. No other read may take it.
     #[test]
-    fn only_a_long_list_of_tables_or_indexes_takes_more_than_an_ordinary_read() {
+    fn only_a_long_list_from_a_catalog_takes_more_than_an_ordinary_read() {
         use culprit_protocol::{CollectionBudget, recipes::RecipeAdmission};
         let ordinary = CollectionBudget::ordinary_read();
         let mut larger = Vec::new();
@@ -276,6 +276,8 @@ mod tests {
             "mysql.indexes",
             "mysql.tables",
             "postgres.indexes",
+            // It was measured with 20,001 rows on every release.
+            "postgres.sequences",
             "postgres.tables",
         ];
         assert_eq!(larger, lists);
