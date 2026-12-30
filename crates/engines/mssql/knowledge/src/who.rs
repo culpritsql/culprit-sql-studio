@@ -15,7 +15,10 @@ pub const MEMORY: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.mssql.memory"),
 };
 
-/// A request waits for its turn to compile.
+/// A request waits for its turn to compile. `sys.dm_exec_query_optimizer_memory_gateways` counts those who compile at each
+/// gateway and names none of them. `sys.dm_exec_requests` doesn't say who it is either: in 20 looks at a SQL Server 2022
+/// whose gateways were full, each of the 180 requests had a `plan_handle`, those that waited to compile too, and `status`,
+/// `command`, `wait_type` and a growing `cpu_time` fit a request that runs just as well.
 pub const COMPILING: Responsibility = Responsibility::OneOf {
     who: &[
         Suspect::Statement(StatementEvidence::MeasuredWork),
