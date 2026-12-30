@@ -1,4 +1,4 @@
-use super::recorded::{RECORDED, RECORDED_FOR_A_GUEST, recorded, row};
+use super::recorded::{RECORDED, RECORDED_FOR_A_GUEST, heads_asked_about, recorded, row};
 use super::*;
 use crate::request_work::mssql_request_statement_identity;
 use crate::session::scripted::{FakeRead, refusal};
@@ -8,11 +8,48 @@ use serde_json::{Value, json};
 
 const LOGIN: &str = "2026-12-25T14:05:09.9100000";
 
-/// Without this SQL Server expects thousands of heads and waits for query memory to sort them. That was measured, and no
-/// test without a server can see it.
+/// Whatever sorts or hashes waits for query memory in a memory incident. That was measured, and no test without a server
+/// can see the plan. These are the parts of the text that brought a sort back.
 #[test]
-fn sql_server_knows_that_the_list_of_heads_is_short() {
-    assert!(sql::query().contains(&format!("INSERT @head SELECT TOP({MAX_LOCK_HEADS}) n.value(")));
+fn nothing_in_the_statement_asks_for_query_memory() {
+    let sql = sql::query();
+    for sorts in [".nodes(", "ORDER BY", "GROUP BY", "DISTINCT", " UNION SELECT"] {
+        assert!(!sql.contains(sorts), "{sorts}");
+    }
+    assert!(sql.contains("FROM sys.dm_tran_locks l JOIN @head h ON h.session_id+0=l.request_session_id"));
+    let with_heads =
+        sql.split(';').filter(|statement| statement.contains("FROM @head h") || statement.contains("JOIN @head h"));
+    for statement in with_heads.filter(|statement| statement.contains(" JOIN ")) {
+        let hints = statement.rsplit_once("OPTION(").unwrap_or_else(|| panic!("{statement}")).1;
+        assert!(hints.contains("LOOP JOIN") && hints.contains("MAXDOP 1"), "{statement}");
+    }
+    for function in ["sys.dm_exec_sql_text(", "sys.dm_exec_input_buffer("] {
+        for before in sql.split(function).collect::<Vec<_>>().split_last().unwrap().1 {
+            assert!(
+                before.ends_with(" FROM ") && before.rsplit_once("APPLY ").unwrap().1.starts_with("(SELECT TOP(1) ")
+            );
+        }
+    }
+}
+
+/// SQL Server keeps one plan for one text and one list of types. Other types for each number of heads would mean another
+/// plan each time.
+#[tokio::test]
+async fn one_head_and_twelve_are_asked_about_with_the_same_types() {
+    let line = recorded("1c");
+    let kinds = async |sessions: i16| {
+        let heads = (57..57 + sessions).map(|session| head_of(session, &line).unwrap()).collect::<Vec<_>>();
+        let mut reader = FakeRead::new(vec![Ok(vec![])]);
+        lock_takers(&mut reader, &heads).await.unwrap();
+        assert_eq!(heads_asked_about(&reader.calls[0].parameters).len(), heads.len());
+        let is_number = |value: &SqlParameter| matches!(value, SqlParameter::Integer(_) | SqlParameter::NullInteger);
+        reader.calls[0].parameters.iter().map(is_number).collect::<Vec<_>>()
+    };
+    let (one, twelve) = (kinds(1).await, kinds(12).await);
+    assert_eq!(one, twelve);
+    let last = one.len();
+    let sql = sql::query();
+    assert!(sql.contains(&format!("@P{last})")) && !sql.contains(&format!("@P{}", last + 1)), "{last}");
 }
 
 const FROM_LOCKS: LockTaker = LockTaker::CurrentStatement(ShownBy::Locks);
@@ -414,26 +451,22 @@ async fn a_lock_counts_if_its_mode_is_known_to_be_in_the_way() {
 #[test]
 fn a_lock_is_named_as_the_server_lists_it() {
     let read = |resource: &str| {
-        let attributes = WantedLock::read("LCK_M_X", resource)?.attributes();
-        let wait = format!(" wait_type=\"LCK_M_X\" waits_for=\"{}\"", resource.trim());
-        Ok(attributes.strip_suffix(&wait).expect("the wait as the request has it").to_owned())
+        let lock = WantedLock::read("LCK_M_X", resource)?;
+        assert_eq!((lock.wait_type.as_str(), lock.resource.as_str()), ("LCK_M_X", resource.trim()));
+        assert_eq!(lock.database, 5);
+        Ok((lock.kind, lock.entity, lock.partition, lock.description))
     };
-    for (resource, attributes) in [
+    let rows = Some(72_057_594_047_234_048);
+    for (resource, kind, entity, partition, description) in [
         // SQL Server pads the text of some resources with spaces.
-        (
-            "KEY: 5:72057594047234048 (8194443284a0)     ",
-            r#" kind="KEY" database="5" entity="72057594047234048" description="(8194443284a0)""#,
-        ),
-        ("RID: 5:1:736:12", r#" kind="RID" database="5" description="1:736:12""#),
-        ("PAGE: 5:1:512", r#" kind="PAGE" database="5" description="1:512""#),
-        ("OBJECT: 5:1205579333:3", r#" kind="OBJECT" database="5" entity="1205579333" partition="3" description="""#),
-        (
-            "XACT: 5:1251:0 KEY: 5:72057594047234048 (8194443284a0)",
-            r#" kind="XACT" database="5" description="XACT: 5:1251:0""#,
-        ),
-        ("XACT: 5:1254:0 RID: 5:1:736:0", r#" kind="XACT" database="5" description="XACT: 5:1254:0""#),
+        ("KEY: 5:72057594047234048 (8194443284a0)     ", "KEY", rows, None, "(8194443284a0)"),
+        ("RID: 5:1:736:12", "RID", None, None, "1:736:12"),
+        ("PAGE: 5:1:512", "PAGE", None, None, "1:512"),
+        ("OBJECT: 5:1205579333:3", "OBJECT", Some(1_205_579_333), Some(3), ""),
+        ("XACT: 5:1251:0 KEY: 5:72057594047234048 (8194443284a0)", "XACT", None, None, "XACT: 5:1251:0"),
+        ("XACT: 5:1254:0 RID: 5:1:736:0", "XACT", None, None, "XACT: 5:1254:0"),
     ] {
-        assert_eq!(read(resource).as_deref(), Ok(attributes), "{resource}");
+        assert_eq!(read(resource), Ok((kind, entity, partition, description.into())), "{resource}");
     }
     let not_tried = |what| UnknownTaker::NotTried(what);
     for resource in [
@@ -474,11 +507,18 @@ async fn one_query_asks_about_all_heads_and_about_each_session_once() {
     assert!(answers[2..13].iter().all(|answer| *answer == FROM_LOCKS), "{answers:?}");
     assert_eq!(answers[13], LockTaker::Unknown(UnknownTaker::NotAsked), "one more than a read asks about");
     let [call] = &reader.calls[..] else { panic!("one query") };
-    let [SqlParameter::Text(xml), SqlParameter::Integer(250_000)] = &call.parameters[..] else { panic!("two inputs") };
-    assert_eq!(xml.matches("<head ").count(), MAX_LOCK_HEADS);
-    assert_eq!(xml.matches(" session=\"57\"").count(), 1);
-    let waits = " wait_type=\"LCK_M_X\" waits_for=\"KEY: 5:72057594047234048 (8194443284a0)\"";
-    assert_eq!(xml.matches(waits).count(), MAX_LOCK_HEADS, "{xml}");
+    assert_eq!(call.parameters[0], SqlParameter::Integer(250_000));
+    let asked = heads_asked_about(&call.parameters);
+    let sessions = asked.iter().map(|head| head["session_id"].clone()).collect::<Vec<_>>();
+    assert_eq!(sessions, (57..69).map(SqlParameter::Integer).collect::<Vec<_>>());
+    let text = |value: &str| SqlParameter::Text(value.into());
+    for head in &asked {
+        assert_eq!(*head["wait_type"], text("LCK_M_X"));
+        assert_eq!(*head["waits_for"], text("KEY: 5:72057594047234048 (8194443284a0)"));
+        assert_eq!((head["kind"], head["description"]), (&text("KEY"), &text("(8194443284a0)")));
+        assert_eq!((head["last_started"], head["partition_id"]), (&SqlParameter::NullText, &SqlParameter::NullInteger));
+        assert_eq!(*head["login_time"], text(LOGIN));
+    }
 
     let mut idle = FakeRead::new(vec![]);
     assert!(lock_takers(&mut idle, &[]).await.unwrap().takers.is_empty());

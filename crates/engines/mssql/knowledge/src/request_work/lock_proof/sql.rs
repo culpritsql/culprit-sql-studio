@@ -2,24 +2,59 @@
 use super::MAX_LOCK_HEADS;
 use crate::activity::locks::list::if_short_enough;
 use crate::activity::reads::visibility::{MISSING_RIGHT_ERRORS, SERVER_STATE};
+use crate::sql_parameter::SqlParameter::{self, NullInteger, NullText};
 
 pub fn query() -> String {
     TEMPLATE
-        .replace("{MOST}", &MAX_LOCK_HEADS.to_string())
+        .replace("{HEADS}", &heads())
         .replace("{LISTED}", &if_short_enough(LISTED))
         .replace("{SERVER_STATE}", SERVER_STATE)
         .replace("{MISSING_RIGHT_ERRORS}", MISSING_RIGHT_ERRORS)
         .replace("{NO_ACCESS_TO_DATABASE}", NO_ACCESS_TO_DATABASE)
 }
 
+/// The columns of @head: what each makes of its parameter, and the parameter of a head that isn't there.
+pub(super) const HEAD: [(&str, &str, SqlParameter); 18] = [
+    ("session_id", "{}", NullInteger),
+    ("ordinal", "{}", NullInteger),
+    ("login_time", "CONVERT(datetime2(7),{},126)", NullText),
+    ("request_id", "{}", NullInteger),
+    ("transaction_id", "{}", NullInteger),
+    ("handle", "CONVERT(varbinary(64),{},2)", NullText),
+    ("begins", "{}", NullInteger),
+    ("ends", "{}", NullInteger),
+    ("module_database", "{}", NullInteger),
+    ("module_id", "{}", NullInteger),
+    ("kind", "{}", NullText),
+    ("database_id", "{}", NullInteger),
+    ("entity_id", "{}", NullInteger),
+    ("partition_id", "{}", NullInteger),
+    ("description", "{}", NullText),
+    ("wait_type", "{}", NullText),
+    ("waits_for", "{}", NullText),
+    ("last_started", "CONVERT(datetime2(7),{},126)", NullText),
+];
+
+/// Reads the parameters behind the first one as rows of @head. There is always room for as many heads as one read asks
+/// about, so the text and its plan are the same for one head and for twelve.
+fn heads() -> String {
+    let parameter = |row: usize, column: usize| format!("@P{}", 2 + row * HEAD.len() + column);
+    let row = |row| format!("({})", (0..HEAD.len()).map(|column| parameter(row, column)).collect::<Vec<_>>().join(","));
+    let rows = (0..MAX_LOCK_HEADS).map(row).collect::<Vec<_>>().join(",\n  ");
+    let values = HEAD.iter().map(|(name, read, _)| read.replace("{}", &format!("v.{name}"))).collect::<Vec<_>>();
+    let names = HEAD.iter().map(|(name, ..)| *name).collect::<Vec<_>>();
+    format!("SELECT {}\n FROM(VALUES{rows}) v({})\n WHERE v.session_id IS NOT NULL", values.join(","), names.join(","))
+}
+
 /// The login isn't let into a database. Azure SQL Database can answer sys.dm_exec_input_buffer with an error about
 /// `master`, although the login may read everything else here.
 const NO_ACCESS_TO_DATABASE: &str = "916";
 
-/// The locks of all heads. The hints keep the list on the outer side.
+/// The locks of all heads. The hints keep the list on the outer side. SQL Server would sort it first, to find each lock's
+/// session in the order of its key in @head. It can't use that key for a sum, and it compares the few heads one by one.
 const LISTED: &str =
     "  INSERT @lock SELECT h.session_id,l.request_mode,l.request_status,l.request_owner_type,l.request_owner_id
-   FROM sys.dm_tran_locks l JOIN @head h ON h.session_id=l.request_session_id
+   FROM sys.dm_tran_locks l JOIN @head h ON h.session_id+0=l.request_session_id
    AND l.resource_type=h.kind AND l.resource_database_id=h.database_id AND l.resource_description=h.description
    AND (h.entity_id IS NULL OR l.resource_associated_entity_id=h.entity_id)
    AND (h.partition_id IS NULL OR l.resource_lock_partition=h.partition_id) OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1);";
@@ -46,32 +81,25 @@ const LISTED: &str =
 // the catalog. Triggers, functions and natively compiled code aren't there under the handle of a plan. In an elastic pool
 // the view belongs to the whole server, and most logins are refused.
 //
-// SQL Server doesn't know how few heads the XML has. It priced the list at 1,189 and wanted 2 MB of query memory to sort
-// it by its key. So in a memory incident this would have waited behind the victims. With TOP it expects no more than
-// one read asks about.
+// Nothing here may sort or hash. SQL Server reserves query memory for that, at least 1 MB, and in a memory incident the
+// read would wait for it behind the victims. So each head comes in parameters: SQL Server doesn't know how few rows an
+// XML text has. Each join is a loop from the heads outwards, a function gives one row, and the reader finds each head by
+// its ordinal. On SQL Server 2022 five statements had reserved up to 1,056 KB each, and none does in this form.
 //
 // Both catalog views run READ UNCOMMITTED, like every read. They then don't wait for somebody who alters the procedure.
 const TEMPLATE: &str = r#"
-DECLARE /* culprit */ @heads xml=CONVERT(xml,@P1),@most bigint=@P2,@held bigint,@clr int,@list varchar(10)='unknown';
+DECLARE /* culprit */ @most bigint=@P1,@held bigint,@clr int,@list varchar(10)='unknown';
 DECLARE @head table(session_id smallint PRIMARY KEY,ordinal int,login_time datetime2(7),request_id int,
  transaction_id bigint,handle varbinary(64),begins int,ends int,module_database int,module_id int,
  kind nvarchar(60),database_id int,entity_id bigint,partition_id int,description nvarchar(256),
  wait_type nvarchar(60),waits_for nvarchar(256),last_started datetime2(7));
-INSERT @head SELECT TOP({MOST}) n.value('@session[1]','smallint'),n.value('@ordinal[1]','int'),
- CONVERT(datetime2(7),n.value('@login[1]','varchar(40)'),126),n.value('@request[1]','int'),
- n.value('@transaction[1]','bigint'),CONVERT(varbinary(64),n.value('@handle[1]','varchar(128)'),2),
- n.value('@begin[1]','int'),n.value('@end[1]','int'),n.value('@module_database[1]','int'),n.value('@module[1]','int'),
- n.value('@kind[1]','nvarchar(60)'),n.value('@database[1]','int'),n.value('@entity[1]','bigint'),
- n.value('@partition[1]','int'),n.value('@description[1]','nvarchar(256)'),
- n.value('@wait_type[1]','nvarchar(60)'),n.value('@waits_for[1]','nvarchar(256)'),
- CONVERT(datetime2(7),n.value('@last_started[1]','varchar(40)'),126)
- FROM @heads.nodes('/heads/head') t(n);
+INSERT @head {HEADS};
 DECLARE @request table(session_id smallint PRIMARY KEY,command nvarchar(32),nest_level int,plan_handle varbinary(64));
 INSERT @request SELECT h.session_id,r.command,r.nest_level,r.plan_handle FROM @head h
  JOIN sys.dm_exec_sessions s ON s.session_id=h.session_id AND CONVERT(datetime2(7),s.login_time)=h.login_time
  JOIN sys.dm_exec_requests r ON r.session_id=h.session_id AND r.request_id=h.request_id
  AND r.transaction_id=h.transaction_id AND r.sql_handle=h.handle
- AND r.statement_start_offset=h.begins AND r.statement_end_offset=h.ends;
+ AND r.statement_start_offset=h.begins AND r.statement_end_offset=h.ends OPTION(MAXDOP 1,FORCE ORDER,LOOP JOIN);
 SELECT @clr=CONVERT(int,value_in_use) FROM sys.configurations WHERE name=N'clr enabled';
 DECLARE @lock table(session_id smallint,mode nvarchar(60),status nvarchar(60),owner nvarchar(60),owner_id bigint);
 BEGIN TRY
@@ -108,7 +136,7 @@ END CATCH;
 BEGIN TRY
  UPDATE f SET named_parameters=CASE WHEN x.text LIKE N'(@[^0-9]%' THEN 1 WHEN x.text IS NOT NULL THEN 0 END
   FROM @fact f JOIN @head h ON h.session_id=f.session_id JOIN @request r ON r.session_id=f.session_id
-  CROSS APPLY sys.dm_exec_sql_text(CASE WHEN r.nest_level=2 AND h.handle<0x03 THEN h.handle END) x
+  CROSS APPLY (SELECT TOP(1) q.text FROM sys.dm_exec_sql_text(CASE WHEN r.nest_level=2 AND h.handle<0x03 THEN h.handle END) q) x
   OPTION(MAXDOP 1,LOOP JOIN);
 END TRY
 BEGIN CATCH
@@ -130,8 +158,8 @@ BEGIN TRY
  UPDATE f SET event_type=b.event_type,sent_as_such=CASE WHEN x.text IS NOT NULL AND b.event_info IS NOT NULL THEN
   CASE WHEN CONVERT(varbinary(max),x.text)=CONVERT(varbinary(max),b.event_info) THEN 1 ELSE 0 END END
   FROM @fact f JOIN @head h ON h.session_id=f.session_id JOIN @request r ON r.session_id=f.session_id
-  OUTER APPLY sys.dm_exec_input_buffer(h.session_id,h.request_id) b
-  OUTER APPLY sys.dm_exec_sql_text(CASE WHEN r.nest_level>0 AND h.handle<0x03 THEN h.handle END) x
+  OUTER APPLY (SELECT TOP(1) i.event_type,i.event_info FROM sys.dm_exec_input_buffer(h.session_id,h.request_id) i) b
+  OUTER APPLY (SELECT TOP(1) q.text FROM sys.dm_exec_sql_text(CASE WHEN r.nest_level>0 AND h.handle<0x03 THEN h.handle END) q) x
   OPTION(MAXDOP 1,LOOP JOIN);
  SET @started='shown';
 END TRY
@@ -155,5 +183,5 @@ SELECT /* culprit */ h.ordinal,CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS 
  (SELECT l.mode,l.status,l.owner,CONVERT(varchar(20),l.owner_id) AS owner_id FROM @lock l
  WHERE l.session_id=h.session_id FOR JSON PATH) AS locks
  FROM @head h LEFT JOIN @request r ON r.session_id=h.session_id LEFT JOIN @fact f ON f.session_id=h.session_id
- LEFT JOIN @cursor c ON c.session_id=h.session_id ORDER BY h.ordinal OPTION(MAXDOP 1);
+ LEFT JOIN @cursor c ON c.session_id=h.session_id OPTION(MAXDOP 1,LOOP JOIN);
 "#;

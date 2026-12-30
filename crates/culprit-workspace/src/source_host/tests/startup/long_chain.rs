@@ -7,6 +7,7 @@ use super::scripted_server::{
 };
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::fixture::{details, running};
+use culprit_mssql::request_work::lock_proof::recorded::asks_about_heads;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
 use serde_json::json;
@@ -109,7 +110,7 @@ async fn an_incident_with_twenty_callers_names_the_statement_and_the_procedure()
     server.as_polled = as_polled;
     server.scripts = vec![
         Script { recipe: TEXTS, asks: |_, sql| sql.contains("AS last_handle"), answers: texts },
-        Script { recipe: LOCKS, asks: |_, sql| sql.contains("/heads/head"), answers: lock },
+        Script { recipe: LOCKS, asks: |_, sql| asks_about_heads(sql), answers: lock },
         Script { recipe: NAMES, asks: |_, sql| sql.contains("/locks/lock"), answers: name },
     ];
     let collector = Collector::new(vec![server]).await;

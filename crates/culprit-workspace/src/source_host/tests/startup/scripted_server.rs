@@ -346,7 +346,7 @@ impl Server {
             return rows;
         }
         let mut polled = self.chains.iter().filter(|chain| chain.seen_by < self.censuses);
-        if let Some(rows) = polled.next_back().and_then(|chain| chain.recalled(parameters, now)) {
+        if let Some(rows) = polled.next_back().and_then(|chain| chain.recalled(sql, parameters, now)) {
             return rows;
         }
         let deadlocks = self.deadlocks.as_deref();

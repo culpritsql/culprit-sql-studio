@@ -4,6 +4,9 @@ pub enum SqlParameter {
     Binary8([u8; 8]),
     Integer(i64),
     Text(String),
+    /// NULL. It has a type too, so a statement with such a value stays the same statement.
+    NullInteger,
+    NullText,
 }
 
 /// Embed a fixed, declaration-owned statement in a Unicode SQL literal. Parameters

@@ -11,7 +11,7 @@ use super::shard::{Accepted, minutes_before_an_hour_ends};
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_model::LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, Workers};
-use culprit_mssql::{row::Val, sql_parameter::SqlParameter};
+use culprit_mssql::{request_work::lock_proof::recorded::asks_about_heads, row::Val, sql_parameter::SqlParameter};
 use culprit_mssql_provider::native_test_support::scripted::{RecordedHours, ScriptError};
 use culprit_protocol::CollectionStatus;
 use std::{collections::BTreeMap, sync::Mutex};
@@ -41,7 +41,7 @@ fn scripts() -> Vec<Script> {
             asks: |_, sql| culprit_mssql::statement_texts::asks_for_client_text(sql),
             answers: no_answer,
         },
-        Script { recipe: BLOCKING, asks: |_, sql| sql.contains("/heads/head"), answers: no_answer },
+        Script { recipe: BLOCKING, asks: |_, sql| asks_about_heads(sql), answers: no_answer },
         Script { recipe: WORKERS, asks: |_, sql| sql.contains("worker_row_kind"), answers: no_answer },
         Script { recipe: MEMORY, asks: |_, sql| sql.contains("resource_grantee_count"), answers: no_answer },
     ]

@@ -640,6 +640,8 @@ fn parameter_values(parameters: &[Parameter]) -> Value {
                 Parameter::Integer(value) => json!({"integer":value.to_string()}),
                 Parameter::Text(value) => json!({"text":value}),
                 Parameter::Binary8(value) => json!({"binary8":crate::value::hex(value)}),
+                Parameter::NullInteger => json!({"integer":null}),
+                Parameter::NullText => json!({"text":null}),
             })
             .collect(),
     )

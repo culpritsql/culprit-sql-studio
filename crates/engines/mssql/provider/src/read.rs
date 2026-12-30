@@ -60,6 +60,8 @@ pub(crate) fn bind_parameter<'a>(query: &mut Query<'a>, parameter: &'a Parameter
         Parameter::Integer(value) => query.bind(*value),
         Parameter::Text(value) => query.bind(value.as_str()),
         Parameter::Binary8(value) => query.bind(value.as_slice()),
+        Parameter::NullInteger => query.bind(None::<i64>),
+        Parameter::NullText => query.bind(None::<&str>),
     }
 }
 

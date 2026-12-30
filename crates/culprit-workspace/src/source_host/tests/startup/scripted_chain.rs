@@ -8,6 +8,7 @@ use culprit_mssql::request_work::lock_proof::recorded;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// What a session does while others wait for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,9 +183,18 @@ impl Chain {
     }
 
     /// The answer about what the poll saw, if this is a question about it.
-    pub(super) fn recalled(&self, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
-        let Some(SqlParameter::Text(asked)) = parameters.first() else { return None };
+    pub(super) fn recalled(
+        &self,
+        sql: &str,
+        parameters: &[SqlParameter],
+        now: DateTime<Utc>,
+    ) -> Option<Vec<NativeRow>> {
         let read_at = text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string());
+        if recorded::asks_about_heads(sql) {
+            let heads = recorded::heads_asked_about(parameters);
+            return Some(heads.iter().map(|head| self.transaction_of(head, &read_at)).collect());
+        }
+        let Some(SqlParameter::Text(asked)) = parameters.first() else { return None };
         // A question says its own number. They don't have to come in that order.
         let numbered = |element: &str| {
             let start = format!("<{element} ");
@@ -196,8 +206,6 @@ impl Chain {
         };
         Some(if asked.starts_with("<texts>") {
             numbered("text").into_iter().map(|(wanted, ordinal)| self.text_of(&wanted, ordinal)).collect()
-        } else if asked.starts_with("<heads>") {
-            numbered("head").into_iter().map(|(head, ordinal)| self.transaction_of(&head, ordinal, &read_at)).collect()
         } else if asked.starts_with("<locks>") {
             let name = |ordinal| {
                 NativeRow::of(&[
@@ -238,9 +246,13 @@ impl Chain {
 
     /// As SQL Server 2025 answered in the recorded cases of `request_work::lock_proof`. These servers are databases in
     /// Azure, which show nobody but their owner how a request was started.
-    fn transaction_of(&self, head: &str, ordinal: i64, read_at: &Val) -> NativeRow {
-        let session = attribute(head, "session").and_then(|session| session.parse().ok());
-        let Some(member) = self.member(session.unwrap_or_else(|| panic!("{head}"))) else {
+    fn transaction_of(&self, head: &BTreeMap<&str, &SqlParameter>, read_at: &Val) -> NativeRow {
+        let number = |name: &str| match head[name] {
+            SqlParameter::Integer(number) => *number,
+            missing => panic!("{name} is {missing:?}"),
+        };
+        let ordinal = number("ordinal");
+        let Some(member) = self.member(number("session_id")) else {
             return not_visible(ordinal, read_at);
         };
         if let Some(answer) = self.played() {
