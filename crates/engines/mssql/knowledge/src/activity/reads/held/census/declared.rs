@@ -8,7 +8,7 @@ use crate::{
         IdentityDetail, held::telemetry::participants::census_budget, page_server_reads::Availability, query_memory,
         roster, sql,
     },
-    capture_recipes::{CaptureLimit, Reader, Selects},
+    capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
     local_source::Detail,
     platform,
     reads::{Cost, DeclaredRecipe, Hidden, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights},
@@ -30,6 +30,15 @@ pub(in crate::activity::reads::held) const TRANSACTIONS: PartWithRights = PartWi
     lacks: &[Lacking::Field("transaction"), Lacking::Field("transaction_age_ms"), Lacking::Field("scope")],
 };
 
+/// It has to answer during a shortage of any of these, so it adds to none. Measured where it shows its 1,000 sessions.
+const USES: Uses = Uses {
+    workers: AtMost(1),
+    data_reads: AtMost(0),
+    log_writes: AtMost(0),
+    memory_grants: AtMost(0),
+    at_high_cpu: None,
+};
+
 /// Everybody who is connected to one database, what they run and whom they wait for.
 pub struct DatabaseActivity;
 
@@ -44,7 +53,7 @@ impl DeclaredRecipe for DatabaseActivity {
         without_rights: WithoutRights::Refused,
         parts: &[TRANSACTIONS],
         limit: CaptureLimit::Source(census_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::Measured(USES),
         repeats: Repeats::AsForEveryEngine,
         builtin_safety: true,
         measured_profile: true,
@@ -73,7 +82,7 @@ impl DeclaredRecipe for InstanceActivity {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Source(census_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::Measured(USES),
         repeats: Repeats::AsForEveryEngine,
         builtin_safety: false,
         measured_profile: true,
