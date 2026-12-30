@@ -18,17 +18,20 @@ pub(super) fn statements(read: &Registration, server: &crate::probe::Probe) -> R
     let rows = read.limit.max_snapshot_rows;
     let visibility = server.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
     let window = Window::from_epoch_seconds(0.0, 1.0)?;
-    let requests = server.ash_requests;
-    Ok(vec![
+    let node = server.node.as_deref().and_then(|node| docdb::NodeId::parse(node).ok());
+    let waits = docdb::long_waits_sql(node.as_ref(), visibility, server.oid, &window, server.ash_requests, rows);
+    let mut statements = vec![
         docdb::database_counters_sql(server.oid),
         crate::probe::nodes_sql((rows as usize).min(super::resources::MAX_NODES)),
         docdb::clock_sql(),
         docdb::resources_sql(rows),
-        docdb::activity_sql(Population::Local(None), visibility, server.oid, &window, requests, rows).0,
+        docdb::activity_sql(Population::Local(None), visibility, server.oid, &window, rows).0,
         docdb::activity_bounds_sql(&window).0,
         docdb::terminations_sql(Population::Local(None), visibility, &window, rows)?.0,
         docdb::termination_bounds_sql(&window, visibility).0,
-    ])
+    ];
+    statements.extend(waits.map(|(sql, _)| sql));
+    Ok(statements)
 }
 
 pub struct OperationalCapture {

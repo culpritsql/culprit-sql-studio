@@ -3,7 +3,7 @@ use crate::probe::AshRequests;
 use crate::reads::{global, probe::Probe};
 use crate::{
     DocdbRead, YugabyteRow,
-    docdb::{NodeId, Population, Visibility, Window, activity_bounds_sql, activity_sql},
+    docdb::{NodeId, Population, Visibility, Window, activity_bounds_sql, activity_sql, long_waits_sql},
     operational::SampledWindow,
     storage_wait::RequestWaits,
 };
@@ -80,9 +80,7 @@ async fn read_history(
     let population = if probe.global { Population::Cluster } else { Population::Local(local_node.as_ref()) };
     let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
     let bounds = Window::from_epoch_seconds(start, end)?;
-    let requests = if include_requests { requests_of(probe) } else { AshRequests::Unknown };
-    let mut request_waits = RequestWaits::default();
-    let (sql, params) = activity_sql(population, visibility, probe.oid, &bounds, requests, limit as u32);
+    let (sql, params) = activity_sql(population, visibility, probe.oid, &bounds, limit as u32);
     let rows = session.query_array_rows(&sql, ArrayParameter::Text(params), limit + 1).await?;
     let truncated = rows.len() > limit;
     let rows = rows.into_iter().take(limit);
@@ -113,9 +111,6 @@ async fn read_history(
                 None
             }
         };
-        if let Some(query) = query.as_deref() {
-            request_waits.observe(query, &sample);
-        }
         first = first.into_iter().chain([sample.at.clone()]).min();
         last = last.max(Some(sample.at));
         let component = sample.component;
@@ -158,7 +153,22 @@ async fn read_history(
         (false, true, Some(oldest)) => Some(format::iso_from_epoch(oldest.epoch_seconds() + 1.0)),
         (false, false, _) => Some(format::iso_from_epoch(start)),
     };
-    let partial = partial || truncated;
+    let mut partial = partial || truncated;
+    let requests = if include_requests { requests_of(probe) } else { AshRequests::Unknown };
+    let waits = long_waits_sql(local_node.as_ref(), visibility, probe.oid, &bounds, requests, limit as u32);
+    let mut request_waits = RequestWaits::default();
+    if let Some((sql, params)) = waits {
+        let rows = session.query_array_rows(&sql, ArrayParameter::Text(params), limit + 1).await?;
+        partial |= rows.len() > limit;
+        for row in rows.iter().take(limit) {
+            match DocdbRead::ActivityHistory.decode(|name| row.value(name)) {
+                Ok(YugabyteRow::ActivityHistory(sample)) if sample.query.is_some() => {
+                    request_waits.observe(&sample.query.unwrap_or_default().to_string(), &sample);
+                }
+                _ => partial = true,
+            }
+        }
+    }
     let (bounds_sql, bounds_params) = activity_bounds_sql(&bounds);
     let window = session
         .query_array_rows(&bounds_sql, ArrayParameter::Text(bounds_params), 2)
@@ -329,6 +339,45 @@ mod tests {
             assert_eq!(reading.window.every_ms, expected);
             assert_eq!(reading.window.whole_from.is_some(), warns_with.is_none());
         }
+    }
+
+    /// The newest samples of a busy node cover a few seconds. A wait of five seconds was among them only by luck.
+    #[tokio::test]
+    async fn a_request_that_waited_long_is_found_although_the_history_has_no_room_for_its_samples() {
+        use crate::reads::fixture::{NODE, Reader, row};
+        const REQUEST: &str = "12345678-1111-2222-3333-444444444444";
+        let probe = Probe { node: Some(NODE.into()), ash_requests: AshRequests::WithSession, ..probe_fixture() };
+        let options = SnapshotOptions::default().with_window_minutes(1).unwrap();
+        let sample = |at, query, request| {
+            row(&[
+                ("at", Some(at)),
+                ("query", Some(query)),
+                ("node", Some(NODE)),
+                ("component", Some("YSQL")),
+                ("kind", Some("RPCWait")),
+                ("event", Some("TableWrite")),
+                ("weight", Some("1")),
+                ("root_request", request),
+                ("origin_node", Some(NODE)),
+                ("process", Some("4711")),
+            ])
+        };
+        let newest = vec![sample("2026-11-15T09:59:59Z", "7", None); 4];
+        let waited = ["2026-11-15T09:59:01Z", "2026-11-15T09:59:02Z", "2026-11-15T09:59:07Z"];
+        let waits = waited.map(|at| sample(at, "-42", Some(REQUEST))).to_vec();
+        let bounds = row(&[
+            ("start", Some("2026-11-15T09:59:00Z")),
+            ("end", Some("2026-11-15T10:00:00Z")),
+            ("all_stats", Some("t")),
+            ("sampled_every", Some("1000")),
+        ]);
+        let replies = [Ok(newest), Ok(waits), Ok(vec![bounds])];
+        let mut reader = Reader { replies: replies.into(), ..Reader::default() };
+        let reading = read_local_requests(&mut reader, &probe, &options, 3).await.unwrap();
+        assert!(reading.history.period.partial, "the history itself is cut");
+        let [wait] = reading.storage_waits.as_slice() else { panic!("{:?}", reading.storage_waits) };
+        assert_eq!(wait.identity.id.as_str(), REQUEST);
+        assert_eq!(wait.properties["last-sample"], waited[2]);
     }
 
     #[tokio::test]

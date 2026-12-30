@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 use ts_rs::TS;
 pub const YSQL_ASH_SOURCE: &str = "yb_active_session_history";
-const MIN_SAMPLE_SPAN_SECONDS: i64 = 5;
+pub(crate) const MIN_SAMPLE_SPAN_SECONDS: i64 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
@@ -68,7 +68,7 @@ pub struct YsqlStorageRequest {
 
 impl DeclaredCase for YsqlStorageRequest {
     const KIND: CaseKind<Self> = CaseKind {
-        opened_by: &[Opener::Read("yugabyte.operational", First::Sorted("sample_time DESC"))],
+        opened_by: &[Opener::Read("yugabyte.operational", First::Sorted("p.lasted DESC"))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Lasts(Duration::from_millis(BLOCKED_AFTER_MS as u64)),
         responsible: crate::who::STORAGE_WAIT,
