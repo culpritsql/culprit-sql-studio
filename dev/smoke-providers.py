@@ -317,15 +317,18 @@ class Commands:
 
     def run(self, args, *, input=None, env=None, timeout=COMMAND_BUDGET, check=True, echo=False,
             separate_stderr=False, cwd=ROOT):
-        process = subprocess.Popen(args, cwd=cwd, env={**os.environ, **(env or {})},
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT,
-                                   text=True, start_new_session=True)
-        started = time.monotonic()
+        process = None
         pending_input = input
         output = diagnostics = ""
         timed_out = False
         try:
+            # The command can work before Popen returns. An interrupt in between would leave it running.
+            with uninterrupted():
+                process = subprocess.Popen(args, cwd=cwd, env={**os.environ, **(env or {})},
+                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                           stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT,
+                                           text=True, start_new_session=True)
+            started = time.monotonic()
             while True:
                 remaining = timeout - (time.monotonic() - started)
                 if remaining <= 0:
@@ -345,10 +348,11 @@ class Commands:
                         current = f"; {tests[-1]}" if tests else ""
                         print(self.sanitized(f"  {args[0]} is still running ({int(elapsed)}s{current})"), flush=True)
         finally:
-            self.stop(process)
-            for stream in (process.stdin, process.stdout, process.stderr):
-                if stream is not None:
-                    stream.close()
+            if process is not None:
+                self.stop(process)
+                for stream in (process.stdin, process.stdout, process.stderr):
+                    if stream is not None:
+                        stream.close()
         if timed_out:
             error = TimeoutError(self.sanitized(f"{args[0]} exceeded its {timeout}s budget"))
             error.stdout, error.stderr = self.timeout_output(output), self.timeout_output(diagnostics)

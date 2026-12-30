@@ -1460,6 +1460,20 @@ time.sleep(60)
                     os.kill(pid, 0)
 
 
+    @unittest.skipUnless(os.name == "posix", "the Docker runner uses POSIX process groups")
+    def test_an_interrupt_while_a_command_starts_still_stops_it(self):
+        launched = []
+        def interrupted_start(*args, launch=smoke.subprocess.Popen, **kwargs):
+            launched.append(launch(*args, **kwargs))
+            smoke.signal.raise_signal(smoke.signal.SIGTERM)
+            return launched[0]
+        before = smoke.signal.signal(smoke.signal.SIGTERM, smoke.interrupted)
+        self.addCleanup(smoke.signal.signal, smoke.signal.SIGTERM, before)
+        with patch.object(smoke.subprocess, "Popen", interrupted_start), self.assertRaises(KeyboardInterrupt):
+            smoke.Commands([]).run([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(smoke.Commands.stop, launched[0])
+        self.assertIsNotNone(launched[0].returncode, "the command still runs")
+
     @unittest.skipUnless(os.name == "posix", "the existing supervisor uses POSIX process groups")
     def test_outer_termination_reaps_active_work_before_exact_owned_agent_cleanup(self):
         for foreign in (False, True):
@@ -1963,6 +1977,17 @@ def late():
 print(side_by_side([Group('late', 1, late, lambda: (events / 'early-removed').exists()), group('early')], 2))"""
         output, _ = self.start(body).communicate(timeout=60)
         self.assertRegex(output, r"early: passed (?s:.*)late: passed (?s:.*)\[\]\n$")
+
+    def test_a_command_in_a_removal_leaves_a_signal_to_its_end(self):
+        output, diagnostics = self.start("""
+import signal
+with uninterrupted():
+    with uninterrupted():
+        signal.raise_signal(signal.SIGINT)
+    print("removed")
+print("goes on")""").communicate(timeout=30)
+        self.assertEqual(output, "removed\n")
+        self.assertIn("KeyboardInterrupt", diagnostics)
 
     def test_signals_stop_every_group_once_and_nothing_new_starts(self):
         process = self.start("side_by_side([group('works', seconds=60), group('cleans'), group('next')], 2)")
