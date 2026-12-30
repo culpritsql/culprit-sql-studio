@@ -61,9 +61,9 @@ one-engine-questions = 0
 # - SqlLintContribution: the grammar of ALTER TABLE. GenericDecl: only SQL Server has sections of labels and values.
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
 one-engine-settings = 174
-# Kinds of incidents that only one engine has and that no test causes in a running collector. `without_a_proof.rs` lists
-# them, each with the reason. A new kind comes with its proof.
-unproven-incidents = 72
+# Kinds of incidents that no test causes in a running collector with the schedule of a user who configures nothing.
+# `without_a_proof.rs` lists them, each with the reason. A new kind comes with its proof.
+unproven-incidents = 63
 # Kinds of incidents that no read of the standard schedule opens. `not_scheduled.rs` lists them, each with the read and the
 # reason. A new kind comes with a read that runs by itself. Two of them no read opens at all: a deadlock and a logged
 # failure of YugabyteDB.

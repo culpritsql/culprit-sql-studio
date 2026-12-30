@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use tokio::time::{Duration, Instant};
 
 const SLOW: i64 = 42;
-const PROFILE: &str = "mssql.current-execution-profile";
+pub(super) const PROFILE: &str = "mssql.current-execution-profile";
 const LONG_RUNNING: &str = "Long-running request";
 const NO_AVERAGE: &str = "SQL Server hasn’t recorded a finished run of this plan yet.";
 
@@ -29,7 +29,8 @@ fn plan(origin: &[(&str, Val)]) -> NativeRow {
     plan_of(SLOW, origin)
 }
 
-fn plan_of(statement: i64, origin: &[(&str, Val)]) -> NativeRow {
+/// The plan of the statement that has the number of its session as its hash.
+pub(super) fn plan_of(statement: i64, origin: &[(&str, Val)]) -> NativeRow {
     let hash = format!("{statement:016X}");
     let xml = profile::XML.replace("0123456789ABCDEF", &hash);
     let request = census_row(SLOW, Some(0), "Running");
@@ -44,7 +45,7 @@ fn plan_of(statement: i64, origin: &[(&str, Val)]) -> NativeRow {
     with(&with(&profile::cache("", 4), &own), origin)
 }
 
-fn progress(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
+pub(super) fn progress(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     let (session, point) = running(server, parameters, now).unwrap();
     let request = server.found(session, now).unwrap();
     let worker = |task| with(&profile::task("", task), &columns(&request));
@@ -63,7 +64,7 @@ fn progress(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) ->
     ]
 }
 
-const PROFILES: fn(&str, &str) -> bool =
+pub(super) const PROFILES: fn(&str, &str) -> bool =
     |before, sql| sql.contains("work_elapsed_ms") && after_the_counters_of_requests(before);
 
 /// The request gets its live numbers while it runs, and they stay with the incident when it has ended.

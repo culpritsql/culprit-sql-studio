@@ -79,7 +79,7 @@ pub(super) fn columns(row: &NativeRow) -> Vec<(&str, Val)> {
 pub(super) fn running(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<(i64, NativeRow)> {
     let [SqlParameter::Text(selected)] = parameters else { panic!("{parameters:?}") };
     let session = selected.split("session=\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
-    let request = server.found(session, now)?;
+    let request = server.found(session, now).or_else(|| server.of_the_chain(session, now))?;
     let mut point =
         columns(&current_work::point("")).into_iter().map(|(name, value)| (name.to_owned(), value)).collect::<Vec<_>>();
     for (checked, own) in [

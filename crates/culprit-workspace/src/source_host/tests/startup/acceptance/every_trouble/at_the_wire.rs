@@ -1,0 +1,261 @@
+//! The troubles that only one engine has, each at a server that speaks the engine's own protocol. So the engine's driver
+//! and its whole reader run, and only the server is made up. The engine's package says what the server answers. Nothing
+//! here knows an engine.
+use super::*;
+use crate::{ProviderRegistration, evidence::EvidenceService, source_host::tests::product_read};
+use chrono::{DateTime, TimeDelta, Utc};
+use culprit_protocol::{
+    CollectionSubject,
+    connection::{AuthKind, ConnectionSpec},
+};
+use culprit_read::scripted_trouble::{Loopback, Moment, Trouble, UnknownStatements};
+use std::iter;
+
+/// Reads that are approved, and that the scripted server doesn't answer in a running collector yet. So their tests prove
+/// nothing, and `WITHOUT_A_PROOF` has their kinds.
+const NOT_ANSWERED: &[&str] = &["mysql.group-replication"];
+
+/// Those whose read the collector of a user asks. The others wait for an approval, and `WITHOUT_A_PROOF` has them.
+pub(super) fn asked(engine: &EngineId, troubles: Vec<Trouble>) -> impl Iterator<Item = Trouble> {
+    let is_caused = |read| is_asked_by_itself(engine, read) && !NOT_ANSWERED.contains(&read);
+    troubles.into_iter().filter(move |trouble| is_caused(trouble.shown_by))
+}
+
+/// One test for each kind. So each is right or wrong by itself, and they run beside each other.
+macro_rules! each_alone {
+    ($($test:ident: $engine:ident, $kind:literal, $shown_by:literal;)+) => {
+        $(
+            #[tokio::test(start_paused = true)]
+            async fn $test() {
+                is_told($engine, $kind, $shown_by).await;
+            }
+        )+
+
+        const TESTED: &[(EngineId, &str, &str)] = &[$(($engine, $kind, $shown_by)),+];
+    };
+}
+
+each_alone! {
+    postgresql_client_wait: POSTGRES, "ClientWait", "postgres.activity";
+    postgresql_long_request: POSTGRES, "LongRequest", "postgres.activity";
+    postgresql_transaction_metadata_wait: POSTGRES, "TransactionMetadataWait", "postgres.activity";
+    postgresql_slot_lost: POSTGRES, "SlotLost", "postgres.replication";
+    postgresql_cleanup_horizon: POSTGRES, "PostgresCleanupHorizon", "postgres.cleanup";
+    postgresql_replication_errors: POSTGRES, "PostgresReplicationErrors", "postgres.operational";
+    postgresql_checksum_failure: POSTGRES, "ChecksumFailure", "postgres.operational";
+    postgresql_sequence_boundary: POSTGRES, "SequenceBoundary", "postgres.sequences";
+    postgresql_archive_failure: POSTGRES, "ArchiveFailure", "postgres.instance-operational";
+    timescaledb_materialization_late: POSTGRES, "TimescaleMaterializationLate", "postgres.timescale-jobs";
+    timescaledb_job_failed: POSTGRES, "TimescaleJobFailed", "postgres.timescale-jobs";
+    mysql_channel_stopped: MYSQL, "ChannelStopped", "mysql.replication";
+    mysql_digest_regression: MYSQL, "MysqlDigestRegression", "mysql.statement-counters";
+    mysql_heavy_statement: MYSQL, "HeavyStatement", "mysql.statement-counters";
+    mysql_failing_statement: MYSQL, "FailingStatement", "mysql.statement-counters";
+    mysql_logged_failure: MYSQL, "LoggedFailure", "mysql.native-failures";
+    mysql_connection_refusals: MYSQL, "ConnectionRefusals", "mysql.operational";
+    mysql_purge_backlog: MYSQL, "InnodbPurgeBacklog", "mysql.operational";
+    mysql_innodb_waits: MYSQL, "InnodbWaits", "mysql.operational";
+    mysql_auto_increment_boundary: MYSQL, "AutoIncrementBoundary", "mysql.sequences";
+    mysql_group_member_unreachable: MYSQL, "GroupMemberUnreachable", "mysql.group-replication";
+    mysql_group_member_error: MYSQL, "GroupMemberError", "mysql.group-replication";
+    mysql_group_member_gone: MYSQL, "GroupMemberGone", "mysql.group-replication";
+    mysql_group_member_change: MYSQL, "ReplicationMemberChange", "mysql.group-replication";
+    mariadb_galera_member_change: MYSQL, "ReplicationMemberChange", "mariadb.galera";
+    mariadb_galera_non_primary: MYSQL, "GaleraNonPrimary", "mariadb.galera";
+    mariadb_galera_disconnected: MYSQL, "GaleraDisconnected", "mariadb.galera";
+    mariadb_thread_pool_stalled: MYSQL, "ThreadPoolGroupStalled", "mariadb.thread-pool";
+    yugabytedb_client_wait: YUGABYTE, "ClientWait", "yugabyte.activity";
+    yugabytedb_storage_wait: YUGABYTE, "YsqlStorageWait", "yugabyte.operational";
+    yugabytedb_memory_limit: YUGABYTE, "TserverMemoryLimit", "yugabyte.operational";
+    yugabytedb_temp_file_limit: YUGABYTE, "TempFileLimit", "yugabyte.operational";
+    yugabytedb_termination: YUGABYTE, "YsqlTermination", "yugabyte.operational";
+}
+
+#[test]
+fn each_trouble_of_a_scripted_server_has_a_test() {
+    let caused = AT_THE_WIRE.iter().flat_map(|(engine, troubles)| {
+        troubles().into_iter().map(move |trouble| (engine.clone(), trouble.kind, trouble.shown_by))
+    });
+    let (mut caused, mut tested) = (caused.collect::<Vec<_>>(), TESTED.to_vec());
+    caused.sort();
+    tested.sort();
+    assert_eq!(tested, caused);
+}
+
+async fn is_told(engine: EngineId, kind: &str, shown_by: &str) {
+    if waits_for_its_approval(&engine, shown_by) || NOT_ANSWERED.contains(&shown_by) {
+        return;
+    }
+    let (_, troubles) = AT_THE_WIRE.iter().find(|(one, _)| *one == engine).unwrap();
+    let trouble = troubles().into_iter().find(|trouble| (trouble.kind, trouble.shown_by) == (kind, shown_by));
+    let problems = problems_of(&engine, trouble.unwrap()).await;
+    assert!(problems.is_empty(), "{}", problems.join("\n\n"));
+}
+
+/// So long the collector runs before the first whole hour, so that it reads that one from its beginning.
+const BEFORE_THE_HOUR: i64 = 10;
+
+async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
+    let Trouble { kind, shown_by, subject, options, title, who, left_out, asks, stages, start: starts } = trouble;
+    // What a statement does is judged by the hours of the clock, so the time of day of a test may not matter.
+    let start = shard::minutes_before_an_hour_ends(BEFORE_THE_HOUR).await - TimeDelta::minutes(BEFORE_THE_HOUR);
+    let [nearly, lasts, _] = stages;
+    let (lasts_from, over_from) = (start + nearly, start + nearly + lasts);
+    let server = starts(Arc::new(move || Moment { now: clock::now(), lasts_from, over_from })).await;
+    let connection = connection(kind, shown_by);
+    let (unknown, hours) = (server.unknown.clone(), (stages.iter().sum::<Duration>().as_secs() / 3_600) as i64 + 1);
+    let told = Told { connection, shown_by, subject, title, who, left_out, asks, unknown, hours };
+    let own = told.connection.as_str();
+    let beside = told.database_beside();
+    let databases: Vec<_> = iter::once((own, own)).chain(beside.as_deref().map(|beside| (beside, own))).collect();
+    let mut collector = Collector::at_servers(&databases, dialling(engine, server.port)).await;
+    let workspace = collector.runtime.host(&collector.config.workspace);
+    collector.config.source_credentials.clear();
+    for target in &mut collector.config.inventory.targets {
+        let mut stored = workspace.store.get(&target.connection).unwrap();
+        (stored.engine, stored.host) = (engine.clone(), host(own));
+        (stored.auth, stored.user) = (AuthKind::PASSWORD, Some("monitor".into()));
+        stored.password_env = Some("PATH".into());
+        stored.options = options.iter().map(|(name, value)| ((*name).into(), value.clone())).collect();
+        workspace.store.put(&target.connection, stored).unwrap();
+        if target.connection == own {
+            target.subject = told.subject.clone();
+        }
+    }
+    collector.has_the_schedule_of_a_user();
+    let log = Samples::with_all_incomplete();
+    let time = tokio::time::sleep(stages.iter().sum());
+    shard::during(&collector.runtime, &collector.config, &log, time).await;
+    shard::everything_is_delivered(&collector.runtime, &collector.config, &log).await;
+    drop(server);
+    let (reader, mut problems) = (collector.reader().await, log.all_incomplete());
+    problems.extend(told.problems(&reader, &log, lasts_from).await);
+    problems
+}
+
+/// Two products of one engine can have the same kind of trouble, each seen by a read of its own.
+fn connection(kind: &str, shown_by: &str) -> String {
+    format!("{kind}-{}", shown_by.replace('.', "-"))
+}
+
+/// No such host exists, so nothing leaves this machine.
+fn host(connection: &str) -> String {
+    format!("{}.invalid", connection.to_ascii_lowercase())
+}
+
+/// The installed engine with all its reads. Its driver dials the server of this test.
+fn dialling(engine: &EngineId, port: u16) -> ProviderRegistration {
+    let declared = registry::declared(engine).unwrap();
+    let (open, engine) = (declared.open, engine.clone());
+    let factory = move |spec: &ConnectionSpec, context: crate::ProviderReadContext| {
+        let owner = registry::driver_owner(spec, &context, engine.clone())?;
+        let transport = Some(Arc::new(Loopback(port)) as _);
+        let dialled = ConnectionSpec { transport, ..spec.copy_with_credentials() };
+        open(&dialled, owner, context)
+    };
+    ProviderRegistration::declared_with(declared, Arc::new(factory)).unwrap()
+}
+
+struct Told {
+    connection: String,
+    shown_by: &'static str,
+    subject: CollectionSubject,
+    title: &'static str,
+    who: &'static [&'static str],
+    left_out: Option<&'static str>,
+    asks: &'static [&'static str],
+    unknown: UnknownStatements,
+    /// How far back to look for it, so that nothing of the test is left out.
+    hours: i64,
+}
+
+/// What a person reads about an incident.
+struct Read {
+    title: String,
+    began: DateTime<Utc>,
+    is_open: bool,
+    /// What it says itself. A finding beside it can say more.
+    says: String,
+}
+
+impl Told {
+    /// What is wrong with it, or nothing.
+    async fn problems(&self, reader: &EvidenceService, log: &Samples, lasts_from: DateTime<Utc>) -> Vec<String> {
+        let mut problems = vec![];
+        for sql in self.unknown.all() {
+            problems.push(format!("nobody has said what the server answers to this:\n{sql}"));
+        }
+        for recipe in self.asks.iter().chain([&self.shown_by]) {
+            if log.ended(&self.connection, |ended| ended == *recipe) == 0 {
+                problems.push(format!("nobody asks {recipe}"));
+            }
+        }
+        let read = match self.read(reader, &self.connection).await {
+            Ok(read) => read,
+            Err(others) => {
+                problems.push(format!("not one incident, but these:\n{others}"));
+                return problems;
+            }
+        };
+        if !read.title.starts_with(self.title) {
+            problems.push(format!("its title is {:?}", read.title));
+        }
+        // No title here has a value from a table or a statement.
+        if ["?", culprit_model::REDACTED_PLACEHOLDER].iter().any(|hidden| read.title.contains(hidden)) {
+            problems.push(format!("its title hides something: {:?}", read.title));
+        }
+        if read.began < lasts_from {
+            problems.push(format!("it opened at {}, and its limit was passed at {lasts_from}", read.began));
+        }
+        if read.is_open {
+            problems.push("it is still open".into());
+        }
+        for who in self.who.iter().filter(|who| !read.says.contains(**who)) {
+            problems.push(format!("nobody reads {who:?} here:\n{}", read.says));
+        }
+        if let Some(said) = self.left_out.filter(|left_out| read.says.contains(left_out)) {
+            problems.push(format!("it says {said:?} now, so its trouble shouldn't have that as left out"));
+        }
+        problems.extend(self.not_found(reader, &self.connection, read.began).await);
+        if let Some(database) = self.database_beside() {
+            if let Err(others) = self.read(reader, &database).await {
+                problems.push(format!("whoever opens a database of the server reads this:\n{others}"));
+            }
+            problems.extend(self.not_found(reader, &database, read.began).await);
+        }
+        problems
+    }
+
+    /// A trouble of a whole server also concerns each of its databases, and this connection reads one.
+    fn database_beside(&self) -> Option<String> {
+        matches!(self.subject, CollectionSubject::Shared { .. }).then(|| format!("{}-database", self.connection))
+    }
+
+    /// Each way to look an incident up that doesn't lead to this one.
+    async fn not_found(&self, reader: &EvidenceService, connection: &str, around: DateTime<Utc>) -> Vec<String> {
+        let found = product_read::looked_up(reader, connection, around).await.into_iter();
+        let wrong = found.filter_map(|(way, report)| {
+            let report = match report {
+                Ok(report) => report,
+                Err(error) => return Some(format!("whoever looks {connection} up {way} gets the error {error}")),
+            };
+            // A lookup has every revision of an incident.
+            let found = report.incidents.iter().map(|incident| &incident.entry);
+            let incidents: BTreeSet<_> = found.clone().map(|entry| &entry.episode_id).collect();
+            let is_it = incidents.len() == 1 && found.clone().all(|entry| entry.title.as_str().starts_with(self.title));
+            let titles: BTreeSet<_> = found.map(|entry| entry.title.as_str()).collect();
+            (!is_it).then(|| format!("whoever looks {connection} up {way} finds {incidents:?} with {titles:?}"))
+        });
+        wrong.collect()
+    }
+
+    async fn read(&self, reader: &EvidenceService, connection: &str) -> Result<Read, String> {
+        let pages = product_read::told_about(reader, connection, self.hours).await;
+        let mut incidents = answers(&pages);
+        incidents.retain(|answer| answer.kind == DerivedAnswerKind::Incident);
+        let [answer] = incidents[..] else { return Err(list(&pages)) };
+        let says = product_read::all_said(&pages, answer);
+        let (title, began) = (answer.title.clone(), answer.seen_from.datetime());
+        Ok(Read { title, began, is_open: answer.is_open, says })
+    }
+}

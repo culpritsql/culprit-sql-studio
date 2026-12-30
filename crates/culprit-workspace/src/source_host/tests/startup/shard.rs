@@ -20,8 +20,7 @@ use culprit_evidence::delivery::{
     sign_in::SignIn,
 };
 use culprit_model::{
-    Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, UnplacedAnswer,
-    coverage::{HiddenStart, StateSourceCoverage},
+    Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::StateSourceCoverage,
     native_counters::NativeCounterSample,
 };
 use culprit_mssql::dataset::MssqlDataset;
@@ -406,9 +405,9 @@ type Recorded = (CollectionDescription, Vec<TelemetryRecord>);
 /// What a read that found nothing names as its source. An analysis refuses a cleanup read with one that SQL Server doesn't
 /// declare for it.
 /// The source and the rows of a read that nobody has recorded. It finds nothing, but SQL Server always counts its plans.
-fn unrecorded(dataset: SnapshotDataset) -> (String, Vec<TelemetryRecord>) {
+fn unrecorded(dataset: SnapshotDataset) -> (&'static str, Vec<TelemetryRecord>) {
     match dataset {
-        SnapshotDataset::Cleanup => (culprit_mssql::sources::OPEN_TRANSACTIONS.name.into(), vec![]),
+        SnapshotDataset::Cleanup => (culprit_mssql::sources::OPEN_TRANSACTIONS.name, vec![]),
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PlanCacheSummary)) => {
             let source = culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id;
             let healthy = PlanCacheSummary {
@@ -427,9 +426,9 @@ fn unrecorded(dataset: SnapshotDataset) -> (String, Vec<TelemetryRecord>) {
                     culprit_core::ObservationBody::CounterSample(sample),
                 ))
             };
-            (source.into(), healthy.counters().map(row).into())
+            (source, healthy.counters().map(row).into())
         }
-        _ => ("fixture".into(), vec![]),
+        _ => ("fixture", vec![]),
     }
 }
 
@@ -444,29 +443,12 @@ fn one_instance() -> SourcePartition {
     SourcePartition::InstanceLocal { member: Some(member), epoch: Some("fixture-start".into()) }
 }
 
-/// The copy of an Azure database that takes its writes. Nobody may see when its server was started.
-fn writable_copy(created_as: &str) -> SourcePartition {
-    let member = SharedResourceIdentity {
-        engine: engine_ids::MSSQL,
-        kind: SharedResourceKind::Node,
-        namespace: NativeIdentity::new(created_as).qualified("kind", "azure-sql-logical-database"),
-        native: NativeIdentity::new("READ_WRITE").qualified("kind", "azure-sql-database-compute"),
-    };
-    SourcePartition::InstanceLocal { member: Some(member), epoch: None }
-}
-
 /// What the databases answer.
 pub(super) struct Reads {
     activity: Recorded,
     /// One recorded read of every SQL Server dataset that needs no other read first.
     snapshots: Vec<(SnapshotDataset, Recorded)>,
-    /// What each read of this dataset shows, by its time.
-    shown: Option<(SnapshotDataset, Shown)>,
-    /// What the server says instead of its start. `None` if it shows it.
-    hidden_start: Option<HiddenStart>,
 }
-
-pub(super) type Shown = Box<dyn Fn(chrono::DateTime<chrono::Utc>) -> culprit_core::Observation + Send + Sync>;
 
 impl Reads {
     pub(super) fn recorded() -> Self {
@@ -492,21 +474,7 @@ impl Reads {
             }
         }
         let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
-        Self { activity: (fixture.source, replica_activity_original().1), snapshots, shown: None, hidden_start: None }
-    }
-
-    /// The same databases, and their login may not see when the server was started.
-    pub(super) fn hiding_the_start(mut self) -> Self {
-        let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
-        self.hidden_start = Some(HiddenStart { answer, ran_since: None });
-        self
-    }
-
-    /// The same databases, and every read of this dataset has this one row.
-    pub(super) fn showing(mut self, dataset: SnapshotDataset, row: Shown) -> Self {
-        self.snapshots.retain(|(known, _)| *known != dataset);
-        self.shown = Some((dataset, row));
-        self
+        Self { activity: (fixture.source, replica_activity_original().1), snapshots }
     }
 
     /// The same databases while nobody uses them.
@@ -590,25 +558,17 @@ impl Reads {
                 match self.snapshots.iter().find(|(known, _)| known == dataset) {
                     Some((_, recorded)) => (source, rows) = recorded.clone(),
                     None => {
-                        let shown = self.shown.iter().find(|(shown, _)| shown == dataset);
-                        let (found_in, found) = match shown.map(|(_, row)| row(now)) {
-                            Some(row) => (row.source.to_string(), vec![TelemetryRecord::Operational(row)]),
-                            None => unrecorded(*dataset),
-                        };
+                        let (found_in, found) = unrecorded(*dataset);
                         rows = found;
-                        let coverage = StateSourceCoverage::collected(found_in, rows.len() as u32);
                         let snapshot = StateSnapshotDescription {
                             dataset: *dataset,
                             observed_from: at(1),
                             observed_until: at(0),
                             records: rows.len() as u32,
-                            sources: vec![coverage.with_hidden_start(self.hidden_start.clone())],
+                            sources: vec![StateSourceCoverage::collected(found_in.into(), rows.len() as u32)],
                         };
-                        source.observation = if shown.is_some() || *dataset == SnapshotDataset::Cleanup {
-                            source.partition = match &self.hidden_start {
-                                Some(_) => writable_copy(&format!("created-as-{database}")),
-                                None => one_instance(),
-                            };
+                        source.observation = if *dataset == SnapshotDataset::Cleanup {
+                            source.partition = one_instance();
                             SourceObservation::local_resource(snapshot, true)
                         } else {
                             SourceObservation::plain_snapshot(snapshot)
@@ -678,6 +638,10 @@ pub(super) fn runtime(
 pub(super) trait Accepted: ServiceReporter {
     /// How many complete samples of a database there have been.
     fn accepted(&self, database: &str) -> usize;
+    /// Which reads weren't complete, and why.
+    fn incomplete(&self) -> Vec<String> {
+        vec![]
+    }
 }
 
 /// What the queue still has, and who still needs it.
@@ -745,8 +709,8 @@ pub(super) async fn during_at_most<T>(
 ) -> T {
     let accepted = || config.inventory.targets.iter().map(|target| log.accepted(&target.id)).collect::<Vec<_>>();
     let (cancellation, before) = (CancellationToken::new(), accepted());
-    let log = EveryAnalysis { log, shutdown: &cancellation };
-    let run = runtime.run(config, SourceMode::Collect, &cancellation, None, &log);
+    let analyses = EveryAnalysis { log, shutdown: &cancellation };
+    let run = runtime.run(config, SourceMode::Collect, &cancellation, None, &analyses);
     tokio::pin!(run);
     let result = tokio::select! {
         biased;
@@ -758,7 +722,8 @@ pub(super) async fn during_at_most<T>(
     run.await.unwrap();
     let after = accepted();
     let every = before.iter().zip(&after).all(|(before, after)| after > before);
-    assert!(every, "a database had no complete sample in this run: {before:?}, then {after:?}");
+    let why = || log.incomplete().join("\n");
+    assert!(every, "a database had no complete sample in this run: {before:?}, then {after:?}\n{}", why());
     result
 }
 
@@ -867,6 +832,9 @@ pub(super) struct Samples {
     pub(super) full: Mutex<Vec<OutboxProblem>>,
     /// The refused follow-ups, for a test whose login lacks a right. Without a list, every sample has to be complete.
     pub(super) missing_rights: Mutex<Option<Vec<RefusedQuestion>>>,
+    /// The first time that each read didn't get everything, for a test that says all of them at its end. Without this
+    /// list, the first one ends the test.
+    incomplete: Mutex<Option<BTreeMap<String, String>>>,
 }
 
 /// A question that a server refused because the login lacks a right.
@@ -891,13 +859,19 @@ impl ServiceReporter for Samples {
             rights.push(RefusedQuestion { recipe, says, known: refused.missing_right.clone() });
             return Ok(());
         }
-        assert_eq!(event.status, CollectionStatus::Complete, "{event:?}");
+        if !self.is_complete(event) {
+            return Ok(());
+        }
         let sample = (Instant::now(), event.capture.as_ref().unwrap().observation_id.clone());
         self.taken.lock().unwrap().entry(event.connection.clone()).or_default().push(sample);
         Ok(())
     }
     fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
-        panic!("collection has to wait: {notice:?}")
+        let Some(incomplete) = &mut *self.incomplete.lock().unwrap() else {
+            panic!("collection has to wait: {notice:?}")
+        };
+        incomplete.entry("collection has to wait".into()).or_insert_with(|| format!("{notice:?}"));
+        Ok(())
     }
     fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
         self.refused.lock().unwrap().push((connection.into(), refusal.clone(), samples));
@@ -925,9 +899,41 @@ impl Accepted for Samples {
     fn accepted(&self, database: &str) -> usize {
         self.taken.lock().unwrap().get(database).map_or(0, Vec::len)
     }
+    fn incomplete(&self) -> Vec<String> {
+        let incomplete = self.incomplete.lock().unwrap();
+        incomplete.iter().flatten().map(|(read, why)| format!("{read}, {why}")).collect()
+    }
 }
 
 impl Samples {
+    pub(super) fn with_all_incomplete() -> Self {
+        Self { incomplete: Mutex::new(Some(BTreeMap::new())), ..Self::default() }
+    }
+
+    pub(super) fn is_complete(&self, event: &FleetCollectionEvent) -> bool {
+        let is_complete = event.status == CollectionStatus::Complete;
+        let refusal = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.refusal.as_ref());
+        match (&mut *self.incomplete.lock().unwrap(), &mut *self.missing_rights.lock().unwrap(), refusal) {
+            // A report that the login can't have at all. The test says which right that may be.
+            (Some(_), Some(rights), Some(refusal)) if !is_complete => {
+                let (recipe, says) = (event.schedule.clone(), refusal.message().render());
+                rights.push(RefusedQuestion { recipe, says, known: None });
+            }
+            (Some(incomplete), ..) if !is_complete => {
+                let read = format!("{} of {}: {:?}", event.schedule, event.connection, event.status);
+                incomplete.entry(read).or_insert_with(|| format!("{:?}", event.diagnostic));
+            }
+            _ => assert!(is_complete, "{event:?}"),
+        }
+        is_complete
+    }
+
+    /// Everything that was incomplete since the list began.
+    pub(super) fn all_incomplete(&self) -> Vec<String> {
+        assert!(self.incomplete.lock().unwrap().is_some(), "the test began a list");
+        self.incomplete()
+    }
+
     /// How many reads of this database with one of these recipes have ended.
     pub(super) fn ended(&self, database: &str, is_one: impl Fn(&str) -> bool) -> usize {
         self.ended.lock().unwrap().get(database).map_or(0, |ended| ended.iter().filter(|recipe| is_one(recipe)).count())

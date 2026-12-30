@@ -3,17 +3,21 @@
 //! The rows are the ones that the collector delivered. The read finds the analyses of a window, proves each of them
 //! against the archive and puts the answers in order, as the app, the command line and an assistant get them.
 
-use crate::evidence::{EvidenceService, IncidentRequest, NamedWindowQuery};
+use crate::{
+    IncidentTime,
+    evidence::{EvidenceService, IncidentRequest, NamedWindowQuery},
+};
+use chrono::{DateTime, Utc};
 use culprit_collector::clock;
-use culprit_core::{WarehouseWindowReport, evidence::NativeRange};
+use culprit_core::{IncidentReadReport, WarehouseWindowReport, evidence::NativeRange};
 use culprit_evidence::{
     analytical::test_support::delivered::DeliveredRows,
     delivery::{object_store::transport::ObjectReadTransport, recovery::reopen},
 };
-use culprit_model::derived_diagnosis::AnsweredStatementKind;
+use culprit_model::{Result, derived_diagnosis::AnsweredStatementKind};
 use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
 use culprit_protocol::{
-    PublishedResourceWindow, WarehouseWindowView,
+    PublishedResourceWindow, WarehouseFleetRequest, WarehouseWindowView,
     derived_diagnosis::{
         DerivedAnswer, DerivedAnswerKind, DerivedIncident, ListedStatements, RankedAnswer, RankedStatement,
         participants::DerivedWaitBlocker,
@@ -25,13 +29,8 @@ use tokio_util::sync::CancellationToken;
 /// The most analyses that one page has.
 const PAGE: u32 = 8;
 
-/// Every page about the last hours of a connection, in order, from what an archive has.
-pub(super) async fn told_about(
-    archive: &ObjectRecoveryStore,
-    objects: Arc<dyn ObjectReadTransport>,
-    connection: &str,
-    hours: i64,
-) -> Vec<WarehouseWindowReport> {
+/// The product's reader over everything that an archive has. It opens all of it, so whoever reads often keeps the reader.
+pub(super) async fn reader(archive: &ObjectRecoveryStore, objects: Arc<dyn ObjectReadTransport>) -> EvidenceService {
     let ranges = archive.committed_ranges().await.unwrap();
     let contract = ranges.first().expect("nothing was archived").contract.clone();
     let mut warehouse = DeliveredRows::new(&contract);
@@ -40,8 +39,33 @@ pub(super) async fn told_about(
         warehouse.add(&range, archive).await;
     }
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let service = EvidenceService::from_test_reader(roster, contract, objects, warehouse.into_reader());
+    EvidenceService::from_test_reader(roster, contract, objects, warehouse.into_reader())
+}
 
+/// The incidents around a moment. The command line finds them by the name of a connection. The app and an assistant find
+/// them with the entry that the list of databases has for it, and there is none for a connection that reads only a server.
+pub(super) async fn looked_up(
+    service: &EvidenceService,
+    connection: &str,
+    around: DateTime<Utc>,
+) -> Vec<(&'static str, Result<IncidentReadReport>)> {
+    let (budget, stop) = (IncidentRequest::default_budget(), CancellationToken::new());
+    // Five minutes to each side, as for a person. Here it's the collector's clock that says what is recorded by now.
+    let as_of = clock::now().to_rfc3339();
+    let [from, until] = [-5, 5].map(|minutes| (around + chrono::TimeDelta::minutes(minutes)).to_rfc3339());
+    let window = PublishedResourceWindow { from, until };
+    let time = IncidentTime::Window { window: &window, as_of: &as_of };
+    let mut found = vec![("by name", service.incident_named(connection, time, budget, &stop).await)];
+    let list = WarehouseFleetRequest { as_of: as_of.clone(), ..Default::default() };
+    let list = service.fleet(&list, EvidenceService::fleet_budget(), &stop).await.unwrap();
+    if let Some(entry) = list.rows.iter().find(|row| row.connection_alias.as_deref() == Some(connection)) {
+        found.push(("from the list", service.resource_incident(&entry.selector, time, budget, &stop).await));
+    }
+    found
+}
+
+/// Every page about the last hours of a connection, in order, from what an archive has.
+pub(super) async fn told_about(service: &EvidenceService, connection: &str, hours: i64) -> Vec<WarehouseWindowReport> {
     let as_of = clock::now();
     let window = PublishedResourceWindow {
         from: (as_of - chrono::TimeDelta::hours(hours)).to_rfc3339(),
@@ -104,6 +128,22 @@ pub(super) fn opened<'p>(pages: &'p [WarehouseWindowReport], answer: &RankedAnsw
     let of_the_case = revisions.filter(|one| one.entry.episode_id == answer.case_id);
     let newest = of_the_case.max_by_key(|one| one.entry.revision);
     newest.unwrap_or_else(|| panic!("nobody can open this: {answer:#?}"))
+}
+
+/// What the command line prints about this case alone, as it stands now.
+fn opened_text(pages: &[WarehouseWindowReport], answer: &RankedAnswer) -> String {
+    let newest = opened(pages, answer);
+    let has_it = |page: &&WarehouseWindowReport| page.incidents.incidents.contains(newest);
+    let mut report = pages.iter().find(has_it).unwrap().incidents.clone();
+    report.incidents = vec![newest.clone()];
+    report.history.entries.clear();
+    crate::presentation::native::incidents(&report)
+}
+
+/// The same, and what the case says isn't known. The command line prints that with the history of the case.
+pub(super) fn all_said(pages: &[WarehouseWindowReport], answer: &RankedAnswer) -> String {
+    let reasons = opened(pages, answer).entry.reasons.iter().map(|reason| format!("\n{reason}"));
+    [opened_text(pages, answer)].into_iter().chain(reasons).collect()
 }
 
 /// The finding that a person sees who opens an answer, with all of its statement's IDs.

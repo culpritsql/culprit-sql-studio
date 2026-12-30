@@ -1,37 +1,44 @@
 //! Every kind of trouble is caused once while the collector runs, and a person reads who is responsible, or that nobody
 //! knows it.
 //!
-//! What every engine can have is caused here. A new kind doesn't compile until [`caused`] has it. Of the kinds that only
-//! one engine has, SQL Server's own rows show some. Such a kind is tried with the row that stands beside its declaration.
-//! For any other, [`PROVEN`] names its test, or [`WITHOUT_A_PROOF`] says why there is none.
+//! What every engine can have is caused here. A new kind doesn't compile until [`caused`] has it. For the kinds that only
+//! one engine has, a scripted server answers as if it had the trouble, or [`WITHOUT_A_PROOF`] says why there is none.
+//!
+//! Each proof has the schedule of a user who configures nothing. A kind whose read nobody asks then isn't proven.
 use super::*;
+use crate::registry;
 use crate::source_host::tests::startup::{
-    first_compile,
     investigation_case::{GENERAL, after_the_counters_of_requests, columns, general},
-    parallel_tasks,
-    product_read::only_incident,
-    scripted_server::{Answers, Reply, RunsOn, SLOW_MS, Script, text, with},
+    live_plan, parallel_tasks,
+    scripted_server::{Answers, COMPILE_QUEUE, Reply, RunsOn, SLOW_MS, Script, text, with},
 };
-use culprit_check_kit::own_conditions::KnownCondition;
-use culprit_core::{Observation, facts::EngineFact};
+use culprit_core::telemetry::RecipeAdmission;
 use culprit_mssql::{
     activity::reads::held::memory,
-    cleanup::capture::CLEANUP_HORIZON_OBSERVATION_KEY,
-    diagnostic_signal::original::MssqlOriginalCondition,
     native_failures::reads::fixture::{database_ring, database_session, error_xml},
-    row::Val,
-    sources::{LOG_CAPACITY, OPEN_TRANSACTIONS},
+    row::{NativeRow, Val},
     sql_parameter::SqlParameter,
 };
-use culprit_portable_roster::engine_ids::MSSQL;
+use culprit_mysql_provider::troubles as mysql;
+use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
+use culprit_postgres_provider::native_test_support::troubles as postgres;
 use culprit_protocol::{
-    DatasetFields,
-    derived_diagnosis::responsibility::Responsibility,
+    RecipePurpose,
     recipes::{SharedTrigger, Trigger},
 };
+use culprit_read::scripted_trouble::Trouble;
+use culprit_yugabyte_provider::troubles as yugabyte;
 use without_a_proof::WITHOUT_A_PROOF;
 
+mod at_the_wire;
+mod seen_by_a_poll;
+mod shown_by_a_report;
 mod without_a_proof;
+
+/// The engines whose servers speak their own protocol here, and the troubles that these servers have.
+const AT_THE_WIRE: &[(EngineId, Troubles)] =
+    &[(POSTGRES, postgres::troubles), (MYSQL, mysql::troubles), (YUGABYTE, yugabyte::troubles)];
+type Troubles = fn() -> Vec<Trouble>;
 
 /// The session with the trouble.
 const OURS: i64 = 71;
@@ -39,52 +46,84 @@ const NEEDS_A_ROLE: &str = "The login doesn't have the right ##MS_ServerStateRea
 const NOBODY_KNOWS: &str = "What was recorded doesn't show who or what is responsible.";
 
 /// Of the kinds that only one engine has. The test causes the trouble and reads what a person is told.
-const PROVEN: &[(EngineId, &str, fn())] = &[
-    (MSSQL, "PageWait", pages::a_crowd_at_one_page_is_one_case_with_every_sample_and_blames_nobody_who_waits),
-    (
-        MSSQL,
-        "PageTaskWait",
-        parallel_tasks::a_parallel_request_gets_its_general_answer_its_tasks_and_the_holder_of_their_page,
-    ),
-    (
-        MSSQL,
-        "CompilationAdmission",
-        first_compile::a_batch_that_was_never_compiled_before_gets_the_answers_of_a_compile_wait,
-    ),
-    (MSSQL, "ExtendedEvent", an_error_of_the_server_itself_opens_an_incident_with_its_statement),
+const PROVEN: &[(EngineId, &str, fn())] = &[(
+    MSSQL,
+    "PageTaskWait",
+    parallel_tasks::a_parallel_request_gets_its_general_answer_its_tasks_and_the_holder_of_their_page,
+)];
+
+/// Whether the collector of a user who configures nothing asks this read.
+fn is_asked_by_itself(engine: &EngineId, read: &str) -> bool {
+    let recipes = registry::declared(engine).unwrap().recipes;
+    let recipe = recipes.iter().find(|recipe| recipe.id == read).unwrap_or_else(|| panic!("{engine:?} has no {read}"));
+    recipe.purpose == RecipePurpose::Baseline && !matches!(recipe.admission, RecipeAdmission::Unqualified)
+}
+
+/// The reads that no standard schedule has, as far as a proof is written for what they show. Its test runs as soon as the
+/// read is approved, and not before.
+const NOT_APPROVED: &[&str] = &[
+    "mssql.instance-activity",
+    "mssql.database-native-failures",
+    "mysql.replication",
+    "mysql.statement-counters",
+    "mysql.native-failures",
+    "mysql.operational",
+    "mysql.sequences",
+    "mariadb.galera",
+    "mariadb.thread-pool",
+    "yugabyte.operational",
 ];
+
+/// Whether the test of what this read shows has nothing to do yet.
+fn waits_for_its_approval(engine: &EngineId, read: &str) -> bool {
+    let waits = !is_asked_by_itself(engine, read);
+    assert_eq!(waits, NOT_APPROVED.contains(&read), "{read} is approved, or nobody says that it waits for that");
+    waits
+}
 
 /// A server with the trouble, and what a person reads about it.
 struct Caused {
     server: Server,
-    /// The trouble shows in the last of them.
-    hours: u64,
+    lasts: Lasts,
     title: &'static str,
-    who: String,
+    /// Each of these.
+    who: Vec<String>,
+}
+
+type Causes = fn() -> Caused;
+
+/// How long the server has its trouble. After that it's healthy.
+enum Lasts {
+    /// A few minutes, and it's over when the polls haven't seen it for so many seconds.
+    Minutes { quiet: u64 },
+    /// The history of the server shows it in the last of so many hours.
+    Hours(u64),
 }
 
 async fn caused(trigger: SharedTrigger) -> Caused {
-    let is_responsible = |sql: &str| format!("This statement is responsible.\n\n{sql}");
+    let is_responsible = |sql: &str| vec![format!("This statement is responsible.\n\n{sql}")];
     match trigger {
         SharedTrigger::LockWait => {
             let mut server = Server::new(SHOP, vec![]);
             let members = vec![runs(OURS, CLOSES_DAYS), waits_for(72, OURS, COUNTS_STOCK)];
             server.chains = vec![Chain { seen_by: 1, members, holder: Holder::OneStatement, object: "dbo.stock_days" }];
-            Caused { server, hours: 1, title: "Lock-wait observation", who: is_responsible(CLOSES_DAYS_MASKED) }
+            Caused { server, lasts: A_WAIT, title: "Lock-wait observation", who: is_responsible(CLOSES_DAYS_MASKED) }
         }
-        SharedTrigger::LongRequest => Caused {
-            server: polled("SOS_SCHEDULER_YIELD", SLOW_MS),
-            hours: 1,
-            title: "Long-running request observation",
-            who: NOBODY_KNOWS.into(),
-        },
+        SharedTrigger::LongRequest => {
+            let server = polled("SOS_SCHEDULER_YIELD", SLOW_MS);
+            let who = vec![format!("{NOBODY_KNOWS}\n\n{SUFFERED}\n\n{FROM_THE_CACHE}")];
+            Caused { server, lasts: A_LONG_RUN, title: "Long-running request observation", who }
+        }
         SharedTrigger::ClientWait => Caused {
             server: polled("ASYNC_NETWORK_IO", 40_000),
-            hours: 1,
+            lasts: A_WAIT,
             title: "A request waited for its client to take the rows",
-            who: "1 request with the application name app waited because its client didn't take the rows. The connections \
-                  came from app_host."
-                .into(),
+            who: vec![
+                "1 request with the application name app waited because its client didn't take the rows. The connections \
+                 came from app_host."
+                    .into(),
+                FROM_THE_CACHE.into(),
+            ],
         },
         SharedTrigger::Deadlock => {
             let mut server = Server::new(SHOP, vec![]);
@@ -95,36 +134,48 @@ async fn caused(trigger: SharedTrigger) -> Caused {
             server.deadlocks = Some(vec![ScriptedDeadlock { at, object: "dbo.stock_days", parties }]);
             let who = "These two statements waited for each other, so neither could go on. They belong to Session 71 and \
                        Session 72.";
-            Caused { server, hours: 1, title: "Deadlock", who: who.into() }
+            Caused { server, lasts: A_WAIT, title: "Deadlock", who: vec![who.into()] }
         }
         SharedTrigger::LoggedFailure => {
             // Five times, the same statement met a row that somebody else had changed.
             let server = with_a_log(|_, _, now| ring_of(5, 3960, now));
-            Caused { server, hours: 1, title: "Failure in the server’s log", who: suffered_and_nobody_is_known() }
+            Caused { server, lasts: A_WAIT, title: "Failure in the server’s log", who: suffered_and_nobody_is_known() }
         }
         SharedTrigger::HeavyStatement => Caused {
-            server: with_a_last_hour_of(ran(CLOSES_DAYS.id, 1_000, 3_000_000, 0)).await,
-            hours: 4,
+            server: with_one_hour_of(ran(CLOSES_DAYS.id, 1_000, 3_000_000, 0)).await,
+            lasts: Lasts::Hours(4),
             title: "One statement had 83% of all recorded run time in an hour",
             who: is_responsible(CLOSES_DAYS_MASKED),
         },
         SharedTrigger::FailingStatement => Caused {
-            server: with_a_last_hour_of(Work { failed: true, ..ran(CLOSES_DAYS.id, 100, 1_000, 0) }).await,
-            hours: 4,
+            server: with_one_hour_of(Work { failed: true, ..ran(CLOSES_DAYS.id, 100, 1_000, 0) }).await,
+            lasts: Lasts::Hours(4),
             title: "One statement failed in 100 of its 1.1K runs in an hour",
             who: suffered_and_nobody_is_known(),
         },
     }
 }
 
+/// A wait comes and goes. Its incident is over when no poll has seen it for so long.
+const A_WAIT: Lasts = Lasts::Minutes { quiet: 15 * 60 };
+/// The same statement can come again, so its incident is over after an hour without a run that takes too long.
+const A_LONG_RUN: Lasts = Lasts::Minutes { quiet: 60 * 60 };
+/// The same for what a statement did in an hour. One quiet hour can be a pause of a job.
+const QUIET_HOURS: usize = 3;
 /// How a person sees it.
 const CLOSES_DAYS_MASKED: &str = "UPDATE dbo.stock_days SET closed = ? WHERE shop_id = ?";
+const SUFFERED: &str = "This statement waited, failed or was slow.";
+/// What a request runs whose text comes with its plan.
+const FROM_THE_CACHE: &str = "SELECT id FROM dbo.items WHERE secret";
 const FAILURES: &str = "mssql.database-native-failures";
 
 /// Every poll sees one request that waits like this.
 fn polled(kind: &'static str, ms: i64) -> Server {
     let wait = Wait { session: OURS, kind, page: "", ms, has_statement: true, owner: Owner::Nobody };
     let mut server = Server::new(SHOP, vec![vec![wait]; 6]);
+    // SQL Server doesn't say whether a statement outside a procedure is one of its own.
+    let unknown = [("cloud_internal", Val::Null), ("engine_internal", Val::Null)];
+    server.plans.insert(OURS, live_plan::plan_of(OURS, &unknown));
     server.scripts = vec![
         Script {
             recipe: GENERAL,
@@ -136,6 +187,8 @@ fn polled(kind: &'static str, ms: i64) -> Server {
             asks: |_, sql| sql.contains("AS grant_sql_handle"),
             answers: its_memory,
         },
+        // A request that waits for its client for so long also runs for long, and that asks how far its plan is.
+        Script { recipe: live_plan::PROFILE, asks: live_plan::PROFILES, answers: live_plan::progress },
     ];
     server
 }
@@ -153,15 +206,17 @@ fn its_memory(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Re
     vec![Ok(vec![with(&grant, &granted)])]
 }
 
-/// Three hours as they usually are, and one with this too. The server says for every statement how much of the log it wrote.
-async fn with_a_last_hour_of(trouble: Work) -> Server {
+/// Three hours as they usually are, one with this too, and the usual ones again. The server says for every statement how
+/// much of the log it wrote.
+async fn with_one_hour_of(trouble: Work) -> Server {
     let usual = || {
         [ran(CLOSES_DAYS.id, 1_000, 10_000, 0), ran(COUNTS_STOCK.id, 1_000, 600_000, 0)]
             .map(|work| Work { log_bytes: Some(1 << 20), ..work })
             .to_vec()
     };
-    let last = usual().into_iter().chain([trouble]).collect();
-    let hours = history(3, &[CLOSES_DAYS, COUNTS_STOCK], vec![usual(), usual(), usual(), last]).await;
+    let mut hours = vec![usual(); 4 + QUIET_HOURS];
+    hours[3].push(trouble);
+    let hours = history(3, &[CLOSES_DAYS, COUNTS_STOCK], hours).await;
     let mut server = Server::new(SHOP, vec![]);
     server.edition = ENTERPRISE;
     server.hours = Some(RecordedHours { on_own_server: true, ..hours });
@@ -200,8 +255,8 @@ fn in_utc(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
 }
 
-fn suffered_and_nobody_is_known() -> String {
-    format!("{NOBODY_KNOWS}\n\nThis statement waited, failed or was slow.\n\n{CLOSES_DAYS_MASKED}")
+fn suffered_and_nobody_is_known() -> Vec<String> {
+    vec![format!("{NOBODY_KNOWS}\n\n{SUFFERED}\n\n{CLOSES_DAYS_MASKED}")]
 }
 
 impl Caused {
@@ -210,11 +265,18 @@ impl Caused {
     fn without_a_role(mut self) -> Self {
         let server = &mut self.server;
         if !server.chains.is_empty() {
-            self.who = format!("Session {OURS} kept 1 request waiting.");
+            self.who = vec![format!("Session {OURS} kept 1 request waiting.")];
         }
-        let (started, connected) = (server.since - chrono::TimeDelta::hours(1), Some(server.since));
+        // The text of a running request comes in one statement with the finished runs of its plan, which need the role.
+        self.who.retain(|who| who != FROM_THE_CACHE);
+        let from_the_cache = format!("\n\n{SUFFERED}\n\n{FROM_THE_CACHE}");
+        for who in &mut self.who {
+            if let Some(without) = who.strip_suffix(&from_the_cache) {
+                *who = without.to_owned();
+            }
+        }
         server.edition = AZURE;
-        server.runs_on = Some(RunsOn { tier: "GeneralPurpose", shows_its_start: false, started, connected });
+        server.runs_on = Some(RunsOn::a_pool(server.since, false));
         if let Some(hours) = &mut server.hours {
             hours.on_own_server = false;
         }
@@ -222,134 +284,106 @@ impl Caused {
     }
 
     async fn tells_its_incident(self) {
-        let Self { server, hours, title, who } = self;
-        let reads_the_log = server.scripts.iter().any(|script| script.recipe == FAILURES);
-        let lacks_a_role = server.runs_on.is_some() && !server.chains.is_empty();
-        let mut collector = Collector::new(vec![server]).await;
-        if reads_the_log {
-            collector.also_reads(DatasetFields::NativeFailures);
-        }
-        works_at_the_end_of(&collector, hours).await;
+        let problems = self.problems().await;
+        assert!(problems.is_empty(), "{}", problems.join("\n\n"));
+    }
 
+    /// What is wrong with it, or nothing.
+    async fn problems(self) -> Vec<String> {
+        let Self { server, lasts, title, who } = self;
+        let lacks_a_role = server.runs_on.is_some() && !server.chains.is_empty();
+        let collector = Collector::new(vec![server.on_the_standard_schedule()]).await;
+        collector.has_the_schedule_of_a_user();
+        let log = Log::with_all_incomplete(is_a_poll);
+        match lasts {
+            Lasts::Minutes { quiet } => works_with(&collector, UNTIL_THE_HOUR_IS_READ + quiet, &log).await,
+            Lasts::Hours(hours) => works_at_the_end_with(&collector, hours + QUIET_HOURS as u64, &log).await,
+        }
+
+        let mut problems = log.0.all_incomplete();
         let pages = collector.told_about(SHOP, 5).await;
-        let incidents = answers(&pages).into_iter().filter(|answer| answer.kind == DerivedAnswerKind::Incident);
-        assert_eq!(incidents.filter(|answer| answer.title.starts_with(title)).count(), 1, "{title}: {}", list(&pages));
+        problems.extend(what_is_wrong(&pages, title, &who));
         let printed = printed(&pages);
-        let about = &printed[printed.find(title).unwrap()..];
-        // The next case, or the history of all of them.
-        let ends = (2..9).map(|number| format!("\n\n{number}. ")).chain(["\nRecorded diagnostic history".into()]);
-        let about = &about[..ends.filter_map(|end| about.find(&end)).min().unwrap()];
-        assert!(about.contains(&who), "nobody reads {who:?} here:\n{about}");
-        assert_eq!(printed.contains(NEEDS_A_ROLE), lacks_a_role, "{title}: {printed}");
+        if printed.contains(NEEDS_A_ROLE) != lacks_a_role {
+            problems.push(format!("whether a role is missing is told wrongly here:\n{printed}"));
+        }
+        problems
     }
 }
 
-async fn each_is_told(when: fn(u64) -> bool, on: fn(Caused) -> Caused) {
-    for trigger in SharedTrigger::ALL {
-        let caused = on(caused(*trigger).await);
-        if when(caused.hours) {
-            caused.tells_its_incident().await;
+/// What is wrong with the one incident that has this title, or nothing.
+fn what_is_wrong(pages: &[WarehouseWindowReport], title: &str, who: &[String]) -> Vec<String> {
+    let incidents = answers(pages).into_iter().filter(|answer| answer.kind == DerivedAnswerKind::Incident);
+    let incidents: Vec<_> = incidents.filter(|answer| answer.title.starts_with(title)).collect();
+    let [incident] = incidents[..] else {
+        return vec![format!("{} incidents are called {title:?}, of these:\n{}", incidents.len(), list(pages))];
+    };
+    let mut problems = vec![];
+    if incident.is_open {
+        problems.push("it is still open".into());
+    }
+    let printed = printed(pages);
+    let about = &printed[printed.find(title).unwrap()..];
+    // The next case, or the history of all of them.
+    let ends = (2..9).map(|number| format!("\n\n{number}. ")).chain(["\nRecorded diagnostic history".into()]);
+    let about = &about[..ends.filter_map(|end| about.find(&end)).min().unwrap()];
+    let opened = all_said(pages, incident);
+    for who in who.iter().filter(|who| !about.contains(*who) && !opened.contains(*who)) {
+        problems.push(format!("nobody reads {who:?} here:\n{about}\nand not here either:\n{opened}"));
+    }
+    problems
+}
+
+/// Those that a user's collector can see.
+fn shared() -> impl Iterator<Item = SharedTrigger> {
+    let is_seen =
+        |trigger: &SharedTrigger| *trigger != SharedTrigger::LoggedFailure || is_asked_by_itself(&MSSQL, FAILURES);
+    SharedTrigger::ALL.iter().copied().filter(is_seen)
+}
+
+async fn each_is_told(when: fn(&Lasts) -> bool, on: fn(Caused) -> Caused) {
+    let mut problems = vec![];
+    for trigger in shared() {
+        let caused = on(caused(trigger).await);
+        if when(&caused.lasts) {
+            problems.extend(caused.problems().await.into_iter().map(|problem| format!("{trigger:?}: {problem}")));
         }
     }
+    assert!(problems.is_empty(), "{}", problems.join("\n\n"));
 }
 
 #[tokio::test(start_paused = true)]
 async fn each_trouble_that_every_engine_can_have_opens_an_incident_that_says_who_is_responsible() {
-    each_is_told(|hours| hours == 1, |caused| caused).await;
+    each_is_told(|lasts| matches!(lasts, Lasts::Minutes { .. }), |caused| caused).await;
 }
 
 /// They take most of the time, so they run beside the others.
 #[tokio::test(start_paused = true)]
 async fn each_trouble_that_shows_after_hours_opens_an_incident_that_says_who_is_responsible() {
-    each_is_told(|hours| hours != 1, |caused| caused).await;
+    each_is_told(|lasts| matches!(lasts, Lasts::Hours(_)), |caused| caused).await;
 }
 
 /// The role costs an answer what only it shows, and the history of the incident says so.
 #[tokio::test(start_paused = true)]
 async fn each_trouble_is_told_the_same_in_a_pool_that_shows_most_of_its_server_to_a_role_alone() {
-    each_is_told(|hours| hours == 1, Caused::without_a_role).await;
+    each_is_told(|lasts| matches!(lasts, Lasts::Minutes { .. }), Caused::without_a_role).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn each_trouble_that_shows_after_hours_is_told_the_same_in_such_a_pool() {
-    each_is_told(|hours| hours != 1, Caused::without_a_role).await;
+    each_is_told(|lasts| matches!(lasts, Lasts::Hours(_)), Caused::without_a_role).await;
 }
 
 /// The server had no memory for the statement. That counts even once.
 #[tokio::test(start_paused = true)]
 async fn an_error_of_the_server_itself_opens_an_incident_with_its_statement() {
+    if waits_for_its_approval(&MSSQL, FAILURES) {
+        return;
+    }
     let server = with_a_log(|_, _, now| ring_of(1, 701, now));
-    Caused { server, hours: 1, title: "SQL Server logged error 701", who: suffered_and_nobody_is_known() }
+    Caused { server, lasts: A_WAIT, title: "SQL Server logged error 701", who: suffered_and_nobody_is_known() }
         .tells_its_incident()
         .await;
-}
-
-/// A row of SQL Server that opens an incident, and the kind that it shows.
-struct ShownByRow {
-    kind: MssqlOriginalCondition,
-    row: Value,
-    read: (SnapshotDataset, &'static str, &'static str),
-}
-
-/// Beside the declarations there is an example of each kind, with the row that opens it.
-fn shown_by_rows() -> Vec<ShownByRow> {
-    let examples = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../engines/mssql/knowledge/src/diagnostic_signal/original/saved.jsonl"
-    ));
-    let shown = |line| {
-        let mut example: Value = serde_json::from_str(line).unwrap();
-        let row = example.get_mut("rows")?[0].take();
-        // The source and the key in which SQL Server shows such a row.
-        let (source, key) = match row["kind"].as_str()? {
-            "mssql-cleanup-horizon" => (OPEN_TRANSACTIONS.name, CLEANUP_HORIZON_OBSERVATION_KEY),
-            "operational-space" => (LOG_CAPACITY.name, "database"),
-            _ => return None,
-        };
-        let read = (serde_json::from_value(example["dataset"].take()).unwrap(), source, key);
-        Some(ShownByRow { kind: serde_json::from_value(example["saved"].take()).unwrap(), row, read })
-    };
-    examples.lines().filter_map(shown).collect()
-}
-
-#[tokio::test(start_paused = true)]
-async fn each_row_that_shows_a_trouble_opens_an_incident_that_says_who_is_responsible() {
-    each_row_is_told(|reads| reads).await;
-}
-
-/// The trouble is there now, whenever the server was started.
-#[tokio::test(start_paused = true)]
-async fn each_row_opens_its_incident_also_where_the_server_hides_its_start() {
-    each_row_is_told(shard::Reads::hiding_the_start).await;
-}
-
-async fn each_row_is_told(on: fn(shard::Reads) -> shard::Reads) {
-    for ShownByRow { kind, row, read: (dataset, source, key) } in shown_by_rows() {
-        let row = row.to_string();
-        let shown = move |now: DateTime<Utc>| {
-            let now = now.format("%Y-%m-%dT%H:%M:%S%.3f").to_string();
-            let fact = serde_json::from_str(&row.replace("2026-01-02T03:04:05", &now)).unwrap();
-            Observation::engine_sample(source, key, EngineFact::Mssql(fact))
-        };
-        let reads = on(shard::Reads::recorded().idle().showing(dataset, Box::new(shown)));
-        let mut collector = Collector::of_reads(SHOP, reads).await.polling_every(60);
-        collector.also_reads(dataset);
-        works(&collector, UNTIL_THE_HOUR_IS_READ).await;
-
-        let pages = collector.told_about(SHOP, 2).await;
-        let (answer, case) = only_incident(&pages);
-        assert!(answer.title.starts_with(&kind.title().render()), "{}", list(&pages));
-        let nobody = match kind.declared().responsible {
-            Responsibility::OneOf { unknown, .. } => Some(unknown()),
-            Responsibility::Nobody { reason } => Some(reason()),
-            Responsibility::Unnamed { missing } => Some(missing()),
-            Responsibility::ItsSubject => None,
-        };
-        let nobody = nobody.map(|nobody| nobody.render());
-        let says_so = case.case.confidence.reasons.iter().any(|reason| Some(reason.text()) == nobody.as_deref());
-        let is_known = case.case.status != DerivedAttributionStatus::Unestablished;
-        assert!(says_so != is_known, "{kind:?} neither names anyone nor says why: {:#?}", case.case);
-    }
 }
 
 #[test]
@@ -360,17 +394,34 @@ fn a_kind_that_only_one_engine_has_is_proven_or_says_why_not() {
     };
     let roster = culprit_portable_roster::builtin_roster();
     let declared: Vec<_> = roster.engines().flat_map(|engine| own(engine.id())).collect();
+    let of_all = SharedTrigger::ALL.iter().map(|trigger| (MSSQL, Trigger::Shared(*trigger).name()));
+    // Another read than elsewhere brings its statement, or the poll says less about it.
+    let own_way = [
+        (POSTGRES, SharedTrigger::LongRequest),
+        (POSTGRES, SharedTrigger::ClientWait),
+        (YUGABYTE, SharedTrigger::ClientWait),
+        (MYSQL, SharedTrigger::HeavyStatement),
+        (MYSQL, SharedTrigger::FailingStatement),
+        (MYSQL, SharedTrigger::LoggedFailure),
+    ];
+    let in_its_own_way = own_way.map(|(engine, trigger)| (engine, Trigger::Shared(trigger).name()));
+    let declared: Vec<_> = declared.into_iter().chain(of_all).chain(in_its_own_way).collect();
     let proven = PROVEN.iter().map(|(engine, kind, _)| (engine.clone(), *kind));
-    let shown = shown_by_rows();
-    let shown = shown.iter().map(|shown| match shown.kind.declared().trigger {
-        Trigger::Own((name, _)) => (MSSQL, name),
-        Trigger::Shared(_) => panic!("{:?} belongs to every engine", shown.kind),
-    });
+    let polled = seen_by_a_poll::OWN.iter().map(|(kind, _)| (MSSQL, *kind));
+    let shared = shared().map(|trigger| (MSSQL, Trigger::Shared(trigger).name()));
+    let logged = is_asked_by_itself(&MSSQL, FAILURES).then_some((MSSQL, "ExtendedEvent"));
     let left_out = WITHOUT_A_PROOF.iter().flat_map(|(engine, why, kinds)| {
         assert!(!why.is_empty());
         kinds.iter().map(|kind| (engine.clone(), *kind))
     });
-    let mut known: Vec<_> = proven.chain(shown).chain(left_out).collect();
+    let caused = AT_THE_WIRE.iter().flat_map(|(engine, troubles)| {
+        // MySQL and MariaDB have some of them both.
+        let kinds: BTreeSet<_> = at_the_wire::asked(engine, troubles()).map(|trouble| trouble.kind).collect();
+        kinds.into_iter().map(|kind| (engine.clone(), kind))
+    });
+    let reported = shown_by_a_report::kinds().into_iter().map(|kind| (MSSQL, kind));
+    let mut known: Vec<_> =
+        proven.chain(polled).chain(reported).chain(shared).chain(logged).chain(caused).chain(left_out).collect();
     for kind in &declared {
         let at = known.iter().position(|one| one == kind);
         known.swap_remove(at.unwrap_or_else(|| panic!("no test causes {kind:?} in a running collector")));

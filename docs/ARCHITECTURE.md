@@ -2089,7 +2089,8 @@ was over at once, as a failed run, says with that how its time is found.
 An incident of one engine is a [`DeclaredIncident`](../crates/culprit-check-kit/src/declared_incident.rs):
 
 1. Put the declaration in a file of its own beside the row that shows the trouble, with what a case keeps of it. The read
-   in `opened_by` has to run by itself, as described below.
+   in `opened_by` has to run by itself, as described below. `responsible` says who can be to blame, and `names` how the row
+   names each of them. If the server never says it, the kind is `Unnamed` with what is missing.
 2. Add the module, and one line in the engine's list of kinds: `diagnostic_incident.rs` or `evidence/incident.rs`. On SQL
    Server, what a row of its operational reads shows goes into
    [`original.rs`](../crates/engines/mssql/knowledge/src/diagnostic_signal/original.rs).
@@ -2098,8 +2099,7 @@ An incident of one engine is a [`DeclaredIncident`](../crates/culprit-check-kit/
    needs no tests of its own for that.
 4. Write the English messages under a prefix that the engine owns in `dev/catalog-owners.toml`, such as `incident.mssql.`.
 5. Run `python3 -B dev/generated_bindings.py --write` and `python3 dev/catalog.py bundle --write`.
-6. Prove it, as described below. The row of step 3 is enough for a kind of SQL Server that its log space or its oldest
-   cleanup transaction shows.
+6. Prove it with what the server says, as described below. The row of step 3 only tries the declaration against itself.
 
 An incident of all engines is a [`SharedIncident`](../crates/culprit-check-kit/src/shared_incident.rs). One about the
 hours of a statement is an [`HourIncident`](../crates/culprit-checks/src/work_share/incident.rs). Name it in
@@ -2117,6 +2117,21 @@ the standard schedule for each target that an engine has, and looks for the read
 answers a question counts too, if the case that asks it opens. The kinds whose read doesn't run by itself stand in
 `not_scheduled.rs` with the reason, and `dev/budgets.toml` counts them too. The test believes the engine about which read
 shows a kind. It doesn't ask for each release of a server, so a read that is approved for one release counts.
+
+A kind of another engine than SQL Server is a [`Trouble`](../crates/culprit-read/src/scripted_trouble.rs) in the
+`troubles.rs` of the engine's provider, such as
+[PostgreSQL's](../crates/engines/postgres/provider/src/native_test_support/troubles.rs): what its server shows just below the
+limit, while the trouble lasts and after it, and what a person then reads. That server speaks the engine's own protocol, so
+the driver and the whole reader run. It refuses a statement that nobody has written an answer for, and the test names it.
+Take each answer from a real server. Where there is none, take it from the documentation of the database and name the page
+beside it. Then give the kind a line in
+[at_the_wire.rs](../crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/at_the_wire.rs), which
+makes a test of it. The kinds of SQL Server have their tests in `seen_by_a_poll.rs`, for a poll, and
+`shown_by_a_report.rs`, for a record of the server.
+
+Such a test has the schedule of a user who configures nothing. As long as the read has no approved cost, that schedule
+doesn't ask it. The read then stands in `NOT_APPROVED`, its tests end without a result, and its kinds count as unproven. A
+test fails when somebody approves the read and leaves it there.
 
 Some evidence is new to the collector and takes more than this:
 

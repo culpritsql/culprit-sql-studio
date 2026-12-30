@@ -50,7 +50,7 @@ fn server(name: &str, tier: &'static str, shows_its_start: bool, stays_connected
     let mut server = Server::new(name, troubles());
     let started = server.since - TimeDelta::hours(1);
     let connected = stays_connected.then_some(server.since);
-    server.runs_on = Some(RunsOn { tier, shows_its_start, started, connected });
+    server.runs_on = Some(RunsOn { tier, shows_its_start, shows_the_rest: false, started, connected });
     server.as_polled = long_chain::as_polled;
     let asks = |before: &str, sql: &str| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before);
     server.scripts = long_chain::scripts();
