@@ -223,7 +223,7 @@ async fn sql_server_outside_azure_reports_a_constraint_with_the_table_of_the_sam
         let (mut source, rows) = constraints.unwrap();
         (source.target, source.partition) = (local.target, local.partition);
         let SourceObservation::Snapshot { header, .. } = &mut source.observation else { panic!() };
-        *header = Some(SnapshotCaptureHeader::LocalResource { database_writable: true });
+        *header = Some(SnapshotCaptureHeader::LocalResource { database_writable: true, shared_with: None });
         saved.push((source, rows));
         let reports = reports(in_turn(saved)).await;
         let subjects = found(&reports[1], "untrusted-constraint");

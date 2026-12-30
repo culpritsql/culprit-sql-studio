@@ -15,7 +15,7 @@ fn local_resource(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     source.observation = SourceObservation::Snapshot {
         snapshot: source.observation.snapshot().unwrap().clone(),
-        header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true }),
+        header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true, shared_with: None }),
         scope: None,
     };
     assert!(source.partition_is_consistent());

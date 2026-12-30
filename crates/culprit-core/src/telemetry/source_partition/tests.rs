@@ -250,6 +250,40 @@ fn local_resource_header_requires_instance_catalog_authority_but_preserves_node_
     }
 }
 
+/// Two incidents are taken for one because of this name, so nothing else may stand there.
+#[test]
+fn a_database_can_only_share_a_known_run_of_a_pool_of_its_own_engine() {
+    let pool = |engine| SharedResourceIdentity {
+        engine,
+        kind: SharedResourceKind::Pool,
+        namespace: NativeIdentity::new("logical-server"),
+        native: NativeIdentity::new("pool"),
+    };
+    let run = |engine, epoch: Option<&str>| SourcePartition::InstanceLocal {
+        member: Some(pool(engine)),
+        epoch: epoch.map(str::to_owned),
+    };
+    let accepts = |process: Option<SourcePartition>| {
+        let mut read = source(local("member-a", "native-start"));
+        let snapshot = StateSnapshotDescription {
+            dataset: SnapshotDataset::Cleanup,
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            records: 0,
+            sources: vec![StateSourceCoverage::collected("native-observation".into(), 0)],
+        };
+        read.observation = SourceObservation::local_resource(snapshot, true).shared_with(process);
+        read.partition_is_consistent()
+    };
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+    assert!(accepts(None));
+    assert!(accepts(Some(run(MSSQL, Some("native-start")))));
+    assert!(!accepts(Some(run(MSSQL, None))), "without its start nobody knows which process it was");
+    assert!(!accepts(Some(run(POSTGRES, Some("native-start")))));
+    assert!(!accepts(Some(local("member-a", "native-start"))), "that is the database's own server");
+    assert!(!accepts(Some(SourcePartition::Target)));
+}
+
 /// A forecast needs weeks of levels. It would begin anew with every failover if each server had its own.
 #[test]
 fn the_levels_of_the_writable_copy_go_on_after_a_failover_and_each_readable_copy_has_its_own() {

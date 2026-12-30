@@ -267,6 +267,15 @@ impl SourcePartition {
         }
     }
 
+    /// Whether this names one run of something that `database` shares with others.
+    pub fn is_a_process_of(&self, database: &CollectionTarget) -> bool {
+        let Self::InstanceLocal { member: Some(member), epoch: Some(_) } = self else { return false };
+        member.engine == database.engine()
+            && member.kind != SharedResourceKind::Node
+            && database.database().is_some()
+            && self.is_valid_for(&CollectionTarget::Shared(member.clone()))
+    }
+
     pub fn qualifies_database(&self, database: &DatabaseIdentity) -> bool {
         self.is_qualified_for(&CollectionTarget::Database(database.clone()))
     }

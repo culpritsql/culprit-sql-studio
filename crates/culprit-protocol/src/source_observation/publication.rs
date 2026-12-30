@@ -235,7 +235,7 @@ where
             },
             Self::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable, .. }),
                 scope: None,
             } => PublicObservation::LocalResourceContext { snapshot, database_writable: *database_writable },
             Self::Snapshot {

@@ -70,7 +70,7 @@ impl<Dataset, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
         }
         let database_writable = match observation {
             Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable, .. }),
                 scope: None,
                 ..
             } => Some(*database_writable),

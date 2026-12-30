@@ -56,7 +56,7 @@ fn failure_replay_requires_the_original_file_feed_member_and_complete_record_ran
     range.end.anchor = digest(&[]);
     let mut different_read = source;
     let SourceObservation::Snapshot { header, .. } = &mut different_read.observation else { unreachable!() };
-    *header = Some(SnapshotCaptureHeader::LocalResource { database_writable: true });
+    *header = Some(SnapshotCaptureHeader::LocalResource { database_writable: true, shared_with: None });
     for invalid in [renamed, unqualified, wrong_member, truncated, different_read] {
         assert!(NativeFailureRead::bind(&invalid).is_none());
     }

@@ -85,6 +85,7 @@ impl CollectionDescription {
         } = &self.observation
         {
             return snapshot.is_valid()
+                && self.observation.shared_process().is_none_or(|process| process.is_a_process_of(&self.target))
                 && captures_of(&self.target.engine()).names_member(snapshot.dataset, &self.target, &self.partition);
         }
         if let Some(valid) = SourceObservation::focused_partition(self) {

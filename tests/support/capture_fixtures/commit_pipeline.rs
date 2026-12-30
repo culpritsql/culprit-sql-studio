@@ -319,7 +319,7 @@ fn mutate_after(original: &mut CommitPipelineOriginalFixture, case: CommitPipeli
         }
         CommitPipelineCase::ChangedRole => {
             if let SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable, .. }),
                 ..
             } = &mut original.source.observation
             {

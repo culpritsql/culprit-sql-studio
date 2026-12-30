@@ -33,7 +33,7 @@ pub(super) fn local_table(primary: &NativeProjection<'_>) -> (CollectionDescript
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = source.observation else { panic!() };
     source.observation = SourceObservation::Snapshot {
         snapshot,
-        header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true }),
+        header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true, shared_with: None }),
         scope: None,
     };
     assert!(source.partition_is_consistent());
@@ -80,7 +80,7 @@ async fn canonical_local_catalogs_with_changed_identity_role_missing_role_partia
             }
             "role" => {
                 let SourceObservation::Snapshot {
-                    header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                    header: Some(SnapshotCaptureHeader::LocalResource { database_writable, .. }),
                     ..
                 } = &mut source.observation
                 else {

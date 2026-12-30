@@ -5,8 +5,8 @@ use crate::{
     ActivityCaptureHeader, ActivitySnapshotDescription, CollectedFile, DatasetFields, DiagnosticCaptureDescription,
     DiagnosticScopeKey, EventHistoryDescription, FileFeedRange, NativeDatasetRules, NativeReadContext,
     PagedCaptureHeader, PagedSnapshotDescription, QueryHistoryDescription, SampleHistoryDescription,
-    SampleHistoryHeader, SnapshotCaptureHeader, SourceReadHeader, StateSnapshotDescription, TelemetryCollection,
-    TelemetryRange, TelemetryStream, connection_control::CollectorConnectionDescription,
+    SampleHistoryHeader, SnapshotCaptureHeader, SourcePartition, SourceReadHeader, StateSnapshotDescription,
+    TelemetryCollection, TelemetryRange, TelemetryStream, connection_control::CollectorConnectionDescription,
     derived_diagnosis::DerivedDiagnosisDescription, subject::same_time,
 };
 use culprit_model::{Result, coverage::StateSourceCoverage, error_detail::CollectionStop, valid_digest};
@@ -216,9 +216,19 @@ impl<Dataset, Settings, Request, Blocking, Scope, Fact>
         match self {
             Self::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable, .. }),
                 scope: None,
             } => Some((snapshot, *database_writable)),
+            _ => None,
+        }
+    }
+
+    /// The process that this database shares with others, as the reads of what they share name it.
+    pub fn shared_process(&self) -> Option<&SourcePartition> {
+        match self {
+            Self::Snapshot { header: Some(SnapshotCaptureHeader::LocalResource { shared_with, .. }), .. } => {
+                shared_with.as_deref()
+            }
             _ => None,
         }
     }

@@ -455,7 +455,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
     assert!(matches!(
         description.observation,
         SourceObservation::Snapshot {
-            header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true }),
+            header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true, .. }),
             scope: None,
             ..
         }
