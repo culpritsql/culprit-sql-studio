@@ -66,7 +66,7 @@ mod tests {
                 PublishedResourceContent, PublishedResourceQuery, WindowPartsQuery,
             },
             read_store::{AnalyticalReadStore, MAX_READ_RESPONSE_BYTES},
-            write_store::{AnalyticalStore, Submission, declared_columns},
+            write_store::{AnalyticalStore, Submission, TableColumns, declared_columns},
         },
         delivery::contract::Contract,
     };
@@ -77,7 +77,13 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
-    struct CountingQuery(AtomicUsize);
+    mod missing_values;
+
+    /// Counts the requests, and says what each expects wrongly.
+    struct CountingQuery {
+        requests: AtomicUsize,
+        tables: TableColumns,
+    }
     #[async_trait]
     impl QueryTransport for CountingQuery {
         fn native_reads_settled(&self) -> bool {
@@ -87,7 +93,9 @@ mod tests {
             "clickhouse:fixture"
         }
         async fn query(&self, request: QueryRequest) -> Result<QueryTable> {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.requests.fetch_add(1, Ordering::SeqCst);
+            let wrong = missing_values::wrongly_expected(&request, &self.tables);
+            assert!(wrong.is_empty(), "{wrong:#?}\n{}", request.text);
             Ok(QueryTable { columns: request.columns, rows: Vec::new(), response_bytes: 2 })
         }
     }
@@ -105,7 +113,8 @@ mod tests {
 
     #[tokio::test]
     async fn clickhouse_store_forwards_discovery_reads_to_inner_read_store() {
-        let query = Arc::new(CountingQuery(AtomicUsize::new(0)));
+        let tables = declared_columns(&crate::catalog::SchemaCatalog::new().unwrap());
+        let query = Arc::new(CountingQuery { requests: AtomicUsize::new(0), tables });
         let store = ClickHouseStore::new(query.clone(), Arc::new(UnusedIngestion)).unwrap();
         assert!(store.native_reads_settled());
         let contract =
@@ -167,7 +176,7 @@ mod tests {
         let fleet = store.fleet_candidates(&contract, &fleet_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(fleet.rows.is_empty());
 
-        assert_eq!(query.0.load(Ordering::SeqCst), 6);
+        assert_eq!(query.requests.load(Ordering::SeqCst), 6);
     }
 
     /// Answers with these rows, whatever the question.
