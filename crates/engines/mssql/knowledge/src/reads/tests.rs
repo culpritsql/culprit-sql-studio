@@ -58,3 +58,13 @@ fn no_source_of_the_table_is_forgotten_or_named_twice() {
     let wrong: Vec<_> = RECIPES.iter().flat_map(|read| read.sources).filter(is_wrong).collect();
     assert!(wrong.is_empty(), "{wrong:?} in {others:?}");
 }
+
+/// An archive without a place for anything shows that the list has a source of several reads only once.
+#[test]
+fn a_source_of_several_reads_has_one_place_outside_the_archive() {
+    let nothing = ArchiveSources { scan: &[], independent: &[], additional: &[] };
+    let named: Vec<_> = RECIPES.iter().flat_map(|read| read.sources).collect();
+    let different: std::collections::BTreeSet<_> = named.iter().collect();
+    assert!(different.len() < named.len(), "no source has several reads");
+    assert_eq!(count_outside_archive(nothing), different.len());
+}

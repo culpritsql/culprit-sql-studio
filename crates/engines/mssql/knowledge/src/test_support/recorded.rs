@@ -326,7 +326,11 @@ pub struct Recorded {
 impl Recorded {
     /// Each server that the read admits, with each of its recordings.
     pub fn of(read: &CaptureRead) -> Vec<Self> {
-        let tried = Tried::of(read);
+        Self::as_tried(read, Tried::of(read))
+    }
+
+    /// The same for a read that the table doesn't have.
+    pub(crate) fn as_tried(read: &CaptureRead, tried: &Tried) -> Vec<Self> {
         let recordings = (tried.recordings)();
         assert!(!recordings.is_empty(), "{} has no recording", read.id);
         let servers = admitted(read, tried.parts).into_iter().flat_map(|(product, subject)| {

@@ -31,11 +31,13 @@ struct Session<'a> {
     /// After so many statements the connection is lost, and the next one gets another.
     lost_after: usize,
     says: Vec<Says>,
+    /// Whether a row had one of these columns.
+    said: bool,
 }
 
 impl<'a> Session<'a> {
     fn new(server: &'a Recorded) -> Self {
-        Self { server, asked: Asked::default(), generation: Some(1), lost_after: usize::MAX, says: vec![] }
+        Self { server, asked: Asked::default(), generation: Some(1), lost_after: usize::MAX, says: vec![], said: false }
     }
 
     fn saying(server: &'a Recorded, says: impl IntoIterator<Item = Says>) -> Self {
@@ -73,7 +75,10 @@ impl SqlServerSession for Session<'_> {
         }
         let mut results = self.server.answer(&mut self.asked, None, sql, &parameters, limits)?;
         for Says(_, column, value) in self.says.iter().filter(|says| says.0.contains(&statement)) {
-            results.iter_mut().flatten().for_each(|row| *row = replace(row, &[(column, value.clone())]));
+            for row in results.iter_mut().flatten() {
+                self.said |= row.get(column).is_some();
+                *row = replace(row, &[(column, value.clone())]);
+            }
         }
         Ok(results)
     }
@@ -138,6 +143,7 @@ impl ReadVisitor for Points {
         Box::pin(async {
             for server in &Recorded::of(R::NAME.recipe()) {
                 rows_come_from_one_proven_owner::<R>(server).await;
+                a_row_of_another_database_ends_the_read::<R>(server).await;
             }
         })
     }
@@ -211,10 +217,38 @@ async fn rows_come_from_one_proven_owner<R: PointRead>(server: &Recorded) {
     }
 }
 
+/// The owner proved itself before and after the rows. Only the number in a row says that the statement in between was about
+/// the same database. Azure SQL Database shows a login no other one, and a server has rows of all of them.
+async fn a_row_of_another_database_ends_the_read<R: PointRead>(server: &Recorded) {
+    if !matches!(R::PROOF, Proof::Database(_)) || server.product.edition() == 5 {
+        return;
+    }
+    let on = format!("{} on {:?}", R::RECIPE.id.name(), server.product);
+    let mut io = Session::new(server);
+    let statements = take(Point::<R>::default(), opening::<R>(server), &mut io).await.unwrap().statements;
+    let proof = io.sent() - statements;
+    let mut named = 0;
+    for statement in proof..statements {
+        let another = Says(statement..statement + 1, "database_id", Val::Int(RECORDED_DATABASE + 1));
+        let mut io = Session::saying(server, [another]);
+        let taken = take(Point::<R>::default(), opening::<R>(server), &mut io).await;
+        assert!(!io.said || taken.is_err(), "{on} keeps rows of another database from statement {statement}");
+        named += u32::from(io.said);
+    }
+    assert!(named > 0, "{on}: no row says which database it's from");
+}
+
 #[tokio::test]
 async fn a_point_read_counts_only_if_its_rows_are_from_the_owner_that_proved_itself() {
     for read in DeclaredRead::ALL {
         read.visit(Points).await;
+    }
+    // The next read is made like the one of the trial.
+    let next = CaptureRead::declared::<trial::SecurityPredicates>();
+    let servers = Recorded::as_tried(&next, &const { Tried::read::<trial::SecurityPredicates>() });
+    assert!(servers.iter().any(|server| server.product.edition() != 5));
+    for server in &servers {
+        a_row_of_another_database_ends_the_read::<trial::SecurityPredicates>(server).await;
     }
 }
 

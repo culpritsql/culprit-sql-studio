@@ -16,7 +16,7 @@ pub struct Tried {
 }
 
 impl Tried {
-    pub(super) const fn read<R: DeclaredRecipe>() -> Self {
+    pub(crate) const fn read<R: DeclaredRecipe>() -> Self {
         let Recipe { id, cost, repeats, parts, .. } = R::RECIPE;
         Self { id: id.name(), cost, repeats, parts, recordings: R::recordings }
     }
