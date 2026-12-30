@@ -43,7 +43,7 @@ pub fn owner() -> NativeRow {
 pub fn recorded_statements() -> Vec<crate::reads::Answers> {
     // Only Azure SQL Database names a replica.
     let replica = ("replica_id", metadata(42).get("replica_id").unwrap().clone());
-    let sessions = [waiter(), owner()].map(|row| replace(&row, &[replica.clone()]));
+    let sessions = [waiter(), owner()].map(|row| replace(&row, std::slice::from_ref(&replica)));
     let mut answers = crate::activity::reads::roster::fixture::poll(sessions.into());
     answers.push((&["sys.dm_exec_sql_text("], vec![details(0, &format!("SELECT '{CUSTOMER_VALUE}'"))]));
     vec![answers]
@@ -61,7 +61,9 @@ pub fn chain() -> Vec<NativeRow> {
     // Only Azure SQL Database names a replica.
     let replica = ("replica_id", metadata(42).get("replica_id").unwrap().clone());
     let sessions = [(waiter(), &changes[..], "suspended"), (owner(), &idle[..], "sleeping")];
-    sessions.map(|(row, own, state)| replace(&with_session(&replace(&row, own), state), &[replica.clone()])).into()
+    sessions
+        .map(|(row, own, state)| replace(&with_session(&replace(&row, own), state), std::slice::from_ref(&replica)))
+        .into()
 }
 
 /// The polls that see this chain, and everything that the follow-up asks about it. SQL Server is asked for the texts in
