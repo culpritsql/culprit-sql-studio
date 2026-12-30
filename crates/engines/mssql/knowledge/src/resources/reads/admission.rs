@@ -98,6 +98,9 @@ async fn check_pool(reader: &mut impl SqlServerSession) -> ReadResult<()> {
     })
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 #[cfg(test)]
 pub(crate) mod tests;
 
