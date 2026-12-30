@@ -136,8 +136,10 @@ impl Snapshot {
         let guard = guard.ok_or_else(invalid)?;
         let at = canonical_time(&text(guard, "observed_at")?)?;
         let visible = boolean(guard, "population_visible")?;
+        // SQL Server makes NULL of a list without a row. The other columns say why it's empty.
+        let payload = optional_text(guard, "lock_payload")?;
         let mut entries: Vec<NativeEntry> =
-            serde_json::from_str(&text(guard, "lock_payload")?).map_err(|_| invalid())?;
+            payload.map_or(Ok(vec![]), |payload| serde_json::from_str(&payload).map_err(|_| invalid()))?;
         // SQL Server would reserve memory to put them in order.
         entries.sort_by(|one, other| one.place().cmp(&other.place()));
         if entries.len() > limit as usize + 1

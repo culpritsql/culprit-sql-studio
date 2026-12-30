@@ -96,15 +96,16 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
     endpoint_of(&actors(), entries)
 }
 
-/// The locks of these sessions, and what each of them does at that moment.
+/// The locks of these sessions, and what each of them does at that moment. SQL Server makes NULL of a list without a row.
 pub fn endpoint_of(actors: &[NativeRow], entries: Vec<NativeEntry>) -> Vec<NativeRow> {
+    let payload = if entries.is_empty() { Val::Null } else { Val::Text(serde_json::to_string(&entries).unwrap()) };
     let mut rows = vec![NativeRow::of(&[
         ("ordinal", Val::Int(-1)),
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
         ("population_visible", Val::Bool(true)),
         ("list", Val::Text("read".into())),
         ("locks_held", Val::Int(43)),
-        ("lock_payload", Val::Text(serde_json::to_string(&entries).unwrap())),
+        ("lock_payload", payload),
     ])];
     for row in actors {
         let Some(Val::Int(session)) = row.get("session_id") else { panic!("{row:?} is no session") };
