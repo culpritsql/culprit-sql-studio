@@ -7,7 +7,7 @@ use crate::mssql::MssqlFact;
 use culprit_core::facts::EngineFact;
 use culprit_model::{Error, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
 use culprit_mssql::{
-    reads::{CUSTOMER_VALUE, PagedRead, PointRead, ReadVisitor, SelectedRead},
+    reads::{CUSTOMER_VALUE, PagedRead, PointRead, ReadVisitor, SelectedRead, Tried},
     session::stops_remaining_reads,
 };
 use culprit_mssql_provider::{
@@ -102,10 +102,15 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             if sources != read.sources.iter().copied().collect() {
                 wrong.push(format!("{on} reports {sources:?}"));
             }
-            for statement in played.asked.sent.iter().filter(|statement| !declared.contains(statement)) {
+            let mut asked = played.asked.sent;
+            // Some statements are for a login that lacks the right to a part.
+            for lacks in server.rights(read).iter().filter(|lacks| matches!(lacks.needed, Needed::ByAPart(_))) {
+                asked.extend(play(read, &server, Some(lacks)).await.asked.sent);
+            }
+            for statement in asked.iter().filter(|statement| !declared.contains(statement)) {
                 wrong.push(format!("{on} gets a statement that isn't declared:\n{statement}"));
             }
-            sent.extend(played.asked.sent);
+            sent.extend(asked);
             assert!(!records.is_empty(), "{on}: a recording without a row shows nothing");
             let mut keys = BTreeSet::new();
             for record in &records {
@@ -213,6 +218,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
     for (read, servers) in recorded() {
         let mut idle = BTreeSet::new();
         let mut needed = BTreeSet::new();
+        let mut parts: Vec<_> = Tried::of(read.id).unwrap().parts.iter().collect();
         for server in servers {
             for lacks in server.rights(read) {
                 let on = format!("{} on {:?} without {}", read.id, server.product, lacks.right);
@@ -224,6 +230,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                 needed.insert((server.product, lacks.right.clone()));
                 withheld += 1;
                 if let Needed::ByAPart(part) = lacks.needed {
+                    parts.retain(|other| !std::ptr::eq(*other, part));
                     let whole = Seen::in_answer(&play(read, &server, None).await.answer.unwrap());
                     let missing = match &played.answer {
                         Ok(answer) => parts::check(&whole, &Seen::in_answer(answer), part.lacks, &lacks.right),
@@ -253,6 +260,9 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
         }
         for (product, right) in idle.difference(&needed) {
             wrong.push(format!("{} on {product:?} declares {right}, and no statement needs it", read.id));
+        }
+        for part in parts {
+            wrong.push(format!("{} declares a part, and no recorded server keeps it from a login: {part:?}", read.id));
         }
     }
     assert!(withheld > 0, "no read of the table needs a right");

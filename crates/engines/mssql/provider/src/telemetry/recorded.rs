@@ -95,18 +95,24 @@ impl Lacks {
 
     /// What the server says instead. `None` if the login needs no such right for this statement.
     fn answer(&self, sql: &str, proof: bool, rows: &[Rec]) -> Option<Result<Vec<Rec>, ReadError>> {
+        // A name in quotes is only a question about it.
+        let reads = |name: &str| sql.split('\'').step_by(2).any(|code| code.contains(name));
         if let Needed::ByAPart(part) = self.needed {
-            return self.without(if proof { &[] } else { part.hides }, sql, rows).map(Ok);
+            let hides = if proof { &[] } else { part.hides };
+            if hides.iter().any(|hidden| matches!(hidden, Hidden::View(view) if reads(view))) {
+                return Some(Err(refusal(ErrorCode::PermissionDenied, 300)));
+            }
+            return self.without(hides, sql, rows).map(Ok);
         }
         let is_state = self.right.contains("STATE") || self.right.starts_with("##MS_");
         if self.right != Self::DEFINITION {
             if proof && matches!(self.needed, Needed::ByTheRead) {
                 return None;
             }
-            // The right to read a table ends with its name. A name in quotes is only a question about it.
+            // The right to read a table ends with its name.
             let (kept_from, number) =
                 if is_state { ("sys.dm_", 300) } else { (self.right.rsplit(' ').next().unwrap(), 229) };
-            if sql.split('\'').step_by(2).any(|code| code.contains(kept_from)) {
+            if reads(kept_from) {
                 return Some(Err(refusal(ErrorCode::PermissionDenied, number)));
             }
         }
@@ -127,6 +133,7 @@ impl Lacks {
             match hidden {
                 Hidden::Column(name) => columns.push((name, Val::Null)),
                 Hidden::Rows(hides) => kept.retain(|row| !hides(row)),
+                Hidden::View(_) => {}
             }
         }
         let is_shown = |row: &Rec| {
@@ -171,7 +178,7 @@ impl Recorded {
         let Some(tried) = Tried::of(read.id) else { return Vec::new() };
         let recordings = (tried.recordings)();
         assert!(!recordings.is_empty(), "{} has no recording", read.id);
-        let servers = admitted(read).into_iter().flat_map(|(product, subject)| {
+        let servers = admitted(read, tried.parts).into_iter().flat_map(|(product, subject)| {
             recordings.iter().map(move |recording| {
                 let answer = |(parts, rows): &Answer| (*parts, rows.iter().map(|row| on(product, row)).collect());
                 let answers = recording.iter().map(answer).collect();
@@ -221,11 +228,11 @@ impl Recorded {
         let (server, trace, lacks) = (self.clone(), asked.clone(), lacks.cloned());
         let answered = move |sql: &str, _: &[_], _: usize| {
             let mut trace = trace.lock().unwrap();
-            trace.sent.push(sql.to_owned());
             let fits = |(parts, _): &&Answer| parts.iter().all(|part| sql.contains(part));
             // An answer without parts is for what no other one fits.
             let (named, other): (Vec<_>, Vec<_>) = server.answers.iter().partition(|(parts, _)| !parts.is_empty());
-            let named = named.into_iter().find(fits);
+            let named = named.into_iter().find(fits).map(|answer| server.in_turn(answer, &trace.sent));
+            trace.sent.push(sql.to_owned());
             let proof = if named.is_none() { server.proofs.iter().find(fits) } else { None };
             let answer = named.or(proof).or_else(|| other.first().copied());
             let (_, rows) = answer.unwrap_or_else(|| panic!("the recording has no answer for:\n{sql}"));
@@ -236,13 +243,19 @@ impl Recorded {
         (scripted::scan_provider("fixture.invalid", 1433, Arc::new(answered)).unwrap(), asked)
     }
 
+    /// Of the answers with the same parts, the first statement gets the first one, and the last one stays.
+    fn in_turn<'a>(&'a self, (parts, _): &Answer, sent: &[String]) -> &'a Answer {
+        let turn = sent.iter().filter(|sql| parts.iter().all(|part| sql.contains(part))).count();
+        self.answers.iter().filter(|(others, _)| others == parts).take(turn + 1).last().unwrap()
+    }
+
     /// Whether the server said this text in the recording.
     pub fn said(&self, text: &str) -> bool {
         self.answers.iter().any(|(_, rows)| format!("{rows:?}").contains(text))
     }
 }
 
-fn admitted(read: &CaptureRead) -> Vec<(Product, CollectionSubject)> {
+fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, CollectionSubject)> {
     let on = |products: &[Product]| products.iter().map(|&product| (product, CollectionSubject::Database)).collect();
     let mut servers: Vec<_> = match read.sql.admission {
         Admission::Endpoint(_) => on(&[Product::SqlServer]),
@@ -250,6 +263,15 @@ fn admitted(read: &CaptureRead) -> Vec<(Product, CollectionSubject)> {
         Admission::EndpointOrAzure(_) => on(&[Product::SqlServer, Product::AzureDatabase]),
         Admission::State(owners) => owners.iter().flat_map(|owner| of_owner(*owner)).collect(),
     };
+    // A pool can want another right for the same read than a database of its own.
+    let mut declared = parts.iter().flat_map(|part| part.rights).chain(read.rights);
+    let pooled = (Product::ElasticPool, CollectionSubject::Database);
+    if servers.contains(&(Product::AzureDatabase, CollectionSubject::Database))
+        && declared.any(|right| right.on.contains(&rights::ELASTIC_POOL))
+        && !servers.contains(&pooled)
+    {
+        servers.push(pooled);
+    }
     servers.retain(|(product, _)| read.editions.is_empty() || read.editions.contains(&product.edition()));
     assert!(!servers.is_empty(), "{} admits no server", read.id);
     servers

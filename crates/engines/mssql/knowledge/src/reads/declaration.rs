@@ -181,6 +181,8 @@ pub enum Hidden {
     Column(&'static str),
     /// These rows aren't there. It's asked about the rows of every statement that belongs to the read alone.
     Rows(fn(&NativeRow) -> bool),
+    /// The server refuses each statement that reads this view, and the read goes on without it.
+    View(&'static str),
 }
 
 /// What an answer lacks if one of its parts is missing.
@@ -384,6 +386,7 @@ pub const CUSTOMER_VALUE: &str = "value of a customer";
 #[cfg(any(test, feature = "native-test-support"))]
 pub const RECORDED_DATABASE: i64 = 7;
 
-/// The answers of one server: the first one whose parts are all in a statement is what that statement gets.
+/// The answers of one server: the first one whose parts are all in a statement is what that statement gets. If the server
+/// says something else later, the later answer has the same parts and comes after it.
 #[cfg(any(test, feature = "native-test-support"))]
 pub type Answers = Vec<(&'static [&'static str], Vec<NativeRow>)>;
