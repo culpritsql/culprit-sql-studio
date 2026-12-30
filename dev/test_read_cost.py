@@ -63,9 +63,11 @@ class TheServersOwnNumbers(unittest.TestCase):
                 patch.object(postgres.time, "sleep") as pause:
             self.assertEqual(len(server.settled()), 2)
         self.assertEqual(pause.call_count, 1)
-        with patch.object(server, "sql", return_value="1"), patch.object(server, "read_log", return_value=[]), \
-                patch.object(postgres.time, "sleep"), patch.object(postgres.time, "monotonic", side_effect=[0, 16]), self.assertRaises(RuntimeError):
+        with patch.object(server, "sql", side_effect=["1", "  process 7 of culprit", "t"]) as asked, patch.object(server, "read_log", return_value=postgres.log_rows(half)), \
+                patch.object(postgres.time, "sleep"), patch.object(postgres.time, "monotonic", side_effect=[0, 16]), \
+                self.assertRaisesRegex(RuntimeError, "(?s)process 7 of culprit.*session 6a.1 last wrote: EXECUTE MESSAGE STATISTICS"):
             server.settled()
+        self.assertIn("pg_terminate_backend", asked.call_args.args[0])
 
     def test_a_script_that_counts_its_own_work_stops(self):
         server = postgres.Server(postgres.IMAGE, postgres.SIZES["small"])
@@ -95,40 +97,61 @@ HARNESS = """#!{python}
 import json, os, sys
 settings = json.loads(os.environ["CULPRIT_READ_COST"])
 print("running 1 test")
-print('SKIP {{"read": "b", "why": "only a case"}}')
+if settings["reads"] == ["b"]:
+    print('SKIP {{"read": "b", "why": "only a case"}}')
+    sys.exit(0)
 for round in range(settings["rounds"]):
     for word, value in (("READY", {{"whole_server": False}}), ("COST", {{"answer": {{"rows": 1, "elapsed_ms": 2}}}})):
-        print(word, json.dumps({{"read": "a", "round": round, **value}}), flush=True)
+        print(word, json.dumps({{"read": settings["reads"][0], "round": round, **value}}), flush=True)
         assert sys.stdin.readline() == "\\n"
-sys.exit({status})
+sys.exit({status} if settings["reads"] == ["a"] else 0)
 """
 
 
 class Sending(unittest.TestCase):
-    def send(self, status):
+    def send(self, status, counted=lambda self: self.steps.append("end") or {"cpu_ms": 1}):
         class Server:
             reader_password, steps = "hidden", []
             start_counting = lambda self: self.steps.append("start")
-            counted = lambda self: self.steps.append("end") or {"cpu_ms": 1}
-            redacted = lambda self, said: said
+            redacted = lambda self, said: said.replace("hidden", "[redacted]")
 
         with tempfile.TemporaryDirectory() as folder:
             program = Path(folder) / "harness"
             program.write_text(HARNESS.format(python=sys.executable, status=status))
             program.chmod(0o700)
+            Server.counted = counted
             with redirect_stdout(io.StringIO()) as said:
-                runs = read_cost.send(server := Server(), str(program), {"engine": "any"}, ["a", "b"], 2, ("from", "until"))
+                runs = read_cost.send(server := Server(), str(program), {"engine": "any"}, ["a", "b", "c"], 2, ("from", "until"))
         return runs, server.steps, said.getvalue()
+
+    GOOD = {"rows": 1, "elapsed_ms": 2, "whole_server": False, "used": {"cpu_ms": 1}}
 
     def test_the_server_counts_from_just_before_a_run_until_just_after_it(self):
         runs, steps, said = self.send(0)
-        self.assertEqual(steps, ["start", "end"] * 2)
-        self.assertEqual(runs, {"a": [{"rows": 1, "elapsed_ms": 2, "whole_server": False, "used": {"cpu_ms": 1}}] * 2})
+        self.assertEqual(steps, ["start", "end"] * 4)
+        self.assertEqual(runs, {"a": [self.GOOD] * 2, "c": [self.GOOD] * 2})
         self.assertIn("b wasn't sent: only a case", said)
 
-    def test_a_failed_test_program_fails_the_measurement(self):
-        with self.assertRaisesRegex(RuntimeError, "the native test failed"):
-            self.send(1)
+    def test_a_read_whose_test_program_fails_has_no_answer_and_the_others_are_still_sent(self):
+        runs, _, _ = self.send(1)
+        self.assertRegex(read_cost.why_not(runs["a"][-1]), "^run 2: the test program ended with 1")
+        self.assertEqual(runs["c"], [self.GOOD] * 2)
+
+    def test_the_scripts_own_reason_is_not_hidden_by_the_test_that_it_leaves(self):
+        def counted(self):
+            self.steps.append("end")
+            if len(self.steps) == 4:
+                raise RuntimeError("a session of hidden is still open")
+            return {"cpu_ms": 1}
+
+        runs, _, _ = self.send(0, counted)
+        self.assertEqual(list(map(read_cost.why_not, runs["a"])), [None, "run 1: a session of [redacted] is still open"])
+        self.assertEqual(runs["c"], [self.GOOD] * 2)
+
+    def test_a_test_program_that_hangs_costs_only_its_own_read(self):
+        with patch.object(read_cost, "STUCK_SECONDS", 0.2):
+            runs, _, _ = self.send(0, lambda self: read_cost.time.sleep(1) if len(self.steps) == 1 else {"cpu_ms": 1})
+        self.assertRegex(read_cost.why_not(runs["a"][-1]), "the test program ended with -9")
 
 
 class TheRecord(unittest.TestCase):
@@ -146,6 +169,14 @@ class TheRecord(unittest.TestCase):
     def result(self, statements, *, answered=True, size="small"):
         return {"server": "18.6", "measured_on": "2026-12-30", "emulated_cpu": False, "statements": {"a": statements},
                 "sizes": {size: {"size": {"memory_gb": 4}, "reads": {"a": {"quiet": [run(answered)]}}}}}
+
+    def test_a_read_without_usable_numbers_is_named_with_the_reason(self):
+        result = self.result("x")
+        self.assertEqual(read_cost.without_answer(["a"], result), [])
+        result["sizes"]["small"]["reads"]["a"]["waits_for_a_change"] = [run(answered=False)]
+        self.assertEqual(read_cost.without_answer(["a", "b"], result), ["b at small: it was never sent"])
+        result["sizes"]["small"]["reads"]["a"]["cold"] = [run(answered=False)]
+        self.assertEqual(read_cost.without_answer(["a"], result), ["a at small: canceled"])
 
     def test_older_numbers_stay_only_for_the_same_statements(self):
         with tempfile.TemporaryDirectory() as folder:

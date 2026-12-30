@@ -62,10 +62,32 @@ impl Settings {
 }
 
 /// The script answers with an empty line. Without a script there is nothing to wait for.
-fn say_and_wait(word: &str, value: &Value) {
+async fn say_and_wait(word: &str, value: &Value) {
     println!("{word} {value}");
-    let mut answer = String::new();
-    assert!(std::io::stdin().lock().read_line(&mut answer).unwrap() > 0, "the script is gone");
+    assert!(answered(std::io::BufReader::new(std::io::stdin())).await, "the script is gone");
+}
+
+/// Wait for a line without holding the thread of the test. A closed source has no statement on the server any more, but a task
+/// in the background still has to end its session there, and the script answers only after that.
+async fn answered(mut script: impl BufRead + Send + 'static) -> bool {
+    tokio::task::spawn_blocking(move || script.read_line(&mut String::new()).unwrap() > 0).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_session_can_end_while_the_script_is_awaited() {
+    /// Answers once the task in the background has had its turn.
+    struct Script(std::sync::mpsc::Receiver<()>);
+    impl std::io::Read for Script {
+        fn read(&mut self, line: &mut [u8]) -> std::io::Result<usize> {
+            let ended = self.0.recv_timeout(std::time::Duration::from_secs(10));
+            ended.expect("the session never ended, because waiting for the script held the thread");
+            line[0] = b'\n';
+            Ok(1)
+        }
+    }
+    let (ended, script) = std::sync::mpsc::channel();
+    tokio::spawn(async move { ended.send(()).unwrap() });
+    assert!(answered(std::io::BufReader::new(Script(script))).await);
 }
 
 /// The databases, servers or nodes at this address that the read fits.
@@ -136,28 +158,30 @@ async fn answer(provider: &dyn Provider, request: &CollectionRequest) -> Value {
 async fn every_chosen_read_is_sent_as_the_collector_sends_it() {
     let settings = Settings::from_environment();
     let registration = registration(settings.engine.clone()).unwrap();
-    let mut sent = BTreeSet::new();
-    for recipe in registration.telemetry_recipes().iter().filter(|recipe| settings.reads.contains(&recipe.id)) {
+    let recipes = registration.telemetry_recipes();
+    let known: BTreeSet<_> = recipes.iter().map(|recipe| recipe.id.clone()).collect();
+    assert!(settings.reads.is_subset(&known), "the engine has no such read: {:?}", settings.reads.difference(&known));
+    for recipe in recipes.iter().filter(|recipe| settings.reads.contains(&recipe.id)) {
         let Some(selection) = settings.selection(recipe) else {
             println!("SKIP {}", json!({"read": recipe.id, "why": "only an open case says what it is about"}));
             continue;
         };
-        for subject in subjects(&settings, recipe).await.unwrap() {
+        let subjects = subjects(&settings, recipe).await.unwrap();
+        assert!(!subjects.is_empty(), "{} fits nothing at this address", recipe.id);
+        for subject in subjects {
             let budget = settings.budget.intersection(&recipe.budget);
             let request = CollectionRequest { subject, selection: selection.clone(), budget };
             for round in 0..settings.rounds {
                 let named = json!({"read": recipe.id, "whole_server": request.subject != CollectionSubject::Database, "round": round});
-                say_and_wait("READY", &named);
+                say_and_wait("READY", &named).await;
                 // The collector's next read comes minutes later, on a connection of its own.
                 let provider = provider(&settings.connection()).unwrap();
                 let started = Instant::now();
                 let mut answer = Box::pin(answer(provider.as_ref(), &request)).await;
                 answer["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
                 drop(provider);
-                say_and_wait("COST", &json!({"read": recipe.id, "round": round, "answer": answer}));
+                say_and_wait("COST", &json!({"read": recipe.id, "round": round, "answer": answer})).await;
             }
-            sent.insert(recipe.id.clone());
         }
     }
-    assert!(!sent.is_empty(), "none of the chosen reads can be sent");
 }

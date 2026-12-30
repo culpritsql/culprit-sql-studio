@@ -12,6 +12,7 @@ import re
 import secrets
 import subprocess
 import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,6 +20,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PROCESSORS = 4
 STARTUP_TIMEOUT_SECONDS = 300
 STARTUP_POLL_SECONDS = 3
+# A run that takes this long hangs.
+STUCK_SECONDS = 300
 TEST = "registry::read_cost::every_chosen_read_is_sent_as_the_collector_sends_it"
 # The collector's own budget, as its chart ships it.
 BUDGET = {name: int(value) for name, value in re.findall(
@@ -112,14 +115,30 @@ def fingerprints(package, release):
 
 def send(server, harness, connection, reads, rounds, window, each=None):
     """Send each read `rounds` times and return its runs: what it answered, and what the server counted for it. `each` gets the time
-    when a run began and ended. The test waits at both ends of a run, so nothing else falls between them."""
-    settings = {**connection, "reads": sorted(reads), "rounds": rounds, "budget": BUDGET, "from": window[0], "until": window[1]}
-    runs, asked = {}, None
+    when a run began and ended. A read that fails here keeps its place with the reason, and the others are still sent."""
+    runs = {}
+    for read in sorted(reads):
+        settings = {**connection, "reads": [read], "rounds": rounds, "budget": BUDGET, "from": window[0], "until": window[1]}
+        finished = []
+        try:
+            send_one(server, harness, settings, finished, each)
+        except Exception as error:
+            finished.append({"error": {"message": f"run {len(finished)}: {server.redacted(str(error))}"}, "rows": 0, "elapsed_ms": 0, "used": {}})
+        if finished:
+            runs[read] = finished
+    return runs
+
+
+def send_one(server, harness, settings, finished, each):
+    """The runs of one read, from a test program of its own. It waits at both ends of a run, so nothing else falls between them."""
+    said, asked, failed = [], None, None
     with tempfile.TemporaryFile("w+") as errors:
         process = subprocess.Popen([harness, TEST, "--exact", "--ignored", "--nocapture"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=errors, text=True, env={**os.environ, "CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en",
                                                                  "CULPRIT_READ_COST": json.dumps(settings), "CULPRIT_READ_COST_PASSWORD": server.reader_password})
-        said = []
+        # A read ends itself long before this.
+        limit = threading.Timer(STUCK_SECONDS * settings["rounds"], process.kill)
+        limit.start()
         try:
             for line in process.stdout:
                 told = re.search(r"(READY|COST|SKIP) (\{.*\})$", line)
@@ -135,18 +154,29 @@ def send(server, harness, connection, reads, rounds, window, each=None):
                     asked, began = value, time.time()
                 else:
                     ended = time.time()
-                    runs.setdefault(value["read"], []).append({**value["answer"], "whole_server": asked["whole_server"], "used": server.counted()})
+                    finished.append({**value["answer"], "whole_server": asked["whole_server"], "used": server.counted()})
                     if each:
                         each(value["read"], began, ended)
                 process.stdin.write("\n")
                 process.stdin.flush()
+        except BrokenPipeError:
+            pass  # The test has ended, and says itself why.
+        except Exception as error:
+            failed = error
         finally:
-            process.stdin.close()
+            limit.cancel()
+            try:
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
             process.stdout.close()
-            if process.wait():
-                errors.seek(0)
-                raise RuntimeError(f"the native test failed: {server.redacted(''.join(said)[-3000:] + errors.read()[-3000:])}")
-    return runs
+            code = process.wait()
+        # The test always fails too if the script gives up, so the script's own reason comes first.
+        if failed:
+            raise failed
+        if code:
+            errors.seek(0)
+            raise RuntimeError(f"the test program ended with {code}: {''.join(said)[-3000:] + errors.read()[-3000:]}")
 
 
 def why_not(run):
@@ -170,9 +200,13 @@ def told(name, read, runs):
             + (f", NO ANSWER: {'; '.join(without)}" if without else "") + (f", not all of {', '.join(lost)}" if (lost := incomplete(runs)) else ""))
 
 
-def worst(stages, cold=("cold",), details=("detail",), beside=("waits_for_a_change",)):
+# What happens in these stages is told apart and isn't a cost.
+BESIDE = ("waits_for_a_change",)
+
+
+def worst(stages, cold=("cold",), details=("detail",), beside=BESIDE):
     """The dearest run of one read at one size, over all stages. A stage with details changes the time, so only what it alone sees counts.
-    The runs in `cold` find no page in the server's memory. What happens in a stage of `beside` is told apart and isn't a cost."""
+    The runs in `cold` find no page in the server's memory. The stages in `beside` don't count."""
     runs = lambda names: [run for name in names for run in stages.get(name, [])]
     ordinary = [name for name in stages if name not in (*cold, *details, *beside)]
     timed, detailed = runs(ordinary), runs(details)
@@ -191,6 +225,18 @@ def worst(stages, cold=("cold",), details=("detail",), beside=("waits_for_a_chan
     strong = sorted({mode for run in detailed for mode in run["used"].get("strong_locks", ())})
     return cost | {"strong_locks": strong, "rows": max(run.get("rows", 0) for run in timed), "elapsed_ms": max(run["elapsed_ms"] for run in timed),
                    "answered": not any(map(why_not, timed + runs(cold) + detailed))}
+
+
+def without_answer(reads, result, beside=BESIDE):
+    """Each read that has no usable numbers at a size, with the reason."""
+    lost = []
+    for size, measured in result["sizes"].items():
+        for read in reads:
+            stages = measured["reads"].get(read, {})
+            if not (cost := worst(stages)) or not cost["answered"]:
+                reasons = sorted({reason for name, runs in stages.items() if name not in beside for reason in map(why_not, runs) if reason})
+                lost.append(f"{read} at {size}: {'; '.join(reasons) or 'it was never sent'}")
+    return lost
 
 
 class Record:

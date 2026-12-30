@@ -220,8 +220,19 @@ FROM jobs, generate_series(1, {size['runs']}) n;""")
             if not left and not open_ones:
                 return rows
             if time.monotonic() > until:
-                raise RuntimeError(f"{left} sessions of the reader are still open, and {len(open_ones)} never said in the log that they ended")
+                who = self.who_is_left(rows, open_ones)
+                # The next read starts without them.
+                self.sql(f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '{READER}'")
+                raise RuntimeError(f"{left} sessions of the reader are still open, and {len(open_ones)} never said in the log that they ended:\n"
+                                   + who)
             time.sleep(0.1)
+
+    def who_is_left(self, rows, open_ones):
+        """Each session that is still there, what the server says about it, and the last thing that it wrote in the log."""
+        here = self.sql(f"""SELECT format('  process %s of %s, open since %s, %s, waits for %s: %s', pid, application_name, backend_start, state,
+ coalesce(wait_event, 'nothing'), left(regexp_replace(query, '\\s+', ' ', 'g'), 200)) FROM pg_stat_activity WHERE usename = '{READER}'""")
+        last = {row["session"]: row["message"] for row in rows if row["session"] in open_ones}
+        return "\n".join([here, *(f"  session {session} last wrote: {' '.join(message.split())[:200]}" for session, message in last.items())])
 
     def start_counting(self):
         self.settled()
@@ -446,11 +457,13 @@ def main():
                 measured = measure(server, harness, reads, chosen.rounds, keep)
                 keep(measured.pop("reads"), measured)
             print(f"{name}: measured after {time.monotonic() - started:.0f} s", flush=True)
-        if missing := set(reads) - {read for size in result["sizes"].values() for read in size["reads"]}:
-            sys.exit(f"these were never sent: {', '.join(sorted(missing))}")
+        result["asked"] = sorted(reads)
+        chosen.output.write_text(json.dumps(result, indent=1) + "\n")
     if chosen.record or chosen.record_only:
-        if without_answer := read_cost.record(result, RECORDS / f"{result['release']}.json"):
-            sys.exit(f"nothing was recorded for {', '.join(without_answer)}, because a run had no answer")
+        read_cost.record(result, RECORDS / f"{result['release']}.json")
+    # Every read has had its turn by now, and the numbers of the others are written.
+    if lost := read_cost.without_answer(result["asked"], result):
+        sys.exit("no numbers for:\n" + "\n".join(lost))
 
 
 if __name__ == "__main__":
