@@ -9,7 +9,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-import captured_read_trial
 import shared_check_trial as trial
 
 LISTED = """
@@ -190,8 +189,8 @@ class TodaysSource(unittest.TestCase):
     def test_every_step_still_finds_its_place(self):
         """Needs no scratch copy and no compiler, so a moved line is noticed in the change that moves it."""
         others = map(trial.described, ("new_incident_trial/one_engine", "new_incident_trial/all_engines",
-                                       "captured_read_trial/sqlite"))
-        for addition in (trial.SHARED_CHECK, captured_read_trial.CAPTURED_READ, *others):
+                                       "captured_read_trial", "captured_read_trial/sqlite"))
+        for addition in (trial.SHARED_CHECK, *others):
             with self.subTest(addition.what):
                 today, expected = trial.Trial(addition.definition, trial.ROOT), addition.expected()
                 self.assertNotEqual(today.files(), today.before)

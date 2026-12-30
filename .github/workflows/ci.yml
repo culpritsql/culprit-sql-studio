@@ -74,14 +74,18 @@ jobs:
       - name: Linux libraries
         timeout-minutes: 15
         run: .github/scripts/beside.sh wait libraries
+      - name: Provider source catalogs
+        run: python3 -B dev/check-source-catalog.py
+      # They add a check, two reads and two incidents. Nothing else compiles those, so they would get out of date unseen.
+      # Clippy looks at them together with all other code, because a second look would take almost three minutes.
+      - name: Write what the trials add
+        run: python3 -B dev/shared_check_trial.py --write shared_check_trial captured_read_trial captured_read_trial/sqlite new_incident_trial/one_engine new_incident_trial/all_engines
       # With the desktop crate. Its tests run on Windows and macOS below, and it has no code for Linux alone.
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --message-format=json-render-diagnostics -- -D warnings > "$RUNNER_TEMP/clippy.jsonl"
       # Against the libraries that Clippy has just compiled.
       - name: Check engine ownership diagnostics
         run: python3 -B crates/culprit-model/engine-owners-derive/tests/check_fixtures.py "$RUNNER_TEMP/clippy.jsonl"
-      - name: Provider source catalogs
-        run: python3 -B dev/check-source-catalog.py
 
   # The first features are those that the CLI turns on. The live fixtures also hold tests that need no server, and the TLS
   # settings are tested as every driver gets them. Without a target, Cargo would link 18 examples as well.

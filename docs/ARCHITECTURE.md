@@ -2146,8 +2146,9 @@ Some evidence is new to the collector and takes more than this:
 The [trials](../dev/new_incident_trial) add one incident of each sort to a copy of the repository, count the edits and
 leave out each one once. Every pull request runs them without a compiler. That proves that each step still finds its place,
 that the count holds, and that a forgotten rebuild of the messages fails. At its end it names the steps that it didn't try.
-Only the full run compiles the addition, lets it open in a running collector, and proves that each of those steps fails when
-somebody forgets it. No pull request does that, so run it after a change to the form of a declaration or to a trial:
+CI's Lint compiles what all trials add at once, so a change to the form of a declaration that forgets a trial fails there.
+Only the full run lets the addition open in a running collector, and proves that each of those steps fails when somebody
+forgets it. No pull request does that, so run it after a change to a trial:
 `python3 -B dev/shared_check_trial.py <scratch folder> --of new_incident_trial/one_engine --build`, and the same for
 `all_engines`.
 

@@ -5,7 +5,7 @@ hand_edits = 3
 # Every edit is in the engine's own packages. A new one outside belongs into the declaration of the read.
 [outside]
 
-# The first guard that fails when a step is left out, in the order of captured_read_trial.py.
+# The first guard that fails when a step is left out, in the order of its trial.toml.
 [noticed_by]
 # They try what the recording doesn't show, and nothing knows whether a read has that. What only this read makes of its
 # recording is in `saves`, and without that it doesn't compile.

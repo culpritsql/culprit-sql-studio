@@ -2,13 +2,15 @@
 """Add a real shared check to a scratch copy, count its hand edits and find the forgotten steps that no guard notices.
 
     python3 -B dev/shared_check_trial.py <scratch folder> [--of new_incident_trial/one_engine [--build]]
+    python3 -B dev/shared_check_trial.py --write shared_check_trial new_incident_trial/one_engine
 
 It runs the guards that need no compiler, and names each step that it didn't try because only a build or a test notices it.
-With `--build` it runs those too, for a trial whose steps file has their commands. That takes many minutes.
+With `--build` it runs those too, for a trial whose steps file has their commands. That takes many minutes. With `--write` it
+only writes what these trials add into this checkout. Lint does that and compiles it, so that no trial gets out of date.
 `shared_check_trial/trial.toml` lists the steps. Each is left out once, and once the work stops halfway. The trial's own
 tests are removed first, so only the repo's normal guards can notice. A result that differs from
 `shared_check_trial/expected.toml` fails, in either direction: when a gap is closed, its entry has to go.
-`captured_read_trial.py` does the same for a SQL Server read, and `--of` for what is in that folder.
+`--of` does the same for what is in that folder.
 """
 import argparse
 from collections import Counter
@@ -293,15 +295,22 @@ def trial_run(addition, scratch):
 
 def main(addition, description):
     parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("scratch", type=Path, help="folder for the temporary copy, outside this checkout")
+    parser.add_argument("scratch", type=Path, nargs="?", help="folder for the temporary copy, outside this checkout")
+    parser.add_argument("--write", nargs="+", metavar="FOLDER", help="only write what these folders of dev/ add into this checkout")
     parser.add_argument("--of", metavar="FOLDER", help="add what is described in this folder of dev/ instead")
     parser.add_argument("--build", action="store_true", help="try every step, also with the compiler and the tests")
     options = parser.parse_args()
+    for folder in options.write or ():
+        trial = Trial(ROOT / "dev" / folder, ROOT)
+        trial.write(trial.files(own_tests=True))
+        if trial.generate and (failure := run(trial.generate, ROOT)):
+            sys.exit(failure)
+    if options.write:
+        return
     if options.build and not options.of:
         parser.error("--build needs --of: only such a trial says how to run its builds")
     addition = described(options.of, options.build) if options.of else addition
-    scratch = options.scratch.resolve()
-    if scratch.is_relative_to(ROOT):
+    if not options.scratch or (scratch := options.scratch.resolve()).is_relative_to(ROOT):
         parser.error("the scratch folder must be outside this checkout")
     scratch.mkdir(parents=True, exist_ok=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
