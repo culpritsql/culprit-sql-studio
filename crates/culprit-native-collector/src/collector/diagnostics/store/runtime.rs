@@ -6,13 +6,13 @@ use crate::collector::{
     diagnostics::Inputs,
     outbox::{
         ChosenInput, DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputState, DiagnosticUpdate, Files,
-        OriginalHistoryWitness, Outbox, PassedOver, UnusableAnswer, records::diagnostics as stored,
+        OriginalHistoryWitness, Outbox, PassedOver, UnusableAnswer,
     },
 };
 use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
 use culprit_model::{Error, Result, locate_error};
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_protocol::{CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl Outbox {
     pub async fn restore_diagnostic_input(
@@ -337,7 +337,7 @@ impl Outbox {
                 }
             })
             .await?;
-        self.tell(lost);
+        self.tell(lost).await?;
         next
     }
 
@@ -346,10 +346,16 @@ impl Outbox {
         self.files.run(|| move |files| files.unusable_answer(&id)).await
     }
 
-    /// Finishes an input that was tried too often. If not even that works, its sample stays without a diagnosis.
-    pub(crate) async fn discard_input(&mut self, observation_id: &str) -> Result<()> {
+    /// Finishes an input that was tried too often, and not even its end can be saved. So its sample stays without a
+    /// diagnosis because of this error.
+    pub(crate) async fn discard_input(&mut self, observation_id: &str, error: &Error) -> Result<()> {
         let id = observation_id.to_owned();
-        self.files.run(|| move |files| files.journal.with_tx(|tx| stored::discard(tx, &id))).await
+        let connection = self.files.run(|| move |files| files.discard_input(&id)).await?;
+        let refusal = DiagnosisRefusal::Content { rule: DiagnosisRefusal::rule_of(error) };
+        match connection {
+            Some(connection) => self.records().poll_done(&connection, Some(&refusal)).await,
+            None => Ok(()),
+        }
     }
 
     pub(crate) async fn load_input(&self, observation_id: &str) -> Result<Box<DiagnosticInput>> {
@@ -402,8 +408,13 @@ impl Outbox {
         diagnosis: Diagnosis,
     ) -> Result<HistoryStep<()>> {
         let (connection, target) = (input.connection.clone(), input.source.target.clone());
+        let is_poll = input.source.is_poll();
         Ok(match self.files.run(|| move |files| files.commit_or_refuse(&input, diagnosis)).await? {
             HistoryStep::Saved(refusals) => {
+                if is_poll {
+                    let lost = refusals.iter().find(|refusal| refusal.loses_sample());
+                    self.records().poll_done(&connection, lost).await?;
+                }
                 self.refused_sample(&connection, &target, refusals);
                 HistoryStep::Saved(())
             }

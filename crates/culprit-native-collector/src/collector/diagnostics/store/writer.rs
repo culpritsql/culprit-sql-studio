@@ -21,6 +21,7 @@ mod originals;
 use crate::collector::{
     diagnostics::{broken_rule, unfollowed, with_less},
     ledger,
+    outbox::LostDiagnosis,
 };
 use culprit_checks::blocking::ended_runs;
 use culprit_core::collector_diagnostics::Diagnosis;
@@ -354,7 +355,8 @@ impl Files {
         self.finish(reservation)?;
         let forgotten = update.forgotten_questions(input.checkpoint.as_ref()).into_iter().map(|(incident, kind)| {
             let refusal = DiagnosisRefusal::Forgotten { incident: incident.to_owned(), opened_by: kind.to_owned() };
-            (input.connection.clone(), input.source.target.clone(), refusal)
+            let (connection, target) = (input.connection.clone(), input.source.target.clone());
+            LostDiagnosis { connection, target, refusal, is_poll: false }
         });
         self.lost_diagnoses.extend(forgotten);
         Ok(Commit::Step(HistoryStep::Saved(identity)))

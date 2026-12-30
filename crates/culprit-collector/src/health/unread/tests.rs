@@ -443,3 +443,45 @@ fn the_worst_comes_first_and_among_the_same_the_longest() {
     let names = unread.iter().map(|database| database.target.as_str()).collect::<Vec<_>>();
     assert_eq!(names, ["poll", "catalog", "watch"], "{unread:?}");
 }
+
+/// The reads are answered, so nothing else would tell it.
+#[test]
+fn a_database_whose_incidents_stand_still_is_named_with_the_time_what_is_lost_and_the_rule() {
+    let health = watched();
+    let began = crate::clock::now().timestamp_millis();
+    read(&health, "watch", CollectionStatus::Complete, None);
+    read(&health, "other", CollectionStatus::Complete, None);
+    let still = |why| BTreeMap::from([("watch".to_owned(), Standstill { since_ms: began, why })]);
+    let rule = || Some("diagnostic.commit.rows".to_owned());
+    let content = DiagnosisRefusal::Content { rule: rule() };
+    health.standstills(still(content.clone())).unwrap();
+    let (missing_part, reason) = missing(&health).unwrap();
+    assert_eq!((missing_part.as_str(), reason.as_str()), ("diagnoses", "rule"));
+    let since = format::iso_from_epoch(began as f64 / 1_000.0);
+    let expected = format!(
+        "The incidents of watch have stood still since {since}, and no new ones open. Its reads are answered, but none of \
+         its last samples could be used. Each of them breaks a rule of Culprit. Please report it: diagnostic.commit.rows\n"
+    );
+    assert_eq!(lines(&health), [expected]);
+    let [named] = &health.unread().unwrap()[..] else { panic!("one database") };
+    let cause = Some(UnreadCause::Unused { why: content });
+    assert_eq!((&named.missing, named.since_ms, &named.cause), (&MissingRead::Diagnoses, began, &cause));
+    assert!(named.incidents_unseen && health.ready().unwrap());
+
+    for (why, expected, said) in [
+        (DiagnosisRefusal::ClockWentBack, "clock", "The incidents go on once it has caught up."),
+        (DiagnosisRefusal::HistoryMissing, "history", "The archive lacks earlier samples that they continue."),
+        (DiagnosisRefusal::Quarantined { rule: rule() }, "damaged", "report this rule: diagnostic.commit.rows"),
+    ] {
+        health.standstills(still(why)).unwrap();
+        assert_eq!(missing(&health), is_missing("diagnoses", expected));
+        assert!(lines(&health)[0].contains(said), "{:?}", lines(&health));
+    }
+    // That nobody reads it any more is worse.
+    pass(&health, 16);
+    read(&health, "watch", CollectionStatus::Incomplete(CollectionStop::TimedOut), None);
+    assert_eq!(missing(&health), is_missing("everything", "late"));
+    health.standstills(BTreeMap::new()).unwrap();
+    read(&health, "watch", CollectionStatus::Complete, None);
+    assert!(health.unread().unwrap().is_empty());
+}

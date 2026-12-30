@@ -36,7 +36,7 @@ use std::{
 };
 use tokio::time::Instant;
 use undelivered::Undelivered;
-pub use unread::{pool_rest_sentences, sentences as unread_sentences};
+pub use unread::{Standstill, pool_rest_sentences, sentences as unread_sentences};
 
 // The maximum inventory has 32,768 schedules, and each can have fourteen lines with its names in them. A
 // database has one more.
@@ -80,6 +80,8 @@ struct State {
     failed_work: failing::FailedWork,
     refused_diagnoses: BTreeMap<(String, RefusalCause), u64>,
     refused_steps: refused_steps::RefusedSteps,
+    /// The databases whose incidents stand still, by connection.
+    standstills: BTreeMap<String, Standstill>,
     unusable_evidence: BTreeMap<(String, EvidenceProblem), u64>,
     undelivered: Option<Undelivered>,
     /// What the warehouse lacks for the rows, in words.
@@ -364,6 +366,7 @@ impl CollectorHealth {
                 failed_work: Default::default(),
                 refused_diagnoses: BTreeMap::new(),
                 refused_steps: Default::default(),
+                standstills: BTreeMap::new(),
                 unusable_evidence: BTreeMap::new(),
                 undelivered: None,
                 missing_columns: None,
@@ -622,6 +625,10 @@ impl CollectorHealth {
                 state.refused_steps.note(connection, refusal, Instant::now());
             }
         })
+    }
+    /// All connections of which no poll could be used for a while.
+    pub fn standstills(&self, standstills: BTreeMap<String, Standstill>) -> Result<()> {
+        self.with(|state| state.standstills = standstills)
     }
     /// One more sample of this connection can't be used, and why.
     pub fn unusable_evidence(&self, connection: &str, problem: EvidenceProblem) -> Result<()> {

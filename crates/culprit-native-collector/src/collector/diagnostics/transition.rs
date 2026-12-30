@@ -226,7 +226,7 @@ fn change_incident(
     let input = match files.diagnostic_input(id, DIAGNOSTIC_CONTROLLER_VERSION) {
         // The change is checked against its record, and nobody can read that any more.
         Err(error) if is_missing(&error) => {
-            let Some(QuarantinedInput { connection, target, rule }) = files.quarantined_input(id)? else {
+            let Some(QuarantinedInput { connection, target, rule, .. }) = files.quarantined_input(id)? else {
                 return Err(error);
             };
             let refusal = DiagnosisRefusal::Incident { incident: episode_id.to_owned(), rule };

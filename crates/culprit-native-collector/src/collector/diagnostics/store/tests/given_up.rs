@@ -4,7 +4,7 @@ use super::*;
 use crate::collector::{
     capture::test_capture_admission,
     diagnostics::{DiagnosticPolicies, analyze_pending},
-    outbox::Outbox,
+    outbox::{Outbox, pass},
 };
 use culprit_collector::capture::CaptureAdmission;
 use culprit_core::telemetry::BuiltinCaptureFiles;
@@ -170,13 +170,15 @@ fn unfollowed(incident: &str) -> BTreeSet<DiagnosisRefusal> {
     [DiagnosisRefusal::Unfollowed { incident, opened_by, rule: Some(RULE.into()) }].into()
 }
 
-/// One rule more for the rows of a capture: none of them continues the incident of this session.
-struct OneRuleMore {
+/// One rule more for the rows of a capture, and which of them breaks it.
+struct OneRuleMore<Breaks> {
     others: Arc<dyn CaptureAdmission<BuiltinCaptureFiles>>,
-    of: &'static str,
+    breaks: Breaks,
 }
 
-impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for OneRuleMore {
+impl<Breaks: Fn(&TelemetryRecord) -> bool + Send + Sync> CaptureFileAdmission<CollectionDescription, TelemetryRecord>
+    for OneRuleMore<Breaks>
+{
     fn require(&self, id: &culprit_model::EngineId) -> Result<culprit_model::Engine> {
         self.others.require(id)
     }
@@ -184,14 +186,25 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for OneRuleMor
         self.others.check_description(source)
     }
     fn check_record(&self, source: &CollectionDescription, row: &TelemetryRecord) -> Result<()> {
-        if let TelemetryRecord::Operational(row) = row
-            && let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body
-            && revision.previous_revision.is_some()
-            && session(&revision.episode) == self.of
-        {
+        if (self.breaks)(row) {
             return Err(locate_error!(integrity(), "diagnostic.commit.planted"));
         }
         self.others.check_record(source, row)
+    }
+}
+
+impl Polls {
+    /// Until the next restart.
+    async fn add_a_rule(&mut self, breaks: impl Fn(&TelemetryRecord) -> bool + Clone + Send + Sync + 'static) {
+        let add = || {
+            let breaks = breaks.clone();
+            move |files: &mut Files| {
+                let others = files.capture_admission.clone();
+                files.capture_admission = Arc::new(OneRuleMore { others, breaks });
+                Ok(())
+            }
+        };
+        self.outbox().files.run(add).await.unwrap();
     }
 }
 
@@ -202,14 +215,12 @@ async fn a_row_that_the_files_do_not_take_costs_only_its_incident_too() {
     let mut polls = Polls::of(&["41", "42"]).await;
     let (before, refused) =
         (polls.only("41", DiagnosticLifecycle::Active).await, polls.only("42", DiagnosticLifecycle::Active).await);
-    let add_a_rule = || {
-        |files: &mut Files| {
-            let others = files.capture_admission.clone();
-            files.capture_admission = Arc::new(OneRuleMore { others, of: "42" });
-            Ok(())
-        }
+    let goes_on = |row: &TelemetryRecord| {
+        let TelemetryRecord::Operational(row) = row else { return false };
+        let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body else { return false };
+        revision.previous_revision.is_some() && session(&revision.episode) == "42"
     };
-    polls.outbox().files.run(add_a_rule).await.unwrap();
+    polls.add_a_rule(goes_on).await;
     assert_eq!(polls.see(&["41", "42", "43"]).await, unfollowed(&refused.id));
     let after = polls.only("41", DiagnosticLifecycle::Active).await;
     assert!(after.id == before.id && after.last_seen_at > before.last_seen_at);
@@ -219,6 +230,74 @@ async fn a_row_that_the_files_do_not_take_costs_only_its_incident_too() {
 
     assert_eq!(polls.see(&["41", "42", "43"]).await, unfollowed(&refused.id));
     assert_eq!(polls.open().await, ["41", "42", "43"], "a new one opens as always");
+    assert!(polls.outbox().records().standstills().is_empty(), "the others go on");
+}
+
+fn now() -> i64 {
+    culprit_collector::clock::now().timestamp_millis()
+}
+
+/// Every incident of this database stands still then, and none opens. Only the log said so, and nobody reads it during an
+/// incident.
+#[tokio::test]
+async fn a_database_whose_whole_state_breaks_a_rule_is_named_with_its_first_lost_poll_until_one_is_used() {
+    let mut polls = Polls::of(&["41"]).await;
+    let before = polls.only("41", DiagnosticLifecycle::Active).await;
+    let last = before.last_seen_at.clone();
+    let went_on = move |row: &TelemetryRecord| {
+        let TelemetryRecord::DiagnosticCheckpoint(state) = row else { return false };
+        state.episodes.iter().any(|incident| incident.last_seen_at > last)
+    };
+    polls.add_a_rule(went_on).await;
+    let why = DiagnosisRefusal::Content { rule: Some(RULE.into()) };
+    let (began, mut first_ended) = (now(), None);
+    for lost in 1..=3 {
+        assert_eq!(polls.see(&["41"]).await, BTreeSet::from([why.clone()]));
+        first_ended.get_or_insert_with(now);
+        assert_eq!(polls.outbox().records().standstills().len(), usize::from(lost == 3), "after {lost}");
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    assert_eq!(polls.only("41", DiagnosticLifecycle::Active).await, before);
+    let named = polls.outbox().records().standstills();
+    let ("fixture", named_as) = named.first_key_value().map(|(name, still)| (name.as_str(), still)).unwrap() else {
+        panic!("{named:?}")
+    };
+    assert_eq!(named_as.why, why);
+    assert!((began..=first_ended.unwrap()).contains(&named_as.since_ms), "the first one: {named_as:?}");
+
+    polls.restart().await;
+    assert_eq!(polls.outbox().records().standstills(), named, "a restart doesn't hide it");
+    // The new run doesn't have the rule.
+    assert_eq!(polls.see(&["41"]).await, BTreeSet::new());
+    assert!(polls.outbox().records().standstills().is_empty());
+    let after = polls.only("41", DiagnosticLifecycle::Active).await;
+    assert!(after.id == before.id && after.last_seen_at > before.last_seen_at, "it goes on");
+}
+
+/// Then such a poll is tried four times and leaves no diagnosis at all.
+#[tokio::test]
+async fn a_database_is_named_too_if_not_even_the_end_of_a_lost_poll_can_be_saved() {
+    let mut polls = Polls::of(&["41"]).await;
+    polls.add_a_rule(|row| matches!(row, TelemetryRecord::DiagnosticCheckpoint(_))).await;
+    // Otherwise the whole stage would count as broken, which has a line of its own.
+    polls.outbox().records().reads_connections(2);
+    for lost in 1..=3 {
+        polls.second += 2;
+        let second = polls.second;
+        let poll = || move |files: &mut Files| Ok(baseline(files, vec![activity("41")], true, second));
+        polls.outbox().files.run(poll).await.unwrap();
+        for _ in 0..4 {
+            assert_eq!(polls.outbox().records().standstills().len(), 0, "{lost}");
+            let policies =
+                DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default());
+            let policies = policies.unwrap();
+            analyze_pending(polls.outbox(), &policies, &CancellationToken::new(), 9, None).await.unwrap();
+            pass(std::time::Duration::from_secs(8 * 60)).await;
+        }
+    }
+    let named = polls.outbox().records().standstills();
+    let why = DiagnosisRefusal::Content { rule: Some(RULE.into()) };
+    assert_eq!(named.iter().map(|(name, still)| (name.as_str(), &still.why)).collect::<Vec<_>>(), [("fixture", &why)]);
 }
 
 #[tokio::test]

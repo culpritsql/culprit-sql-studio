@@ -3924,6 +3924,7 @@ collector unready. A database that lacks several things is there once, with the 
 | Missing | Named after | Meaning |
 |---|---|---|
 | `everything` | 15 minutes, or longer if its reads are less frequent | Nothing was read from the database. |
+| `diagnoses` | Three polls in a row | The polls are answered, but nothing of the last ones could be used. So the open incidents of this database stand still, and no new one opens. The text says since when. The first poll that can be used again ends this. |
 | `incidents` | The silence that the schedule allows | The read that looks for incidents hasn't shown anything, although it was tried. The other reads may all be complete. A database that is held has the reason of its group instead. |
 | `sources` | The silence that the schedule allows | The complete reads have had nothing from these sources, because the server has more for them than one statement may go over, or answers too slowly. The other sources are there. ClickHouse's logs ask for a shorter time first, see [how much of a log one statement goes over](providers/clickhouse.md#limits-and-evidence). |
 
@@ -3938,6 +3939,9 @@ These are the reasons, and the last column says what makes the collector unready
 | `denied`, `unreachable`, `unavailable`, `late`, `failed` | The last read met this. With `unavailable` the server answers, but says that this database can't be used now. | `every-read-failing`, if no database can be read |
 | `no-connection` | The server didn't accept a connection within the time limit of a login: it can't be reached, or it is too busy or too full. The text says when the collector last tried. | `every-read-failing`, if no database can be read |
 | `too-much`, `too-slow` | The server has more for this than one statement may go over, or answers it too slowly. | `every-read-failing`, if no database can be read |
+| `rule`, `damaged` | Each poll breaks a rule of Culprit, or its capture is damaged. The text names the rule, so please report it. | Never |
+| `clock` | The server's clock went back. The incidents go on once it has caught up. | Never |
+| `history` | The archive lacks earlier samples that the polls continue. | Never |
 | `held` | An earlier read may still run on the server. | `group-needs-operator` or `every-group-held` |
 | `changed` | The connection leads to another database than before. | `database-changed` |
 | `unusable` | The saved connection has to be corrected. | Never |
