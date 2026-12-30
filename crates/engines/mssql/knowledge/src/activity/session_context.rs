@@ -1,11 +1,13 @@
 //! SQL Server session clocks, native state and optional idle connection evidence.
 use culprit_model::{
     ActivityKey, Counter,
+    derived_diagnosis::DerivedPartKind,
     identity::{SessionLifecycle, valid_activity_label as identifier},
 };
 use culprit_mssql_portable::Handle;
-use culprit_protocol::activity::{
-    ActivitySessionContext, NativeSessionDetails, QueryMemory, RunKey, RunningRequest, TransactionLog,
+use culprit_protocol::{
+    activity::{ActivitySessionContext, NativeSessionDetails, QueryMemory, RunKey, RunningRequest, TransactionLog},
+    derived_diagnosis::responsibility::PartName,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -259,6 +261,11 @@ impl NativeSessionDetails for MssqlSessionContext {
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
         let level = self.request.as_ref().and_then(|running| running.nest_level.as_deref()?.parse().ok());
         level.map(|level| crate::request_work::run_keys(level, request)).unwrap_or_default()
+    }
+
+    /// A step of an Agent job says so only in the name that a client gives itself. The report shows that beside the session.
+    fn works_for(&self) -> Option<(DerivedPartKind, PartName)> {
+        None
     }
 
     fn hide_for_sharing(&mut self) {

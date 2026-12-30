@@ -3,7 +3,7 @@ use crate::{
     blocking::made_up_engine::{
         ANYBODY, ENGINE, Point, QUEUE, after_request, began_with_request, behind_unseen, capture, chain_read, focus_on,
         idle_session, in_transaction, index, receipt, request, session_owner, text_of, waited_for, waits_for_memory,
-        waits_on, with_log, with_memory, with_memory_in, with_memory_of,
+        waits_on, with_log, with_memory, with_memory_in, with_memory_of, working_for,
     },
     case::Case as WholeCase,
 };
@@ -115,6 +115,36 @@ fn verdict(taken: DerivedParticipants) -> (Status, String) {
     case.merge(taken).unwrap();
     let verdict = case.judge(ANYBODY).verdict;
     (verdict.status, verdict.headline.unwrap().render())
+}
+
+/// Who can have a lock is declared once for every engine. What the server started a session for is a part of it, so each
+/// of these has to be named by the session that has the lock.
+#[test]
+fn what_the_server_started_a_blocker_for_is_responsible() {
+    use culprit_check_kit::who::LOCK_HOLDER;
+    use culprit_protocol::derived_diagnosis::responsibility::Suspect;
+    let works = |rows: &[Point], judged: &dyn Fn(crate::case::JudgedCase)| {
+        let mut case = WholeCase::default();
+        case.merge(read(rows, true, &rows[0].key, None)).unwrap();
+        judged(case.judge(LOCK_HOLDER));
+    };
+    let mut kinds = Vec::new();
+    for part in LOCK_HOLDER.parts() {
+        let Suspect::Part(kind, _) = part else { unreachable!() };
+        let mut rows = chain();
+        rows[3] = working_for(rows[3].clone(), kind, "nightly");
+        works(&rows, &|judged| {
+            assert_eq!(judged.verdict.status, Status::PartConfirmed, "{kind:?}");
+            let [found] = judged.participants.parts.as_slice() else { panic!("{kind:?}") };
+            assert_eq!((found.kind(), found.name(), found.worker()), (kind, "nightly", Some("51")));
+        });
+        // One that waits for somebody else isn't the end of the chain.
+        let mut rows = chain();
+        rows[2] = working_for(rows[2].clone(), kind, "nightly");
+        works(&rows, &|judged| assert!(judged.participants.parts.is_empty(), "{kind:?}"));
+        kinds.push(kind);
+    }
+    assert!(kinds.len() >= 2, "{kinds:?}");
 }
 
 /// The statement in between isn't to blame, but it is why everybody waits who came later.

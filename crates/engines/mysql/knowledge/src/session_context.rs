@@ -1,7 +1,7 @@
 use crate::reads::NativeEvidenceRow;
 use culprit_model::{
     ActivityKey, Counter, Result,
-    derived_diagnosis::{DerivedUnseen, PreparedTransaction},
+    derived_diagnosis::{DerivedPartKind, DerivedUnseen, PreparedTransaction},
     identity::{SessionLifecycle, valid_activity_label},
 };
 use culprit_protocol::{
@@ -10,6 +10,7 @@ use culprit_protocol::{
         ActivitySessionContext, BareSession, CountedWaiters, NativeSessionDetails, RunKey, RunningRequest,
         TransactionLog, UnnamedWaiters,
     },
+    derived_diagnosis::responsibility::PartName,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -184,6 +185,11 @@ impl NativeSessionDetails for MysqlSessionContext {
     /// The server measures each statement on its own, also one in a procedure.
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
         RunKey::of_statement(request.query_hash).into_iter().collect()
+    }
+
+    /// The name of a thread can say that it runs an event of the scheduler, but not which one.
+    fn works_for(&self) -> Option<(DerivedPartKind, PartName)> {
+        None
     }
 
     fn hide_for_sharing(&mut self) {

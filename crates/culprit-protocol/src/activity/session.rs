@@ -1,8 +1,9 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
 use super::{ActivitySession, CountedWaiters, QueryMemory, RunKey, RunningRequest, UnnamedWaiters};
+use crate::derived_diagnosis::responsibility::PartName;
 use culprit_model::{
     ActivityKey, ClientName, Counter, NativeIdentity,
-    derived_diagnosis::DerivedUnseen,
+    derived_diagnosis::{DerivedPartKind, DerivedUnseen},
     identity::{SessionLifecycle, valid_activity_label},
 };
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,9 @@ pub trait NativeSessionDetails: Sized + 'static {
     fn query_memory(&self) -> Option<&[QueryMemory]>;
     /// What the open transaction has written to the log so far, if the server says it.
     fn transaction_log(&self) -> Option<TransactionLog>;
+    /// The job or the maintenance that the server started this session for. `None` if the server doesn't say so. The name
+    /// that a client gives itself is no proof.
+    fn works_for(&self) -> Option<(DerivedPartKind, PartName)>;
     /// Hide what a shared copy may not show. An ordinary export keeps it.
     fn hide_for_sharing(&mut self);
 }
@@ -113,6 +117,10 @@ impl NativeSessionDetails for Infallible {
     }
 
     fn transaction_log(&self) -> Option<TransactionLog> {
+        match *self {}
+    }
+
+    fn works_for(&self) -> Option<(DerivedPartKind, PartName)> {
         match *self {}
     }
 

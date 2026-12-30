@@ -66,6 +66,14 @@ impl NativeSessionDetails for Session {
     fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
         vec![]
     }
+    fn works_for(
+        &self,
+    ) -> Option<(
+        culprit_model::derived_diagnosis::DerivedPartKind,
+        culprit_protocol::derived_diagnosis::responsibility::PartName,
+    )> {
+        None
+    }
     fn hide_for_sharing(&mut self) {}
 }
 

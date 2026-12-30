@@ -28,10 +28,10 @@ use culprit_protocol::{
     },
     blocking::{BlockingClassifier, Contended, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
-        DerivedActor, DerivedEarlierText, DerivedParticipant, DerivedParticipantStatement, DerivedParticipants,
-        DerivedRelation, DerivedSharedWait, DerivedSighting, DerivedStatementProof, DerivedStatementSupport,
-        DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS,
-        MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+        DerivedActor, DerivedEarlierText, DerivedPartProof, DerivedParticipant, DerivedParticipantStatement,
+        DerivedParticipants, DerivedRelation, DerivedSharedWait, DerivedSighting, DerivedStatementProof,
+        DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource,
+        DerivedWhen, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES, ResponsiblePart,
     },
     wait_semantics::WaitRules,
 };
@@ -554,9 +554,11 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, C: BlockingClassi
     fn listing(&self, most: usize) -> Result<DerivedParticipants> {
         let mut taken = DerivedParticipants::default();
         let mut listed = Listed::default();
+        let mut work = Vec::new();
         for one in self.candidates.iter().take(most) {
             let Some(participant) = self.participant(one) else { continue };
             let id = taken.add(participant?)?;
+            work.extend(self.work_of(one, &id).transpose()?);
             if one.waiters > 0 {
                 listed.blockers.insert(&one.party, id.clone());
             }
@@ -568,7 +570,18 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, C: BlockingClassi
         self.count_who_had_memory(&listed, &mut taken);
         self.connect(&listed, &mut taken)?;
         self.share(&mut taken)?;
+        work.into_iter().try_for_each(|part| taken.blame(part))?;
         Ok(taken)
+    }
+
+    /// The job or the maintenance behind a session for which others waited and that waited for nobody.
+    fn work_of(&self, one: &Candidate<'_, RequestPoint<N, L>>, id: &str) -> Option<Result<ResponsiblePart>> {
+        let is_end = one.roles.iter().any(|role| matches!(role, Role::HeadBlocker | Role::Holder));
+        let row = one.row.filter(|_| is_end)?;
+        let (kind, name) = row.session_context.as_ref()?.native.as_ref()?.works_for()?;
+        let when = vec![DerivedWhen::look(self.seen.at)];
+        let proof = DerivedPartProof::RanAsParticipant { participant: id.into(), when };
+        Some(name.responsible(kind, proof, vec![(*self.seen.receipts.get(&row.key)?).clone()]))
     }
 
     /// The list has room for a few, and the poll itself counts those whom it doesn't show.

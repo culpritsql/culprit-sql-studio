@@ -1949,6 +1949,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer(f"run_keys(&self, request: {form}::RunningRequest<'_>) -> Vec<{form}::RunKey>", "run_keys(own, request)"),
             *answer(f"query_memory(&self) -> ::std::option::Option<&[{form}::QueryMemory]>", "query_memory(own)"),
             *answer(f"transaction_log(&self) -> ::std::option::Option<{form}::TransactionLog>", "transaction_log(own)"),
+            *answer("works_for(&self) -> ::std::option::Option<(::culprit_model::derived_diagnosis::DerivedPartKind, ::culprit_protocol::derived_diagnosis::responsibility::PartName)>",
+                    "works_for(own)"),
             *answer("hide_for_sharing(&mut self)", "hide_for_sharing(own)"),
             "        }",
             *(line for variant, path, selected in having for line in (

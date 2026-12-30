@@ -6,7 +6,7 @@ use culprit_check_kit::incident_limit::{DeclaredTrouble, IncidentLimit, Trouble,
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, Counter, EngineId, MeasurementScope,
     NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
-    derived_diagnosis::DerivedUnseen,
+    derived_diagnosis::{DerivedPartKind, DerivedUnseen},
     identity::{
         BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle,
     },
@@ -25,6 +25,7 @@ use culprit_protocol::{
     },
     batch_id,
     blocking::{BlockingClassifier, Contended, HeadKind},
+    derived_diagnosis::responsibility::PartName,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::{Asks, Trigger},
 };
@@ -136,6 +137,8 @@ pub(crate) struct Details {
     unnamed: Option<UnnamedWaiters>,
     unseen: BTreeMap<String, DerivedUnseen>,
     began_with_request: bool,
+    /// The job or the maintenance that the server started the session for.
+    works_for: Option<(DerivedPartKind, String)>,
 }
 
 impl NativeSessionDetails for Details {
@@ -190,6 +193,10 @@ impl NativeSessionDetails for Details {
 
     fn transaction_log(&self) -> Option<TransactionLog> {
         self.transaction_log
+    }
+    fn works_for(&self) -> Option<(DerivedPartKind, PartName)> {
+        let (kind, name) = self.works_for.as_ref()?;
+        Some((*kind, PartName::new(name)))
     }
     fn hide_for_sharing(&mut self) {}
 }
@@ -249,6 +256,12 @@ pub(crate) fn text_of(sql: &DefinitionPayload) -> Option<&str> {
         DefinitionPayload::Available { text, .. } => Some(text),
         DefinitionPayload::Unavailable { .. } => None,
     }
+}
+
+/// The server started the session for this.
+pub(crate) fn working_for<Lock>(point: Point<Lock>, kind: DerivedPartKind, name: &str) -> Point<Lock> {
+    let details = Details { works_for: Some((kind, name.into())), ..details_of(&point) };
+    with_details(point, details)
 }
 
 /// Nothing else ran in the transaction before what the session runs or ran last.

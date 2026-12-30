@@ -53,6 +53,14 @@ impl NativeSessionDetails for Backend {
     fn transaction_log(&self) -> Option<TransactionLog> {
         self.0.transaction_log()
     }
+    fn works_for(
+        &self,
+    ) -> Option<(
+        culprit_model::derived_diagnosis::DerivedPartKind,
+        culprit_protocol::derived_diagnosis::responsibility::PartName,
+    )> {
+        self.0.works_for()
+    }
     fn hide_for_sharing(&mut self) {
         self.0.hide_for_sharing()
     }
