@@ -61,6 +61,9 @@ one-engine-questions = 0
 # - SqlLintContribution: the grammar of ALTER TABLE. GenericDecl: only SQL Server has sections of labels and values.
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
 one-engine-settings = 174
+# Kinds of incidents that only one engine has and that no test causes in a running collector. `without_a_proof.rs` lists
+# them, each with the reason. A new kind comes with its proof.
+unproven-incidents = 72
 
 # Texts that belong to an engine's package but that shared code says, counted once for each package that says them. Such
 # code decides what an engine's sentence means, so it belongs to the engine too. A text that only another engine says lies

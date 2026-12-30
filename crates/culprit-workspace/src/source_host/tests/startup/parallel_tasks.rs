@@ -93,7 +93,7 @@ fn case() -> Case {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_parallel_request_gets_its_general_answer_its_tasks_and_the_holder_of_their_page() {
+pub(super) async fn a_parallel_request_gets_its_general_answer_its_tasks_and_the_holder_of_their_page() {
     let asked = case().holds().await;
     let at = |question| asked.iter().find(|(recipe, _)| *recipe == question).unwrap().1;
     let until_holder = at(HOLDERS) - at(TASKS);

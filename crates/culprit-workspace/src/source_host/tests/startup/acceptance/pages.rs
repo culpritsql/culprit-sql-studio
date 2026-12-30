@@ -5,7 +5,7 @@ use culprit_protocol::blocking::Contended;
 /// Many sessions want the same page for a moment, and the polls see it five times. Who waits for a page may change it
 /// itself, and another object can have the page next time, so neither is blamed.
 #[tokio::test(start_paused = true)]
-async fn a_crowd_at_one_page_is_one_case_with_every_sample_and_blames_nobody_who_waits() {
+pub(super) async fn a_crowd_at_one_page_is_one_case_with_every_sample_and_blames_nobody_who_waits() {
     let page = "7:1:4144";
     let crowd = |readers: i64, writers: i64| {
         let kinds = [("PAGELATCH_SH", readers), ("PAGELATCH_EX", writers)];

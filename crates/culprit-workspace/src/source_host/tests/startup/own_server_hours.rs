@@ -38,7 +38,14 @@ fn recorded(first_ends: DateTime<Utc>, has_older: bool) -> RecordedHours {
 /// The hours that end before the first restart, before the second one, and after the restore. The first three show what
 /// is normal.
 fn hours() -> Vec<Vec<Work>> {
-    let runs = |query, runs, each_ms| Work { query, failed: false, runs, elapsed_ms: runs * each_ms, lock_ms: 0 };
+    let runs = |query, runs, each_ms| Work {
+        query,
+        failed: false,
+        runs,
+        elapsed_ms: runs * each_ms,
+        lock_ms: 0,
+        log_bytes: None,
+    };
     let usual = || runs(USUAL, 100, 6_000);
     let quiet = || vec![runs(SLOW, 10, 1_000), usual()];
     let heavy = || vec![runs(SLOW, 100, 30_000), usual()];

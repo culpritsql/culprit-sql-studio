@@ -642,6 +642,12 @@ impl Collector {
         self
     }
 
+    /// Every minute, besides what the policy asks for.
+    pub(super) fn also_reads(&mut self, dataset: SnapshotDataset) {
+        let schedule = schedule(format!("{dataset:?}"), 60, ScheduledCollection::Snapshot { dataset });
+        self.config.inventory.targets.iter_mut().for_each(|target| target.schedules.push(schedule.clone()));
+    }
+
     /// The same collector with the driver of a real SQL Server. Nothing here says what the server answers.
     #[cfg(feature = "mssql-native-tests")]
     pub(super) async fn of_a_real_server(database: &str, connection: ConnectionSpec) -> Self {
@@ -651,6 +657,13 @@ impl Collector {
             )?))
         };
         let source = registration(Arc::new(factory), false, false);
+        Self::reading(&[(database, "west")], source, Servers::default(), None).await
+    }
+
+    /// The same collector, and this answers its reads instead of a server that is asked in SQL.
+    pub(super) async fn of_reads(database: &str, reads: shard::Reads) -> Self {
+        let answer = move |database: &str, request: &CollectionRequest| reads.answer(database, request);
+        let source = super::super::monitoring::scripted_registration(answer);
         Self::reading(&[(database, "west")], source, Servers::default(), None).await
     }
 

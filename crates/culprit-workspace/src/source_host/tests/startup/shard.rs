@@ -405,9 +405,9 @@ type Recorded = (CollectionDescription, Vec<TelemetryRecord>);
 /// What a read that found nothing names as its source. An analysis refuses a cleanup read with one that SQL Server doesn't
 /// declare for it.
 /// The source and the rows of a read that nobody has recorded. It finds nothing, but SQL Server always counts its plans.
-fn unrecorded(dataset: SnapshotDataset) -> (&'static str, Vec<TelemetryRecord>) {
+fn unrecorded(dataset: SnapshotDataset) -> (String, Vec<TelemetryRecord>) {
     match dataset {
-        SnapshotDataset::Cleanup => (culprit_mssql::sources::OPEN_TRANSACTIONS.name, vec![]),
+        SnapshotDataset::Cleanup => (culprit_mssql::sources::OPEN_TRANSACTIONS.name.into(), vec![]),
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PlanCacheSummary)) => {
             let source = culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id;
             let healthy = PlanCacheSummary {
@@ -426,9 +426,9 @@ fn unrecorded(dataset: SnapshotDataset) -> (&'static str, Vec<TelemetryRecord>) 
                     culprit_core::ObservationBody::CounterSample(sample),
                 ))
             };
-            (source, healthy.counters().map(row).into())
+            (source.into(), healthy.counters().map(row).into())
         }
-        _ => ("fixture", vec![]),
+        _ => ("fixture".into(), vec![]),
     }
 }
 
@@ -448,7 +448,11 @@ pub(super) struct Reads {
     activity: Recorded,
     /// One recorded read of every SQL Server dataset that needs no other read first.
     snapshots: Vec<(SnapshotDataset, Recorded)>,
+    /// What each read of this dataset shows, by its time.
+    shown: Option<(SnapshotDataset, Shown)>,
 }
+
+pub(super) type Shown = Box<dyn Fn(chrono::DateTime<chrono::Utc>) -> culprit_core::Observation + Send + Sync>;
 
 impl Reads {
     pub(super) fn recorded() -> Self {
@@ -474,7 +478,14 @@ impl Reads {
             }
         }
         let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
-        Self { activity: (fixture.source, replica_activity_original().1), snapshots }
+        Self { activity: (fixture.source, replica_activity_original().1), snapshots, shown: None }
+    }
+
+    /// The same databases, and every read of this dataset has this one row.
+    pub(super) fn showing(mut self, dataset: SnapshotDataset, row: Shown) -> Self {
+        self.snapshots.retain(|(known, _)| *known != dataset);
+        self.shown = Some((dataset, row));
+        self
     }
 
     /// The same databases while nobody uses them.
@@ -558,16 +569,20 @@ impl Reads {
                 match self.snapshots.iter().find(|(known, _)| known == dataset) {
                     Some((_, recorded)) => (source, rows) = recorded.clone(),
                     None => {
-                        let (found_in, found) = unrecorded(*dataset);
+                        let shown = self.shown.iter().find(|(shown, _)| shown == dataset);
+                        let (found_in, found) = match shown.map(|(_, row)| row(now)) {
+                            Some(row) => (row.source.to_string(), vec![TelemetryRecord::Operational(row)]),
+                            None => unrecorded(*dataset),
+                        };
                         rows = found;
                         let snapshot = StateSnapshotDescription {
                             dataset: *dataset,
                             observed_from: at(1),
                             observed_until: at(0),
                             records: rows.len() as u32,
-                            sources: vec![StateSourceCoverage::collected(found_in.into(), rows.len() as u32)],
+                            sources: vec![StateSourceCoverage::collected(found_in, rows.len() as u32)],
                         };
-                        source.observation = if *dataset == SnapshotDataset::Cleanup {
+                        source.observation = if shown.is_some() || *dataset == SnapshotDataset::Cleanup {
                             source.partition = one_instance();
                             SourceObservation::local_resource(snapshot, true)
                         } else {

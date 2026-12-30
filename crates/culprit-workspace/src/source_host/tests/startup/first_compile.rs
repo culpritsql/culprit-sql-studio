@@ -88,7 +88,7 @@ async fn answers_a_first_compile(edition: i64, statements: usize) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_batch_that_was_never_compiled_before_gets_the_answers_of_a_compile_wait() {
+pub(super) async fn a_batch_that_was_never_compiled_before_gets_the_answers_of_a_compile_wait() {
     answers_a_first_compile(AZURE, 22).await;
 }
 

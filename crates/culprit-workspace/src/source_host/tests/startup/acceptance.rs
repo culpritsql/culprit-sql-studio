@@ -30,6 +30,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod deadlocks;
+mod every_trouble;
 mod hours;
 mod locks;
 mod pages;
@@ -98,6 +99,16 @@ async fn works(collector: &Collector, seconds: u64) {
     shard::everything_is_delivered(&collector.runtime, &collector.config, &log).await;
 }
 
+/// The first of so many hours is about to end. The collector works at the end of each one and rests in between, because an
+/// idle collector takes most of the time that such a test needs. Nobody waits in any of them, so it misses nothing.
+async fn works_at_the_end_of(collector: &Collector, hours: u64) {
+    let start = tokio::time::Instant::now();
+    for hour in 0..hours {
+        tokio::time::sleep_until(start + Duration::from_secs(hour * 3_600)).await;
+        works(collector, UNTIL_THE_HOUR_IS_READ).await;
+    }
+}
+
 /// The first of the hours ends so many minutes from now. With three it comes long after the polls that saw the trouble.
 async fn history(minutes: i64, queries: &[Query], hours: Vec<Vec<Work>>) -> RecordedHours {
     from_hour(shard::minutes_before_an_hour_ends(minutes).await, queries, hours)
@@ -109,7 +120,7 @@ fn from_hour(first_ends: DateTime<Utc>, queries: &[Query], hours: Vec<Vec<Work>>
 }
 
 fn ran(query: i64, runs: i64, elapsed_ms: i64, lock_ms: i64) -> Work {
-    Work { query, failed: false, runs, elapsed_ms, lock_ms }
+    Work { query, failed: false, runs, elapsed_ms, lock_ms, log_bytes: None }
 }
 
 fn waits_for(session: i64, behind: i64, sql: Query) -> Member {
