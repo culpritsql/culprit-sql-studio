@@ -359,15 +359,8 @@ pub(crate) const ARCHIVE: ArchiveSources = ArchiveSources {
 };
 
 /// What no read of the table has and the archive has no place for.
-const OTHERS: &[&str] = &[
-    crate::activity::blocking::SOURCE,
-    crate::activity::blocking::statements::SOURCE,
-    crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
-    crate::replication::MSSQL_REPLICATION_STATE_SOURCE,
-    crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE,
-    crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE,
-    crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE,
-];
+const OTHERS: &[&str] =
+    &[crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE, crate::replication::MSSQL_REPLICATION_STATE_SOURCE];
 
 pub const SCAN_SOURCES: ScanSources = ScanSources {
     described: ALL,
