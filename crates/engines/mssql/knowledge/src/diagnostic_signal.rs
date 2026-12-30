@@ -23,7 +23,7 @@ pub(crate) use focus::BEFORE_CURRENT_WORK;
 pub mod original;
 mod pages;
 mod shortages;
-pub use shortages::WaitingRequest;
+pub use shortages::{LogWriteLimit, WaitingRequest};
 mod tasks;
 pub(crate) use tasks::TaskPoint;
 
@@ -86,9 +86,16 @@ signals! {
         RequestMemory = shortages::REQUEST_MEMORY,
         CompilationAdmission = shortages::COMPILATION_ADMISSION,
         WorkerStarvation = shortages::WORKER_STARVATION,
-        LogRateGovernance = shortages::LOG_RATE_GOVERNANCE,
     }
     with more than the request {
+        LogRateGovernance {
+            key: ActivityKey,
+            statement_identity: Option<NativeIdentity>,
+            /// The text of a request that had no current statement.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            code: Option<CodeIdentity>,
+            limit: LogWriteLimit,
+        } = shortages::LOG_RATE_GOVERNANCE,
         PageWait {
             key: ActivityKey,
             statement_identity: Option<NativeIdentity>,
@@ -111,7 +118,19 @@ signals! {
 
 impl MssqlDiagnosticSignal {
     pub(crate) fn request<S, L>(point: &ActivityPoint<S, L>) -> Option<Self> {
-        Self::shortage(SeenWait::Of(point.request_wait()?.class?, point.scope), || WaitingRequest::of(point))
+        let wait = point.request_wait()?;
+        let seen = SeenWait::Of(wait.class?, point.scope);
+        if (shortages::LOG_RATE_GOVERNANCE.shown_by)(&seen).is_none() {
+            return Self::shortage(seen, || WaitingRequest::of(point));
+        }
+        let WaitingRequest { key, statement_identity, code } = WaitingRequest::of(point);
+        let limit = LogWriteLimit::of(wait.native_type.as_deref());
+        Some(Self::LogRateGovernance { key, statement_identity, code, limit })
+    }
+
+    /// Nobody has said it for a wait for anything else.
+    fn log_limit(&self) -> LogWriteLimit {
+        if let Self::LogRateGovernance { limit, .. } = self { *limit } else { LogWriteLimit::NotSaid }
     }
 
     pub(crate) fn pages<S, L>(point: &ActivityPoint<S, L>) -> impl Iterator<Item = Self> + '_ {
@@ -163,17 +182,19 @@ impl OwnSignal for MssqlDiagnosticSignal {
             Self::PageWait { statement_identity, code, resource, .. } => {
                 valid_work(statement_identity.as_ref(), code.as_ref()) && is_page(resource)
             }
+            Self::LogRateGovernance { statement_identity, code, .. } => {
+                valid_work(statement_identity.as_ref(), code.as_ref())
+            }
             _ => self.waiting().is_some_and(WaitingRequest::is_valid),
         }
     }
 
     fn activity_key(&self) -> &ActivityKey {
         match self {
-            Self::PageWait { key, .. } | Self::PageTaskWait { key, .. } => key,
-            Self::RequestMemory(request)
-            | Self::LogRateGovernance(request)
-            | Self::CompilationAdmission(request)
-            | Self::WorkerStarvation(request) => &request.key,
+            Self::PageWait { key, .. } | Self::PageTaskWait { key, .. } | Self::LogRateGovernance { key, .. } => key,
+            Self::RequestMemory(request) | Self::CompilationAdmission(request) | Self::WorkerStarvation(request) => {
+                &request.key
+            }
         }
     }
 

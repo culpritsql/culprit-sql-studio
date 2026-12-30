@@ -3,7 +3,7 @@
 use super::{CurrentExecutionPrerequisite, MssqlPrerequisite, MssqlQuestion, NamedStatement};
 use crate::{
     diagnostic_report::MssqlDiagnosticReport,
-    diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
+    diagnostic_signal::{LogWriteLimit, MssqlDiagnosticSignal, original::MssqlOriginalCondition},
     operations::{
         compiler_receipts::CompilationAdmissionReport,
         transactions::{CleanupBoundary, MssqlCleanupTransaction},
@@ -56,7 +56,8 @@ impl<'a> ReadTrigger<'a> {
     pub fn from_wait(wait: &MssqlDiagnosticSignal) -> Option<Self> {
         match wait {
             MssqlDiagnosticSignal::WorkerStarvation { .. } => Some(Self::WorkerQueue),
-            MssqlDiagnosticSignal::LogRateGovernance { .. } => Some(Self::LogRate),
+            // The components explain only what the database itself may write. A pool or a server has another limit.
+            MssqlDiagnosticSignal::LogRateGovernance { limit: LogWriteLimit::Database, .. } => Some(Self::LogRate),
             _ => None,
         }
     }

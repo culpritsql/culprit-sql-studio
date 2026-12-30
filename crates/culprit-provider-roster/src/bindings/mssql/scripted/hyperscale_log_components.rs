@@ -5,7 +5,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_mssql::{
     dataset::MssqlDataset,
-    diagnostic_signal::WaitingRequest,
+    diagnostic_signal::LogWriteLimit,
     resources::hyperscale_log_components::fixture::{layout_row, native_row},
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -167,11 +167,12 @@ fn log_rate_request() -> CollectionRequest {
         .unwrap();
     let episode = DiagnosticEpisode::start(
         source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance(WaitingRequest {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
             key: actor.key,
             statement_identity: actor.statement_identity,
             code: None,
-        }))),
+            limit: LogWriteLimit::Database,
+        })),
         culprit_model::UtcInstant::try_from(original.original_observed_at).unwrap(),
         basis,
     )

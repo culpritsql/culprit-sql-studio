@@ -2,12 +2,11 @@
 use super::super::IncidentExplanations;
 use crate::{
     ObservationBody,
-    evidence::EvidenceCapture,
+    evidence::{EvidenceCapture, NativeProjection},
     facts::{EngineFact, MssqlFact},
     telemetry::{
-        CollectionDescription, DiagnosticEpisode, DiagnosticSignal, EngineSignal, MssqlDiagnosticSignal, NativeDataset,
-        SnapshotDataset, SourceObservation, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
-        TelemetryRecord, WaitingRequest,
+        CollectionDescription, DiagnosticEpisode, DiagnosticSignal, NativeDataset, SnapshotDataset, SourceObservation,
+        SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, TelemetryRecord,
     },
     test_support::captures::{self, ReadOnlyFixture},
 };
@@ -18,7 +17,7 @@ use culprit_model::{
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{ActivityWaitClass, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -36,7 +35,7 @@ fn page_server() -> HyperscaleLogComponent {
 }
 
 /// A request of the component's database that waited for the log rate.
-async fn throttled_write() -> EvidenceCapture {
+async fn throttled_write(native: &str) -> EvidenceCapture {
     let (mut source, mut rows) = captures::activity();
     let CollectionTarget::Database(database) = &mut source.target else { panic!("expected a database") };
     database.incarnation = Some(page_server().database_incarnation);
@@ -57,27 +56,54 @@ async fn throttled_write() -> EvidenceCapture {
     let TelemetryRecord::Activity(waiter) = &mut rows[0] else { panic!("expected activity") };
     waiter.waiting_on_lock = Some(false);
     let wait = waiter.wait.as_mut().unwrap();
-    wait.class = Some(ActivityWaitClass::LogRateGovernance);
-    wait.native_type = Some("LOG_RATE_GOVERNOR".into());
+    wait.class = culprit_mssql::activity::waits::activity_wait_class(native);
+    wait.native_type = Some(native.into());
     wait.owners.clear();
     ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await
 }
 
+/// The incident that the poll's own row opens.
+fn opened(poll: &NativeProjection<'_>) -> DiagnosticEpisode {
+    let TelemetryRecord::Activity(waiter) = &poll.records()[0].row().record else { panic!("expected activity") };
+    let mut seen = crate::engines::signals::seen_in(&poll.source().target.engine(), waiter);
+    let signal = DiagnosticSignal::own(seen.pop().expect("a request that waits to write its log"));
+    assert!(seen.is_empty(), "one wait is one trouble");
+    let at = culprit_model::UtcInstant::parse(&poll.source().observation.activity().unwrap().at).unwrap();
+    DiagnosticEpisode::start(poll.source().diagnostic_scope().unwrap(), signal, at, poll.reference(0).unwrap()).unwrap()
+}
+
+/// The databases of a pool share its limit, so whoever waits needn't be the one that writes much.
+#[tokio::test]
+async fn a_report_says_whose_log_limit_was_reached_and_asks_the_components_only_about_the_database() {
+    let shared = "share this limit, so another one can have used it up";
+    let roster = culprit_portable_roster::builtin_roster();
+    for (native, said, is_shared, asks) in [
+        ("LOG_RATE_GOVERNOR", "how fast the database may write its log", false, true),
+        ("RBIO_RG_REPLICA", "how fast the database may write its log", false, true),
+        ("POOL_LOG_RATE_GOVERNOR", "its resource pool had reached the limit for writing log", true, false),
+        ("INSTANCE_LOG_RATE_GOVERNOR", "the server had reached its limit for writing log", true, false),
+        ("HADR_THROTTLE_LOG_RATE_GOVERNOR", "doesn't say which limit that was", false, false),
+    ] {
+        let poll = throttled_write(native).await;
+        let poll = poll.verified_original().unwrap();
+        let episode = opened(&poll);
+        let report = IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap();
+        let victim = report.explanation.victim_summary.expect("the request that waited").render();
+        assert!(victim.contains(said) && victim.contains(native), "{victim}");
+        assert_eq!(victim.contains(shared), is_shared, "{victim}");
+        assert_eq!(victim.contains("pool"), native.starts_with("POOL"), "{victim}");
+        let action = report.explanation.action.expect("what helps").render();
+        assert_eq!(action.contains("in all databases that share this limit"), is_shared, "{action}");
+        let question = SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents);
+        assert_eq!(episode.source_read_focus(question).unwrap().is_some(), asks, "{native}");
+    }
+}
+
 #[tokio::test]
 async fn a_throttled_log_write_names_the_component_that_allowed_the_least() {
-    let poll = throttled_write().await;
+    let poll = throttled_write("LOG_RATE_GOVERNOR").await;
     let poll = poll.verified_original().unwrap();
-    let TelemetryRecord::Activity(waiter) = &poll.records()[0].row().record else { panic!("expected activity") };
-    let signal =
-        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance(WaitingRequest {
-            key: waiter.key.clone(),
-            statement_identity: waiter.statement_identity.clone(),
-            code: None,
-        })));
-    let opened = culprit_model::UtcInstant::parse(&poll.source().observation.activity().unwrap().at).unwrap();
-    let episode =
-        DiagnosticEpisode::start(poll.source().diagnostic_scope().unwrap(), signal, opened, poll.reference(0).unwrap())
-            .unwrap();
+    let episode = opened(&poll);
     let question = SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents);
     let focus = episode.source_read_focus(question).unwrap().unwrap();
     let read_at = "2020-01-01T12:00:02Z";

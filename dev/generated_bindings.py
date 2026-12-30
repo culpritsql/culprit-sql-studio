@@ -471,7 +471,7 @@ def binding_owners():
             RequestMemorySnapshot
             TaskRequestContext TaskSpaceSnapshot
             RequestWorkers WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
-            MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition MssqlConditionFamily
+            MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal LogWriteLimit MssqlOriginalCondition MssqlConditionFamily
             ContentionBaseline EscalationBaseline MssqlSnapshotFacts
             CachedRuntimeRead CachedRuntimeReadOrigin
             StatementGrantSnapshot

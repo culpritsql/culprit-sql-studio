@@ -1,11 +1,17 @@
 //! What a request of SQL Server waits for when the server or its database is short of it. The server doesn't say in a request
 //! which pool or which gate that is, so everybody who waits for the same is in the same trouble.
 use super::{MssqlDiagnosticSignal as Signal, valid_work};
+use crate::activity::waits::mechanism;
 use culprit_check_kit::{
     incident_limit::{Extent, IncidentLimit, WaitLimit},
     own_signals::{GeneralQuestion, SeenWait, SignalKind, SignalName, SignalWords, Unanswered},
 };
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, key, message};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeIdentity,
+    i18n::{CatalogKey, Message},
+    key, message,
+    waits::WaitMechanism,
+};
 use culprit_protocol::{
     ActivityWaitClass,
     activity::{ActivityPoint, CodeIdentity},
@@ -108,6 +114,48 @@ pub const WORKER_STARVATION: SignalKind<Signal> = SignalKind {
     },
 };
 
+/// Whose limit on the log a request ran into. Those who share the limit can have used it up too.
+/// https://learn.microsoft.com/azure/azure-sql/database/resource-limits-logical-server#transaction-log-rate-governance
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum LogWriteLimit {
+    /// Its own, also if a part of Hyperscale lowers it.
+    Database,
+    Pool,
+    Server,
+    /// The name of the wait doesn't say it, and Microsoft doesn't either.
+    NotSaid,
+}
+
+impl LogWriteLimit {
+    pub fn of(native_wait: Option<&str>) -> Self {
+        match native_wait {
+            Some("LOG_RATE_GOVERNOR") => Self::Database,
+            Some("POOL_LOG_RATE_GOVERNOR") => Self::Pool,
+            Some("INSTANCE_LOG_RATE_GOVERNOR") => Self::Server,
+            Some(native) if matches!(mechanism(native), Some(WaitMechanism::LogRateGovernance(_))) => Self::Database,
+            _ => Self::NotSaid,
+        }
+    }
+
+    fn waited(self) -> CatalogKey<'static> {
+        match self {
+            Self::Database => key!("incident.unanswered.mssql.log_rate"),
+            Self::Pool => key!("incident.unanswered.mssql.log_rate_of_pool"),
+            Self::Server => key!("incident.unanswered.mssql.log_rate_of_server"),
+            Self::NotSaid => key!("incident.unanswered.mssql.log_rate_not_said"),
+        }
+    }
+
+    fn action(self) -> Message {
+        match self {
+            Self::Pool | Self::Server => message!("incident.unanswered.mssql.action.shared_log_rate"),
+            Self::Database | Self::NotSaid => message!("incident.unanswered.mssql.action.log_rate"),
+        }
+    }
+}
+
 /// An affected request, and no proof that this query caused the limit of the service.
 pub const LOG_RATE_GOVERNANCE: SignalKind<Signal> = SignalKind {
     asks: Asks::Reads(&["mssql.blocking", "mssql.hyperscale-log-components"]),
@@ -124,8 +172,8 @@ pub const LOG_RATE_GOVERNANCE: SignalKind<Signal> = SignalKind {
         in_common: |_| Some(Cow::Borrowed("log rate")),
         waits_for: |_| Some(Contended::Shortage(ActivityWaitClass::LogRateGovernance)),
         unanswered: Unanswered::AroundTheWait {
-            waited: |_| key!("incident.unanswered.mssql.log_rate"),
-            action: |_| message!("incident.unanswered.mssql.action.log_rate"),
+            waited: |signal| signal.log_limit().waited(),
+            action: |signal| signal.log_limit().action(),
         },
     },
 };

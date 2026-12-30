@@ -2,6 +2,7 @@
 import type { ActivityKey } from "./ActivityKey";
 import type { CodeIdentity } from "./CodeIdentity";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
+import type { LogWriteLimit } from "./LogWriteLimit";
 import type { MssqlPageTaskWait } from "./MssqlPageTaskWait";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
@@ -18,11 +19,11 @@ code?: CodeIdentity | null, } | { "kind": "worker-starvation" } & { key: Activit
 /**
  * The text of a request that had no current statement.
  */
-code?: CodeIdentity | null, } | { "kind": "log-rate-governance" } & { key: ActivityKey, statement_identity: NativeIdentity | null, 
+code?: CodeIdentity | null, } | { "kind": "log-rate-governance", key: ActivityKey, statement_identity: NativeIdentity | null, 
 /**
  * The text of a request that had no current statement.
  */
-code?: CodeIdentity | null, } | { "kind": "page-wait", key: ActivityKey, statement_identity: NativeIdentity | null, 
+code?: CodeIdentity | null, limit: LogWriteLimit, } | { "kind": "page-wait", key: ActivityKey, statement_identity: NativeIdentity | null, 
 /**
  * The text of a request that had no current statement.
  */
