@@ -51,6 +51,8 @@ use culprit_protocol::{
 };
 use std::{collections::BTreeSet, slice::from_ref, sync::Arc, time::Duration};
 
+mod measured_cost;
+
 const AT: &str = request::POINT;
 const FIRST_SEEN_US: u64 = 1_500_000_000_000_000;
 /// What is left of a question about a lock after the driver has set up its session.
