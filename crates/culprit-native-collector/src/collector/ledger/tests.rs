@@ -361,6 +361,37 @@ fn a_saved_state_gets_every_hour_and_day_of_its_own_source() {
     assert_eq!(days.len(), 30 - usize::from(rules::DAYS_WITH_HOURS));
 }
 
+/// Another server can take over the writes of a database. What filled up under the one before it goes on filling up.
+#[test]
+fn the_copy_that_takes_the_writes_gets_the_pages_of_the_server_before_it() {
+    let read_on = |server: &str, writable| {
+        let mut source = saved_state(24 * 500);
+        let member = SharedResourceIdentity {
+            engine: source.target.engine(),
+            kind: culprit_model::SharedResourceKind::Instance,
+            namespace: culprit_model::NativeIdentity::new("fixture-network"),
+            native: culprit_model::NativeIdentity::new(server),
+        };
+        source.partition =
+            culprit_protocol::SourcePartition::InstanceLocal { member: Some(member), epoch: Some("its start".into()) };
+        let snapshot = source.observation.snapshot().unwrap().clone();
+        source.observation = SourceObservation::local_resource(snapshot, writable);
+        source
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    let first = read_on("db-host-1", true);
+    let page = HourPage {
+        scope: first.target.telemetry_id().unwrap(),
+        source: series_of(&first).unwrap(),
+        ..whole(499 * 24, 1.0)
+    };
+    write(&mut journal, vec![page.clone()]);
+    let found = |source| journal.with_conn(|conn| to_compare(conn, &source, &[])).unwrap().hours;
+    assert_eq!(found(read_on("db-host-2", true)), [page]);
+    assert_eq!(found(read_on("db-host-2", false)), [], "a readable copy has numbers of its own");
+}
+
 /// Each member of a cluster has a page of its own, also one that has left the cluster.
 #[test]
 fn a_member_of_a_cluster_gets_what_the_others_counted_too() {

@@ -816,6 +816,15 @@ pub fn server_of(source: &CollectionDescription) -> Result<Option<String>> {
     }
 }
 
+/// Under which name the numbers of a source go on from one read to the next. Only one copy of a database can be written
+/// to, and what fills up there goes on filling up when another server takes over. A readable copy has numbers of its own.
+pub fn series_of(source: &CollectionDescription) -> Result<String> {
+    let takes_the_writes = source.observation.local_resource_writable().is_some_and(|(_, writable)| writable);
+    let of_the_database = takes_the_writes && source.target.database().is_some();
+    let partition = if of_the_database { &SourcePartition::Target } else { &source.partition };
+    partition.logical_source_id(&source.target, &source.source)
+}
+
 /// How full the limits were that the same source read before.
 pub(super) fn earlier_levels(
     original: &NativeProjection<'_>,
@@ -832,8 +841,7 @@ pub(crate) fn read_of(original: &NativeProjection<'_>) -> Result<ReadInterval> {
         query_ids: QueryIdGeneration::InTarget,
         recording: IntervalRecording::Throughout,
         scope: source.target.telemetry_id()?,
-        // Each readable copy of a database has a history of its own.
-        source: source.partition.logical_source_id(&source.target, &source.source)?,
+        source: series_of(source)?,
         read_at: UtcInstant::parse(original.collected_until()).map_err(|_| locate_error!(invalid()))?,
         input: Digest::id(original.original()).map_err(|_| locate_error!(invalid()))?,
     })

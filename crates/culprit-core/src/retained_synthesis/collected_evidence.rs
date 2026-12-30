@@ -56,7 +56,8 @@ pub use operational::{RetainedOperationalAnalysis, supports_operational};
 #[cfg(any(test, feature = "test-support"))]
 pub use operational::{analyze_operational_original_in, analyze_records};
 pub use own::{
-    captures_of, catalog_policy, every_engine, is_shared, needs_statements, server_of, shows_kept_plans, supplied,
+    captures_of, catalog_policy, every_engine, is_shared, needs_statements, series_of, server_of, shows_kept_plans,
+    supplied,
 };
 pub use settings::RetainedSettingsAnalysis;
 #[cfg(test)]

@@ -250,6 +250,31 @@ fn local_resource_header_requires_instance_catalog_authority_but_preserves_node_
     }
 }
 
+/// A forecast needs weeks of levels. It would begin anew with every failover if each server had its own.
+#[test]
+fn the_levels_of_the_writable_copy_go_on_after_a_failover_and_each_readable_copy_has_its_own() {
+    use crate::retained_synthesis::collected_evidence::series_of;
+    let read = |name: &str, writable| {
+        let mut read = source(local(name, "native-start"));
+        let snapshot = StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            records: 0,
+            sources: vec![StateSourceCoverage::collected("native-observation".into(), 0)],
+        };
+        read.observation = SourceObservation::local_resource(snapshot, writable);
+        read
+    };
+    let series = |name: &str, writable| series_of(&read(name, writable)).unwrap();
+    assert_eq!(series("member-a", true), series("member-b", true));
+    assert_ne!(series("member-a", false), series("member-b", false));
+    assert_ne!(series("member-a", false), series("member-a", true));
+    // Whoever looks for the newest state of each server still finds one for each.
+    let newest = |name: &str| read(name, true).logical_source_id().unwrap();
+    assert_ne!(newest("member-a"), newest("member-b"));
+}
+
 #[test]
 fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admission() {
     use crate::{facts::EngineFact, telemetry::SnapshotCaptureHeader};
