@@ -143,7 +143,10 @@ impl FailedJob {
     fn title(&self) -> Message {
         let at = MessageValue::Timestamp(self.finished_at.to_string());
         match &self.sql_state {
-            Some(code) => message!("incident.native.timescale.failure_code", job = &self.job, at = at, code = code),
+            Some(code) => {
+                let code = MessageValue::name(code);
+                message!("incident.native.timescale.failure_code", job = &self.job, at = at, code = code)
+            }
             None => message!("incident.native.timescale.failure", job = &self.job, at = at),
         }
     }
