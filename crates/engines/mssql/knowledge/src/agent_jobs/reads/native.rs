@@ -287,7 +287,12 @@ async fn read_family<R: SqlServerSession>(
         Ok((limited, values)) => {
             let complete =
                 metadata.visibility == MssqlAgentVisibility::Sysadmin && !limited && family != Family::History;
-            Ok((StateSourceCoverage::observed(family.source().into(), values.len() as u32, complete), values))
+            let coverage = StateSourceCoverage::observed(family.source().into(), values.len() as u32, complete);
+            // Every job is there, but nobody knows which of them run now.
+            let without_activity = (family == Family::Jobs)
+                .then(|| denied(metadata, [MssqlAgentObject::Activity, MssqlAgentObject::Sessions]))
+                .flatten();
+            Ok((coverage.with_failure(without_activity), values))
         }
         Err(error) if terminal(&error) => Err(error),
         Err(error) => Ok((
@@ -342,12 +347,8 @@ fn context_coverage(
     after: &ContextRead,
 ) -> StateSourceCoverage {
     let count = u32::from(before.point().is_some()) + u32::from(after.point().is_some());
-    let denied = [MssqlAgentObject::Sessions, MssqlAgentObject::Services]
-        .into_iter()
-        .filter_map(|object| metadata.capability(object))
-        .find(|capability| capability.access == MssqlAgentAccess::PermissionDenied);
-    let denied = denied.map(|capability| SourceFailure::missing(&needed(capability.object)));
-    let failure = before.failure().or_else(|| after.failure()).or(denied);
+    let denied = || denied(metadata, [MssqlAgentObject::Sessions, MssqlAgentObject::Services]);
+    let failure = before.failure().or_else(|| after.failure()).or_else(denied);
     if count == 0 {
         let failure = failure.unwrap_or_else(|| ErrorCode::Unsupported.into());
         return StateSourceCoverage::unavailable(agent_jobs::CONTEXT.into(), failure, None);
@@ -365,6 +366,12 @@ fn context_coverage(
         })
         && metadata.recheck == MssqlAgentMetadataRecheck::Unchanged;
     StateSourceCoverage::observed(agent_jobs::CONTEXT.into(), count, complete).with_failure(failure)
+}
+/// The right that the login lacks for the first of these that the server refuses.
+fn denied(metadata: &MssqlAgentJobsMetadata, objects: [MssqlAgentObject; 2]) -> Option<SourceFailure> {
+    let mut asked = objects.into_iter().filter_map(|object| metadata.capability(object));
+    let refused = asked.find(|capability| capability.access == MssqlAgentAccess::PermissionDenied)?;
+    Some(SourceFailure::missing(&needed(refused.object)))
 }
 /// What a login needs for this one object.
 fn needed(object: MssqlAgentObject) -> Vec<String> {

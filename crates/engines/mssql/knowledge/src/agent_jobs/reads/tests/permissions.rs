@@ -183,6 +183,38 @@ async fn an_answer_without_the_services_keeps_the_jobs_and_names_the_right_that_
     }
 }
 
+/// Without the activity nobody knows which jobs run. The jobs are there all the same, so their coverage names the right.
+#[tokio::test]
+async fn the_jobs_without_their_activity_name_the_right_that_shows_it() {
+    for (kind, table) in [(3, "msdb.dbo.sysjobactivity"), (4, "msdb.dbo.syssessions")] {
+        let hidden = |row: &NativeRow| match integer(row, "kind").unwrap() {
+            of if of == kind => replace(row, &[("object_select", Val::Int(0))]),
+            _ => row.clone(),
+        };
+        let mut inputs = replies();
+        for layout in [3, 9] {
+            inputs[layout] = Ok(native_layout(0, Val::Int(1)).iter().map(hidden).collect());
+        }
+        if kind == 4 {
+            let unread = [("session_id", Val::Null), ("agent_started_without_offset", Val::Null)];
+            for context in [5, 10] {
+                inputs[context] = Ok(vec![replace(&context_row(), &unread)]);
+            }
+        }
+        let mut io = FakeRead::new(inputs);
+        let budget = bounded_budget(&CollectionBudget::upper_limits());
+        let (read, _) = collect_from(&mut io, &budget, "fixture.invalid", 1433).await;
+        let read = read.unwrap();
+        assert!(io.calls.iter().all(|call| !call.sql.contains("JOIN msdb.dbo.sysjobactivity")), "{table}");
+        let jobs = &read.sources[0];
+        assert_eq!((jobs.state, jobs.records), (SourceState::Partial, 1), "{table}");
+        assert!(jobs.is_valid(), "{table}");
+        let why = jobs.missing_rows_message().unwrap().render();
+        assert!(why.contains(&format!("SELECT ON {table}")), "{why}");
+        assert_eq!(read.sources[1].missing_right, None, "the steps need another table");
+    }
+}
+
 #[test]
 fn service_permission_uses_the_existing_native_major_version_policy() {
     let old = layout::query(15);
