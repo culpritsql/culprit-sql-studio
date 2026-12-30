@@ -10,7 +10,8 @@ use culprit_model::{Error, Result, error::ErrorDiagnostic, t};
 use culprit_protocol::collector_outbox::CaptureReferences;
 use culprit_protocol::{
     CaptureArtifact, CaptureFileAdmission, CaptureFileDomain, CaptureFileManifest, CollectedFile, CollectionStatus,
-    EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, ReferenceCoverage, RetainedRecord, write_in_manifest,
+    EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, ReferenceCoverage, RetainedRecord, TelemetryStream,
+    write_in_manifest,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -34,6 +35,60 @@ struct EncodedPage<Row> {
 }
 
 pub const MAX_MANIFEST_BYTES: usize = 128 * 1024;
+
+/// What a capture takes: a header that answers its request, and rows that fit this header. Its files are written by these
+/// rules, and whoever has to know before there are files whether something fits asks here too. So a rule for a single row
+/// belongs here and not in the writer.
+pub struct Takes<'a, D: CaptureFileDomain> {
+    source: &'a D::Description,
+    owner: culprit_model::Engine,
+    admission: &'a dyn CaptureFileAdmission<D::Description, D::Row>,
+}
+
+impl<'a, D: CaptureFileDomain> Takes<'a, D> {
+    /// `owner` is the engine that an earlier header of the same capture named.
+    pub fn header(
+        admission: &'a dyn CaptureFileAdmission<D::Description, D::Row>,
+        request: &D::Request,
+        source: &'a D::Description,
+        owner: Option<culprit_model::Engine>,
+    ) -> Result<Self> {
+        D::describe(request, source)?;
+        let id = owner.map_or_else(|| D::Row::source_owner(source), |owner| owner.id());
+        culprit_model::OwnerVisitor::walk(source, &mut |owner| *owner == id).map_err(|_| {
+            locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target")
+        })?;
+        let owner = match owner {
+            Some(owner) => owner,
+            None => admission.require(&id)?,
+        };
+        if owner.id() != id {
+            return Err(locate_error!(
+                CollectionStop::InvalidPage.error(),
+                "capture.description.admission_matches_owner"
+            ));
+        }
+        admission.check_description(source)?;
+        Ok(Self { source, owner, admission })
+    }
+
+    pub fn row(
+        &self,
+        capture: &CaptureIdentity,
+        stream: TelemetryStream,
+        record: &D::Row,
+    ) -> Result<ExportedRecord<D::Row>> {
+        let exported = ExportedRecord::new_in(self.source, capture, record.clone(), self.owner)?;
+        self.admission.check_record(self.source, &exported.record)?;
+        if exported.record.stream() != stream {
+            return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.encode.record_in_stream"));
+        }
+        if !exported.record.is_valid() {
+            return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.encode.record_well_formed"));
+        }
+        Ok(exported)
+    }
+}
 
 pub struct CaptureFiles<D: CaptureFileDomain, References> {
     directory: PathBuf,
@@ -148,23 +203,8 @@ where
     }
 
     fn check_description(&self, description: &D::Description) -> Result<culprit_model::Engine> {
-        D::describe(&self.manifest.request, description)?;
-        let id = self.owner.map_or_else(|| D::Row::source_owner(description), |owner| owner.id());
-        culprit_model::OwnerVisitor::walk(description, &mut |owner| *owner == id).map_err(|_| {
-            locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target")
-        })?;
-        let owner = match self.owner {
-            Some(owner) => owner,
-            None => self.admission.require(&id)?,
-        };
-        if owner.id() != id {
-            return Err(locate_error!(
-                CollectionStop::InvalidPage.error(),
-                "capture.description.admission_matches_owner"
-            ));
-        }
-        self.admission.check_description(description)?;
-        Ok(owner)
+        let takes = Takes::<D>::header(&*self.admission, &self.manifest.request, description, self.owner)?;
+        Ok(takes.owner)
     }
 
     pub fn write_stream(&mut self, index: usize, records: &[D::Row]) -> Result<()> {
@@ -238,27 +278,17 @@ where
         let (source, owner) = self.manifest.description.as_ref().zip(self.owner).ok_or_else(|| {
             CaptureStop::from_error(locate_error!(CollectionStop::InvalidPage.error(), "capture.encode.source_present"))
         })?;
+        let takes = Takes::<D> { source, owner, admission: &*self.admission };
         let mut prepared = Vec::with_capacity(records.len());
         for record in records {
-            let exported = ExportedRecord::new_in(source, &self.manifest.capture, record.clone(), owner)
-                .map_err(|error| CaptureStop::with_reason(CollectionStop::InvalidPage, error))?;
-            self.admission
-                .check_record(source, &exported.record)
+            let exported = takes
+                .row(&self.manifest.capture, stream, record)
                 .map_err(|error| CaptureStop::with_reason(CollectionStop::InvalidPage, error))?;
             let record = &exported.record;
-            let invalid = CollectionStop::InvalidPage;
-            if record.stream() != stream {
-                let error = locate_error!(invalid.error(), "capture.encode.record_in_stream");
-                return Err(CaptureStop::from_error(error));
-            }
-            if !record.is_valid() {
-                let error = locate_error!(invalid.error(), "capture.encode.record_well_formed");
-                return Err(CaptureStop::from_error(error));
-            }
             if !page_ids.insert(record.native_identity())
                 || self.outputs[index].seen_rows.contains(&record.native_identity())
             {
-                let error = locate_error!(invalid.error(), "capture.encode.record_identity_unique");
+                let error = locate_error!(CollectionStop::InvalidPage.error(), "capture.encode.record_identity_unique");
                 return Err(CaptureStop::from_error(error));
             }
             let written = for_the_store(|| serde_json::to_writer(&mut buffer, &exported));

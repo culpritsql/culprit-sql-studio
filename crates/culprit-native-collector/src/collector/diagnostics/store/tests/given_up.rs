@@ -6,7 +6,9 @@ use crate::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::Outbox,
 };
-use culprit_protocol::DiagnosisRefusal;
+use culprit_collector::capture::CaptureAdmission;
+use culprit_core::telemetry::BuiltinCaptureFiles;
+use culprit_protocol::{CaptureFileAdmission, DiagnosisRefusal};
 use std::collections::BTreeSet;
 use tokio_util::sync::CancellationToken;
 
@@ -166,6 +168,57 @@ async fn a_poll_that_shows_the_trouble_again_starts_the_hour_again() {
 fn unfollowed(incident: &str) -> BTreeSet<DiagnosisRefusal> {
     let (incident, opened_by) = (incident.to_owned(), "LongRequest".to_owned());
     [DiagnosisRefusal::Unfollowed { incident, opened_by, rule: Some(RULE.into()) }].into()
+}
+
+/// One rule more for the rows of a capture: none of them continues the incident of this session.
+struct OneRuleMore {
+    others: Arc<dyn CaptureAdmission<BuiltinCaptureFiles>>,
+    of: &'static str,
+}
+
+impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for OneRuleMore {
+    fn require(&self, id: &culprit_model::EngineId) -> Result<culprit_model::Engine> {
+        self.others.require(id)
+    }
+    fn check_description(&self, source: &CollectionDescription) -> Result<()> {
+        self.others.check_description(source)
+    }
+    fn check_record(&self, source: &CollectionDescription, row: &TelemetryRecord) -> Result<()> {
+        if let TelemetryRecord::Operational(row) = row
+            && let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body
+            && revision.previous_revision.is_some()
+            && session(&revision.episode) == self.of
+        {
+            return Err(locate_error!(integrity(), "diagnostic.commit.planted"));
+        }
+        self.others.check_record(source, row)
+    }
+}
+
+/// The writer of a capture has rules of its own for a row. If the first one that breaks one of them is noticed only while
+/// its file is written, the whole poll is lost, and so is each one after it.
+#[tokio::test]
+async fn a_row_that_the_files_do_not_take_costs_only_its_incident_too() {
+    let mut polls = Polls::of(&["41", "42"]).await;
+    let (before, refused) =
+        (polls.only("41", DiagnosticLifecycle::Active).await, polls.only("42", DiagnosticLifecycle::Active).await);
+    let add_a_rule = || {
+        |files: &mut Files| {
+            let others = files.capture_admission.clone();
+            files.capture_admission = Arc::new(OneRuleMore { others, of: "42" });
+            Ok(())
+        }
+    };
+    polls.outbox().files.run(add_a_rule).await.unwrap();
+    assert_eq!(polls.see(&["41", "42", "43"]).await, unfollowed(&refused.id));
+    let after = polls.only("41", DiagnosticLifecycle::Active).await;
+    assert!(after.id == before.id && after.last_seen_at > before.last_seen_at);
+    assert_eq!(polls.only("42", DiagnosticLifecycle::Active).await, refused, "it stays as it was");
+    let status = polls.outbox().status(1, None).await.unwrap();
+    assert_eq!((status.unfinished, status.source_debts), (0, 0), "no half step is left");
+
+    assert_eq!(polls.see(&["41", "42", "43"]).await, unfollowed(&refused.id));
+    assert_eq!(polls.open().await, ["41", "42", "43"], "a new one opens as always");
 }
 
 #[tokio::test]
