@@ -761,6 +761,7 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     "switched-off": { kind: "switched-off", setting: "track_activities", switch_on: null },
     "read-only": { kind: "read-only" },
     "not-offered": { kind: "not-offered" },
+    "hidden-server": { kind: "hidden-server", answer: { missing: "ReplicaID", product: "Hyperscale" } },
   } satisfies Record<SourceRefusal["kind"], SourceRefusal>;
 
   for (const [kind, refusal] of Object.entries(refusals)) {

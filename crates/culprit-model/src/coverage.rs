@@ -752,7 +752,7 @@ impl UnreadCount {
 /// An answer whose rows can't be tied to one server process, because the server gave no usable value that
 /// names it. Names only.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
-#[engine_owners(api = crate)]
+#[engine_owners(api = crate, generic_id)]
 pub struct UnplacedAnswer {
     /// The missing value, by the server's own name for it.
     pub missing: String,

@@ -38,6 +38,7 @@ import type { ResponsiblePart } from "../gen/ResponsiblePart";
 import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
 import type { WaitClass } from "../gen/WaitClass";
 import type { WorkMeasure } from "../gen/WorkMeasure";
+import type { UnplacedAnswer } from "../gen/UnplacedAnswer";
 import { nativeTextPreview } from "../components/NativeObservationFields";
 import { bytes, count, duration, percent } from "./format";
 import { key, t } from "./i18n";
@@ -512,7 +513,15 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
       return t("collection.read_refused.read_only");
     case "not-offered":
       return t("collection.read_refused.not_offered");
+    case "hidden-server":
+      return hiddenServerWords(refusal.answer);
   }
+}
+
+function hiddenServerWords(answer: UnplacedAnswer): string {
+  const missing = name(answer.missing);
+  if (answer.product === undefined) return t("collection.unplaced.value", { missing });
+  return t("collection.unplaced.product", { product: name(answer.product), missing });
 }
 
 function stopWords(stop: Extract<DerivedUnproven, { kind: "read-stopped" }>["stop"]): string {

@@ -1,6 +1,7 @@
 use super::{DatabaseFailure, FailureClass};
 use crate::{
     Error, ErrorCode,
+    coverage::UnplacedAnswer,
     i18n::{CatalogKey, Message, MessageValue, StoredCatalogKey, borrow_catalog_key, store_catalog_key},
 };
 use serde::{Deserialize, Serialize};
@@ -102,6 +103,8 @@ pub enum SourceRefusal {
     /// This product or edition doesn't have what the read asks for, as the read declares. That's no problem of the server or
     /// of its login, and only another server can change it.
     NotOffered,
+    /// The read has to know which run of which server answers, and the server doesn't say it. No right would change that.
+    HiddenServer { answer: UnplacedAnswer },
 }
 
 /// What stays unknown while a setting is off, and how an administrator switches it on. Culprit never does that by itself.
@@ -150,6 +153,14 @@ impl SourceRefusal {
         Self::MissingRight { rights: rights.iter().map(DeclaredRight::to_string).collect() }
     }
 
+    /// For a read that can't do without the part of its server that this answer names.
+    pub fn hidden_server(answer: &UnplacedAnswer) -> Self {
+        match &answer.right {
+            Some(right) => Self::MissingRight { rights: vec![right.clone()] },
+            None => Self::HiddenServer { answer: answer.clone() },
+        }
+    }
+
     /// For a machine: the kind of the refusal, and what would end it in the words of the server.
     pub fn labels(&self) -> (&'static str, String) {
         match self {
@@ -158,6 +169,7 @@ impl SourceRefusal {
             Self::SwitchedOff { setting, .. } => ("switched-off", setting.clone()),
             Self::ReadOnly => ("read-only", String::new()),
             Self::NotOffered => ("not-offered", String::new()),
+            Self::HiddenServer { answer } => ("hidden-server", answer.missing.clone()),
         }
     }
 
@@ -176,7 +188,11 @@ impl SourceRefusal {
             Self::SwitchedOff { setting, switch_on } => {
                 switch_on.as_ref().is_none_or(|switch_on| switch_on.message(setting).is_some())
             }
-            Self::UnapprovedRelease { .. } | Self::MissingRight { .. } | Self::ReadOnly | Self::NotOffered => true,
+            Self::UnapprovedRelease { .. }
+            | Self::MissingRight { .. }
+            | Self::ReadOnly
+            | Self::NotOffered
+            | Self::HiddenServer { .. } => true,
         }
     }
 
@@ -197,6 +213,7 @@ impl SourceRefusal {
             }
             Self::ReadOnly => crate::message!("collection.read_refused.read_only"),
             Self::NotOffered => crate::message!("collection.read_refused.not_offered"),
+            Self::HiddenServer { answer } => answer.message(),
         }
     }
 
@@ -206,9 +223,11 @@ impl SourceRefusal {
                 let class = FailureClass::Database { kind: DatabaseFailure::Permission, code: None };
                 Error::new(ErrorCode::PermissionDenied, self.message()).with_class(class)
             }
-            Self::UnapprovedRelease { .. } | Self::SwitchedOff { .. } | Self::ReadOnly | Self::NotOffered => {
-                Error::new(ErrorCode::Unsupported, self.message())
-            }
+            Self::UnapprovedRelease { .. }
+            | Self::SwitchedOff { .. }
+            | Self::ReadOnly
+            | Self::NotOffered
+            | Self::HiddenServer { .. } => Error::new(ErrorCode::Unsupported, self.message()),
         };
         error.with_refusal(self)
     }

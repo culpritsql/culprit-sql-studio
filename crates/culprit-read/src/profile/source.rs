@@ -66,9 +66,9 @@ impl<D: ProfileDomain> CaptureSource<D> for ProfileSource<D> {
         match &self.authority {
             Authority::Registration(_) => self.authority.active()?,
             Authority::Native(guard) => {
-                let context = D::original_execution(&description, guard.state.binding.get());
+                let context = D::original_execution(&description, guard.bound());
                 let context = context.map_err(|error| locate_error!(error, "capture.context.known"))?;
-                guard.bind_described(&context)?;
+                guard.bind_described(&context, D::unplaced(&description))?;
             }
         }
         Ok(description)

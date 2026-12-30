@@ -103,3 +103,18 @@ fn only_what_a_server_does_not_have_counts_as_not_offered() {
     assert!(!not_offered(SourceRefusal::unapproved_release("MySQL 9", &["MySQL 8.4"]).into_error()));
     assert!(!not_offered(crate::locate_error!(CollectionStop::InvalidPage.error())), "it refused nothing");
 }
+
+#[test]
+fn a_server_that_hides_itself_names_the_right_that_shows_it_and_otherwise_what_is_missing() {
+    let start = UnplacedAnswer::new("sqlserver_start_time", Some("Hyperscale"));
+    let right = SourceRefusal::hidden_server(&start.clone().needs("##MS_ServerStateReader##"));
+    assert_eq!(right, SourceRefusal::MissingRight { rights: vec!["##MS_ServerStateReader##".into()] });
+    assert_eq!(right.into_error().code, ErrorCode::PermissionDenied);
+
+    let refusal = SourceRefusal::hidden_server(&start);
+    assert_eq!(refusal.labels(), ("hidden-server", "sqlserver_start_time".to_owned()));
+    let error = refusal.clone().into_error();
+    assert_eq!(refusal.message().render(), "On Hyperscale, the server didn't return a usable sqlserver_start_time.");
+    assert_eq!(error.diagnostic().unwrap().refusal, Some(refusal));
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+}

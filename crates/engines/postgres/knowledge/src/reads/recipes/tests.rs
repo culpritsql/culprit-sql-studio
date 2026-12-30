@@ -26,7 +26,7 @@ use crate::{
     retention::{self, RetentionCoverage},
     statements::shipped_catalog,
 };
-use culprit_model::{ActivityKey, NativeIdentity, UtcInstant, error::SourceRefusal};
+use culprit_model::{ActivityKey, NativeIdentity, UtcInstant, coverage::UnplacedAnswer, error::SourceRefusal};
 use culprit_protocol::{
     CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, QueryAllowance,
     list_parts::Took,
@@ -371,10 +371,10 @@ impl ReadBinding for Admitted {
     fn check_connection(&self, _: Option<u64>) -> Result<()> {
         Ok(())
     }
-    fn bind_native(&self, _: &NativeReadContext, _: Option<u64>) -> Result<()> {
+    fn bind_server(&self, _: &NativeReadContext, _: Option<&UnplacedAnswer>, _: Option<u64>) -> Result<()> {
         Ok(())
     }
-    fn verify_final(&self, _: &NativeReadContext, _: Option<u64>) -> Result<()> {
+    fn verify_server(&self, _: &NativeReadContext, _: Option<&UnplacedAnswer>, _: Option<u64>) -> Result<()> {
         Ok(())
     }
 }

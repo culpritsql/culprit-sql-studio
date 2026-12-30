@@ -339,6 +339,16 @@ impl SourcePartition {
         }
     }
 
+    /// The one part that the server didn't say about itself. `None` if it said both, or if it said neither: then nothing
+    /// is left that could prove who answered.
+    pub fn hidden_part(&self) -> Option<MissingIdentity> {
+        match self {
+            Self::InstanceLocal { member: Some(_), epoch: None }
+            | Self::InstanceLocal { member: None, epoch: Some(_) } => self.missing_part(),
+            Self::Target | Self::InstanceLocal { .. } => None,
+        }
+    }
+
     /// What a question about one native process lacks here. A target namespace never names a process.
     pub fn missing_part(&self) -> Option<MissingIdentity> {
         match self {

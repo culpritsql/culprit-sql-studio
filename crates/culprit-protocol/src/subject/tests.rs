@@ -331,3 +331,17 @@ fn a_read_never_belongs_to_a_scan_when_either_database_is_unknown() {
     );
     assert!(!same.is_scanned_database(&foreign, Some(&identity)));
 }
+
+#[test]
+fn a_server_hides_one_part_of_itself_only_if_it_says_the_other() {
+    let member = Some(resource(SharedResourceKind::Node, "replica"));
+    let start = Some("first".to_owned());
+    let says = |member: &Option<SharedResourceIdentity>, epoch: &Option<String>| {
+        SourcePartition::InstanceLocal { member: member.clone(), epoch: epoch.clone() }.hidden_part()
+    };
+    assert_eq!(says(&member, &start), None);
+    assert_eq!(says(&member, &None), Some(MissingIdentity::Epoch));
+    assert_eq!(says(&None, &start), Some(MissingIdentity::Member));
+    assert_eq!(says(&None, &None), None);
+    assert_eq!(SourcePartition::Target.hidden_part(), None);
+}

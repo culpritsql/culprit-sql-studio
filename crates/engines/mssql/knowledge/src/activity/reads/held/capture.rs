@@ -113,9 +113,9 @@ impl PendingActivityFrame {
             if matches!(projection, MetadataProjection::Census) {
                 profile.check_release(context.activity.edition, context.activity.major)?;
             }
-            profile
-                .guard()
-                .bind_native(&census_scope.native_context(context, context)?, reader.io.connection_generation())?;
+            let server = census_scope.native_context(context, context)?;
+            let hidden = context.unplaced();
+            profile.guard().bind_server(&server, hidden.as_ref(), reader.io.connection_generation())?;
         }
         let baseline = match projection {
             MetadataProjection::Standard if profile.is_some() => return Err(CollectionStop::SourceChanged.error()),
@@ -305,7 +305,8 @@ impl PendingActivityFrame {
             if !context.is_valid() {
                 return Err(CollectionStop::InvalidPage.error());
             }
-            profile.guard().verify_final(&context, connection)?;
+            let hidden = after.context.as_ref().and_then(Context::unplaced);
+            profile.guard().verify_server(&context, hidden.as_ref(), connection)?;
         }
         let ActivityBaseline { frame, reservations, .. } = baseline;
         Ok(CompletedActivityFrame { context, snapshot: activity, frame, reservations, action_context })

@@ -4,7 +4,7 @@ use crate::{
     CollectionTarget, DatasetFields, NativeReadContext, PagedCaptureHeader, SnapshotCaptureHeader, SourcePartition,
     StateSnapshotDescription, invalid_page, subject::same_time,
 };
-use culprit_model::Result;
+use culprit_model::{Result, coverage::UnplacedAnswer};
 
 impl<Dataset, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
     SourceObservation<Dataset, Settings, crate::request_work::FocusedRequestResult<Activity>, Blocking, Scope, Fact>
@@ -51,6 +51,13 @@ impl<Dataset, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
             context.database_writable = writable;
         }
         Ok(context)
+    }
+
+    /// Why the capture doesn't fully know its server, as one of its sources says.
+    pub fn unplaced(&self) -> Option<&UnplacedAnswer> {
+        let of_state = self.snapshot().into_iter().flat_map(|snapshot| &snapshot.sources);
+        let of_sessions = self.activity().map(|sessions| &sessions.coverage);
+        of_state.chain(of_sessions).find_map(|source| source.unplaced.as_ref())
     }
 
     /// A snapshot inherits the recorded target and partition. Only a declared native role

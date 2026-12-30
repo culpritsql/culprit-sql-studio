@@ -9,6 +9,8 @@ mod builtin_safety;
 mod captures;
 mod declared;
 #[cfg(test)]
+mod hidden_start;
+#[cfg(test)]
 mod history_after_a_restart;
 #[cfg(test)]
 mod outbox_capture;

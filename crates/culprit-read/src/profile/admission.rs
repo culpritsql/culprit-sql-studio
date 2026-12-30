@@ -9,6 +9,7 @@ use culprit_model::{
 pub use culprit_protocol::ProfileSelection;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, RecipePurpose, SourcePartition,
+    diagnostic_scope::DiagnosticScope,
     recipes::{BuiltinRecipeSafety, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor},
 };
 use std::sync::{
@@ -147,10 +148,7 @@ impl<S: ProfileSelection> SourceProfileAdmission<S> {
         }
     }
     pub fn scope(&self) -> Option<&S::Scope> {
-        match &self.original.approval {
-            SourceProfileApproval::Measured(receipt) => Some(&receipt.scope),
-            SourceProfileApproval::Builtin { scope, .. } => scope.as_deref(),
-        }
+        self.original.scope()
     }
 
     fn selection(&self) -> (&S, RecipePurpose) {
@@ -198,6 +196,15 @@ impl<S: ProfileSelection> SourceProfileAdmission<S> {
     }
 }
 
+impl<S: ProfileSelection> OriginalProfile<S> {
+    fn scope(&self) -> Option<&S::Scope> {
+        match &self.approval {
+            SourceProfileApproval::Measured(receipt) => Some(&receipt.scope),
+            SourceProfileApproval::Builtin { scope, .. } => scope.as_deref(),
+        }
+    }
+}
+
 impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
     /// Observed retirement is permanent for this original profile and all its clones. A later approval needs a
     /// new admitted profile; a callback returning true cannot revive a retired source lifetime.
@@ -212,6 +219,22 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
         }
         !self.retired.load(Ordering::Acquire)
     }
+    /// The other part, the role and the held connection prove that one run of one server answers all of the read, and the
+    /// guard holds it to them. A shared resource always needs both parts, because its reads come from many connections.
+    fn spares_hidden_part(&self, context: &NativeReadContext) -> bool {
+        let CollectionTarget::Database(database) = &context.target else { return false };
+        context.partition.hidden_part().is_some()
+            && context.database_writable.is_some() == S::servers_have_role(&database.engine)
+            && self.approval_is_active()
+            && context.is_valid()
+            && match self.scope() {
+                None => true,
+                // Given for one run of a server, it doesn't hold for a run that says less about itself.
+                Some(RecipeCostScope::Activity(scope)) => is_run_of(scope, context),
+                Some(_) => false,
+            }
+    }
+
     /// The first actual local member/role is frozen by NativeProfileGuard. A policy supplies no native incarnation.
     fn matches_native_context(&self, context: &NativeReadContext) -> bool {
         if !self.approval_is_active() || !context.is_valid() || !context.partition.is_qualified() {
@@ -230,9 +253,7 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
                 Some(RecipeCostScope::Activity(scope)) => {
                     context.has_qualified_local_owner()
                         && context.database_writable.is_some()
-                        && context.target == scope.target
-                        && context.partition == scope.partition
-                        && context.partition.native_epoch() == scope.native_epoch.as_deref()
+                        && is_run_of(scope, context)
                 }
                 Some(RecipeCostScope::NativeRead(scope)) => scope.matches_context(context),
                 Some(RecipeCostScope::SharedResource { target, partition, .. }) => {
@@ -257,6 +278,13 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
             },
         }
     }
+}
+
+/// Whether the server answers that the case is about, in the same run.
+fn is_run_of<Source>(scope: &DiagnosticScope<Source>, context: &NativeReadContext) -> bool {
+    context.target == scope.target
+        && context.partition == scope.partition
+        && context.partition.native_epoch() == scope.native_epoch.as_deref()
 }
 
 /// A server is always read in one of its processes. A pool can also be read by name, when the login may not see the

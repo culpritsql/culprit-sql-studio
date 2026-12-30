@@ -2,7 +2,7 @@
 //! cancellation and cleanup, and a declaration selects the query and decodes each field.
 
 use crate::CollectionBudget;
-use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_model::{Result, coverage::UnplacedAnswer, error_detail::CollectionStop};
 
 /// Separator used by `string_agg` in catalog queries; it cannot appear in identifiers.
 pub const LIST_SEPARATOR: char = '\u{1f}';
@@ -161,6 +161,27 @@ pub trait ReadBinding: Send + Sync {
     fn ensure_active(&self) -> Result<()>;
     /// The first held session fixes the generation for discovery, binding and final observation.
     fn check_connection(&self, generation: Option<u64>) -> Result<()>;
-    fn bind_native(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()>;
-    fn verify_final(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()>;
+    /// `hidden` is the part that the server didn't say about itself, with the reason. Without a reason such a part is
+    /// refused, because then nobody could tell the user what to do about it.
+    fn bind_server(
+        &self,
+        context: &crate::NativeReadContext,
+        hidden: Option<&UnplacedAnswer>,
+        generation: Option<u64>,
+    ) -> Result<()>;
+    /// Whether the same run of the same server still answers in the same role. It has to say as much about itself as it did
+    /// at the start of the read.
+    fn verify_server(
+        &self,
+        context: &crate::NativeReadContext,
+        hidden: Option<&UnplacedAnswer>,
+        generation: Option<u64>,
+    ) -> Result<()>;
+    /// For a server that says both what it is and since when it runs.
+    fn bind_native(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()> {
+        self.bind_server(context, None, generation)
+    }
+    fn verify_final(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()> {
+        self.verify_server(context, None, generation)
+    }
 }

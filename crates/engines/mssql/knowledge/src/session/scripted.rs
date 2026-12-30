@@ -4,6 +4,7 @@ use super::{ReadError, ReadResult, SqlServerSession, stops_remaining_reads};
 use crate::{row::NativeRow, sql_parameter::SqlParameter};
 use culprit_model::{
     Error, ErrorCode,
+    coverage::UnplacedAnswer,
     error::{DatabaseCode, DatabaseFailure},
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown, recipes::ReadUse, text_query::ReadBinding};
@@ -91,10 +92,20 @@ impl ReadBinding for Pinned {
     fn check_connection(&self, generation: Option<u64>) -> culprit_model::Result<()> {
         if generation == Some(1) { Ok(()) } else { Err(CollectionStop::SourceChanged.error()) }
     }
-    fn bind_native(&self, _: &NativeReadContext, _: Option<u64>) -> culprit_model::Result<()> {
+    fn bind_server(
+        &self,
+        _: &NativeReadContext,
+        _: Option<&UnplacedAnswer>,
+        _: Option<u64>,
+    ) -> culprit_model::Result<()> {
         Ok(())
     }
-    fn verify_final(&self, _: &NativeReadContext, _: Option<u64>) -> culprit_model::Result<()> {
+    fn verify_server(
+        &self,
+        _: &NativeReadContext,
+        _: Option<&UnplacedAnswer>,
+        _: Option<u64>,
+    ) -> culprit_model::Result<()> {
         Ok(())
     }
 }

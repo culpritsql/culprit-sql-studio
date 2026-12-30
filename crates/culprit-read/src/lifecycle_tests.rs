@@ -7,16 +7,18 @@ use crate::{
     invalid_source, with_declared_rights,
 };
 use culprit_model::{
-    CaptureIdentity, DatabaseIdentity, Engine, EngineId, EngineOwners, ErrorDetail, OwnerVisitor, OwnerWalkResult,
-    Result,
+    CaptureIdentity, DatabaseIdentity, Engine, EngineId, EngineOwners, ErrorDetail, NativeIdentity, OwnerVisitor,
+    OwnerWalkResult, Result,
+    coverage::UnplacedAnswer,
     error::{ReadInterval, ReadStep, StoppedRead},
     error_detail::CollectionStop,
+    identity::{SharedResourceIdentity, SharedResourceKind},
 };
 use culprit_protocol::{
     CaptureExport, CaptureSource, CollectionBudget, CollectionReadFields, CollectionTarget, ExportedRecord,
     NativeReadContext, NativeRecordIdentity, PagedSnapshotDescription, RetainedRecord, SnapshotRecheck, SnapshotRecord,
     SnapshotScope, SnapshotStreams, SourceDomain, SourcePartition, SourceShutdown, StateSnapshotDescription,
-    TelemetryStream, batch_id,
+    TelemetryStream, batch_id, collector_fleet::MissingIdentity,
 };
 use serde::Serialize;
 use std::{
@@ -60,6 +62,7 @@ struct TestDescription {
     source: String,
     execution: NativeReadContext,
     declaration: Option<PagedSnapshotDescription<TestDataset>>,
+    unplaced: Option<UnplacedAnswer>,
 }
 
 impl EngineOwners<EngineId> for TestDescription {
@@ -242,6 +245,10 @@ impl ProfileDomain for TestDomain {
         Ok(execution)
     }
 
+    fn unplaced(description: &Self::Description) -> Option<&UnplacedAnswer> {
+        description.unplaced.as_ref()
+    }
+
     fn verified_execution<'a>(
         completion: &'a Self::Completion,
         _: &'a NativeReadContext,
@@ -274,6 +281,7 @@ fn description_for(database: &str) -> TestDescription {
             observed_from: FROM.into(),
             sources: vec!["fixture".into()],
         }),
+        unplaced: None,
     }
 }
 
@@ -920,6 +928,65 @@ async fn a_reader_that_binds_its_own_approval_must_describe_the_context_it_bound
         }
         if refused == Some(APPROVED) {
             assert_eq!(CollectionStop::from_error(&guard.ensure_active().unwrap_err()), CollectionStop::SourceChanged);
+        }
+        assert_eq!(profiled.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// Approves every server that names all of itself, and one that hides its start.
+struct SparesTheStart;
+
+impl NativeProfileApproval for SparesTheStart {
+    fn approval_is_active(&self) -> bool {
+        true
+    }
+
+    fn matches_native_context(&self, context: &NativeReadContext) -> bool {
+        context.partition.is_qualified()
+    }
+
+    fn spares_hidden_part(&self, context: &NativeReadContext) -> bool {
+        context.partition.hidden_part() == Some(MissingIdentity::Epoch)
+    }
+}
+
+#[tokio::test]
+async fn a_described_read_may_miss_a_part_of_its_server_only_if_it_says_why() {
+    let member = SharedResourceIdentity {
+        engine: EngineId::from_static("postgres"),
+        kind: SharedResourceKind::Node,
+        namespace: NativeIdentity::new("cluster"),
+        native: NativeIdentity::new("replica"),
+    };
+    let hidden = SourcePartition::InstanceLocal { member: Some(member), epoch: None };
+    let reason = UnplacedAnswer::new("start", None).needs("MONITOR");
+    for (partition, unplaced, stop) in [
+        (hidden.clone(), Some(reason.clone()), None),
+        // No right would show it, so nobody can tell which run of the server this is.
+        (hidden.clone(), Some(UnplacedAnswer::new("start", None)), Some(CollectionStop::SourceUnavailable)),
+        (hidden, None, Some(CollectionStop::SourceChanged)),
+        // A capture about the database alone can still say what one of its sources misses.
+        (SourcePartition::Target, Some(reason.clone()), None),
+        (
+            SourcePartition::InstanceLocal { member: None, epoch: None },
+            Some(reason),
+            Some(CollectionStop::SourceUnavailable),
+        ),
+    ] {
+        let guard = NativeProfileGuard::new(Arc::new(SparesTheStart));
+        guard.check_connection(Some(1)).unwrap();
+        let mut reader = ScriptedFrozen::new(vec![TestRow::sample("k1", "v1")]);
+        reader.frame.0.execution.partition = partition;
+        reader.frame.0.unplaced = unplaced;
+        let inner =
+            FrozenSource::from_binding(Box::new(reader), FrozenBinding::new(TestRequest::default(), bind_frozen_pair))
+                .unwrap();
+        let mut profiled = bind_profiled_source(inner, Some(guard));
+        let described = profiled.describe().await;
+        assert_eq!(described.as_ref().err().map(CollectionStop::from_error), stop);
+        if described.is_ok() {
+            profiled.read_page(STREAM_A, None).await.unwrap();
+            profiled.finish().await.unwrap();
         }
         assert_eq!(profiled.close().await, SourceShutdown::Quiescent);
     }
