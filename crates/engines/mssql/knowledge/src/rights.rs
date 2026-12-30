@@ -147,6 +147,9 @@ pub const PAGE_OWNER: &[DeclaredRight] = &[
 /// A read of a server that Azure SQL Database doesn't have.
 pub const INSTANCE_STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed] "");
 pub const BOXED_STATE: &[DeclaredRight] = rights!([boxed_2022 boxed_older] "");
+/// The counters go by the name of the database, and only a login that sees every name knows that it's the only one. Every
+/// login does, unless somebody took this right from `public`.
+pub const COUNTERS_BY_NAME: &[DeclaredRight] = rights!([boxed_2022 boxed_older] " + VIEW ANY DATABASE");
 pub const MANAGED_INSTANCE_STATE: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW SERVER STATE")];
 
 /// A read that only Azure SQL Database has.

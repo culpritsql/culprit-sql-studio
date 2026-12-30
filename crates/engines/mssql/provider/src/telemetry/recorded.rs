@@ -171,7 +171,9 @@ impl Lacks {
             let (kept_from, number) =
                 if self.is_state() { ("sys.dm_", 300) } else { (self.right.rsplit(' ').next().unwrap(), 229) };
             let asks = || asked_rights(sql).any(|(right, _)| self.is(right));
-            if in_the_code(kept_from) || in_a_text(kept_from) && !asks() {
+            // Without the right to every name the server leaves rows out and refuses nothing.
+            let refuses = !self.right.starts_with("VIEW ANY ");
+            if refuses && (in_the_code(kept_from) || in_a_text(kept_from) && !asks()) {
                 return Some(Err(refusal(ErrorCode::PermissionDenied, number)));
             }
         }

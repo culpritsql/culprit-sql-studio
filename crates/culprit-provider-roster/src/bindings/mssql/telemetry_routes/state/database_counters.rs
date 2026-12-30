@@ -73,6 +73,13 @@ async fn partial_or_denied_database_counter_retains_header_and_verifies() {
         let coverage = &description.observation.snapshot().unwrap().sources[0];
         assert_eq!(coverage.state, if denied { SourceState::Unavailable } else { SourceState::Partial });
         assert!(!coverage.complete_scope);
+        if denied {
+            assert_eq!(
+                coverage.missing_rows_message().unwrap().render(),
+                "The login doesn't have the right VIEW SERVER PERFORMANCE STATE + VIEW ANY DATABASE (SQL Server 2022+) or \
+                 VIEW SERVER STATE + VIEW ANY DATABASE (SQL Server 2012-2019), which this read needs."
+            );
+        }
         assert!(performance::recorded_read(&description).map(|read| read.into_context()).is_ok());
         assert_eq!(
             drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await.len(),

@@ -92,8 +92,10 @@ MARIADB_GALERA_IMAGE = "mariadb:11.8-ubi"
 MYSQL_CATALOG_DATABASE = "CatalogCaseProof"
 MSSQL_EMPTY_CATALOG_TEST = ("indexes::native_tests::configuration_scale::"
                             "owned_index_and_heap_partition_projection_records_small_and_medium_catalog_work")
-MSSQL_DATABASE_COUNTER_TEST = ("native_captures::state::"
-                               "owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox")
+MSSQL_DATABASE_COUNTER_TESTS = (
+    "native_captures::state::owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox",
+    "native_captures::state::a_login_that_only_monitors_reads_the_counters_of_its_database_and_learns_which_right_it_lacks",
+)
 MSSQL_QUERY_HISTORY_TEST = ("native_captures::history::"
                             "owned_boxed_history_keeps_native_acquisition_separate_from_data_identity_and_replays_canonically")
 MSSQL_SCALAR_GRANT_TEST = ("relational_inputs::scalar_grant::"
@@ -782,7 +784,7 @@ SELECT 1;"""
         if self.fixture.engine == "mssql" and crate == PROVIDER_ROSTER:
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
                          MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_INVESTIGATION_COST_TEST,
-                         MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, MSSQL_DATABASE_COUNTER_TEST,
+                         MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, *MSSQL_DATABASE_COUNTER_TESTS,
                          *MSSQL_FULL_TEXT_TESTS)
         if self.fixture.engine == "mssql" and crate == WORKSPACE:
             optional += (AG_SECONDARY_TEST,)
@@ -986,7 +988,7 @@ MSSQL_DEDICATED_CASES = {
     "mssql-worker-starvation": (Database, ((WORKSPACE, MSSQL_WORKER_STARVATION_TEST),)),
     "mssql-replication-profile": (Database, ((PROVIDER_ROSTER, AG_REPLICATION_TEST),)),
     "mssql-empty-catalog": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_EMPTY_CATALOG_TEST),)),
-    "mssql-database-counters": (Database, ((PROVIDER_ROSTER, MSSQL_DATABASE_COUNTER_TEST),)),
+    "mssql-database-counters": (Database, tuple((PROVIDER_ROSTER, case) for case in MSSQL_DATABASE_COUNTER_TESTS)),
     "mssql-query-history": (EmptyCatalogDatabase, ((PROVIDER_ROSTER, MSSQL_QUERY_HISTORY_TEST),)),
     "mssql-scalar-grant": (ScalarGrantDatabase, ((PROVIDER_ROSTER, MSSQL_SCALAR_GRANT_TEST),)),
     "mssql-fulltext": (FullTextDatabase, tuple((PROVIDER_ROSTER, case) for case in MSSQL_FULL_TEXT_TESTS)),

@@ -147,7 +147,7 @@ fn native_query_uses_one_bounded_catalog_witness_and_exact_binary_counter_instan
     for required in [
         "SELECT TOP (2) d.database_id",
         "SUBSTRING(CONVERT(varbinary(256),d.name),1,DATALENGTH(@selected_name))",
-        "HAS_PERMS_BY_NAME(NULL,NULL,N'ALTER ANY DATABASE')",
+        "HAS_PERMS_BY_NAME(NULL,NULL,N'VIEW ANY DATABASE')",
         "SELECT TOP (4)",
         "@selected_id=@P1",
         "RTRIM(object_name) LIKE N'%:Databases'",
@@ -158,7 +158,7 @@ fn native_query_uses_one_bounded_catalog_witness_and_exact_binary_counter_instan
     }
     for forbidden in [
         "GRANT ",
-        "ALTER DATABASE",
+        "ALTER ",
         "CREATE ",
         "USE ",
         "_Total",

@@ -35,11 +35,11 @@ pub struct DatabasePerformanceCounters;
 impl DeclaredRecipe for DatabasePerformanceCounters {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.database-performance-counters"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: crate::platform::BOXED_EDITIONS,
-        rights: crate::rights::BOXED_STATE,
+        rights: crate::rights::COUNTERS_BY_NAME,
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Inclusive(database_counter_budget),
@@ -84,7 +84,7 @@ pub fn query(limit: usize) -> Result<String> {
         r#"DECLARE /* culprit */ @counter_observed_at datetime2(7)=SYSUTCDATETIME(),
  @selected_id int=DB_ID(),@selected_name sysname=DB_NAME(),
  @updateability nvarchar(60)=CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')),
- @catalog_visible int=HAS_PERMS_BY_NAME(NULL,NULL,N'ALTER ANY DATABASE'),@catalog_matches int;
+ @catalog_visible int=HAS_PERMS_BY_NAME(NULL,NULL,N'VIEW ANY DATABASE'),@catalog_matches int;
 SELECT /* culprit */ @catalog_matches=COUNT(*) FROM (
  SELECT TOP (2) d.database_id FROM sys.databases d
  WHERE SUBSTRING(CONVERT(varbinary(256),d.name),1,DATALENGTH(@selected_name))=CONVERT(varbinary(256),@selected_name)

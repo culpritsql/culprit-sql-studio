@@ -61,6 +61,8 @@ GRANT VIEW DEFINITION TO [culprit_reader];
 
 - **`VIEW DEFINITION`** shows the login the tables, columns and indexes of the database, not their rows. Without it SQL Server leaves out every object that the login may not use and raises no error. Culprit then says that its lists of tables and indexes can be incomplete, and names this right.
 
+- **`VIEW ANY DATABASE`** shows a login the names of all databases on a SQL Server, and `public` has it by default. The performance counters of one database need it, because they go by its name and Culprit compares that with the names of the others. If somebody took this right away, only these counters are missing, and Culprit names the right.
+
 - **SQL Server 2017–2019**: Replace the `PERFORMANCE STATE` grants above with `GRANT VIEW SERVER STATE TO [culprit_reader];` in `master` and `GRANT VIEW DATABASE STATE TO [culprit_reader];` in the target database.
 - **Azure SQL Database**: Grant `VIEW DATABASE STATE` and `SHOWPLAN` inside the target user database. `VIEW DATABASE PERFORMANCE STATE` alone isn't enough for the collector's activity poll.
 - **Azure SQL elastic pools, Basic, S0 and S1**: These rights on the database are enough for the sessions, the requests, their locks, Query Store and the database's own counters. The server role `##MS_ServerStateReader##` can also give the collector access to workers, tasks, running plans, the plan cache and [index usage](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-index-usage-stats-transact-sql). If Azure denies the usage read, Culprit keeps the index list and sizes, marks usage as unknown and names the missing role.
