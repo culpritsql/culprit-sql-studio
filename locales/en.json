@@ -11491,6 +11491,7 @@
   "view.case.history.family": "These queries of the query history have the same hash: {queries}. Which one ran isn't known.",
   "view.case.history.more": "{n, plural, one {{count} more query fits and isn't listed} other {{count} more queries fit and aren't listed}}.",
   "view.case.history.none": "The query history that was read doesn't have this statement.",
+  "view.case.history.objects": "It is in {objects}.",
   "view.case.history.plan_historical": "The query history has plan {plan} for it. Whether it ran with that plan at that moment isn't known.",
   "view.case.history.plan_running": "It was running with plan {plan}.",
   "view.case.history.plans": "It had these plans: {plans}.",

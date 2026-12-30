@@ -16,6 +16,7 @@ use culprit_model::{
     finding::{Confidence, Finding, FindingLockWait, QueryPart, Subject, SubjectKind},
     i18n::Message,
     plan::{DefinitionPayload, digest},
+    request_code::NameLookup,
     workload::{
         RecordedTotals, RecordedWaits,
         family::{FamilyBasis, RecordedWork, StatementFamily, WorkExtent},
@@ -166,6 +167,28 @@ fn a_statement_with_most_of_the_run_time_is_named_with_its_sql_its_queries_and_b
     for shown in ["2 queries", "41 and 42", "7, 8 and 9"] {
         assert!(words.contains(shown), "{shown}: {words}");
     }
+}
+
+#[test]
+fn a_statement_in_a_procedure_names_it_or_says_which_right_shows_its_name() {
+    let words = |change: fn(&mut StatementFamily)| {
+        let case = judged(&insert(change), Some(definition("41")));
+        said(&words::in_history(only(&case).1.statement().history.as_ref().unwrap()))
+    };
+    let named = words(|family| family.members[1].object = Some("app.add_order".into()));
+    assert!(named.contains(" It is in app.add_order.") && !named.contains("shows it"), "{named}");
+    let hidden = words(|family| {
+        for member in &mut family.members {
+            let command = format!("NAME OF {}", member.query.query_id);
+            member.object_lookup = Some(NameLookup { command, permission: "SEE NAMES".into() });
+        }
+    });
+    let once = "Query 41 is in a procedure or another module whose name wasn't read. \
+                NAME OF 41 shows it to a login with the right SEE NAMES.";
+    assert!(hidden.contains(once) && hidden.matches("shows it").count() == 1, "{hidden}");
+    assert!(!hidden.contains("It is in"), "{hidden}");
+    let neither = words(|_| ());
+    assert!(!neither.contains("It is in") && !neither.contains("shows it"), "{neither}");
 }
 
 /// Such a server has no history of its queries. It lists their texts in another read.

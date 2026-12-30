@@ -41,6 +41,7 @@ import type { WorkMeasure } from "../gen/WorkMeasure";
 import { nativeTextPreview } from "../components/NativeObservationFields";
 import { bytes, count, duration, percent } from "./format";
 import { key, t } from "./i18n";
+import { howToFindTheName } from "./request-code";
 
 // The same messages as in the command line and the tools (`culprit_checks::case::words`). Nothing is decided here: every
 // kind of the saved case has its sentence, and a new kind doesn't compile without one.
@@ -460,8 +461,16 @@ export function historyWords(found: DerivedHistoryMatch): string {
     case "recorded": {
       const { members, omitted } = found.family;
       const n = members.length + (omitted?.members ?? 0), plans = members.flatMap((member) => member.plans);
-      const all = t("view.case.history.recorded", { n, count: count(n), queries: listed(members.map((member) => member.query)) });
-      return plans.length === 0 ? all : `${all} ${t("view.case.history.plans", { plans: plans.map((plan) => name(plan.plan_id)).join(", ") })}`;
+      const words = [t("view.case.history.recorded", { n, count: count(n), queries: listed(members.map((member) => member.query)) })];
+      const objects = [...new Set(members.flatMap(({ object }) => object ?? []))].sort();
+      if (objects.length > 0) words.push(t("view.case.history.objects", { objects: objects.map(name).join(", ") }));
+      // It names one of them, because the same right shows the others.
+      const hidden = members.find((member) => member.object_lookup !== null);
+      if (hidden?.object_lookup) {
+        words.push(t("check.work_share.caveat.unnamed_object", { id: name(hidden.query.query_id) }), howToFindTheName(hidden.object_lookup));
+      }
+      if (plans.length > 0) words.push(t("view.case.history.plans", { plans: plans.map((plan) => name(plan.plan_id)).join(", ") }));
+      return words.join(" ");
     }
   }
 }

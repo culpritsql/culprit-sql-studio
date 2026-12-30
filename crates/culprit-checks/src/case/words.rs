@@ -2,6 +2,7 @@
 //! print these. The app has the same messages.
 use super::looks::waiters;
 use crate::{blocking::transaction_name, work_share::kind};
+use culprit_check_kit::presentation::statement::how_to_find_the_name;
 use culprit_model::{
     ClientName, Counter, LocalizedText, NativeQueryIdentity, Unit,
     derived_diagnosis::{
@@ -32,6 +33,7 @@ use culprit_protocol::{
         },
     },
 };
+use std::collections::BTreeSet;
 
 fn duration(elapsed: Counter) -> MessageValue {
     MessageValue::Duration(elapsed.get() as f64)
@@ -579,16 +581,28 @@ fn more_queries(omitted: u32) -> Option<Message> {
     (omitted > 0).then(|| message!("view.case.history.more", n = omitted, count = omitted))
 }
 
-/// Each of its queries with the plans that it had.
+/// Says that a query is in a procedure whose name the login may not see, and how to see it. It names one of them, because
+/// the same right shows the others.
+pub(crate) fn unnamed_object(family: &StatementFamily) -> Option<Message> {
+    let (query, lookup) =
+        family.members.iter().find_map(|member| Some((&member.query, member.object_lookup.as_ref()?)))?;
+    let unnamed = message!("check.work_share.caveat.unnamed_object", id = MessageValue::name(&query.query_id));
+    Some(Message::paragraph(vec![unnamed, how_to_find_the_name(lookup)]))
+}
+
+/// Each of its queries, the procedures that have it and the plans that it had.
 fn recorded_as(family: &StatementFamily) -> Vec<Message> {
     let named: Vec<_> = family.members.iter().map(|member| member.query.query_id.clone()).collect();
     let queries = family.members.len() + family.omitted.as_ref().map_or(0, |rest| rest.members as usize);
     let all =
         message!("view.case.history.recorded", n = queries, count = queries, queries = MessageValue::names(&named));
+    let objects: BTreeSet<_> = family.members.iter().filter_map(|member| member.object.clone()).collect();
+    let objects = (!objects.is_empty())
+        .then(|| message!("view.case.history.objects", objects = MessageValue::names(&Vec::from_iter(objects))));
     let plans: Vec<_> =
         family.members.iter().flat_map(|member| &member.plans).map(|plan| plan.plan_id.clone()).collect();
     let plans = (!plans.is_empty()).then(|| message!("view.case.history.plans", plans = MessageValue::names(&plans)));
-    std::iter::once(all).chain(plans).collect()
+    [Some(all), objects, unnamed_object(family), plans].into_iter().flatten().collect()
 }
 
 /// The few statements that come into question, and for which times that is known.

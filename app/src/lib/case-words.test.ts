@@ -22,6 +22,7 @@ import type { DerivedStatementSupport } from "../gen/DerivedStatementSupport";
 import type { DerivedUnproven } from "../gen/DerivedUnproven";
 import type { DerivedWaitBasis } from "../gen/DerivedWaitBasis";
 import type { DerivedWhen } from "../gen/DerivedWhen";
+import type { FamilyMember } from "../gen/FamilyMember";
 import type { PreparedTransaction } from "../gen/PreparedTransaction";
 import type { RecordedShare } from "../gen/RecordedShare";
 import type { SourceRefusal } from "../gen/SourceRefusal";
@@ -702,7 +703,7 @@ test("statementWords, answeredStatement, memberOfRing and historyWords cover eve
         text_digest: null,
         differs_in: [],
         also_in_callers: false,
-        members: [{ query: qId("q-rec"), object: null, plans: [pId("p-rec", "q-rec")], periods: [] }],
+        members: [{ query: qId("q-rec"), object: null, object_lookup: null, plans: [pId("p-rec", "q-rec")], periods: [] }],
         omitted: { members: 2, periods: [] },
       },
       evidence: [],
@@ -717,12 +718,27 @@ test("statementWords, answeredStatement, memberOfRing and historyWords cover eve
     ...histories.recorded,
     family: {
       ...histories.recorded.family,
-      members: [{ query: qId("q-noplan"), object: null, plans: [], periods: [] }],
+      members: [{ query: qId("q-noplan"), object: null, object_lookup: null, plans: [], periods: [] }],
       omitted: null,
     },
   });
   expectResolvedWords(recordedNoPlans, "history:recordedNoPlans");
   expect(recordedNoPlans).toContain("q-noplan");
+
+  const inProcedures = (...members: Pick<FamilyMember, "object" | "object_lookup">[]) => {
+    const listed = members.map((member, index) => ({ query: qId(`q-${index + 1}`), plans: [], periods: [], ...member }));
+    const words = historyWords({ ...histories.recorded, family: { ...histories.recorded.family, members: listed, omitted: null } });
+    expectResolvedWords(words, "history:procedures");
+    return words;
+  };
+  const lookup = (id: number) => ({ command: `SELECT OBJECT_NAME(${id})`, permission: "VIEW DEFINITION" });
+  const named = inProcedures({ object: "dbo.b", object_lookup: null }, { object: "dbo.a", object_lookup: null }, { object: "dbo.b", object_lookup: null });
+  expect(named).toEndWith("It is in dbo.a, dbo.b.");
+  const hidden = inProcedures({ object: null, object_lookup: null }, { object: null, object_lookup: lookup(7) }, { object: null, object_lookup: lookup(8) });
+  expect(hidden).toEndWith(
+    "Query q-2 is in a procedure or another module whose name wasn't read. SELECT OBJECT_NAME(7) shows it to a login with the right VIEW DEFINITION.",
+  );
+  expect(inProcedures({ object: null, object_lookup: null })).not.toMatch(/It is in|wasn't read/);
 
   const narrowed = narrowedWords({ object: "dbo.orders", checked: 3, shown_by: null, statements: [], relations: rel, evidence: [] });
   expectResolvedWords(narrowed, "narrowed");

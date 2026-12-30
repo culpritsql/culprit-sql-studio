@@ -5,16 +5,14 @@ pub mod incident;
 pub mod room;
 mod time;
 
-use crate::query_family::followed::subject_key;
+use crate::{case::words::unnamed_object, query_family::followed::subject_key};
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, SharedCheck, Verdict,
     Wording, Words, WorstCases,
     evidence::requirements::{QueryMeasure, Requirement},
-    first_few,
-    presentation::statement::how_to_find_the_name,
-    severity_score,
+    first_few, severity_score,
     workload_finding::{number, times},
 };
 use culprit_model::{
@@ -285,7 +283,7 @@ fn words(case: &WorkShare<'_>, handle: String) -> Words {
     } else if !case.is_proven() {
         caveats.push(t!("check.work_share.caveat.hash_only"));
     }
-    caveats.extend(unnamed_object(&case.recorded.statement));
+    caveats.extend(unnamed_object(&case.recorded.statement).map(|message| message.render()));
     Words {
         title: t!(
             "check.work_share.title",
@@ -376,14 +374,6 @@ fn equal_calls(statement: &StatementFamily, pattern: &CallPattern) -> Option<Str
         others = others,
         runs = format::count(pattern.calls_per_hour)
     ))
-}
-
-/// Names one of them. The same right shows the others.
-fn unnamed_object(statement: &StatementFamily) -> Option<String> {
-    let (query, lookup) =
-        statement.members.iter().find_map(|member| Some((&member.query, member.object_lookup.as_ref()?)))?;
-    let unnamed = message!("check.work_share.caveat.unnamed_object", id = MessageValue::name(&query.query_id));
-    Some(Message::paragraph(vec![unnamed, how_to_find_the_name(lookup)]).render())
 }
 
 const MOST_NAMES: usize = 3;
