@@ -95,6 +95,8 @@ struct ScheduledJob<N> {
     last_start: Option<Duration>,
     /// When it was last refused in this run because a load was too high.
     refused_at: Duration,
+    /// When it was last refused in this run although it went out past such a load.
+    turned_away_at: Option<Duration>,
     longest: Duration,
     is_measured: bool,
     /// How long its last complete read held the slot. The next run begins with that.
@@ -483,6 +485,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                             turn,
                             last_start: None,
                             refused_at: Duration::ZERO,
+                            turned_away_at: None,
                             longest: Duration::ZERO,
                             is_measured: false,
                             took: None,
@@ -604,6 +607,11 @@ impl<N: Clone + Eq> Scheduler<N> {
         let starts = |pending: &ScheduledJob<N>| {
             self.periodic_admission_at(pending, now, &deadlines) == Some(now)
                 && fits(Due::Scheduled(&pending.job.schedule))
+        };
+        let past_load = self.next_past_load(now, starts);
+        let starts = |pending: &ScheduledJob<N>| {
+            let is_next = || past_load.get(pending.job.resource.as_str()) == Some(&pending.job.key.as_str());
+            starts(pending) && (self.when_busy_at(pending, now) == WhenBusy::WaitsForRoom || is_next())
         };
         // Only a poll goes before a question about an incident. But a full pool refuses one question after the other,
         // for hours. After each refusal, a read that the pool owes a turn goes before its next question.
@@ -807,6 +815,8 @@ impl<N: Clone + Eq> Scheduler<N> {
         let schedule = &pending.job.schedule;
         let is_poll = ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident;
         let mut spacing = cadence::Spacing::periodic(schedule, elapsed, cost);
+        // A poll's turn can be shorter for its pool, but not for a server that is too busy.
+        let rest_when_busy = spacing.batch;
         if is_poll && self.is_taking_turn(&pending.job.resource, now) {
             (spacing.batch, spacing.focus) = (ScheduleClass::poll_gap(), ScheduleClass::poll_gap());
         }
@@ -825,6 +835,11 @@ impl<N: Clone + Eq> Scheduler<N> {
             }
         }
         resource.learn(kind, load, pending.asked(), now);
+        let was_sent = !matches!(kind, OutcomeKind::Skipped { .. }) && !kind.sent_nothing();
+        if was_sent && self.when_busy() == WhenBusy::GoesAnyway {
+            resource.pressure.went_past(now.saturating_add(rest_when_busy));
+            pending.turned_away_at = matches!(kind, OutcomeKind::Pressure).then_some(now);
+        }
         if measured_nothing {
             resource.pressure.tried(pending.asked(), now);
         }

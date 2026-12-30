@@ -1872,6 +1872,11 @@ about every twenty minutes, and the deadlock poll of each minute about every fou
 sent that way, and a read that the server itself refuses goes on waiting. A restart of the collector neither starts the
 three periods again nor counts the time in between.
 
+After an hour of load, many reads are that late. Only one of a server or an elastic pool goes at a time, the latest
+first, counted in its own periods. The next one waits until the server has rested, for fifty times the processor time of
+the last one, but at least 2 and at most 60 seconds. In a simulated pool of 20 databases that are polled every five
+minutes, no read waited longer than five of its periods.
+
 SQL Server can also refuse a login or a statement because the database, or its elastic pool, is at its limit: errors
 10928, 10929, 40501 and 49918 to 49920. That names no load, so the whole admission group waits, whatever its reads use.
 If an activity poll was refused like that, the other activity polls of the group wait for the next try as well, until
