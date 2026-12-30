@@ -11,7 +11,8 @@ use std::{sync::Arc, time::Duration};
 
 const ROWS: u32 = 256;
 const UPDATED_ROWS: u32 = ROWS - 2;
-const FIXTURE_STATEMENT_TIMEOUT: Duration = Duration::from_secs(5);
+/// The preparation creates a database on a disk that other servers may share.
+const FIXTURE_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const ACTOR_IDENTITY: &str = r#"SELECT /* culprit fixture */
  CONVERT(varchar(16),s.session_id) AS session_id,
  CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS session_generation,

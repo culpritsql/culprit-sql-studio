@@ -163,14 +163,14 @@ impl SnapshotDatabase {
         };
         let admin = self.admin.as_mut().expect("the original admin controls the child database");
         let started = std::time::Instant::now();
-        let result = admin.execute(&sql).await;
+        let result = admin.control_database(&sql).await;
         let failure = result.as_ref().err();
         eprintln!(
             "owned normal database control {}",
             serde_json::json!({
                 "stage": format!("{command:?}"),
                 "elapsed_ms": started.elapsed().as_millis(),
-                "control_limit_ms": culprit_postgres_provider::native_test_support::actor::CONTROL_TIMEOUT.as_millis(),
+                "control_limit_ms": culprit_postgres_provider::native_test_support::actor::DATABASE_TIMEOUT.as_millis(),
                 "stop": failure.map(culprit_protocol::CollectionStop::from_error),
                 "native_code": failure.and_then(|error| error.diagnostic()?.native_code()).map(|code| code.to_string()),
             })

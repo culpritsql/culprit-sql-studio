@@ -11,7 +11,9 @@ use tokio::{task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client};
 use tokio_util::sync::CancellationToken;
 
-pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
+/// Creating or dropping a database copies or deletes its files, on a disk that other servers may share.
+pub const DATABASE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SHARED_APPLICATION: &str = "fixture-shared-pooled-driver";
 const ACTOR_STATEMENT_TIMEOUT: &str = "50s";
 struct StatementResult {
@@ -134,6 +136,13 @@ impl Actor {
     }
     /// Explicit fixture control on this same idle backend. Any lost acknowledgement fences this owner.
     pub async fn execute(&mut self, sql: &str) -> Result<()> {
+        self.execute_within(CONTROL_TIMEOUT, sql).await
+    }
+    /// A statement that creates or drops a whole database.
+    pub async fn control_database(&mut self, sql: &str) -> Result<()> {
+        self.execute_within(DATABASE_TIMEOUT, sql).await
+    }
+    async fn execute_within(&mut self, limit: Duration, sql: &str) -> Result<()> {
         case::require_active(&self.cancellation)?;
         if self.task.is_some() || self.settlement_failed {
             return Err(unconfirmed());
@@ -141,10 +150,8 @@ impl Actor {
         let client = self.client.as_ref().ok_or_else(unconfirmed)?;
         self.queries += 1;
         self.settlement_failed = true;
-        let result = timeout(CONTROL_TIMEOUT, client.batch_execute(&tagged(sql)))
-            .await
-            .map_err(|_| unconfirmed())?
-            .map_err(map_error);
+        let result =
+            timeout(limit, client.batch_execute(&tagged(sql))).await.map_err(|_| unconfirmed())?.map_err(map_error);
         if result.is_ok() {
             self.settlement_failed = false;
         }

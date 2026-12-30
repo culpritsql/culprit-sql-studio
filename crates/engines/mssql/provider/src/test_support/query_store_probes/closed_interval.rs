@@ -30,6 +30,8 @@ fn window_sql() -> String {
         crate::query_store::catalog_sql::QUERY_IDENTITY_COLUMNS
     )
 }
+#[cfg(feature = "native-test-support")]
+const FLUSH_CAPTURE_SQL: &str = "EXEC /* culprit */ sys.sp_query_store_flush_db";
 /// One statement before a flush and again after it: Query Store then holds its count in two parts, one on disk and
 /// one in memory. Another flush after the interval has closed would combine them. The collector never asks for one.
 #[cfg(feature = "native-test-support")]
@@ -86,7 +88,14 @@ pub async fn seed_closed_interval(
 ) -> Result<(NativeQueryIdentity, TelemetryInterval, IntervalTotals)> {
     let mut reader = ReadSession::new(
         fixture.pool.clone(),
-        CollectionBudget { max_queries: 6, statement_timeout_ms: 1500, total_timeout_ms: 90_000, ..Default::default() },
+        CollectionBudget {
+            max_queries: 6,
+            // Both flushes write Query Store to the disk of the test server.
+            statement_timeout_ms: SETUP_STATEMENT_TIMEOUT_MS,
+            // The other preparation, the end of the interval and what comes before and after them.
+            total_timeout_ms: SETUP_TOTAL_TIMEOUT_MS + MAX_INTERVAL_WAIT_MS as u32 + 30_000,
+            ..Default::default()
+        },
     );
     let started = Instant::now();
     let outcome = AssertUnwindSafe(async {

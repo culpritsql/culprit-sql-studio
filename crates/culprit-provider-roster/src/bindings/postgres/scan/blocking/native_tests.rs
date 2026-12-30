@@ -110,7 +110,8 @@ impl Fixture {
             "server startup must prove the same owned fixture namespace"
         );
         assert!(guard.get::<_, i32>(1) >= 140_000);
-        admin.batch_execute("SET statement_timeout='3s';SET lock_timeout='1s'").await.unwrap();
+        // This session creates two databases on a disk that other servers may share. The read under test has its own budget.
+        admin.batch_execute("SET statement_timeout='10s';SET lock_timeout='1s'").await.unwrap();
         Self {
             admin,
             specification,
