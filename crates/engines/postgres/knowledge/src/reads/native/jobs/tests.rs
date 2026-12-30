@@ -1,6 +1,6 @@
 use super::*;
 use crate::timescale::jobs::evidence::SchedulerIncident;
-use culprit_model::{ErrorCode, SourceState};
+use culprit_model::ErrorCode;
 use culprit_protocol::scheduler::SchedulerOriginal;
 use test_support::*;
 
@@ -53,7 +53,8 @@ fn opened(captured: &JobRead) -> Vec<String> {
 #[tokio::test]
 async fn a_login_that_may_not_see_the_runs_is_told_so_and_still_learns_of_a_failure() {
     use culprit_model::coverage::MissingRight;
-    let ended = Some("2026-11-15T09:00:30.000001Z");
+    let at = "2026-11-15T09:00:30.000001Z";
+    let ended = Some(at);
     let job = |runs_shown, ended| {
         state_with(&[
             ("runs_shown", Some(runs_shown)),
@@ -81,7 +82,7 @@ async fn a_login_that_may_not_see_the_runs_is_told_so_and_still_learns_of_a_fail
         assert_eq!(runs.complete_scope, sees_all);
         let right = MissingRight::Named { rights: vec![JOB_RUNS.needs[0].every_row.unwrap().into()] };
         assert_eq!(runs.missing_right, (!sees_all).then_some(right));
-        assert_eq!(opened(&captured), vec![ended.unwrap(); failures]);
+        assert_eq!(opened(&captured), vec![at; failures]);
     }
 }
 

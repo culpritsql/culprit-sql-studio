@@ -153,9 +153,9 @@ fn a_capture_that_names_its_server_can_open_the_same_incidents() {
         (DatasetFields::Sequences, &[Family::Sequences]),
         (DatasetFields::Operational, &[Family::Database, Family::Archiver]),
     ] {
-        let source = snapshot(dataset.clone(), "any");
+        let source = snapshot(dataset, "any");
         for recorded in [Recorded::Nothing, Recorded::Acquisition] {
-            let read = IncidentRead { source: &source, dataset: dataset.clone(), recorded };
+            let read = IncidentRead { source: &source, dataset, recorded };
             assert_eq!(<Facts as OwnIncidents<Source, Record>>::families(&read), families, "{dataset:?}");
         }
     }

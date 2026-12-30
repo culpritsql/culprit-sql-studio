@@ -20,6 +20,9 @@ fn refusal(code: &str) -> Error {
     Error::database(ErrorCode::QueryFailed, DatabaseFailure::Other, DatabaseCode::sql_state(code))
 }
 
+/// The number of each sequence with its value, if the read has one.
+type Found = Vec<(i64, Option<i64>)>;
+
 /// A server that keeps the lock of each sequence until the statement ends, as PostgreSQL 14 to 17 do.
 struct Server {
     version: u32,
@@ -118,8 +121,8 @@ impl Server {
         Ok(asked.iter().filter(|oid| !self.dropped.contains(oid)).map(row).collect())
     }
 
-    /// The number of each sequence with its value, and what the list lacks.
-    fn read(&mut self, limits: ListLimits) -> Result<(Vec<(i64, Option<i64>)>, Option<SourcePart>)> {
+    /// What it found, and what the list lacks.
+    fn read(&mut self, limits: ListLimits) -> Result<(Found, Option<SourcePart>)> {
         let (mut read, mut now) = (SequenceRead::new(self.version, limits), ms(0));
         while let Some(statement) = read.statement() {
             now += statement.pause + self.each;
