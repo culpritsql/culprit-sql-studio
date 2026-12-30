@@ -7059,7 +7059,7 @@
   "provider.mssql.change.view.created": "View {name} was created",
   "provider.mssql.columnstore_rowgroups.view_definition": "The selected table requires VIEW DEFINITION permission.",
   "provider.mssql.compilation.identity_unverified": "Compilation history could not be linked to the original query definition. Its native identity was missing or changed, so it was withheld.",
-  "provider.mssql.compiler_gateways.unavailable_version": "This server version does not expose optimizer memory gateways.",
+  "provider.mssql.compiler_gateways.unavailable_version": "Who waits to compile a query is read on SQL Server 2016 and later, on Azure SQL Database and on Azure SQL Managed Instance. This server is none of them, or it doesn't say which one it is.",
   "provider.mssql.connect.entra_certificate": "Microsoft Entra ID authentication needs a verified server certificate",
   "provider.mssql.connect.entra_certificate.hint": "Remove TrustServerCertificate=true: the token would otherwise be readable by anyone in the middle",
   "provider.mssql.connect.entra_host": "Microsoft Entra ID tokens are only sent to Azure SQL hosts",
