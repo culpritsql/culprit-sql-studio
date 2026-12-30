@@ -108,6 +108,12 @@ macro_rules! every_read {
                 BlockingStatements = crate::activity::blocking::statements::ChainStatements => ;
                 CompilerAdmission = crate::activity::reads::held::compiler_admission::CompilerAdmission
                     => CompilerWaiter(crate::request_work::compiler::CompilerWaiterObservation<Request>);
+                PageWaitTargets = crate::activity::reads::held::page_targets::PageWaitTargets
+                    => PageWait(crate::request_work::page_waits::PageWaitObservation<Request>);
+                PageWaitWriters = crate::activity::reads::held::page_targets::writers::PageWaitWriters
+                    => PageWaitWriters(crate::request_work::page_waits::writers::PageWaitWriterObservation<Request>);
+                PageTaskHolders = crate::activity::reads::held::page_targets::holders::PageTaskHolders
+                    => PageTaskHolders(crate::request_work::page_waits::holders::PageTaskHolderObservation<Request>);
             }
             shared {
                 crate::activity::reads::held::current_request_work::CurrentRequestWork
@@ -118,6 +124,10 @@ macro_rules! every_read {
                         crate::replication::recovery::MssqlRecoveryEndpoint
                     >);
                 crate::activity::reads::held::compiler_admission::SharedCompilerAdmission => ;
+                crate::activity::reads::held::page_targets::PageWaitTasks => ;
+                crate::activity::reads::held::page_targets::SharedTempdbPageWaitTargets => ;
+                crate::activity::reads::held::page_targets::FocusedPageWait => ;
+                crate::activity::reads::held::page_targets::FocusedSharedTempdbPageWait => ;
             }
         }
     };

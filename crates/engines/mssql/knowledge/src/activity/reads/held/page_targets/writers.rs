@@ -1,8 +1,10 @@
 //! Separately admitted, original-roster investigation. Ordinary page collection never calls this reader.
+mod declared;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod plan;
 pub mod sql;
+pub use declared::PageWaitWriters;
 
 use super::focus::Otherwise;
 use super::*;

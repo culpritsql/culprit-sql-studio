@@ -16,9 +16,8 @@ use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::reads::{every_read, facts_of_reads, scopes_of_reads, selections_of_reads};
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
+use crate::request_work::page_waits::PageWaitSnapshot;
 use crate::request_work::page_waits::focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
-use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
-use crate::request_work::page_waits::{holders::PageTaskHolderObservation, writers::PageWaitWriterObservation};
 use crate::request_work::{
     memory::{ExecutionGrantObservation, RequestMemorySnapshot},
     task_space::TaskSpaceSnapshot,
@@ -175,9 +174,6 @@ macro_rules! declare_facts {
             MssqlQueryCompilation(Box<MssqlQueryCompilation>),
             HyperscaleLogComponent(Box<HyperscaleLogComponent>),
             MssqlCachedRuntime(Box<CachedStatementRuntime>),
-            PageWait(Box<PageWaitObservation<Request>>),
-            PageWaitWriters(Box<PageWaitWriterObservation<Request>>),
-            PageTaskHolders(Box<PageTaskHolderObservation<Request>>),
             ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
             ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
             Queue(QueueSample),
@@ -460,9 +456,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         match self {
             facts_of_reads!() => {}
             Self::ExecutionGrant(grant) => definitions::request(fields, grant.request.as_ref()),
-            Self::PageWait(wait) => definitions::request(fields, Some(&wait.request)),
-            Self::PageTaskHolders(holders) => holders.record_definitions(fields),
-            Self::PageWaitWriters(writers) => writers.record_definitions(fields),
             Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
             Self::MssqlQueryCompilation(compilation) => fields.add(Sql, "statement", &compilation.statement),
             Self::MssqlCachedDefinition(definition) => {
@@ -592,9 +585,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlInstanceResources(point) => point.key(),
             Self::HyperscaleLogComponent(point) => point.key(),
             Self::MssqlCachedRuntime(runtime) => runtime.context.identity.row_name().map(RowName::into_text),
-            Self::PageWait(obs) => obs.key(),
-            Self::PageWaitWriters(obs) => obs.key(),
-            Self::PageTaskHolders(obs) => obs.key(),
             Self::ConfiguredLogRateLimits(point) => point.key(),
             Self::ExecutionGrant(grant) => grant.key(),
             Self::Queue(queue) => Ok(queue.kind.observation_key().into()),
@@ -734,9 +724,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlQueryCompilation(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
-            | Self::PageWait(_)
-            | Self::PageWaitWriters(_)
-            | Self::PageTaskHolders(_)
             | Self::ConfiguredLogRateLimits(_)
             | Self::ExecutionGrant(_)
             | Self::Queue(_)
@@ -798,9 +785,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::PageWait(obs) => obs.redact_for_grammar(grammar),
-            Self::PageWaitWriters(obs) => obs.redact(),
-            Self::PageTaskHolders(obs) => obs.redact_for_grammar(grammar),
             Self::ExecutionGrant(grant) => grant.redact_for_grammar(grammar),
             Self::MssqlExtendedEvent(obs) => obs.redact(),
             Self::MssqlQueryCompilation(compilation) => {
@@ -1180,9 +1164,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
                     && point.is_valid()
             }
             Self::MssqlCachedRuntime(runtime) => runtime.is_valid(),
-            Self::PageWait(obs) => obs.source == source && obs.is_valid(),
-            Self::PageWaitWriters(obs) => obs.page.as_ref().is_none_or(|page| page.source == source) && obs.is_valid(),
-            Self::PageTaskHolders(obs) => obs.page.as_ref().is_none_or(|page| page.source == source) && obs.is_valid(),
             Self::ConfiguredLogRateLimits(point) => {
                 source == crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE && point.is_valid()
             }

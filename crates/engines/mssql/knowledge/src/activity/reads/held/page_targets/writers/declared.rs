@@ -1,0 +1,127 @@
+//! What the read of the statements that write to a page's object declares.
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::{
+    activity::reads::{
+        held::page_targets::{
+            declared::{OBJECTS, focused_page},
+            writers::sql,
+        },
+        page_server_reads::Availability,
+    },
+    capture_recipes::{CaptureLimit, Reader, Selects},
+    dataset::{DatabaseAnalysis, PlainSubject, SAMPLES, Unscoped},
+    focused_recipe::MssqlFocusedRecipeKind,
+    local_source::Detail,
+    read_sources::activity::PAGE_WAIT_TARGETS,
+    reads::{
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Lacking, NestedTexts, OwnRead, PartWithRights,
+        ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
+    },
+    request_work::page_waits::{budget::writer_budget, writers::PageWaitWriterObservation},
+    rights,
+    safety::{Admission, DeclaredSql, activity::page_requests},
+    statement_texts::MODULE_NAMES,
+};
+use culprit_model::{MeasurementScope, Result, derived_diagnosis::EvidenceUse};
+use culprit_protocol::{
+    DefinitionContentKind, RecipePurpose,
+    activity::{ActivityLock, RequestPoint, RequestSession},
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
+};
+
+/// The question names the object of the page. Without the right to see it, nobody can tell whether the page still belongs to it,
+/// so nobody asks what the others run.
+const PAGE: PartWithRights = PartWithRights {
+    lacks: &[
+        Lacking::Field("object"),
+        Lacking::Field("object_lookup"),
+        Lacking::Field("kind"),
+        Lacking::Field("index_operations"),
+        Lacking::Field("target_state"),
+        Lacking::Field("candidates"),
+    ],
+    ..OBJECTS
+};
+
+/// Which of the running statements write to the object of a page.
+pub struct PageWaitWriters;
+
+impl DeclaredRecipe for PageWaitWriters {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.focused-page-wait-writers"),
+        version: 6,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[MODULE_NAMES, PAGE],
+        limit: CaptureLimit::Source(writer_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::PageLookup),
+            statements: |admission, _| Ok(statements(admission)),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        super::fixture::recordings()
+    }
+}
+
+fn statements(admission: Admission) -> Vec<String> {
+    let mut statements = focused_page(admission);
+    statements.extend(page_requests(admission, |_, availability| sql::requests(true, availability)));
+    statements.extend([sql::requests(false, Availability::NotApplicable), sql::payloads()]);
+    statements
+}
+
+impl OwnRead for PageWaitWriters {
+    const SELECTS: Selects = Selects::Focused(MssqlFocusedRecipeKind::PageWaitWriters);
+    const SOURCES: &'static [&'static str] = &[PAGE_WAIT_TARGETS.id];
+    const READER: Reader = Reader::PageWriters;
+}
+
+impl FillsDataset for PageWaitWriters {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Nobody,
+        complete_without_scope: false,
+        unscoped: Unscoped::NeedsInput,
+        answered_by: None,
+        read_by: ScanUse::<DatabaseAnalysis>::EvidenceOnly(EvidenceUse::Incidents),
+    };
+}
+
+impl<Session: RequestSession, Lock: ActivityLock> ReadRow for PageWaitWriterObservation<RequestPoint<Session, Lock>> {
+    const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
+        at: &["page/request/**", "candidates/*/plan", "candidates/*/request/**"],
+        asked: &[],
+        record: |writers, fields| {
+            if let Some(page) = &writers.page {
+                fields.add_request("page/request", &page.request);
+            }
+            for (index, candidate) in writers.candidates.iter().enumerate() {
+                fields.add(DefinitionContentKind::Plan, format_args!("candidates/{index}/plan"), &candidate.plan);
+                if let Some(request) = &candidate.request {
+                    fields.add_request(format_args!("candidates/{index}/request"), request);
+                }
+            }
+        },
+        mask: |writers, _| writers.redact(),
+    });
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+    fn is_valid(&self) -> bool {
+        self.page.as_ref().is_none_or(|page| page.source == PAGE_WAIT_TARGETS.id) && self.is_valid()
+    }
+}

@@ -1,7 +1,33 @@
-use crate::activity::reads::held::fixture::{details, metadata};
-use crate::activity::reads::held::page_targets::fixture::{context, header, participant};
+use crate::activity::reads::held::fixture::{PROCEDURE, details, metadata, of_procedure, procedure, running};
+use crate::activity::reads::held::page_targets::fixture::{context, header, participant, recordings_of};
+use crate::activity::reads::roster::fixture::poll;
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
+
+/// The one who holds the page runs another statement than the task that waits for it.
+const HOLDER: &str = "CD12";
+
+/// A client sent the text of the first holder, and the other one runs a procedure.
+pub fn recordings() -> Vec<Answers> {
+    let sql = format!("INSERT dbo.orders(customer) VALUES('{CUSTOMER_VALUE}')");
+    let of = |holder: NativeRow, parts: &'static [&'static str], text| {
+        let task = task_row();
+        let mut answers = poll(vec![task.clone(), holder.clone()]);
+        answers.extend([
+            (&["holder_task_address"] as &[_], point(&task, &[holder])),
+            (&["@tasks.nodes("], point(&task, &[])),
+            (parts, vec![text]),
+        ]);
+        answers.extend(recordings_of(task));
+        answers
+    };
+    let in_procedure = replace(&metadata(43), &[("sql_handle", procedure())]);
+    vec![
+        of(running(&metadata(43), HOLDER), &["sys.dm_exec_sql_text(", HOLDER], details(0, &sql)),
+        of(in_procedure, &["sys.dm_exec_sql_text(", PROCEDURE], of_procedure(0, &sql)),
+    ]
+}
 
 pub fn task_row() -> NativeRow {
     replace(

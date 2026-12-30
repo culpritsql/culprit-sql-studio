@@ -1,14 +1,104 @@
-use crate::activity::reads::held::fixture::{details, metadata};
-use crate::activity::reads::held::page_targets::fields;
-use crate::activity::reads::held::page_targets::rows::PageAddress;
+use super::{MAX_PAGES, fields, rows::PageAddress, task_waits};
+use crate::activity::reads::held::fixture::{details, metadata, of_procedure, procedure};
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
+use crate::activity::reads::roster::fixture::poll;
 use crate::catalog::reads::index_operations::fixture::layout_row;
 use crate::catalog::reads::index_operations::targeted::fixture::point_row;
+use crate::reads::{Answers, CUSTOMER_VALUE, refused};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
 use culprit_protocol::CollectionBudget;
 use std::collections::BTreeSet;
+
+/// The page that a task waits for while its request waits elsewhere, and what the task runs.
+pub fn waiting_task(session: i64, address: &str) -> NativeRow {
+    let task = task_waits::fixture::task_row(&format!("{session:016X}"), 1);
+    let task: Vec<_> = task.columns().filter(|(name, _)| name.starts_with("task_")).collect();
+    let task: Vec<_> = task.into_iter().map(|(name, value)| (name, value.clone())).collect();
+    let own = [("task_session_id", Val::Int(session)), ("task_resource_description", Val::Text(address.into()))];
+    replace(&replace(&page_wait(session, "CXCONSUMER", ""), &task), &own)
+}
+
+/// Everybody who waits for the pages of a database: one request for each of them, or a task whose request runs a procedure.
+pub fn recordings() -> Vec<Answers> {
+    let requests =
+        (1..=MAX_PAGES).map(|pages| waits_for(pages, |page| page_wait(42 + page, "PAGELATCH_EX", &here(page))));
+    requests.chain([of_a_task()]).collect()
+}
+
+fn of_a_task() -> Answers {
+    waits_for(1, |page| replace(&waiting_task(42 + page, &here(page)), &[("sql_handle", procedure())]))
+}
+
+/// The same after a poll that saw the requests. One of the servers refuses to show tasks.
+pub fn recordings_of_tasks() -> Vec<Answers> {
+    let after_a_poll = |answers: Answers| [poll(waits_in(&answers)), answers].concat();
+    let mut recordings: Vec<_> = recordings().into_iter().map(after_a_poll).collect();
+    let mut refusing = recordings[0].clone();
+    refusing.insert(0, (&["sys.dm_os_waiting_tasks", "LIKE 'PAGELATCH"], refused()));
+    recordings.push(refusing);
+    recordings
+}
+
+/// A poll saw one request wait for a page. A client sent the text of the first one, and the other one runs a procedure.
+pub fn recordings_of_one_request() -> Vec<Answers> {
+    let of = |handle: Val| {
+        let answers = waits_for(1, |page| {
+            replace(&page_wait(42, "PAGELATCH_EX", &here(page)), &[("sql_handle", handle.clone())])
+        });
+        [poll(waits_in(&answers)), answers].concat()
+    };
+    vec![of(Val::Text("AB".repeat(64))), of(procedure())]
+}
+
+fn here(page: i64) -> String {
+    format!("7:1:{}", 4144 + page)
+}
+
+/// The proof of the owner names the view too, without this alias.
+const WAITS: &[&str] = &["sys.dm_exec_requests r"];
+
+pub fn waits_in(answers: &Answers) -> Vec<NativeRow> {
+    answers.iter().find(|(parts, _)| *parts == WAITS).unwrap().1.clone()
+}
+
+/// The answers for these waits, checked twice. All of them run one statement.
+pub fn answers_about(waits: Vec<NativeRow>) -> Answers {
+    let numbered = |build: fn(usize, &NativeRow) -> NativeRow| {
+        waits.iter().enumerate().map(|(index, row)| build(index, row)).collect::<Vec<_>>()
+    };
+    let sql = format!("UPDATE dbo.orders SET customer='{CUSTOMER_VALUE}'");
+    let is_procedure = *native(&waits[0], "sql_handle") == procedure();
+    let text = if is_procedure { of_procedure(0, &sql) } else { details(0, &sql) };
+    vec![
+        (&["sys.dm_exec_sql_text("], vec![text]),
+        (&["@tasks.nodes("], numbered(task_waits::fixture::checked)),
+        (&["/activity/row"], numbered(participant)),
+        (WAITS, waits),
+    ]
+}
+
+/// The answers about the first page if only this one waits for it.
+pub fn recordings_of(wait: NativeRow) -> Answers {
+    waits_for(1, |_| wait.clone())
+}
+
+/// Each page is in its own partition, so each one takes a part of the statement about their index.
+fn waits_for(pages: usize, wait: impl Fn(i64) -> NativeRow) -> Answers {
+    let every = |build: &dyn Fn(i64) -> NativeRow| (0..pages as i64).map(build).collect::<Vec<_>>();
+    let partition = |page| Val::Int(1 + page);
+    let header = |page| replace(&header(page as usize, 4144 + page), &[("catalog_partition_number", partition(page))]);
+    let point =
+        |page| replace(&point_row(), &[("target_ordinal", Val::Int(page)), ("partition_number", partition(page))]);
+    let mut answers: Answers = vec![
+        (&["sys.dm_db_page_info("], every(&header)),
+        (&["@operational_id"], vec![layout_row(true, &[])]),
+        (&["sys.dm_db_index_operational_stats("], every(&point)),
+    ];
+    answers.extend(answers_about(every(&wait)));
+    answers
+}
 
 pub const HEADER_BEFORE: usize = 4;
 

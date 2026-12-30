@@ -290,6 +290,20 @@ impl<Request> PageTaskHolderObservation<Request> {
     }
 }
 
+impl<Request: culprit_protocol::StatementPayload> PageTaskHolderObservation<Request> {
+    /// The statements of the one who waits and of the ones who hold the page.
+    pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
+        if let Some(page) = &self.page {
+            fields.add_request("page/request", &page.request);
+        }
+        for (bound, point) in [("before", &self.before), ("after", &self.after)] {
+            if let Some(request) = &point.holder.request {
+                fields.add_request(format_args!("{bound}/holder/request"), &**request);
+            }
+        }
+    }
+}
+
 impl<Request: PageWaitRequest> PageTaskHolderObservation<Request> {
     pub fn is_valid(&self) -> bool {
         let Some(bounds) = ObservationBounds::new(&self.observed_from, &self.observed_until) else { return false };

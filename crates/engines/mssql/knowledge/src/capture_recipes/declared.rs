@@ -6,7 +6,6 @@ use super::limits;
 use super::uses::Most::{AtMost, StatedNone};
 use super::{CaptureLimit, Uses};
 use crate::activity::blocking;
-use crate::activity::reads::held::page_targets::holders;
 use crate::activity::reads::held::telemetry::participants;
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
@@ -25,11 +24,9 @@ use crate::platform;
 use crate::query_store::reads::compilation;
 use crate::query_store::reads::tuning;
 use crate::read_sources;
-use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
 use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
-use crate::request_work::page_waits::budget;
 use crate::resources::counter_capture;
 use crate::resources::hyperscale_log_components;
 use crate::resources::numa_nodes::{MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE};
@@ -362,139 +359,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(history::system_health()),
         },
         reader: Reader::Deadlocks,
-    },
-    CaptureRead {
-        id: "mssql.page-wait-targets",
-        version: 5,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::PageWaitTargets)),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[PAGE_WAIT_TARGETS.id],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(budget::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::PageLookup),
-            statements: |admission, _| Ok(activity::waiting_pages(admission)),
-        },
-        reader: Reader::PagePopulation,
-    },
-    CaptureRead {
-        id: "mssql.page-wait-tasks",
-        version: 7,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::PageWaitTasks),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[PAGE_WAIT_TARGETS.id],
-        rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Source(budget::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::PageLookup),
-            statements: |admission, _| Ok(activity::waiting_tasks(admission)),
-        },
-        reader: Reader::PagePopulation,
-    },
-    CaptureRead {
-        id: "mssql.shared-tempdb-page-wait-targets",
-        version: 6,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::PageWaitTargets)),
-        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
-        editions: &[],
-        sources: &[PAGE_WAIT_TARGETS.id],
-        rights: rights::INSTANCE_STATE,
-        limit: CaptureLimit::Source(budget::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::Endpoint(Detail::PageLookup),
-            statements: |admission, _| Ok(activity::waiting_tempdb_pages(admission)),
-        },
-        reader: Reader::PagePopulation,
-    },
-    CaptureRead {
-        id: "mssql.focused-page-wait",
-        version: 6,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::PageWait),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[PAGE_WAIT_TARGETS.id],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(budget::focused_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::PageLookup),
-            statements: |admission, _| Ok(activity::focused_page(admission)),
-        },
-        reader: Reader::PagePopulation,
-    },
-    CaptureRead {
-        id: "mssql.focused-page-task-holders",
-        version: 6,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::PageTaskHolders),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[PAGE_WAIT_TARGETS.id],
-        rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Source(holders::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::PageLookup),
-            statements: |admission, _| Ok(activity::page_holders(admission)),
-        },
-        reader: Reader::PageHolders,
-    },
-    CaptureRead {
-        id: "mssql.focused-page-wait-writers",
-        version: 6,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::PageWaitWriters),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[PAGE_WAIT_TARGETS.id],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(budget::writer_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::PageLookup),
-            statements: |admission, _| Ok(activity::page_writers(admission)),
-        },
-        reader: Reader::PageWriters,
-    },
-    CaptureRead {
-        id: "mssql.focused-shared-tempdb-page-wait",
-        version: 7,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::PageWait),
-        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
-        editions: &[],
-        sources: &[PAGE_WAIT_TARGETS.id],
-        rights: rights::INSTANCE_STATE,
-        limit: CaptureLimit::Source(budget::focused_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::Endpoint(Detail::PageLookup),
-            statements: |admission, _| Ok(activity::focused_tempdb_page(admission)),
-        },
-        reader: Reader::PagePopulation,
     },
     CaptureRead {
         id: "mssql.current-request-memory",

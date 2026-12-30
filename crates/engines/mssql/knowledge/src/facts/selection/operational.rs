@@ -69,9 +69,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 | MssqlDataset::PlanCacheSummary
                 | MssqlDataset::Tuning
                 | MssqlDataset::CurrentRequestMemory
-                | MssqlDataset::PageWaitTargets
-                | MssqlDataset::PageWaitWriters
-                | MssqlDataset::PageTaskHolders
                 | MssqlDataset::QueryCompilation
                 | MssqlDataset::CachedRuntime
                 | MssqlDataset::CachedDefinitions,

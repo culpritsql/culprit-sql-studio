@@ -1,12 +1,57 @@
-use crate::activity::reads::held::fixture::details;
-use crate::activity::reads::held::page_targets::fixture::{boxed_context, header, page_wait, participant};
+use crate::activity::reads::held::fixture::{details, procedure};
+use crate::activity::reads::held::page_targets::fixture::{
+    answers_about, boxed_context, header, page_wait, participant, waiting_task, waits_in,
+};
+use crate::activity::reads::roster::fixture::poll;
 use crate::instance::fixture::{epoch, metadata};
+use crate::reads::Answers;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
 use culprit_model::SharedResourceIdentity;
 
 pub const AT: &str = "2020-01-01T06:00:00Z";
+
+/// A request waits for the page of a table in tempdb, and a task for one that says which pages are free.
+pub fn recordings() -> Vec<Answers> {
+    let request = page_wait(42, "PAGELATCH_EX", "2:1:4144");
+    let task = replace(&waiting_task(42, "2:1:4144"), &[("sql_handle", procedure())]);
+    vec![waits_for(table_of_everybody(), request), waits_for(tempdb_header(0), task)]
+}
+
+/// A poll saw one request wait for the page of a table in tempdb. The second one runs a procedure.
+pub fn recordings_of_one_request() -> Vec<Answers> {
+    let request = page_wait(42, "PAGELATCH_EX", "2:1:4144");
+    let in_procedure = replace(&request, &[("sql_handle", procedure())]);
+    let of = |request| {
+        let answers = waits_for(table_of_everybody(), request);
+        [poll(waits_in(&answers)), answers].concat()
+    };
+    vec![of(request), of(in_procedure)]
+}
+
+fn waits_for(header: NativeRow, wait: NativeRow) -> Answers {
+    let mut answers: Answers = vec![
+        (&["sys.dm_db_page_info("], vec![header]),
+        (&["tempdb_database_id", "<file id="], vec![tempdb(Some(1))]),
+        (&["tempdb_database_id"], vec![tempdb(None)]),
+    ];
+    answers.extend(answers_about(vec![wait]));
+    answers
+}
+
+/// A page of an ordinary table that somebody created in tempdb. The read finds no temporary table, whose number is negative.
+fn table_of_everybody() -> NativeRow {
+    replace(
+        &header(0, 4144),
+        &[
+            ("target_database_id", Val::Int(2)),
+            ("database_id", Val::Int(2)),
+            ("file_guid", Val::Text("native-tempdb-file".into())),
+            ("object_name", Val::Text("work".into())),
+        ],
+    )
+}
 
 pub async fn resource() -> SharedResourceIdentity {
     crate::instance::read(&mut FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)])]))

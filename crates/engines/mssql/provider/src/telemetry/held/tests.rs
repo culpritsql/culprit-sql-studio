@@ -114,6 +114,9 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         | Reader::CompilerAdmission
         | Reader::CurrentExecutionProfile
         | Reader::CurrentRequestWork
+        | Reader::PageHolders
+        | Reader::PagePopulation
+        | Reader::PageWriters
         | Reader::ReadableSecondaryRecovery
         | Reader::TaskSpace
         | Reader::WorkerStarvation => unreachable!("the Provider Roster plays what it recorded"),
@@ -134,13 +137,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::Counters => frozen::counters(read).await,
         Reader::LocalPoint => frozen::local_point(read).await,
         Reader::Operational => frozen::operational::operational(read).await,
-        Reader::PageHolders => {
-            held(read, async |server| vec![page_waits::script::page_holders(read, server).await]).await
-        }
-        Reader::PagePopulation => held(read, async |server| page_waits::script::population(read, server).await).await,
-        Reader::PageWriters => {
-            held(read, async |server| vec![page_waits::script::page_writers(read, server).await]).await
-        }
         Reader::PoolSettings => frozen::pool_settings(read).await,
         Reader::Processors => frozen::processors(read).await,
         Reader::QueryPlan => frozen::query_plan(read).await,

@@ -2,10 +2,8 @@
 //! such as session IDs stay bound parameters and never participate in a declaration.
 use super::Admission;
 use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, query_memory, roster, sql};
-use crate::catalog::reads::index_operations;
 use crate::statement_texts;
-use held::{blocking, memory, page_targets as pages, participants};
-use pages::sql::TaskRows;
+use held::{blocking, memory, participants};
 
 pub(crate) fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<String> {
     [
@@ -108,85 +106,4 @@ pub(crate) fn request_memory() -> Vec<String> {
 /// Azure SQL Database is asked for the request in the plain form too. The proof around the read names the database.
 pub(crate) fn page_requests(admission: Admission, build: fn(IdentityDetail, Availability) -> String) -> Vec<String> {
     page_servers(admission).iter().map(|&availability| build(IdentityDetail::Endpoint, availability)).collect()
-}
-
-/// The pages of the waits it found, looked at twice around their statements and index counters.
-fn mapped_pages(admission: Admission, pages: usize) -> Vec<String> {
-    let mut statements =
-        vec![pages::sql::headers(), statement_texts::query(), index_operations::Layout::inventory_sql()];
-    let [current, _] = index_operations::Layout::declared_layouts();
-    statements.extend((1..=pages).map(|count| index_operations::targeted::query(&current, count)));
-    if matches!(admission, Admission::EndpointOrAzure(_)) {
-        statements.push(crate::resources::reads::sql::DATABASE.latest());
-    }
-    statements
-}
-
-/// A regular read of the waits of everybody.
-fn regular(identity: IdentityDetail, availability: Availability) -> String {
-    pages::sql::observation(identity, availability, TaskRows::Documented)
-}
-
-/// Each wait it found is checked again, with its task when the server shows tasks.
-fn found_waits() -> [String; 2] {
-    [participants::participants_sql(), pages::participants::participants_sql()]
-}
-
-pub(crate) fn waiting_pages(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, regular);
-    statements.extend(found_waits());
-    statements.extend(mapped_pages(admission, pages::MAX_PAGES));
-    statements
-}
-
-/// The tasks of known requests. If SQL Server refuses them, the requests are asked for alone.
-pub(crate) fn waiting_tasks(admission: Admission) -> Vec<String> {
-    let mut statements =
-        page_requests(admission, |identity, fields| pages::sql::observation(identity, fields, TaskRows::Asked));
-    statements.extend(page_requests(admission, |identity, fields| {
-        pages::sql::observation(identity, fields, TaskRows::Refused)
-    }));
-    statements.extend(found_waits());
-    statements.extend(mapped_pages(admission, pages::MAX_PAGES));
-    statements
-}
-
-pub(crate) fn focused_page(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, pages::sql::focused_observation);
-    statements.push(participants::participants_sql());
-    statements.extend(mapped_pages(admission, 1));
-    statements
-}
-
-pub(crate) fn page_holders(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, pages::holders::sql::point);
-    statements.push(pages::participants::participants_sql());
-    statements.extend(mapped_pages(admission, 1));
-    statements
-}
-
-pub(crate) fn page_writers(admission: Admission) -> Vec<String> {
-    let mut statements = focused_page(admission);
-    statements.extend(page_requests(admission, |_, availability| pages::writers::sql::requests(true, availability)));
-    statements.push(pages::writers::sql::requests(false, Availability::NotApplicable));
-    statements.push(pages::writers::sql::payloads());
-    statements
-}
-
-fn tempdb_pages() -> [String; 3] {
-    [pages::shared_tempdb::metadata_sql(), pages::sql::shared_tempdb_headers(), statement_texts::query()]
-}
-
-pub(crate) fn waiting_tempdb_pages(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, regular);
-    statements.extend(found_waits());
-    statements.extend(tempdb_pages());
-    statements
-}
-
-pub(crate) fn focused_tempdb_page(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, pages::sql::focused_observation);
-    statements.push(participants::participants_sql());
-    statements.extend(tempdb_pages());
-    statements
 }

@@ -1,8 +1,10 @@
 //! Explicit original-task investigation. Ordinary activity/page/writer reads never invoke this profile.
+mod declared;
 pub mod decode;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod sql;
+pub use declared::PageTaskHolders;
 
 use super::*;
 use crate::activity::reads::held::participants::Check;

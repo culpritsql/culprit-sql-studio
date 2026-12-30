@@ -124,8 +124,11 @@ pub fn gone(ordinal: i64) -> NativeRow {
 
 /// The handle of a procedure in the database of these rows. It has the numbers of both.
 pub fn procedure() -> Val {
-    Val::Text(format!("03000500E1A3B20E{}", "00".repeat(56)))
+    Val::Text(format!("{PROCEDURE}{}", "00".repeat(56)))
 }
+
+/// How that handle begins.
+pub const PROCEDURE: &str = "03000500E1A3B20E";
 
 /// The same row with a statement of its own.
 pub fn running(row: &NativeRow, handle: &str) -> NativeRow {

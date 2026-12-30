@@ -4,6 +4,7 @@
 //! Header calls can perform I/O/latching, so this profile is opt-in and still requires native cost qualification.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-page-info-transact-sql
 pub mod context;
+mod declared;
 pub mod fields;
 pub mod file_epoch;
 pub mod focus;
@@ -16,6 +17,9 @@ pub mod rows;
 
 pub mod shared_tempdb;
 pub mod sql;
+pub use declared::{
+    FocusedPageWait, FocusedSharedTempdbPageWait, PageWaitTargets, PageWaitTasks, SharedTempdbPageWaitTargets,
+};
 use sql::TaskRows;
 pub use sql::focused_observation;
 pub mod task_waits;

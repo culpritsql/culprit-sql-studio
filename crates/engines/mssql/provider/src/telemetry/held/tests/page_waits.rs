@@ -1,6 +1,5 @@
 use super::*;
 mod holders;
-pub(super) mod script;
 mod writers;
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::Val;

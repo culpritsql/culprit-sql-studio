@@ -83,22 +83,6 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             answered_by: None,
             read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
-        MssqlDataset::PageWaitWriters | MssqlDataset::PageTaskHolders => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Nobody,
-            complete_without_scope: false,
-            unscoped: Unscoped::NeedsInput,
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-        },
-        MssqlDataset::PageWaitTargets => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: false,
-            unscoped: Unscoped::NeedsInput,
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-        },
         MssqlDataset::CurrentRequestMemory => DatasetFacts {
             streams: SAMPLES,
             plain_subject: PlainSubject::Any,
