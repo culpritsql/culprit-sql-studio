@@ -174,4 +174,17 @@ mod tests {
         sample.counters[0].unit = CounterUnit::Count;
         assert_eq!(node_at_hard_limit(&sample, FROM, UNTIL), None);
     }
+
+    #[test]
+    fn a_node_is_full_only_at_a_limit_that_it_has() {
+        let is_full = |node: &str, used, limit| {
+            let node = FullNode { node: node.into(), used: Counter::new(used), limit: Counter::new(limit) };
+            (FullNode::KIND.shown_by)(&node).is_some()
+        };
+        assert!(is_full(NODE, 8, 8));
+        assert!(is_full(NODE, 9, 8));
+        assert!(!is_full(NODE, 7, 8));
+        assert!(!is_full(NODE, 0, 0));
+        assert!(!is_full("tablet-server-1", 8, 8), "no node has such a name");
+    }
 }

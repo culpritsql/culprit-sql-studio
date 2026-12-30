@@ -1,5 +1,5 @@
-use super::*;
-use culprit_protocol::{PublishedResourceRequest, PublishedResourceWindow};
+use super::{super::FleetResourceQuery, *};
+use culprit_protocol::{PublishedResourceRequest, PublishedResourceWindow, WarehouseFleetRequest};
 use serde_json::json;
 fn contract() -> Contract {
     Contract::new("pipeline".into(), "shard".into(), "test:warehouse".into(), "a".repeat(64)).unwrap()
@@ -92,6 +92,42 @@ fn a_list_has_only_databases_and_a_selector_also_finds_a_server() {
     assert!(is_found(&request, &server));
     server.insert("DatabaseSelector".into(), Value::Null);
     assert!(!is_found(&request, &server), "nobody can tell whose it is");
+}
+#[test]
+fn an_overview_has_only_databases_and_a_name_also_finds_a_server() {
+    let mut server = values(1);
+    server.insert("ResourceKind".into(), json!("instance"));
+    let is_found = |name: Option<&str>, row: &Map<String, Value>| {
+        let query = FleetResourceQuery {
+            selection: WarehouseFleetRequest { as_of: request().selection.as_of, ..Default::default() },
+            recovery_store_id: request().recovery_store_id,
+            name: name.map(str::to_owned),
+            rules: request().rules,
+        };
+        query.hint_from_values(&contract(), row).is_ok()
+    };
+    assert!(is_found(None, &values(1)));
+    assert!(!is_found(None, &server));
+    assert!(is_found(Some("shop-primary"), &values(1)));
+    assert!(is_found(Some("shop-primary"), &server));
+}
+#[test]
+fn the_servers_of_a_database_are_asked_for_with_it_and_at_most_eight() {
+    let selector = |n: usize| IncidentDatabaseSelector::from_key(&format!("{n:064x}")).unwrap();
+    let is_accepted = |database: Option<usize>, servers: usize| {
+        let query = PublishedResourceQuery {
+            database: database.map(selector),
+            servers: (1..=servers).map(selector).collect(),
+            ..request()
+        };
+        query.validate(&contract()).is_ok()
+    };
+    assert!(is_accepted(Some(0), 0));
+    assert!(is_accepted(Some(0), 1));
+    assert!(is_accepted(Some(0), 8));
+    assert!(!is_accepted(Some(0), 9));
+    assert!(is_accepted(None, 0));
+    assert!(!is_accepted(None, 1), "nobody said whose servers these are");
 }
 #[test]
 fn resource_page_reserves_lookahead_without_inventing_a_native_population() {

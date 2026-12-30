@@ -6,7 +6,7 @@ use culprit_protocol::{
 };
 
 mod capture;
-pub(super) use capture::{Capture, Domain};
+pub(crate) use capture::{Capture, Domain};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]

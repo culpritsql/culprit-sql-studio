@@ -16,3 +16,6 @@ pub fn matches_resource_hint<D: RangeDomain>(hint: &PublishedResourceHint, range
         && hint.position.source_id == D::captured_range(&manifest.source)?.scope_id
         && hint.logical_source_id == D::logical_source_id(&manifest.source)?)
 }
+
+#[cfg(test)]
+mod tests;
