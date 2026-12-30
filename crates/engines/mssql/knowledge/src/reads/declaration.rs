@@ -422,8 +422,8 @@ pub const CUSTOMER_VALUE: &str = "value of a customer";
 #[cfg(any(test, feature = "native-test-support"))]
 pub const RECORDED_DATABASE: i64 = 7;
 
-/// Stands among the parts of an answer that only a login without the right gets. A statement needs one if it asks for the
-/// right before it reads, or catches the refusal.
+/// Stands first among the parts of an answer that only a login without the right gets. A statement needs one if it asks for
+/// the right before it reads, or catches the refusal. If each right hides something else, the right is one of the parts.
 #[cfg(any(test, feature = "native-test-support"))]
 pub const WITHOUT_RIGHT: &str = "(without the right)";
 

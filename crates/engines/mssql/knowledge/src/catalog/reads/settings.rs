@@ -1,12 +1,18 @@
 //! Native setting families own queries and interpretation once; app and export project the same observations.
 pub mod capture;
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::catalog::database_properties::DatabasePropertiesObservation;
 use crate::catalog::settings::{SettingRow, SettingsCatalog};
 use crate::query_store::options::OptionNature;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::rights;
 use crate::row::{NativeRow, Val, invalid_data, optional_text, text};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, DatasetFields, RecipePurpose, recipes::RecipeSubject};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -19,6 +25,52 @@ const SERVER: &str = r#"name, CONVERT(nvarchar(128),value) AS value,
  CONVERT(nvarchar(128),value_in_use) AS value_in_use FROM sys.configurations
  WHERE name IN ('cost threshold for parallelism','max degree of parallelism','optimize for ad hoc workloads','max server memory (MB)')
  OPTION(MAXDOP 1)"#;
+
+/// How the server, the database and its Query Store are set.
+pub struct Settings;
+
+impl DeclaredRecipe for Settings {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.settings"),
+        version: 8,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::AsForEveryEngine,
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, _| Ok(statements()),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![fixture::recorded()]
+    }
+}
+
+impl OwnRead for Settings {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Settings);
+    const SOURCES: &'static [&'static str] = &[
+        crate::sources::DATABASE_SETTINGS.name,
+        crate::sources::SCOPED_SETTINGS.name,
+        crate::sources::SERVER_SETTINGS.name,
+        crate::sources::QUERY_STORE_SETTINGS.name,
+    ];
+    const READER: Reader = Reader::Settings;
+}
+
+/// Azure SQL Database has no settings of a server, and its rows need no frame that names their database.
+fn statements() -> Vec<String> {
+    let azure = Kind::ALL.into_iter().filter(|kind| *kind != Kind::Server).map(|kind| query(kind, ""));
+    Kind::ALL.map(current_query).into_iter().chain(azure).collect()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

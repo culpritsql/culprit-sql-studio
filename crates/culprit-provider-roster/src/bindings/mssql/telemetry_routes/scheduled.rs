@@ -33,7 +33,6 @@ pub(super) fn is_approved(server: &Recorded) -> bool {
 /// One provider for each kind of server that answers the capture in its own way. Each binds another approval.
 fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
     let replies = match id {
-        "mssql.settings" => vec![points::azure_settings_replies(), points::boxed_settings_replies()],
         "mssql.plan-cache-summary" => vec![points::plan_cache_replies()],
         "mssql.cleanup" => {
             vec![cleanup::azure_replies(true), cleanup::azure_replies(false), cleanup::cleanup_adr_replies(true)]
@@ -78,7 +77,10 @@ pub(super) fn request(recipe: &RecipeDescriptor, subject: CollectionSubject) -> 
             TelemetryCollection::ResourceHistory => CollectionSelection::ResourceHistory { from, until },
             TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until, after: None },
             TelemetryCollection::Activity => CollectionSelection::plain_activity(),
-            TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
+            TelemetryCollection::Snapshot(dataset) => match &recipe.selector {
+                RecipeSelector::Source { source, .. } => CollectionSelection::source_snapshot(dataset, &**source),
+                _ => CollectionSelection::plain_snapshot(dataset),
+            },
             other => panic!("the collector doesn't schedule {other:?}"),
         },
         // What a collector without a budget of its own allows. The driver refuses each statement beyond it.

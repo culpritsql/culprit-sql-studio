@@ -1,5 +1,4 @@
 //! Native telemetry statements, including the read variants chosen by capability discovery.
-use crate::catalog::reads::settings;
 use crate::operations::reads::{
     Kind, log, open_transactions, queues,
     version_store::{self, persistent},
@@ -7,21 +6,8 @@ use crate::operations::reads::{
 use crate::replication::AvailabilityColumns;
 use crate::resources::{
     performance::{CounterRead, counter_query},
-    pool,
     reads::{memory_clerks, processors, schedulers, sql, storage_io, tempdb_metadata_memory as tempdb},
 };
-
-/// Azure SQL Database has no settings of a server, and its rows need no frame that names their database.
-pub(crate) fn settings() -> Vec<String> {
-    let mut statements = settings::Kind::ALL.map(settings::current_query).to_vec();
-    let azure = settings::Kind::ALL.into_iter().filter(|kind| *kind != settings::Kind::Server);
-    statements.extend(azure.map(|kind| settings::query(kind, "")));
-    statements
-}
-
-pub(crate) fn pool_settings() -> Vec<String> {
-    vec![pool::SETTINGS_LAYOUT_SQL.to_owned(), pool::pool_current_settings_query()]
-}
 
 pub(crate) fn cleanup() -> Vec<String> {
     let mut statements = version_cleanup();

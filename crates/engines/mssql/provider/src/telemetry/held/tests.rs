@@ -106,7 +106,9 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         | Reader::PageHolders
         | Reader::PagePopulation
         | Reader::PageWriters
+        | Reader::PoolSettings
         | Reader::Processors
+        | Reader::Settings
         | Reader::QueryHistory
         | Reader::ReadableSecondaryRecovery
         | Reader::RequestMemory
@@ -119,9 +121,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::Cache(kind) => streamed::cache(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,
         Reader::Operational => frozen::operational::operational(read).await,
-        Reader::PoolSettings => frozen::pool_settings(read).await,
         Reader::QueryPlan => frozen::query_plan(read).await,
-        Reader::Settings => frozen::settings(read).await,
     }
 }
 

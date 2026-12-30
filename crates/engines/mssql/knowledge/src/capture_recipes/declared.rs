@@ -19,7 +19,6 @@ use crate::read_sources;
 use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
 use crate::resources::hyperscale_log_components;
-use crate::resources::pool;
 use crate::rights;
 use crate::safety::streams;
 use crate::safety::{Admission, DeclaredSql, Owner, snapshot};
@@ -224,49 +223,6 @@ pub const DECLARED: &[CaptureRead] = &{
 };
 
 const WRITTEN: &[CaptureRead] = &[
-    CaptureRead {
-        id: "mssql.settings",
-        version: 8,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Dataset(DatasetFields::Settings),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[
-            sources::DATABASE_SETTINGS.name,
-            sources::SCOPED_SETTINGS.name,
-            sources::SERVER_SETTINGS.name,
-            sources::QUERY_STORE_SETTINGS.name,
-        ],
-        rights: rights::STATE,
-        limit: CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: true,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
-            statements: |_, _| Ok(snapshot::settings()),
-        },
-        reader: Reader::Settings,
-    },
-    CaptureRead {
-        id: "mssql.resource-pool-settings",
-        version: 1,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Source(DatasetFields::Settings, pool::settings::MSSQL_POOL_SETTINGS_SOURCE),
-        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)],
-        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
-        sources: &[pool::settings::MSSQL_POOL_SETTINGS_SOURCE],
-        rights: rights::AZURE_STATE,
-        limit: CaptureLimit::Inclusive(pool::settings::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::PoolMember]),
-            statements: |_, _| Ok(snapshot::pool_settings()),
-        },
-        reader: Reader::PoolSettings,
-    },
     CaptureRead {
         id: "mssql.plan-cache-summary",
         version: 2,

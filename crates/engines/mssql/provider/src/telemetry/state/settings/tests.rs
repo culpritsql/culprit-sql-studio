@@ -7,6 +7,7 @@ use crate::resources::test_support::{FakeRead, replace};
 use crate::telemetry::frozen;
 use crate::telemetry::frozen::FrozenCapture;
 use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::catalog::reads::settings::fixture::{control, framed, framed_with, properties, server};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     catalog::{reads::settings::capture::SettingsRequest, settings::MssqlSettingsFormat},
@@ -22,41 +23,6 @@ fn authority(at: &str) -> Rec {
         &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3),
         &[("observed_at", Val::Text(at.into()))],
     )
-}
-fn control() -> Rec {
-    Rec::of(&[
-        ("culprit_settings_frame", Val::Int(1)),
-        ("culprit_settings_database_id", Val::Int(7)),
-        ("culprit_settings_database_name", Val::Text("shop".into())),
-        ("culprit_settings_updateability", Val::Text("READ_WRITE".into())),
-    ])
-}
-fn framed_with(row: Rec, control: Rec) -> Rec {
-    let columns = control.columns().chain(row.columns()).map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
-    Rec::of(&columns)
-}
-fn framed(row: Rec) -> Rec {
-    framed_with(row, control())
-}
-
-fn properties() -> Rec {
-    replace(
-        &culprit_mssql_knowledge::catalog::reads::settings::fixture::database(),
-        &[
-            ("selected_database_id", Val::Int(7)),
-            ("catalog_database_id", Val::Int(7)),
-            ("local_role_catalog_id", Val::Int(7)),
-            ("database_name", Val::Text("shop".into())),
-            ("selected_database", Val::Text("shop".into())),
-        ],
-    )
-}
-fn server() -> Rec {
-    Rec::of(&[
-        ("name", Val::Text("max degree of parallelism".into())),
-        ("value", Val::Text("8".into())),
-        ("value_in_use", Val::Text("0".into())),
-    ])
 }
 pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     let mut rows = vec![

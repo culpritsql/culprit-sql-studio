@@ -1,4 +1,5 @@
-use crate::row::{NativeRow, Val};
+use crate::reads::{Answers, WITHOUT_RIGHT};
+use crate::row::{NativeRow, Val, replace};
 use crate::scan::areas::settings::collect_with;
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
@@ -32,6 +33,65 @@ pub fn server() -> NativeRow {
 
 pub fn options() -> NativeRow {
     crate::query_store::reads::options::fixture::row(true, true)
+}
+
+/// What names the database in each row of a server's answer.
+pub fn control() -> NativeRow {
+    NativeRow::of(&[
+        ("culprit_settings_frame", Val::Int(1)),
+        ("culprit_settings_database_id", Val::Int(7)),
+        ("culprit_settings_database_name", Val::Text("shop".into())),
+        ("culprit_settings_updateability", Val::Text("READ_WRITE".into())),
+    ])
+}
+
+pub fn framed_with(row: NativeRow, control: NativeRow) -> NativeRow {
+    NativeRow::new(control.columns().chain(row.columns()).map(|(name, value)| (name, value.clone())))
+}
+
+pub fn framed(row: NativeRow) -> NativeRow {
+    framed_with(row, control())
+}
+
+/// The properties of the database that the frame names.
+pub fn properties() -> NativeRow {
+    replace(
+        &database(),
+        &[
+            ("selected_database_id", Val::Int(7)),
+            ("catalog_database_id", Val::Int(7)),
+            ("local_role_catalog_id", Val::Int(7)),
+            ("database_name", Val::Text("shop".into())),
+            ("selected_database", Val::Text("shop".into())),
+        ],
+    )
+}
+
+/// A server frames its rows, and Azure SQL Database doesn't.
+pub fn recorded() -> Answers {
+    use crate::catalog::reads::database_properties::replica_role::METADATA_UNAVAILABLE;
+    // The statement also asks for the role of the replica, which is none of the settings.
+    let properties = replace(&properties(), &[("local_role_observed_at", Val::Text("2020-01-01T06:00:00Z".into()))]);
+    let no_role = [
+        ("metadata_visibility", Val::Int(0)),
+        ("local_role_state", Val::Int(METADATA_UNAVAILABLE)),
+        ("local_role_metadata_visibility", Val::Int(0)),
+    ];
+    let without = replace(&properties, &no_role);
+    vec![
+        (
+            &[WITHOUT_RIGHT, "culprit_settings_frame", "@culprit_database_properties", "VIEW DEFINITION"],
+            vec![framed(without.clone())],
+        ),
+        (&[WITHOUT_RIGHT, "@culprit_database_properties", "VIEW DEFINITION"], vec![without]),
+        (&["culprit_settings_frame", "FROM sys.database_scoped_configurations"], vec![framed(scoped())]),
+        (&["culprit_settings_frame", "FROM sys.configurations"], vec![framed(server())]),
+        (&["culprit_settings_frame", "query_capture_mode_desc"], vec![framed(options())]),
+        (&["culprit_settings_frame", "@culprit_database_properties"], vec![framed(properties.clone())]),
+        (&["FROM sys.database_scoped_configurations"], vec![scoped()]),
+        (&["query_capture_mode_desc"], vec![options()]),
+        (&["@culprit_database_properties"], vec![properties]),
+    ]
 }
 
 pub fn identity(major: Option<&str>, version: &str, edition: i64) -> NativeRow {

@@ -339,16 +339,20 @@ impl Recorded {
             if sql.contains(LISTS_ITS_IDS) {
                 results.iter_mut().for_each(|rows| rows.retain(|row| is_listed(row, parameters)));
             }
-            let without = server.without_right(&question).filter(|_| !proof);
             before.push(question);
+            let asked = before.last().unwrap();
             trace.sent.push(sql.to_owned());
             if results.iter().any(|rows| is_refusal(rows)) {
                 return (Err(refusal(ErrorCode::PermissionDenied, 300)), None);
             }
             let withheld = lacks.as_ref().and_then(|lacks| {
+                let recorded = server.without_right(asked, &lacks.right).filter(|_| !proof);
+                // An answer that names the right says itself where the server withholds something.
+                if let Some((_, rows)) = recorded.filter(|(parts, _)| parts.contains(&lacks.right.as_str())) {
+                    return Some(Ok(vec![rows.clone()]));
+                }
                 let answer = lacks.answer(sql, proof, &results)?;
-                let recorded = without.filter(|_| lacks.is_expected(sql));
-                Some(recorded.map_or(answer, |rows| Ok(vec![rows.clone()])))
+                Some(recorded.filter(|_| lacks.is_expected(sql)).map_or(answer, |(_, rows)| Ok(vec![rows.clone()])))
             });
             trace.withheld |= withheld.is_some();
             (withheld.unwrap_or(Ok(results)), None)
@@ -374,11 +378,11 @@ impl Recorded {
         (found.iter().all(|(proof, _)| *proof), found.into_iter().map(|(_, (_, rows))| rows.clone()).collect())
     }
 
-    /// What the recording has for a login that lacks the right for which the statement asks.
-    fn without_right(&self, asked: &str) -> Option<&Vec<Rec>> {
-        let fits = |rest: &[&str]| rest.iter().all(|part| asked.contains(part));
+    /// What the recording has for a login that lacks the right.
+    fn without_right(&self, asked: &str, right: &str) -> Option<&Answer> {
+        let fits = |rest: &[&str]| rest.iter().all(|part| *part == right || asked.contains(part));
         let is_it = |parts: &[&str]| parts.split_first().is_some_and(|(first, rest)| *first == WITHOUT_RIGHT && fits(rest));
-        self.answers.iter().find(|(parts, _)| is_it(parts)).map(|(_, rows)| rows)
+        self.answers.iter().find(|(parts, _)| is_it(parts))
     }
 
     /// Of the answers with the same parts, the first statement gets the first one, and the last one stays.

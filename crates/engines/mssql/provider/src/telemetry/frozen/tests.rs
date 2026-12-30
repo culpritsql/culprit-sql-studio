@@ -9,7 +9,6 @@ use crate::{
 use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::{
     agent_jobs::reads::inventory::AgentJobsRequest,
-    catalog::reads::settings::capture::SettingsRequest,
     operations::reads::cleanup::CleanupRequest,
     query_store::snapshot::QueryPlanPoint,
     replication::reads::capture::ReplicationRequest,
@@ -108,20 +107,6 @@ async fn capture_from<D: FrozenRequest>(
     assert_eq!(capture.close().await, culprit_protocol::SourceShutdown::Quiescent);
     let statements = capture.trace.calls().into_iter().map(|call| call.sql).collect();
     Captured { server, statements, sources: sources(&frame) }
-}
-
-pub(in crate::telemetry) async fn settings(read: &CaptureRead) -> Vec<Captured> {
-    use crate::telemetry::state::{settings::tests as local, tests as azure};
-    let script = |owner| match owner {
-        Owner::LocalDatabase => (CollectionSubject::Database, vec![local::replies()]),
-        _ => (CollectionSubject::Database, vec![azure::settings_replies()]),
-    };
-    captured(read, SettingsRequest, script, |frame| frame.coverage.iter().map(|row| row.source.clone()).collect()).await
-}
-
-pub(in crate::telemetry) async fn pool_settings(read: &CaptureRead) -> Vec<Captured> {
-    let script = |_| (pool_settings::pool_subject(), vec![pool_settings::replies()]);
-    captured(read, PoolSettingsRequest, script, |frame| vec![frame.coverage.source.clone()]).await
 }
 
 pub(in crate::telemetry) async fn query_plan(read: &CaptureRead) -> Vec<Captured> {

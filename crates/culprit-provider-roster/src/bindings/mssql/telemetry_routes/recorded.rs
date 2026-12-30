@@ -350,7 +350,10 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
             for lacks in server.rights(read) {
                 let on = format!("{} on {:?} for {opened_by:?} without {}", read.id, server.product, lacks.right);
                 let played = play(read, &request, (server, opened_by), Some(&lacks)).await;
-                if !played.asked.withheld {
+                // A statement can ask for something that the read doesn't keep. Without it the answer is still the whole one.
+                let is_whole =
+                    played.answer.as_ref().is_ok_and(|answer| Seen::in_answer(answer) == Seen::in_answer(&whole));
+                if !played.asked.withheld || is_whole && !matches!(lacks.needed, Needed::ByParts(_)) {
                     idle.insert((server.product.with_the_same_rights(), lacks.right));
                     continue;
                 }
