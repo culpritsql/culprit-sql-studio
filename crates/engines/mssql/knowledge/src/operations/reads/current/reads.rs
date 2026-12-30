@@ -128,7 +128,7 @@ impl DeclaredRecipe for InstanceOperational {
                 lacks: &[Lacking::RowsOf(sources::LOG_CAPACITY.name)],
             },
         ],
-        limit: CaptureLimit::Inclusive(bounded_budget),
+        limit: CaptureLimit::Inclusive(server_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
         builtin_safety: true,
@@ -243,4 +243,9 @@ fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
         total_timeout_ms: requested.total_timeout_ms.min(15_000),
         ..requested.clone()
     }
+}
+
+/// The counters of 64 groups and 64 pools with long names have some 400 KiB.
+fn server_budget(requested: &CollectionBudget) -> CollectionBudget {
+    CollectionBudget { page_bytes: requested.page_bytes.min(512 * 1024), ..bounded_budget(requested) }
 }

@@ -1,4 +1,5 @@
-use crate::resources::performance::PerformanceRead;
+use super::most_rows;
+use crate::resources::performance::{PerformanceRead, rule_of};
 use crate::resources::reads::performance::resource_governor::fixture::{base, expected};
 use crate::resources::reads::performance::resource_governor::read;
 use crate::resources::reads::performance::{MAX_COUNTERS, application};
@@ -41,7 +42,7 @@ async fn common_inputs_share_one_native_dispatch_with_exact_type_scope_and_real_
     let mut reader = FakeRead::new(vec![Ok(rows)]);
     let read = read(&mut reader, MAX_COUNTERS, &expected()).await.unwrap();
     assert_eq!(reader.calls.len(), 1);
-    assert_eq!(reader.calls[0].limit, MAX_COUNTERS + 1);
+    assert_eq!(reader.calls[0].limit, most_rows());
     assert_eq!(read.native_rows, 7);
     let profile = &crate::resources::performance::PROFILE;
     assert!(profile.common_requested(&read.sample));
@@ -65,14 +66,14 @@ async fn common_inputs_share_one_native_dispatch_with_exact_type_scope_and_real_
     let sql = &reader.calls[0].sql;
     assert!(sql.contains("TOP (@P1)"));
     assert!(
-        matches!(reader.calls[0].parameters.as_slice(), [crate::sql_parameter::SqlParameter::Integer(bound)] if *bound as usize == reader.calls[0].limit)
+        matches!(reader.calls[0].parameters.as_slice(), [crate::sql_parameter::SqlParameter::Integer(bound), crate::sql_parameter::SqlParameter::Integer(63)] if *bound as usize == reader.calls[0].limit)
     );
     assert!(sql.find("TOP (@P1)").unwrap() < sql.find("JOIN @groups").unwrap());
     for field in profile.common_fields {
         assert!(sql.contains(&format!("N'{}'", field.native_name)), "{}", field.native_name);
     }
-    assert!(sql.contains("instance_name) IN (N'_Total')"));
-    assert!(sql.contains("N'Info Errors'"));
+    assert!(rule_of(sql, "Errors/sec").contains("N'Info Errors'"));
+    assert!(sql.contains(" IN (N'_Total')"));
     assert!(!sql.contains("ORDER BY"));
     assert!(!sql.contains("sys.databases"));
 }
@@ -116,7 +117,7 @@ async fn foreign_instance_object_duplicate_or_changed_native_owner_refuses_witho
         ("duplicate", vec![original.clone(), original.clone()], MAX_COUNTERS),
         ("owner", vec![replace(&original, &[("process_id", Val::Int(43))])], MAX_COUNTERS),
         ("clock", vec![replace(&original, &[("counter_observed_at", Val::Null)])], MAX_COUNTERS),
-        ("lookahead", vec![original.clone(), base()], 1),
+        ("lookahead", vec![original.clone(); MAX_COUNTERS + 1], 1),
     ] {
         let mut reader = FakeRead::new(vec![Ok(rows)]);
         assert!(read(&mut reader, limit, &expected()).await.is_err(), "{name}");

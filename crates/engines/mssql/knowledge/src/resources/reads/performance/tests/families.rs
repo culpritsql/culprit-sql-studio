@@ -1,4 +1,4 @@
-use crate::resources::performance::{CounterRead, PerformanceCounterInstances, counter_query};
+use crate::resources::performance::{CounterRead, PerformanceCounterInstances, counter_query, rule_of};
 use crate::resources::reads::performance::fixture::performance_row as row;
 use crate::resources::reads::performance::{MAX_COUNTERS, application, read, specs};
 use crate::row::{NativeRow, Val, replace};
@@ -76,9 +76,13 @@ async fn fixed_instances_refuse_foreign_databases_and_unbounded_cache_labels_wit
         assert_eq!(reader.calls.len(), 1);
     }
     let statement = counter_query(CounterRead::Shared);
-    assert!(statement.contains("N'Temporary Tables & Table Variables'"));
-    let group = statement.split_once("(N'Log Bytes Flushed/sec',N'%Databases%',").unwrap().1.split(')').next().unwrap();
-    assert!(statement.contains(&format!("(sel.instance_group={group} AND RTRIM(instance_name) IN (N'_Total'))")));
+    assert!(rule_of(&statement, "Cache Pages").contains("N'Temporary Tables & Table Variables'"));
+    let log = rule_of(&statement, "Log Bytes Flushed/sec");
+    assert!(
+        log.starts_with("(RTRIM(instance_name)") && log.contains(" IN (N'_Total') AND RTRIM(object_name)"),
+        "{log}"
+    );
+    assert!(log.ends_with(" LIKE N'%Databases%')"), "{log}");
     assert!(!statement.contains("DB_NAME() AS native_instance"));
 }
 
@@ -110,13 +114,45 @@ async fn cache_pairs_never_cross_native_instances_and_metadata_changes_refuse_th
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
 }
 
+/// A server has some 60 rows for each of its databases. To compare them by the rules of its language takes the most time.
 #[test]
-fn shared_counter_lookup_has_one_row_per_native_name() {
+fn each_row_is_asked_once_for_its_name_and_all_texts_are_compared_byte_by_byte() {
     let mut names = BTreeSet::new();
-    let sql = counter_query(CounterRead::Shared);
-    assert!(sql.contains("ON counter_name=sel.wanted"));
     for field in specs() {
         assert!(names.insert(field.native_name.to_lowercase()), "duplicate lookup name {}", field.native_name);
-        assert_eq!(sql.matches(&format!("(N'{}',", field.native_name)).count(), 1);
+    }
+    for read in [CounterRead::Shared, CounterRead::Instance, CounterRead::Pool] {
+        let sql = counter_query(read);
+        for field in specs() {
+            rule_of(&sql, field.native_name);
+        }
+        let (_, asked) = sql.split_once("sys.dm_os_performance_counters WHERE CASE").unwrap();
+        let (asked, _) = asked.split_once(" END=1").unwrap();
+        let compared = asked.matches(" IN (").count() + asked.matches("=N'").count() + asked.matches(" LIKE ").count();
+        assert_eq!(compared, asked.matches(" COLLATE Latin1_General_100_BIN2").count(), "{asked}");
+    }
+}
+
+/// A named instance and Azure SQL Database put their own name before the object, and the server fills its texts up with
+/// blanks. `=` and `IN` ignore those, but `LIKE` doesn't.
+#[test]
+fn a_counter_is_found_on_a_named_instance_and_with_the_blanks_of_the_server() {
+    let finds = |pattern: &str, object: &str| {
+        let wanted = pattern.strip_prefix('%').expect("a server puts its own name before the object");
+        wanted.strip_suffix('%').map_or_else(|| object.ends_with(wanted), |part| object.contains(part))
+    };
+    for read in [CounterRead::Shared, CounterRead::Instance, CounterRead::Pool] {
+        let sql = counter_query(read);
+        for field in specs() {
+            let rule = rule_of(&sql, field.native_name);
+            assert_eq!(rule.matches(" LIKE ").count(), rule.matches("RTRIM(object_name)").count(), "{rule}");
+            let patterns = rule.split(" LIKE N'").skip(1).map(|rest| rest.split_once('\'').unwrap().0);
+            let patterns = patterns.collect::<Vec<_>>();
+            for server in ["SQLServer", "MSSQL$SALES", "MSSQL$E2A1F0C3B5D7"] {
+                let Some(family) = field.object_family else { continue };
+                let object = format!("{server}:{family}");
+                assert!(patterns.iter().any(|pattern| finds(pattern, &object)), "{object}: {rule}");
+            }
+        }
     }
 }

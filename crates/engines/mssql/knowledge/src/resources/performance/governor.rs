@@ -7,6 +7,9 @@ pub const MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND: &str = "sql-server-resource-gove
 pub const MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE: &str = "sqlserver-resource-governor-counters-v1";
 pub const MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY: &str = "resource_governor_requested";
 
+/// How many groups one read takes at most, and as many pools. A server has 64 pools at most, and any number of groups.
+pub const MAX_GOVERNED_PLACES: usize = 64;
+
 pub use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 pub fn counter_object_family(kind: MssqlResourceGovernorCounterKind) -> &'static str {
     match kind {
@@ -38,7 +41,7 @@ pub fn resource_governor_requested_rows(sample: &NativeCounterSet) -> Result<Opt
     let rows = raw
         .parse::<u32>()
         .ok()
-        .filter(|rows| rows.to_string() == *raw && *rows as usize <= MAX_NATIVE_COUNTERS)
+        .filter(|rows| rows.to_string() == *raw && *rows as usize <= PROFILE.governed_rows(MAX_GOVERNED_PLACES))
         .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     Ok(Some(rows))
 }

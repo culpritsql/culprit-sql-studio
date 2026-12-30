@@ -10,6 +10,8 @@ mod queries;
 pub use database::*;
 pub use governor::*;
 pub use profile::PROFILE;
+#[cfg(test)]
+pub(crate) use queries::rule_of;
 pub use queries::{CounterRead, counter_query};
 pub mod ratios;
 pub mod report;
@@ -34,6 +36,8 @@ pub struct PerformanceRead {
     pub native_rows: usize,
     pub resource_governor: Vec<NativeCounterSet>,
     pub resource_governor_complete: bool,
+    /// How many groups and pools had no place in this read.
+    pub resource_governor_left_out: u64,
 }
 impl PerformanceRead {
     pub fn into_counter_sets(self) -> impl Iterator<Item = NativeCounterSet> {
@@ -105,6 +109,10 @@ pub struct PerformanceCounterProfile {
     pub database_field_ids: &'static [&'static str],
 }
 impl PerformanceCounterProfile {
+    /// The rows of so many groups, and of as many pools.
+    pub fn governed_rows(&self, places: usize) -> usize {
+        self.investigation_fields.len() * places
+    }
     pub fn source_is_valid(&self, source: &StateSourceCoverage) -> bool {
         source.source == crate::read_sources::resources::PERFORMANCE_COUNTERS.id && source.is_valid()
     }

@@ -5,6 +5,7 @@ use crate::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead
 use crate::resources::reads::{memory_clerks, schedulers};
 use crate::session::{SqlServerSession, stops_remaining_reads};
 use crate::sources;
+use culprit_model::coverage::SourcePart;
 use culprit_model::native_counters::NativeCounterSet;
 use culprit_model::{Coverage, StateSourceCoverage};
 use culprit_protocol::ObservationReadContext;
@@ -89,12 +90,18 @@ pub async fn collect_from<R: SqlServerSession>(
     let shutdown = crate::session::settle(reader).await;
     let mut counters = Vec::new();
     let mut observed = false;
-    for (source, result) in [(&sources::MEMORY_CLERKS, clerks), (&sources::SCHEDULERS, Some(schedulers))] {
+    let all_clerks = clerks.as_ref().and_then(|clerks| Some(clerks.as_ref().ok()?.all));
+    let clerks = clerks.map(|clerks| clerks.map(|clerks| clerks.largest));
+    let counted = [(&sources::MEMORY_CLERKS, clerks, all_clerks), (&sources::SCHEDULERS, Some(schedulers), None)];
+    for (source, result, all) in counted {
         let Some(result) = result else { continue };
         let result = culprit_protocol::confirm_shutdown(shutdown, result);
         let result = result.map_err(|error| with_permission_hint(error, grant));
         if let Some(mut samples) = coverage.read_rows(source, result) {
             coverage.completed(source, samples.len());
+            if let Some(all) = all.filter(|all| *all > samples.len() as u64) {
+                coverage.lacks(source, samples.len(), SourcePart::FirstRows { of: Some(all) });
+            }
             observed = true;
             counters.append(&mut samples);
         }

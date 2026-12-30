@@ -1,4 +1,5 @@
-use crate::resources::performance::{CounterRead, counter_query};
+use super::most_rows;
+use crate::resources::performance::{CounterRead, PROFILE, counter_query, rule_of};
 use crate::resources::reads::performance::resource_governor::fixture::{base, expected};
 use crate::resources::reads::performance::resource_governor::read;
 use crate::resources::reads::performance::{MAX_COUNTERS, application};
@@ -35,7 +36,7 @@ async fn six_access_inputs_share_one_existing_dispatch_and_exact_suffix_without_
     let mut reader = FakeRead::new(vec![Ok(rows())]);
     let observed = read(&mut reader, MAX_COUNTERS, &expected()).await.unwrap();
     assert_eq!(reader.calls.len(), 1);
-    assert_eq!(reader.calls[0].limit, MAX_COUNTERS + 1);
+    assert_eq!(reader.calls[0].limit, most_rows());
     assert_eq!(observed.native_rows, 6);
     assert!(application(&observed.sample.counters).is_empty());
     assert!(observed.resource_governor.is_empty());
@@ -45,13 +46,9 @@ async fn six_access_inputs_share_one_existing_dispatch_and_exact_suffix_without_
         assert_eq!(row.reset, ResetMarker::Unknown);
         assert_eq!(row.value.integer(), Some(9_007_199_254_740_993));
         assert_eq!(row.native_instance, None);
-        let (_, selected) = reader.calls[0]
-            .sql
-            .split_once("RIGHT(RTRIM(object_name),LEN(N':Access Methods'))=N':Access Methods' AND counter_name IN (")
-            .unwrap();
-        let (names, condition) = selected.split_once(") AND RTRIM(instance_name)").unwrap();
-        assert!(names.contains(&format!("N'{}'", row.native_name)));
-        assert!(condition.starts_with("=N''"));
+        let rule = rule_of(&reader.calls[0].sql, &row.native_name);
+        assert!(rule.starts_with("(RTRIM(instance_name)") && rule.contains("=N'' AND RTRIM(object_name)"), "{rule}");
+        assert!(rule.ends_with(" LIKE N'%:Access Methods')"), "{rule}");
         assert!(!counter_query(CounterRead::Shared).contains(&format!("N'{}'", row.native_name)));
     }
     assert!(!reader.calls[0].sql.contains("LIKE N'%Access Methods%'"));
@@ -72,11 +69,13 @@ async fn access_native_zero_missing_unknown_type_and_caller_overflow_never_becom
         (CounterNature::Unknown, CounterUnit::Unknown)
     );
     assert!(!observed.sample.counters.iter().any(|row| row.native_name == "Workfiles Created/sec"));
-    let mut tight = FakeRead::new(vec![Ok(rows())]);
+    // The server's own set and two groups and two pools.
+    let room = MAX_COUNTERS + PROFILE.governed_rows(2);
+    let mut tight = FakeRead::new(vec![Ok(vec![native("Full Scans/sec", 272696576, 0); room + 1])]);
     let error = read(&mut tight, 5, &expected()).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
     assert_eq!(tight.calls.len(), 1);
-    assert_eq!(tight.calls[0].limit, 6);
+    assert_eq!(tight.calls[0].limit, room + 1);
 }
 #[tokio::test]
 async fn access_foreign_object_instance_duplicate_owner_or_clock_refuses_the_same_completed_read() {

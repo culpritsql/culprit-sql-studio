@@ -466,6 +466,7 @@ pub(super) fn memory_clerks_row() -> NativeRow {
         ("shared_memory_committed_kb", Val::Text("0".into())),
         ("minimum_page_size_in_bytes", Val::Text("8192".into())),
         ("maximum_page_size_in_bytes", Val::Text("65536".into())),
+        ("all_groups", Val::Int(1)),
     ])
 }
 
@@ -522,6 +523,7 @@ pub(super) fn instance_performance_row(at: &str) -> NativeRow {
     for column in ["rg_group_id", "rg_pool_id", "rg_name", "rg_statistics_started_without_offset"] {
         values.insert(column.into(), Val::Null);
     }
+    values.insert("rg_left_out".into(), Val::Int(0));
     NativeRow::of(&values.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>())
 }
 

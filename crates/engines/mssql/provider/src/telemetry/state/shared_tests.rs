@@ -246,6 +246,83 @@ async fn metadata_memory_feature_and_data_visibility_remain_separate_without_wit
 
 const CONFIRMED_AT: usize = 15;
 
+fn unread<'a>(frame: &'a OperationalFrame, source: &str) -> &'a StateSourceCoverage {
+    frame.sources.iter().find(|one| one.source == source).unwrap_or_else(|| panic!("nothing about {source}"))
+}
+
+/// A large server: its lists of gateways, counters and memory clerks are longer than one read may bring.
+#[tokio::test]
+async fn with_a_hundred_databases_the_schedulers_are_there_and_no_list_takes_the_rows_of_another() {
+    use crate::sources::{COMPILATION_GATEWAYS, MEMORY_CLERKS, PERFORMANCE_COUNTERS, SCHEDULERS};
+    use culprit_mssql_knowledge::{request_work::compiler, resources::reads};
+    const ROWS: i64 = 500;
+    let numbered = |row: Rec, column: &str, numbers: std::ops::Range<i64>| {
+        numbers.map(|number| replace(&row, &[(column, Val::Int(number))])).collect::<Vec<_>>()
+    };
+    let gateways = (0..42).flat_map(|pool| {
+        ["Small Gateway", "Medium Gateway", "Big Gateway"].map(|name| {
+            replace(&compiler::reads::fixture::row(), &[("pool_id", Val::Int(pool)), ("name", Val::Text(name.into()))])
+        })
+    });
+    let counter = reads::performance::fixture::instance_row("2020-01-01T06:02:00.5Z");
+    let counter = replace(&counter, &[("rg_left_out", Val::Int(236))]);
+    let governed = |object: &str, counter_name: &str, id: i64| {
+        let name = format!("tenant {id}");
+        let columns = [("native_object", object), ("native_name", counter_name), ("native_instance", &name)];
+        let row = replace(&counter, &columns.map(|(column, text)| (column, Val::Text(text.into()))));
+        let group = if object.contains("Group") { Val::Int(id) } else { Val::Null };
+        replace(
+            &row,
+            &[
+                ("native_type", Val::Int(65_792)),
+                ("rg_group_id", group),
+                ("rg_pool_id", Val::Int(id)),
+                ("rg_name", Val::Text(name.clone())),
+                ("rg_statistics_started_without_offset", Val::Text("2019-12-31T23:00:00.000".into())),
+            ],
+        )
+    };
+    // The server has 300 groups and 64 pools, and 64 of each have a place.
+    let counters = (1..=64).flat_map(|id| {
+        [
+            governed("SQLServer:Workload Group Stats", "Active requests", id),
+            governed("SQLServer:Resource Pool Stats", "Pending memory grant count", id),
+        ]
+    });
+    let counters = std::iter::once(counter.clone()).chain(counters).collect::<Vec<_>>();
+    let mut small = source(metadata(), SourceShutdown::Quiescent);
+    let long = [SCHEDULERS.name, COMPILATION_GATEWAYS.name, PERFORMANCE_COUNTERS.name, MEMORY_CLERKS.name];
+    let short = small.observe().await.unwrap().sources;
+    let short = short.iter().filter(|read| !long.contains(&&*read.source)).map(|read| i64::from(read.records));
+    // What 13 schedulers, 126 gateways, 129 sets of counters and the short sources leave.
+    let left = ROWS - (13 + 126 + 129) - short.sum::<i64>();
+    let clerk = replace(&reads::memory_clerks::fixture::row(), &[("all_groups", Val::Int(600))]);
+    let mut replies = replies(metadata());
+    replies[4] = Ok(numbered(reads::schedulers::fixture::schedulers_row(), "scheduler_id", 0..13));
+    replies[12] = Ok(gateways.collect());
+    replies[13] = Ok(counters);
+    replies[14] = Ok(numbered(clerk, "memory_node_id", 0..left));
+    let budget = CollectionBudget { max_snapshot_rows: ROWS as u32, ..Default::default() };
+    let mut source = operational(FakeRead::new(replies), &subject(), &budget).unwrap();
+    let frame = source.observe().await.unwrap();
+    assert_eq!(frame.sources[0].source, SCHEDULERS.name, "a server that gets too slow has said this first");
+    for (source, records, all) in [
+        (SCHEDULERS.name, 13, None),
+        (COMPILATION_GATEWAYS.name, 126, None),
+        (PERFORMANCE_COUNTERS.name, 129, Some(365)),
+        (MEMORY_CLERKS.name, left as u32, Some(600)),
+    ] {
+        let read = unread(&frame, source);
+        assert!(read.is_valid(), "{read:?}");
+        assert_eq!((read.records, read.all_rows), (records, all), "{source}");
+        assert_eq!(read.state, if all.is_some() { SourceState::Partial } else { SourceState::Collected }, "{source}");
+        assert_eq!(read.stopped, all.map(|_| CollectionStop::RowLimit), "{source}");
+    }
+    assert_eq!(source.trace.calls()[14].limit, left as usize, "the last list gets what the others left");
+    assert!(source.verify().await.unwrap());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
 /// The driver keeps its session after one statement that ran out of time, and none after two. So the server isn't asked
 /// for another source, only at the end whether it is still the same one.
 #[tokio::test]

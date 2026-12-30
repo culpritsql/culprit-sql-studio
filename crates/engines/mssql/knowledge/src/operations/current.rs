@@ -11,7 +11,9 @@ use crate::{
     },
 };
 use culprit_model::{
-    SourceFailure, StateSourceCoverage, coverage::UnreadCount, native_counters::NativeCounterSet,
+    SourceFailure, StateSourceCoverage,
+    coverage::{SourcePart, UnreadCount},
+    native_counters::NativeCounterSet,
     resources::FileIoCounters,
 };
 use culprit_protocol::NativeReadContext;
@@ -57,6 +59,8 @@ pub struct OperationalBatch {
     pub population: OperationalPopulation,
     pub complete_scope: bool,
     pub failure: Option<SourceFailure>,
+    /// What a list that had no room for all of its rows says.
+    pub part: Option<SourcePart>,
 }
 impl OperationalBatch {
     /// Recheck fallible native keys and source semantics before a family spends more of the caller's budget.
@@ -113,7 +117,13 @@ impl OperationalBatch {
         Ok(())
     }
     pub fn new(source: &'static str, population: OperationalPopulation, complete_scope: bool) -> Self {
-        Self { source, population, complete_scope, failure: None }
+        Self { source, population, complete_scope, failure: None, part: None }
+    }
+    /// The server has `of` of them. Without more than this batch brings, nothing is missing.
+    pub fn among(mut self, of: u64) -> Self {
+        let read = self.population.record_count() as u64;
+        self.part = (of > read).then_some(SourcePart::FirstRows { of: Some(of) });
+        self
     }
 }
 const SHARED_OPERATIONAL_CAPTURE_SOURCE: &str = "shared-operational-state";

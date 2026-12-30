@@ -234,6 +234,7 @@ pub(super) fn captured(
         native_rows: rows.len(),
         resource_governor: Vec::new(),
         resource_governor_complete: true,
+        resource_governor_left_out: 0,
     })
 }
 

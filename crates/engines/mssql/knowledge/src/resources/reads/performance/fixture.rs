@@ -28,6 +28,7 @@ pub fn instance_row(at: &str) -> NativeRow {
     for column in ["rg_group_id", "rg_pool_id", "rg_name", "rg_statistics_started_without_offset"] {
         values.insert(column.into(), Val::Null);
     }
+    values.insert("rg_left_out".into(), Val::Int(0));
     NativeRow::of(&values.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>())
 }
 

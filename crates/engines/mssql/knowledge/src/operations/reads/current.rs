@@ -216,7 +216,7 @@ impl Populations {
     /// slow once is only asked that.
     fn room(&self, family: point::Family) -> std::result::Result<usize, Box<StateSourceCoverage>> {
         self.has_room(family.source().name)?;
-        Ok(self.remaining.min(MAX_BUFFERED_FAMILY_ROWS))
+        Ok(family.share(self.remaining).min(MAX_BUFFERED_FAMILY_ROWS))
     }
     fn has_room(&self, source: &str) -> std::result::Result<(), Box<StateSourceCoverage>> {
         let left = Duration::from_millis(self.budget.total_timeout_ms.into()).saturating_sub(self.began.elapsed());
@@ -261,6 +261,7 @@ impl Populations {
         self.remaining = self.remaining.checked_sub(count).ok_or_else(|| CollectionStop::RowLimit.error())?;
         let coverage =
             StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.complete_scope)
+                .with_part(batch.part.clone())
                 .with_unread_counts(batch.population.unread_counts().to_vec())
                 .with_failure(batch.failure.clone());
         self.batches.push(batch);

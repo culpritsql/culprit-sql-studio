@@ -232,6 +232,7 @@ fn instance_operational_replies(processor_row: NativeRow) -> Replies {
         ("shared_memory_committed_kb", Val::Text("0".into())),
         ("minimum_page_size_in_bytes", Val::Text("8192".into())),
         ("maximum_page_size_in_bytes", Val::Text("65536".into())),
+        ("all_groups", Val::Int(1)),
     ]);
     let tempdb_meta_layout = NativeRow::of(&[
         ("metadata_enabled", Val::Int(1)),
@@ -302,6 +303,7 @@ fn instance_operational_replies(processor_row: NativeRow) -> Replies {
         ("rg_pool_id", Val::Null),
         ("rg_name", Val::Null),
         ("rg_statistics_started_without_offset", Val::Null),
+        ("rg_left_out", Val::Int(0)),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))

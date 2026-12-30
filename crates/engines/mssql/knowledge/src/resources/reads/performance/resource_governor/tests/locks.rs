@@ -1,4 +1,5 @@
-use crate::resources::performance::{CounterRead, PerformanceRead, counter_query};
+use super::most_rows;
+use crate::resources::performance::{CounterRead, PerformanceRead, counter_query, rule_of};
 use crate::resources::reads::performance::resource_governor::fixture::{base, expected};
 use crate::resources::reads::performance::resource_governor::read;
 use crate::resources::reads::performance::{MAX_COUNTERS, application};
@@ -35,7 +36,7 @@ async fn total_lock_counts_and_average_inputs_share_the_existing_dispatch_withou
     let mut reader = FakeRead::new(vec![Ok(rows)]);
     let read = read(&mut reader, MAX_COUNTERS, &expected()).await.unwrap();
     assert_eq!(reader.calls.len(), 1);
-    assert_eq!(reader.calls[0].limit, MAX_COUNTERS + 1);
+    assert_eq!(reader.calls[0].limit, most_rows());
     assert_eq!(read.native_rows, 6);
     assert_eq!(read.sample.counters.len(), 6);
     assert!(application(&read.sample.counters).is_empty());
@@ -46,13 +47,9 @@ async fn total_lock_counts_and_average_inputs_share_the_existing_dispatch_withou
         .iter()
         .filter(|field| field.family == PerformanceCounterFamily::Locks)
     {
-        let (_, selected) = reader.calls[0]
-            .sql
-            .split_once("RIGHT(RTRIM(object_name),LEN(N':Locks'))=N':Locks' AND counter_name IN (")
-            .unwrap();
-        let (names, condition) = selected.split_once(") AND RTRIM(instance_name)").unwrap();
-        assert!(names.contains(&format!("N'{}'", field.native_name)));
-        assert!(condition.starts_with(" IN (N'_Total')"));
+        let rule = rule_of(&reader.calls[0].sql, field.native_name);
+        assert!(rule.starts_with("(RTRIM(instance_name)") && rule.contains(" IN (N'_Total') AND "), "{rule}");
+        assert!(rule.ends_with(" LIKE N'%:Locks')"), "{rule}");
         assert!(!counter_query(CounterRead::Shared).contains(&format!("N'{}'", field.native_name)));
     }
     assert!(
@@ -107,7 +104,7 @@ async fn foreign_lock_resource_kind_or_changed_instance_and_tighter_caller_never
             MAX_COUNTERS,
         ),
         ("owner", vec![replace(&pair(4500, 3).remove(0), &[("process_id", Val::Int(43))])], MAX_COUNTERS),
-        ("limit", pair(4500, 3), 1),
+        ("limit", vec![pair(4500, 3).remove(0); MAX_COUNTERS + 1], 1),
     ] {
         let mut reader = FakeRead::new(vec![Ok(rows)]);
         assert!(read(&mut reader, limit, &expected()).await.is_err(), "{cause}");

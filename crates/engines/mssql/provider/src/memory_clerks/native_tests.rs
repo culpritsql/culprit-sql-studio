@@ -10,7 +10,9 @@ async fn live_native_memory_clerk_groups_preserve_scope_and_permission_failures(
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
     let mut reader = ReadSession::new(fixture.pool.clone(), CollectionBudget::default());
     let result = read(&mut reader, MAX_CLERK_GROUPS).await;
-    let samples = reader.finish(result).await.unwrap();
+    let clerks = reader.finish(result).await.unwrap();
+    let samples = clerks.largest;
+    assert_eq!(samples.len() as u64, clerks.all, "a small server shows all of them");
     assert!(!samples.is_empty());
     assert!(samples.iter().any(|sample| sample.identity.id == "MEMORYCLERK_SQLBUFFERPOOL"));
     assert!(samples.iter().all(|sample| sample.is_valid() && sample.scope == MeasurementScope::Server));

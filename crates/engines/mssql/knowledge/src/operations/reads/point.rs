@@ -55,6 +55,14 @@ pub fn shared_families() -> Vec<Family> {
     ]
 }
 impl Family {
+    /// How many of the `free` rows this source may take. The counters leave half of them to the list after them. No other
+    /// source is as long as what is free, or it has no part of its rows.
+    pub fn share(self, free: usize) -> usize {
+        match self {
+            Self::PerformanceCounters => free.div_ceil(2),
+            _ => free,
+        }
+    }
     pub fn source(self) -> &'static Source {
         use crate::sources;
         match self {
@@ -108,7 +116,11 @@ impl Family {
                     complete,
                 )));
             }
-            Self::MemoryClerks => Population::Counters(resources::memory_clerks::read(reader, limit).await?),
+            Self::MemoryClerks => {
+                let clerks = resources::memory_clerks::read(reader, limit).await?;
+                let batch = OperationalBatch::new(source, Population::Counters(clerks.largest), true);
+                return Ok(Some(batch.among(clerks.all)));
+            }
             Self::Schedulers => Population::Counters(resources::schedulers::read(reader, limit).await?),
             Self::TempdbMetadataMemory => {
                 let Some(Identity::Instance(owner)) = owner else { return Ok(None) };
@@ -120,6 +132,7 @@ impl Family {
                     population: Population::Counters(read.counters),
                     complete_scope: read.complete_scope,
                     failure: read.failure,
+                    part: None,
                 }));
             }
             Self::ProcessorTopology => {
@@ -161,10 +174,9 @@ impl Family {
     }
 }
 pub fn performance_batch(read: crate::resources::performance::PerformanceRead) -> OperationalBatch {
-    let complete = read.resource_governor_complete;
-    OperationalBatch::new(
-        crate::sources::PERFORMANCE_COUNTERS.name,
-        Population::Counters(read.into_counter_sets().collect()),
-        complete,
-    )
+    let (complete, left_out) = (read.resource_governor_complete, read.resource_governor_left_out);
+    let sets = read.into_counter_sets().collect::<Vec<_>>();
+    let all = sets.len() as u64 + left_out;
+    let source = crate::sources::PERFORMANCE_COUNTERS.name;
+    OperationalBatch::new(source, Population::Counters(sets), complete).among(all)
 }
