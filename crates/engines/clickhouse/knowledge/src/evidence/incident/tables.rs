@@ -73,10 +73,8 @@ pub const REPLICA_DELAY: ClickHouseKind = ClickHouseKind {
     responsible: who::REPLICATION,
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
-        replica(row, |row| {
-            let takes_writes = row.is_session_expired != 1 && row.is_readonly != 1;
-            takes_writes && row.queue_size > 0 && row.absolute_delay >= REPLICA_DELAY_SECONDS
-        })
+        // One that takes no writes is of a kind that comes before this one.
+        replica(row, |row| row.queue_size > 0 && row.absolute_delay >= REPLICA_DELAY_SECONDS)
     },
     words: InClickHouse {
         title: || message!("provider.clickhouse.incident.lag.title"),

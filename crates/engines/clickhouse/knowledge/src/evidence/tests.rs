@@ -93,6 +93,86 @@ fn a_replica_queue_needs_native_delay_or_a_positive_fault_to_raise_an_incident()
     assert_eq!(classify(&replica), Some(ClickHouseIncident::ReplicaSessionExpired));
 }
 
+#[test]
+fn a_replica_that_takes_no_writes_has_that_trouble_also_when_it_is_behind() {
+    let of = |is_readonly, is_session_expired| {
+        let row = ClickHouseReplica {
+            node: "n".into(),
+            database: "d".into(),
+            table: "events".into(),
+            replica_name: "r".into(),
+            is_readonly,
+            is_session_expired,
+            queue_size: 10,
+            oldest_seconds: 0,
+            absolute_delay: 900,
+            read_seconds: 0,
+            readonly_start_seconds: None,
+        };
+        ClickHouseObservation::Replica(row).incident().unwrap()
+    };
+    assert_eq!(of(0, 0), ClickHouseIncident::ReplicaDelay);
+    assert_eq!(of(1, 0), ClickHouseIncident::ReplicaReadOnly);
+    assert_eq!([of(0, 1), of(1, 1)], [ClickHouseIncident::ReplicaSessionExpired; 2]);
+}
+
+/// The server lists each of them also while nothing is wrong.
+#[test]
+fn a_mutation_a_replication_task_and_a_distributed_queue_need_both_signs_of_their_trouble() {
+    let mutation = |last_failure_seconds, latest_failed_part: &str| {
+        let row = ClickHouseMutation {
+            node: "node".into(),
+            database: "demo".into(),
+            table: "events".into(),
+            mutation_id: "mutation_7.txt".into(),
+            created_seconds: 100,
+            parts_to_do: 1,
+            latest_failed_part: latest_failed_part.into(),
+            last_failure_seconds,
+        };
+        ClickHouseObservation::Mutation(row).incident()
+    };
+    assert_eq!(mutation(500, "all_1_1_0"), Some(ClickHouseIncident::MutationFailure));
+    assert_eq!([mutation(0, "all_1_1_0"), mutation(500, ""), mutation(0, "")], [None; 3]);
+
+    let task = |has_exception, num_tries| {
+        let row = ClickHouseReplicationTask {
+            node: "node".into(),
+            database: "demo".into(),
+            table: "events".into(),
+            replica_name: "replica".into(),
+            node_name: "queue-0000000001".into(),
+            task_type: "GET_PART".into(),
+            num_tries,
+            num_postponed: 0,
+            created_seconds: 100,
+            attempted_seconds: 500,
+            has_exception,
+            postpone_reason: None,
+        };
+        ClickHouseObservation::ReplicationTask(row).incident()
+    };
+    assert_eq!(task(1, 3), Some(ClickHouseIncident::ReplicationRetry));
+    assert_eq!([task(0, 3), task(1, 0), task(0, 0)], [None; 3]);
+
+    let queue = |is_blocked, data_files| {
+        let row = ClickHouseDistributedQueue {
+            node: "node".into(),
+            database: "demo".into(),
+            table: "events".into(),
+            queue_id: "0a".repeat(32),
+            is_blocked,
+            error_count: 0,
+            data_files,
+            data_compressed_bytes: 0,
+            last_error_seconds: 0,
+        };
+        ClickHouseObservation::DistributedQueue(row).incident()
+    };
+    assert_eq!(queue(1, 4), Some(ClickHouseIncident::DistributedSendBlocked));
+    assert_eq!([queue(0, 4), queue(1, 0), queue(0, 0)], [None; 3]);
+}
+
 /// After a restart of Keeper each replica is read-only for a moment.
 #[test]
 fn a_replica_that_takes_no_writes_opens_an_incident_after_five_minutes() {
