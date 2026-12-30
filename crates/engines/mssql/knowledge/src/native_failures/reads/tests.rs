@@ -393,6 +393,21 @@ async fn a_scan_of_a_server_with_failures_stays_within_the_limit_of_its_statemen
     assert_eq!(found.map(|found| found.observations.len()), Some(1), "{:?}", coverage.outcomes());
 }
 
+/// system_health only records some errors, so its list is always a part. Nobody can know that from "partial" alone.
+#[tokio::test]
+async fn a_scan_says_why_the_list_of_a_filtered_session_is_only_a_part() {
+    let filtered = || Ok(vec![replace(&sys_health_config(), &[("has_event_predicate", Val::Int(1))])]);
+    let server = || [Ok(vec![metadata()]), Ok(vec![epoch(100)])];
+    let answers = server().into_iter().chain([filtered(), Ok(vec![newest_events(0)]), filtered()]).chain(server());
+    let (found, coverage) = collect_from(&mut FakeRead::new(answers.collect()), "sql.fixture.invalid", 1433).await;
+    assert!(found.is_some_and(|found| found.observations.is_empty()));
+    let outcomes = coverage.outcomes();
+    let outcome = outcomes.iter().find(|it| it.source == sources::NATIVE_FAILURES.name).unwrap();
+    assert_eq!(outcome.state, SourceState::Partial, "no failure in the files doesn't show that nothing failed");
+    let words = outcome.reason_text().unwrap();
+    assert!(words.contains("because its settings leave some entries out"), "{words}");
+}
+
 /// "Permission denied (code 300)" helps nobody. Somebody can only give a right whose name they read.
 #[tokio::test]
 async fn a_login_without_the_right_reads_its_name_and_never_the_number_of_the_error() {
