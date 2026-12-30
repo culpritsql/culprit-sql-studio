@@ -24,8 +24,10 @@ pub const QUESTIONS: Questions = Questions {
         }
         SharedTrigger::LongRequest => CaseReads { opened_by: POLL, asks: Asks::Reads(&["mysql.current-request-work"]) },
         SharedTrigger::ClientWait => CaseReads {
-            opened_by: POLL,
-            asks: Asks::Nothing { reason: "MySQL shows no memory or rows of a request that waits for its client." },
+            opened_by: &[Opener::Nothing {
+                reason: "Culprit doesn't recognise in MySQL's poll who waits for a client.",
+            }],
+            asks: Asks::Nothing { reason: "Culprit doesn't recognise in MySQL's poll who waits for a client." },
         },
         SharedTrigger::Deadlock => CaseReads {
             opened_by: &[Opener::Read(

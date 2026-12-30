@@ -1243,3 +1243,24 @@ fn one_text_serves_everybody_who_ran_the_same_statement() {
     assert_eq!((shown(&taken, "60"), shown(&taken, "61")), (Some("UPDATE orders"), Some("UPDATE orders")));
     assert_eq!((shown(&taken, "62"), shown(&taken, "51")), (None, None), "they ran something else, or nothing");
 }
+
+#[test]
+fn a_request_that_was_over_before_anybody_asked_what_it_ran_says_so_and_nobody_else_does() {
+    let nobody_asked = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    let was_over = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SessionMovedOn };
+    let mut rows = [behind("60", session("51"), 900), request("51")];
+    rows.iter_mut().for_each(|row| row.statement = nobody_asked.clone());
+    let reasons = |ended: Option<&ActivityKey>, rows: &[Point]| {
+        let taken = seen(rows, true, |seen| taking_part(&seen.with_ended_request(ended), &rows[0].key, None, &ENGINE));
+        let taken = taken.unwrap();
+        ["60", "51"].map(|id| match &taken.get(id).unwrap().statements[..] {
+            [one] => one.statement().sql.clone(),
+            other => panic!("{other:?}"),
+        })
+    };
+    assert_eq!(reasons(None, &rows), [nobody_asked.clone(), nobody_asked.clone()]);
+    assert_eq!(reasons(Some(&rows[0].key), &rows), [was_over, nobody_asked]);
+    let sql = DefinitionPayload::from_redacted_text("SELECT 1".into());
+    rows[0].statement = sql.clone();
+    assert_eq!(reasons(Some(&rows[0].key), &rows)[0], sql, "a text that was read stays");
+}

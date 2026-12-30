@@ -17,9 +17,15 @@ pub const QUESTIONS: Questions = Questions {
     shared: |trigger| match trigger {
         // A poll that sees a long wait for a lock asks the cluster itself who holds it.
         SharedTrigger::LockWait => CaseReads { opened_by: POLL, asks: Asks::OwnReport },
-        SharedTrigger::LongRequest | SharedTrigger::ClientWait => CaseReads {
+        SharedTrigger::LongRequest => CaseReads {
             opened_by: POLL,
             asks: Asks::Nothing { reason: "Culprit has no read for the work of one running request yet." },
+        },
+        SharedTrigger::ClientWait => CaseReads {
+            opened_by: &[Opener::Nothing {
+                reason: "Culprit doesn't recognise in YugabyteDB's poll who waits for a client.",
+            }],
+            asks: Asks::Nothing { reason: "Culprit doesn't recognise in YugabyteDB's poll who waits for a client." },
         },
         SharedTrigger::Deadlock => CaseReads { opened_by: NO_LOG, asks: Asks::OwnReport },
         SharedTrigger::LoggedFailure => CaseReads {

@@ -204,7 +204,8 @@ pub fn may_ask_again(has_answer: bool, is_open: bool, issue: Option<&DiagnosticA
     !has_answer && (is_open || came_too_late(issue))
 }
 
-pub(super) fn came_too_late(issue: Option<&DiagnosticAnalysisIssue>) -> bool {
+/// Whether the question about it came when what it asks about was over.
+pub fn came_too_late(issue: Option<&DiagnosticAnalysisIssue>) -> bool {
     matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone))
 }
 

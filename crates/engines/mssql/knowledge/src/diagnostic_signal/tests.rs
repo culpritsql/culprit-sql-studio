@@ -425,9 +425,9 @@ fn every_signal_keeps_its_saved_form_and_follows_its_own_first_question() {
         let own = signal.primary_questions(None).first().map(|first| rules(*first).recipe.whole_poll);
         let fits = match signal.general_question() {
             GeneralQuestion::AboutTheRequestAndOthers => own == Some(Some(WholePoll::Latest)),
-            GeneralQuestion::AboutTheRequest => own.is_some_and(|whole| whole != Some(WholePoll::Latest)),
-            // The question that all engines share, or one that needs a row of a later read.
-            GeneralQuestion::AboutThoseInvolved => own.is_none(),
+            // All engines share these two questions.
+            GeneralQuestion::AboutTheRequest | GeneralQuestion::AboutThoseInvolved => own.is_none(),
+            // It needs a row of a later read.
             GeneralQuestion::AboutItsEvidence => matches!(signal, Signal::PageTaskWait { .. }),
             GeneralQuestion::Nothing => false,
         };

@@ -3,15 +3,19 @@
 //! The collector refuses a question that the engine doesn't declare. The other way round nothing happens: the declaration
 //! looks like an investigation, and no incident ever comes to it.
 use super::{DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, Original, SourceReadQuestion, original};
+use crate::facts::RequestWorkRules;
 use crate::telemetry::{DiagnosticOriginalCondition, EngineSignal, ProviderIncident};
-use culprit_check_kit::{incident_limit::RepeatedFailure, test_support::saved_cases};
+use culprit_check_kit::{
+    incident_limit::{RepeatedFailure, Trouble as _},
+    test_support::saved_cases,
+};
 use culprit_checks::work_share::incident::HourIncident;
 use culprit_model::{ActivityKey, EngineId, workload::heavy::HeavyMeasure};
 use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
 use culprit_protocol::{
     ActivityCondition, CollectionTarget,
     collector_fleet::ActivityPolicy,
-    recipes::{Questions, SharedTrigger},
+    recipes::{Opener, Questions, SharedTrigger, Trigger},
 };
 use std::collections::BTreeSet;
 
@@ -149,5 +153,58 @@ fn an_incident_about_which_an_engine_reads_something_has_a_question() {
         let all = questions.own.iter().copied().flatten().map(|(name, _)| *name);
         let without = all.chain(SharedTrigger::ALL.iter().map(|one| one.name())).filter(|name| !shown.contains(name));
         assert_eq!(without.collect::<Vec<_>>(), [""; 0], "{engine:?} has no example of these");
+    }
+}
+
+/// The kinds of incidents about a session that nothing gives the statement of, and why.
+const WITHOUT_A_STATEMENT: &[(EngineId, &str, &str)] = &[
+    (POSTGRES, "LongRequest", "The read about the work of a request finds only COPY."),
+    (POSTGRES, "TransactionMetadataWait", "Its one question is about the cache of the session that blocked it."),
+    (YUGABYTE, "LongRequest", "Culprit has no read for the work of one running request yet."),
+    (YUGABYTE, "LockWait", "The cluster itself names who holds the lock, and not what they ran."),
+];
+
+/// No poll has the statement of a request that runs. If no question brings it either, the incident says that nobody collected
+/// it, although the server knows it.
+#[test]
+fn an_incident_about_a_session_has_a_question_that_brings_its_statement() {
+    let Original { episode, .. } = original();
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) = &episode.signal else { panic!("a poll saw it") };
+    let key = culprit_check_kit::own_signals::OwnSignal::activity_key(signal).clone();
+    let mut without = BTreeSet::new();
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+        if engine == SQLITE {
+            continue;
+        }
+        let questions = questions(&engine);
+        for signal in SharedTrigger::ALL.iter().map(|trigger| shared(*trigger, &key)).chain(own(&engine, &key)) {
+            let trigger = signal.declared().trigger;
+            if signal.activity_key().is_none() || !opens(&questions, trigger) {
+                continue;
+            }
+            let rules = crate::own_policies(&engine).wait_rules;
+            assert!(
+                trigger != Trigger::Shared(SharedTrigger::ClientWait) || rules.client_output.is_some(),
+                "{engine:?} names no wait for a client, so its poll opens no such incident"
+            );
+            let brings_it = if signal.asks_about_its_work() {
+                RequestWorkRules::of(&engine).is_some_and(|rules| rules.only.is_none())
+            } else {
+                signal.asks_about_its_request() && !questions.of(trigger).reads().is_empty()
+            };
+            if !brings_it {
+                without.insert((engine.clone(), trigger.name()));
+            }
+        }
+    }
+    let known = WITHOUT_A_STATEMENT.iter().map(|(engine, kind, _)| (engine.clone(), *kind)).collect();
+    assert_eq!(without, known);
+}
+
+fn opens(questions: &Questions, trigger: Trigger) -> bool {
+    let is_nothing = |opener: &Opener| matches!(opener, Opener::Nothing { .. });
+    match trigger {
+        Trigger::Shared(shared) => !(questions.shared)(shared).opened_by.iter().all(is_nothing),
+        Trigger::Own(_) => true,
     }
 }

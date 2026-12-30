@@ -849,7 +849,11 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
     let explanation = current_work(&original, 0, owner, &roster).unwrap();
     assert!(!report.limitations.is_empty());
     assert_eq!(explanation.limitations, report.limitations.iter().map(|text| text.message()).collect::<Vec<_>>());
-    assert!(explanation.participants.is_empty());
+    // The poll that saw the request never has its statement. The read about its work does.
+    let request = explanation.only(Role::Affected);
+    assert_eq!(request.session_id().as_deref(), Some(report.entries[0].actor.session.id.as_str()));
+    assert_eq!(request.sql(), Some(&report.entries[0].statement));
+    assert_eq!(explanation.participants.entries.len(), 1);
     assert_eq!(judged(&explanation).verdict.status, DerivedAttributionStatus::Unestablished);
 }
 
@@ -876,7 +880,7 @@ async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() 
     let measured =
         t!("view.current_request_work.stage.disk_temp_timed", elapsed = culprit_model::format::duration(250.0));
     assert!(explanation.claimed().contains(&measured));
-    assert!(explanation.participants.is_empty());
+    assert!(explanation.others().is_empty(), "what a request did names nobody who made it slow");
 }
 
 mod execution_profiles;

@@ -133,11 +133,8 @@ impl RevisionReport<DiagnosticSignal> for DiagnosticReport {
             (DiagnosticSignal::Engine(signal), Self::Native(answer)) if answer.answers(signal) => {
                 Some(ReportOrigin::Analysis)
             }
-            (DiagnosticSignal::LockWait { .. }, Self::Blocking { .. })
-            | (
-                DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
-                Self::CurrentRequestWork { .. },
-            ) => Some(ReportOrigin::Analysis),
+            (DiagnosticSignal::LockWait { .. }, Self::Blocking { .. }) => Some(ReportOrigin::Analysis),
+            (signal, Self::CurrentRequestWork { .. }) if signal.asks_about_its_work() => Some(ReportOrigin::Analysis),
             _ => None,
         }
     }

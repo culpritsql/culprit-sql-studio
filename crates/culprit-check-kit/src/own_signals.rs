@@ -102,7 +102,8 @@ pub enum SignalName {
 /// The question that an engine asks first about a case with a signal of its own. The state of the case follows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GeneralQuestion {
-    /// The row in which a poll saw the request says enough to ask it.
+    /// The row in which a poll saw the request says enough to ask it. It asks for the statement of the request and for the
+    /// work that it has done. All engines share this question.
     AboutTheRequest,
     /// The same row is enough. The engine's own question about the request also asks what the others run who take part.
     AboutTheRequestAndOthers,

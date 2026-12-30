@@ -1045,13 +1045,11 @@ fn native_question_scope_decodes_only_for_the_original_question_owner() {
     assert!(recovery.snapshot_scope(culprit_portable_roster::engine_ids::YUGABYTE).is_none());
 }
 
-/// An engine that has no question about a trouble says so. Nobody asks it then, and where only a question could explain the
-/// trouble, the incident says that this engine has no answer.
+/// An engine that has no question about a trouble says so, and nobody asks it then.
 #[test]
 fn every_engine_decides_what_it_asks_about_a_trouble_that_all_of_them_can_have() {
     use SourceReadQuestion::{Mssql, Mysql, ReadableSecondaryRecovery};
     use culprit_mysql_knowledge::source_question::MysqlQuestion::MetadataLockContext;
-    use culprit_portable_roster::engine_ids;
     let waiting = original();
     let TelemetryRecord::Activity(request) = &waiting.row.record else { panic!("a poll saw the request") };
     let (key, query) =
@@ -1060,7 +1058,7 @@ fn every_engine_decides_what_it_asks_about_a_trouble_that_all_of_them_can_have()
     let client = FollowupCause::ClientOutput { key, statement: None };
     for (cause, asked) in [
         (FollowupCause::LockWait(key), vec![Mysql(MetadataLockContext)]),
-        (client.clone(), vec![Mssql(MssqlQuestion::OutputGrantRetention)]),
+        (client, vec![Mssql(MssqlQuestion::OutputGrantRetention)]),
         (
             FollowupCause::CurrentWork(&waiting.focus.basis),
             vec![
@@ -1084,7 +1082,4 @@ fn every_engine_decides_what_it_asks_about_a_trouble_that_all_of_them_can_have()
             assert_eq!(question.is_asked_about(&cause), asked.contains(&question), "{question:?} about {cause:?}");
         }
     }
-    let explaining = |engine| SourceReadQuestion::explaining(&client, &engine);
-    assert_eq!(explaining(engine_ids::MSSQL), Some(Mssql(MssqlQuestion::OutputGrantRetention)));
-    assert_eq!(explaining(engine_ids::POSTGRES), None);
 }

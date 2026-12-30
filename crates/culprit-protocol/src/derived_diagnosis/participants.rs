@@ -573,6 +573,13 @@ impl DerivedParticipant {
             .chain(self.narrowed.iter().flat_map(DerivedNarrowing::receipts))
     }
 
+    /// A later look at the same statement of the same request can have the text that the first one was missing.
+    pub fn add_missing_text(&mut self, statement: &DefinitionPayload) {
+        if let Some(text) = self.texts_mut().find(|text| !text.is_available()) {
+            text.clone_from(statement);
+        }
+    }
+
     /// Every text of a statement or a batch, as far as they were read.
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {
         let narrowed = self.narrowed.iter_mut().flat_map(|narrowing| &mut narrowing.statements);

@@ -53,7 +53,8 @@ pub const QUESTIONS: Questions = Questions {
             ]),
         },
         SharedTrigger::ClientWait => {
-            CaseReads { opened_by: POLLS, asks: Asks::Reads(&["mssql.current-request-memory"]) }
+            let asks = Asks::Reads(&["mssql.current-request-work", "mssql.current-request-memory"]);
+            CaseReads { opened_by: POLLS, asks }
         }
         SharedTrigger::Deadlock => CaseReads {
             opened_by: &[

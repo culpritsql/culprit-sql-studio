@@ -53,6 +53,8 @@ pub struct SeenAt<'f, 'a, Row> {
     pub query_memory: Option<&'f QueryMemoryGap>,
     /// What the engine's names of waits mean. Without them nobody is known to wait for its client.
     pub wait_rules: &'f WaitRules,
+    /// The request that was over when somebody asked what it ran.
+    pub ended: Option<&'f ActivityKey>,
 }
 
 impl<'f, 'a, Row> SeenAt<'f, 'a, Row> {
@@ -71,11 +73,16 @@ impl<'f, 'a, Row> SeenAt<'f, 'a, Row> {
             earlier: None,
             query_memory: None,
             wait_rules: &WaitRules::NONE,
+            ended: None,
         }
     }
 
     pub fn with_wait_rules(self, wait_rules: &'f WaitRules) -> Self {
         Self { wait_rules, ..self }
+    }
+
+    pub fn with_ended_request(self, ended: Option<&'f ActivityKey>) -> Self {
+        Self { ended, ..self }
     }
 
     /// For rows that nobody has recorded.
@@ -110,6 +117,11 @@ impl<'f, N: NativeSessionDetails + Clone, L: Clone> SeenAt<'f, '_, RequestPoint<
     ) -> (Cow<'r, RequestPoint<N, L>>, Option<DerivedEarlierText>) {
         let own = self.answers.texts_of(row);
         let shown = own.fold(Cow::Borrowed(row), |shown, text| Cow::Owned(with_text(shown.into_owned(), text)));
+        let gone = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SessionMovedOn };
+        let shown = match self.ended == Some(&row.key) && !shows_a_text(&shown) {
+            true => Cow::Owned(with_text(shown.into_owned(), WorkText { statement: &gone, code: None })),
+            false => shown,
+        };
         let earlier = self.earlier.as_ref().filter(|_| !shows_a_text(&shown));
         match earlier.and_then(|read| earlier_texts::text_and_receipt(read, row)) {
             Some((text, receipt)) => (Cow::Owned(with_text(shown.into_owned(), text)), Some(receipt)),

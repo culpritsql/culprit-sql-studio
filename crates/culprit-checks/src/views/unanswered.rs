@@ -24,6 +24,7 @@ use culprit_protocol::{
     blocking::{WaitNode, WaitPlace, WaitPosition},
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
+    recipes::{SharedTrigger, Trigger},
     wait_semantics::WaitRules,
 };
 
@@ -34,6 +35,11 @@ pub enum Trouble {
     Condition(ActivityCondition),
     /// The server had rows for the client, and the client took them slowly or not at all.
     Client,
+}
+
+/// Whether the poll that opened such an incident has its whole cause. A later answer then only adds to it.
+pub fn poll_has_the_cause(trigger: Trigger) -> bool {
+    trigger == Trigger::Shared(SharedTrigger::ClientWait)
 }
 
 /// An incident that nobody has explained, and what is known of the engine whose poll shows it.

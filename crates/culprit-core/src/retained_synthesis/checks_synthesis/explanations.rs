@@ -369,13 +369,14 @@ impl<'a> IncidentExplanations<'a> {
             TelemetryRecord::Activity(actor) => Some((poll, &**actor)),
             _ => None,
         });
-        if unexplained {
+        let poll_has_the_cause = culprit_checks::views::unanswered::poll_has_the_cause(episode.trigger());
+        if unexplained || poll_has_the_cause {
             let is_answered = episode.source_reads.iter().any(|stage| stage.answered().is_some());
             let said = match seen {
                 None if is_answered => Ok(Explanation::default()),
                 seen => self.unanswered(episode, seen, answers.as_slice().into(), roster),
             };
-            let has_cause = answer.case.has_claims();
+            let has_cause = !poll_has_the_cause && answer.case.has_claims();
             let said = said.map(|said| match has_cause {
                 // An answer about the whole database gave the cause. It doesn't name the request that waited.
                 true => Explanation { victim_summary: said.victim_summary, ..Explanation::default() },
@@ -553,7 +554,11 @@ impl<'a> IncidentExplanations<'a> {
         let contended = episode.signal.contended();
         let contended = contended.as_ref();
         let &OwnPolicies { wait_rules, .. } = crate::own_policies(&owner.id());
+        let gone = (episode.signal.asks_about_its_work()
+            && culprit_checks::blocking::came_too_late(episode.issue.as_ref()))
+        .then_some(&actor.key);
         let seen = SeenAt::from(&frame).with_answers(answers).with_earlier(earlier).with_wait_rules(wait_rules);
+        let seen = seen.with_ended_request(gone);
         let participants = culprit_checks::blocking::taking_part(&seen, &actor.key, contended, owner.spec())?;
         let of_sessions = culprit_checks::blocking::about_poll(&participants, &frame.native().coverage);
         let of_memory = culprit_checks::blocking::about_query_memory(&seen, &actor.key);
@@ -761,12 +766,15 @@ pub fn current_work(
     roster: &Roster,
 ) -> Result<Explanation> {
     let point = SingleSource::original(original, owner, roster)?.input.focused_point(position)?;
+    let source = original.source();
     let report = crate::analysis::current_request_work::explain_recorded(
-        original.source(),
+        source,
         std::slice::from_ref(point),
         original.is_read_complete(),
     )?;
-    Ok(culprit_checks::views::current_request_work::incident(report, &point.key))
+    let asked = source.observation.current_request_work_result().and_then(|(_, result)| result.focus.as_deref());
+    culprit_checks::views::current_request_work::incident(report, &point.key, asked)
+        .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))
 }
 
 pub fn blocking_in(original: &NativeProjection<'_>, roster: &Roster) -> Result<Explanation> {

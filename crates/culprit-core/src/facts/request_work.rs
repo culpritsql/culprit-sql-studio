@@ -15,6 +15,9 @@ use std::sync::LazyLock;
 /// An engine that can follow a request. The generated list names them.
 pub(crate) struct RequestWorkRules {
     engine: EngineId,
+    /// See [`OwnRequestWork::ONLY`].
+    #[cfg(test)]
+    pub(crate) only: Option<&'static str>,
     source: &'static str,
     identifies: fn(&ActivityKey, ActivityScopeBasis, &NativeIdentity) -> bool,
     guidance: fn(&[Observation]) -> RequestWorkGuidance,
@@ -62,6 +65,8 @@ where
 {
     RequestWorkRules {
         engine,
+        #[cfg(test)]
+        only: Own::ONLY,
         source: Own::request_source(),
         identifies: Own::identifies_request,
         guidance: |rows| {

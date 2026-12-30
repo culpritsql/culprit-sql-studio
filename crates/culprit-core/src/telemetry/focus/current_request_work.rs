@@ -1,19 +1,19 @@
-//! Existing long-running activity can ask about its exact current native event, without inventing a new symptom.
+//! An incident about one request can ask about its exact current native event, without inventing a new symptom.
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticEvidenceRef,
     DiagnosticFocus, DiagnosticFocusPlan, Result,
 };
 use crate::facts::RequestWorkRules;
-use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal, RequestFocusPolicy};
+use crate::telemetry::{DiagnosticEpisode, RequestFocusPolicy};
 use culprit_model::ActivityScopeBasis;
-use culprit_protocol::{ActivityCondition, collector_fleet::MissingIdentity};
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 impl DiagnosticEpisode {
     pub fn matches_current_request_work_focus(&self, focus: &ActivityRequestFocus) -> bool {
         self.matches_request_origin(focus)
             && focus.is_current_request_work_focus()
             && focus.partition.native_epoch().is_some()
-            && matches!(self.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
+            && self.signal.asks_about_its_work()
     }
 
     pub(super) fn plan_current_request_work_focus(
@@ -24,7 +24,7 @@ impl DiagnosticEpisode {
     ) -> Result<DiagnosticFocusPlan> {
         if !self.owes_primary_analysis()
             || RequestWorkRules::of(&self.scope.target.engine()).is_none()
-            || !matches!(self.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
+            || !self.signal.asks_about_its_work()
         {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }

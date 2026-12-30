@@ -62,7 +62,7 @@ impl DiagnosticEpisode {
             }
             Some(FocusedRecipeKind::Blocking)
         } else {
-            self.signal.is_only_slow().then_some(FocusedRecipeKind::CurrentRequestWork)
+            self.signal.asks_about_its_work().then_some(FocusedRecipeKind::CurrentRequestWork)
         };
         let own = EngineFocus::next(&self.scope.target.engine(), self);
         own.into_iter().chain(shared).map(RecipeSelector::Focused).collect()
@@ -109,7 +109,7 @@ impl DiagnosticEpisode {
         if self.signal.asks_about_those_involved() {
             return self.plan_blocking_focus(source, original, reference);
         }
-        if matches!(self.signal, DiagnosticSignal::Activity { .. }) {
+        if self.signal.asks_about_its_work() {
             return self.plan_current_request_work_focus(source, original, reference);
         }
         self.plan_engine_question(source, original, reference, None)

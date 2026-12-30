@@ -305,13 +305,12 @@ mod tests {
     }
 
     #[test]
-    fn a_client_that_takes_no_result_is_explained_by_a_question_which_needs_the_live_request() {
+    fn the_memory_of_a_client_that_takes_no_result_is_asked_about_only_while_the_request_lives() {
         let session = NativeActivityIdentity { id: "51".into(), generation: "2020-01-01T10:00:00.003".into() };
         let key = ActivityKey { session, request: None, transaction: None };
         let cause = FollowupCause::ClientOutput { key: &key, statement: None };
-        let question = questions_about(&cause).first().unwrap();
-        assert_eq!(question, MssqlQuestion::OutputGrantRetention);
-        assert!(definition(question).policy.needs_live_episode);
+        assert_eq!(questions_about(&cause), CauseQuestions::Asks(&[MssqlQuestion::OutputGrantRetention]));
+        assert!(definition(MssqlQuestion::OutputGrantRetention).policy.needs_live_episode);
         assert_eq!(questions_about(&FollowupCause::LockWait(&key)), CauseQuestions::NoQuestion);
     }
 

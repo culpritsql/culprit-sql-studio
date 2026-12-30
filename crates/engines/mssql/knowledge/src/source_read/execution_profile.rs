@@ -229,10 +229,7 @@ impl CurrentExecutionProfileAnswer {
             let affected = [Role::Affected];
             let mut request =
                 DerivedParticipant::from_activity(&focus.original, affected, at, None, self.basis.clone());
-            // The profile can have the text that the first look was missing. It's the same statement of the same request.
-            for text in request.texts_mut().filter(|text| !text.is_available()).take(1) {
-                *text = point.statement.clone();
-            }
+            request.add_missing_text(&point.statement);
             request.evidence.push(self.observation.clone());
             incident.participants.add(request)?;
         }

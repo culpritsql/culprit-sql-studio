@@ -149,20 +149,12 @@ pub enum FollowupCause<'a> {
 /// What an engine still has to ask about a trouble that every engine can have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CauseQuestions<Question: 'static> {
-    /// If the host has no general question about it, the first one explains the incident.
     Asks(&'static [Question]),
     /// The engine knows nothing more that it could read about it.
     NoQuestion,
 }
 
 impl<Question: Copy + PartialEq> CauseQuestions<Question> {
-    pub fn first(self) -> Option<Question> {
-        match self {
-            Self::Asks(questions) => questions.first().copied(),
-            Self::NoQuestion => None,
-        }
-    }
-
     pub fn includes(self, question: Question) -> bool {
         matches!(self, Self::Asks(questions) if questions.contains(&question))
     }

@@ -49,11 +49,6 @@ impl DiagnosticEpisode {
     pub(super) fn read_progress(&self) -> ReadProgress<'_, SourceReadFocus, SourceReadAnswer> {
         let question = match &self.signal {
             signal if signal.has_primary_question() => EpisodeQuestion::Primary,
-            // The row in which a poll saw it says no more, so its engine has to ask.
-            DiagnosticSignal::ClientResultOutput { .. } => self
-                .cause()
-                .and_then(|cause| SourceReadQuestion::explaining(&cause, &self.scope.target.engine()))
-                .map_or(EpisodeQuestion::Unsupported, EpisodeQuestion::Followup),
             _ => EpisodeQuestion::Observation,
         };
         ReadProgress { question, episode: self }
@@ -252,14 +247,20 @@ impl DiagnosticSignal {
         self.general_question() == GeneralQuestion::AboutThoseInvolved
     }
 
+    /// Whether its general question is the one about the request's own statement and work, which all engines share.
+    pub fn asks_about_its_work(&self) -> bool {
+        self.general_question() == GeneralQuestion::AboutTheRequest
+    }
+
     fn general_question(&self) -> GeneralQuestion {
         match self {
             Self::LockWait { .. } => GeneralQuestion::AboutThoseInvolved,
-            Self::Activity { condition: ActivityCondition::LongRunning, .. } => GeneralQuestion::AboutTheRequest,
-            Self::Engine(signal) => signal.general_question(),
-            Self::OriginalObservation { .. } | Self::Activity { .. } | Self::ClientResultOutput { .. } => {
-                GeneralQuestion::Nothing
+            // No poll has the statement of a request. Without it nobody knows whose result the client left.
+            Self::Activity { condition: ActivityCondition::LongRunning, .. } | Self::ClientResultOutput { .. } => {
+                GeneralQuestion::AboutTheRequest
             }
+            Self::Engine(signal) => signal.general_question(),
+            Self::OriginalObservation { .. } | Self::Activity { .. } => GeneralQuestion::Nothing,
         }
     }
 }
