@@ -221,14 +221,14 @@ impl Populations {
     }
     fn has_room(&self, source: &str) -> std::result::Result<(), Box<StateSourceCoverage>> {
         let left = Duration::from_millis(self.budget.total_timeout_ms.into()).saturating_sub(self.began.elapsed());
-        let stop = if self.too_slow || !leaves_time(&self.budget, left) {
-            CollectionStop::AfterSlowPart
-        } else if self.remaining == 0 {
-            CollectionStop::RowLimit
-        } else {
-            return Ok(());
-        };
-        Err(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)).into())
+        if self.too_slow || !leaves_time(&self.budget, left) {
+            return Err(slow_source::not_asked(source).into());
+        }
+        if self.remaining == 0 {
+            let stop = CollectionStop::RowLimit;
+            return Err(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)).into());
+        }
+        Ok(())
     }
     /// `goes_on` says whether the session is still the one that the statements of this source were sent to.
     fn record(

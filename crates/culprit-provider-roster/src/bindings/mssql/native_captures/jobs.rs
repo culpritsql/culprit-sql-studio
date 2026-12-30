@@ -215,7 +215,8 @@ fn record_source_receipt(
     assert_eq!(metrics.untracked_tasks, 0);
     assert!(!metrics.has_unconfirmed_work());
     assert_eq!(manifest.source_queries, EXPECTED_SOURCE_QUERIES);
-    assert_eq!(manifest.request.budget.max_queries, EXPECTED_SOURCE_QUERIES + 1);
+    // One more for the setup of the session, and one for its state after a statement that ran out of time.
+    assert_eq!(manifest.request.budget.max_queries, EXPECTED_SOURCE_QUERIES + 2);
     assert_eq!(manifest.request.budget.statement_timeout_ms, 1000);
     assert_eq!(manifest.request.budget.total_timeout_ms, 5000);
     assert!(read.observations.len() <= manifest.request.budget.max_snapshot_rows as usize);

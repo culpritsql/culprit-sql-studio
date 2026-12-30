@@ -29,6 +29,12 @@ pub fn gap(
     Some(StateSourceCoverage::unavailable(source.into(), failure, Some(CollectionStop::TimedOut)))
 }
 
+/// Where a server that was too slow once isn't asked for this source any more.
+pub fn not_asked(source: &str) -> StateSourceCoverage {
+    let stop = CollectionStop::AfterSlowPart;
+    StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -43,6 +49,9 @@ mod tests {
         assert_eq!((left.source.as_str(), left.records), ("runs", 0));
         assert_eq!((left.stopped, left.time_limit_ms), (Some(CollectionStop::TimedOut), Some(1_000)));
         assert_eq!(gap("runs", &late, limit, false), None, "nobody knows whose rows the others are");
+        let later = not_asked("aggregates");
+        assert!(later.is_valid(), "{later:?}");
+        assert_eq!((later.records, later.stopped), (0, Some(CollectionStop::AfterSlowPart)));
         for other in [
             Ok(MissingReason::Refused { code: ErrorCode::PermissionDenied }),
             Ok(MissingReason::LimitReached),

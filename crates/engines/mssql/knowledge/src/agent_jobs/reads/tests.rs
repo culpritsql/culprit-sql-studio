@@ -230,6 +230,39 @@ async fn permission_failure_of_one_native_family_preserves_other_facts_and_never
     assert_eq!(outcome.records, 0);
     assert!(read.observations.iter().any(|row| matches!(row.row, crate::agent_jobs::AgentRow::History(_))));
 }
+/// The history of a server with many jobs is long. The driver keeps its session after one statement that ran out of time,
+/// so what was read before it stays, and the server isn't asked for another list.
+#[tokio::test]
+async fn a_list_out_of_time_is_missing_and_those_before_it_stay() {
+    let lists = [MSSQL_AGENT_JOBS_SOURCE, MSSQL_AGENT_STEPS_SOURCE, MSSQL_AGENT_HISTORY_SOURCE];
+    for (late, source) in lists.into_iter().enumerate() {
+        let mut inputs = replies();
+        inputs[6 + late] = Err(ReadError::Stopped(CollectionStop::TimedOut));
+        inputs.drain(7 + late..9);
+        let budget = bounded_budget(&CollectionBudget::upper_limits());
+        let mut io =
+            FakeRead::new(inputs).with_binding(crate::session::scripted::Pinned).with_query_limit(budget.max_queries);
+        let read = capture(&mut io, ReadSubject::Connected, &budget, "fixture.invalid", 1433).await.unwrap();
+        let not_asked = 2 - late;
+        let by_the_driver = 1;
+        assert_eq!(
+            io.queries() as usize,
+            13 - not_asked + by_the_driver,
+            "{source}: the questions at the end are asked"
+        );
+        for (position, name) in lists.into_iter().enumerate() {
+            let one = read.sources.iter().find(|one| one.source == name).unwrap();
+            assert!(one.is_valid(), "{one:?}");
+            let expected = match position.cmp(&late) {
+                std::cmp::Ordering::Less => (1, None),
+                std::cmp::Ordering::Equal => (0, Some(CollectionStop::TimedOut)),
+                std::cmp::Ordering::Greater => (0, Some(CollectionStop::AfterSlowPart)),
+            };
+            assert_eq!((one.records, one.stopped), expected, "{name} without {source}");
+        }
+        assert_eq!(read.metadata.recheck, MssqlAgentMetadataRecheck::Unchanged);
+    }
+}
 /// A long list keeps the places of the others, and each says how many rows there are.
 #[tokio::test]
 async fn a_long_list_ends_with_its_own_places_and_says_how_many_rows_there_are() {
@@ -385,7 +418,8 @@ async fn native_system_object_ids_keep_their_signed_identity_and_incomplete_meta
 
 #[tokio::test]
 async fn both_instance_resource_checkpoints_fail_closed_without_dispatching_agent_payload_or_retrying() {
-    assert_eq!(bounded_budget(&CollectionBudget::upper_limits()).max_queries, 13);
+    // The whole read has 13 statements. The driver sends one more after one that ran out of time.
+    assert_eq!(bounded_budget(&CollectionBudget::upper_limits()).max_queries, 14);
     for index in [2usize, 4] {
         for stop in [
             CollectionStop::Pressure,
