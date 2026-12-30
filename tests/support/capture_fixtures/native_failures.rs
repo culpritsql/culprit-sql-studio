@@ -188,7 +188,7 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
         (
             row.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                crate::capture_fixtures::MssqlFact::MssqlExtendedEvent(Box::new(row)),
+                crate::capture_fixtures::MssqlFact::MssqlExtendedEvent(Box::new(row.into())),
             )),
         )
     };
