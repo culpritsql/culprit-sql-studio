@@ -175,15 +175,11 @@ impl Case {
         let answers: [(&str, &[&str]); 2] = [(SHOP, &self.asked), (STORE, &[PAGE, PAGE_WRITERS, GENERAL])];
         collector.polls_and_answers(POLLS, &answers, MOST_POLLS).await;
         collector.delivers_the_rest().await;
-        let set_aside = collector.log.quarantined.lock().unwrap().clone();
-        assert!(set_aside.is_empty(), "the archive refused {set_aside:?}");
         collector.archived_copies().await;
 
         let named = collector.log.missing_rights.lock().unwrap().clone().unwrap_or_default();
         assert_eq!(named.len(), usize::from(self.names_right.is_some()), "{named:?}");
         assert!(named.iter().zip(self.names_right).all(|(named, right)| named.contains(right)), "{named:?}");
-        let refused = collector.log.refused.lock().unwrap().clone();
-        assert!(refused.is_empty(), "a diagnosis or one of its questions failed: {refused:?}");
         let delivered = collector.delivered().await;
         let servers = collector.servers.lock().unwrap();
         let shop = &servers[SHOP];

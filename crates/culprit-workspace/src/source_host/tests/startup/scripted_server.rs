@@ -793,8 +793,14 @@ impl Collector {
         shard::during(&self.runtime, &self.config, &self.written_down(), script).await;
     }
 
+    /// Nothing may get lost on the way. The collector goes on without a step or an answer that breaks a rule, and without
+    /// a capture that the archive refuses, so nothing else would fail a simulation then.
     pub(super) async fn delivers_the_rest(&self) {
         shard::everything_is_delivered(&self.runtime, &self.config, &self.written_down()).await;
+        let refused = self.log.refused.lock().unwrap().clone();
+        assert!(refused.is_empty(), "a diagnosis or one of its questions failed: {refused:#?}");
+        let set_aside = self.log.quarantined.lock().unwrap().clone();
+        assert!(set_aside.is_empty(), "the archive refused {set_aside:#?}");
     }
 
     /// What `outbox status` tells of the queue.

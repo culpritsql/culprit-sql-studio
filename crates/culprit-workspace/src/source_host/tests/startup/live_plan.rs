@@ -201,8 +201,6 @@ async fn ten_slow_sessions() -> Seen {
     slow::becomes(Disk::default());
     collector.delivers_the_rest().await;
     let delivered = collector.delivered().await;
-    let refused = collector.log.refused.lock().unwrap().clone();
-    assert!(refused.is_empty(), "a diagnosis or one of its questions failed: {refused:?}");
     let last = last_revisions(&delivered, "shop");
     let says = |sentence: &str| last.iter().filter(|text| text.contains(sentence)).count();
     let servers = collector.servers.lock().unwrap();
