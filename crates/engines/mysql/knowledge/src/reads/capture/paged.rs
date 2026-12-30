@@ -152,9 +152,14 @@ impl Recipe {
     fn places(self, budget: &CollectionBudget) -> u32 {
         if self == Self::Statements { listed_within(budget) } else { budget.max_snapshot_rows }
     }
-    /// The most rows that the server sends for a list that doesn't choose its digests.
+    /// How many rows of a list that doesn't choose its digests are kept.
+    fn most_rows(self, budget: &CollectionBudget) -> usize {
+        let all = budget.max_snapshot_rows as usize;
+        if let Self::Operational(kind) = self { kind.most_rows().min(all) } else { all }
+    }
+    /// The most rows that the server sends for it. One more than is kept shows that there are more.
     fn row_limit(self, budget: &CollectionBudget) -> usize {
-        let saved = budget.max_snapshot_rows as usize + 1;
+        let saved = self.most_rows(budget) + 1;
         if let Self::Catalog(kind) = self { kind.native_rows(saved) } else { saved }
     }
     fn list_in_parts(self) -> Option<native::catalog::Kind> {
@@ -311,6 +316,10 @@ const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
     ..CollectionBudget::upper_limits()
 };
 
+/// For what is no long list: the counters of a server, its channels, and the statements that ran most.
+const ORDINARY_LIMIT: CollectionBudget =
+    CollectionBudget { statement_timeout_ms: 1000, total_timeout_ms: 5_000, ..CollectionBudget::ordinary_read() };
+
 fn list_limits(budget: &CollectionBudget) -> ListLimits {
     ListLimits {
         statement: statement_limit(budget),
@@ -323,6 +332,15 @@ fn list_limits(budget: &CollectionBudget) -> ListLimits {
 
 pub(super) fn catalog_budget(requested: &CollectionBudget) -> CollectionBudget {
     requested.intersection(&CATALOG_LIMIT)
+}
+
+/// One statement answers for all columns, so it may run as long as the collector lets a statement run.
+pub(super) fn sequences_budget(requested: &CollectionBudget) -> CollectionBudget {
+    requested.intersection(&CollectionBudget { statement_timeout_ms: 1500, ..CATALOG_LIMIT })
+}
+
+pub(super) fn ordinary_budget(requested: &CollectionBudget) -> CollectionBudget {
+    requested.intersection(&ORDINARY_LIMIT)
 }
 
 impl PagedRead {

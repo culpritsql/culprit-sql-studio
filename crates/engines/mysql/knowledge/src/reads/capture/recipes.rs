@@ -72,9 +72,9 @@ reads! {
     "mysql.blocking", 5, Investigation, [ReadKind::Blocking], measured::EVERY, blocking::bounded_budget, rights::EVERY_SESSION, statements::blocking;
     "mysql.metadata-lock-context", 5, Investigation, [ReadKind::MetadataLocks], measured::EVERY, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
     "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], measured::EVERY, DeadlockHistory::budget, rights::PROCESS, statements::deadlocks;
-    "mysql.statement-counters", 3, Baseline, [Snapshot(StatementCounters)], measured::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
-    "mysql.operational", 7, Baseline, [Snapshot(Operational)], measured::NONE, CollectionBudget::clone, rights::COUNTERS, paged::statements::declared;
-    "mysql.replication", 2, Baseline, [Snapshot(Replication)], measured::NONE, CollectionBudget::clone, rights::REPLICATION, paged::statements::declared;
+    "mysql.statement-counters", 3, Baseline, [Snapshot(StatementCounters)], measured::NONE, paged::ordinary_budget, rights::INSTRUMENTS, paged::statements::declared;
+    "mysql.operational", 7, Baseline, [Snapshot(Operational)], measured::NONE, paged::ordinary_budget, rights::COUNTERS, paged::statements::declared;
+    "mysql.replication", 2, Baseline, [Snapshot(Replication)], measured::NONE, paged::ordinary_budget, rights::REPLICATION, paged::statements::declared;
     "mysql.settings", 2, Baseline, [Snapshot(Settings)], measured::EVERY, settings_profile::bounded_budget, rights::OPEN, paged::statements::declared;
     "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], measured::NONE, NativeFailures::budget, rights::INSTRUMENTS, statements::error_log;
     "mysql.runtime-distributions", 1, Investigation, [ReadKind::RuntimeDistributions], measured::NONE, RuntimeDistributions::budget, rights::INSTRUMENTS, statements::runtime_distributions;
@@ -96,7 +96,7 @@ reads! {
     "mysql.triggers", 1, Investigation, [Snapshot(Catalog(Kind::Triggers))], measured::NONE, CollectionBudget::clone, rights::TRIGGERS, paged::statements::declared;
     "mysql.partitions", 1, Investigation, [Snapshot(Catalog(Kind::Partitions))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
     "mysql.statistics", 2, Investigation, [Snapshot(Catalog(Kind::Statistics))] or [Snapshot(Catalog(Kind::Histograms))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
-    "mysql.sequences", 1, Baseline, [Snapshot(Catalog(Kind::Sequences))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.sequences", 1, Baseline, [Snapshot(Catalog(Kind::Sequences))], measured::NONE, paged::sequences_budget, rights::TABLES, paged::statements::declared;
 }
 
 impl ReadDeclaration {

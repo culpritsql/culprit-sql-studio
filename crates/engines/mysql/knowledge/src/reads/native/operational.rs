@@ -104,6 +104,11 @@ impl Kind {
             _ => vec![Way::Usual],
         }
     }
+    /// Two of the lists have a row for each file or table. Both fit into one answer beside everything else, and the server
+    /// sends those first that took the most time.
+    pub fn most_rows(self) -> usize {
+        if matches!(self, Self::Files | Self::Tables) { 4_000 } else { usize::MAX }
+    }
     pub fn database_scoped(self) -> bool {
         matches!(self, Self::Tables)
     }

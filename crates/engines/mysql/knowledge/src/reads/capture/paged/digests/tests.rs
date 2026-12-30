@@ -329,6 +329,26 @@ fn a_full_table_says_how_many_calls_it_has_missed_since_the_read_before() {
     assert_eq!(calls(&read(&mut server, third.memory.as_ref())), (3, None), "a lower number is from another time");
 }
 
+/// MySQL keeps 10,000 statements at most by default. Half of them are listed, and the sums are those of all.
+#[test]
+fn a_table_of_the_default_size_lacks_nothing_until_a_statement_finds_no_place_in_it() {
+    let budget = super::super::ordinary_budget(&CollectionBudget::upper_limits());
+    let mut server = Server::with(10_000);
+    let meta = metadata(&server);
+    let layout = layout();
+    let opened = DigestRead::open(&mut server, Recipe::Statements, &meta, &layout, &budget, None);
+    let mut read = complete(opened).unwrap();
+    assert!(matches!(read.list(), DigestList::Above(_)));
+    let rows: Vec<_> = (5_000..10_000).map(|digest| server.row(digest)).collect();
+    assert_eq!(read.row_limit() as usize, rows.len());
+    read.count(&rows).unwrap();
+    let mut closing = complete(layout.overview(&mut server, "shop")).unwrap();
+    assert_eq!((closing.statements, read.part(&closing)), (10_000, None));
+    closing.calls_without_entry = 1;
+    let calls = CallsWithoutEntry { calls: 1, since_read_before: None };
+    assert_eq!(read.part(&closing), Some(SourcePart::FullList { calls, costliest: None }));
+}
+
 #[test]
 fn a_server_that_cannot_rank_lists_the_longest_ones_and_says_that_it_is_a_part() {
     let mut server = Server::with(12);

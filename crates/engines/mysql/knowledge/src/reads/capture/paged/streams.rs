@@ -120,10 +120,17 @@ impl Source {
     }
 
     /// The rows of one of the server's own counters or lists.
-    fn operational(&mut self, rows: &[Rec], meta: &Metadata) -> Result<Vec<MysqlSnapshotRow>> {
+    fn operational(
+        &mut self,
+        rows: &[Rec],
+        meta: &Metadata,
+        budget: &CollectionBudget,
+    ) -> Result<Vec<MysqlSnapshotRow>> {
         let Recipe::Operational(kind) = self.recipe else { return Err(native::invalid()) };
         let (server, mut saved) = (&meta.connection, Vec::with_capacity(rows.len()));
-        for row in rows {
+        // `self.rows` counts these as well.
+        let too_many = self.rows.saturating_sub(self.recipe.most_rows(budget)).min(rows.len());
+        for row in &rows[..rows.len() - too_many] {
             let (set, left_out) =
                 kind.answer(row, &server.database_name, server.flavor, meta.member.as_ref(), self.way)?;
             saved.extend(set.map(MysqlSnapshotRow::Operational));
@@ -145,13 +152,16 @@ impl Source {
         true
     }
 
-    /// What the list of a catalog lacks.
+    /// What the list lacks.
     fn part(&self, budget: &CollectionBudget) -> Option<SourcePart> {
         match (&self.list, self.recipe) {
             (Some(list), _) => list.part(),
             (None, Recipe::Catalog(_)) => {
                 let is_cut = self.rows >= self.recipe.row_limit(budget);
                 self.unopened.part(is_cut.then_some(SourcePart::FirstRows { of: None }))
+            }
+            (None, Recipe::Operational(_)) => {
+                (self.rows > self.recipe.most_rows(budget)).then_some(SourcePart::FirstRows { of: None })
             }
             (None, _) => None,
         }
@@ -348,7 +358,7 @@ impl PagedRead {
                 read.counters(&rows, last, layout, database)?
             }
             Recipe::Catalog(_) => source.objects(rows, last, database, &self.budget)?,
-            Recipe::Operational(_) => source.operational(&rows, meta)?,
+            Recipe::Operational(_) => source.operational(&rows, meta, &self.budget)?,
             _ => rows.iter().map(|row| recipe.decode(row, meta, &self.budget, grammar)).collect::<Result<_>>()?,
         };
         let complete_scope = self.streams.as_ref().is_some_and(|streams| streams.shows_every_row(recipe));
@@ -707,6 +717,38 @@ mod tests {
         (streams, meta)
     }
 
+    /// A server with many tables has as many files. Without a limit of its own, the first of the two lists would take every
+    /// place that an answer has, and the read would end before the other.
+    #[test]
+    fn a_long_list_of_files_leaves_room_for_the_tables_and_says_that_it_was_cut() {
+        let budget = super::super::ordinary_budget(&CollectionBudget::upper_limits());
+        let most = Operational::Files.most_rows();
+        assert_eq!(most, Operational::Tables.most_rows());
+        assert!(2 * most + 1_500 < budget.max_snapshot_rows as usize, "the counters and the waits need places too");
+        let file = |at: usize| {
+            let numbers = ["read_count", "read_ps", "read_bytes", "write_count", "write_ps", "write_bytes"];
+            Rec::from_values(vec![
+                ("file_name", format!("./shop/t_{at}.ibd").as_str().into()),
+                ("event_name", "wait/io/file/innodb/innodb_data_file".into()),
+            ])
+            .with_fields(&numbers.map(|name| (name, 1u64.into())))
+        };
+        for (sent, lacks) in [(most, None), (most + 1, Some(SourcePart::FirstRows { of: None }))] {
+            let (mut streams, meta) = asked(Flavor::Mysql, "8.4.0", Operational::Files, true);
+            let source = streams.active().unwrap();
+            assert_eq!(source.recipe.row_limit(&budget), most + 1);
+            let (mut kept, rows) = (0, (0..sent).map(file).collect::<Vec<_>>());
+            for batch in rows.chunks(250) {
+                source.rows += batch.len();
+                kept += source.operational(batch, &meta, &budget).unwrap().len();
+            }
+            assert_eq!(kept, most);
+            assert!(streams.finish(Ok(()), TOOK, &budget).unwrap());
+            let [SnapshotScope::Available { part, .. }] = &streams.scopes[..] else { panic!("the list is there") };
+            assert_eq!(*part, lacks);
+        }
+    }
+
     /// Without `performance_schema`, the process list has the sessions, but it shows a login without PROCESS only its own.
     #[test]
     fn the_connections_are_asked_for_without_performance_schema_if_it_is_off_or_refused() {
@@ -734,7 +776,7 @@ mod tests {
             [Rec::from_values(vec![("id", crate::reads::session::Value::Null), ("row_waits_now", 1_000u64.into())])];
         let left_out = |flavor, version| {
             let (mut streams, meta) = asked(flavor, version, Operational::ReadViews, true);
-            assert!(streams.active().unwrap().operational(&queue, &meta).unwrap().is_empty());
+            assert!(streams.active().unwrap().operational(&queue, &meta, &budget()).unwrap().is_empty());
             let is_over = streams.finish(Ok(()), TOOK, &budget()).unwrap();
             (streams, meta, is_over)
         };
@@ -746,7 +788,7 @@ mod tests {
         assert!(!is_over);
         assert!(streams.begin(&budget()).unwrap().is_some_and(|source| source.way == Way::StatusText));
         let text = [Rec::from_values(vec![("Status", "LIST OF TRANSACTIONS FOR EACH SESSION:".into())])];
-        assert!(streams.active().unwrap().operational(&text, &meta).unwrap().is_empty());
+        assert!(streams.active().unwrap().operational(&text, &meta, &budget()).unwrap().is_empty());
         assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
         assert!(matches!(&streams.scopes[..], [SnapshotScope::Available { complete: true, .. }]));
     }

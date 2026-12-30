@@ -258,7 +258,7 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
 }
 
 #[test]
-fn a_read_without_limits_of_its_own_keeps_a_larger_budget() {
+fn a_read_that_only_an_operator_schedules_keeps_a_larger_budget() {
     let defaults = CollectionBudget::default();
     let larger = CollectionBudget {
         max_snapshot_rows: defaults.max_snapshot_rows + 1,
@@ -268,7 +268,7 @@ fn a_read_without_limits_of_its_own_keeps_a_larger_budget() {
         ..defaults
     };
     larger.validate().unwrap();
-    for id in ["mysql.operational", "mysql.statement-counters"] {
+    for id in ["mysql.cleanup", "mysql.statement-definitions"] {
         let registration = declarations().into_iter().find(|recipe| recipe.id == id).unwrap();
         let mut request = request(&registration);
         request.budget = larger.clone();
