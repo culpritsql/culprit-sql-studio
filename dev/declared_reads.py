@@ -2,11 +2,13 @@
 """Check every engine's table of reads without a compiler.
 
     python3 -B dev/declared_reads.py
+    python3 -B dev/declared_reads.py --rows  # only whether the table has each read
 
-Each read of the table needs a test in its own module or in the folder of that module, because the test that plays every
-recording knows nothing about what this one read decides. A module called `reads` belongs to the one that it's in. And
-nothing that a read has to say about itself may get a default. Then the compiler asks every new read for it: what is
-masked, who may see it, how long it's valid, what it costs, which rights it needs and what happens without them.
+Each read that declares itself needs a row in the table, or no host would ever open it. It also needs a test in its own
+module or in the folder of that module, because the test that plays every recording knows nothing about what this one read
+decides. A module called `reads` belongs to the one that it's in. And nothing that a read has to say about itself may get a
+default. Then the compiler asks every new read for it: what is masked, who may see it, how long it's valid, what it costs,
+which rights it needs and what happens without them.
 """
 from pathlib import Path
 import re
@@ -20,6 +22,8 @@ ENGINES = Path("crates/engines")
 TABLES = "*/knowledge/src/reads/declaration.rs"
 # `Dataset = form read => Fact(row)`, or the same without a form, a dataset or a fact.
 ROW = re.compile(r"^\s*(?:\w+\s*=\s*(?:\w+ )?)?crate::([\w:]+)::(\w+)\s*(?:=>|;)", re.MULTILINE)
+# The trait with the recipe of a read. Each engine has its own.
+RECIPE = re.compile(r"\bpub trait (\w+)[^{]*\{[^}]*\bconst RECIPE\b")
 TEST = re.compile(r"#\[(?:tokio::)?test\b")
 # What a read and its rows say about themselves on every engine. The types beside them are in the folder of each table.
 SHARED = [Path("crates/culprit-protocol/src") / name for name in ("declared_reads.rs", "declared_reads/rows.rs")]
@@ -54,6 +58,20 @@ def without_tests(root):
     return problems
 
 
+def outside_the_table(root):
+    """Reads that say everything about themselves, and that nobody can open."""
+    problems = []
+    for knowledge in tables(root):
+        listed, declaration = reads(root, knowledge), knowledge / "reads/declaration.rs"
+        if not (trait := RECIPE.search(code_of(root / declaration))):
+            raise ValueError(f"{declaration}: found no trait with a RECIPE")
+        declares = re.compile(rf"\bimpl {trait[1]} for (\w+)")
+        for path in sorted((root / knowledge).rglob("*.rs")):
+            declared = (read[1] for read in declares.finditer(code_of(path)))
+            problems += [f"{read}: {knowledge}/reads.rs has no row for it" for read in declared if read not in listed]
+    return problems
+
+
 def with_defaults(root):
     problems = []
     own = (path for folder in tables(root) for path in sorted((root / folder / "reads").glob("*.rs")))
@@ -69,9 +87,10 @@ def with_defaults(root):
 
 
 def main():
-    if problems := without_tests(ROOT) + with_defaults(ROOT):
+    rules = [outside_the_table] if sys.argv[1:] == ["--rows"] else [outside_the_table, without_tests, with_defaults]
+    if problems := [problem for rule in rules for problem in rule(ROOT)]:
         sys.exit("\n".join(problems))
-    print(f"{sum(len(reads(ROOT, table)) for table in tables(ROOT))} reads in the tables, each with tests of its own")
+    print(f"{sum(len(reads(ROOT, table)) for table in tables(ROOT))} reads in the tables")
 
 
 if __name__ == "__main__":

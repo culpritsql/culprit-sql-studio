@@ -39,6 +39,7 @@ FAST = {
     "source catalogs": (*PYTHON, "dev/check-source-catalog.py"),
     "dependency page": (*PYTHON, "dev/dependency_page.py", "--check"),
     "table of reads": (*PYTHON, "dev/declared_reads.py"),
+    "rows of the table": (*PYTHON, "dev/declared_reads.py", "--rows"),
 }
 
 

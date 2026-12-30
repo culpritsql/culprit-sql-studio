@@ -2,7 +2,7 @@
 # When a step no longer fits the code, move it. When adding a read needs one more edit, add a step.
 # `read.rs` is a complete example. Its evidence holds SQL, so it also declares what is masked and where the text is.
 what = "a captured SQLite read"
-guards = ["table of reads"]
+guards = ["table of reads", "rows of the table"]
 builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-sqlite-knowledge", "--lib", "--no-deps", "--", "-D", "warnings"]
 owner = "crates/engines/sqlite/"
 # What exists when the work stops halfway: the engine has the read, but the table doesn't name it.
