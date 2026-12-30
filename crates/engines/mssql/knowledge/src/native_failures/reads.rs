@@ -66,7 +66,7 @@ impl DeclaredRecipe for NativeFailures {
         sql: DeclaredSql {
             admission: Admission::State(&[Owner::InstanceEpoch]),
             statements: |_, _| {
-                let events = system_health_events_sql(false);
+                let events = system_health_events_sql();
                 Ok(vec![SYSTEM_HEALTH_CONFIGURATION.to_owned(), newest_events_sql(), events])
             },
         },
@@ -237,29 +237,10 @@ SELECT (SELECT COUNT(*) FROM @events) AS found,@first AS path,CONVERT(varchar(40
 /// order the newest could be the ones that don't fit. A table with a key keeps them in that order, because a sort waits
 /// for query memory: 1.6 MB here, and 35 MB of tempdb for all of 5,000 errors. SQL Server finds nothing when it compares
 /// `timestamp_utc` itself, but compares the result of DATEADD.
-///
-/// A read that goes on after a buffer keeps the order of the files instead, so that it can go on once more.
-pub fn system_health_events_sql(has_watermark: bool) -> String {
-    let text = |largest: &str| {
-        format!(
-            "DATALENGTH(x.event_data) AS event_bytes,CASE WHEN DATALENGTH(x.event_data)<={largest} THEN x.event_data END AS event_xml"
-        )
-    };
-    if has_watermark {
-        let text = text("@P2");
-        return format!(
-            r#"SELECT TOP (@P1) /* culprit */
- x.file_name,x.file_offset,
- CONVERT(varchar(40),CAST(x.timestamp_utc AS datetime2(7)),127)+'Z' AS timestamp_utc,
- {text}
-FROM sys.fn_xe_file_target_read_file(@P3,NULL,@P4,@P5) x
-WHERE x.object_name IN (N'error_reported',N'attention',N'xml_deadlock_report')
-OPTION(MAXDOP 1)"#
-        );
-    }
+pub fn system_health_events_sql() -> String {
     let after =
         "f.path,NULL,CASE WHEN f.path=@P4 AND @P5>=0 THEN f.path END,CASE WHEN f.path=@P4 AND @P5>=0 THEN @P5 END";
-    let (events, text) = (named_events("file_name,file_offset,timestamp_utc,event_data", after), text("@P7"));
+    let events = named_events("file_name,file_offset,timestamp_utc,event_data", after);
     format!(
         r#"DECLARE /* culprit */ {FILES}
 DECLARE @every bigint=9223372036854775807;
@@ -267,7 +248,7 @@ DECLARE @found TABLE(timestamp_utc datetime2(7) NOT NULL,event int IDENTITY,file
  event_bytes bigint,event_xml nvarchar(max),PRIMARY KEY(timestamp_utc,event));
 INSERT @found(timestamp_utc,file_name,file_offset,event_bytes,event_xml) SELECT TOP (@every)
  x.timestamp_utc,x.file_name,x.file_offset,
- {text}
+ DATALENGTH(x.event_data) AS event_bytes,CASE WHEN DATALENGTH(x.event_data)<=@P7 THEN x.event_data END AS event_xml
 FROM @files f CROSS APPLY({events}) x
 WHERE f.path>=@P4 AND (@P6=N'' OR DATEADD(nanosecond,0,x.timestamp_utc)>=CONVERT(datetime2(7),@P6))
 OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
@@ -302,20 +283,10 @@ OPTION(MAXDOP 1)"#;
 
 pub const PLATFORM_EDITION: &str = "SELECT /* culprit */ CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition";
 
-/// Exact buffer-level checkpoint for `sys.fn_xe_file_target_read_file`. `file_offset` identifies a buffer that
-/// can hold multiple events; `initial_offset` resumes after that entire buffer.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct XelBufferWatermark {
-    pub file_name: String,
-    pub file_offset: i64,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct XelEventBatch {
     pub observations: Vec<MssqlExtendedEventObservation>,
-    pub completed_watermark: Option<XelBufferWatermark>,
     pub truncated: bool,
-    pub partial_buffer: bool,
     pub has_row_gap: bool,
     pub complete_scope: bool,
     pub unread: Option<UnreadLog>,
@@ -449,39 +420,17 @@ impl SystemHealthEventTarget {
             SqlParameter::Text(optional_text(border, "oldest")?.unwrap_or_default()),
             SqlParameter::Integer(MAX_EVENT_XML_BYTES),
         ]);
-        let rows = io.query(&system_health_events_sql(false), parameters, most).await.map_err(source_error)?;
+        let rows = io.query(&system_health_events_sql(), parameters, most).await.map_err(source_error)?;
         Ok((rows, unread))
     }
 
-    pub async fn read_incremental<R: SqlServerSession>(
-        &self,
-        io: &mut R,
-        watermark: Option<&XelBufferWatermark>,
-        limit: usize,
-    ) -> Result<XelEventBatch> {
+    /// The newest failures, of which it keeps at most `limit`.
+    pub async fn failures<R: SqlServerSession>(&self, io: &mut R, limit: usize) -> Result<XelEventBatch> {
         let limit = limit.min(MAX_EVENT_ROWS);
         if limit == 0 {
             return Err(CollectionStop::RowLimit.error());
         }
-        if let Some(watermark) = watermark
-            && (watermark.file_name.is_empty() || watermark.file_offset < 0)
-        {
-            return Err(invalid_data());
-        }
-        let (rows, mut unread) = match watermark {
-            Some(watermark) => {
-                let parameters = vec![
-                    SqlParameter::Integer((limit + 1) as i64),
-                    SqlParameter::Integer(MAX_EVENT_XML_BYTES),
-                    SqlParameter::Text(self.pattern.clone()),
-                    SqlParameter::Text(watermark.file_name.clone()),
-                    SqlParameter::Integer(watermark.file_offset),
-                ];
-                let sql = system_health_events_sql(true);
-                (io.query(&sql, parameters, limit + 1).await.map_err(source_error)?, None)
-            }
-            None => self.newest(io, limit + 1).await?,
-        };
+        let (rows, mut unread) = self.newest(io, limit + 1).await?;
         let mut rows = rows
             .into_iter()
             .map(|row| {
@@ -489,30 +438,16 @@ impl SystemHealthEventTarget {
                 if file_name.is_empty() || file_offset < 0 {
                     return Err(invalid_data());
                 }
-                let at = canonical_time(&text(&row, "timestamp_utc")?)?;
-                Ok((XelBufferWatermark { file_name, file_offset }, at, row))
+                Ok(((file_name, file_offset), canonical_time(&text(&row, "timestamp_utc")?)?, row))
             })
             .collect::<Result<Vec<_>>>()?;
         // The newest events come first here, and the one too many is the oldest.
-        if watermark.is_none() {
-            rows.sort_by(|(left, left_at, _), (right, right_at, _)| (right, right_at).cmp(&(left, left_at)));
+        rows.sort_by(|(left, left_at, _), (right, right_at, _)| (right, right_at).cmp(&(left, left_at)));
+        let left_out = !rows.split_off(rows.len().min(limit)).is_empty();
+        rows.reverse();
+        if left_out {
+            unread = rows.first().map(|(_, time, _)| UnreadLog::Before { time: time.clone() });
         }
-        let left_out = rows.split_off(rows.len().min(limit)).into_iter().next().map(|(buffer, ..)| buffer);
-        if watermark.is_none() {
-            rows.reverse();
-            if left_out.is_some() {
-                unread = rows.first().map(|(_, time, _)| UnreadLog::Before { time: time.clone() });
-            }
-        }
-        let truncated = left_out.is_some() || unread.is_some();
-        let partial_buffer = rows.iter().any(|(buffer, ..)| Some(buffer) == left_out.as_ref());
-        let completed_watermark = rows
-            .iter()
-            .rev()
-            .map(|(buffer, ..)| buffer)
-            .find(|buffer| Some(*buffer) != left_out.as_ref())
-            .or(watermark)
-            .cloned();
 
         let mut observations = Vec::new();
         let mut has_row_gap = false;
@@ -535,17 +470,9 @@ impl SystemHealthEventTarget {
                 None => has_row_gap = true,
             }
         }
-        let complete_scope =
-            !truncated && !partial_buffer && !has_row_gap && watermark.is_none() && self.covers_unfiltered_event_set();
-        Ok(XelEventBatch {
-            observations,
-            completed_watermark,
-            truncated,
-            partial_buffer,
-            has_row_gap,
-            complete_scope,
-            unread,
-        })
+        let truncated = unread.is_some();
+        let complete_scope = !truncated && !has_row_gap && self.covers_unfiltered_event_set();
+        Ok(XelEventBatch { observations, truncated, has_row_gap, complete_scope, unread })
     }
 }
 
@@ -616,7 +543,7 @@ impl crate::session::FrozenDeclaration for Capture {
                 if ObservationBounds::new(&at, target.observed_at()).is_none() {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                let batch = target.read_incremental(io, None, self.limit).await?;
+                let batch = target.failures(io, self.limit).await?;
                 let epoch = target.capture_epoch(&instance)?;
                 let frame = ExtendedEventsFrame {
                     partition: SourcePartition::InstanceLocal {
@@ -814,7 +741,7 @@ pub async fn collect_staged<R: SqlServerSession>(
         return Err(unsupported());
     }
     let before_target = SystemHealthEventTarget::read(io).await?;
-    let batch = before_target.read_incremental(io, None, MAX_EVENT_ROWS).await?;
+    let batch = before_target.failures(io, MAX_EVENT_ROWS).await?;
     let after_target = SystemHealthEventTarget::read(io).await?;
     let (after_instance, observed_until) = instance::read(io).await?;
     if before_instance != after_instance

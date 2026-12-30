@@ -17,61 +17,43 @@ fn attention_xml(at: &str, sql: &str) -> String {
 }
 
 #[tokio::test]
-async fn same_buffer_file_offset_and_identical_events_stay_distinct_and_mid_buffer_caps_hold_back_watermarks() {
+async fn identical_events_of_one_buffer_stay_distinct_and_a_filtered_session_is_never_complete() {
     let config = sys_health_config();
     let at = "2026-10-11T12:00:00.1234567Z";
     let identical = attention_xml(at, "SELECT 'secret-literal' WHERE order_id = 42");
-    let fatal = error_xml("2026-10-11T12:00:00.2234567Z", 701, 17, false);
-    let file_a = "/var/opt/mssql/log/system_health_0_100.xel";
+    let file = "/var/opt/mssql/log/system_health_0_100.xel";
+    let error = |time: &str, number, severity| xel_row(file, 1024, time, &error_xml(time, number, severity, false));
     let rows = vec![
-        xel_row(file_a, 512, at, &identical),
-        xel_row(file_a, 512, at, &identical),
-        xel_row(file_a, 1024, "2026-10-11T12:00:00.2234567Z", &fatal),
-        xel_row(
-            file_a,
-            1024,
-            "2026-10-11T12:00:00.3234567Z",
-            &error_xml("2026-10-11T12:00:00.3234567Z", 1222, 16, false),
-        ),
+        xel_row(file, 512, at, &identical),
+        xel_row(file, 512, at, &identical),
+        error("2026-10-11T12:00:00.2234567Z", 701, 17),
+        error("2026-10-11T12:00:00.3234567Z", 1222, 16),
     ];
+    let read = async |limit| {
+        let replies = vec![Ok(vec![config.clone()]), Ok(vec![newest_events(4)]), Ok(rows.clone())];
+        let mut io = FakeRead::new(replies);
+        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
+        let batch = target.failures(&mut io, limit).await.unwrap();
+        assert!(io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
+        batch
+    };
+    let whole = read(10).await;
+    assert_eq!(whole.observations.len(), 4);
+    assert_ne!(whole.observations[0].position, whole.observations[1].position);
+    let attention = MssqlExtendedEventKind::Attention { native_duration: Some("2500000".into()) };
+    assert!(whole.observations[..2].iter().all(|event| event.kind == attention));
+    assert!(!serde_json::to_string(&whole.observations).unwrap().contains("secret-literal"));
+    assert!(whole.complete_scope && !whole.truncated && !whole.has_row_gap);
 
-    // Limit = 3 cuts right inside buffer offset 1024 (row 2 and row 3 share offset 1024).
-    let mut io = FakeRead::new(vec![Ok(vec![config.clone()]), Ok(rows.clone())]);
-    let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-    let before = XelBufferWatermark { file_name: file_a.into(), file_offset: 0 };
-    let mid_buffer = target.read_incremental(&mut io, Some(&before), 3).await.unwrap();
-    assert_eq!(mid_buffer.observations.len(), 3);
-    assert_ne!(mid_buffer.observations[0].position, mid_buffer.observations[1].position);
-    assert_eq!(
-        mid_buffer.observations[0].kind,
-        MssqlExtendedEventKind::Attention { native_duration: Some("2500000".into()) }
-    );
-    assert_eq!(mid_buffer.observations[1].kind, mid_buffer.observations[0].kind);
-    assert!(!serde_json::to_string(&mid_buffer.observations).unwrap().contains("secret-literal"));
-    assert!(mid_buffer.truncated);
-    assert!(mid_buffer.partial_buffer, "cap occurred mid-buffer at offset 1024");
-    assert!(!mid_buffer.complete_scope, "mid-buffer cap must retain partial coverage");
-    assert_eq!(
-        mid_buffer.completed_watermark,
-        Some(XelBufferWatermark { file_name: file_a.into(), file_offset: 512 }),
-        "never advance initial_offset to buffer 1024 before all of buffer 1024 has been read"
-    );
-    assert!(!io.calls[1].sql.contains("ORDER BY"), "a read that goes on needs the order of the files");
-    assert!(io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
-
-    // Complete read of all 4 rows advances watermark to 1024 and marks unfiltered full event set complete.
-    let mut io_full = FakeRead::new(vec![Ok(vec![newest_events(4)]), Ok(rows)]);
-    let complete = target.read_incremental(&mut io_full, None, 10).await.unwrap();
-    assert_eq!(complete.observations.len(), 4);
-    assert!(!complete.truncated && !complete.partial_buffer && !complete.has_row_gap);
-    assert!(complete.complete_scope);
-    assert_eq!(complete.completed_watermark, Some(XelBufferWatermark { file_name: file_a.into(), file_offset: 1024 }));
+    let cut = read(3).await;
+    assert_eq!(cut.observations.len(), 3);
+    assert!(cut.truncated && !cut.complete_scope, "a read that left out an event has only a part");
 
     // Predicated session (default system_health behavior) stays partial even when every returned row is read.
     let predicated_config = replace(&config, &[("has_event_predicate", Val::Int(1))]);
     let mut io_pred = FakeRead::new(vec![Ok(vec![predicated_config]), Ok(vec![newest_events(0)])]);
     let predicated_target = SystemHealthEventTarget::read(&mut io_pred).await.unwrap();
-    let empty_predicated = predicated_target.read_incremental(&mut io_pred, None, 10).await.unwrap();
+    let empty_predicated = predicated_target.failures(&mut io_pred, 10).await.unwrap();
     assert!(!empty_predicated.complete_scope, "filtered system_health must never claim complete absence");
 }
 
@@ -82,26 +64,21 @@ async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
         let at = format!("2026-10-11T12:00:0{second}.0000000Z");
         xel_row(file, offset, &at, &error_xml(&at, 701, 17, false))
     };
-    let buffer = |file_offset| Some(XelBufferWatermark { file_name: file.into(), file_offset });
     // The server sends the newest that fit, in any order: here three events in the buffer 1024 and two in the buffer 512.
     let events = [row(512, 1), row(512, 2), row(1024, 3), row(1024, 4), row(1024, 5)];
-    for (limit, seconds, truncated, partial_buffer, watermark) in [
-        (2, vec![4, 5], true, true, None),
-        (3, vec![3, 4, 5], true, false, buffer(1024)),
-        (4, vec![2, 3, 4, 5], true, true, buffer(1024)),
-        (5, vec![1, 2, 3, 4, 5], false, false, buffer(1024)),
-    ] {
+    for (limit, seconds, truncated) in
+        [(2, vec![4, 5], true), (3, vec![3, 4, 5], true), (4, vec![2, 3, 4, 5], true), (5, vec![1, 2, 3, 4, 5], false)]
+    {
         let mut sent = events[events.len().saturating_sub(limit + 1)..].to_vec();
         sent.rotate_left(1);
         let border = newest_events(events.len() as i64);
         let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent)]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.read_incremental(&mut io, None, limit).await.unwrap();
+        let batch = target.failures(&mut io, limit).await.unwrap();
         let kept: Vec<_> = batch.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
         let expected: Vec<_> = seconds.iter().map(|second| format!("2026-10-11T12:00:0{second}.0000000Z")).collect();
         assert_eq!(kept, expected, "{limit}");
-        assert_eq!((batch.truncated, batch.partial_buffer), (truncated, partial_buffer), "{limit}");
-        assert_eq!((batch.complete_scope, batch.completed_watermark), (!truncated, watermark), "{limit}");
+        assert_eq!((batch.truncated, batch.complete_scope), (truncated, !truncated), "{limit}");
     }
 }
 
@@ -134,7 +111,7 @@ async fn a_flooded_server_gives_its_newest_failures_and_says_how_far_back_they_g
         let sent = vec![event.clone(); events];
         let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent)]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.read_incremental(&mut io, None, 1).await.unwrap();
+        let batch = target.failures(&mut io, 1).await.unwrap();
         assert_eq!(batch.unread, unread);
         assert_eq!(batch.observations.len(), events.min(1));
         assert_eq!((batch.truncated, batch.complete_scope), (unread.is_some(), unread.is_none()));
@@ -152,13 +129,13 @@ async fn a_flooded_server_gives_its_newest_failures_and_says_how_far_back_they_g
     let unknown = replace(&newest_events(0), &[("unread_file", Val::Text("/log/system_health_*.xel".into()))]);
     let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![unknown])]);
     let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-    let error = target.read_incremental(&mut io, None, 1).await.err().unwrap();
+    let error = target.failures(&mut io, 1).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
 }
 
 #[test]
 fn each_kind_of_failure_is_asked_for_by_its_own_name() {
-    let (times, texts) = (newest_events_sql(), system_health_events_sql(false));
+    let (times, texts) = (newest_events_sql(), system_health_events_sql());
     assert!(times.contains("CHOOSE(@kind,N'error_reported',N'attention',N'xml_deadlock_report')"), "{times}");
     assert!(times.contains("WHERE object_name=@name"), "{times}");
     for name in ["error_reported", "attention", "xml_deadlock_report"] {
@@ -178,7 +155,7 @@ fn each_kind_of_failure_is_asked_for_by_its_own_name() {
 
 #[test]
 fn the_newest_events_are_found_without_query_memory() {
-    let (times, texts) = (newest_events_sql(), system_health_events_sql(false));
+    let (times, texts) = (newest_events_sql(), system_health_events_sql());
     // Events of the same millisecond can be more than fit, and then the newest must stay. The key has them in that order.
     assert!(texts.contains("PRIMARY KEY(timestamp_utc,event)"), "{texts}");
     assert!(texts.ends_with("FROM @found f ORDER BY f.timestamp_utc DESC OPTION(MAXDOP 1)"), "{texts}");
@@ -202,7 +179,7 @@ async fn the_files_of_a_new_server_are_found_by_their_bare_name() {
         let config = replace(&sys_health_config(), &[("file_path", Val::Text(configured.into()))]);
         let mut io = FakeRead::new(vec![Ok(vec![config]), Ok(vec![newest_events(0)])]);
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        target.read_incremental(&mut io, None, 3).await.unwrap();
+        target.failures(&mut io, 3).await.unwrap();
         let [_, SqlParameter::Text(sent_folder), SqlParameter::Text(sent_pattern)] = io.calls[1].parameters.as_slice()
         else {
             panic!("{:?}", io.calls[1].parameters)
