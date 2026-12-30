@@ -4,7 +4,7 @@ use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSampl
 use crate::row::{NativeRow, RowError, boolean, integer, invalid_data, only, optional_integer, text};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::error::{ExpectedValue, FoundValue, RefusedAnswer};
-use culprit_model::{Coverage, Result};
+use culprit_model::{Coverage, Result, coverage::HiddenRows};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 pub mod authority;
@@ -50,8 +50,8 @@ async fn read_for_scope<R: SqlServerSession>(
     local_only: bool,
 ) -> Result<(selection::Part, Option<String>)> {
     let limit = limit.min(MAX_REPLICAS);
-    let (sql, decode): (String, Decode) = match selection {
-        Selection::GeoLinks => (GEO.into(), geo_link),
+    let (sql, decode, hidden): (String, Decode, Option<HiddenRows>) = match selection {
+        Selection::GeoLinks => (GEO.into(), geo_link, None),
         Selection::Hyperscale | Selection::AzureLocalState => return Err(invalid_data()), // Requires the independent held Context.
         Selection::AvailabilityGroup => {
             let layout = match native::read(reader, LAYOUT, 1).await? {
@@ -86,6 +86,7 @@ async fn read_for_scope<R: SqlServerSession>(
             (
                 if local_only { availability_sql_for_scope(columns, true) } else { availability_sql(columns) },
                 availability_replica,
+                hidden_names(layout)?,
             )
         }
     };
@@ -104,7 +105,19 @@ async fn read_for_scope<R: SqlServerSession>(
     let mut unread = Vec::new();
     let facts = crate::row::decode_rows(&rows, &mut unread, decode)?;
     admit(&facts)?;
-    Ok((selection::Part::observed(selection, facts, unread), at))
+    let has_every_name = facts.iter().all(OwnedSample::names_observed);
+    let part = selection::Part::observed(selection, facts, unread);
+    Ok((part.without_names(hidden.filter(|_| !has_every_name)), at))
+}
+
+/// Why the two catalog views can leave out a group or a replica. They refuse nothing.
+fn hidden_names(layout: &NativeRow) -> Result<Option<HiddenRows>> {
+    let right = crate::rights::EVERY_OBJECT_OF_THE_SERVER;
+    Ok(match crate::row::optional_boolean(layout, "names_visible")? {
+        Some(true) => None,
+        Some(false) => Some(HiddenRows::Lacks(right)),
+        None => Some(HiddenRows::NotKnown(right)),
+    })
 }
 
 /// Each value can stand in its column, and no two rows are about the same member.
@@ -121,7 +134,7 @@ fn admit(facts: &[OwnedSample]) -> Result<()> {
 pub async fn local_secondary<R: SqlServerSession>(
     reader: &mut R,
     owner: &crate::local_source::Context,
-) -> Result<(AvailabilityReplicaSample, String)> {
+) -> Result<(AvailabilityReplicaSample, String, Option<HiddenRows>)> {
     owner.require_server()?;
     if !crate::replication::permits_local_recovery(
         owner.activity.edition,
@@ -132,9 +145,9 @@ pub async fn local_secondary<R: SqlServerSession>(
         return Err(CollectionStop::SourceUnavailable.error());
     }
     let (part, at) = read_for_scope(reader, owner.activity.edition, Selection::AvailabilityGroup, 1, true).await?;
-    let row = match part {
-        selection::Part::Observed { mut facts, .. } if facts.len() == 1 => match facts.remove(0) {
-            OwnedSample::Availability(row) => row,
+    let (row, hidden) = match part {
+        selection::Part::Observed { mut facts, hidden, .. } if facts.len() == 1 => match facts.remove(0) {
+            OwnedSample::Availability(row) => (row, hidden),
             _ => return Err(invalid_data()),
         },
         selection::Part::Unavailable { error, .. } => return Err(error),
@@ -150,7 +163,7 @@ pub async fn local_secondary<R: SqlServerSession>(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok((*row, at.ok_or_else(invalid_data)?))
+    Ok((*row, at.ok_or_else(invalid_data)?, hidden))
 }
 
 #[cfg(test)]

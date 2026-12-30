@@ -53,7 +53,7 @@ impl HeldRequest for RecoveryRequest {
             generation: reader.connection_generation(),
             profile: self.profile.clone(),
         };
-        Ok((RecoveryCapture { read, unread_counts: reader.unread_of_record() }, proof))
+        Ok((RecoveryCapture { read, unread_counts: reader.unread_of_record(), hidden: reader.hidden }, proof))
     }
 }
 

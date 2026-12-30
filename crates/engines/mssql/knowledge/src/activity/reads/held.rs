@@ -36,7 +36,7 @@ use crate::sql_parameter::SqlParameter;
 
 use crate::activity::MssqlActivityPoint;
 use crate::statement_texts::{StatementText, StatementTexts, WantedText, statement_texts};
-use culprit_model::coverage::{QueryMemoryGap, UnreadCount};
+use culprit_model::coverage::{HiddenRows, QueryMemoryGap, UnreadCount};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::activity::{
@@ -275,6 +275,8 @@ pub struct ActivityReader<R> {
     observed: bool,
     /// The columns whose number was out of range, for a read that keeps all its rows in one record.
     unread: Vec<String>,
+    /// What the login may not see of that record.
+    hidden: Option<HiddenRows>,
     request_page_server_read_capability: page_server_reads::Availability,
     /// Unknown before the source is read, and then the poll doesn't ask for them.
     statement_names: bool,
@@ -298,6 +300,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             port,
             observed: false,
             unread: Vec::new(),
+            hidden: None,
             request_page_server_read_capability: page_server_reads::Availability::Unknown,
             statement_names: false,
             census_scope: census_scope::CensusScope::Database,

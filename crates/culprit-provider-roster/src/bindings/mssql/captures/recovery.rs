@@ -17,13 +17,13 @@ fn bind_recovery_point(read: RecoveryRead, focus: &SourceReadFocus) -> Result<Ms
 }
 
 fn bind_recovery_read(captured: RecoveryCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let RecoveryCapture { read, unread_counts } = captured;
+    let RecoveryCapture { read, unread_counts, hidden } = captured;
     let focus = request.selection.captured_read(&read.context)?;
     let point = bind_recovery_point(read, focus)?;
     let (description, record) = culprit_core::telemetry::recovery_source_read(
         crate::mssql::MssqlFact::ReadableSecondaryRecovery(Box::new(point)),
         focus,
-        unread_counts,
+        |coverage| coverage.with_unread_counts(unread_counts).without_hidden(hidden),
     )?;
     if let Err(mismatch) = description.matches_request(request) {
         return Err(invalid().with_diagnostic_from(&mismatch));

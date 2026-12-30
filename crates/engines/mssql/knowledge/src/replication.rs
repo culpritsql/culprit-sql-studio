@@ -20,6 +20,7 @@ pub struct ReplicationFrame {
 pub const MSSQL_REPLICATION_STATE_SOURCE: &str = "replication-state";
 pub const MAX_REPLICAS: usize = 1024;
 pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int) AS hadr_enabled,
+ HAS_PERMS_BY_NAME(NULL,NULL,'VIEW ANY DEFINITION') AS names_visible,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns
  WHERE object_id=OBJECT_ID(N'sys.dm_hadr_database_replica_states') AND name=N'secondary_lag_seconds')
  THEN 1 ELSE 0 END AS lag_column,

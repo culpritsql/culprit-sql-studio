@@ -2,7 +2,10 @@
 use super::*;
 use crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
 use crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE;
-use culprit_model::{Error, ErrorCode, ErrorDetail, SourceFailure, StateSourceCoverage, coverage::UnreadCount};
+use culprit_model::{
+    Error, ErrorCode, ErrorDetail, SourceFailure, StateSourceCoverage,
+    coverage::{HiddenRows, UnreadCount},
+};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -22,6 +25,8 @@ pub enum Part {
         facts: Vec<OwnedSample>,
         /// The numbers that couldn't be read. Their rows are among the facts without them.
         unread: Vec<UnreadCount>,
+        /// Why the names of some groups or replicas are missing.
+        hidden: Option<HiddenRows>,
         complete: bool,
         limited: bool,
     },
@@ -36,7 +41,21 @@ pub enum Part {
 
 impl Part {
     pub(super) fn observed(selection: Selection, facts: Vec<OwnedSample>, unread: Vec<UnreadCount>) -> Self {
-        Self::Observed { selection, complete: scope_complete(selection, &facts), facts, unread, limited: false }
+        Self::Observed {
+            selection,
+            complete: scope_complete(selection, &facts),
+            facts,
+            unread,
+            hidden: None,
+            limited: false,
+        }
+    }
+
+    pub(super) fn without_names(mut self, names: Option<HiddenRows>) -> Self {
+        if let Self::Observed { hidden, .. } = &mut self {
+            *hidden = names;
+        }
+        self
     }
 
     /// An answer that can't be used costs only the family that gave it. Its statement has completed, so the session
@@ -115,7 +134,7 @@ impl SelectedRead {
         let mut sources = Vec::new();
         for part in self.parts {
             match part {
-                Part::Observed { selection, facts, unread, complete, limited } => {
+                Part::Observed { selection, facts, unread, hidden, complete, limited } => {
                     let source = selection.source();
                     let (qualified, qualification_error) = match &authority {
                         ReadAuthority::Collector => (true, None),
@@ -125,7 +144,8 @@ impl SelectedRead {
                     };
                     let mut coverage =
                         StateSourceCoverage::observed(source.into(), facts.len() as u32, complete && qualified)
-                            .with_unread_counts(unread);
+                            .with_unread_counts(unread)
+                            .without_hidden(hidden);
                     if limited {
                         coverage.stopped = Some(CollectionStop::RowLimit);
                     }

@@ -71,7 +71,10 @@ pub async fn read_with_authority(
     admit(&facts)?;
     let limited = facts.len() > limit;
     facts.truncate(limit);
-    Ok((Part::Observed { selection: Selection::Hyperscale, facts, unread, complete: false, limited }, Some(at)))
+    Ok((
+        Part::Observed { selection: Selection::Hyperscale, facts, unread, hidden: None, complete: false, limited },
+        Some(at),
+    ))
 }
 fn unavailable(error: Error) -> (Part, Option<String>) {
     (Part::Unavailable { selection: Selection::Hyperscale, error }, None)

@@ -1,4 +1,4 @@
-use crate::reads::{Answers, WITHOUT_RIGHT};
+use crate::reads::{Answers, Hidden, WITHOUT_RIGHT};
 use crate::replication::reads::{native, selection};
 use crate::replication::samples::OwnedSample;
 use crate::row::{NativeRow, Val, replace};
@@ -17,6 +17,7 @@ pub fn observed(part: selection::Part) -> Vec<OwnedSample> {
 pub fn layout(enabled: Val, lag: i64) -> NativeRow {
     NativeRow::of(&[
         ("hadr_enabled", enabled),
+        ("names_visible", Val::Int(1)),
         ("lag_column", Val::Int(lag)),
         ("primary_column", Val::Int(1)),
         ("distributed_column", Val::Int(1)),
@@ -127,6 +128,15 @@ pub fn availability() -> NativeRow {
     ])
 }
 
+/// What a login gets that may not see the group and the replica in the catalog.
+pub fn without_names(row: &NativeRow) -> NativeRow {
+    let columns = super::capture::FROM_THE_CATALOG.iter().map(|hidden| match hidden {
+        Hidden::Column(name) => (*name, Val::Null),
+        _ => unreachable!("the catalog only leaves columns empty"),
+    });
+    replace(row, &columns.collect::<Vec<_>>())
+}
+
 pub fn primary() -> NativeRow {
     replace(
         &availability(),
@@ -167,8 +177,15 @@ pub fn recorded() -> Vec<Answers> {
     let newest = layout(Val::Int(1), 1);
     let columns = newest.columns().filter(|(name, _)| name.ends_with("_column")).map(|(name, _)| (name, Val::Int(0)));
     let oldest = replace(&newest, &columns.collect::<Vec<_>>());
-    let of = |layout| -> Answers {
+    let of = |layout: NativeRow| -> Answers {
+        const NO_NAMES: &str = crate::rights::EVERY_OBJECT_OF_THE_SERVER;
+        let unnamed = replace(&layout, &[("names_visible", Val::Int(0))]);
         vec![
+            (&[WITHOUT_RIGHT, NO_NAMES, "AS hadr_enabled"], vec![unnamed]),
+            (
+                &[WITHOUT_RIGHT, NO_NAMES, "FROM sys.dm_hadr_database_replica_states"],
+                vec![without_names(&primary()), without_names(&availability())],
+            ),
             (&["AS hadr_enabled"], vec![layout]),
             (&["FROM sys.dm_hadr_database_replica_states"], vec![primary(), availability()]),
             (&["FROM sys.dm_geo_replication_link_status"], vec![geo()]),

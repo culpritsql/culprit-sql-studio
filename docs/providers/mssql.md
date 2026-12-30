@@ -63,7 +63,7 @@ GRANT VIEW DEFINITION TO [culprit_reader];
 
 - **`VIEW ANY DATABASE`** shows a login the names of all databases on a SQL Server, and `public` has it by default. The performance counters of one database need it, because they go by its name and Culprit compares that with the names of the others. If somebody took this right away, only these counters are missing, and Culprit names the right.
 
-- **`VIEW ANY DEFINITION`** is optional. With it a login also sees how full tempdb's log is and, on SQL Server 2022 and later, what tempdb keeps of its own metadata in memory. Without it only these two are missing, and Culprit names this right. SQL Server also accepts `VIEW DEFINITION` in tempdb, but every start of the server makes tempdb anew, and the right is gone then.
+- **`VIEW ANY DEFINITION`** is optional. With it a login also sees how full tempdb's log is and, on SQL Server 2022 and later, what tempdb keeps of its own metadata in memory. On a server with availability groups it also shows the names and the settings of each group and replica, which `sys.availability_groups` and `sys.availability_replicas` leave out otherwise. How far each replica is behind is there without it. Culprit names this right for whatever is missing. SQL Server also accepts `VIEW DEFINITION` in tempdb, but every start of the server makes tempdb anew, and the right is gone then.
 
 - **SQL Server 2017–2019**: Replace the `PERFORMANCE STATE` grants above with `GRANT VIEW SERVER STATE TO [culprit_reader];` in `master` and `GRANT VIEW DATABASE STATE TO [culprit_reader];` in the target database.
 - **Azure SQL Database**: Grant `VIEW DATABASE STATE` and `SHOWPLAN` inside the target user database. `VIEW DATABASE PERFORMANCE STATE` alone isn't enough for the collector's activity poll.

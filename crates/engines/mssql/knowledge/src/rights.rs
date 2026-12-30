@@ -103,6 +103,9 @@ pub const EVERY_OBJECT_OF_THE_SERVER: &str = "VIEW ANY DEFINITION";
 /// The audits of the server and their specifications. Azure SQL Database keeps its setting outside the database.
 pub const AUDITS: &[DeclaredRight] =
     &[DeclaredRight::on_platforms(EVERY_OBJECT_OF_THE_SERVER, &[SINCE_2022, BEFORE_2022, MANAGED_INSTANCE])];
+/// The names and the settings of an availability group and its replicas. Without this right only their state is there.
+/// Microsoft's pages describe SQL Server, and a managed instance has the same views.
+pub const AVAILABILITY_NAMES: &[DeclaredRight] = AUDITS;
 /// The limits that a workload group has for tempdb. Only SQL Server 2025 has them.
 pub const WORKLOAD_GROUP_LIMITS: &[DeclaredRight] =
     &[DeclaredRight::on_platforms(EVERY_OBJECT_OF_THE_SERVER, &[SINCE_2022])];

@@ -8,11 +8,15 @@ use crate::{
     local_source::Detail,
     platform::ENGINE_EDITION_ENTERPRISE,
     reads::{
-        Cost, DeclaredRecipe, NestedTexts, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
+        Cost, DeclaredRecipe, Lacking, NestedTexts, OwnRead, PartWithRights, ReadId, ReadRow, Recipe, Repeats, Shared,
+        Texts, WithoutRights,
     },
     replication::{
         LAYOUT, availability_sql_for_scope,
-        reads::{capture::ALL_AVAILABILITY_COLUMNS, native::guarded_sql},
+        reads::{
+            capture::{ALL_AVAILABILITY_COLUMNS, FROM_THE_CATALOG},
+            native::guarded_sql,
+        },
         recovery::MssqlRecoveryEndpoint,
     },
     request_work::execution_profile::ExecutionFocusRedaction,
@@ -33,13 +37,23 @@ pub struct ReadableSecondaryRecovery;
 impl DeclaredRecipe for ReadableSecondaryRecovery {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.readable-secondary-recovery"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[ENGINE_EDITION_ENTERPRISE],
         rights: rights::BOXED_STATE,
         without_rights: WithoutRights::Refused,
-        parts: &[],
+        parts: &[PartWithRights {
+            rights: rights::AVAILABILITY_NAMES,
+            hides: FROM_THE_CATALOG,
+            lacks: &[
+                Lacking::Field("native_name"),
+                Lacking::Field("mode"),
+                Lacking::Field("native_mode"),
+                Lacking::Field("group"),
+                Lacking::Field("replica"),
+            ],
+        }],
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,

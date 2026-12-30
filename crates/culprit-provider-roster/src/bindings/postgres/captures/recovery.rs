@@ -12,7 +12,7 @@ pub fn bind_postgres_recovery(read: RecoveryRead, request: &CollectionRequest) -
     };
     let original = focus.readable_secondary_request().ok_or_else(|| CollectionStop::InvalidPage.error())?;
     let point = PostgresFact::ReadableSecondaryRecovery(Box::new(read.bind_original(original)?));
-    let (description, record) = recovery_source_read(point, focus, Vec::new())?;
+    let (description, record) = recovery_source_read(point, focus, |coverage| coverage)?;
     if let Err(mismatch) = description.matches_request(request) {
         return Err(CollectionStop::InvalidPage.error().with_diagnostic_from(&mismatch));
     }

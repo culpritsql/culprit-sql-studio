@@ -153,7 +153,14 @@ async fn bounded_topology_uses_one_lookahead_and_keeps_a_row_limit_without_compl
     assert!(!complete);
     assert_eq!(reader.calls[1].limit, 65);
     let (_, coverage) = crate::replication::reads::selection::SelectedRead {
-        parts: vec![Part::Observed { selection: Selection::Hyperscale, facts, unread: vec![], limited, complete }],
+        parts: vec![Part::Observed {
+            selection: Selection::Hyperscale,
+            facts,
+            unread: vec![],
+            hidden: None,
+            limited,
+            complete,
+        }],
     }
     .into_records(true, None);
     assert_eq!(coverage[0].records, 64);

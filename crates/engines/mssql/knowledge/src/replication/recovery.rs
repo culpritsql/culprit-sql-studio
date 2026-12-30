@@ -103,10 +103,12 @@ impl MssqlRecoveryEndpoint {
 
 pub type RecoveryRead = SecondaryRecoveryPoint<NativeRequestOrigin, MssqlRecoveryEndpoint>;
 
-/// The answer to a question about the replay of a readable secondary, with the numbers that it lacks.
+/// The answer to a question about the replay of a readable secondary, with the numbers that it lacks and why the names of
+/// the group and the replica are missing.
 pub struct RecoveryCapture {
     pub read: RecoveryRead,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+    pub hidden: Option<culprit_model::coverage::HiddenRows>,
 }
 
 impl RecoveryEndpoint for MssqlRecoveryEndpoint {

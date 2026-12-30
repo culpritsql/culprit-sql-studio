@@ -79,6 +79,7 @@ fn selected(at: &str) -> NativeRow {
 fn ag_layout() -> NativeRow {
     NativeRow::of(&[
         ("hadr_enabled", Val::Int(1)),
+        ("names_visible", Val::Int(1)),
         ("lag_column", Val::Int(1)),
         ("primary_column", Val::Int(1)),
         ("distributed_column", Val::Int(1)),

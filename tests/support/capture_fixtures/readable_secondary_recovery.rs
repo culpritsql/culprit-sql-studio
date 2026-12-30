@@ -381,7 +381,7 @@ pub fn readable_secondary_result(
                 },
             )),
             focus,
-            Vec::new(),
+            |coverage| coverage,
         )
         .unwrap()
     } else {
@@ -398,7 +398,7 @@ pub fn readable_secondary_result(
                 after: Some(Box::new(mssql_endpoint(original, true, case))),
             })),
             focus,
-            Vec::new(),
+            |coverage| coverage,
         )
         .unwrap()
     };

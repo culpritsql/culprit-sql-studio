@@ -7,10 +7,7 @@ use crate::{
     NativeRecoveryConflict,
     facts::{EngineFact, ask},
 };
-use culprit_model::{
-    coverage::{StateSourceCoverage, UnreadCount},
-    error_detail::CollectionStop,
-};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_protocol::secondary_recovery::RecoveryWindow;
 
 pub type ReadableSecondaryRecoveryReport =
@@ -54,7 +51,7 @@ impl CollectionDescription {
 pub fn recovery_source_read(
     point: impl Into<EngineFact>,
     focus: &SourceReadFocus,
-    unread_counts: Vec<UnreadCount>,
+    with_gaps: impl FnOnce(StateSourceCoverage) -> StateSourceCoverage,
 ) -> Result<(CollectionDescription, TelemetryRecord)> {
     let fact = point.into();
     let window = fact.recovery_window().ok_or_else(|| CollectionStop::InvalidPage.error())?;
@@ -64,7 +61,7 @@ pub fn recovery_source_read(
     let context = window.context();
     let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.to_owned();
     // Selected endpoints are not an exhaustive process population or an absence/recovery verdict.
-    let coverage = StateSourceCoverage::observed(source.clone(), 1, false).with_unread_counts(unread_counts);
+    let coverage = with_gaps(StateSourceCoverage::observed(source.clone(), 1, false));
     let description =
         focus.snapshot_description(SourceReadQuestion::ReadableSecondaryRecovery, context.clone(), coverage)?;
     if !description.matches_recovery(&window) {

@@ -4,8 +4,8 @@ use crate::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
 use crate::row::{decode_row, integer, optional_count, optional_counter, optional_text, text};
 use crate::session::ReadError;
 use crate::sql_parameter::SqlParameter;
-use culprit_model::NativeActivityIdentity;
 use culprit_model::time::canonical_time;
+use culprit_model::{NativeActivityIdentity, coverage::HiddenRows};
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 pub async fn read<R: SqlServerSession>(
     reader: &mut R,
@@ -13,8 +13,10 @@ pub async fn read<R: SqlServerSession>(
     original: &NativeActivityIdentity,
     limit: usize,
     unread: &mut Vec<String>,
+    hidden: &mut Option<HiddenRows>,
 ) -> Result<Box<MssqlRecoveryEndpoint>> {
-    let (replica, replica_at) = Box::pin(crate::replication::reads::local_secondary(reader, owner)).await?;
+    let (replica, replica_at, names) = Box::pin(crate::replication::reads::local_secondary(reader, owner)).await?;
+    *hidden = hidden.or(names);
     let limit = limit.min(MAX_BLOCKING_PARTICIPANTS as usize);
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());

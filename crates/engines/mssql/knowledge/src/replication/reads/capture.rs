@@ -4,7 +4,9 @@ use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::local_source::Detail;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{
+    Cost, DeclaredRecipe, Hidden, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+};
 use crate::replication::ReplicationFrame;
 use crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
 use crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE;
@@ -28,13 +30,24 @@ pub struct Replication;
 impl DeclaredRecipe for Replication {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.replication"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: &[],
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
-        parts: &[],
+        parts: &[PartWithRights {
+            rights: rights::AVAILABILITY_NAMES,
+            hides: FROM_THE_CATALOG,
+            lacks: &[
+                Lacking::RowsOf(sources::AVAILABILITY_GROUP_STATE.name),
+                Lacking::Field("native_name"),
+                Lacking::Field("mode"),
+                Lacking::Field("native_mode"),
+                Lacking::Field("group"),
+                Lacking::Field("replica"),
+            ],
+        }],
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::AsForEveryEngine,
@@ -50,6 +63,43 @@ impl DeclaredRecipe for Replication {
         super::fixture::recorded()
     }
 }
+
+/// What comes from the two catalog views. The rest comes from the state views, which want another right.
+pub(crate) const FROM_THE_CATALOG: &[Hidden] = &[
+    Hidden::Column("native_name"),
+    Hidden::Column("mode"),
+    Hidden::Column("native_mode"),
+    Hidden::Column("group_catalog_id"),
+    Hidden::Column("group_name"),
+    Hidden::Column("group_failure_condition_level"),
+    Hidden::Column("group_health_check_timeout_ms"),
+    Hidden::Column("group_automated_backup_preference"),
+    Hidden::Column("group_native_automated_backup_preference"),
+    Hidden::Column("group_is_distributed"),
+    Hidden::Column("group_is_basic"),
+    Hidden::Column("group_dtc_support"),
+    Hidden::Column("group_database_failover"),
+    Hidden::Column("group_cluster_type"),
+    Hidden::Column("group_native_cluster_type"),
+    Hidden::Column("group_required_secondaries"),
+    Hidden::Column("group_configuration_sequence"),
+    Hidden::Column("replica_catalog_id"),
+    Hidden::Column("replica_failover_mode"),
+    Hidden::Column("replica_native_failover_mode"),
+    Hidden::Column("replica_session_timeout_seconds"),
+    Hidden::Column("replica_primary_role_allow_connections"),
+    Hidden::Column("replica_native_primary_role_allow_connections"),
+    Hidden::Column("replica_secondary_role_allow_connections"),
+    Hidden::Column("replica_native_secondary_role_allow_connections"),
+    Hidden::Column("replica_seeding_mode"),
+    Hidden::Column("replica_native_seeding_mode"),
+    Hidden::Column("replica_endpoint_url"),
+    Hidden::Column("replica_read_only_routing_url"),
+    Hidden::Column("replica_read_write_routing_url"),
+    Hidden::Column("replica_backup_priority"),
+    Hidden::Column("replica_created_without_offset"),
+    Hidden::Column("replica_modified_without_offset"),
+];
 
 /// Each platform has its own sources, and a capture names only those.
 impl OwnRead for Replication {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::replication::reads::fixture::{availability, geo, layout, primary, unavailable};
+use crate::replication::reads::fixture::{availability, geo, layout, primary, unavailable, without_names};
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, SqlServerSession};
@@ -169,4 +169,33 @@ async fn the_second_native_family_has_only_the_original_remaining_row_allowance(
     read_selected(&mut second, 8, 3).await.unwrap();
     assert_eq!(second.calls[1].limit, 4);
     assert_eq!(second.calls[2].limit, 3, "two remaining rows plus one overflow witness");
+}
+
+/// Both catalog views leave out what the login may not see and say nothing. The state views still answer.
+#[tokio::test]
+async fn names_that_the_login_may_not_see_leave_every_replica_there_and_the_gap_names_the_right() {
+    let rows = || vec![without_names(&primary()), without_names(&availability())];
+    for (answer, missing, unproven) in [
+        (Val::Int(0), Some(vec!["VIEW ANY DEFINITION"]), None),
+        (Val::Null, None, Some("VIEW ANY DEFINITION")),
+        // The login may see them, so something else is wrong, for example the cluster.
+        (Val::Int(1), None, None),
+    ] {
+        let layout = replace(&layout(Val::Int(1), 1), &[("names_visible", answer.clone())]);
+        let mut reader = FakeRead::new(vec![Ok(vec![layout]), Ok(rows())]);
+        let (records, coverage) = read_selected(&mut reader, 3, 10).await.unwrap().into_records(true, None);
+        assert_eq!(records.len(), 2);
+        let [source] = coverage.as_slice() else { panic!("one source") };
+        assert_eq!((source.state, source.complete_scope), (SourceState::Partial, false));
+        let named = source.missing_right.as_ref().map(|missing| match missing {
+            culprit_model::coverage::MissingRight::Named { rights } => rights.iter().map(String::as_str).collect(),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!((named, source.unproven_right.as_deref()), (missing, unproven), "{answer:?}");
+    }
+    // With all names nothing is missing, whatever the login may do.
+    let layout = replace(&layout(Val::Int(1), 1), &[("names_visible", Val::Int(0))]);
+    let mut reader = FakeRead::new(vec![Ok(vec![layout]), Ok(vec![primary(), availability()])]);
+    let (_, coverage) = read_selected(&mut reader, 3, 10).await.unwrap().into_records(true, None);
+    assert!(coverage[0].complete_scope && coverage[0].missing_right.is_none());
 }

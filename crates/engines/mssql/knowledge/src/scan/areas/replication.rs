@@ -103,9 +103,12 @@ pub async fn collect_from<R: SqlServerSession>(
                     .extend(record_application_result(&mut coverage, rows));
                 coverage.unread_counts(&crate::sources::REPLICATION, &source.unread_counts);
                 if !source.complete_scope && source.state != culprit_model::SourceState::Unavailable {
+                    let hidden = source.missing_right.as_ref().and_then(|_| source.missing_rows_message());
                     coverage.partial(
                         &crate::sources::REPLICATION,
-                        culprit_model::message!("provider.mssql.replication.visibility_partial"),
+                        hidden.unwrap_or_else(|| {
+                            culprit_model::message!("provider.mssql.replication.visibility_partial")
+                        }),
                     );
                 }
             }

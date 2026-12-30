@@ -290,6 +290,10 @@ fn row<'a>(capture: &'a CollectionDescription, record: &'a TelemetryRecord) -> R
             let EngineFact::Mssql(fact) = state.fact() else { panic!("another engine has the row {record:?}") };
             Row { source: Some(&state.source), key: state.key(), fact: Some(fact), kept_as: KeptAs::State }
         }
+        TelemetryRecord::Replication(replica) => {
+            let key = format!("{:?}", record.native_identity());
+            Row { source: Some(&replica.source), key, fact: None, kept_as: KeptAs::Sample }
+        }
         // Counters, histories and other rows that every engine has. No right changes their name, so the whole native key
         // counts, which is also the one in an export.
         other => {
