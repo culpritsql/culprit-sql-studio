@@ -207,7 +207,7 @@ class WhatTheScriptPutThere(unittest.TestCase):
 
     def test_each_read_has_to_show_something_at_every_size_and_stage(self):
         for size in mysql.SIZES.values():
-            for stage in ("cold", "before", "quiet", "read_only", *mysql.BUSY, "waits_for_a_change", "open_transactions", "stalled", "open_case", "after_one_left"):
+            for stage in ("cold", "before", "quiet", "read_only", *mysql.BUSY, "waits_for_a_change", "open_transactions", "stopped_clients", "stalled", "open_case", "after_one_left"):
                 read_cost.expect_something(EVERY_READ, mysql.planted(size, stage))
 
     def test_a_session_that_waits_and_the_one_it_waits_for_are_told_apart(self):
@@ -217,8 +217,8 @@ class WhatTheScriptPutThere(unittest.TestCase):
         holder, waiting, worker = session(20, False, "30000"), [session(number, True, "20000") for number in range(21, 25)], session(30, False, "3")
         there = mysql.planted(size, "beside")["mysql.activity"]
         self.assertEqual([mysql.planted(size, stage)["mysql.activity"][0].least for stage in ("before", "quiet")], [0, 20], "the others come after the first look")
-        self.assertEqual([one.seen([*idle, holder, *waiting]) for one in there], [25, 4, 4, 1, 20, 0])
-        self.assertEqual([one.least for one in there], [25, 4, 1, 1, 0, 0])
+        self.assertEqual([one.seen([*idle, holder, *waiting]) for one in there], [25, 4, 4, 1, 20, 0, 0])
+        self.assertEqual([one.least for one in there], [25, 4, 1, 1, 0, 0, 0])
         lost = lambda records, **part: read_cost.hidden(there, {"sources": [{"source": "mysql-current-activity", "state": "collected", "records": 99, **part}]}, records)
         self.assertEqual(lost([*idle, holder, *waiting]), [])
         self.assertEqual(len(lost([*idle, worker, *waiting])), 1, "nobody sees who has the row")
@@ -232,6 +232,50 @@ class WhatTheScriptPutThere(unittest.TestCase):
         self.assertEqual(lost([*crowd, long, left_open], **cut), [])
         self.assertEqual(len(lost([*crowd, left_open], **cut)), 1, "a thousand open transactions hide a long statement")
         self.assertEqual(len(lost([*crowd, long], **cut)), 1, "they hide who left a transaction open")
+
+    def test_a_client_that_takes_no_rows_counts_only_with_its_application_and_its_rows(self):
+        def session(number, state, application, sent):
+            return {"stream": "activity-observations", "data": {"key": {"session": {"id": str(number)}}, "waiting_on_lock": None, "transaction_age_ms": None, "idle": False,
+                                                                "wait": state and {"native_type": state}, "client": {"application": application}, "request_counters": {"rows_sent": sent}}}
+        there = mysql.planted(mysql.SIZES["small"], "stopped_clients")["mysql.activity"][-1]
+        self.assertEqual((there.least, mysql.planted(mysql.SIZES["small"], "quiet")["mysql.activity"][-1].least), (mysql.STOPPED_CLIENTS, 0))
+        self.assertEqual(mysql.planted(mysql.SIZES["large"], "stopped_clients")["mysql.activity"][0].least, 25, "the others use another database")
+        self.assertEqual(there.seen([session(1, "Sending to client", "mysql", "7"), session(2, "Writing to net", "mariadb", "0")]), 2)
+        self.assertEqual(there.seen([session(1, "Sending to client", None, "7"), session(2, "Writing to net", "mariadb", None), session(3, None, "mysql", "7")]), 0)
+
+    def test_whoever_connects_reads_its_number_behind_the_version(self):
+        greeting = lambda kind, version, number: bytes([80, 0, 0, 0, kind]) + version + b"\0" + number.to_bytes(4, "little") + b"salt\0"
+        self.assertEqual(mysql.session_number(greeting(10, b"8.4.13", 70_000)), 70_000)
+        self.assertEqual(mysql.session_number(greeting(10, b"5.5.5-11.8.9-MariaDB", 256)), 256)
+        for refused in (b"", greeting(255, b"\x10\x04Too many connections", 1)):
+            with self.assertRaisesRegex(ValueError, "didn't greet"):
+                mysql.session_number(refused)
+
+    def test_others_who_connect_and_leave_are_timed_and_a_failure_is_no_number(self):
+        others = mysql.Newcomers(server())
+        others.greeted, others.gone = [1.0, 2.0, 60.25], [3.0, 4.0, 5.0]
+        self.assertEqual(others.took(), {"times": 3, "until_greeted_ms": {"median": 2.0, "worst": 60.25}, "until_gone_ms": {"median": 4.0, "worst": 5.0}})
+        others.failed = OSError("refused")
+        with self.assertRaisesRegex(RuntimeError, "refused"):
+            others.took()
+        with self.assertRaisesRegex(RuntimeError, "nobody else"):
+            mysql.Newcomers(server()).took()
+
+    def test_the_server_has_a_place_for_everybody_who_is_there_at_once(self):
+        for name, size in mysql.SIZES.items():
+            most = max(size["sessions"] + size["waiting"], size.get("others", 0) + mysql.STOPPED_CLIENTS)
+            self.assertLess(most + 20, size["connections"], name)
+            self.assertEqual("others" in size, "reads" not in size, f"{name}: every size that measures the poll has them")
+
+    def test_the_limit_of_the_server_comes_back_when_the_stopped_clients_are_gone(self):
+        one, sent = server(), []
+        with patch.object(one, "sql", side_effect=lambda text, *_: sent.append(text) or "60\n"), patch.object(one, "wait_for"), patch.object(one, "end_sessions") as ended, \
+                patch.object(subprocess, "Popen") as started, patch.object(subprocess, "run", return_value=done()) as pipes:
+            with mysql.StoppedClients(one, 3):
+                self.assertEqual(started.call_args.args[0][-1].count("takes_nothing"), 3)
+        ended.assert_called_once()
+        self.assertIn("kill", pipes.call_args.args[0][-1])
+        self.assertEqual([text for text in sent if text.startswith("SET")], [f"SET GLOBAL net_write_timeout = {limit};" for limit in (86400, 60)])
 
     def test_whoever_has_the_connections_or_holds_up_the_purge_is_expected_by_the_login(self):
         row = lambda source, login, surely: {"stream": "operational-samples", "data": {"source": source, "body": {"kind": "counters", "data": {"properties": {"login": login, "surely": surely}}}}}

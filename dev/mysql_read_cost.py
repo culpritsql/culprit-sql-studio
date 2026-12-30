@@ -22,8 +22,10 @@ from pathlib import Path
 import re
 import secrets
 import socket
+import statistics
 import subprocess
 import sys
+import threading
 import time
 from xml.etree import ElementTree
 
@@ -53,10 +55,10 @@ CATALOGS = ("mysql.tables", "mysql.indexes", "mysql.sequences")
 # options of the server, and for its reads only. MariaDB is one member of a Galera cluster there and has a pool of threads, and MySQL is
 # one of three members of a group.
 SIZES = {
-    "small": dict(tables=100, digests=500, places=10000, sessions=20, waiting=4, connections=151, channels=2, log=200, memory_gb=4, answers=True),
-    "medium": dict(tables=2000, digests=9000, places=10000, sessions=200, waiting=40, connections=500, channels=6, log=5000, memory_gb=4),
-    "large": dict(tables=10000, digests=45000, places=50000, sessions=1000, waiting=200, connections=1500, channels=30, log=30000, memory_gb=8),
-    "sequences": dict(tables=20000, digests=500, places=10000, sessions=20, waiting=4, connections=151, channels=0, log=200, memory_gb=4),
+    "small": dict(tables=100, digests=500, places=10000, sessions=20, others=100, waiting=4, connections=151, channels=2, log=200, memory_gb=4, answers=True),
+    "medium": dict(tables=2000, digests=9000, places=10000, sessions=200, others=1000, waiting=40, connections=1500, channels=6, log=5000, memory_gb=4),
+    "large": dict(tables=10000, digests=45000, places=50000, sessions=1000, others=4000, waiting=200, connections=5500, channels=30, log=30000, memory_gb=8),
+    "sequences": dict(tables=20000, digests=500, places=10000, sessions=20, others=100, waiting=4, connections=151, channels=0, log=200, memory_gb=4),
     "cluster": dict(tables=100, digests=500, places=10000, sessions=1000, waiting=200, connections=1500, channels=0, log=200, memory_gb=8,
                     groups=128, product="mariadb", reads=OWN_READS["mariadb"], answers=True),
     "group": dict(tables=100, digests=500, places=10000, sessions=20, waiting=4, connections=151, channels=0, log=30000, memory_gb=4,
@@ -78,6 +80,14 @@ ONLY_ONCE = "MY-012899"
 # More than the ten new ones from which on an incident opens, and more than the tenth of an hour for a heavy statement.
 FAILED_RUNS, REFUSED = 12, 12
 HEAVY_RUNS, HEAVY_SECONDS = 8, 50
+# Each of them takes nothing.
+STOPPED_CLIENTS = 25
+# A poll only asks who waits for a client once a request has run for 50 seconds. Every poll after that asks.
+STOPPED_SECONDS = 52
+# Enough polls that somebody else connects while the server lists its sessions, and as long without a poll.
+POLLS_BESIDE_OTHERS, SECONDS_WITHOUT_POLLS = 20, 10
+# What MySQL and MariaDB call it while a statement sends its rows.
+SENDS_ROWS = ("Sending to client", "Writing to net")
 # The server may keep so many old row versions. It only looks for whoever keeps them when there are more.
 KEPT_VERSIONS = 100
 # Between the statements of a read, and as much as anybody needs of each answer.
@@ -109,17 +119,22 @@ def planted(size, stage):
     runs_alone = lambda session: not session["idle"] and session["transaction_age_ms"] is None
     # It has opened a transaction and does nothing. That's who keeps the server from cleaning up.
     left_open = lambda session: session["idle"] and session["transaction_age_ms"] is not None
+    # Culprit asks for these two only if somebody waits for its client.
+    part = lambda session, name: session.get(name) or {}
+    stopped = lambda session: (part(session, "wait").get("native_type") in SENDS_ROWS and bool(part(session, "client").get("application"))
+                               and part(session, "request_counters").get("rows_sent") is not None)
     crowd, asked, late = stage == "open_transactions", int(stage in ("open_case", "detail", TABLE_CASE)), int(stage not in EARLY)
     members = size.get("members", 0)
     activity, digests = "mysql-current-activity", "performance_schema.events_statements_summary_by_digest"
     return {
         "mysql.activity": [
-            Planted(activity, late * size["sessions"] + busy * (size["waiting"] + 1), "sessions", sessions(lambda _: True)),
+            Planted(activity, STOPPED_CLIENTS if stage == "stopped_clients" else late * size["sessions"] + busy * (size["waiting"] + 1), "sessions", sessions(lambda _: True)),
             Planted(activity, busy * size["waiting"], "sessions that wait", sessions(waits)),
             Planted(activity, int(busy), "session that waits", sessions(waits), even_if_cut=True),
             Planted(activity, int(busy), "session that has the row", sessions(holds), even_if_cut=True),
             Planted(activity, int(crowd), "long statement without a transaction", sessions(runs_alone), even_if_cut=True),
-            Planted(activity, int(crowd), "session that left a transaction open", sessions(left_open), even_if_cut=True)],
+            Planted(activity, int(crowd), "session that left a transaction open", sessions(left_open), even_if_cut=True),
+            Planted(activity, STOPPED_CLIENTS * (stage == "stopped_clients"), "clients that take no rows, with their application and the rows sent", sessions(stopped))],
         "mysql.deadlock-history": [Planted("the latest deadlock", 1, "deadlock", lambda records: sum(record["stream"] == "deadlock-events" for record in records))],
         "mysql.statement-counters": [
             Planted(digests, size["digests"], "statements", lambda records: max((found["statements"] for found in bodies(records, "statement-population")), default=0)),
@@ -670,6 +685,92 @@ class Statement:
         self.process.wait()
 
 
+class StoppedClients:
+    """Clients that ask for much and take nothing of it. They are the server's own programs, whose names it always gets. Each of
+    their sessions has a higher `net_write_timeout` than usual."""
+
+    def __init__(self, server, clients):
+        self.server, self.clients = server, clients
+
+    def __enter__(self):
+        # Otherwise the server ends such a statement after a minute.
+        self.before = self.server.number("SELECT @@GLOBAL.net_write_timeout")
+        self.server.sql("SET GLOBAL net_write_timeout = 86400;")
+        # Nobody reads the other end of the pipe, so the program stops when it's full.
+        one = (f"{self.server.program} --protocol=TCP --host=127.0.0.1 --user=root --quick --execute=\"SELECT REPEAT('x', 1048576) AS takes_nothing "
+               f"FROM t_1 a CROSS JOIN t_1 b\" {DATABASE} | sleep 86400 &")
+        self.process = subprocess.Popen(["docker", "exec", "-e", "MYSQL_PWD", self.server.name, "sh", "-c", f"{one * self.clients} wait"],
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "MYSQL_PWD": self.server.password})
+        states = ", ".join(f"'{state}'" for state in SENDS_ROWS)
+        self.found = f"STATE IN ({states}) AND INFO LIKE '%takes_nothing%'"
+        self.server.wait_for(lambda: len(self.server.sessions_of(self.found)) == self.clients, "clients that take no rows")
+        return self
+
+    def __exit__(self, *_):
+        self.server.end_sessions(self.found)
+        # Each program is gone now, and the other end of its pipe still waits.
+        subprocess.run(["docker", "exec", self.server.name, "sh", "-c", "kill $(grep -l '^sleep$' /proc/[0-9]*/comm | cut -d/ -f3)"], check=False, capture_output=True)
+        self.process.wait()
+        self.server.sql(f"SET GLOBAL net_write_timeout = {self.before};")
+
+
+class Newcomers:
+    """Somebody who connects and leaves again, all the time. While the server lists its sessions, MariaDB lets nobody in, and MySQL and
+    MariaDB let nobody go. Others see that as a slow login, and as a place that isn't free yet."""
+
+    def __init__(self, server):
+        self.server, self.greeted, self.gone, self.ended, self.failed = server, [], [], threading.Event(), None
+
+    def __enter__(self):
+        self.asks = subprocess.Popen(["docker", "exec", "-i", "-e", "MYSQL_PWD", self.server.name, self.server.program, "--protocol=TCP", "--host=127.0.0.1", "--user=root",
+                                      "--unbuffered", "--batch", "--skip-column-names"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                     env={**os.environ, "MYSQL_PWD": self.server.password})
+        self.thread = threading.Thread(target=self.come_and_go, daemon=True)
+        self.thread.start()
+        return self
+
+    def come_and_go(self):
+        try:
+            while not self.ended.is_set():
+                began = time.monotonic()
+                with socket.create_connection(("127.0.0.1", self.server.port), timeout=60) as connection:
+                    number = session_number(connection.recv(512))
+                    self.greeted.append(1000 * (time.monotonic() - began))
+                left = time.monotonic()
+                while self.is_there(number):
+                    if time.monotonic() - left > 60:
+                        raise TimeoutError("a session is still there a minute after its client has left")
+                self.gone.append(1000 * (time.monotonic() - left))
+        except (OSError, RuntimeError, ValueError) as error:
+            self.failed = error
+
+    def is_there(self, number):
+        """This table can be read without the lock on the list of sessions."""
+        self.asks.stdin.write(f"SELECT COUNT(*) FROM performance_schema.threads WHERE PROCESSLIST_ID = {number};\n")
+        self.asks.stdin.flush()
+        return int(self.asks.stdout.readline()) > 0
+
+    def __exit__(self, *_):
+        self.ended.set()
+        self.thread.join()
+        self.asks.stdin.close()
+        self.asks.wait()
+
+    def took(self):
+        if self.failed or not self.gone:
+            raise RuntimeError(f"nobody else could connect and leave: {self.failed}")
+        middle_and_worst = lambda times: {"median": round(statistics.median(times), 2), "worst": round(max(times), 2)}
+        return {"times": len(self.gone), "until_greeted_ms": middle_and_worst(self.greeted), "until_gone_ms": middle_and_worst(self.gone)}
+
+
+def session_number(greeting):
+    """The server says it right behind its version, before anybody logs in."""
+    if len(greeting) < 5 or greeting[4] != 10:
+        raise ValueError("the server didn't greet a new connection")
+    behind = greeting.index(0, 5) + 1
+    return int.from_bytes(greeting[behind:behind + 4], "little")
+
+
 class Watch(Statement):
     """Looks every few milliseconds at the locks on tables that the reader holds. Its own work would slow a read down, so only the stage
     with details has it."""
@@ -940,7 +1041,7 @@ def per_call(before, after):
 
 def measure(server, harness, reads, rounds, keep):
     """All stages of one size."""
-    found, kept = {}, {}
+    found, kept, newcomers = {}, {}, {}
 
     def send(name, some, times, polls):
         now = time.time()
@@ -1018,6 +1119,22 @@ def measure(server, harness, reads, rounds, keep):
             server.fall_behind_with_the_purge()
             stage("open_transactions", crowded, rounds, answers=True)
         server.sql("SET GLOBAL innodb_max_purge_lag = 0;")
+    if "mysql.activity" in reads:
+        # The server looks at every session to answer that question, also at those of other databases, which the poll doesn't list.
+        others = Sessions(server, "idle", "USE information_schema;SELECT SLEEP(86400)", server.size["others"])
+        with StoppedClients(server, STOPPED_CLIENTS), others:
+            time.sleep(STOPPED_SECONDS)
+            # The log of the statements would have the others in it.
+            stage("stopped_clients", ["mysql.activity"], 1, answers=True)
+            with Newcomers(server) as alone:
+                time.sleep(SECONDS_WITHOUT_POLLS)
+            with Newcomers(server) as beside:
+                stage("stopped_clients", ["mysql.activity"], max(rounds, POLLS_BESIDE_OTHERS))
+            # This goes through the same list of sessions, and every monitoring sends it.
+            with Newcomers(server) as monitored:
+                server.sql("SHOW GLOBAL STATUS;SELECT SLEEP(0.25);\n" * POLLS_BESIDE_OTHERS)
+            newcomers = {"alone": alone.took(), "beside_the_polls": beside.took(), "beside_show_global_status": monitored.took()}
+            print(f"  others who connect and leave: {json.dumps(newcomers)}", flush=True)
     if "mariadb.thread-pool" in reads and "groups" in server.size:
         with StalledGroup(server):
             stage("stalled", ["mariadb.thread-pool"], 1, answers=True)
@@ -1029,7 +1146,7 @@ def measure(server, harness, reads, rounds, keep):
             measure_second_member(server, stage)
         except (OSError, RuntimeError, TimeoutError, subprocess.CalledProcessError) as error:
             print(f"  no second member of the cluster: {server.redacted(str(error))}", flush=True)
-    return {"answers": kept, "cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took, "reads": found}
+    return {"answers": kept, "cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took, "newcomers": newcomers, "reads": found}
 
 
 def without_answer(result):
