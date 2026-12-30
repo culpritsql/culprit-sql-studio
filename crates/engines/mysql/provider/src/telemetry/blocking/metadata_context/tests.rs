@@ -81,6 +81,30 @@ async fn a_queue_in_front_of_the_request_costs_four_more_queries() {
     assert_eq!((reader.query_count(), METADATA_MAX_QUERIES), (40, 49));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+/// Whoever has the lock is named all the same, and the answer says that somebody else can be in the way too.
+#[cfg(test)]
+#[tokio::test]
+async fn one_unreadable_ticket_leaves_the_others_and_is_said() {
+    use culprit_protocol::activity::{AnswerPart, MissingPart, MissingReason};
+
+    let request = request("8.4.6").await;
+    for unreadable in [false, true] {
+        let mut reader = reader(&request, "8.4.6");
+        if unreadable {
+            let odd = ticket(4, 4, "", "GRANTED");
+            for index in [8, 12] {
+                reader.io.replies[index].as_mut().unwrap().push(odd.with_fields(&[]));
+            }
+        }
+        let observed = observe_blocking(&mut reader).await.unwrap();
+        let named: Vec<_> = observed.frame.rows.iter().map(|row| row.key.session.id.as_str()).collect();
+        assert!(["1", "2", "3"].iter().all(|id| named.contains(id)), "{named:?}");
+        assert_eq!(observed.frame.snapshot.coverage.stopped, None, "no limit cut it");
+        let said = MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnclearLock };
+        assert_eq!(observed.missing, if unreadable { vec![said] } else { vec![] });
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
 #[cfg(test)]
 #[tokio::test]
 async fn unknown_event_changed_ticket_ended_request_prefix_and_conversion_preserve_context_without_a_sandwich() {

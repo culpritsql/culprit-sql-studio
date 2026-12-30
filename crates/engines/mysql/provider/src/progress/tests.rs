@@ -53,9 +53,11 @@ async fn one_held_native_profile_retains_exact_current_request_temp_and_parent_l
 
 #[tokio::test]
 async fn participant_changes_never_install_the_current_row_or_a_plan_by_numeric_session() {
-    for changes in
-        [vec![("thread_id", 108u64.into())], vec![("event_id", 5u64.into())], vec![("timer_start", 6u64.into())]]
-    {
+    for changes in [
+        vec![("thread_id", 108u64.into()), ("statement_thread_id", 108u64.into())],
+        vec![("event_id", 5u64.into())],
+        vec![("timer_start", 6u64.into())],
+    ] {
         let focus = original_focus();
         let mut io = reader(after(), Ok(vec![stage(&[])]), statement(&changes));
         let captured = collect(&mut io, Some(&focus)).await.unwrap();

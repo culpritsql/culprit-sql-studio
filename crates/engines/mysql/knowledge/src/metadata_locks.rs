@@ -191,10 +191,16 @@ pub struct TicketSnapshot {
     pub limit: u32,
     pub rows: u32,
     pub tickets: Vec<MysqlMetadataLockTicket>,
+    /// Entries that say something that no server should. The others still say who has the lock.
+    pub unread: u32,
 }
 impl TicketSnapshot {
     pub fn complete(&self) -> bool {
         self.rows <= self.limit
+    }
+    /// Whether somebody else than the ones it names can be in the way.
+    pub fn has_unread(&self) -> bool {
+        self.unread > 0
     }
     pub fn participant_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.tickets
@@ -207,7 +213,7 @@ pub fn decode_tickets(rows: &[impl NativeEvidenceRow], limit: u32) -> Result<Tic
     let mut at = None;
     let mut tickets = Vec::new();
     let mut seen = BTreeSet::new();
-    let mut count = 0;
+    let (mut count, mut unread) = (0, 0);
     for row in rows {
         match text(row, "kind")?.as_str() {
             "guard" => {
@@ -218,50 +224,67 @@ pub fn decode_tickets(rows: &[impl NativeEvidenceRow], limit: u32) -> Result<Tic
             }
             "ticket" => {
                 count += 1;
-                let optional = |name| row.unsigned(name).map(|value| value.map(|value| value.to_string()));
-                let transaction = MysqlMetadataTransactionEvent {
-                    event_id: optional("transaction_event_id")?,
-                    timer_start: optional("transaction_timer_start")?,
-                    state: row.native_text("transaction_state")?,
-                    end_event_id: optional("transaction_end_event_id")?,
-                };
-                let has_transaction = transaction.event_id.is_some()
-                    || transaction.timer_start.is_some()
-                    || transaction.state.is_some()
-                    || transaction.end_event_id.is_some();
-                let ticket = MysqlMetadataLockTicket {
-                    address: integer(row, "ticket_address")?.to_string(),
-                    resource: MysqlMetadataLockResource {
-                        object_type: text(row, "object_type")?,
-                        schema: text(row, "object_schema")?,
-                        name: text(row, "object_name")?,
-                    },
-                    mode: text(row, "lock_type")?,
-                    duration: text(row, "lock_duration")?,
-                    status: text(row, "lock_status")?,
-                    owner_thread_id: optional("owner_thread_id")?,
-                    owner_process_id: optional("owner_process_id")?,
-                    owner_event_id: optional("owner_event_id")?,
-                    actor: None,
-                    transaction: has_transaction.then_some(transaction),
-                    matched: false,
-                    settled: false,
-                };
-                if !ticket.is_valid() || !seen.insert(ticket.address.clone()) {
-                    return Err(invalid());
-                }
-                if count <= limit {
-                    tickets.push(ticket);
+                match decode_ticket(row) {
+                    Ok(ticket) if !seen.insert(ticket.address.clone()) => return Err(invalid()),
+                    Ok(ticket) if count <= limit => tickets.push(ticket),
+                    Ok(_) => {}
+                    Err(_) => unread += 1,
                 }
             }
             _ => return Err(invalid()),
         }
     }
-    if count > limit + 1 || rows.len() != count as usize + 1 {
+    let is_unreadable = unread > 0 && tickets.is_empty();
+    if count > limit + 1 || rows.len() != count as usize + 1 || is_unreadable {
         return Err(invalid());
     }
-    Ok(TicketSnapshot { at: at.ok_or_else(invalid)?, limit, rows: count, tickets })
+    Ok(TicketSnapshot { at: at.ok_or_else(invalid)?, limit, rows: count, tickets, unread })
 }
+
+fn decode_ticket(row: &impl NativeEvidenceRow) -> Result<MysqlMetadataLockTicket> {
+    let optional = |name| row.unsigned(name).map(|value| value.map(|value| value.to_string()));
+    let ticket = MysqlMetadataLockTicket {
+        address: integer(row, "ticket_address")?.to_string(),
+        resource: MysqlMetadataLockResource {
+            object_type: text(row, "object_type")?,
+            schema: text(row, "object_schema")?,
+            name: text(row, "object_name")?,
+        },
+        mode: text(row, "lock_type")?,
+        duration: text(row, "lock_duration")?,
+        status: text(row, "lock_status")?,
+        owner_thread_id: optional("owner_thread_id")?,
+        owner_process_id: optional("owner_process_id")?,
+        owner_event_id: optional("owner_event_id")?,
+        actor: None,
+        transaction: decode_transaction(row)?,
+        matched: false,
+        settled: false,
+    };
+    ticket.is_valid().then_some(ticket).ok_or_else(invalid)
+}
+
+/// The latest transaction of the session, as the server recorded it.
+///
+/// A session numbers its events from 1. The server gives the memory of ended sessions to new ones and sets this number back
+/// to 0. Until the new one has had a transaction, the last one of the old session still stands there. MySQL 8.4 answered so
+/// in a measuring run, and the source of every supported release resets the number.
+fn decode_transaction(row: &impl NativeEvidenceRow) -> Result<Option<MysqlMetadataTransactionEvent>> {
+    let optional = |name| row.unsigned(name).map(|value| value.map(|value| value.to_string()));
+    let transaction = MysqlMetadataTransactionEvent {
+        event_id: optional("transaction_event_id")?,
+        timer_start: optional("transaction_timer_start")?,
+        state: row.native_text("transaction_state")?,
+        end_event_id: optional("transaction_end_event_id")?,
+    };
+    let is_recorded = transaction.event_id.is_some()
+        || transaction.timer_start.is_some()
+        || transaction.state.is_some()
+        || transaction.end_event_id.is_some();
+    let is_of_another_session = transaction.event_id.as_deref() == Some("0");
+    Ok((is_recorded && !is_of_another_session).then_some(transaction))
+}
+
 fn same_ticket(left: &MysqlMetadataLockTicket, right: &MysqlMetadataLockTicket) -> bool {
     left.address == right.address
         && left.resource == right.resource
@@ -360,7 +383,7 @@ pub fn qualify_point(
         availability,
         snapshot_rows: first.tickets.rows.max(last.tickets.rows),
         snapshot_limit: first.tickets.limit,
-        snapshot_complete: complete,
+        snapshot_complete: complete && !first.tickets.has_unread() && !last.tickets.has_unread(),
         tickets: retained,
     };
     if !point.is_valid_for(subject) {

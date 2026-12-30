@@ -667,6 +667,15 @@ fn an_idle_session_says_when_it_began_its_last_statement_and_how_long_that_took(
 }
 
 #[test]
+fn a_statement_that_an_ended_session_left_behind_isnt_told_as_one_of_the_new_session() {
+    for (thread, is_its_own) in [(107u64, true), (55, false)] {
+        let changes = [("statement_thread_id", thread.into()), ("elapsed_ps", 0u64.into())];
+        let point = decode_point(&row_with(7, "Sleep", false, &changes), "shop");
+        assert_eq!((point.query_hash.is_some(), point.last_request_age_ms.is_some()), (is_its_own, is_its_own));
+    }
+}
+
+#[test]
 fn a_running_statement_is_maintenance_by_its_kind_without_its_text() {
     use culprit_model::MaintenanceKind::*;
     for (event, kind) in [

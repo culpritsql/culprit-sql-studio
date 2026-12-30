@@ -688,6 +688,7 @@ mod mysql_progress_peer {
                 ("max_stage", None),
                 ("trx_ms", None),
                 ("thread_id", Some("107")),
+                ("statement_thread_id", Some("107")),
                 ("thread_type", Some("FOREGROUND")),
                 ("thread_name", Some("thread/sql/one_connection")),
                 ("instrumented", Some("YES")),
@@ -714,6 +715,7 @@ mod mysql_progress_peer {
             &[
                 ("id", Some("7")),
                 ("thread_id", Some("107")),
+                ("statement_thread_id", Some("107")),
                 ("thread_type", Some("FOREGROUND")),
                 ("thread_name", Some("thread/sql/one_connection")),
                 ("db", Some("db")),

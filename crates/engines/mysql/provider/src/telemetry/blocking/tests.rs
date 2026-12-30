@@ -66,7 +66,12 @@ pub(super) fn waiter(at: &str, payload: bool) -> Rec {
 }
 /// It sleeps in a transaction.
 pub(super) fn holder(at: &str, thread: u64) -> Rec {
-    let row = actor::row_with(2, "Sleep", false, &[("thread_id", thread.into()), ("observed_at", at.into())]);
+    let row = actor::row_with(
+        2,
+        "Sleep",
+        false,
+        &[("thread_id", thread.into()), ("statement_thread_id", thread.into()), ("observed_at", at.into())],
+    );
     actor::in_transaction(row, 420, 90_000, None)
 }
 /// The server keeps the last statement of its thread.

@@ -33,6 +33,7 @@ use culprit_read::FrozenStream;
 
 mod application_locks;
 mod innodb_waits;
+mod left_behind;
 mod live_plan;
 mod lock_events;
 mod second_look;

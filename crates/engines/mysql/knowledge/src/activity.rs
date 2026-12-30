@@ -76,7 +76,7 @@ pub(crate) fn can_have_worked_before(state: &str, event: Option<&str>) -> bool {
 }
 
 pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread_type,t.NAME AS thread_name,t.INSTRUMENTED AS instrumented,
-        e.EVENT_ID AS event_id, e.TIMER_START AS timer_start, e.TIMER_WAIT AS elapsed_ps, e.END_EVENT_ID AS end_event_id,
+        e.THREAD_ID AS statement_thread_id, e.EVENT_ID AS event_id, e.TIMER_START AS timer_start, e.TIMER_WAIT AS elapsed_ps, e.END_EVENT_ID AS end_event_id,
         e.CURRENT_SCHEMA AS request_db, e.DIGEST AS query_hash, e.EVENT_NAME AS statement_event,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 

@@ -218,7 +218,7 @@ async fn unlisted_waiters<R: QueryRead>(
     let mut asked = Vec::new();
     for row in rows {
         let runs = row.native_text("command")?.is_some_and(|command| command != "Sleep")
-            && row.unsigned("event_id")?.is_some()
+            && statement_number(row)?.is_some()
             && row.unsigned("end_event_id")?.is_none();
         let transaction = OpenTransaction::from_native(row)?;
         let waits = transaction.is_some_and(|transaction| transaction.waits_for_a_row)
@@ -347,6 +347,16 @@ async fn sessions<R: QueryRead>(
     Ok((reader.read(&sql(false), database(), limit).await?, hidden))
 }
 
+/// The number of the statement that the session runs or ran last.
+///
+/// The server gives the memory of ended sessions to new ones. Until the new one has sent something, the last statement of
+/// the old one still stands there. If MySQL 8 looks it up by the thread, it finds it for the new session, and only the
+/// thread in the row itself says whose it is.
+pub(in crate::reads) fn statement_number(row: &Rec) -> Result<Option<u64>> {
+    let is_its_own = row.unsigned("statement_thread_id")? == row.unsigned("thread_id")?;
+    Ok(row.unsigned("event_id")?.filter(|_| is_its_own))
+}
+
 /// When a session that runs nothing began its last statement, and how long that took.
 struct LastStatement {
     began_ms_ago: Counter,
@@ -357,7 +367,7 @@ impl LastStatement {
     /// The server keeps the statement until the session sends the next one, and it counts the seconds of the state "Sleep"
     /// from the start of what the session sent last. Checked on MySQL 8.4 and MariaDB 11.8.
     fn from_native(row: &Rec) -> Result<Option<Self>> {
-        if row.unsigned("event_id")?.is_none() || row.unsigned("end_event_id")?.is_none() {
+        if statement_number(row)?.is_none() || row.unsigned("end_event_id")?.is_none() {
             return Ok(None);
         }
         let Some((seconds, picoseconds)) = row.unsigned("seconds")?.zip(row.unsigned("elapsed_ps")?) else {
@@ -385,7 +395,7 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
     }
     let idle = command == "Sleep";
     let elapsed = row.unsigned("elapsed_ps")?;
-    let event = row.unsigned("event_id")?;
+    let event = statement_number(row)?;
     let started = row.unsigned("timer_start")?;
     let instrumented = instrumentation_enabled && row.native_text("instrumented")?.as_deref() == Some("YES");
     let last = if idle && instrumented { LastStatement::from_native(row)? } else { None };
@@ -451,7 +461,7 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
             owners: vec![],
             resources: None,
         }),
-        query_hash: row.native_text("query_hash")?,
+        query_hash: row.native_text("query_hash")?.filter(|_| event.is_some()),
         statement_identity,
         code: None,
         client: Some(ActivityClient {

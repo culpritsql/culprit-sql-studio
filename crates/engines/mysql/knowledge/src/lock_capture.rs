@@ -225,9 +225,11 @@ fn awaited(kind: String, object: Option<String>, request: &str) -> [Option<Strin
     }
 }
 
+/// Without `USE INDEX ()`, MySQL 8 finds the last statement of an ended session for a new one that got its memory and has sent
+/// nothing yet. It compares the threads only if it reads the whole list.
 pub const LAST_STATEMENTS_SQLS: [&str; 2] = [
     "SELECT t.PROCESSLIST_ID AS id, s.SQL_TEXT AS sql_text
-       FROM performance_schema.events_statements_current s
+       FROM performance_schema.events_statements_current s USE INDEX ()
        JOIN performance_schema.threads t ON t.THREAD_ID = s.THREAD_ID
       WHERE t.PROCESSLIST_COMMAND = 'Sleep' AND s.SQL_TEXT IS NOT NULL",
     "SELECT t.PROCESSLIST_ID AS id, s.SQL_TEXT AS sql_text

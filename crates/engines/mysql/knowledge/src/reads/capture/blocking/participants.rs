@@ -194,7 +194,7 @@ fn decode(
         {
             add_text(&mut actor, row, max_sql, grammar)?;
         }
-        match Statement::from_native(row)? {
+        match native::activity::statement_number(row)?.and(Statement::from_native(row)?) {
             Some(statement) => statements.push((actor.key.session.id.clone(), statement)),
             // The server records nothing for this session, so there is no text to ask for.
             None if actor.idle => actor.previous = Some(PreviousRequest::Statement { text: GONE }),

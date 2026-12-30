@@ -67,7 +67,9 @@ pub(super) async fn observe<R: QueryRead>(
     ordered(&last_tickets.at, &end.at)?;
     let point = point(meta, focus, &first, &end, &first_tickets, &last_tickets, selected.limited)?;
     let request_end = participants::request_state(&end, focus);
-    let unnamed = unnamed([&rosters.before, &rosters.after], [&root, &end], focus);
+    let has_unread = first_tickets.has_unread() || last_tickets.has_unread();
+    let unnamed = unnamed([&rosters.before, &rosters.after], [&root, &end], focus)
+        .or(has_unread.then_some(MissingReason::UnclearLock));
     let (mut frame, status) =
         edges::correlate(root, first.clone(), &end, rosters, selected.limited, focus, budget.max_snapshot_rows)?;
     // Whoever stays in the answer is asked for a text, also if the one that waited has gone on.
