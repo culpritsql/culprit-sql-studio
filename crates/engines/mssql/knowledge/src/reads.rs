@@ -148,6 +148,11 @@ macro_rules! every_read {
                 PlanCacheSummary = crate::plan_cache::reads::summary::CacheTotals => ;
                 QueryCompilation = crate::query_store::reads::compilation::QueryCompilation
                     => MssqlQueryCompilation(crate::query_store::compilation::MssqlQueryCompilation);
+                Tuning = crate::query_store::reads::tuning::Tuning
+                    => MssqlTuningAutomaticOption(crate::workload_advice::AutomaticTuningOption),
+                    MssqlTuningRecommendation(crate::workload_advice::originals::NativeTuningRecommendation),
+                    MssqlTuningForcedPlan(crate::workload_advice::originals::NativeForcedPlan),
+                    MssqlTuningQueryHint(crate::workload_advice::originals::NativeQueryHint);
             }
             shared {
                 crate::activity::reads::held::blocking::BlockingChain => ;
@@ -474,12 +479,11 @@ macro_rules! declare_reads {
         }
 
         /// What the reads of the table say about a dataset that only SQL Server has.
-        pub(crate) fn facts_of(dataset: MssqlDataset) -> Option<DatasetFacts> {
+        pub(crate) fn facts_of(dataset: MssqlDataset) -> DatasetFacts {
             match dataset {
-                $(MssqlDataset::$dataset => Some($form::facts::<$read>()),)*
-                $(MssqlDataset::$about => Some(selected::facts::<$about_read>()),)*
-                $(MssqlDataset::$own => Some(<$own_read as FillsDataset>::CAPTURES.facts()),)*
-                _ => None,
+                $(MssqlDataset::$dataset => $form::facts::<$read>(),)*
+                $(MssqlDataset::$about => selected::facts::<$about_read>(),)*
+                $(MssqlDataset::$own => <$own_read as FillsDataset>::CAPTURES.facts(),)*
             }
         }
 
@@ -492,12 +496,7 @@ macro_rules! declare_reads {
             }
         }
 
-        /// The datasets of the table, for a `match` that also has others.
-        macro_rules! datasets_of_reads {
-            () => { $(MssqlDataset::$dataset)|* $(| MssqlDataset::$about)* $(| MssqlDataset::$own)* };
-        }
-        pub(crate) use datasets_of_reads;
-        /// The ones among those that every engine has.
+        /// The datasets of the table that every engine has, for a `match` that also has others.
         macro_rules! common_datasets_of_reads {
             () => { $(DatasetFields::$common)|* };
         }

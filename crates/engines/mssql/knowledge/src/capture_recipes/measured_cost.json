@@ -15,6 +15,5 @@
   "mssql.statistics": {"not_measured": "not measured yet"},
   "mssql.tables": {"not_measured": "not measured yet"},
   "mssql.triggers": {"not_measured": "not measured yet"},
-  "mssql.tuning": {"not_measured": "not measured yet"},
   "mssql.worker-starvation": {"statements": "21896b41a6d9d08dc9fbacac43de6aa4470523155ee395ced1447fd8e9d5b4c8", "sizes": {"small": {"statements": 9, "cpu_ms": 580, "duration_ms": 790, "logical_reads": 40924, "physical_reads": 0, "cold_physical_reads": 704, "log_bytes": 0, "cold_log_bytes": 1646, "tempdb_log_bytes": 193772, "bytes": 135271, "grant_kb": 0, "asked_grant_kb": 0, "price": 0, "spills": 0, "tempdb_kb": 512, "workers": 1, "locks_application_tables": false, "answered": true, "server": "16.0.4335.5 Developer Edition (64-bit)", "measured_on": "2026-12-27", "emulated_cpu": true}}}
 }}

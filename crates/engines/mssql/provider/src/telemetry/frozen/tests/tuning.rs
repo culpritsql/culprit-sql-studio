@@ -26,7 +26,7 @@ fn authority(at: &str) -> Rec {
         &[("observed_at", Val::Text(at.into()))],
     )
 }
-pub(super) fn replies() -> Replies {
+fn replies() -> Replies {
     let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(0))]);
     let forced =
         replace(&forced_row(), &[("force_failure_count", Val::Int(0)), ("last_force_failure_reason_desc", Val::Null)]);
@@ -52,19 +52,7 @@ pub(super) fn replies() -> Replies {
         Ok(vec![authority("2020-01-01T06:00:02Z")]),
     ]
 }
-/// A server whose Query Store names the replicas of its hints and their sources, or neither.
-pub(super) fn layouts() -> impl Iterator<Item = Rec> {
-    [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter().map(|(replica, source)| {
-        let columns = [
-            ("runtime_replica", Val::Int(0)),
-            ("forcing_type", Val::Int(replica)),
-            ("hint_replica", Val::Int(replica)),
-            ("hint_source", Val::Int(source)),
-        ];
-        replace(&layout_row(), &columns)
-    })
-}
-pub(super) fn azure_replies() -> Replies {
+fn azure_replies() -> Replies {
     let identity = crate::query_store::window_sql::tests::azure_row();
     let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(0))]);
     let pressure = pressure(false);

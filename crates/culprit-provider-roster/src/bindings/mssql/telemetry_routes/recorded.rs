@@ -18,7 +18,7 @@ use culprit_mssql_provider::{
 };
 use culprit_protocol::{
     DefinitionFields, RecipePurpose, SampleHistoryHeader, activity::ACTIVITY_TEXTS,
-    collector_fleet::IntervalDiscoveryRequest,
+    collector_fleet::IntervalDiscoveryRequest, own_rows::OwnStateRow,
 };
 use futures_util::FutureExt;
 use parts::{Seen, found_out};
@@ -189,12 +189,14 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
                     masks_its_texts(&on, server, record, &saved);
                     continue;
                 };
-                let own_key = if row.is_a_definition { fact.definition_key() } else { fact.sample_key() };
-                match own_key {
-                    Ok(own) => assert_eq!(own, row.key, "{on}: the row has another key"),
+                match row.kept_as.key(fact) {
+                    Some(own) => assert_eq!(own, row.key, "{on}: the row has another key"),
                     // Other reads fill this fact too, so their captures give it its key.
-                    Err(error) => assert!(!fact.is_of_a_read(), "{on}: {error:?}"),
+                    None => assert!(!fact.is_of_a_read(), "{on}: the row has no key"),
                 }
+                let mut others = KeptAs::ALL.into_iter().filter(|way| *way != row.kept_as);
+                let is_kept_once = others.all(|way| way.key(fact).is_none());
+                assert!(is_kept_once, "{on}: the archive would also take the row as something else");
                 keeps_its_promises(&on, server, &row, &mut masked, &mut filled);
             }
         }
@@ -233,7 +235,29 @@ struct Row<'a> {
     key: String,
     /// `None` if the row is in the form that every engine has, such as a session or a counter.
     fact: Option<&'a MssqlFact>,
-    is_a_definition: bool,
+    kept_as: KeptAs,
+}
+
+/// What the archive takes the row as.
+#[derive(Clone, Copy, PartialEq)]
+enum KeptAs {
+    Sample,
+    Definition,
+    /// What the database says of its tuning.
+    State,
+}
+
+impl KeptAs {
+    const ALL: [Self; 3] = [Self::Sample, Self::Definition, Self::State];
+
+    /// `None` if the archive wouldn't take the row as this.
+    fn key(self, fact: &MssqlFact) -> Option<String> {
+        match self {
+            Self::Sample => fact.sample_key().ok(),
+            Self::Definition => fact.definition_key().ok(),
+            Self::State => fact.state_row_key(),
+        }
+    }
 }
 
 fn row<'a>(capture: &'a CollectionDescription, record: &'a TelemetryRecord) -> Row<'a> {
@@ -243,26 +267,30 @@ fn row<'a>(capture: &'a CollectionDescription, record: &'a TelemetryRecord) -> R
             // native key has the transaction too. A login without the right to see transactions gets the same session
             // without it, and with that key the test would take it for another one.
             let key = serde_json::to_string(&(&session.key.session, &session.key.request)).unwrap();
-            Row { source: Some(&capture.source), key, fact: None, is_a_definition: false }
+            Row { source: Some(&capture.source), key, fact: None, kept_as: KeptAs::Sample }
         }
         TelemetryRecord::Operational(Observation { source, key, body, .. }) => {
             let fact = match body {
                 ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(fact),
                 _ => None,
             };
-            Row { source: Some(source.as_str()), key: key.clone(), fact, is_a_definition: false }
+            Row { source: Some(source.as_str()), key: key.clone(), fact, kept_as: KeptAs::Sample }
         }
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
             source,
             key,
             fact: ObjectDefinitionFact::Engine(EngineFact::Mssql(fact)),
             ..
-        }) => Row { source: Some(source), key: key.clone(), fact: Some(fact), is_a_definition: true },
+        }) => Row { source: Some(source), key: key.clone(), fact: Some(fact), kept_as: KeptAs::Definition },
+        TelemetryRecord::Tuning(state) => {
+            let EngineFact::Mssql(fact) = state.fact() else { panic!("another engine has the row {record:?}") };
+            Row { source: Some(&state.source), key: state.key(), fact: Some(fact), kept_as: KeptAs::State }
+        }
         // Counters, histories and other rows that every engine has. No right changes their name, so the whole native key
         // counts, which is also the one in an export.
         other => {
             let key = format!("{:?}", other.native_identity());
-            Row { source: None, key, fact: None, is_a_definition: false }
+            Row { source: None, key, fact: None, kept_as: KeptAs::Sample }
         }
     }
 }
@@ -313,7 +341,7 @@ fn keeps_its_promises(
     }
     let mut shown: MssqlFact = serde_json::from_value(raw).unwrap();
     let grammar = culprit_mssql_portable::PROFILE.grammar();
-    if row.is_a_definition {
+    if row.kept_as == KeptAs::Definition {
         shown.redact_definition(grammar).unwrap()
     } else {
         shown.redact_sample(grammar)

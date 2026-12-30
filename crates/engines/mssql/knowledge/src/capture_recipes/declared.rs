@@ -2,26 +2,20 @@
 //!
 //! The provider's budget and SQL templates and Workspace's registration come from the row, so no other list names the
 //! recipe. The rows have no names of their own, so none can be written and left out.
-use super::limits;
 use super::uses::Most::StatedNone;
 use super::{CaptureLimit, Uses};
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::plan_capture::cache::CacheRead;
-use crate::query_store::reads::tuning;
-use crate::read_sources;
 use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
-use crate::rights;
-use crate::safety::streams;
-use crate::safety::{Admission, DeclaredSql, Owner};
+use crate::safety::DeclaredSql;
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
-use crate::sources::{self, ARCHIVE, SCAN_SOURCES};
+use crate::sources::{ARCHIVE, SCAN_SOURCES};
 use culprit_model::error::DeclaredRight;
-use culprit_protocol::DatasetFields::{self, Native};
-use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::{DeclaredReads, RecipeSubject, rights_among};
 use culprit_protocol::scan_sources::{contains_id, same_id};
+use culprit_protocol::{DatasetFields, RecipePurpose};
 
 /// Every column is required. A recipe that has no value for one says so in its row. The reader is private, so only this
 /// file can write a row, and nothing opens a capture without one.
@@ -204,41 +198,8 @@ pub const DECLARED_READS: DeclaredReads = DeclaredReads {
     questions: crate::questions::QUESTIONS,
 };
 
-/// Every recipe: those of the table and those that are still written here.
-pub const DECLARED: &[CaptureRead] = &{
-    let mut all = [WRITTEN[0]; WRITTEN.len() + RECIPES.len()];
-    let mut index = 0;
-    while index < all.len() {
-        all[index] = if index < WRITTEN.len() { WRITTEN[index] } else { RECIPES[index - WRITTEN.len()] };
-        index += 1;
-    }
-    all
-};
-
-const WRITTEN: &[CaptureRead] = &[CaptureRead {
-    id: "mssql.tuning",
-    version: 6,
-    purpose: RecipePurpose::Investigation,
-    selects: Selects::Dataset(Native(MssqlDataset::Tuning)),
-    subjects: &[RecipeSubject::Database],
-    editions: &[],
-    sources: &[
-        sources::TUNING_OPTIONS.name,
-        sources::TUNING_RECOMMENDATIONS.name,
-        sources::FORCED_PLANS.name,
-        sources::QUERY_HINTS.name,
-    ],
-    rights: rights::STATE,
-    limit: CaptureLimit::Source(limits::query_tuning),
-    uses: Uses::UNMEASURED,
-    builtin_safety: false,
-    measured_profile: false,
-    sql: DeclaredSql {
-        admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
-        statements: |_, _| Ok(tuning::native::templates()),
-    },
-    reader: Reader::QueryPlan,
-}];
+/// Every recipe, one for each row of the table.
+pub const DECLARED: &[CaptureRead] = RECIPES;
 
 /// The columns that have to agree with another list or row are compared while this crate compiles.
 const _: () = {

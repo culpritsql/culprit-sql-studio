@@ -265,12 +265,12 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
     records.push(TelemetryRecord::Tuning(OwnStateObservation {
         source: culprit_mssql::read_sources::query_store::TUNING_OPTIONS.id.into(),
         fact: culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::MssqlTuningAutomaticOption(
-            culprit_mssql::workload_advice::AutomaticTuningOption {
+            Box::new(culprit_mssql::workload_advice::AutomaticTuningOption {
                 name: "FORCE_LAST_GOOD_PLAN".into(),
                 desired: "ON".into(),
                 actual: "OFF".into(),
                 reason: Some("DISABLED".into()),
-            },
+            }),
         )),
     }));
     records.push(TelemetryRecord::Tuning(OwnStateObservation {

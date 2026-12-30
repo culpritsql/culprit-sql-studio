@@ -5,7 +5,7 @@ use crate::{
     authority::invalid,
     dataset::MssqlDataset,
     facts::{MssqlFact, snapshot::SnapshotSample},
-    reads::{DeclaredRead, datasets_of_reads, scopes_of_reads},
+    reads::{DeclaredRead, scopes_of_reads},
     request_work::compiler::focus::CompilerEvidence,
     resources::{performance::DatabaseCounterRead, sample::ResourceSample},
     suspect_pages::PageHistorySample,
@@ -54,7 +54,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                     && target.database().is_some_and(|database| point.fits_database(database))
             }
             // The row belongs to another dataset, or to one whose scope or question says which rows it holds.
-            (datasets_of_reads!() | MssqlDataset::Tuning, _) => false,
+            _ => false,
         }
     }
 

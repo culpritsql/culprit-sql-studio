@@ -107,21 +107,6 @@ async fn capture_from<D: FrozenRequest>(
 pub(in crate::telemetry) async fn query_plan(read: &CaptureRead) -> Vec<Captured> {
     use crate::telemetry::state::tests::cache_summary_replies;
     let sources = |frame: &Frame<QueryPlanPoint>| frame.sources.iter().map(|row| row.source.clone()).collect();
-    if read.id == "mssql.plan-cache-summary" {
-        let script = |_| (CollectionSubject::Database, vec![cache_summary_replies()]);
-        return captured(read, QueryPlanPoint::CacheSummary, script, sources).await;
-    }
-    let script = |owner| {
-        let (replies, layout): (fn() -> Replies, _) = match owner {
-            Owner::LocalDatabase => (tuning::replies, 6),
-            _ => (tuning::azure_replies, 4),
-        };
-        let servers = tuning::layouts().map(|row| {
-            let mut replies = replies();
-            replies[layout] = Ok(vec![row]);
-            replies
-        });
-        (CollectionSubject::Database, servers.collect())
-    };
-    captured(read, QueryPlanPoint::Tuning, script, sources).await
+    let script = |_| (CollectionSubject::Database, vec![cache_summary_replies()]);
+    captured(read, QueryPlanPoint::CacheSummary, script, sources).await
 }

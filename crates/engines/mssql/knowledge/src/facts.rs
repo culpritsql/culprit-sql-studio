@@ -22,7 +22,6 @@ use crate::resources::session_read::MssqlSessionReadWork;
 use crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork;
 use crate::resources::space::MssqlOperationalSpace;
 use crate::workload_advice::capture::TuningEvidence;
-use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use culprit_model::resources::FileIoCounters;
 use culprit_protocol::{
     capture_history::RecordedRead, captured_snapshot::CapturedSnapshotRead, settings::SettingObservation,
@@ -41,7 +40,6 @@ use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSampl
 use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead};
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
 use crate::source_read::MssqlQuestion;
-use crate::workload_advice::AutomaticTuningOption;
 use culprit_model::NativeIdentity;
 use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
@@ -147,10 +145,6 @@ macro_rules! declare_facts {
             FileIo(Box<FileIoCounters>),
 
             // Object-definition, tuning, replication, and session-accounting facts
-            MssqlTuningAutomaticOption(AutomaticTuningOption),
-            MssqlTuningRecommendation(Box<NativeTuningRecommendation>),
-            MssqlTuningForcedPlan(Box<NativeForcedPlan>),
-            MssqlTuningQueryHint(Box<NativeQueryHint>),
             AvailabilityGroup(Box<AvailabilityReplicaSample>),
             GeoLink(Box<GeoReplicationSample>),
             HyperscaleReplica(Box<MssqlHyperscaleReplica>),
@@ -380,14 +374,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
-        use culprit_protocol::DefinitionContentKind::{Hint, Script, Sql};
         if let Some(row) = self.read_row() {
             return row.record_texts(fields);
         }
         match self {
             facts_of_reads!() => {}
-            Self::MssqlTuningRecommendation(advice) => fields.add(Script, "script", &advice.script),
-            Self::MssqlTuningQueryHint(advice) => fields.add(Hint, "hint", &advice.hint),
             // Rows without a statement, a plan or an expression.
             Self::MssqlDatabaseFile(_)
             | Self::MssqlOperationalSpace(_)
@@ -399,8 +390,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
-            | Self::MssqlTuningAutomaticOption(_)
-            | Self::MssqlTuningForcedPlan(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)
             | Self::HyperscaleReplica(_)
@@ -512,10 +501,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlTuningAutomaticOption(_)
-            | Self::MssqlTuningRecommendation(_)
-            | Self::MssqlTuningForcedPlan(_)
-            | Self::MssqlTuningQueryHint(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)
             | Self::HyperscaleReplica(_)
@@ -594,10 +579,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
-            | Self::MssqlTuningAutomaticOption(_)
-            | Self::MssqlTuningRecommendation(_)
-            | Self::MssqlTuningForcedPlan(_)
-            | Self::MssqlTuningQueryHint(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)
             | Self::HyperscaleReplica(_)
@@ -644,8 +625,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::MssqlTuningRecommendation(recommendation) => recommendation.redact_for_grammar(grammar),
-            Self::MssqlTuningQueryHint(hint) => hint.redact_for_grammar(grammar),
             // Whole reads belong to a scan. The archive takes their rows one by one.
             Self::ManagedInstanceResources(_)
             | Self::PoolSettings(_)
@@ -711,8 +690,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
-            | Self::MssqlTuningAutomaticOption(_)
-            | Self::MssqlTuningForcedPlan(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)
             | Self::HyperscaleReplica(_)
@@ -1005,10 +982,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::CompilerAdmission(_)
             | Self::DatabasePerformanceCounters(_)
             | Self::MssqlCleanupTransaction(_)
-            | Self::MssqlTuningAutomaticOption(_)
-            | Self::MssqlTuningRecommendation(_)
-            | Self::MssqlTuningForcedPlan(_)
-            | Self::MssqlTuningQueryHint(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)
             | Self::HyperscaleReplica(_)

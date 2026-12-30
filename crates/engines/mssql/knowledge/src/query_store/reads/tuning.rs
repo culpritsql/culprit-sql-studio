@@ -1,9 +1,11 @@
 //! Native tuning facts and app projection share one reader and one decoder per source.
+mod declared;
 pub mod native;
 use crate::session::SqlServerSession;
 use crate::workload_advice::RecommendedIndex;
 use crate::workload_advice::capture::TuningRead;
 pub use crate::workload_advice::capture::TuningSource as Kind;
+pub use declared::Tuning;
 pub use native::{Layout, read_kind};
 pub async fn read<R: SqlServerSession>(reader: &mut R) -> TuningRead {
     let layout = Layout::read(reader).await;

@@ -1,7 +1,7 @@
 //! Native budgets used both to advertise a recipe and to bound the actual reader.
 use culprit_protocol::CollectionBudget;
 
-pub(super) fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
+pub(crate) fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
     // Boxed: profile1 + original/final authority3+3 + clocks2 + layout1 + four native families4
     // + five existing optional-read pressure admissions5. Azure retains its original15 dispatch path.
     const MAX_READER_QUERIES: u32 = 19;

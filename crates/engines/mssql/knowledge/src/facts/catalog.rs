@@ -30,9 +30,9 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
 
 impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<RequestPoint<Session, Lock>, Source, Row> {
     /// The row of a declared read, if the archive takes it as a sample, or if it takes it as a definition. Nobody can save
-    /// it as the other one.
+    /// it as the other one, and what a database says of its tuning is neither.
     pub(super) fn sample_row(&self) -> Option<&dyn AnyRow> {
-        self.read_row().filter(|_| !self.is_a_definition())
+        self.read_row().filter(|_| !self.is_a_definition() && self.tuning_evidence().is_none())
     }
 
     fn definition_row(&self) -> Option<&dyn AnyRow> {

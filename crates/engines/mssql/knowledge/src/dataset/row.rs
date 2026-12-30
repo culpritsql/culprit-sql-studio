@@ -1,6 +1,6 @@
 //! One row per dataset, for what the collection path and the checks have to know about it.
 use super::{DatabaseAnalysis, LocalResourceRead, MssqlDataset, UnscopedRead};
-use crate::reads::{datasets_of_reads, facts_of};
+use crate::reads::facts_of;
 use culprit_model::SharedResourceKind;
 use culprit_protocol::{TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse};
 
@@ -66,20 +66,5 @@ pub enum Unscoped {
 pub const SAMPLES: &[TelemetryStream] = &[TelemetryStream::OperationalSamples];
 
 pub(super) fn row(dataset: MssqlDataset) -> DatasetFacts {
-    facts_of(dataset).unwrap_or_else(|| written_here(dataset))
-}
-
-/// The datasets whose reads have no row in the table yet.
-fn written_here(dataset: MssqlDataset) -> DatasetFacts {
-    match dataset {
-        datasets_of_reads!() => unreachable!("the read has them"),
-        MssqlDataset::Tuning => DatasetFacts {
-            streams: &[TelemetryStream::TuningObservations],
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::Standard),
-            answered_by: None,
-            read_by: ScanUse::Read(DatabaseAnalysis::Tuning),
-        },
-    }
+    facts_of(dataset)
 }

@@ -1,4 +1,5 @@
 use crate::query_store::reads::tuning::native::Layout;
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val, replace};
 
 pub fn layout_row() -> NativeRow {
@@ -74,6 +75,75 @@ pub fn recommendation_row() -> NativeRow {
         ("is_revertable_action", Val::Bool(true)),
     ]);
     NativeRow::of(&columns)
+}
+
+/// A hint for one group of replicas, with a value that somebody wrote into it.
+pub fn hint_row() -> NativeRow {
+    let hint = format!("OPTION (OPTIMIZE FOR (@region = '{CUSTOMER_VALUE}'))");
+    NativeRow::of(&[
+        ("query_hint_id", Val::Int(7)),
+        ("query_id", Val::Int(3)),
+        ("replica_group_id", Val::Int(1)),
+        ("source_bytes", Val::Int(2 * hint.len() as i64)),
+        ("query_hint_text", Val::Text(hint)),
+        ("query_hint_failure_count", Val::Int(2)),
+        ("last_query_hint_failure_reason_desc", Val::Text("NO_PLAN".into())),
+        ("native_source", Val::Int(0)),
+        ("native_source_name", Val::Text("USER".into())),
+    ])
+}
+
+/// An index that a server recommends for one value of a column.
+fn index_row() -> NativeRow {
+    let script =
+        format!("CREATE NONCLUSTERED INDEX [ix_region] ON [app].[customer] ([id]) WHERE [region] = '{CUSTOMER_VALUE}'");
+    let mut columns: Vec<_> = recommendation_row()
+        .columns()
+        .filter(|(name, _)| {
+            ["regressed_", "recommended_", "query_id", "last_execution"].iter().any(|of| name.starts_with(of))
+        })
+        .map(|(name, _)| (name.to_owned(), Val::Null))
+        .collect();
+    columns.extend([
+        ("name".to_owned(), Val::Text("IR_4".into())),
+        ("type".to_owned(), Val::Text("CREATE_INDEX".into())),
+        ("index_schema".to_owned(), Val::Text("[app]".into())),
+        ("index_table".to_owned(), Val::Text("[customer]".into())),
+        ("index_name".to_owned(), Val::Text("ix_region".into())),
+        ("index_columns".to_owned(), Val::Text("[id]".into())),
+        ("script".to_owned(), Val::Text(script)),
+    ]);
+    let columns: Vec<_> = columns.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+    replace(&recommendation_row(), &columns)
+}
+
+/// What a server knows of its plans and hints depends on its version. The newest one also keeps a history for each group of
+/// replicas, so nobody can tell to which of them a forced plan belongs.
+pub fn recordings() -> Vec<Answers> {
+    let server = |runtime_replica: i64, hint_replica: i64, hint_source: i64| -> Answers {
+        let layout = [
+            ("runtime_replica", Val::Int(runtime_replica)),
+            ("forcing_type", Val::Int(hint_replica)),
+            ("hint_replica", Val::Int(hint_replica)),
+            ("hint_source", Val::Int(hint_source)),
+        ];
+        let forced = if hint_replica == 0 { vec![("forcing", Val::Null)] } else { Vec::new() };
+        let mut hint = Vec::new();
+        if hint_replica == 0 {
+            hint.push(("replica_group_id", Val::Null));
+        }
+        if hint_source == 0 {
+            hint.extend([("native_source", Val::Null), ("native_source_name", Val::Null)]);
+        }
+        vec![
+            (&["AS hint_source"], vec![replace(&layout_row(), &layout)]),
+            (&["FROM sys.database_automatic_tuning_options"], vec![option_row()]),
+            (&["FROM sys.dm_db_tuning_recommendations"], vec![recommendation_row(), index_row()]),
+            (&["FROM sys.query_store_plan WHERE is_forced_plan=1"], vec![replace(&forced_row(), &forced)]),
+            (&["FROM sys.query_store_query_hints"], vec![replace(&hint_row(), &hint)]),
+        ]
+    };
+    vec![server(0, 0, 0), server(0, 0, 1), server(0, 1, 0), server(1, 1, 1)]
 }
 
 pub fn layout() -> Layout {

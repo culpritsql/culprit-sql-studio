@@ -36,8 +36,6 @@ macro_rules! declare_datasets {
         #[derive(culprit_model::EngineOwners)]
         #[engine_owners(api = culprit_model, fixed = crate::ID)]
         pub enum MssqlDataset {
-            Tuning,
-            // The reads of the table.
             $($dataset,)*
             $($about,)*
             $($own,)*
