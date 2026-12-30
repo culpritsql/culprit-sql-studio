@@ -10,7 +10,7 @@ use culprit_model::{ActivityKey, MeasurementScope, UtcInstant};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, NativeRecordIdentity,
     activity::SessionKind,
-    blocking::{CaseLink, LongRequest, PollWatch, SeenQueue},
+    blocking::{CaseLink, KnownBy, LongRequest, PollWatch, SeenQueue},
     diagnostic_revision::Recurrence,
 };
 use std::collections::BTreeSet;
@@ -45,7 +45,7 @@ impl<'e> UnnamedQueues<'e> {
         let link = |(episode, signal): &(&'e DiagnosticEpisode, DiagnosticSignal)| {
             let other = ongoing.iter().find(|other| other.signal == *signal)?;
             let (id, first_seen_at) = (other.id.clone(), other.first_seen_at.clone());
-            Some((*episode, CaseLink { id, first_seen_at, is_named: true }))
+            Some((*episode, CaseLink { id, first_seen_at, known_by: KnownBy::Name }))
         };
         self.joined.iter().filter_map(link).collect()
     }

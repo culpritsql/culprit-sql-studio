@@ -124,7 +124,7 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
     pub opens_a_case: bool,
     /// How many new moments it takes.
     pub least_times: usize,
-    pub sampled: Option<&'a SampledWait>,
+    pub sampled: &'a [Option<SampledWait>],
     /// When it happened, the earliest first. Empty for everything that lasts.
     pub moments: &'a [Moment],
     pub report: DiagnosticReport<Verdict, Native>,
@@ -139,8 +139,8 @@ pub struct GroupExtent {
     pub least_times: Option<usize>,
     /// Many wait for the same thing at once. That opens a case only if the complete read before showed it too.
     pub is_crowd: bool,
-    /// Its rows are samples of a wait that the polls can have seen as well.
-    pub sampled: Option<SampledWait>,
+    /// One for each row that is a sample of a wait, `None` if no poll can have seen this wait.
+    pub sampled: Vec<Option<SampledWait>>,
 }
 
 struct Group<Signal, Verdict> {
@@ -153,7 +153,7 @@ struct Group<Signal, Verdict> {
     least_times: usize,
     /// The source that shows many who wait at once, if the read has all of it.
     crowd_in: Option<String>,
-    sampled: Option<SampledWait>,
+    sampled: Vec<Option<SampledWait>>,
     moments: Vec<Moment>,
     compared_with: Option<DiagnosticEvidenceRef>,
 }
@@ -170,7 +170,7 @@ impl<Signal, Verdict: Copy> Group<Signal, Verdict> {
             opens_a_case,
             least_times: 1,
             crowd_in: None,
-            sampled: None,
+            sampled: Vec::new(),
             moments: Vec::new(),
             compared_with: None,
         }
@@ -493,7 +493,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             signal: &group.signal,
             opens_a_case: group.opens_a_case,
             least_times: group.least_times,
-            sampled: group.sampled.as_ref(),
+            sampled: &group.sampled,
             moments: &group.moments,
             report: group.report(),
         })

@@ -325,7 +325,7 @@ where
 
     /// Reconcile fragments once per group. Only the exact original scope can settle a missing group.
     ///
-    /// `case_of` finds the case of the polls that already speaks for a wait. A second one for it would say less.
+    /// `case_of` finds the case of the polls that already speaks for all waits of a group. A second one for them would say less.
     /// `is_long` is the same as in [`Self::review_absences`].
     pub fn originals<Verdict: Copy + PartialEq, Native: NativeAnswer>(
         mut self,
@@ -333,7 +333,7 @@ where
         recovered: impl Fn(
             &crate::replication_pressure::ReplicationPressureTrigger<<Episode::Signal as RevisionSignal>::Gauge>,
         ) -> Option<crate::replication_pressure::ReplicationPressurePoint>,
-        case_of: impl Fn(&PollWatch, &SampledWait) -> Option<CaseLink>,
+        case_of: impl Fn(&PollWatch, &[Option<SampledWait>]) -> Option<CaseLink>,
         is_long: impl Fn(&UtcInstant, &UtcInstant) -> bool,
     ) -> Result<DiagnosticCommit<Episode, Episode::Intent>>
     where
@@ -352,7 +352,7 @@ where
                 continue;
             }
             let before = self.active.get(key).copied();
-            let case = self.watch.as_ref().zip(sampled).and_then(|(watch, wait)| case_of(watch, wait));
+            let case = self.watch.as_ref().and_then(|watch| case_of(watch, sampled));
             let opens = opens_its_own(opens_a_case, case.as_ref());
             if before.map_or(!opens, |episode| episode.history().was_seen_after(self.at)) {
                 continue;
@@ -548,11 +548,12 @@ mod unseen_end;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocking::KnownBy;
 
     #[test]
     fn a_wait_opens_an_incident_if_it_is_long_enough_and_no_other_one_follows_it() {
         let first_seen_at = UtcInstant::parse("2026-12-26T07:00:00Z").unwrap();
-        let other = CaseLink { id: "a".repeat(64), first_seen_at, is_named: true };
+        let other = CaseLink { id: "a".repeat(64), first_seen_at, known_by: KnownBy::Name };
         assert!(opens_its_own(true, None));
         assert!(!opens_its_own(false, None) && !opens_its_own(true, Some(&other)));
         assert!(!opens_its_own(false, Some(&other)));

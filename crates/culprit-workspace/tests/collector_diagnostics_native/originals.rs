@@ -25,7 +25,7 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
 use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     SourcePartition,
-    blocking::{CaseLink, PollWatch, ShortWaits, SpokenFor, WatchMark},
+    blocking::{CaseLink, KnownBy, PollWatch, ShortWaits, SpokenFor, WatchMark},
 };
 use culprit_yugabyte_knowledge::{
     evidence::{YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, ysql_operational_source},
@@ -885,7 +885,7 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
 }
 
 /// What the polls remember: in a case of theirs, this process waited for a lock at that time.
-fn polls_saw(process: u32, at: &str, is_named: bool) -> PollWatch {
+fn polls_saw(process: u32, at: &str, known_by: KnownBy) -> PollWatch {
     let at = culprit_model::UtcInstant::parse(at).unwrap();
     let generation = "2020-01-01T11:00:00Z".to_owned();
     let request = culprit_model::ActivityKey {
@@ -896,7 +896,7 @@ fn polls_saw(process: u32, at: &str, is_named: bool) -> PollWatch {
         request: Some(culprit_model::NativeActivityIdentity { id: "statement".into(), generation }),
         transaction: None,
     };
-    let case = CaseLink { id: "c".repeat(64), first_seen_at: at.clone(), is_named };
+    let case = CaseLink { id: "c".repeat(64), first_seen_at: at.clone(), known_by };
     PollWatch {
         scope_id: "5".repeat(64),
         at: at.clone(),
@@ -922,20 +922,29 @@ fn a_sampled_storage_wait_opens_no_second_incident_for_a_wait_that_has_one() {
         observe(&source, rows, Some(&before), "storage-after-a-poll").checkpoint.episodes.len()
     };
     let between = "2020-01-01T11:59:10Z";
-    assert_eq!(after(polls_saw(4711, between, true), &rows), 0, "the poll named who holds the lock");
-    assert_eq!(after(polls_saw(4711, between, false), &rows), 0, "the server counted this wait without a name");
-    assert_eq!(after(polls_saw(4712, between, true), &rows), 1, "another session waited for that lock");
-    assert_eq!(after(polls_saw(4711, "2020-01-01T11:58:57Z", true), &rows), 1, "that wait was over by then");
+    assert_eq!(after(polls_saw(4711, between, KnownBy::Name), &rows), 0, "the poll named who holds the lock");
+    assert_eq!(
+        after(polls_saw(4711, between, KnownBy::Count), &rows),
+        0,
+        "the server counted this wait without a name"
+    );
+    assert_eq!(after(polls_saw(4712, between, KnownBy::Name), &rows), 1, "another session waited for that lock");
+    assert_eq!(after(polls_saw(4711, "2020-01-01T11:58:57Z", KnownBy::Name), &rows), 1, "that wait was over by then");
 
     let mut reading = ysql_storage_wait();
     reading.request.operation = YsqlStorageOperation::Read;
     let read = ysql_storage_wait_row(&reading, "2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z");
     let read = [TelemetryRecord::Operational(read)];
-    assert_eq!(after(polls_saw(4711, between, true), &read), 0);
-    assert_eq!(after(polls_saw(4711, between, false), &read), 1, "a statement that reads has a name in the lock view");
+    assert_eq!(after(polls_saw(4711, between, KnownBy::Name), &read), 0);
+    assert_eq!(
+        after(polls_saw(4711, between, KnownBy::Count), &read),
+        1,
+        "a statement that reads has a name in the lock view"
+    );
 
     // The poll came after the samples had opened an incident. That one ends with the name of the other.
-    let before = DiagnosticCheckpoint { watch: Some(polls_saw(4711, between, true)), ..opened.checkpoint.clone() };
+    let before =
+        DiagnosticCheckpoint { watch: Some(polls_saw(4711, between, KnownBy::Name)), ..opened.checkpoint.clone() };
     let next = observe(&source, &rows, Some(&before), "storage-again");
     let [same] = &next.checkpoint.episodes[..] else { panic!("no second incident") };
     assert_eq!((&same.id, same.goes_on_in.as_ref().map(|case| case.id.clone())), (&alone.id, Some("c".repeat(64))));

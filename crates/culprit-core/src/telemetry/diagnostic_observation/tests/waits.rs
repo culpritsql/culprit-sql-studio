@@ -19,7 +19,7 @@ use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus, UnknownWaitOwner,
     activity::{ChainAnswer, ChainAnswers, ChainMember, CountedSessions, CountedWaiters, UnnamedWaiters},
-    blocking::{CaseLink, WaitHead},
+    blocking::{CaseLink, KnownBy, WaitHead},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
@@ -297,7 +297,9 @@ fn opened_with<'e>(id: &str, update: &'e DiagnosticObservationUpdate) -> &'e Dia
 
 fn ended_in(episode: &DiagnosticEpisode, case: &DiagnosticEpisode) {
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
-    let Some(CaseLink { id, first_seen_at, is_named: true }) = &episode.goes_on_in else { panic!("where it goes on") };
+    let Some(CaseLink { id, first_seen_at, known_by: KnownBy::Name }) = &episode.goes_on_in else {
+        panic!("where it goes on")
+    };
     assert_eq!((id, first_seen_at), (&case.id, &case.first_seen_at));
 }
 
@@ -602,8 +604,8 @@ fn a_poll_remembers_whose_wait_already_has_an_incident() {
         let known = update.checkpoint.watch.as_ref().unwrap().spoken_for.iter();
         known.map(|one| (one.request.session.id.clone(), one.case.clone())).collect::<Vec<_>>()
     };
-    let link = |is_named| CaseLink { id: case.id.clone(), first_seen_at: case.first_seen_at.clone(), is_named };
-    assert_eq!(spoken(&first), [("60".to_owned(), link(true)), ("61".to_owned(), link(false))]);
+    let link = |known_by| CaseLink { id: case.id.clone(), first_seen_at: case.first_seen_at.clone(), known_by };
+    assert_eq!(spoken(&first), [("60".to_owned(), link(KnownBy::Name)), ("61".to_owned(), link(KnownBy::Count))]);
     assert_eq!(spoken(&of(2, 65_000, Some(&first.checkpoint))), spoken(&first), "the incident goes on");
     let saved = serde_json::to_string(&first.checkpoint).unwrap();
     assert_eq!(serde_json::from_str::<DiagnosticCheckpoint>(&saved).unwrap(), first.checkpoint);

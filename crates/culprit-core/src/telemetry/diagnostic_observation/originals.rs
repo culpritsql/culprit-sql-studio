@@ -65,7 +65,7 @@ impl DiagnosticOriginalEvidence {
             |signal, record| OriginalObservationVerdict::from_record(signal, source, record),
             |signal, records| {
                 let DiagnosticSignal::OriginalObservation { condition, .. } = signal else {
-                    return GroupExtent { opens_a_case: false, least_times: None, is_crowd: false, sampled: None };
+                    return GroupExtent { opens_a_case: false, least_times: None, is_crowd: false, sampled: vec![] };
                 };
                 let (limit, seen) = (condition.incident_limit(), classifier.extent(records));
                 GroupExtent {

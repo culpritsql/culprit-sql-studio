@@ -862,6 +862,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::messages::IncidentEvidenceMessages::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();
     blocking::CaseLink::export(&config).unwrap();
+    blocking::KnownBy::export(&config).unwrap();
     blocking::ClientWait::export(&config).unwrap();
     blocking::EarlierTexts::export(&config).unwrap();
     blocking::Contended::export(&config).unwrap();
