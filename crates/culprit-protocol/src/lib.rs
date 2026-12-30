@@ -52,6 +52,7 @@ pub mod connection_outcomes;
 pub mod counter_history;
 mod credentials;
 mod custody;
+pub mod declared_reads;
 mod delivery;
 mod diagnostic_capture;
 mod diagnostic_inputs;
