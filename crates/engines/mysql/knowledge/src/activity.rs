@@ -112,8 +112,10 @@ const EVERY_SESSION: &str = "every_session";
 /// have one open, those that only run something and the rest. In each kind it's the oldest transaction or the longest
 /// statement. A thousand forgotten transactions don't hide a long statement, because that is a kind of its own. The first
 /// of each kind that does something come before everybody else, so a crowd that waits for a lock doesn't hide who has it.
-/// MySQL 5.7 can't number the sessions of a kind, so there the kinds only follow each other. The server counts each kind
-/// before the limit, so an incident can also end if the poll had to leave sessions out.
+/// While MariaDB and MySQL 5.7 do without their lists of transactions, nobody knows which idle session has it.
+/// The numbers stand in an inner list, because MariaDB doesn't sort by a window function that only the order has. MySQL 5.7
+/// can't number the sessions of a kind, so there the kinds only follow each other. The server counts each kind before the
+/// limit, so an incident can also end if the poll had to leave sessions out.
 ///
 /// Both joined lists are read once, so don't join the tables themselves. MariaDB has no index on them, and reads each
 /// again for every session. With 3,000 open transactions a plain join took 1.4 to 2.7 s on average there and up to 3.9 s,
@@ -136,11 +138,13 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
     let kind = format!("CASE WHEN {waits} THEN 0 {holds}WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 3 ELSE {IDLE} END");
     let oldest = if transactions { "trx.trx_started," } else { "" };
     let oldest = format!("{oldest}t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID");
-    let (mut count, mut window, mut first) = (String::new(), String::new(), String::new());
-    if flavor.has_window_functions(version) {
+    let numbers = flavor.has_window_functions(version);
+    let (mut count, mut window) = (String::new(), String::new());
+    if numbers {
         window = format!("WINDOW {EVERY_SESSION} AS (), {EACH_KIND} AS (PARTITION BY {kind} ORDER BY {oldest})");
-        first = format!("{kind}={IDLE} OR ROW_NUMBER() OVER {EACH_KIND}>{FIRST_OF_EACH_KIND},");
-        count = format!(", COUNT(*) OVER {EVERY_SESSION} AS {SESSIONS}");
+        count = format!(
+            ", {kind} AS kind, ROW_NUMBER() OVER {EACH_KIND} AS place, COUNT(*) OVER {EVERY_SESSION} AS {SESSIONS}"
+        );
         if transactions {
             let kinds = [
                 (LOCK_WAITING_SESSIONS, waits.clone()),
@@ -153,8 +157,8 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
             count.extend(kinds.map(counts));
         }
     }
-    format!(
-        "/* culprit */ SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
+    let list = format!(
+        "SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
         t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
         t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}{columns}{count}
         FROM performance_schema.threads t
@@ -162,9 +166,14 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         {join}
         WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=?
           AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
-        {window}
-        ORDER BY {first}{kind},{oldest} LIMIT {limit}"
-    )
+        {window}"
+    );
+    if numbers {
+        let first = format!("kind={IDLE} OR place>{FIRST_OF_EACH_KIND},kind,place");
+        format!("/* culprit */ SELECT * FROM ({list}) listed ORDER BY {first} LIMIT {limit}")
+    } else {
+        format!("/* culprit */ {list} ORDER BY {kind},{oldest} LIMIT {limit}")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]

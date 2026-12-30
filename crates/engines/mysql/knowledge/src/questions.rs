@@ -5,8 +5,8 @@ use crate::{
 use culprit_model::Result;
 use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SharedTrigger};
 
-const POLL: &[Opener] =
-    &[Opener::Read("mysql.activity", First::Sorted("CASE WHEN trx.trx_state='LOCK WAIT' OR t.PROCESSLIST_STATE IN ("))];
+/// The kinds of sessions, and in each of them the oldest first.
+const POLL: &[Opener] = &[Opener::Read("mysql.activity", First::Sorted("kind=4 OR place>50,kind,place"))];
 /// The digests get their places by each kind of work, also by their failed runs.
 pub(crate) const STATEMENT_COUNTERS: &[Opener] =
     &[Opener::Read("mysql.statement-counters", First::Picked("ROW_NUMBER() OVER (ORDER BY SUM_ERRORS DESC)"))];

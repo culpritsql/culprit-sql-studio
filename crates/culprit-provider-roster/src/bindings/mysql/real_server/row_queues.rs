@@ -1,7 +1,7 @@
 //! Everybody who waits for one row is one incident, which names who has it and what that session ran.
 use super::*;
 use culprit_check_kit::incident_limit::WaitLimit;
-use culprit_mysql_knowledge::reads::innodb_copy::RENEWED_AFTER;
+use culprit_mysql_knowledge::reads::{Flavor, innodb_copy::RENEWED_AFTER};
 use culprit_protocol::{
     ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS,
     activity::{FIRST_OF_EACH_KIND, PreviousRequest},
@@ -35,7 +35,9 @@ const WORKS: &str = "INFO LIKE '%culprit_queues%'";
 const MORE_THAN_AN_ANSWER_NAMES: usize = MAX_BLOCKING_PARTICIPANTS as usize + 5;
 
 /// A list with less room than sessions that wait. The first of each kind still have their place in it.
-const LESS_ROOM_THAN_WAITERS: u32 = 2 * FIRST_OF_EACH_KIND as u32;
+const SHORT_LIST: u32 = 2 * FIRST_OF_EACH_KIND as u32;
+/// MariaDB is still asked for InnoDB's lists with so many. Without them nobody knows which idle session has the row.
+const MORE_THAN_A_SHORT_LIST: usize = SHORT_LIST as usize + 20;
 
 /// Somebody who changed a row and does nothing more, and everybody who waits for that row.
 struct Queue {
@@ -221,21 +223,47 @@ async fn a_short_list_still_has_who_explains_them(fixture: &OwnedServer, capture
     long.add(fixture, "SELECT SLEEP(600), 'culprit_queues'".into()).await;
     long.until_everybody(WORKS, fixture).await;
     let mut request = poll();
-    request.budget.max_snapshot_rows = LESS_ROOM_THAN_WAITERS;
+    request.budget.max_snapshot_rows = SHORT_LIST;
     let polled = fixture.capture_request(captures, "short-list", request).await;
     let session = |record: &TelemetryRecord| match record {
         TelemetryRecord::Activity(row) => row.key.session.id.clone(),
         other => panic!("a poll has only sessions: {other:?}"),
     };
     let listed: BTreeSet<_> = polled.records.iter().map(|record| session(&record.record)).collect();
-    assert_eq!(listed.len(), LESS_ROOM_THAN_WAITERS as usize);
-    for (who, id) in [("who has the row", line.holder.id()), ("the long statement", long.waiters[0])] {
-        assert!(listed.contains(&id.to_string()), "{who} isn't in {listed:?}");
-    }
+    assert_eq!(listed.len(), SHORT_LIST as usize);
+    let coverage = &polled.source().unwrap().observation.activity().unwrap().coverage;
+    assert_eq!(coverage.stopped, Some(CollectionStop::RowLimit), "the list says that it lacks some");
     let mut control = fixture.control().await;
+    let version: String = control.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    // MySQL 5.7 can't number the sessions of a kind, so there those who wait fill the list.
+    let numbers = Flavor::of_version(&version).has_window_functions(&version);
+    for (who, id) in [("who has the row", line.holder.id()), ("the long statement", long.waiters[0])] {
+        assert_eq!(listed.contains(&id.to_string()), numbers, "{who} on {version}: {listed:?}");
+    }
     kill(&mut control, &long.waiters).await;
     control.disconnect().await.unwrap();
     long.end().await;
+}
+
+/// So many wait that MariaDB and MySQL 5.7 aren't asked who has a transaction open, and the list has less room than that.
+/// The incident still names who has the row, and its question finds that session although the list doesn't have it.
+async fn a_cut_list_of_too_many_names_who_has_the_row(
+    fixture: &OwnedServer,
+    captures: &mut OwnedCaptures,
+    holders: &BTreeSet<String>,
+) {
+    let mut request = poll();
+    request.budget.max_snapshot_rows = SHORT_LIST;
+    let polled = fixture.capture_request(captures, "cut-list", request).await;
+    assert_eq!(polled.records.len(), SHORT_LIST as usize);
+    let update = incidents(&polled, None);
+    assert_eq!(&blamed(&update.checkpoint), holders);
+    let mut answered = BTreeSet::new();
+    for (_, focus) in update.focuses {
+        let answer = fixture.capture_request(captures, "cut-list", who_blocks_whom(focus)).await;
+        answered.extend(holders.iter().filter(|holder| ran_last(&answer, holder).is_some()).cloned());
+    }
+    assert_eq!(&answered, holders, "what each of them ran");
 }
 
 /// The sessions for which the open incidents say that everybody waits.
@@ -278,7 +306,7 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
     let mut control = fixture.control().await;
     let limit = let_connect(&mut control, 400).await;
     make_the_table(&mut control).await;
-    for (queues, waiters) in [(1, 50), (2, 25), (1, TOO_MANY_FOR_THE_LIST)] {
+    for (queues, waiters) in [(1, 50), (2, 25), (1, MORE_THAN_A_SHORT_LIST), (1, TOO_MANY_FOR_THE_LIST)] {
         let case = format!("{queues} queues of {waiters}");
         let mut captures = OwnedCaptures::new().unwrap();
         let mut lines = Vec::new();
@@ -311,8 +339,11 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
             checkpoint = Some(update.checkpoint);
         }
         live_shows_who_has_the_row(&fixture, &lines, &case).await;
-        if waiters == TOO_MANY_FOR_THE_LIST {
+        if waiters == MORE_THAN_A_SHORT_LIST {
             a_short_list_still_has_who_explains_them(&fixture, &mut captures, &lines[0]).await;
+        }
+        if waiters == TOO_MANY_FOR_THE_LIST {
+            a_cut_list_of_too_many_names_who_has_the_row(&fixture, &mut captures, &holders).await;
             // Fewer wait now, so the server's list is asked again.
             kill(&mut control, &lines[0].waiters[..waiters / 2]).await;
             tokio::time::sleep(NEXT_POLL).await;

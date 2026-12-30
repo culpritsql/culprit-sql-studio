@@ -15,6 +15,9 @@ pub fn of(sql: &str) -> Option<BTreeSet<String>> {
     };
     let list = &signs[start..];
     let list = &list[..list.iter().position(ends).unwrap_or(list.len())];
+    if let (["*"], Some((_, inner))) = (list, sql.split_once("SELECT * FROM (")) {
+        return of(inner);
+    }
     let mut names = BTreeSet::new();
     for column in list.split(|sign| *sign == ",") {
         match column {
@@ -75,6 +78,9 @@ mod tests {
             CONCAT('a, b FROM ',c) AS `text`, (SELECT 1 FROM d LIMIT 1) AS waits, state FROM t WHERE hidden=1";
         assert_eq!(names(sql).unwrap(), ["id", "state", "text", "waits"]);
         assert_eq!(names("SELECT 1 AS one UNION ALL SELECT 2 AS two").unwrap(), ["one"]);
+        let numbered = "/* culprit */ SELECT * FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS place FROM t
+            WHERE state='on') listed ORDER BY place LIMIT 9";
+        assert_eq!(names(numbered).unwrap(), ["id", "place"]);
         for unknown in ["SHOW GLOBAL STATUS", "SELECT * FROM t", "SELECT t.*, 1 AS one FROM t"] {
             assert_eq!(names(unknown), None, "{unknown}");
         }

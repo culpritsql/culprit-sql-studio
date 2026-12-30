@@ -502,7 +502,7 @@ fn a_poll_at_its_limit_says_how_many_sessions_the_server_had() {
         "MySQL reads the list again for each other window, and only the order needs one: {sql}"
     );
     let window = sql.find("WINDOW every_session AS (), each_kind AS (PARTITION BY ").unwrap();
-    assert!(sql.find("WHERE t.TYPE").unwrap() < window && window < sql.rfind("ORDER BY").unwrap(), "{sql}");
+    assert!(sql.find("WHERE t.TYPE").unwrap() < window && window < sql.rfind(") listed ORDER BY").unwrap(), "{sql}");
 
     let mut old = metadata();
     old.connection.version = "5.7.44".into();
@@ -569,33 +569,42 @@ fn a_session_inside_a_procedure_is_listed_once() {
 #[test]
 fn a_limit_cuts_off_the_sessions_that_explain_a_block_last() {
     let sql = |version, open| crate::activity::instrumented_query(Flavor::of_version(version), version, 501, open);
-    let order = |sql: String| sql[sql.rfind("ORDER BY").unwrap()..].to_owned();
-    let sorted = |order: &str, parts: &[&str]| {
-        let mut rest = order;
-        for part in parts {
-            let place = rest.find(part).unwrap_or_else(|| panic!("{part} in {order}"));
-            rest = &rest[place + part.len()..];
-        }
-        assert!(rest.is_empty(), "{rest} after the last part of {order}");
+    let kinds = |open| {
+        let states = culprit_mysql_portable::LOCK_WAIT_STATES.iter().map(|state| format!("'{state}'"));
+        let states = states.collect::<Vec<_>>().join(",");
+        let (row, holds) = match open {
+            true => (
+                "trx.trx_state='LOCK WAIT' OR ",
+                "WHEN trx.trx_id IS NOT NULL THEN IF(t.PROCESSLIST_COMMAND<>'Sleep',1,2) ",
+            ),
+            false => ("", ""),
+        };
+        format!(
+            "CASE WHEN {row}t.PROCESSLIST_STATE IN ({states}) THEN 0 {holds}\
+             WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 3 ELSE 4 END"
+        )
     };
-    let kinds = [
-        "CASE WHEN trx.trx_state='LOCK WAIT' OR t.PROCESSLIST_STATE IN (",
-        "'Waiting for table metadata lock'",
-        "THEN 0 WHEN trx.trx_id IS NOT NULL THEN IF(t.PROCESSLIST_COMMAND<>'Sleep',1,2)",
-        "WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 3 ELSE 4 END",
-    ];
-    let oldest = "trx.trx_started,t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID";
-    let end = format!(",{oldest} LIMIT 501");
-    let first = "=4 OR ROW_NUMBER() OVER each_kind>50,";
+    let oldest =
+        |open| format!("{}t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID", if open { "trx.trx_started," } else { "" });
     for version in ["8.4.6", "8.0.46", "10.6.27-MariaDB", "11.8.9-MariaDB"] {
-        sorted(&order(sql(version, true)), &[&kinds[..], &[first], &kinds, &[&end]].concat());
-        // The window has the same order as the list. Otherwise its first 50 would be others.
-        assert!(sql(version, true).contains(&format!(" ORDER BY {oldest})")), "{version}");
+        for open in [true, false] {
+            let (sql, kinds, oldest) = (sql(version, open), kinds(open), oldest(open));
+            assert!(sql.ends_with(") listed ORDER BY kind=4 OR place>50,kind,place LIMIT 501"), "{version}: {sql}");
+            assert!(
+                sql.contains(&format!(", {kinds} AS kind, ROW_NUMBER() OVER each_kind AS place,")),
+                "{version}: {sql}"
+            );
+            assert!(
+                sql.contains(&format!("each_kind AS (PARTITION BY {kinds} ORDER BY {oldest})")),
+                "{version}: {sql}"
+            );
+        }
     }
     // It can't number the sessions of a kind.
-    sorted(&order(sql("5.7.44", true)), &[&kinds[..], &[&end]].concat());
-    let end = "THEN 0 WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 3 ELSE 4 END,t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID LIMIT 501";
-    assert!(sql("8.4.6", false).ends_with(end), "without the right for the transactions: {}", sql("8.4.6", false));
+    for open in [true, false] {
+        let end = format!(" ORDER BY {},{} LIMIT 501", kinds(open), oldest(open));
+        assert!(sql("5.7.44", open).ends_with(&end), "{}", sql("5.7.44", open));
+    }
 }
 
 #[test]
