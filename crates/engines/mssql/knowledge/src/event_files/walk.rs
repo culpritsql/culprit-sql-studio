@@ -920,6 +920,8 @@ pub(crate) struct Walk {
     is_behind: bool,
     /// Older events than this were left out for good.
     left_out_before: Option<DateTime<Utc>>,
+    /// Where the files began that a server didn't list.
+    unlisted_since: Option<DateTime<Utc>>,
     /// When its last step was, counted over all names. The one that waited longest is the next one.
     turn: u64,
     /// The last read looked behind the block that it was in, and then it had no time for the rest of that block.
@@ -936,6 +938,7 @@ impl Default for Walk {
             is_quiet: true,
             is_behind: true,
             left_out_before: None,
+            unlisted_since: None,
             turn: 0,
             only_looked: false,
         }
@@ -954,6 +957,18 @@ impl Walk {
     /// Whether it knows a place or a time to go on from.
     pub fn has_begun(&self) -> bool {
         self.newest.is_some()
+    }
+
+    /// A server that doesn't list its files doesn't say that it removed one. But then their first event is another one than
+    /// before, and it can be an older one. What nobody had read of the files before is lost, up to the time that this returns.
+    fn lost_before(&self, others_ended: DateTime<Utc>, written_after: TimeDelta) -> Option<DateTime<Utc>> {
+        self.unlisted_since.filter(|known| *known != others_ended)?;
+        // Whoever had everything only lacks what came after that.
+        let had_all_at = self.ended_at.filter(|_| !self.is_behind).map(|at| at + written_after);
+        let newest = self.newest.iter().map(|newest| (had_all_at.or(newest.begins(written_after)), newest));
+        let unread = newest.chain(self.older.iter().map(|older| (older.begins(written_after), older)));
+        let unread = unread.filter(|(begins, _)| begins.is_none_or(|begins| begins < others_ended));
+        unread.map(|(_, stretch)| stretch.until.map_or(others_ended, |end| end.min(others_ended))).max()
     }
 
     /// Whether the next reads can get an event of this time, also one that was read before.
@@ -1077,7 +1092,10 @@ impl<'a> Walker<'a> {
         let oldest = files.first().and_then(EventFile::others_ended);
         let lost = walk.newest.iter().chain(&walk.older).filter(|stretch| !is_there(stretch));
         let lost_before = lost.filter_map(|stretch| stretch.until.or(oldest)).max();
-        walk.left_out_before = walk.left_out_before.max(lost_before);
+        let unlisted_since = oldest.filter(|_| files.iter().any(EventFile::is_pattern));
+        let removed_before = unlisted_since.and_then(|since| walk.lost_before(since, *written_after));
+        walk.left_out_before = walk.left_out_before.max(lost_before).max(removed_before);
+        walk.unlisted_since = unlisted_since.or(walk.unlisted_since);
         walk.older.retain(is_there);
         Self {
             name,

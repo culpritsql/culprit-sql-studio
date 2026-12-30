@@ -604,6 +604,34 @@ async fn a_failure_that_happens_while_the_server_lists_its_files_is_listed_once(
     }
 }
 
+/// A server that doesn't list its files doesn't say either that it removed one. The answer once claimed to have everything.
+#[tokio::test]
+async fn a_server_that_lists_no_files_says_that_unread_failures_of_a_removed_file_are_missing() {
+    for is_read in [false, true] {
+        let mut polls = Polls::of(FileServer::new(NOON));
+        polls.server.lists_its_files = false;
+        fail(&mut polls.server, &[0], TimeDelta::minutes(4), 100, 10);
+        polls.server.wait(TimeDelta::seconds(1));
+        assert!(seen(&polls.read().await).len() < 100);
+        if is_read {
+            polls.reads_until_whole().await;
+        }
+        polls.server.wait(TimeDelta::minutes(5));
+        polls.server.begin_file();
+        fail(&mut polls.server, &[0], TimeDelta::zero(), 1, 1);
+        polls.server.wait(TimeDelta::seconds(1));
+        if is_read {
+            // The first event of a file can have waited for three minutes. Only then nobody can have missed the end of the other.
+            polls.server.wait(TimeDelta::minutes(4));
+            polls.read().await;
+            polls.server.wait(TimeDelta::minutes(5));
+        }
+        polls.server.remove_the_oldest_file();
+        let unread = polls.read().await.unread;
+        assert_eq!(unread.is_some(), !is_read, "{unread:?}");
+    }
+}
+
 /// With one failure in each millisecond, every time that a read asks for is also the time of a failure.
 #[tokio::test]
 async fn a_failure_exactly_at_the_border_of_a_time_comes_once() {
@@ -739,6 +767,11 @@ fn whatever_happens_between_the_reads_no_failure_is_listed_twice_or_silently_mis
     none_goes_wrong(300, 50, &[(Kind::Linux, 996), (Kind::Linux, 1355), (Kind::Linux, 1698)], async |history, kind| {
         let mut polls = anything_happens(&mut Chance(history), NOON, kind).await;
         let floods = polls.floods();
+        if kind == Kind::WithoutAList {
+            // Without the places in its files, a read can begin with the same failures again and again. It has to say so.
+            polls.reads_for_hours().await;
+            return;
+        }
         let newest = polls.reads_until_the_newest().await;
         let whole = polls.reads_until_whole().await;
         // Other floods can still be unread here when the last ones come. And for a list of three, a step gets only four failures.

@@ -50,6 +50,8 @@ impl Block {
 pub enum Kind {
     Linux,
     Windows,
+    /// It doesn't list them.
+    WithoutAList,
 }
 
 /// What SQL Server does while a statement runs.
@@ -212,7 +214,7 @@ impl FileServer {
     }
 
     pub fn is_on(&mut self, kind: Kind) {
-        self.is_on_windows = kind == Kind::Windows;
+        (self.is_on_windows, self.lists_its_files) = (kind == Kind::Windows, kind != Kind::WithoutAList);
     }
 
     /// A file that begins now. SQL Server writes only into the newest one.

@@ -24,7 +24,7 @@ pub fn none_goes_wrong<F: Future<Output = ()>>(
     play: impl Fn(u64, Kind) -> F + Sync,
 ) {
     let on = |kind, histories: u64| (0..histories).map(move |history| (kind, history));
-    let others = on(Kind::Windows, on_others);
+    let others = on(Kind::Windows, on_others).chain(on(Kind::WithoutAList, on_others));
     let histories: Vec<_> = before.iter().copied().chain(on(Kind::Linux, on_linux)).chain(others).collect();
     let next = AtomicUsize::new(0);
     let wrong = Mutex::new(Vec::new());

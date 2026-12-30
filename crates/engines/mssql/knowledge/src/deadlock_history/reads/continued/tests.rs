@@ -742,6 +742,37 @@ async fn a_first_read_says_since_when_the_files_go_back() {
     }
 }
 
+/// Such a server doesn't say either that it removed a file. What nobody had read of it was once lost without a word.
+#[tokio::test]
+async fn a_server_that_lists_no_files_names_the_gap_when_a_file_is_gone_that_nobody_had_read_to_its_end() {
+    for is_read in [false, true] {
+        let mut polls = Polls::new();
+        polls.server.lists_its_files = false;
+        polls.storm(TimeDelta::minutes(4), 300, 10);
+        polls.server.wait(TimeDelta::seconds(1));
+        polls.poll().await;
+        assert!(polls.told.len() < 300, "{}", polls.told.len());
+        if is_read {
+            polls.poll_until_nothing_waits().await;
+            assert_eq!(polls.told.len(), 300);
+        }
+        polls.server.wait(TimeDelta::minutes(5));
+        polls.server.begin_file();
+        polls.write(&[60]);
+        polls.poll().await;
+        // The first event of a file can have waited for three minutes. Only then nobody can have missed the end of the other.
+        polls.server.wait(TimeDelta::minutes(5));
+        polls.poll().await;
+        let told = polls.told.len();
+        polls.server.wait(TimeDelta::minutes(5));
+        polls.server.remove_the_oldest_file();
+        polls.write(&[60]);
+        polls.poll().await;
+        polls.poll_until_nothing_waits().await;
+        assert_eq!((polls.told.len(), polls.gap.is_some()), (told + 1, !is_read), "{:?}", polls.gap);
+    }
+}
+
 /// Files that end and vanish, storms, deadlocks that SQL Server writes late, a server that starts again or is slow.
 /// `poll` checks that no deadlock comes twice, and that none is missing without a gap.
 async fn anything_happens(history: u64, kind: Kind) {
@@ -751,7 +782,7 @@ async fn anything_happens(history: u64, kind: Kind) {
         all[((chance >> 33) % all.len() as u64) as usize]
     };
     let mut polls = Polls::new();
-    polls.server.is_on(kind);
+    polls.server.is_on(if one_of(&[0, 1, 1, 1]) == 1 { kind } else { Kind::WithoutAList });
     polls.room.deadlocks = one_of(&[50, 50, 3]) as usize;
     polls.server.begin_file();
     for _ in 0..one_of(&[4, 8, 12]) {
@@ -796,8 +827,7 @@ fn a_position_is_short_whatever_waits() {
         "since": time, "before": time, "done": 99_999, "last": 1_048_576_000, "latest": time, "reached": time, "came_since": time,
         "apart": 1_000_000_000_i64, "failed": 2,
     });
-    let walk =
-        json!({"newest": stretch, "older": vec![&stretch; 130], "left_out_before": at(NOON), "ended_at": at(NOON)});
+    let walk = json!({"newest": stretch, "older": vec![&stretch; 130], "left_out_before": at(NOON), "ended_at": at(NOON), "unlisted_since": at(NOON)});
     let position = Position {
         epoch: "0".repeat(64),
         walk: serde_json::from_value(walk).unwrap(),
