@@ -166,6 +166,7 @@ macro_rules! every_read {
                 crate::deadlock_history::reads::system_health::SystemHealthDeadlocks => ;
                 crate::query_store::reads::history::QueryHistory => ;
                 crate::catalog::reads::settings::Settings => ;
+                crate::operations::reads::cleanup::Cleanup => ;
                 crate::resources::reads::history::pool::settings::PoolSettings => ;
                 crate::native_failures::reads::NativeFailures
                     => MssqlExtendedEvent(culprit_mssql_portable::plan::MssqlExtendedEventObservation);
@@ -319,6 +320,12 @@ macro_rules! declare_reads {
                     $($(Self::$shared_fact(row) => Some(&mut **row),)*)*
                     _ => None,
                 }
+            }
+
+            /// Whether a read of the table alone has such rows, so that they say themselves how they are told apart.
+            #[cfg(any(test, feature = "native-test-support"))]
+            pub fn is_of_a_read(&self) -> bool {
+                self.read_row().is_some()
             }
 
             /// Where the row says that it has a customer's text, also if this one has none there.

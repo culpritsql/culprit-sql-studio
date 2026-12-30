@@ -1,22 +1,6 @@
 //! Native budgets used both to advertise a recipe and to bound the actual reader.
 use culprit_protocol::CollectionBudget;
 
-pub(super) fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
-    use crate::operations::reads::cleanup::{MAX_READER_QUERIES, MAX_RECORDS};
-    const MAX_PAGE_BYTES: u32 = 32 * 1024;
-    CollectionBudget {
-        max_snapshot_rows: requested.max_snapshot_rows.min(MAX_RECORDS),
-        page_rows: requested.page_rows.min(MAX_RECORDS),
-        page_bytes: requested.page_bytes.min(MAX_PAGE_BYTES),
-        total_bytes: requested.total_bytes.min(MAX_PAGE_BYTES),
-        max_pages: requested.max_pages.min(MAX_RECORDS),
-        max_queries: requested.max_queries.min(MAX_READER_QUERIES),
-        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
-        total_timeout_ms: requested.total_timeout_ms.min(15_000),
-        ..requested.clone()
-    }
-}
-
 pub(super) fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
     // Boxed: profile1 + original/final authority3+3 + clocks2 + layout1 + four native families4
     // + five existing optional-read pressure admissions5. Azure retains its original15 dispatch path.

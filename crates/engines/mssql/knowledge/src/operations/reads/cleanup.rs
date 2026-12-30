@@ -1,13 +1,21 @@
 //! Cleanup observations must retain their original authority and process through final verification.
 use crate::activity::profile::ActivityBinding;
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::cleanup::capture::CleanupRead;
 use crate::cleanup::capture::CleanupRow;
 use crate::facts::{MssqlFact, snapshot::SnapshotSample};
 use crate::local_source::Context;
+use crate::local_source::Detail;
+use crate::operations::reads::version_store::persistent;
 use crate::operations::reads::{open_transactions, version_store};
 use crate::operations::transactions::{MssqlCleanupHorizon, oldest_open_transaction};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::resources::sample::{ResourcePoint, ResourceSample};
+use crate::rights;
 use crate::row::invalid_data;
+use crate::safety::{Admission, DeclaredSql};
 use crate::session::FrozenDeclaration;
 use crate::session::FrozenRequest;
 use crate::session::Opening;
@@ -17,9 +25,83 @@ use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage, 
 use culprit_model::{Result, Source};
 use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
-    captured_snapshot::OperationalSource, source_observation::CollectionSource,
+    CollectionBudget, CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, RecipePurpose,
+    SourcePartition, StateSnapshotDescription, captured_snapshot::OperationalSource, recipes::RecipeSubject,
+    source_observation::CollectionSource,
 };
+
+/// What holds old row versions back, and how much room they take.
+pub struct Cleanup;
+
+impl DeclaredRecipe for Cleanup {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.cleanup"),
+        version: 5,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: crate::platform::CATALOG_EDITIONS,
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::AsForEveryEngine,
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| {
+                let mut statements = statements();
+                statements.push(crate::session::CLOCK.to_owned());
+                Ok(statements)
+            },
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        use crate::row::{NativeRow, Val};
+        vec![vec![
+            (&[open_transactions::OLDEST], vec![open_transactions::fixture::row()]),
+            (&[version_store::SQL], vec![version_store::fixture::row()]),
+            (&[persistent::LAYOUT], vec![persistent::fixture::layout(3, 16, 1, 1)]),
+            (&["is_accelerated_database_recovery_on AS int) AS adr"], vec![NativeRow::of(&[("adr", Val::Int(1))])]),
+            (&[persistent::STATISTICS], vec![persistent::fixture::row()]),
+        ]]
+    }
+}
+
+impl OwnRead for Cleanup {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Cleanup);
+    const SOURCES: &'static [&'static str] =
+        &[sources::OPEN_TRANSACTIONS.name, sources::VERSION_STORE.name, sources::PERSISTENT_VERSION_STORE.name];
+    const READER: Reader = Reader::Cleanup;
+}
+
+/// What the three families ask. The operational read of a database asks the same.
+pub(crate) fn statements() -> Vec<String> {
+    vec![
+        open_transactions::OLDEST.to_owned(),
+        version_store::SQL.to_owned(),
+        persistent::LAYOUT.to_owned(),
+        persistent::adr_query(),
+        persistent::STATISTICS.to_owned(),
+    ]
+}
+
+fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    const MAX_PAGE_BYTES: u32 = 32 * 1024;
+    CollectionBudget {
+        max_snapshot_rows: requested.max_snapshot_rows.min(MAX_RECORDS),
+        page_rows: requested.page_rows.min(MAX_RECORDS),
+        page_bytes: requested.page_bytes.min(MAX_PAGE_BYTES),
+        total_bytes: requested.total_bytes.min(MAX_PAGE_BYTES),
+        max_pages: requested.max_pages.min(MAX_RECORDS),
+        max_queries: requested.max_queries.min(MAX_READER_QUERIES),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
+        total_timeout_ms: requested.total_timeout_ms.min(15_000),
+        ..requested.clone()
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CleanupFamily {

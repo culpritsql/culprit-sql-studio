@@ -182,7 +182,11 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
                     continue;
                 };
                 let own_key = if row.is_a_definition { fact.definition_key() } else { fact.sample_key() };
-                assert_eq!(own_key.unwrap(), row.key, "{on}: the row has another key");
+                match own_key {
+                    Ok(own) => assert_eq!(own, row.key, "{on}: the row has another key"),
+                    // Other reads fill this fact too, so their captures give it its key.
+                    Err(error) => assert!(!fact.is_of_a_read(), "{on}: {error:?}"),
+                }
                 keeps_its_promises(&on, server, &row, &mut masked, &mut filled);
             }
         }

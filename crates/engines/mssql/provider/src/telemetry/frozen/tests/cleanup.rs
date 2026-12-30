@@ -49,9 +49,6 @@ pub(super) fn replies(adr: bool) -> Vec<ReadResult<Vec<Rec>>> {
 fn azure_platform() -> Rec {
     crate::instance::test_support::azure_metadata()
 }
-pub(super) fn azure_replies() -> Vec<ReadResult<Vec<Rec>>> {
-    azure_replies_from(&culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5))
-}
 fn azure_replies_from(primary: &Rec) -> Vec<ReadResult<Vec<Rec>>> {
     let after = replace(primary, &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))]);
     vec![

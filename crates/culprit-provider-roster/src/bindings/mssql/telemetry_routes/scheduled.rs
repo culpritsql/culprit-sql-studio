@@ -34,9 +34,6 @@ pub(super) fn is_approved(server: &Recorded) -> bool {
 fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
     let replies = match id {
         "mssql.plan-cache-summary" => vec![points::plan_cache_replies()],
-        "mssql.cleanup" => {
-            vec![cleanup::azure_replies(true), cleanup::azure_replies(false), cleanup::cleanup_adr_replies(true)]
-        }
         "mssql.operational" => {
             vec![points::azure_operational_replies(), operational::full_local_replies(3, true)]
         }

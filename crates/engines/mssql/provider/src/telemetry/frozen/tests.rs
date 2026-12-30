@@ -9,7 +9,6 @@ use crate::{
 use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::{
     agent_jobs::reads::inventory::AgentJobsRequest,
-    operations::reads::cleanup::CleanupRequest,
     query_store::snapshot::QueryPlanPoint,
     replication::reads::capture::ReplicationRequest,
     resources::reads::history::pool::settings::capture::PoolSettingsRequest,
@@ -129,16 +128,6 @@ pub(in crate::telemetry) async fn query_plan(read: &CaptureRead) -> Vec<Captured
         (CollectionSubject::Database, servers.collect())
     };
     captured(read, QueryPlanPoint::Tuning, script, sources).await
-}
-
-pub(in crate::telemetry) async fn cleanup(read: &CaptureRead) -> Vec<Captured> {
-    let sources = |frame: &Frame<CleanupRequest>| frame.sources.iter().map(|row| row.source.clone()).collect();
-    let mut captures = Vec::new();
-    for (server, replies) in [("a server", cleanup::replies(true)), ("Azure SQL Database", cleanup::azure_replies())] {
-        let script = (server.to_owned(), replies);
-        captures.push(capture(read, CleanupRequest, &CollectionSubject::Database, script, sources).await);
-    }
-    captures
 }
 
 /// A frame of one object or of one log has one source, which Core gives it.

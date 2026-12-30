@@ -1,29 +1,10 @@
 //! Native telemetry statements, including the read variants chosen by capability discovery.
-use crate::operations::reads::{
-    Kind, log, open_transactions, queues,
-    version_store::{self, persistent},
-};
+use crate::operations::reads::{Kind, cleanup, log, queues};
 use crate::replication::AvailabilityColumns;
 use crate::resources::{
     performance::{CounterRead, counter_query},
     reads::{memory_clerks, processors, schedulers, sql, storage_io, tempdb_metadata_memory as tempdb},
 };
-
-pub(crate) fn cleanup() -> Vec<String> {
-    let mut statements = version_cleanup();
-    statements.push(crate::session::CLOCK.to_owned());
-    statements
-}
-
-fn version_cleanup() -> Vec<String> {
-    vec![
-        open_transactions::OLDEST.to_owned(),
-        version_store::SQL.to_owned(),
-        persistent::LAYOUT.to_owned(),
-        persistent::adr_query(),
-        persistent::STATISTICS.to_owned(),
-    ]
-}
 
 /// The jobs of an instance, whose layout query names the permission that its version has.
 pub(crate) fn agent_jobs() -> Vec<String> {
@@ -50,7 +31,7 @@ pub(crate) fn admitted(mut object: Vec<String>) -> Vec<String> {
 }
 
 pub(crate) fn operational() -> Vec<String> {
-    let mut statements = version_cleanup();
+    let mut statements = cleanup::statements();
     statements.extend([
         crate::catalog::reads::database_properties::query(),
         Kind::Log.sql(),
