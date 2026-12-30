@@ -475,6 +475,7 @@ impl PageObservation {
                                 unread_use: None,
                                 other_members: None,
                                 unproven_right: None,
+                                unplaced: None,
                             },
                             native::memory::Access::Restricted => {
                                 SnapshotScope::Unavailable { source, failure: SourceFailure::missing(ALL_STATS) }
@@ -494,6 +495,7 @@ impl PageObservation {
                         unread_use: None,
                         other_members: None,
                         unproven_right: None,
+                        unplaced: None,
                     }
                     .without_hidden(hidden)
                 })

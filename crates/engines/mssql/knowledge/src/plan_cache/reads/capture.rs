@@ -276,6 +276,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
                 unread_use: None,
                 other_members: None,
                 unproven_right: None,
+                unplaced: None,
             },
         };
         Ok(SnapshotRecheck {

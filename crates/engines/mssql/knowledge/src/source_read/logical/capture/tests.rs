@@ -9,7 +9,7 @@ use crate::{
     row::{Val, lacks, replace},
     session::{StreamDeclaration, scripted::FakeRead},
 };
-use culprit_model::error::SourceRefusal;
+use culprit_model::{UnplacedAnswer, error::SourceRefusal};
 use culprit_protocol::QueryIdGeneration;
 
 const HOST: &str = "fixture.invalid";
@@ -154,6 +154,44 @@ async fn a_server_of_its_own_has_no_log_components() {
     let mut io = FakeRead::new(vec![Ok(one("edition", Val::Int(ENTERPRISE)))]);
     assert_eq!(capture.describe(&mut io).await.err().unwrap().code, ErrorCode::Unsupported);
     assert_eq!(io.queries(), 1);
+}
+
+/// Databases in a pool share their server, so a right on one of them doesn't show when that server started. The components
+/// are there without that.
+#[tokio::test]
+async fn a_database_in_a_pool_keeps_its_log_components_and_names_the_right_that_shows_their_server() {
+    use crate::query_store::reads::history::fixture::{layout_row, native_row};
+    let read = |started: bool| async move {
+        let database = |at: &str| -> Vec<NativeRow> {
+            let hyperscale = [
+                ("database_edition", Val::Text("Hyperscale".into())),
+                ("replica_id", Val::Text("00000001-2222-3333-4444-555555555555".into())),
+                ("observed_at", Val::Text(at.into())),
+            ];
+            let row = replace(&database_context::fixture::row(AZURE), &hyperscale);
+            vec![replace(&row, &database_context::fixture::epoch_fields(started))]
+        };
+        let mut io = FakeRead::new(vec![
+            Ok(one("edition", Val::Int(AZURE))),
+            Ok(database(BEFORE)),
+            Ok(calm(AZURE)),
+            Ok(vec![layout_row()]),
+            Ok(calm(AZURE)),
+            Ok(vec![layout_row()]),
+            Ok(database(AFTER)),
+        ]);
+        let (read, budget) = (LogicalRead::HyperscaleLogComponents, CollectionBudget::default());
+        let mut capture = LogicalCapture::new(read, &budget, None, HOST.into(), PORT, SnapshotPurpose::Dataset);
+        capture.describe(&mut io).await.unwrap();
+        capture.begin(&mut io).await.unwrap().unwrap();
+        assert_eq!(capture.decode(&[native_row()]).unwrap().len(), 1);
+        let scope = capture.recheck(&mut io).await.unwrap().scopes.pop().unwrap();
+        let SnapshotScope::Available { complete, failure: None, unplaced, .. } = scope else { panic!("one source") };
+        (complete, unplaced.map(|answer| *answer))
+    };
+    assert_eq!(read(true).await, (true, None));
+    let missing = UnplacedAnswer::new("sqlserver_start_time", Some("Hyperscale")).needs("##MS_ServerStateReader##");
+    assert_eq!(read(false).await, (false, Some(missing)));
 }
 
 /// Without the start of the server, nobody knows which run of it an answer is from. The right is what's missing.

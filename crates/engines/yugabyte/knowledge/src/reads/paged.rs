@@ -354,6 +354,7 @@ impl PageCapture {
                     unread_use: None,
                     other_members: self.others.clone(),
                     unproven_right: None,
+                    unplaced: None,
                 }
                 .without_hidden(hidden),
             ],

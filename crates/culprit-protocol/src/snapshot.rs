@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    ObservationBounds, Result, UtcInstant,
+    ObservationBounds, Result, UnplacedAnswer, UtcInstant,
     coverage::{
         HiddenRows, OtherMembers, SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadAnswer,
         UnreadCount,
@@ -49,6 +49,8 @@ pub enum SnapshotScope {
         other_members: Option<OtherMembers>,
         /// Set when the server may have left out rows, and nobody knows whether the login has the right to see them all.
         unproven_right: Option<&'static str>,
+        /// Set when nobody could say which run of the server the rows are from. Every row is there.
+        unplaced: Option<Box<UnplacedAnswer>>,
     },
     NotApplicable {
         source: String,
@@ -70,6 +72,7 @@ impl SnapshotScope {
             unread_use: None,
             other_members: None,
             unproven_right: None,
+            unplaced: None,
         }
     }
     /// The server may have left out rows of this source and said nothing.

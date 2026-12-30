@@ -242,7 +242,8 @@ impl PendingActivityFrame {
             let started_at = before.context.as_ref().and_then(Context::server_started_at);
             baseline.coverage = baseline.coverage.with_server_start(started_at);
         } else {
-            baseline.coverage.unplaced = before.context.as_ref().and_then(Context::unplaced);
+            let unplaced = before.context.as_ref().and_then(Context::unplaced);
+            baseline.coverage = baseline.coverage.with_unplaced(unplaced);
         }
         let observed_from = before
             .context

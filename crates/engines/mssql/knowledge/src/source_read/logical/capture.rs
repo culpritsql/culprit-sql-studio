@@ -212,14 +212,14 @@ impl crate::session::StreamDeclaration for LogicalCapture {
             NativeLayout::LogComponents(_) => true,
         };
         let all_kept = original.most_kept(self.limit).is_none_or(|most| self.rows <= most);
-        let (observed_until, visible, complete, execution) = match &original.authority {
+        let (observed_until, visible, unplaced, complete, execution) = match &original.authority {
             Authority::Azure { database, physical } => {
                 let current = profile::identity(io, &self.host, self.port).await?;
                 if database != &current.0 || physical != &current.1 {
                     return Ok(SnapshotRecheck::changed());
                 }
                 let (at, visible) = native_clock(io).await?;
-                (at, visible, visible, None)
+                (at, visible, None, visible, None)
             }
             Authority::Server(before) => {
                 let visible = self.read != LogicalRead::QueryCompilation || native_clock(io).await?.1;
@@ -239,9 +239,11 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 if !matches {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                let complete =
-                    context.partition.is_qualified() && before.database_wide && after.database_wide && visible;
-                (context.observed_until.clone(), visible, complete, self.focus.as_ref().map(|_| Box::new(context)))
+                let is_placed = context.partition.is_qualified();
+                let unplaced = if is_placed { None } else { before.unplaced().map(Box::new) };
+                let complete = is_placed && before.database_wide && after.database_wide && visible;
+                let at = context.observed_until.clone();
+                (at, visible, unplaced, complete, self.focus.as_ref().map(|_| Box::new(context)))
             }
         };
         let source = self.read.source().into();
@@ -258,6 +260,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 unread_use: None,
                 other_members: None,
                 unproven_right: None,
+                unplaced,
             }
         };
         Ok(SnapshotRecheck { unchanged: true, observed_until, execution, settings_context: None, scopes: vec![scope] })

@@ -1413,6 +1413,11 @@ impl StateSourceCoverage {
         self
     }
 
+    /// Every row is there, but nobody knows which run of the server they are from. So the source is partial.
+    pub fn with_unplaced(self, unplaced: Option<UnplacedAnswer>) -> Self {
+        Self { unplaced, ..self }
+    }
+
     /// Every session is there, only the start of its wait isn't.
     pub fn with_unread_lock_waits(mut self, unread: Option<UnreadLockWaits>) -> Self {
         self.unread_lock_waits = unread;

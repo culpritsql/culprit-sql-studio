@@ -8,7 +8,8 @@ use crate::row::{
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Counter, DatabaseIdentity, EngineId, Error, ErrorCode, GenericSection, OwnerVisitor, OwnerWalkResult, Result,
-    SectionBody, SectionCell, SectionEntry, SectionValue, SourceOutcome, SourceState, StateSourceCoverage, catalog_key,
+    SectionBody, SectionCell, SectionEntry, SectionValue, SourceOutcome, SourceState, StateSourceCoverage,
+    UnplacedAnswer, catalog_key,
     i18n::{Message, MessageValue},
     ids::valid_evidence_key,
     locate_error, message,
@@ -322,6 +323,7 @@ fn explain(read: &ComponentRead<'_>) -> Result<GenericSection> {
         Some(message!("view.hyperscale_log_components.limit.visibility")),
         Some(message!("view.hyperscale_log_components.verify")),
         (!owned).then(|| message!("view.hyperscale_log_components.limit.identity")),
+        source.unplaced.as_ref().map(UnplacedAnswer::message),
         writable.is_none().then(|| message!("view.hyperscale_log_components.limit.role")),
         partial.then(|| message!("view.hyperscale_log_components.limit.partial")),
         limited.then(|| message!("view.hyperscale_log_components.limit.presentation")),
