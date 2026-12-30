@@ -193,7 +193,7 @@ pub(super) fn all() -> Vec<Row> {
         damaged: Fact::Queue(QueueSample { longest_wait_ms: Some(Counter::new(999)), ..queue(kind) }),
     };
     vec![
-        row(crate::suspect_pages::SOURCE, MssqlFact::SuspectPages, suspect_pages(), |row| row.key.clear()),
+        row(crate::suspect_pages::SOURCE, MssqlFact::SuspectPages, suspect_pages().into(), |row| row.key.clear()),
         queue(QueueKind::MemoryGrants),
         queue(QueueKind::WorkerTasks),
         queue(QueueKind::CompilationRequests),

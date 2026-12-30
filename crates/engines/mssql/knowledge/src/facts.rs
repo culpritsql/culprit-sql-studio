@@ -1033,7 +1033,7 @@ impl<Request, Source, Row> From<SecondaryRecoveryPoint<ActivityRequestFocus<Requ
     for MssqlFact<Request, Source, Row>
 {
     fn from(point: SecondaryRecoveryPoint<ActivityRequestFocus<Request>, MssqlRecoveryEndpoint>) -> Self {
-        Self::ReadableSecondaryRecovery(Box::new(point))
+        Self::ReadableSecondaryRecovery(Box::new(point.into()))
     }
 }
 

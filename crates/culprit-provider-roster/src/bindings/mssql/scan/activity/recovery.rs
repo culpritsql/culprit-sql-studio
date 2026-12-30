@@ -340,7 +340,7 @@ async fn read_recovery(
             };
             assert_eq!(source.finish().await?, SourceCompletion::Verified);
             assert_eq!(source.query_count(), 14);
-            Ok((**point).clone())
+            Ok(point.0.clone())
         }
         Err(error) => Err(error),
     };

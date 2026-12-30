@@ -292,7 +292,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
     };
     let events = [
         (engine_ids::POSTGRES, postgres.key().unwrap(), PostgresFact::PostgresLog(Box::new(postgres)).into()),
-        (engine_ids::MSSQL, mssql.key().unwrap(), MssqlFact::MssqlExtendedEvent(Box::new(mssql)).into()),
+        (engine_ids::MSSQL, mssql.key().unwrap(), MssqlFact::MssqlExtendedEvent(Box::new(mssql.into())).into()),
     ];
     for (engine, key, fact) in events {
         let fact: EngineFact = fact;
