@@ -68,8 +68,8 @@ unproven-incidents = 72
 # reason. A new kind comes with a read that runs by itself.
 unscheduled-incidents = 39
 # Approved reads whose cost nobody can look up. Each engine's `without_numbers.rs` lists its own with the reason. SQL Server
-# has none, because its rows say it themselves.
-approvals-without-numbers = 10
+# has none, because its rows say it themselves. Ten belong to PostgreSQL, and ten to MySQL and MariaDB, whose list came later.
+approvals-without-numbers = 20
 
 # Texts that belong to an engine's package but that shared code says, counted once for each package that says them. Such
 # code decides what an engine's sentence means, so it belongs to the engine too. A text that only another engine says lies
@@ -204,6 +204,7 @@ approvals-without-numbers = 10
 ]
 
 [loosened]
+approvals-without-numbers = { to = 20, reason = "MySQL and MariaDB have such a list now too, with ten approvals from before. Nobody counted them until then." }
 guard-lines = { to = 18220, reason = "The engine isolation checks now follow transitive, target, build and test dependencies, check each product selection and verify ownership of the provider bindings (189 additional lines). The guard for changed rules goes on with what the last run of a pull request left. Before, a large one never got to its largest packages. And only culprit-checks may decide how far a cause is known. That guard and its tests are 72 lines. And only tests may switch on what leads past the usual start of an engine's adapter: 18 lines. And only culprit-checks and Core may build the answer to a case, so that no surface has a second one: 24 lines. And only an engine's adapter may build captures through Core: 32 lines. And nobody counts the rows of a capture by hand: 20 lines. And that guard has to know an empty value of each new type that a rule returns: one line. And one test needs somebody who makes a wait on a real server: two lines. And a digest that could confirm a guess withholds itself or has a reason not to, and only a surface writes for a reader: 134 lines. And the guard that silences the answers of an engine has to find them in that engine's own package: five lines. And an ID that somebody is shown never covers a digest, on which a hidden value could be guessed: 55 lines. And a handle of SQL Server, which holds a hash of a text with its values, always has the type that withholds it: 36 lines. And no stored sentence holds a finished text, because a masked copy hides it and with it the missing right: 71 lines. They go once the type of an argument allows nothing else. And boundary_driver_reads.py checks SQLite and ClickHouse too, boundary_sentences.py follows nested functions and tuple bindings, rule_mutation.py masks string literals, and shared_check_trial.py matches re-indented anchors: 150 lines." }
 one-engine-code = { to = 126, reason = "Only SQL Server names a request before it names a statement of it, so only its incidents go on from one to the other." }
 one-engine-lines = { reason = "engine-lines replaces it. It counts every shared package, and also single lines in shared files." }
