@@ -75,11 +75,7 @@ where
             // These two say the same whether the read names its server or not.
             (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Sequences) => &[Family::Allocators],
             (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Operational) => &[Family::GlobalStatus],
-            (Recorded::Nothing, DatasetFields::Native(dataset))
-                if *dataset == MysqlCaptureDataset::ThreadPool.into() =>
-            {
-                &[Family::ThreadPool]
-            }
+            (Recorded::Nothing, DatasetFields::Native(MysqlCaptureDataset::ThreadPool)) => &[Family::ThreadPool],
             (Recorded::Acquisition, DatasetFields::StatementCounters) => &[Family::Digests],
             (Recorded::Acquisition, DatasetFields::Replication) => &[Family::Channels],
             (Recorded::Scope(_), _) => match member_read(read) {
