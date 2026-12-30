@@ -125,9 +125,9 @@ impl AcquisitionPolicy<()> for Policy {
 
 #[test]
 fn a_list_of_tables_is_the_database_s_and_a_list_of_statements_the_server_s() {
-    use DatasetFields::{Indexes, Settings, StatementCounters, Tables};
+    use DatasetFields::*;
     use SharedResourceKind::{Instance, Node};
-    let namespace = |dataset: DatasetFields<Policy>, engine: &'static str, kind, role| {
+    let of_settings = |dataset: DatasetFields<Policy>, engine: &'static str, kind, role, settings: Option<()>| {
         let engine = EngineId::from_static(engine);
         let member = SharedResourceIdentity {
             engine: engine.clone(),
@@ -142,14 +142,38 @@ fn a_list_of_tables_is_the_database_s_and_a_list_of_statements_the_server_s() {
             observed_until: "2020-01-01T00:00:01Z".into(),
             database_writable: role,
         };
-        let partition = dataset.acquisition_namespace(&execution.observed_from, &execution, None);
+        let partition = dataset.acquisition_namespace(&execution.observed_from, &execution, settings.as_ref());
         partition.map(|partition| *partition == SourcePartition::Target)
     };
+    let namespace = |dataset, engine, kind, role| of_settings(dataset, engine, kind, role, None);
     for (engine, kind, role) in [("roles", Instance, Some(false)), ("nodes", Node, None)] {
-        assert_eq!(namespace(Tables, engine, kind, role), Some(true), "{engine}");
-        assert_eq!(namespace(Indexes, engine, kind, role), Some(true), "{engine}");
-        assert_eq!(namespace(StatementCounters, engine, kind, role), Some(false), "{engine}");
+        for lists in [
+            Tables,
+            Indexes,
+            Columns,
+            Statistics,
+            ForeignKeys,
+            CheckConstraints,
+            Triggers,
+            Partitions,
+            Sequences,
+            Objects,
+        ] {
+            assert_eq!(namespace(lists, engine, kind, role), Some(true), "{engine}");
+        }
+        for names_its_own_server in [Operational, Cleanup] {
+            assert_eq!(namespace(names_its_own_server, engine, kind, role), Some(true), "{engine}");
+        }
+        for of_the_server in [StatementCounters, StatementDefinitions, RetainedPlans] {
+            assert_eq!(namespace(of_the_server, engine, kind, role), Some(false), "{engine}");
+        }
         assert_eq!(namespace(Settings, engine, kind, role), None, "{engine}: nobody says in which form they are");
+        for has_no_pages in [CurrentRequestWork, ReadableSecondaryRecovery, NativeFailures, Jobs, MaintenanceProgress] {
+            assert_eq!(namespace(has_no_pages, engine, kind, role), None, "{engine}");
+        }
+        for has_no_settings in [Tables, Operational, StatementCounters] {
+            assert_eq!(of_settings(has_no_settings, engine, kind, role, Some(())), None, "{engine}");
+        }
     }
     assert_eq!(namespace(Tables, "roles", Instance, None), None, "it may have been a copy");
     assert_eq!(namespace(Tables, "nodes", Instance, None), None, "no node of the cluster");

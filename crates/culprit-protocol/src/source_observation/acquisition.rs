@@ -90,6 +90,8 @@ impl<Dataset, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
 }
 
 impl<D> DatasetFields<D> {
+    /// Whose data a read brings that names the server that answered. `None` refuses its answer, so each kind of data has a
+    /// line here, and a new one doesn't compile without its own.
     fn acquisition_namespace<'a, Settings>(
         &self,
         from: &str,
@@ -102,22 +104,46 @@ impl<D> DatasetFields<D> {
         if execution.target.database().is_none() || !same_time(from, &execution.observed_from) {
             return None;
         }
+        if settings.is_some() && !matches!(self, Self::Settings) {
+            return None;
+        }
         let engine = execution.target.engine();
-        let names_its_server = execution.names_its_server(D::servers_have_role(&engine));
-        match (self, settings) {
-            (Self::StatementCounters | Self::StatementDefinitions | Self::RetainedPlans, None) => {
-                names_its_server.then_some(&execution.partition)
+        let names_its_server = || execution.names_its_server(D::servers_have_role(&engine));
+        match self {
+            Self::StatementCounters | Self::StatementDefinitions | Self::RetainedPlans => {
+                names_its_server().then_some(&execution.partition)
             }
-            // The tables are those of the whole database, whichever server lists them.
-            (dataset, None) if dataset.supports_standalone_catalog() => {
-                names_its_server.then_some(&SourcePartition::Target)
+            // These are of the whole database, whichever server lists them.
+            Self::Tables
+            | Self::Indexes
+            | Self::Columns
+            | Self::Statistics
+            | Self::ForeignKeys
+            | Self::CheckConstraints
+            | Self::Triggers
+            | Self::Partitions
+            | Self::Sequences
+            | Self::Objects => names_its_server().then_some(&SourcePartition::Target),
+            // A counter names the server that counted, so two reads of different servers are never compared. The incident goes
+            // on when another server takes over the database.
+            Self::Operational | Self::Cleanup => names_its_server().then_some(&SourcePartition::Target),
+            Self::Settings => {
+                execution.database_writable?;
+                D::settings_partition(execution, settings?)
             }
-            _ if execution.database_writable.is_none() => None,
-            (Self::Settings, Some(settings)) => D::settings_partition(execution, settings),
-            (Self::Replication, None) if execution.names_its_instance() && D::owns_database_replication(&engine) => {
-                Some(&execution.partition)
+            Self::Replication => {
+                let is_owned = execution.database_writable.is_some()
+                    && execution.names_its_instance()
+                    && D::owns_database_replication(&engine);
+                is_owned.then_some(&execution.partition)
             }
-            _ => None,
+            // The scope or the header of these reads names their owner, and none of them comes in pages.
+            Self::CurrentRequestWork
+            | Self::ReadableSecondaryRecovery
+            | Self::NativeFailures
+            | Self::Jobs
+            | Self::MaintenanceProgress
+            | Self::Native(_) => None,
         }
     }
 }
