@@ -163,4 +163,26 @@ fn a_database_incarnation_allows_local_context_from_the_actual_history_reader() 
     assert_eq!(places(&unknown), [SourcePartition::Target]);
 }
 
+#[test]
+fn a_read_of_one_process_goes_with_what_that_process_read_for_the_whole_database() {
+    let of_generation = |mut owner: NativeReadContext| {
+        let CollectionTarget::Database(database) = &mut owner.target else { unreachable!() };
+        database.incarnation = Some("one".into());
+        owner
+    };
+    let owner = of_generation(context(1, 2));
+    let jobs = Read::of(Dataset::StatementCounters, &owner);
+    let goes_with = |catalog: &NativeReadContext| {
+        [Dataset::Settings, Dataset::Tables]
+            .map(|dataset| qualify(&DATABASE, &jobs, &Read::of(dataset, catalog).database_wide()).is_some())
+    };
+    assert_eq!(goes_with(&owner), [true, true]);
+    assert_eq!(goes_with(&of_generation(restarted())), [false, false]);
+    let mut replica = owner.clone();
+    replica.database_writable = Some(false);
+    assert_eq!(goes_with(&replica), [false, false]);
+    let unnamed = Read::of(Dataset::Settings, &owner).database_wide().without_owner();
+    assert!(qualify(&DATABASE, &jobs, &unnamed).is_none());
+}
+
 mod settings;

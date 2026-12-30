@@ -99,6 +99,8 @@ impl CatalogScope<'_> {
             && now.database_writable == then.database_writable
     }
 
+    /// Whether one process read both, in the same role. Then it doesn't matter whether one of them was filed under the
+    /// whole database.
     fn same_local_owner(&self, catalog: &Self) -> bool {
         let Some(primary) = &self.owner else { return false };
         let Some(acquisition @ (ReadOwner::LocalResource(_) | ReadOwner::CatalogAcquisition(_))) = &catalog.owner
@@ -170,7 +172,7 @@ pub fn qualify<'a, S: CatalogSource>(
     } else if source.partition == catalog.partition {
         source.compatible_roles(&catalog)
     } else {
-        read_from(&source, &catalog, candidate.target())
+        read_from(&source, &catalog, candidate.target()) || (source.is_local() && source.same_local_owner(&catalog))
     };
     qualified.then_some(catalog)
 }
