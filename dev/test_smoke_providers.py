@@ -224,6 +224,37 @@ class DisposableOwnership(unittest.TestCase):
             self.ask_for_a_restart(database)
         self.assertFalse(any("restart" in command for command in self.commands))
 
+    def restart_with(self, code, test):
+        """Whoever asks gets what the command prints, and `test` runs meanwhile. Returns every process that began."""
+        launched = []
+        def launch(*args, start=subprocess.Popen, **kwargs):
+            launched.append(start(*args, **kwargs))
+            return launched[-1]
+        restart = lambda: smoke.Commands([]).run([sys.executable, "-c", code])[1].strip()
+        with patch.object(smoke.subprocess, "Popen", launch), smoke.restarts_on_request(restart) as environment:
+            with socket.create_connection(("127.0.0.1", int(environment["CULPRIT_SMOKE_RESTART"])), timeout=30) as asked:
+                test(asked, launched)
+        return launched
+
+    @unittest.skipUnless(os.name == "posix", "the Docker runner uses POSIX process groups")
+    def test_a_restart_runs_its_commands_beside_the_test(self):
+        answers = []
+        self.restart_with("print(50002)", lambda asked, _: answers.append(asked.recv(16)))
+        self.assertEqual(answers, [b"50002"])
+
+    @unittest.skipUnless(os.name == "posix", "the Docker runner uses POSIX process groups")
+    def test_an_interrupted_test_waits_for_the_command_of_its_restart(self):
+        restarts = []
+        def interrupted(_, launched):
+            deadline = time.monotonic() + 30
+            while not launched and time.monotonic() < deadline:
+                time.sleep(0.01)
+            restarts.extend(launched)
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.restart_with("import time; time.sleep(0.5)", interrupted)
+        self.assertEqual([process.returncode for process in restarts], [0])
+
     def test_only_the_test_that_restarts_its_server_can_ask_for_it(self):
         database = self.database()
         with self.assertRaises(KeyError):

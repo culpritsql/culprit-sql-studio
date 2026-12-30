@@ -6,6 +6,7 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from typing import Callable, NamedTuple
@@ -65,6 +66,10 @@ class Running:
 @contextmanager
 def recorded_signals():
     stopped = []
+    if threading.current_thread() is not threading.main_thread():
+        # Python gives every signal to the main thread, so none arrives here.
+        yield stopped
+        return
     before = {number: signal.signal(number, lambda number, _: stopped.append(number)) for number in (signal.SIGINT, signal.SIGTERM)}
     try:
         yield stopped
