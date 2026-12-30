@@ -7,11 +7,9 @@ use culprit_model::{
     coverage::{ListedTables, SourcePart},
 };
 use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow, INDEX_OPERATIONS_SOURCE};
-use culprit_mssql_knowledge::catalog::reads::capture::{
-    CatalogRecipe, ObjectsOf, columns::Columns, fixture::known_objects, tables::Tables,
-};
+use culprit_mssql_knowledge::catalog::reads::capture::{CatalogRecipe, ObjectsOf, fixture::known_objects};
 use culprit_mssql_knowledge::catalog::reads::{
-    capture::CatalogCapture as CatalogDeclaration, index_operations::IndexOperations,
+    capture::CatalogCapture as CatalogDeclaration, columns::Columns, index_operations::IndexOperations, tables::Tables,
 };
 use culprit_mssql_knowledge::catalog::sql::CatalogWindow;
 use culprit_mssql_knowledge::reads::ReadRow;
@@ -112,7 +110,7 @@ fn listed(rows: Vec<ReadResult<ReadBatch>>) -> Vec<ReadResult<ReadBatch>> {
 
 #[tokio::test]
 async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_retired() {
-    use culprit_mssql_knowledge::catalog::reads::capture::statistics::Statistics;
+    use culprit_mssql_knowledge::catalog::reads::statistics::Statistics;
     use std::sync::atomic::{AtomicBool, Ordering};
     for retire in [false, true] {
         let mut database = culprit_model::DatabaseIdentity::server(
@@ -312,7 +310,7 @@ async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_count
 #[tokio::test]
 async fn a_login_without_the_role_on_the_server_gets_every_index_with_its_size_and_the_name_of_the_role() {
     use culprit_model::error::{DeclaredRight, SourceRefusal};
-    use culprit_mssql_knowledge::catalog::{indexes::MssqlIndexUsage, reads::capture::indexes::Indexes};
+    use culprit_mssql_knowledge::catalog::{indexes::MssqlIndexUsage, reads::indexes::Indexes};
     for refuses in [false, true] {
         let mut replies = azure_replies(CatalogRead::Indexes);
         if refuses {

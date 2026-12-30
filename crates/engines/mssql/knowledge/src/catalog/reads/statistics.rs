@@ -1,9 +1,12 @@
 //! The same native statistics rows feed app maintenance checks and background observations.
+use super::capture::{CatalogRecipe, ObjectsOf};
+use crate::catalog::capture::CatalogRow;
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::statistics::MssqlStatisticsSnapshot;
-use crate::row::{decode_rows, optional_text};
+use crate::row::{NativeRow, RowError, decode_rows, optional_text};
 use crate::session::SqlServerSession;
-use culprit_model::{Result, catalog::StatisticsInfo, coverage::UnreadCount};
+use culprit_model::{GrammarProfile, Result, catalog::StatisticsInfo, coverage::UnreadCount};
+use culprit_protocol::CollectionBudget;
 
 pub const APPLICATION_STATISTICS: usize = 10_000;
 pub use crate::catalog::sql::CATALOG_CHANGED;
@@ -33,6 +36,25 @@ pub async fn application<R: SqlServerSession>(reader: &mut R) -> Result<Statisti
         Ok(native.into_statistics_info(optional_text(row, "display_updated_at")?))
     })?;
     Ok(StatisticsRead { statistics, properties_complete, unread_counts })
+}
+
+pub struct Statistics;
+impl CatalogRecipe for Statistics {
+    type Layout = ();
+    type Row = CatalogRow;
+    const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES);
+    fn layouts(_: &CollectionBudget) -> Vec<()> {
+        vec![()]
+    }
+    fn query(_: &(), window: CatalogWindow) -> String {
+        window_sql(window)
+    }
+    fn decode(row: &NativeRow, _: &(), _: &GrammarProfile) -> Result<CatalogRow, RowError> {
+        Ok(CatalogRow::Statistics(Box::new(MssqlStatisticsSnapshot::decode(row)?)))
+    }
+    fn is_whole(row: &CatalogRow) -> bool {
+        row.complete_scope()
+    }
 }
 
 #[cfg(test)]

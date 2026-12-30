@@ -1,4 +1,6 @@
 //! Table metadata and partition accounting share one native relation for scans and streamed capture.
+use super::capture::{CatalogRecipe, ObjectsOf};
+use crate::catalog::capture::CatalogRow;
 use crate::catalog::projection::ProjectedTable;
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration};
@@ -6,7 +8,8 @@ use crate::row::{
     NativeRow, RowError, decode_rows, invalid_data, optional_boolean, optional_text, optional_text_count, text,
 };
 use crate::session::SqlServerSession;
-use culprit_model::{Result, coverage::UnreadCount};
+use culprit_model::{GrammarProfile, Result, coverage::UnreadCount};
+use culprit_protocol::CollectionBudget;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -111,6 +114,25 @@ pub fn storage_configuration(row: &NativeRow) -> Result<MssqlTableStorageConfigu
 
 pub fn project(value: MssqlTableSnapshot) -> Result<ProjectedTable> {
     value.into_table_stat().ok_or_else(crate::catalog::visibility::unavailable)
+}
+
+pub struct Tables;
+impl CatalogRecipe for Tables {
+    type Layout = Layout;
+    type Row = CatalogRow;
+    const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES);
+    fn layouts(_: &CollectionBudget) -> Vec<Layout> {
+        vec![Layout::new(true)]
+    }
+    fn query(layout: &Layout, window: CatalogWindow) -> String {
+        window_sql(layout, window)
+    }
+    fn decode(row: &NativeRow, layout: &Layout, _: &GrammarProfile) -> Result<CatalogRow, RowError> {
+        Ok(CatalogRow::Table(Box::new(decode(row, layout)?)))
+    }
+    fn is_whole(row: &CatalogRow) -> bool {
+        row.complete_scope()
+    }
 }
 
 #[cfg(test)]

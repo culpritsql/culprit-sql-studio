@@ -1,5 +1,5 @@
 //! What the streamed reads send, in every layout that a server can report.
-use crate::catalog::{capture::CatalogRead, reads::capture};
+use crate::catalog::{self, capture::CatalogRead, reads};
 use crate::plan_cache::reads::{
     actual,
     cached_definitions::{Limits, listed},
@@ -12,15 +12,17 @@ use culprit_protocol::CollectionBudget;
 
 pub(crate) fn catalog(read: CatalogRead, budget: &CollectionBudget) -> Vec<String> {
     match read {
-        CatalogRead::Tables => capture::statements::<capture::tables::Tables>(budget),
-        CatalogRead::Indexes => capture::statements::<capture::indexes::Indexes>(budget),
-        CatalogRead::Columns => capture::statements::<capture::columns::Columns>(budget),
-        CatalogRead::CheckConstraints => capture::statements::<capture::check_constraints::CheckConstraints>(budget),
-        CatalogRead::ForeignKeys => capture::statements::<capture::foreign_keys::ForeignKeys>(budget),
-        CatalogRead::Statistics => capture::statements::<capture::statistics::Statistics>(budget),
-        CatalogRead::Objects => capture::statements::<capture::objects::Objects>(budget),
-        CatalogRead::Triggers => capture::statements::<capture::triggers::Triggers>(budget),
-        CatalogRead::Partitions => capture::statements::<capture::partitions::Partitions>(budget),
+        CatalogRead::Tables => reads::capture::statements::<reads::tables::Tables>(budget),
+        CatalogRead::Indexes => reads::capture::statements::<reads::indexes::Indexes>(budget),
+        CatalogRead::Columns => reads::capture::statements::<reads::columns::Columns>(budget),
+        CatalogRead::CheckConstraints => {
+            reads::capture::statements::<catalog::check_constraints::reads::CheckConstraints>(budget)
+        }
+        CatalogRead::ForeignKeys => reads::capture::statements::<reads::foreign_keys::ForeignKeys>(budget),
+        CatalogRead::Statistics => reads::capture::statements::<reads::statistics::Statistics>(budget),
+        CatalogRead::Objects => reads::capture::statements::<catalog::objects::reads::Objects>(budget),
+        CatalogRead::Triggers => reads::capture::statements::<reads::triggers::Triggers>(budget),
+        CatalogRead::Partitions => reads::capture::statements::<reads::partitions::Partitions>(budget),
     }
 }
 

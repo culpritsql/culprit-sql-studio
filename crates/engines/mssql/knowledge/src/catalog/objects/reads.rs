@@ -1,5 +1,5 @@
-use super::{CatalogRecipe, ObjectsOf};
 use crate::catalog::capture::CatalogRow;
+use crate::catalog::reads::capture::{CatalogRecipe, ObjectsOf};
 use crate::catalog::sql::{CatalogWindow, ObjectSelection, objects};
 use crate::row::{NativeRow, RowError};
 use culprit_model::GrammarProfile;

@@ -1,4 +1,6 @@
 //! Catalog indexes retain native column identities and distinguish absent usage rows from unsupported counters.
+use super::capture::{CatalogRecipe, ObjectsOf, expression_limit};
+use crate::catalog::capture::CatalogRow;
 use crate::catalog::indexes::{
     MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_INDEX_COLUMNS, MssqlIndexSnapshot, mssql_index_rows_are_consistent,
 };
@@ -14,7 +16,7 @@ use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::{ErrorCode, ResetMarker, Result, coverage::UnreadCount};
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage, MssqlIndexUsageCounters};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionBudget, CollectionStop};
 
 mod columnstore;
 pub(super) mod configuration;
@@ -199,6 +201,36 @@ impl NativeIndex {
                 created_at_latest: None,
             })
             .ok_or_else(invalid_data)
+    }
+}
+
+pub struct Indexes;
+#[async_trait::async_trait]
+impl CatalogRecipe for Indexes {
+    type Layout = Layout;
+    type Row = CatalogRow;
+    const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES_AND_VIEWS);
+    fn layouts(budget: &CollectionBudget) -> Vec<Layout> {
+        let expression_limit = expression_limit(budget);
+        [IndexState::Use, IndexState::Size].map(|state| Layout { state, expression_limit }).into()
+    }
+    fn layout_sql() -> Vec<String> {
+        vec![INDEX_USE.to_owned()]
+    }
+    async fn layout<R: SqlServerSession>(reader: &mut R, budget: &CollectionBudget) -> Result<Layout> {
+        Ok(Layout { state: shown_state(reader).await?, expression_limit: expression_limit(budget) })
+    }
+    fn query(layout: &Layout, window: CatalogWindow) -> String {
+        window_sql(layout, window)
+    }
+    fn decode(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> Result<CatalogRow, RowError> {
+        Ok(CatalogRow::Index(Box::new(decode_in(row, layout, grammar)?.snapshot)))
+    }
+    fn usage_withheld(row: &CatalogRow) -> bool {
+        row.usage_withheld()
+    }
+    fn is_whole(row: &CatalogRow) -> bool {
+        row.complete_scope()
     }
 }
 

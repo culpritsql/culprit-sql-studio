@@ -25,18 +25,9 @@ use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, Sna
 pub use object_list::ObjectsOf;
 use object_list::{ObjectList, kept_rows};
 use std::{convert::Infallible, time::Duration};
-pub mod check_constraints;
-pub mod columns;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
-pub mod foreign_keys;
-pub mod indexes;
 pub(crate) mod object_list;
-pub mod objects;
-pub mod partitions;
-pub mod statistics;
-pub mod tables;
-pub mod triggers;
 /// What a read of the catalog asks, and what its rows say. [`CatalogCapture`] does the rest: it proves the database, looks for
 /// objects that the login may not see, asks for a list in parts, and says at the end what is missing.
 #[async_trait::async_trait]
@@ -332,15 +323,18 @@ impl StreamRequest for CatalogRead {
             };
         }
         match self {
-            CatalogRead::Tables => hold!(tables::Tables),
-            CatalogRead::Indexes => hold!(indexes::Indexes),
-            CatalogRead::Statistics => hold!(statistics::Statistics),
-            CatalogRead::Columns => hold!(columns::Columns),
-            CatalogRead::CheckConstraints => hold!(check_constraints::CheckConstraints),
-            CatalogRead::ForeignKeys => hold!(foreign_keys::ForeignKeys),
-            CatalogRead::Objects => hold!(objects::Objects),
-            CatalogRead::Triggers => hold!(triggers::Triggers),
-            CatalogRead::Partitions => hold!(partitions::Partitions),
+            CatalogRead::Tables => hold!(super::tables::Tables),
+            CatalogRead::Indexes => hold!(super::indexes::Indexes),
+            CatalogRead::Statistics => hold!(super::statistics::Statistics),
+            CatalogRead::Columns => hold!(super::columns::Columns),
+            CatalogRead::CheckConstraints => hold!(crate::catalog::check_constraints::reads::CheckConstraints),
+            CatalogRead::ForeignKeys => hold!(super::foreign_keys::ForeignKeys),
+            CatalogRead::Objects => hold!(crate::catalog::objects::reads::Objects),
+            CatalogRead::Triggers => hold!(super::triggers::Triggers),
+            CatalogRead::Partitions => hold!(super::partitions::Partitions),
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

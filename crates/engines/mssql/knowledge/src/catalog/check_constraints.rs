@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+pub mod reads;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]

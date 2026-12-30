@@ -8,7 +8,7 @@ use crate::{
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_mssql_knowledge::catalog::{
     capture::{CatalogRead, CatalogRow},
-    reads::capture::{CatalogRecipe, indexes::Indexes, tables::Tables},
+    reads::{capture::CatalogRecipe, indexes::Indexes, tables::Tables},
     sql::CatalogWindow,
 };
 use culprit_protocol::{CollectionSubject, SnapshotScope, list_parts::NEW_PART};

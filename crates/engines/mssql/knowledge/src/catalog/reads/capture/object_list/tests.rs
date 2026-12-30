@@ -1,10 +1,14 @@
-use super::super::{
-    CatalogRecipe, check_constraints::CheckConstraints, columns::Columns, fixture::known_objects,
-    foreign_keys::ForeignKeys, indexes::Indexes, objects::Objects, partitions::Partitions, statements,
-    statistics::Statistics, tables::Tables, triggers::Triggers,
-};
+use super::super::{CatalogRecipe, fixture::known_objects, statements};
 use super::*;
-use crate::catalog::{self, reads};
+use crate::catalog::{
+    self,
+    check_constraints::reads::CheckConstraints,
+    objects::reads::Objects,
+    reads::{
+        self, columns::Columns, foreign_keys::ForeignKeys, indexes::Indexes, partitions::Partitions,
+        statistics::Statistics, tables::Tables, triggers::Triggers,
+    },
+};
 use crate::row::{Val, replace};
 use std::collections::BTreeSet;
 
