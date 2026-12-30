@@ -1,7 +1,7 @@
 use super::{
     ActivityKey, ActivityRequestFocus, CollectionDescription, DiagnosticCheckpoint, DiagnosticCheckpointPart,
-    DiagnosticEpisode, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, SourceObservation,
+    DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport,
+    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, SourceObservation,
 };
 use crate::telemetry::ActivityWaitFocusResult;
 use crate::telemetry::NativeDataset;
@@ -131,6 +131,22 @@ fn the_same_trouble_is_the_same_kind_of_wait_for_the_same_thing() {
     assert!(!same(&page(&first, "5:1:42"), &page(&second, "5:1:43")));
     assert!(!same(&page(&first, "5:1:42"), &wait(&first, None)), "another kind of trouble of the same request");
     assert_eq!((wait(&first, None).opened_by(), page(&first, "5:1:42").opened_by()), ("LockWait", "PageWait"));
+}
+
+#[test]
+fn a_failure_that_repeats_is_the_same_trouble_only_for_the_same_error_and_statement() {
+    let repeats = |error: &str, statement: Option<&str>| DiagnosticOriginalCondition::RepeatedFailure {
+        error: error.into(),
+        statement: statement.map(|text| culprit_model::Digest::sha256(text.as_bytes())),
+    };
+    let first = repeats("40001", Some("update orders"));
+    assert!(first.is_same_trouble(&repeats("40001", Some("update orders"))));
+    for other in
+        [repeats("40P01", Some("update orders")), repeats("40001", Some("update stock")), repeats("40001", None)]
+    {
+        assert!(!first.is_same_trouble(&other), "{other:?}");
+    }
+    assert!(!first.is_same_trouble(&DiagnosticOriginalCondition::DeadlockEvent));
 }
 
 #[test]
