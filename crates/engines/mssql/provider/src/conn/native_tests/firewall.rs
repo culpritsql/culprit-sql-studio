@@ -92,7 +92,7 @@ async fn rejected_logins_keep_their_cause_without_fencing_an_unopened_session() 
 /// During a failover or at a limit, SQL Server refuses the login. No statement of ours has been sent by then.
 #[tokio::test]
 async fn a_login_the_server_refuses_for_any_reason_admits_the_next_read() {
-    let full = [40501, 10928, 10929, 49918, 49919, 49920];
+    let full = [40501, 10928, 10929, 10936, 49918, 49919, 49920];
     let codes = [&full[..], &[40613, 40197, 17892, 50000]].concat();
     let answers = codes.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

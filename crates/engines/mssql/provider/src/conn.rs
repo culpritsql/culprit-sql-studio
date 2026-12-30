@@ -853,7 +853,9 @@ const DATABASE_UNAVAILABLE: u32 = 40613;
 
 /// The database or its elastic pool has no room for more work, and says so.
 fn is_at_capacity(code: u32) -> bool {
-    matches!(code, 10928 | 10929 | 40501 | 49918 | 49919 | 49920)
+    // 10928 is the limit of a database, and 10936 is that of an elastic pool.
+    // https://learn.microsoft.com/azure/azure-sql/database/troubleshoot-common-errors-issues
+    matches!(code, 10928 | 10929 | 10936 | 40501 | 49918 | 49919 | 49920)
 }
 
 const DATABASE_LOGIN_DENIED: u32 = 4060;
