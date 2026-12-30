@@ -393,7 +393,8 @@ WHERE proc_name = 'fails' AND last_run_status = 'Failed'""") == "1", "the failed
         if not used["messages"] or not used["statements"]:
             raise RuntimeError(f"the server counted {used['messages']} messages and {used['statements']} statements of a read, so nothing says what it cost")
         if self.watching:
-            used |= json.loads(self.sql("""SELECT json_build_object('locks', coalesce(max(locks), 0), 'looks', count(*),
+            used |= json.loads(self.sql("""SELECT json_build_object('locks', coalesce(max(locks), 0), 'looks', count(locks),
+ 'own_memory_kb', max(own_kb), 'shared_memory_kb', max(shared_kb),
  'strong_locks', (SELECT coalesce(json_agg(DISTINCT mode), '[]') FROM measuring.seen, unnest(modes) mode WHERE mode <> 'AccessShareLock')) FROM measuring.seen"""))
         if self.locked_before is not None:
             used |= {"locked_beside": self.locked_beside() - self.locked_before, "refused_beside": refused_beside(self.log_text())}
@@ -531,15 +532,27 @@ class Statement:
 ASLEEP = "wait_event = 'PgSleep'"
 
 
+def memory_of(status, kind):
+    """The kilobytes of one kind of memory, from the status that Linux gives of a process."""
+    return f"substring({status} from '{kind}:[[:space:]]+([0-9]+) kB')::int"
+
+
 class Watch(Statement):
-    """Looks every few milliseconds at the locks that the reader holds. Its own work would slow a read down, so only the stage with details
-    has it."""
+    """Looks every few milliseconds at the locks that the reader holds, and at the memory of its process. The server's log has only the sum of
+    what belongs to the session and the shared pages that it touched. Its own work would slow a read down, so only the stage with details has
+    it."""
 
     def __init__(self, server):
-        server.sql(f"""CREATE SCHEMA IF NOT EXISTS measuring; CREATE UNLOGGED TABLE IF NOT EXISTS measuring.seen(locks int, modes text[]);
+        server.sql(f"""CREATE SCHEMA IF NOT EXISTS measuring;
+CREATE UNLOGGED TABLE IF NOT EXISTS measuring.seen(locks int, modes text[], own_kb int, shared_kb int);
+-- A process that has just ended has no such file any more.
+CREATE OR REPLACE FUNCTION measuring.status(pid int) RETURNS text LANGUAGE plpgsql AS $$ BEGIN
+ RETURN pg_read_file(format('/proc/%s/status', pid), 0, 4096); EXCEPTION WHEN OTHERS THEN RETURN NULL; END $$;
 CREATE OR REPLACE PROCEDURE measuring.watch() LANGUAGE plpgsql AS $$ BEGIN LOOP
- INSERT INTO measuring.seen SELECT count(*), array_agg(DISTINCT l.mode) FROM pg_locks l
+ INSERT INTO measuring.seen(locks, modes) SELECT count(*), array_agg(DISTINCT l.mode) FROM pg_locks l
   WHERE l.pid IN (SELECT pid FROM pg_stat_activity WHERE usename = '{READER}') AND l.locktype = 'relation' HAVING count(*) > 0;
+ INSERT INTO measuring.seen(own_kb, shared_kb) SELECT {memory_of("s", "RssAnon")}, {memory_of("s", "RssShmem")}
+  FROM (SELECT measuring.status(pid) AS s FROM pg_stat_activity WHERE usename = '{READER}') seen WHERE s IS NOT NULL;
  COMMIT; PERFORM pg_sleep(0.004); END LOOP; END $$;""")
         super().__init__(server, "CALL measuring.watch();\n", holds="query LIKE 'CALL measuring.watch%'")
 

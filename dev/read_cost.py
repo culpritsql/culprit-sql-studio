@@ -313,7 +313,9 @@ def told(name, read, runs):
     without = sorted({reason for reason in map(why_not, runs) if reason})
     rows = "/".join(map(str, sorted({run.get("rows", 0) for run in runs})))
     way = ", ".join(sorted({run.get("way", "never opened") for run in runs}))
+    own, shared = (max(run["used"].get(kind) or 0 for run in runs) // 1024 for kind in ("own_memory_kb", "shared_memory_kb"))
     return (f"  {name}: {read} ({way}): {most['cpu_ms']} ms of processor, {most['duration_ms']} ms, {most['logical_reads']} pages, {rows} rows"
+            + (f", {own} MB of its own memory and {shared} MB of shared pages" if own else "")
             + (f", NO ANSWER: {'; '.join(without)}" if without else "") + (f", not all of {', '.join(lost)}" if (lost := incomplete(runs)) else ""))
 
 

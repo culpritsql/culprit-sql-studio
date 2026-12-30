@@ -363,6 +363,15 @@ class PostgresLogin(unittest.TestCase):
         self.assertEqual(read_cost.names(r'"t_\d+"')([row("jobs", "t_1"), row("jobs", "t_1"), row("jobs", "t_2")]), 2)
 
 
+class ALineForPeople(unittest.TestCase):
+    def test_it_tells_the_session_s_own_memory_from_the_shared_pages(self):
+        run = lambda **used: {"used": {"cpu_ms": 5, "duration_ms": 6, "logical_reads": 7} | used, "rows": 8, "way": "approved"}
+        self.assertEqual(read_cost.told("detail", "a", [run(own_memory_kb=40960, shared_memory_kb=163840), run()]),
+                         "  detail: a (approved): 5 ms of processor, 6 ms, 7 pages, 8 rows, 40 MB of its own memory and 160 MB of shared pages")
+        self.assertNotIn("memory", read_cost.told("quiet", "a", [run()]))
+        self.assertEqual(postgres.memory_of("s", "RssAnon"), "substring(s from 'RssAnon:[[:space:]]+([0-9]+) kB')::int")
+
+
 class TheRecord(unittest.TestCase):
     def test_the_worst_run_counts_and_details_add_only_what_they_alone_see(self):
         stages = {"cold": [run(cpu_ms=50, physical_reads=90)], "quiet": [run(cpu_ms=4, physical_reads=0), run(cpu_ms=6, physical_reads=1)],
