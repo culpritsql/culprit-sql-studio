@@ -2696,7 +2696,7 @@ has one incident together. It names all of them, and it ends when no complete po
 | Trouble | Opens an incident |
 |---|---|
 | A wait for a lock, a page, storage, query memory, compiling, a worker or the log rate | One session has waited for a second, or two complete polls in a row see at least five sessions wait for the same thing. Where the server doesn't measure the wait, two polls have to see the same request in it |
-| A client that doesn't read its result | Two polls in a row, at least 50 seconds apart, see the same request in this wait, and it did nothing in between: [no reads, no writes and hardly any CPU](#a-client-that-has-stopped-reading). Where the server doesn't count that for a request, a second, or two polls where it doesn't measure the wait either |
+| A client that doesn't read its result | Two polls in a row, at least 50 seconds apart, see the same request in this wait, and it did nothing in between: [no reads, no writes and hardly any CPU](#a-client-that-has-stopped-reading). Where the server doesn't count that for a request, a second. Where it doesn't measure the wait either, such as PostgreSQL, [the request has to take too long, too](#a-client-that-has-stopped-reading) |
 | A request that runs for long | The value of the activity policy. Without one twice the [longest earlier run](#how-long-the-same-work-took-before), or 5 minutes if none is known. Never a backup, an index build or other maintenance alone |
 | A deadlock, damaged data, a crash, no memory, no space, a replica that stopped | Each one |
 | Aborted or failed runs of a query on ClickHouse | 5 in the window that was read, and 1 % of its runs |
@@ -2738,6 +2738,23 @@ The server sends about 1.7 MB at once and then waits until the client has taken 
 lie 50 seconds apart. Up to one millisecond of CPU in ten seconds counts as nothing, and one more for rounding. A client
 that takes less than about 34 KB a second can look like one that has stopped.
 
+PostgreSQL and YugabyteDB count nothing about a request while it runs, and they don't measure its wait. The same wait in
+two polls proves nothing there, because every large result waits for its client now and then. So the incident opens once
+the request [runs for too long](#how-long-the-same-work-took-before) and every poll since its first minute, at least three
+of them, found it in this wait. The incident says so, and that the server doesn't tell whether the client took rows in
+between. The request then has no second incident about its time. If one poll found it at work, only its time counts.
+
+The wait says that the client is slower than the server. On PostgreSQL 14 and 18 and on YugabyteDB 2026.1, a client that
+took the rows at full speed never showed it, with about 350 looks in 75 seconds:
+
+| The client | Looks that found the request in this wait |
+|---|---|
+| Has stopped, or takes 40 KB a second | 100 % |
+| Takes 10 MB a second | 94 to 99 % |
+| Is a Python program that looks at each row | 94 to 96 % |
+| Takes rows for two seconds, then does something else for five | 70 % |
+| Takes the rows at full speed | None |
+
 An application that hangs often leaves many requests behind, and that is one incident with one question. Requests belong
 together if they have the same login and the same application. If a server doesn't name both, those that run the same
 statement belong together. The incident says how many requests waited at once, for which application, and from which
@@ -2750,7 +2767,8 @@ showed it last still waits, or while another one of them has stopped too. It end
 
 If others wait for a lock of this session, or for memory while it is one of the eight requests that have the most, their
 incident names it. It gets no second one of its own then, unless more requests of the same application have stopped. A
-request that runs for long opens an incident whether its client is slow or not.
+request that runs for long while its client only reads slowly opens the incident of a long request, which says that it was
+waiting for its client.
 
 A wait that starts and ends between samples can leave both activity captures quiet.
 

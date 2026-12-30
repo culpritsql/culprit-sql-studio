@@ -156,10 +156,13 @@ fn an_incident_about_which_an_engine_reads_something_has_a_question() {
     }
 }
 
+const NO_READ_OF_ONE_REQUEST: &str = "Culprit has no read for the work of one running request yet.";
+
 /// The kinds of incidents about a session that nothing gives the statement of, and why.
 const WITHOUT_A_STATEMENT: &[(EngineId, &str, &str)] = &[
     (POSTGRES, "TransactionMetadataWait", "Its one question is about the cache of the session that blocked it."),
-    (YUGABYTE, "LongRequest", "Culprit has no read for the work of one running request yet."),
+    (YUGABYTE, "LongRequest", NO_READ_OF_ONE_REQUEST),
+    (YUGABYTE, "ClientWait", NO_READ_OF_ONE_REQUEST),
     (YUGABYTE, "LockWait", "The cluster itself names who holds the lock, and not what they ran."),
 ];
 
@@ -183,7 +186,7 @@ fn an_incident_about_a_session_has_a_question_that_brings_its_statement() {
             }
             let rules = crate::own_policies(&engine).wait_rules;
             assert!(
-                trigger != Trigger::Shared(SharedTrigger::ClientWait) || rules.client_output.is_some(),
+                trigger != Trigger::Shared(SharedTrigger::ClientWait) || !rules.client_output.is_empty(),
                 "{engine:?} names no wait for a client, so its poll opens no such incident"
             );
             // If a later read found the trouble, it asked for the statement at the same time.

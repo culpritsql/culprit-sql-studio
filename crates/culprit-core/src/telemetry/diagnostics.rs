@@ -273,6 +273,20 @@ impl DiagnosticSignal {
         Ok(())
     }
 
+    pub(super) fn waits_for_client(&self) -> bool {
+        matches!(self, Self::ClientResultOutput { .. })
+    }
+
+    /// The wait of a request for its client, with what an earlier poll knew about that client.
+    pub(super) fn with_client_of(self, earlier: &Self) -> Self {
+        match (self, earlier) {
+            (Self::ClientResultOutput { key, statement_identity, .. }, Self::ClientResultOutput { client, .. }) => {
+                Self::ClientResultOutput { key, statement_identity, client: client.clone() }
+            }
+            (signal, _) => signal,
+        }
+    }
+
     fn source_produces_client_output(id: &culprit_model::EngineId) -> bool {
         !crate::own_policies(id).wait_rules.client_output.is_empty()
     }

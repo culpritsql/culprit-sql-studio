@@ -27,7 +27,7 @@ impl DiagnosticEpisode {
 
     /// Whether the engine of the incident names this question among those that it has about such a trouble. About a trouble
     /// of its own, the question itself says it.
-    pub(super) fn has_question(&self, question: SourceReadQuestion) -> bool {
+    pub(in crate::telemetry) fn has_question(&self, question: SourceReadQuestion) -> bool {
         question.accepts_engine(&self.scope.target.engine())
             && self.cause().is_none_or(|cause| question.is_asked_about(&cause))
     }

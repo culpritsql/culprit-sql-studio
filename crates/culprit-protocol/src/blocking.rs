@@ -27,7 +27,7 @@ mod waits;
 pub use client::{ClientWait, KnownClient};
 pub use earlier_texts::{EarlierTexts, MAX_EARLIER_READS};
 pub use long_runs::{
-    LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, UsualRun, UsualRunOf,
+    LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, SameWait, UsualRun, UsualRunOf,
 };
 pub use recorded::RecordedCrowd;
 pub use recurring::{

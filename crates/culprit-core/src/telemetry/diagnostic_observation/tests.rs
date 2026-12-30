@@ -1,8 +1,8 @@
 use super::{
-    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, ActivityScopeBasis,
-    CollectionDescription, DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal,
-    ReadLacks, TelemetryRecord, observe_diagnostic_activity,
+    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, CollectionDescription,
+    DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEpisode,
+    DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, ReadLacks, TelemetryRecord,
+    observe_diagnostic_activity,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
@@ -13,8 +13,8 @@ use crate::telemetry::{
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult, DiagnosticCheckpointPart, DiagnosticOriginalRow};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{
-    ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity, SourceContinuity,
-    StateSourceCoverage,
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
+    SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{
     EngineId, MeasurementScope,
@@ -438,15 +438,48 @@ fn client_output_episode_uses_the_producer_source_owner() {
     }
 }
 
+/// The key, the scope and the statement have the form that the engine's own poll gives them, or it wouldn't find the
+/// request again.
 fn client_output_actor(engine: &EngineId, native_wait: &str) -> ActivityObservation {
     let mut row = actor();
     if *engine == culprit_portable_roster::engine_ids::POSTGRES {
-        row.key.session.generation = "2020-01-01T11:50:00.000001Z".into();
+        let (connected, began) = ("2020-01-01T11:50:00.000001Z", "2020-01-01T11:55:00.000001Z");
+        row.key.session.generation = connected.into();
+        row.key.request = Some(NativeActivityIdentity { id: "statement".into(), generation: began.into() });
+        row.scope = ActivityScopeBasis::SessionDatabase;
+        let session = &row.key.session.id;
+        row.statement_identity =
+            Some(culprit_postgres_knowledge::family::activity::statement_identity(session, connected, began));
+    }
+    if *engine == culprit_portable_roster::engine_ids::MSSQL {
+        let began = "2020-01-01T07:55:00.1533333";
+        row.key.request = Some(NativeActivityIdentity { id: "0".into(), generation: began.into() });
+        row.statement_identity =
+            culprit_mssql::request_work::mssql_request_statement_identity(&"A1".repeat(64), 0, -1, 7);
     }
     let wait = row.wait.as_mut().unwrap();
     wait.native_type = Some(native_wait.into());
     wait.identified_resources.clear();
     row
+}
+
+type Frame = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
+
+/// The same poll, and it says which process of the server answered. Nobody asks about a request without that.
+fn of_a_known_process(frame: Frame) -> Frame {
+    from_changed_source(frame, |source| {
+        let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("a poll") };
+        snapshot.database_writable = Some(true);
+        source.partition = SourcePartition::InstanceLocal {
+            member: Some(SharedResourceIdentity {
+                engine: source.target.engine(),
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("servers"),
+                native: NativeIdentity::new("one-of-them"),
+            }),
+            epoch: snapshot.epoch.clone(),
+        };
+    })
 }
 
 fn client_output_episode(engine: EngineId, port: u16, native_wait: &str) -> DiagnosticEpisode {
@@ -473,13 +506,16 @@ fn the_title_of_an_incident_about_a_waiting_client_says_only_what_the_poll_saw()
 
 #[test]
 fn shared_output_wait_owes_a_live_reservation_read_only_on_its_native_owner() {
+    use crate::telemetry::SourceReadQuestion;
+    use culprit_mssql_portable::capture::MssqlQuestion;
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 
+    let reservation = SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention);
     for (engine, port, native_wait, owes_reservation) in
         [(POSTGRES, 5432, "Client: ClientWrite", false), (MSSQL, 1433, "ASYNC_NETWORK_IO", true)]
     {
         let row = client_output_actor(&engine, native_wait);
-        let frame = frame_for(1, vec![row], true, engine.clone(), port);
+        let frame = of_a_known_process(frame_for(1, vec![row], true, engine.clone(), port));
         let observed = observe(&frame, None);
         let active = observed
             .checkpoint
@@ -488,12 +524,13 @@ fn shared_output_wait_owes_a_live_reservation_read_only_on_its_native_owner() {
             .find(|episode| matches!(episode.signal, DiagnosticSignal::ClientResultOutput { .. }))
             .unwrap();
         assert_eq!(active.lifecycle, DiagnosticLifecycle::Active);
-        assert_eq!(active.analysis, DiagnosticAnalysisStatus::Pending);
+        assert_eq!(active.analysis, DiagnosticAnalysisStatus::Pending, "{engine:?}: {:?}", active.issue);
         assert!(active.source_reads.is_empty());
-        assert_eq!(active.has_owed_question(), owes_reservation, "{engine:?}");
+        assert_eq!(active.has_question(reservation), owes_reservation, "{engine:?}");
+        assert!(active.has_owed_question(), "{engine:?} knows its statement");
         assert!(active.retained_in_checkpoint());
 
-        let complete = frame_for(2, vec![], true, engine, port);
+        let complete = of_a_known_process(frame_for(2, vec![], true, engine, port));
         let is_about = |revision: &&super::DiagnosticRevision| revision.episode.id == active.id;
         let just_seen = observe(&complete, Some(&observed.checkpoint));
         assert!(!just_seen.revisions.iter().any(|revision| is_about(&revision)), "it can take its rows in a moment");

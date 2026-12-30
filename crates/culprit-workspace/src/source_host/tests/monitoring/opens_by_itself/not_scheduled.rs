@@ -8,7 +8,6 @@ const NOT_REPEATED: &str =
     "Nobody has measured what it costs, and it is declared as an answer to a question, so no schedule takes it.";
 /// The server shows them, and no code opens a case about them.
 pub(super) const NOTHING_YET: &str = "nothing yet";
-const NO_RULE: &str = "The poll shows ClientWrite. No rule says yet when that is a client that has stopped.";
 const NO_LOG: &str = "Culprit doesn't read the log of a YugabyteDB node.";
 
 pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
@@ -55,7 +54,5 @@ pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
         "The server shows \"Sending to client\" and for how long. No rule says yet when that is a client that has stopped.",
         &["ClientWait"],
     ),
-    (POSTGRES, NOTHING_YET, NO_RULE, &["ClientWait"]),
-    (YUGABYTE, NOTHING_YET, NO_RULE, &["ClientWait"]),
     (YUGABYTE, NOTHING_YET, NO_LOG, &["Deadlock", "LoggedFailure"]),
 ];

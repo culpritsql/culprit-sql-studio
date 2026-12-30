@@ -881,6 +881,7 @@ fn export_protocol_declarations() {
     blocking::SpokenFor::export(&config).unwrap();
     blocking::StillRequest::export(&config).unwrap();
     blocking::UnmeasuredWait::export(&config).unwrap();
+    blocking::SameWait::export(&config).unwrap();
     blocking::UsualRun::export(&config).unwrap();
     blocking::UsualRunOf::export(&config).unwrap();
     blocking::WaitCrowd::export(&config).unwrap();

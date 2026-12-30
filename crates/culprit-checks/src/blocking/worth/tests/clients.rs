@@ -1,4 +1,6 @@
 //! Many requests of one application that no longer takes its rows.
+mod uncounted;
+
 use super::at_client;
 use crate::blocking::{
     SharedWait, Sorted, TwoPolls,
@@ -32,7 +34,8 @@ impl Polls {
             Some(client) => (WaitsFor(Some(Contended::Client(client)), WaitLimit::CLIENT), row),
             None => (WaitsFor(None, WaitLimit::WAIT), row),
         });
-        let seen = shared_waits(waits, TwoPolls::new(self.last.as_ref(), &watch.scope_id, &at));
+        let polls = TwoPolls::new(self.last.as_ref(), &watch.scope_id, &at);
+        let seen = shared_waits(waits, polls);
         let is_open = |case: &SharedWait<'_, WaitsFor, Point>| {
             let contended = case.wait.contended();
             let open = self.open.iter().find(|(open, _)| Some(open) == contended.as_ref());
@@ -43,7 +46,7 @@ impl Polls {
             let mut owners = case.waiting.iter().flat_map(|one| &one.wait.as_ref().unwrap().owners);
             owners.any(|owner| owner.session().as_ref() == Some(&row.key.session))
         };
-        let Sorted { cases, .. } = worth_a_case(seen, is_open, names, true, self.last.as_ref(), &mut watch);
+        let Sorted { cases, .. } = worth_a_case(seen, is_open, names, true, polls, &mut watch);
         assert!(watch.is_valid());
         self.last = Some(watch);
         for case in &cases {
@@ -147,9 +150,10 @@ fn a_case_goes_on_with_another_request_only_if_that_one_has_stopped_too() {
     assert_eq!(polls.take(4, &still), [case("shop-api", 70, 2)], "one of them has stopped");
 }
 
-/// This server doesn't say what a request has done, nor how long it has waited.
+/// This server doesn't say what a request has done, nor how long it has waited. Two polls can't tell a client that has
+/// stopped from one that reads slowly, so it takes more than them, see [`uncounted`].
 #[test]
-fn a_server_that_measures_nothing_shows_it_by_the_same_request_in_two_polls() {
+fn a_server_that_measures_nothing_shows_no_case_by_a_few_polls_alone() {
     let without = |id| {
         let mut row = of("shop-api", id, 0);
         row.request_counters = Some(ActivityCounters::default());
@@ -157,11 +161,9 @@ fn a_server_that_measures_nothing_shows_it_by_the_same_request_in_two_polls() {
         row
     };
     let mut polls = Polls::default();
-    assert_eq!(polls.take(0, &[without(60)]), NOTHING);
-    assert_eq!(polls.take(1, &[without(61)]), NOTHING, "another request waits for a moment too");
-    assert_eq!(polls.take(2, &[without(61), without(62)]), [case("shop-api", 61, 2)]);
-    assert_eq!(polls.take(3, &[without(63)]), NOTHING);
-    assert!(polls.is_gone(&[without(63)]));
+    for minute in 0..4 {
+        assert_eq!(polls.take(minute, &[without(61), without(62)]), NOTHING, "minute {minute}");
+    }
 }
 
 #[test]

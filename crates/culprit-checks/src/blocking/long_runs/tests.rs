@@ -215,7 +215,8 @@ fn a_request_that_nobody_can_recognize_has_the_limit_for_unknown_ones() {
     let row = |ran| runs("60", "00", ran);
     assert!(polls.take(4, true, &[row(4)]).is_empty());
     assert_eq!(polls.take(5, true, &[row(5)]), ["60"]);
-    assert!(polls.last.unwrap().long.is_empty());
+    let kept = &polls.last.unwrap().long;
+    assert_eq!((kept.len(), kept[0].keys.len(), kept[0].usual.as_ref()), (1, 0, None), "it says nothing of other runs");
 }
 
 #[test]

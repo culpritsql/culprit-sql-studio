@@ -53,6 +53,7 @@ pub use recurring::{
 pub use rounds::{is_long_at_work, watch_pauses};
 pub use seen::{MAX_THINGS_OF_AN_HOUR, seen_in_hour, short_waits};
 pub use spoken_for::{LockCase, case_of, goes_on_in, speak_for};
+pub use standing_still::{AllAlong, client_says_why};
 pub(crate) use status::blocking_status;
 pub(crate) use taking_part::largest_that_fits;
 pub use taking_part::{SeenAt, has_most_of, rest_of_the_chain, taking_part};

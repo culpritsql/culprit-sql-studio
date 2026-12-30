@@ -8,12 +8,12 @@ use super::{
 use crate::telemetry::DiagnosticRevision;
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    LockCase, RunLimits, Sorted, TwoPolls, earlier_texts, has_most_of, is_long_at_work, is_over, known_limit_ms,
-    long_requests, longest_of_each, running_limit_ms, runs_are_over, short_waits, speak_for, waits_for_lock,
-    watch_pauses, watched, worth_a_case,
+    AllAlong, LockCase, RunLimits, Sorted, TwoPolls, client_says_why, earlier_texts, has_most_of, is_long_at_work,
+    is_over, known_limit_ms, long_requests, longest_of_each, running_limit_ms, runs_are_over, short_waits, speak_for,
+    waits_for_lock, watch_pauses, watched, worth_a_case,
 };
 use culprit_checks::following::is_unseen_for_long;
-use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
+use culprit_model::{ActivityKey, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::{Absence, Miss, ReadLacks, RevisionEpisode, RevisionSignal};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
@@ -118,6 +118,14 @@ pub fn observe_diagnostic_activity<'l>(
             let conditions = classified.conditions.get(&row.key);
             !waits_for_lock(row) && conditions.is_some_and(|found| found.contains(&ActivityCondition::Blocked))
         };
+        let polls = TwoPolls::new(before, &watch.scope_id, &at);
+        let takes_too_long = |row: &ActivityObservation| {
+            let conditions = classified.conditions.get(&row.key);
+            conditions.is_some_and(|found| found.contains(&ActivityCondition::LongRunning))
+                && running_limit_ms(row, policy, &long).is_some_and(|limit| is_long_at_work(row, before, &watch, limit))
+        };
+        let all_along = AllAlong::of(requests(), &long, takes_too_long);
+        let polls = polls.and_all_along(&all_along);
         let longest = longest_of_each(frame.index(), sees_all_waits, blocked_without_lock, |row| {
             batch.is_ongoing(&blocked(&row.key))
         });
@@ -128,26 +136,28 @@ pub fn observe_diagnostic_activity<'l>(
             let conditions = classified.conditions.get(&row.key);
             let uncertain = uncertain_blocking.contains(&row.key);
             let mut signals = signals(row, conditions, uncertain, policy, source.target.engine());
+            let its_client =
+                signals.iter().find(|signal| signal.waits_for_client()).map(|signal| signal.declared().limit);
+            let client_says_why = its_client.is_some_and(|limit| client_says_why(row, limit, polls, &long))
+                || batch.ongoing().any(|episode| episode.signal.waits_for_client() && episode.is_shown_by(&row.key));
             signals.retain(|signal| {
                 let speaks_for_others = longest.contains(&row.key) || *signal != blocked(&row.key);
                 let limit = running_limit_ms(row, policy, &long);
-                let runs_long = limit.is_some_and(|limit| is_long_at_work(row, before, &watch, limit));
                 let covered = matches!(signal, DiagnosticSignal::Activity { condition, .. }
                     if waits.cover(*condition, row, limit)
-                        || *condition == ActivityCondition::LongRunning && !runs_long);
+                        || *condition == ActivityCondition::LongRunning && (client_says_why || !takes_too_long(row)));
                 batch.is_ongoing(signal) || speaks_for_others && !covered
             });
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));
         }
         let ongoing: Vec<_> = batch.ongoing().collect();
-        let polls = TwoPolls::new(before, &watch.scope_id, &at);
         cases.extend(waits::of_requests(of_requests, polls, &long, &ongoing));
         let is_open = |case: &waits::Seen<'_>| waits::is_open(case, &ongoing);
         let names = |case: &waits::Seen<'_>, row: &ActivityObservation| match case.wait.contended() {
             Some(contended) => has_most_of(frame.index(), &contended, row),
             None => matches!(case.wait, DiagnosticSignal::LockWait { .. }) && waits.end_with(case.shown_by, row),
         };
-        let Sorted { cases, others } = worth_a_case(cases, is_open, names, sees_all_waits, before, &mut watch);
+        let Sorted { cases, others } = worth_a_case(cases, is_open, names, sees_all_waits, polls, &mut watch);
         let owner = culprit_portable_roster::profile_for_id(&source.target.engine());
         let owner = owner.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         too_short = short_waits(&(&frame).into(), &others, input, &at, owner)?;
@@ -164,7 +174,7 @@ pub fn observe_diagnostic_activity<'l>(
                 if let Some(queue) = unnamed.of(&signal) {
                     episode.queue = Some(queue.clone());
                 }
-                episode.count_sample(&waiting, &long, &watch);
+                episode.count_sample(&waiting, &long, all_along.polls_before(&waiting), &watch);
                 if episode.signal.asks_about_others() {
                     episode.can_be_named_later = waiting.iter().any(|row| row.can_be_named_later());
                     if before.is_none() {
@@ -286,12 +296,8 @@ fn signals(
         return signals;
     }
     let own = crate::own_policies(&engine);
-    if row.scope == ActivityScopeBasis::RequestDatabase
-        && row
-            .request_wait()
-            .and_then(|wait| wait.native_type.as_deref())
-            .is_some_and(|native| own.wait_rules.mechanism(native) == Some(WaitMechanism::ClientResultOutput))
-    {
+    let native_wait = row.request_wait().and_then(|wait| wait.native_type.as_deref());
+    if native_wait.and_then(|native| own.wait_rules.mechanism(native)) == Some(WaitMechanism::ClientResultOutput) {
         signals.push(DiagnosticSignal::ClientResultOutput {
             key: row.key.clone(),
             statement_identity: row.statement_identity.clone(),

@@ -19,6 +19,7 @@ fn run(seen_at: &str, minutes: u64, keys: &[RunKey]) -> LongRequest {
         locked_ms: Counter::new(0),
         seen_at: UtcInstant::parse(seen_at).unwrap(),
         usual: None,
+        always_in: None,
     }
 }
 

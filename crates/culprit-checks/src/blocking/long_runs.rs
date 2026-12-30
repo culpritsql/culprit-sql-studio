@@ -17,8 +17,8 @@ use culprit_model::{
 use culprit_protocol::{
     activity::{ActivityPoint, ActivitySession, RunKey},
     blocking::{
-        LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, PollWatch, UsualRun,
-        UsualRunOf,
+        LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, PollWatch, SameWait,
+        UsualRun, UsualRunOf,
     },
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
@@ -79,7 +79,7 @@ pub fn runs_to_look_up<'a, S: ActivitySession + 'a, L: 'a>(
     wanted
 }
 
-/// Every request of this poll that has run for a minute and can be recognized, the longest first. `watch` keeps as many of
+/// Every request of this poll that has run for a minute, the longest first. `watch` keeps as many of
 /// them as it has room for. Its pauses have to be known already, because the time of a request that pauses isn't work.
 ///
 /// An incomplete poll doesn't show that a request it didn't list has ended.
@@ -106,9 +106,6 @@ pub fn long_requests<'a, S: ActivitySession + 'a, L: 'a>(
                 keys.push(key.clone());
             }
         }
-        if keys.is_empty() {
-            return None;
-        }
         // The first look that finds an earlier run decides. The longest of everything that a request runs would be too long.
         let usual = earlier.and_then(|one| one.usual.clone());
         let began = began_in(&watch.at, row.elapsed_ms?);
@@ -125,6 +122,7 @@ pub fn long_requests<'a, S: ActivitySession + 'a, L: 'a>(
             locked_ms: Counter::new(locked.min(longest.get())),
             seen_at: watch.at.clone(),
             usual,
+            always_in: wait_so_far(row, earlier),
         })
     });
     let is_unlisted = |one: &&LongRequest| {
@@ -134,6 +132,20 @@ pub fn long_requests<'a, S: ActivitySession + 'a, L: 'a>(
     long.sort_by_key(|one| Reverse(one.longest_ms));
     watch.long = long.iter().take(MAX_LONG_REQUESTS).cloned().collect();
     long
+}
+
+/// The one wait in which every poll found this request so far, with this one.
+fn wait_so_far<S, L>(row: &ActivityPoint<S, L>, earlier: Option<&LongRequest>) -> Option<SameWait> {
+    let now = row.request_wait()?.native_type.as_ref()?;
+    let Some(earlier) = earlier else { return Some(SameWait { wait_type: now.clone(), polls: 1 }) };
+    let before = earlier.always_in.as_ref().filter(|before| before.wait_type == *now)?;
+    Some(SameWait { polls: before.polls.saturating_add(1), ..before.clone() })
+}
+
+/// So many polls found this request, and all of them in its present wait. `None` if one of them found it otherwise, or if
+/// it has run for less than a minute.
+pub(super) fn polls_in_one_wait(request: &ActivityKey, long: &[LongRequest]) -> Option<u32> {
+    Some(find(long, request)?.always_in.as_ref()?.polls)
 }
 
 /// The runs that are over with the poll of `after` and that say how long their work takes. One that mostly waited for a

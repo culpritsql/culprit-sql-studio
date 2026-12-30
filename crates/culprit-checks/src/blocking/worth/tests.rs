@@ -2,6 +2,7 @@ mod clients;
 
 use super::*;
 use crate::blocking::{
+    TwoPolls,
     made_up_engine::{Point, made_up_wait, request, session_owner, waits_on},
     watched,
 };
@@ -68,13 +69,18 @@ impl Polls {
             let mut owners = case.waiting.iter().flat_map(|one| &one.wait.as_ref().unwrap().owners);
             owners.any(|owner| owner.session().as_ref() == Some(&row.key.session))
         };
-        let opened = worth_a_case(seen.collect(), |_| open, names, complete, self.last.as_ref(), &mut watch);
+        let opened = worth_a_case(seen.collect(), |_| open, names, complete, two(&self.last, &at), &mut watch);
         assert!(watch.is_valid());
         assert_eq!(opened.cases.len() + opened.others.len(), groups.iter().map(|(_, rows)| rows.len()).sum::<usize>());
         let opened = opened.cases.iter().map(|one| one.shown_by.key.session.id.clone()).collect();
         self.last = Some(watch);
         opened
     }
+}
+
+/// All polls here read the same source.
+fn two<'w>(last: &'w Option<PollWatch>, at: &'w UtcInstant) -> TwoPolls<'w> {
+    TwoPolls::new(last.as_ref(), &"a".repeat(64), at)
 }
 
 /// The first row stands for everybody whom the server only counted.
@@ -84,7 +90,7 @@ fn counted(polls: &mut Polls, minute: u32, at_least: u32, longest_ms: u64, named
     let head = request("51");
     let counted = Some(CountedWaiters { at_least, longest_ms: Some(Counter::new(longest_ms)) });
     let seen = SharedWait { waiting: named.iter().collect(), counted, ..SharedWait::of_one(SMALL, &head) };
-    let opened = worth_a_case(vec![seen], |_| false, |_, _| false, true, polls.last.as_ref(), &mut watch).cases.len();
+    let opened = worth_a_case(vec![seen], |_| false, |_, _| false, true, two(&polls.last, &at), &mut watch).cases.len();
     polls.last = Some(watch);
     opened
 }
@@ -348,7 +354,8 @@ fn a_request_without_these_counters_is_judged_by_the_time_of_its_wait() {
     let mut unmeasured = without(0, |_| ());
     unmeasured.request_counters = None;
     unmeasured.wait.as_mut().unwrap().elapsed_ms = None;
-    assert_eq!(opened_by(&[(0, true, Some(unmeasured.clone())), (60, true, Some(unmeasured))]), [0, 1]);
+    let polls = [(0, true, Some(unmeasured.clone())), (60, true, Some(unmeasured))];
+    assert_eq!(opened_by(&polls), [0, 0], "nobody knows whether it took any rows in between");
 }
 
 #[test]
@@ -385,7 +392,8 @@ fn long_queue(polls: &mut Polls, seconds: u32, at_least: u32) -> usize {
     let stands_for_all = request::<std::convert::Infallible>("51");
     let counted = Some(CountedWaiters { at_least, longest_ms: None });
     let seen = SharedWait { waiting: vec![], counted, ..SharedWait::of_one(ALONE, &stands_for_all) };
-    let opened = worth_a_case(vec![seen], |_| false, |_, _| false, false, polls.last.as_ref(), &mut watch).cases.len();
+    let opened =
+        worth_a_case(vec![seen], |_| false, |_, _| false, false, two(&polls.last, &at), &mut watch).cases.len();
     polls.last = Some(watch);
     opened
 }

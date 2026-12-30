@@ -10,8 +10,8 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticLifecycle, UnknownWaitOwner,
     activity::{
-        ActivityWait, ChainAnswer, ChainAnswers, ChainMember, ChainRead, CodeContent, CodeIdentity, HeldLock,
-        LockTaker, LockedObject, RequestCode,
+        ActivityCounters, ActivityWait, ChainAnswer, ChainAnswers, ChainMember, ChainRead, CodeContent, CodeIdentity,
+        HeldLock, LockTaker, LockedObject, RequestCode,
     },
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::participants::DerivedUnproven,
@@ -40,8 +40,11 @@ const WORDS: RequestPolicy = RequestPolicy {
     }),
 };
 
-static WAIT_RULES: WaitRules =
-    WaitRules { class_for: |native| (native == "ON_CPU").then_some(WaitClass::Cpu), ..WaitRules::NONE };
+static WAIT_RULES: WaitRules = WaitRules {
+    client_output: &["CLIENT"],
+    class_for: |native| (native == "ON_CPU").then_some(WaitClass::Cpu),
+    ..WaitRules::NONE
+};
 
 fn unanswered(case: Unexplained<'_>) -> Unanswered<'_> {
     Unanswered { case, profile: &WRITES_INDEXES, wait_rules: &WAIT_RULES, requests: Some(WORDS) }
@@ -712,7 +715,9 @@ fn a_session_that_others_wait_for_is_never_worded_as_the_one_that_waited() {
 
 #[test]
 fn a_client_that_takes_its_rows_slowly_is_the_cause_and_not_the_server() {
-    let waiter = waits("61", "CLIENT", Some(9_000), vec![]);
+    let mut waiter = waits("61", "CLIENT", Some(9_000), vec![]);
+    let sent = ActivityCounters { rows_sent: Some(Counter::new(800)), ..ActivityCounters::default() };
+    waiter.request_counters = Some(sent);
     let said = words_alone(Trouble::Client, &waiter);
     assert_eq!(
         said.victim,
@@ -723,6 +728,23 @@ fn a_client_that_takes_its_rows_slowly_is_the_cause_and_not_the_server() {
     assert!(mechanism.contains("the cause isn't in the server"), "{mechanism}");
     assert!(said.unknown.is_empty(), "nothing is left to find out: {}", said.unknown);
     assert!(said.action.unwrap().starts_with("Let the application fetch the whole result"));
+
+    waiter.request_counters = Some(ActivityCounters::default());
+    let said = words_alone(Trouble::Client, &waiter);
+    assert_eq!(
+        said.unknown,
+        "The server doesn't say whether the client took any rows between two polls. A client that reads slowly looks the \
+         same as one that has stopped."
+    );
+}
+
+/// It takes its rows, so nothing has stopped. The time is what matters, and the client is where it went.
+#[test]
+fn a_long_request_that_was_waiting_for_its_client_says_so() {
+    let mut long = waits("61", "CLIENT", None, vec![]);
+    long.elapsed_ms = Some(Counter::new(1_200_000));
+    let said = words_alone(LONG_RUNNING, &long).mechanism.unwrap();
+    assert!(said.starts_with("At that moment it was waiting for its client to take the next rows (CLIENT)."), "{said}");
 }
 
 /// The poll can't tell more than its server does.

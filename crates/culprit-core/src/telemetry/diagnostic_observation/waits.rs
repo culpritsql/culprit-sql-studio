@@ -81,8 +81,16 @@ pub(super) fn of_requests<'a>(
     long: &[LongRequest],
     ongoing: &[&DiagnosticEpisode],
 ) -> Vec<Seen<'a>> {
+    // A poll that can't name the client of a request says less about the same one, so its incident goes on.
+    let is_known = |(signal, row): (DiagnosticSignal, &'a ActivityObservation)| {
+        let mut of_clients = ongoing.iter().filter(|episode| episode.signal.waits_for_client());
+        match of_clients.find(|episode| episode.is_shown_by(&row.key)) {
+            Some(episode) => (signal.with_client_of(&episode.signal), row),
+            None => (signal, row),
+        }
+    };
     let (contended, others): (Vec<_>, Vec<_>) =
-        signals.into_iter().partition(|(signal, _)| signal.contended().is_some());
+        signals.into_iter().map(is_known).partition(|(signal, _)| signal.contended().is_some());
     let (slow, own): (Vec<_>, Vec<_>) = others.into_iter().partition(|(signal, _)| signal.is_only_slow());
     let shared = shared_waits(contended, polls).into_iter().map(|shared| {
         let contended = shared.wait.contended();
@@ -137,6 +145,10 @@ pub(super) fn points_worth_a_case<T>(
 }
 
 impl DiagnosticEpisode {
+    pub(super) fn is_shown_by(&self, request: &ActivityKey) -> bool {
+        self.last_shown_by() == Some(request)
+    }
+
     /// The request that the last poll of the incident showed it by.
     fn last_shown_by(&self) -> Option<&ActivityKey> {
         match &self.latest.native_key {
@@ -165,7 +177,14 @@ impl DiagnosticEpisode {
     }
 
     /// One more poll saw somebody wait for the same as this case, or a request that this case is about take too long.
-    pub(super) fn count_sample(&mut self, seen: &[&ActivityObservation], long: &[LongRequest], watch: &PollWatch) {
+    /// `already` is how many polls before saw it without a case.
+    pub(super) fn count_sample(
+        &mut self,
+        seen: &[&ActivityObservation],
+        long: &[LongRequest],
+        already: u32,
+        watch: &PollWatch,
+    ) {
         if self.signal.is_only_slow() {
             let case = too_long_again(self.long_runs(), seen, long, watch);
             if asks_about_another_run(self.long_runs(), &case, self.has_answer(), self.issue.as_ref()) {
@@ -179,7 +198,7 @@ impl DiagnosticEpisode {
         }
         let Some(contended) = self.signal.contended() else { return };
         let waiters = u32::try_from(seen.len()).unwrap_or(u32::MAX);
-        let case = seen_again(self.seen_waits(), contended, waiters, watch);
+        let case = seen_again(self.seen_waits(), contended, waiters, already, watch);
         if self.signal.asks_about_its_request() && asks_again(&case, self.has_answer(), self.issue.as_ref()) {
             (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);
         }

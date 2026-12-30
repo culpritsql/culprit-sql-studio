@@ -288,7 +288,8 @@ pub struct WaitLimit {
     pub stands_still: Option<StandsStill>,
 }
 
-/// Two polls show the same request in the same wait, and by its own counters it did nothing in between.
+/// Two polls show the same request in the same wait, and by its own counters it did nothing in between. Where the poll has
+/// no such counters, nobody can say that. Then only a request that already takes too long can count.
 ///
 /// A server can start such a wait again and again. Its time then says the same of a client that has stopped and of one
 /// that reads slowly.
@@ -299,12 +300,14 @@ pub struct StandsStill {
     pub apart_ms: u64,
     /// A server needs a little CPU to start the wait again: at most one millisecond in so many.
     pub one_cpu_ms_in: u64,
+    /// Without counters it takes at least so many polls, and every one since the request has run for a minute.
+    pub polls_without_counters: u32,
 }
 
 impl StandsStill {
-    /// Without both of these the counters can't show that a request did nothing.
+    /// The rows that it has sent say it alone. Otherwise it takes both of the others to show that a request did nothing.
     pub fn can_judge(work: &ActivityCounters) -> bool {
-        work.cpu_ms.is_some() && work.logical_reads.is_some()
+        work.rows_sent.is_some() || work.cpu_ms.is_some() && work.logical_reads.is_some()
     }
 
     pub fn is_long(self, apart_ms: u64) -> bool {
@@ -315,11 +318,15 @@ impl StandsStill {
     pub fn did_nothing(self, before: &ActivityCounters, now: &ActivityCounters, apart_ms: u64) -> bool {
         // The server counts whole milliseconds, so one more can be only its rounding.
         let allowed = 1 + apart_ms / self.one_cpu_ms_in;
-        let cpu = now.cpu_ms.zip(before.cpu_ms).and_then(|(now, before)| now.get().checked_sub(before.get()));
+        let cpu = now.cpu_ms.zip(before.cpu_ms).map(|(now, before)| now.get().checked_sub(before.get()));
         let besides_cpu = |work: &ActivityCounters| ActivityCounters { cpu_ms: None, ..work.clone() };
-        Self::can_judge(before)
-            && Self::can_judge(now)
-            && cpu.is_some_and(|cpu| cpu <= allowed)
+        let both_say = |work: ActivityCounters| Self::can_judge(&work);
+        both_say(ActivityCounters {
+            cpu_ms: now.cpu_ms.and(before.cpu_ms),
+            logical_reads: now.logical_reads.and(before.logical_reads),
+            rows_sent: now.rows_sent.and(before.rows_sent),
+            ..ActivityCounters::default()
+        }) && cpu.is_none_or(|used| used.is_some_and(|used| used <= allowed))
             && besides_cpu(now).progress(&besides_cpu(before)) == ActivityProgress::NoObservedCounterChange
     }
 }
@@ -343,7 +350,7 @@ impl WaitLimit {
     /// many at once say nothing.
     pub const CLIENT: Self = Self {
         at_once: None,
-        stands_still: Some(StandsStill { apart_ms: 50_000, one_cpu_ms_in: 10_000 }),
+        stands_still: Some(StandsStill { apart_ms: 50_000, one_cpu_ms_in: 10_000, polls_without_counters: 3 }),
         ..Self::WAIT
     };
 
@@ -364,7 +371,7 @@ impl WaitLimit {
 mod tests {
     use super::{
         ActivityCounters, CountedFailures, Counter, Duration, Extent, FailureLimit, IncidentLimit, SampledWait,
-        WaitExtent, WaitLimit, is_empty_queue,
+        StandsStill, WaitExtent, WaitLimit, is_empty_queue,
     };
 
     fn seen(sessions: u32, longest: Option<u64>, crowded_before: bool) -> WaitExtent {
@@ -426,6 +433,11 @@ mod tests {
             assert_eq!(limit.did_nothing(&before, &now, apart_ms), nothing, "{now:?} after {apart_ms} ms");
         }
         assert!(!limit.did_nothing(&ActivityCounters::default(), &before, 60_000), "nobody knew it before");
+        let sent = |rows| ActivityCounters { rows_sent: Some(Counter::new(rows)), ..ActivityCounters::default() };
+        assert!(limit.did_nothing(&sent(800), &sent(800), 60_000), "the rows that it has sent say it alone");
+        assert!(!limit.did_nothing(&sent(800), &sent(801), 60_000));
+        assert!(!limit.did_nothing(&sent(800), &ActivityCounters::default(), 60_000));
+        assert!(StandsStill::can_judge(&sent(800)) && !StandsStill::can_judge(&work(Some(100), None, 5)));
         assert!(limit.is_long(limit.apart_ms) && !limit.is_long(limit.apart_ms - 1));
     }
 

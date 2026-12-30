@@ -433,10 +433,13 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
     assert_eq!(incident.with(Role::Context).len(), MAX_PARTICIPANTS - 1);
     assert_eq!(incident.case.participants.omitted_entries, 9);
     assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
-    // The report interprets the whole roster, before anybody selects whom to show. Then the poll says how often it saw it.
+    // The report interprets the whole roster, before anybody selects whom to show. The poll already had the cause, and then
+    // it says how often it saw it.
+    let at_its_client = "The server had more rows for it, and they were taken slowly or not at all. So the cause isn't in \
+                         the server. It is the application, its host or the network between them.";
     let how_often = "The activity poll saw this wait in 1 of 1 samples. \
                      The largest number of requests that waited for it at the same moment was 1.";
-    assert_eq!(incident.claimed(), [full_report.summary.as_str(), how_often].join("\n\n"));
+    assert_eq!(incident.claimed(), [full_report.summary.as_str(), at_its_client, how_often].join("\n\n"));
     assert!(
         incident.entry.reasons.iter().any(|reason| reason
             == &t!("view.synthesis.limit.participants", participants = "9", waits = "0", resources = "0"))

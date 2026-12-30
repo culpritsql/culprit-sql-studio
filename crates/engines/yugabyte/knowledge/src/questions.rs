@@ -22,10 +22,8 @@ pub const QUESTIONS: Questions = Questions {
             asks: Asks::Nothing { reason: "Culprit has no read for the work of one running request yet." },
         },
         SharedTrigger::ClientWait => CaseReads {
-            opened_by: &[Opener::NotYet {
-                gap: "Its poll shows ClientWrite, and no rule says when a client has stopped.",
-            }],
-            asks: Asks::Nothing { reason: "No case of it is opened yet." },
+            opened_by: POLL,
+            asks: Asks::Nothing { reason: "Culprit has no read for the work of one running request yet." },
         },
         SharedTrigger::Deadlock => CaseReads { opened_by: NO_LOG, asks: Asks::OwnReport },
         SharedTrigger::LoggedFailure => CaseReads {

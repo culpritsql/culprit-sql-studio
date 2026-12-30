@@ -141,11 +141,13 @@ pub fn is_same_trouble(case: &WaitRecurrence, contended: &Contended) -> bool {
     case.waited_for == *contended
 }
 
-/// The case with one more poll that saw the wait. Without a case it is the first poll of a new one.
+/// The case with one more poll that saw the wait. Without a case it is the first poll of a new one, after `already` others
+/// in a row that saw the wait and weren't enough for a case.
 pub fn seen_again(
     case: Option<&WaitRecurrence>,
     contended: Contended,
     waiters: u32,
+    already: u32,
     watch: &PollWatch,
 ) -> WaitRecurrence {
     match case {
@@ -160,10 +162,10 @@ pub fn seen_again(
         None => WaitRecurrence {
             earlier: watch.ended.iter().rev().find(|ended| ended.waited_for == contended).cloned(),
             waited_for: contended,
-            samples: 1,
-            polls: 1,
+            samples: already.saturating_add(1),
+            polls: already.saturating_add(1),
             most_waiting: waiters,
-            waiting: waiters,
+            waiting: waiters.saturating_add(already),
             last: watch.reached,
         },
     }

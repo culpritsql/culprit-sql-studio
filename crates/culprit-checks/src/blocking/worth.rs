@@ -6,6 +6,7 @@
 use super::{
     lasting::{Judged, TwoPolls, unmeasured},
     recurring::{QUIET_MS, SharedWait, is_normal_for_a_moment},
+    standing_still::asks_whether_it_stands_still,
     waits::waited_ms,
 };
 use crate::case::of_waiting;
@@ -172,11 +173,10 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     is_open: impl Fn(&SharedWait<'a, Wait, ActivityPoint<S, L>>) -> bool,
     names: impl Fn(&SharedWait<'a, Wait, ActivityPoint<S, L>>, &ActivityPoint<S, L>) -> bool,
     sees_every_waiter: bool,
-    before: Option<&PollWatch>,
+    polls: TwoPolls<'_>,
     watch: &mut PollWatch,
 ) -> Sorted<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
     let at = watch.at.clone();
-    let polls = TwoPolls::new(before, &watch.scope_id, &at);
     let last = polls.before.map(|last| &last.at);
     let counts = |crowd: &WaitCrowd| sees_every_waiter || crowd.trouble == ONLY_COUNTED;
     // Other incomplete polls in between leave the crowds as they were.
@@ -192,8 +192,11 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     });
     let candidates = candidates.collect::<Vec<_>>();
     let worth = worth_opening(&candidates, &crowds);
-    let opens_by_its_work =
-        |at: &usize| !candidates[*at].is_open && judge(&seen[*at].wait, seen[*at].shown_by).still.is_some();
+    let opens_by_its_work = |at: &usize| {
+        let (wait, shown_by) = (&seen[*at].wait, seen[*at].shown_by);
+        let asks_for_it = asks_whether_it_stands_still(wait.declared().limit).is_some();
+        !candidates[*at].is_open && asks_for_it && judge(wait, shown_by).waited.is_none()
+    };
     let (by_their_work, others): (Vec<_>, Vec<_>) = worth.cases.iter().copied().partition(opens_by_its_work);
     let is_named = |row: &ActivityPoint<S, L>| others.iter().any(|other| names(&seen[*other], row));
     let says_more = |at: &usize| {
@@ -212,11 +215,10 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     let has_to_reach_it_again = |wait: &Wait| wait.contended().as_ref().is_some_and(is_normal_for_a_moment);
     let of_a_case = in_turns(&sorted.cases).filter(|(wait, _)| has_to_reach_it_again(wait));
     for (wait, row) in in_turns(&sorted.others).chain(of_a_case) {
-        if let Some(wait) = unmeasured(row) {
+        if asks_whether_it_stands_still(wait.declared().limit).is_some() {
+            judge(wait, row).still.into_iter().for_each(|still| watch.short.remember_still(still));
+        } else if let Some(wait) = unmeasured(row) {
             watch.short.remember_unmeasured(wait);
-        }
-        if let Some(still) = judge(wait, row).still {
-            watch.short.remember_still(still);
         }
     }
     sorted
