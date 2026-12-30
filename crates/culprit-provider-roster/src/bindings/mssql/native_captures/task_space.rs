@@ -24,7 +24,8 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace))),
         budget: recipe.budget.intersection(&CollectionBudget::default()),
     };
-    assert_eq!(request.budget.max_queries, native_queries + 1);
+    // One is spare. The other one is for a list that is cut, and this one isn't.
+    assert_eq!(request.budget.max_queries, native_queries + 2);
     let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let created_queries = source.query_count();
     let captured = async {

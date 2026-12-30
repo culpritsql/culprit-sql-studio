@@ -7,13 +7,15 @@ use crate::{
 };
 use culprit_model::Result;
 use std::time::Duration;
-use tokio::task::JoinHandle;
+use tokio::{task::JoinHandle, time::Instant};
 
-const WAITS: &str = "UPDATE dbo.culprit_held_row SET n=2 WHERE id=1";
+/// Only of a statement in a module of its database does the server say that it isn't one of its own.
+const WAITS: &str = "EXEC dbo.culprit_waits";
 
 pub struct HeldRow {
     holder: MsClient,
     waiter: JoinHandle<()>,
+    since: Instant,
 }
 
 impl HeldRow {
@@ -27,7 +29,14 @@ CREATE TABLE dbo.culprit_held_row(id int NOT NULL PRIMARY KEY,n int NOT NULL);
 INSERT dbo.culprit_held_row(id,n) VALUES(1,0)",
         )
         .await;
+        batch(
+            &mut holder,
+            "CREATE OR ALTER PROCEDURE dbo.culprit_waits AS UPDATE dbo.culprit_held_row SET n=2 WHERE id=1",
+        )
+        .await;
         let mut waiter = connect(&login("culprit-waits-for-a-row"), SessionKind::User).await?;
+        // A session of a user gives up after two seconds, and this one has to wait while every read is asked.
+        batch(&mut waiter, "SET LOCK_TIMEOUT 60000").await;
         // The server knows the plan of a statement only after its first complete run.
         batch(&mut waiter, WAITS).await;
         batch(&mut holder, "BEGIN TRANSACTION; UPDATE dbo.culprit_held_row SET n=1 WHERE id=1").await;
@@ -35,7 +44,7 @@ INSERT dbo.culprit_held_row(id,n) VALUES(1,0)",
             batch(&mut waiter, WAITS).await;
             waiter.close().await.unwrap();
         });
-        let mut row = Self { holder, waiter };
+        let mut row = Self { holder, waiter, since: Instant::now() };
         tokio::time::timeout(Duration::from_secs(30), row.until_somebody_waits()).await.expect("somebody waits")?;
         Ok(row)
     }
@@ -49,11 +58,17 @@ INSERT dbo.culprit_held_row(id,n) VALUES(1,0)",
         Ok(())
     }
 
+    /// Return only when the other session has waited for so long.
+    pub async fn has_waited(&self, milliseconds: u32) {
+        // It began a little later than this one looked at the clock.
+        tokio::time::sleep_until(self.since + Duration::from_millis(u64::from(milliseconds) + 500)).await;
+    }
+
     /// Let the other session have the row, and wait until both are done.
     pub async fn end(mut self) {
         batch(&mut self.holder, "ROLLBACK").await;
         self.waiter.await.unwrap();
-        batch(&mut self.holder, "DROP TABLE dbo.culprit_held_row").await;
+        batch(&mut self.holder, "DROP PROCEDURE dbo.culprit_waits; DROP TABLE dbo.culprit_held_row").await;
         self.holder.close().await.unwrap();
     }
 }

@@ -70,7 +70,7 @@ const RELEASES: [Product; 5] = [
 ];
 
 impl Product {
-    fn of_release(major: i64) -> Self {
+    pub fn of_release(major: i64) -> Self {
         let release = RELEASES.into_iter().find(|release| release.major() == major);
         release.unwrap_or_else(|| panic!("no server has the version {major}"))
     }
@@ -131,11 +131,6 @@ impl Product {
             Self::SqlServer2017 | Self::SqlServer2019 => Self::SqlServer2012,
             _ => self,
         }
-    }
-
-    /// A SQL Server, and no service in Azure.
-    pub fn is_own_server(self) -> bool {
-        RELEASES.contains(&self)
     }
 
     /// What the declared rights call it, the most exact name first.
@@ -376,6 +371,37 @@ pub struct Recorded {
     proofs: Vec<Answer>,
     answers: Vec<Answer>,
     parts: &'static [PartWithRights],
+    columns: RealColumns,
+}
+
+/// What a real server answers to each statement that asks which views and columns it has.
+pub type RealColumns = BTreeMap<String, Vec<NativeRow>>;
+
+/// Where the server lists the columns of its own views.
+const COLUMNS: [&str; 2] = ["sys.all_columns", "sys.system_columns"];
+
+/// Whether the statement asks which views and columns the server has.
+pub fn asks_for_columns(sql: &str) -> bool {
+    asks_for_nothing_else(sql) || flags(sql).next().is_some()
+}
+
+/// Then the whole answer is about the server.
+fn asks_for_nothing_else(sql: &str) -> bool {
+    let mut views = sql.split("FROM ").skip(1).peekable();
+    views.peek().is_some() && views.all(|view| COLUMNS.iter().any(|columns| view.starts_with(columns)))
+}
+
+/// The columns of the answer that say whether the server has a view or a column. The others are about the login or the
+/// database.
+fn flags(sql: &str) -> impl Iterator<Item = &str> {
+    sql.split("CASE WHEN ").skip(1).filter_map(|flag| {
+        let ends = [" THEN 1 ELSE 0 END AS ", " THEN 0 ELSE 1 END AS "];
+        let (question, name) = ends.iter().find_map(|end| flag.split_once(end))?;
+        let is_about_the_server =
+            COLUMNS.iter().any(|columns| question.contains(columns)) || question.contains("OBJECT_ID(N'sys.");
+        let name = name.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_').next()?;
+        (is_about_the_server && !question.contains("HAS_PERMS_BY_NAME(")).then_some(name)
+    })
 }
 
 impl Recorded {
@@ -410,10 +436,24 @@ impl Recorded {
                 let product = plays(product, recording)?;
                 let answer = |(parts, rows): &Answer| (*parts, rows.iter().map(|row| on(product, row)).collect());
                 let answers = recording.iter().map(answer).collect();
-                Some(Self { product, subject: subject.clone(), proofs: proofs(product), answers, parts: tried.parts })
+                Some(Self {
+                    product,
+                    subject: subject.clone(),
+                    proofs: proofs(product),
+                    answers,
+                    parts: tried.parts,
+                    columns: RealColumns::new(),
+                })
             })
         });
         servers.collect()
+    }
+
+    /// The same server with the views and columns of a real one. So the texts that depend on them are the ones that the real
+    /// one gets.
+    pub fn with_columns(mut self, columns: &RealColumns) -> Self {
+        self.columns.clone_from(columns);
+        self
     }
 
     /// Each part of what the read declares for this product, which a login can lack alone.
@@ -474,7 +514,11 @@ impl Recorded {
             _ => None,
         });
         let question = [sql].into_iter().chain(texts).collect::<Vec<_>>().join("\n");
-        let (proof, mut results) = self.results(&question, limits.len(), &asked.questions);
+        let real = self.columns.get(sql);
+        let (proof, mut results) = match real.filter(|_| asks_for_nothing_else(sql)) {
+            Some(columns) => (false, vec![columns.clone()]),
+            None => self.results(&question, limits.len(), &asked.questions),
+        };
         if sql.contains(LISTS_ITS_IDS) {
             results.iter_mut().for_each(|rows| rows.retain(|row| is_listed(row, parameters)));
         }
@@ -494,7 +538,13 @@ impl Recorded {
             return Err(refusal(ErrorCode::PermissionDenied, 300));
         }
         asked.withheld |= withheld.is_some();
-        withheld.unwrap_or(Ok(results))
+        let mut answer = withheld.unwrap_or(Ok(results));
+        // Whatever the login may see, the server has only the columns that it has.
+        if let (Some([real]), Ok(results)) = (real.map(Vec::as_slice), &mut answer) {
+            let flags: Vec<_> = flags(sql).filter_map(|flag| Some((flag, real.get(flag)?.clone()))).collect();
+            results.iter_mut().flatten().for_each(|row| *row = replace(row, &flags));
+        }
+        answer
     }
 
     /// The first answer that fits, or as many of them as a batch has results. The proofs come after what the read recorded,

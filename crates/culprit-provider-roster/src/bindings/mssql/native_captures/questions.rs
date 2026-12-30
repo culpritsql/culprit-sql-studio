@@ -28,12 +28,23 @@ use culprit_mssql::{
 };
 use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity, QueryIdGeneration, SourcePartition, TelemetryStream, activity::AskedChain,
-    batch_id, secondary_recovery::SecondaryReader,
+    batch_id, collector_fleet::DiagnosticAnalysisIssue, secondary_recovery::SecondaryReader,
 };
 use serde_json::Value;
 
 pub(crate) fn missing(what: &str) -> Error {
     Error::invalid(what)
+}
+
+/// A server that can't tell what the next question needs is no fault of that question. Any other reason why there's none is.
+fn ready(plan: DiagnosticFocusPlan, what: &str) -> Result<DiagnosticFocus> {
+    match plan {
+        DiagnosticFocusPlan::Ready(focus) => Ok(*focus),
+        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported) => {
+            Err(Error::new(ErrorCode::Unsupported, what))
+        }
+        _ => Err(missing(what)),
+    }
 }
 
 pub(crate) type Question = (CollectionSubject, CollectionSelection);
@@ -191,23 +202,28 @@ pub(crate) async fn question(
                 let plan = activity.with_activity_frame(|frame| {
                     plan_from_later_row(page.source()?, &record.record, &reference, frame)
                 })?;
-                let DiagnosticFocusPlan::Ready(focus) = plan else { return Err(missing("no writer of this page")) };
-                focus.activity_selection().ok_or_else(|| missing("no question about writers"))?
+                ready(plan, "no writer of this page")?
+                    .activity_selection()
+                    .ok_or_else(|| missing("no question about writers"))?
             }
             Focused::PageTaskHolders => {
                 let pages = Box::pin(captures.capture(page_tasks(&activity, &context)?, &cancellation)).await?;
-                let mut selected = None;
+                let mut selected = Err(missing("no waiting task names the holder of its page"));
                 for (ordinal, record) in pages.records.iter().enumerate() {
                     let reference = pages.reference(ordinal)?;
                     let plan = activity.with_activity_frame(|frame| {
                         plan_from_later_row(pages.source()?, &record.record, &reference, frame)
                     })?;
-                    if let DiagnosticFocusPlan::Ready(focus) = plan {
-                        selected = focus.activity_selection();
-                        break;
+                    match ready(plan, "no waiting task names the holder of its page") {
+                        Ok(focus) => {
+                            selected = focus.activity_selection().ok_or_else(|| missing("no question about holders"));
+                            break;
+                        }
+                        Err(error) if error.code == ErrorCode::Unsupported => selected = Err(error),
+                        Err(_) => {}
                     }
                 }
-                selected.ok_or_else(|| missing("no waiting task names the holder of its page"))?
+                selected?
             }
             Focused::TableMemory => binding::about::<TableMemory>(serde_json::from_value(target("table")?).unwrap()),
             Focused::ColumnstoreRowgroups => {

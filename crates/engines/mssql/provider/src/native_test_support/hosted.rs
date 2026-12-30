@@ -2,6 +2,11 @@
 //! The existing page fixture retains the database, gate, worker handles and all failure cleanup.
 pub use crate::activity::mars_census_fixture::{CensusArchive, MarsActorChild, run_mars_case};
 pub use crate::activity::tempdb::{TaskSpaceReceipts, run_task_space_cost_matrix, with_task_space_fixture};
+use crate::{
+    conn::{SessionKind, map_error, query_one},
+    test_support::{OwnedSourceFixture, batch, connect},
+};
+use culprit_mssql_knowledge::row::NativeRow;
 
 /// One statement through the collector's own reader, which writes its session down first.
 pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::Result<()> {
@@ -11,19 +16,16 @@ pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::
     culprit_protocol::confirm_shutdown(reader.close().await, result)
 }
 
-/// One statement of a read, sent as that read sends it. The answer is how many rows each result has.
+/// One statement of a read, sent as that read sends it. The answer has the rows of each result.
 pub async fn ask(
     provider: &crate::MssqlProvider,
     sent: &scripted::recorded::Sent,
-) -> culprit_model::Result<Vec<usize>> {
+) -> culprit_model::Result<Vec<Vec<NativeRow>>> {
     let mut reader = patient_reader(provider);
     let parameters = sent.parameters.clone();
     let result = match sent.row_limits.as_slice() {
-        [rows] => reader.query(&sent.sql, parameters, *rows).await.map(|rows| vec![rows.len()]),
-        results => {
-            let results = reader.query_results(&sent.sql, parameters, results).await;
-            results.map(|results| results.iter().map(Vec::len).collect())
-        }
+        [rows] => reader.query(&sent.sql, parameters, *rows).await.map(|rows| vec![rows]),
+        results => reader.query_results(&sent.sql, parameters, results).await,
     };
     culprit_protocol::confirm_shutdown(reader.close().await, result.map_err(crate::read::ReadError::into_error))
 }
@@ -39,6 +41,20 @@ pub async fn release_and_database(provider: &crate::MssqlProvider) -> culprit_mo
     Ok([number("major")?, number("own_database")?])
 }
 
+/// The number of a table that the fixture's database really has. Its only index has the number 1. The server ends a question
+/// about the counters of a table that it doesn't know.
+pub async fn a_table(fixture: &OwnedSourceFixture) -> culprit_model::Result<i64> {
+    const CREATE: &str = "DROP TABLE IF EXISTS dbo.culprit_a_table; \
+                          CREATE TABLE dbo.culprit_a_table(id int NOT NULL PRIMARY KEY CLUSTERED)";
+    const ITS_NUMBER: &str = "SELECT /* culprit fixture */ OBJECT_ID(N'dbo.culprit_a_table') AS number";
+    let login = fixture.connection_config(fixture.database(), "culprit-a-table");
+    let mut client = connect(&login, SessionKind::User).await?;
+    batch(&mut client, CREATE).await;
+    let row = query_one(&mut client, ITS_NUMBER).await.map_err(map_error)?;
+    client.close().await.map_err(map_error)?;
+    crate::read::integer(&row, "number")
+}
+
 /// Whether a statement can be answered at all is another question than how long it takes on a busy machine.
 fn patient_reader(provider: &crate::MssqlProvider) -> crate::read::ReadSession {
     let budget = culprit_protocol::CollectionBudget {
@@ -49,9 +65,11 @@ fn patient_reader(provider: &crate::MssqlProvider) -> crate::read::ReadSession {
     crate::read::ReadSession::new(provider.pool.clone(), budget)
 }
 
+mod handles;
 mod held_row;
 mod held_statement;
 pub mod replica_script;
+pub use handles::Handles;
 pub use held_row::{HeldRow, leave_a_failure};
 pub use held_statement::HeldStatement;
 

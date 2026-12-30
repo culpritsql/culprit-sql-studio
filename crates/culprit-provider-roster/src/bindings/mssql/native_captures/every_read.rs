@@ -2,7 +2,7 @@
 //! neither a new read nor a changed one needs a live test of its own to show that its SQL works.
 use super::{
     super::telemetry_routes::{
-        recorded::{answered_on, sources, statements_for},
+        recorded::{Statements, answered_on, sources, statements_for},
         scheduled::capture,
     },
     questions::{question, this_server},
@@ -12,20 +12,23 @@ use chrono::{TimeDelta, Utc};
 use culprit_model::{
     Error, ErrorCode, SourceState, StateSourceCoverage,
     coverage::MissingRight,
-    error::{DatabaseCode, DatabaseFailure, FailureClass, SourceRefusal},
+    error::{DatabaseCode, DatabaseFailure, ErrorDetail, FailureClass, SourceRefusal},
+    error_detail::OutboxProblem,
 };
-use culprit_mssql::rights::Platform;
+use culprit_mssql::{activity::session_context::MssqlRequestExecution, rights::Platform, sql_parameter::SqlParameter};
 use culprit_mssql_provider::{
     capture_recipes::DECLARED,
     native_test_support::{
-        HeldRights, HeldRow, LoginChange, ON_ITS_DATABASE, OwnedSourceFixture, ask, finish_case, leave_a_failure,
-        release_and_database, scripted::recorded::Sent,
+        Handles, HeldRights, HeldRow, LoginChange, ON_ITS_DATABASE, OwnedSourceFixture, a_table, ask, finish_case,
+        leave_a_failure, release_and_database, scripted::recorded::Sent,
     },
 };
 use culprit_protocol::SourceShutdown;
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
     time::{Duration, Instant},
 };
 
@@ -33,47 +36,127 @@ use std::{
 /// tests, and on a slow machine nearly a minute. A limit close to that would fail with the machine and not with a read.
 const FOR_THE_STATEMENTS: Duration = Duration::from_secs(40);
 const FOR_THE_READS: Duration = Duration::from_secs(60);
+/// How many statements the server gets at the same time.
+const AT_ONCE: usize = 4;
 
 /// What this server can't answer: a part of the statement, the number of the error that it has for it, and the reason. What
 /// only Azure answers needs no line here, because the declaration of its read says so.
 const NEEDS_MORE: [Excused; 0] = [];
 type Excused = (&'static str, u32, &'static str);
 
-/// A source of a read that has nothing on this server, and why.
-const NOT_HERE: [(&str, &str); 0] = [];
+/// The releases for which a line is true.
+type Releases = RangeInclusive<i64>;
+const EVERY: Releases = 14..=17;
+const BEFORE_SQL_SERVER_2022: Releases = 14..=15;
+
+/// The sources of a read that have nothing on the server of the live jobs, and why.
+const NOT_HERE: [(&str, &[&str], Releases, &str); 3] = [
+    (
+        "mssql.operational",
+        &[
+            "sequence_capacity",
+            "suspect_pages",
+            "memory grants",
+            "worker queue",
+            "compilation queue",
+            "open transactions",
+            "configured-log-rates",
+            "database-properties",
+        ],
+        EVERY,
+        "only a database in Azure is asked for them in this way",
+    ),
+    ("mssql.shared-operational", &["tempdb metadata memory"], BEFORE_SQL_SERVER_2022, "SQL Server 2022 has it first"),
+    (
+        "mssql.change-feed",
+        &["change feed scan sessions", "change feed processing errors"],
+        BEFORE_SQL_SERVER_2022,
+        "SQL Server 2022 has a change feed first",
+    ),
+];
 
 /// The reads whose question starts from something that this case doesn't have, and who asks the whole question instead: a
 /// live test, or only the trial of what a read costs. The server still gets the text of each one, in the test of the
 /// statements.
-const NOT_ASKED: [(&str, &str); 12] = [
-    ("mssql.columnstore-rowgroups", "no table has a columnstore index. The test in rowgroups.rs makes one"),
-    ("mssql.focused-compiler-admission", "no request waits to compile. Only the trial of the costs has one"),
-    ("mssql.focused-page-task-holders", "no request waits for a page. The test in holders.rs has one"),
-    ("mssql.focused-page-wait", "no request waits for a page. The test in page_wait.rs has one"),
-    ("mssql.focused-page-wait-writers", "no request waits for a page. The test in writers.rs has one"),
-    ("mssql.focused-request-memory", "no request has memory for its query. The test in request_memory.rs has one"),
-    ("mssql.focused-shared-compiler-admission", "no request waits to compile. Only the trial of the costs has one"),
+const NOT_ASKED: [(&str, Releases, &str); 14] = [
+    ("mssql.columnstore-rowgroups", EVERY, "no table has a columnstore index. The test in rowgroups.rs makes one"),
+    ("mssql.focused-compiler-admission", EVERY, "no request waits to compile. Only the trial of the costs has one"),
+    ("mssql.focused-page-task-holders", EVERY, "no request waits for a page. The test in holders.rs has one"),
+    ("mssql.focused-page-wait", EVERY, "no request waits for a page. The test in page_wait.rs has one"),
+    ("mssql.focused-page-wait-writers", EVERY, "no request waits for a page. The test in writers.rs has one"),
+    (
+        "mssql.focused-request-memory",
+        EVERY,
+        "no request has memory for its query. The test in request_memory.rs has one",
+    ),
+    (
+        "mssql.focused-shared-compiler-admission",
+        EVERY,
+        "no request waits to compile. Only the trial of the costs has one",
+    ),
     (
         "mssql.focused-shared-tempdb-page-wait",
+        EVERY,
         "no request waits for a page of tempdb. Only the trial of the costs has one",
     ),
-    ("mssql.full-text-populations", "no table has a full-text index. The tests in full_text.rs make one"),
-    ("mssql.page-wait-tasks", "no request waits for a page. The test in holders.rs has one"),
-    ("mssql.readable-secondary-recovery", "no secondary. Workspace's test native_mssql_readable_secondary.rs has one"),
-    ("mssql.table-memory", "nobody chose a table. The test in table_memory.rs does"),
+    ("mssql.full-text-populations", EVERY, "no table has a full-text index. The tests in full_text.rs make one"),
+    ("mssql.query-history", EVERY, "Query Store has no finished hour. The test in history.rs has a finished minute"),
+    (
+        "mssql.readable-secondary-recovery",
+        EVERY,
+        "no secondary. Workspace's test native_mssql_readable_secondary.rs has one",
+    ),
+    (
+        "mssql.retained-plans",
+        BEFORE_SQL_SERVER_2022,
+        "the question follows the work of a request, and SQL Server 2022 is the first that shows it",
+    ),
+    ("mssql.table-memory", EVERY, "nobody chose a table. The test in table_memory.rs does"),
+    (
+        "mssql.worker-starvation",
+        EVERY,
+        "no task waits for a worker. Workspace's test native_worker_starvation.rs has some",
+    ),
 ];
 
 /// This case leaves something for them to find.
-const FINDS_ROWS: [&str; 3] = ["mssql.activity", "mssql.blocking", "mssql.native-failures"];
+const FINDS_ROWS: [&str; 6] = [
+    "mssql.activity",
+    "mssql.blocking",
+    "mssql.current-request-work",
+    "mssql.native-failures",
+    "mssql.retained-plans",
+    "mssql.statement-definitions",
+];
 
-/// A few statements refuse to run in another database than the one that their read was asked about.
-fn in_this_database(sent: &Sent, database: i64) -> Sent {
+/// Its question is about a request that a poll saw after it had run for long, so the others come first.
+const ASKED_LAST: &str = "mssql.statement-definitions";
+
+/// A few statements refuse to run in another database than the one that their read was asked about. The counters of an index
+/// end with an error for the number of a database or of a table that isn't there. The first index of a table and its first
+/// part always are.
+fn in_this_database(sent: &Sent, [database, table]: [i64; 2]) -> Sent {
     let recorded = format!("database_id<>{} THROW", culprit_mssql::reads::RECORDED_DATABASE);
-    Sent { sql: sent.sql.replace(&recorded, &format!("database_id<>{database} THROW")), ..sent.clone() }
+    let mut here = sent.clone();
+    here.sql = sent.sql.replace(&recorded, &format!("database_id<>{database} THROW"));
+    for at in 0..sent.parameters.len() {
+        if sent.sql.contains(&format!("sys.dm_db_index_operational_stats(@P{},", at + 1)) {
+            here.parameters[at..at + 4].clone_from_slice(&[database, table, 1, 1].map(SqlParameter::Integer));
+        }
+    }
+    here
+}
+
+/// A server ends a statement that asks it about a handle of a kind or a length that it never made, and a recording has such
+/// ones. So the statement gets real ones. It also gets those of a text that is gone, because between a poll and a question
+/// about it a plan can leave the cache, and then the rest of the answer must still come.
+fn with_real_handles(sent: Sent, handles: &[Handles]) -> Vec<(Sent, &'static str)> {
+    let real: Vec<_> = handles.iter().filter_map(|real| Some((real.put_into(&sent)?, real.of))).collect();
+    if real.is_empty() { vec![(sent, "no text")] } else { real }
 }
 
 /// The values come from recordings, so most answers have no rows. That the server takes the statement and all its columns is
-/// what counts.
+/// what counts. Which columns there are is what the server says itself.
 #[tokio::test]
 #[ignore = "requires the owned SQL Server of the live jobs"]
 async fn a_real_server_answers_every_statement_of_every_read() {
@@ -81,16 +164,36 @@ async fn a_real_server_answers_every_statement_of_every_read() {
     let fixture = OwnedSourceFixture::open("culprit-every-statement").await.expect("the owned SQL Server");
     let provider = fixture.provider();
     let [release, database] = release_and_database(&provider).await.unwrap();
-    let statements = statements_for(release).await;
-    let (mut wrong, mut needed) = (Vec::new(), BTreeSet::new());
-    for (sent, reads) in &statements {
-        let Err(error) = ask(&provider, &in_this_database(sent, database)).await else { continue };
+    let handles = Handles::of(&fixture).await.unwrap();
+    let table = a_table(&fixture).await.unwrap();
+    // A question that the server refuses is among the statements too, and fails there.
+    let columns = async |question: &Sent| ask(&provider, question).await.ok()?.pop();
+    let Statements { sent, mut wrong } = statements_for(release, columns).await;
+    let prepared = started.elapsed();
+    let statements = sent.iter().flat_map(|(sent, reads)| {
+        let texts = with_real_handles(in_this_database(sent, [database, table]), &handles);
+        texts.into_iter().map(move |(sent, of)| (sent, of, reads))
+    });
+    let statements: Vec<_> = statements.collect();
+    let answers =
+        stream::iter(&statements).map(|(sent, ..)| ask(&provider, sent)).buffered(AT_ONCE).collect::<Vec<_>>();
+    let mut needed = BTreeSet::new();
+    for ((sent, of, reads), answer) in statements.iter().zip(answers.await) {
+        let Err(error) = answer else { continue };
         match excused(&NEEDS_MORE, &sent.sql, &error) {
             Some(part) => _ = needed.insert(part),
-            None => wrong.push(format!("{reads:?} can't ask this: {error:?}\n{}", sent.sql)),
+            None => wrong.push(format!(
+                "{reads:?} can't ask this about {of}: {error:?}\n{}\nwith {:?}",
+                sent.sql, sent.parameters
+            )),
         }
     }
-    println!("release {release} answered {} statements in {:.1} s", statements.len(), started.elapsed().as_secs_f32());
+    println!(
+        "release {release} answered {} statements in {:.1} s, {:.1} s of them for the recordings",
+        statements.len(),
+        started.elapsed().as_secs_f32(),
+        prepared.as_secs_f32(),
+    );
     assert!(!statements.is_empty() && wrong.is_empty(), "{} failed:\n\n{}", wrong.len(), wrong.join("\n\n"));
     for (part, _, why) in NEEDS_MORE {
         assert!(needed.contains(part), "this server answers it now, so the reason is wrong: {part}: {why}");
@@ -134,7 +237,7 @@ async fn every_read_answers_an_administrator_and_tells_a_smaller_login_which_rig
     let fixture = OwnedSourceFixture::open("culprit-every-read").await.expect("the owned SQL Server");
     let login = fixture.limited_login().expect("the restricted login of the fixture");
     let [release, _] = release_and_database(&fixture.provider()).await.unwrap();
-    let answered = answered_on(release).await;
+    let (answered, unplayed) = answered_on(release).await;
     let started = tokio::time::Instant::now();
     let (expired, (held, asked)) = finish_case(started + FOR_THE_READS, &cancellation, async {
         leave_a_failure(&fixture).await.unwrap();
@@ -143,16 +246,19 @@ async fn every_read_answers_an_administrator_and_tells_a_smaller_login_which_rig
         let held = login.held().await;
         let platform = if release >= 16 { Platform::Since2022 } else { Platform::Before2022 }.name();
         let smaller = (MssqlBinding::bind(login.provider()), platform);
-        let asked = Box::pin(ask_both(&fixture, &answered, smaller, &cancellation)).await;
+        let asked = Box::pin(ask_both(&fixture, (release, &answered), &row, smaller, &cancellation)).await;
         login.change(LoginChange::TakeBackItsDatabase).await.unwrap();
         row.end().await;
         (held, asked)
     })
     .await;
     let Asked { reads, needed, mut wrong } = asked;
+    wrong.extend(unplayed);
     println!("release {release} answered {reads} reads in {:.1} s", started.elapsed().as_secs_f32());
-    let unneeded = NOT_HERE.iter().filter(|(source, _)| !needed.contains(source));
-    wrong.extend(unneeded.map(|(source, why)| format!("this server has {source} now, so the reason is wrong: {why}")));
+    for (id, sources, _, why) in NOT_HERE.iter().filter(|(_, _, releases, _)| releases.contains(&release)) {
+        let here = sources.iter().filter(|source| !needed.contains(&(*id, **source)));
+        wrong.extend(here.map(|source| format!("{id} has {source} on this server now, so the reason is wrong: {why}")));
+    }
     assert_eq!(held.unwrap(), HeldRights::READS_ITS_DATABASE);
     assert!(wrong.is_empty(), "{} failed:\n\n{}", wrong.len(), wrong.join("\n\n"));
     assert!(!expired, "the live jobs have no more time for it");
@@ -161,14 +267,15 @@ async fn every_read_answers_an_administrator_and_tells_a_smaller_login_which_rig
 #[derive(Default)]
 struct Asked {
     reads: usize,
-    /// The lines of [`NOT_HERE`] that are true.
-    needed: BTreeSet<&'static str>,
+    /// What is in [`NOT_HERE`] and really isn't here.
+    needed: BTreeSet<(&'static str, &'static str)>,
     wrong: Vec<String>,
 }
 
 async fn ask_both(
     fixture: &OwnedSourceFixture,
-    answered: &BTreeSet<&'static str>,
+    (release, answered): (i64, &BTreeSet<&'static str>),
+    row: &HeldRow,
     (login, platform): (MssqlBinding, &str),
     cancellation: &CancellationToken,
 ) -> Asked {
@@ -176,32 +283,44 @@ async fn ask_both(
     let server = Box::pin(this_server(|| fixture.provider())).await.unwrap();
     let captures = || OwnedCaptures::new(fixture.provider()).unwrap();
     let mut administrator = captures();
-    for recipe in crate::mssql::recipes::declarations() {
+    let mut recipes = crate::mssql::recipes::declarations();
+    recipes.sort_by_key(|recipe| recipe.id == ASKED_LAST);
+    for recipe in recipes {
         let id = recipe.id.as_str();
         if !answered.contains(id) {
             continue;
         }
+        if id == ASKED_LAST {
+            row.has_waited(MssqlRequestExecution::KEEPS_PLAN_HANDLE_AFTER_MS).await;
+        }
         // Only an administrator sees everything that a question starts from.
         let question = Box::pin(question(&mut administrator, &recipe, Some(&server), &last_hour())).await;
-        let not_asked = NOT_ASKED.iter().find(|(read, _)| *read == id);
-        let request = match (question, not_asked) {
-            (Ok((subject, selection)), None) => CollectionRequest { subject, selection, budget: recipe.budget.clone() },
-            (Err(error), Some(_)) if error.code == ErrorCode::InvalidInput => continue,
-            (Ok(_), Some((_, why))) => {
-                asked.wrong.push(format!("{id} can be asked now, so the reason is wrong: {why}"));
-                continue;
+        let not_asked = NOT_ASKED.iter().find(|(read, releases, _)| *read == id && releases.contains(&release));
+        let request = match question {
+            Ok((subject, selection)) => {
+                let budget = recipe.budget.intersection(&CollectionBudget::default());
+                CollectionRequest { subject, selection, budget }
             }
-            (Err(error), _) => {
+            Err(error) if not_asked.is_some() && lacks_its_beginning(&error) => continue,
+            Err(error) => {
                 asked.wrong.push(format!("{id} can't be asked: {error:?}"));
                 continue;
             }
         };
-        let whole = match Box::pin(administrator.capture_request(request.clone(), cancellation)).await {
-            Ok(captured) => captured,
-            Err(error) => {
+        let answer = Box::pin(administrator.capture_request(request.clone(), cancellation)).await;
+        if answer.is_err() {
+            // Its session can still have a statement, so the next read gets another one.
+            administrator = captures();
+        }
+        let whole = match (answer, not_asked) {
+            (Ok(captured), None) => captured,
+            (Err(error), Some(_)) if lacks_its_beginning(&error) => continue,
+            (Ok(_), Some((_, _, why))) => {
+                asked.wrong.push(format!("{id} can be asked now, so the reason is wrong: {why}"));
+                continue;
+            }
+            (Err(error), _) => {
                 asked.wrong.push(format!("{id} has no answer: {error:?}"));
-                // Its session can still have a statement, so the next read gets another one.
-                administrator = captures();
                 continue;
             }
         };
@@ -213,8 +332,8 @@ async fn ask_both(
             if !is_refused && coverage.state != SourceState::Unavailable {
                 continue;
             }
-            match NOT_HERE.iter().find(|(known, _)| !is_refused && *known == source) {
-                Some((known, _)) => _ = asked.needed.insert(*known),
+            match not_here(id, source, release).filter(|_| !is_refused) {
+                Some(known) => _ = asked.needed.insert(known),
                 None => asked.wrong.push(format!("{id} has nothing from {source}: {coverage:?}")),
             }
         }
@@ -222,7 +341,7 @@ async fn ask_both(
         if FINDS_ROWS.contains(&id) && rows.sum::<u32>() == 0 {
             asked.wrong.push(format!("{id} finds nothing, although this case has something for it"));
         }
-        let partial = Box::pin(answer(&login, &recipe, &request)).await;
+        let partial = Box::pin(ask_as(&login, &recipe, &request)).await;
         let untold = untold(whole, &partial, platform);
         asked.wrong.extend(untold.into_iter().map(|gap| format!("{id} doesn't say which right is missing: {gap}")));
         let silent = partial.as_ref().map(|partial| without_a_word(whole, partial)).unwrap_or_default();
@@ -250,8 +369,22 @@ async fn ask_both(
     asked
 }
 
+/// Whether the question is refused because nothing on this server led to it: nobody finds its beginning, or its beginning is
+/// something else, and then the store doesn't take the answer.
+fn lacks_its_beginning(error: &Error) -> bool {
+    matches!(error.code, ErrorCode::InvalidInput | ErrorCode::Unsupported)
+        || matches!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::Integrity)))
+}
+
+/// The line of [`NOT_HERE`] about this source of this read.
+fn not_here(id: &str, source: &str, release: i64) -> Option<(&'static str, &'static str)> {
+    let (id, sources, ..) =
+        NOT_HERE.iter().find(|(read, _, releases, _)| *read == id && releases.contains(&release))?;
+    Some((*id, *sources.iter().find(|known| **known == source)?))
+}
+
 /// Workspace puts the declared right into a refusal in the same way.
-async fn answer(
+async fn ask_as(
     login: &MssqlBinding,
     recipe: &RecipeDescriptor,
     request: &CollectionRequest,
@@ -332,7 +465,7 @@ fn only_a_right_that_changes_something_on_this_server_helps() {
     assert!(!says("VIEW DATABASE STATE") && !says("VIEW DATABASE PERFORMANCE STATE"), "it has that one");
 }
 
-/// Query Store has closed the hour before this one.
+/// The one before this hour.
 fn last_hour() -> Value {
     let at = |hours_ago| (Utc::now() - TimeDelta::hours(hours_ago)).format("%Y-%m-%dT%H:00:00Z").to_string();
     json!({"window": [at(1), at(0)]})
