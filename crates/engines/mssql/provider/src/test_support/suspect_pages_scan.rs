@@ -35,7 +35,7 @@ pub async fn operational_scan_acquisition(
                 &[("database_name", Val::Text(database.clone()))],
             ),
         ]),
-        Ok(vec![crate::operations::native::test_support::temp_space_row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::fixture::temp_space_row()]),
         Ok(vec![]),
         Ok(vec![suspect_row]),
     ];

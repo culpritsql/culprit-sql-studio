@@ -171,6 +171,9 @@ macro_rules! every_read {
                 crate::query_store::reads::history::QueryHistory => ;
                 crate::catalog::reads::settings::Settings => ;
                 crate::operations::reads::cleanup::Cleanup => ;
+                crate::operations::reads::current::reads::DatabaseOperational => ;
+                crate::operations::reads::current::reads::InstanceOperational => ;
+                crate::operations::reads::current::reads::PoolOperational => ;
                 crate::agent_jobs::reads::AgentJobs
                     => MssqlAgentJob(crate::agent_jobs::MssqlAgentJob), MssqlAgentStep(crate::agent_jobs::MssqlAgentStep),
                     MssqlAgentHistory(crate::agent_jobs::MssqlAgentHistory),

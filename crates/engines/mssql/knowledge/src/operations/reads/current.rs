@@ -1,12 +1,18 @@
 //! Project one frozen operational frame from a confirmed native subject.
+#[cfg(any(test, feature = "native-test-support"))]
+mod fixture;
 mod local;
 pub mod pool;
+pub mod reads;
+#[cfg(test)]
+mod tests;
 
 use super::point;
 use crate::activity::profile::ActivityBinding;
 use crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use crate::database_identity::GovernanceProjection;
 use crate::operations::current::{OperationalBatch, OperationalFrame, OperationalPopulation};
+use crate::reads::DeclaredRecipe;
 use crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
 use crate::rights;
 use crate::row::invalid_data;
@@ -56,7 +62,11 @@ impl Capture {
         Ok((coverage, rows.batches))
     }
     fn populations(&self) -> Result<Populations> {
-        let rights = if subject::is_shared(&self.subject)? { rights::INSTANCE_STATE } else { rights::STATE };
+        let rights = if subject::is_shared(&self.subject)? {
+            reads::InstanceOperational::RECIPE.rights
+        } else {
+            reads::DatabaseOperational::RECIPE.rights
+        };
         Ok(Populations::new(self.budget.max_snapshot_rows, rights))
     }
     fn admit_profile(&self, owner: &subject::Identity) -> Result<()> {

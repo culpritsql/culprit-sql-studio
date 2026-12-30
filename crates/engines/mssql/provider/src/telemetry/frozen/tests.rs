@@ -18,7 +18,6 @@ pub(in crate::telemetry) mod cache_entry;
 mod change_capture;
 mod cleanup;
 mod full_text;
-pub(in crate::telemetry) mod operational;
 mod pool_settings;
 mod tuning;
 

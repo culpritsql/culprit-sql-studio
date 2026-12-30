@@ -69,7 +69,7 @@ pub mod scripted {
         culprit_mssql_knowledge::operations::reads::fixture::space_row()
     }
     pub fn temp_space_row() -> NativeRow {
-        crate::operations::native::test_support::temp_space_row()
+        culprit_mssql_knowledge::operations::reads::fixture::temp_space_row()
     }
     pub fn file_row() -> NativeRow {
         culprit_mssql_knowledge::operations::reads::fixture::file_row()

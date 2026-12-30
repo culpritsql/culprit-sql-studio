@@ -3,7 +3,8 @@ use crate::read::ReadResult;
 use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
-use culprit_mssql_knowledge::resources::reads::history::pool::fixture::settings_member;
+use culprit_mssql_knowledge::resources::reads::history::pool::fixture::{members, settings_member};
+use culprit_mssql_knowledge::resources::reads::performance::fixture::pool_rows;
 use culprit_protocol::CollectionSubject;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 use {crate::read::ReadSession, culprit_model::Result, culprit_protocol::CollectionBudget};
@@ -11,8 +12,6 @@ pub(super) const BEFORE: &str = "2020-01-01T06:00:00Z";
 const AT: &str = "2020-01-01T06:00:01Z";
 pub(super) const UNTIL: &str = "2020-01-01T06:00:02Z";
 pub(super) const FINAL: &str = "2020-01-01T06:00:03Z";
-const LOGICAL: &str = "11111111-1111-1111-1111-111111111111";
-const PHYSICAL: &str = "22222222-2222-2222-2222-222222222222";
 pub(super) fn extend(row: &Rec, fields: &[(&str, Val)]) -> Rec {
     let mut values =
         row.columns().map(|(key, value)| (key.to_owned(), value.clone())).collect::<std::collections::BTreeMap<_, _>>();
@@ -42,64 +41,10 @@ pub(super) fn process() -> Rec {
         ("replica_id", Val::Null),
     ])
 }
-fn roster() -> Vec<Rec> {
-    vec![Rec::of(&[
-        ("database_id", Val::Int(7)),
-        ("database_name", Val::Text("fixture-db".into())),
-        ("server_name", Val::Text("fixture-server".into())),
-        ("logical_database_guid", Val::Text(LOGICAL.into())),
-        ("physical_database_guid", Val::Text(PHYSICAL.into())),
-        ("primary_group_id", Val::Int(3)),
-    ])]
-}
-fn counter() -> Rec {
-    extend(
-        &culprit_mssql_knowledge::resources::reads::performance::fixture::instance_row(AT),
-        &[
-            ("engine_edition", Val::Int(5)),
-            ("database_edition", Val::Text("General Purpose".into())),
-            ("edition", Val::Int(5)),
-            ("process_id", Val::Int(10)),
-            ("started_at_ticks", Val::Int(100)),
-            ("ms_ticks", Val::Int(200)),
-            ("updateability", Val::Text("READ_WRITE".into())),
-        ],
-    )
-}
+/// Those of the process that [`process`] describes.
 pub(super) fn counters() -> Vec<Rec> {
-    let base = counter();
-    vec![
-        base.clone(),
-        replace(
-            &base,
-            &[
-                ("native_object", Val::Text("SQLServer:General Statistics".into())),
-                ("native_name", Val::Text("User Connections".into())),
-                ("native_type", Val::Int(65_792)),
-            ],
-        ),
-        replace(
-            &base,
-            &[
-                ("native_object", Val::Text("SQLServer:Access Methods".into())),
-                ("native_name", Val::Text("Page Splits/sec".into())),
-                ("native_type", Val::Int(272_696_576)),
-            ],
-        ),
-        replace(
-            &base,
-            &[
-                ("native_object", Val::Text("SQLServer:Workload Group Stats".into())),
-                ("native_name", Val::Text("Queued requests".into())),
-                ("native_instance", Val::Text("native-user-workload".into())),
-                ("native_type", Val::Int(65_792)),
-                ("rg_group_id", Val::Int(3)),
-                ("rg_pool_id", Val::Int(2)),
-                ("rg_name", Val::Text("native-user-workload".into())),
-                ("rg_statistics_started_without_offset", Val::Text("2019-12-31T23:00:00.000".into())),
-            ],
-        ),
-    ]
+    let here = [("process_id", Val::Int(10)), ("ms_ticks", Val::Int(200))];
+    pool_rows(AT).iter().map(|row| replace(row, &here)).collect()
 }
 pub(super) fn file() -> Rec {
     replace(
@@ -132,7 +77,7 @@ pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![member(BEFORE)]),
         Ok(vec![process()]),
-        Ok(roster()),
+        Ok(members()),
         Ok(vec![pool_pressure()]),
         Ok(vec![culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()]),
         Ok(vec![pool_pressure()]),
@@ -146,10 +91,10 @@ pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![tempdb_row()]),
         Ok(vec![member(UNTIL)]),
         Ok(vec![process()]),
-        Ok(roster()),
+        Ok(members()),
         Ok(vec![member(FINAL)]),
         Ok(vec![process()]),
-        Ok(roster()),
+        Ok(members()),
     ]
 }
 pub(in crate::telemetry) fn pool_subject() -> CollectionSubject {

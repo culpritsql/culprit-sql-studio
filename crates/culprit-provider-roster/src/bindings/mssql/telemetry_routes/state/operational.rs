@@ -22,25 +22,6 @@ fn operational_request() -> CollectionRequest {
     }
 }
 
-fn local_file_rows() -> Vec<NativeRow> {
-    let group = replace(&space_row(), &[("database_name", Val::Text("shop".into()))]);
-    let data = replace(&file_row(), &[("database_name", Val::Text("shop".into())), ("database_id", Val::Int(7))]);
-    let log = replace(
-        &data,
-        &[
-            ("native_id", Val::Int(2)),
-            ("name", Val::Text("shop-log".into())),
-            ("file_type", Val::Int(1)),
-            ("file_type_desc", Val::Text("LOG".into())),
-            ("data_space_id", Val::Int(0)),
-            ("filegroup_read_only", Val::Null),
-            ("size_pages", Val::Int(32)),
-            ("used_pages", Val::Null),
-        ],
-    );
-    vec![group, data, log]
-}
-
 fn local_file_replies(ed: i64, writable: bool) -> Replies {
     let unsupported = || Err(scripted::refusal(ErrorCode::Unsupported, 40515));
     let platform = scripted::metadata_of(ed);
@@ -54,7 +35,7 @@ fn local_file_replies(ed: i64, writable: bool) -> Replies {
         Ok(vec![pressure()]),
         unsupported(),
         Ok(vec![pressure()]),
-        Ok(local_file_rows()),
+        Ok(files("shop", 7)),
         Ok(vec![pressure()]),
         unsupported(),
         Ok(vec![pressure()]),
@@ -68,7 +49,7 @@ fn local_file_replies(ed: i64, writable: bool) -> Replies {
     ]
 }
 
-pub(in super::super) fn full_local_replies(ed: i64, writable: bool) -> Replies {
+fn full_local_replies(ed: i64, writable: bool) -> Replies {
     let mut full = local_file_replies(ed, writable);
     full[6] = Ok(vec![replace(&space_row(), &[("database_name", Val::Text("shop".into()))])]);
     let io_data = replace(&storage_io_row(), &[("database_id", Val::Int(7)), ("engine_edition", Val::Int(ed))]);
@@ -136,7 +117,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let mut unknown = local_file_replies(3, true);
-    let mut files = local_file_rows();
+    let mut files = files("shop", 7);
     files[1] = replace(&files[1], &[("used_pages", Val::Null), ("database_is_snapshot", Val::Null)]);
     unknown[8] = Ok(files);
     let (mut source, _) = super::super::source(unknown, &operational_request(), Some(1));
@@ -297,7 +278,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
-pub(in super::super) fn shared_operational_replies(final_meta: NativeRow) -> Replies {
+fn shared_operational_replies(final_meta: NativeRow) -> Replies {
     vec![
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),

@@ -19,12 +19,11 @@ use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES,
 use crate::resources::hyperscale_log_components;
 use crate::rights;
 use crate::safety::streams;
-use crate::safety::{Admission, DeclaredSql, Owner, snapshot};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
 use crate::sources::{self, ARCHIVE, SCAN_SOURCES};
-use culprit_model::SharedResourceKind;
 use culprit_model::error::DeclaredRight;
 use culprit_protocol::DatasetFields::{self, Native};
 use culprit_protocol::RecipePurpose;
@@ -263,93 +262,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(tuning::native::templates()),
         },
         reader: Reader::QueryPlan,
-    },
-    CaptureRead {
-        id: "mssql.operational",
-        version: 14,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Dataset(DatasetFields::Operational),
-        subjects: &[RecipeSubject::Database],
-        editions: platform::CATALOG_EDITIONS,
-        sources: &[
-            sources::DATABASE_PROPERTIES.name,
-            sources::LOG_CAPACITY.name,
-            sources::FILE_CAPACITY.name,
-            sources::SEQUENCE_CAPACITY.name,
-            sources::SUSPECT_PAGES.name,
-            sources::FILE_LATENCY.name,
-            sources::PENDING_GRANTS.name,
-            sources::WORKER_QUEUE.name,
-            sources::COMPILATION_QUEUE.name,
-            sources::VERSION_STORE.name,
-            sources::OPEN_TRANSACTIONS.name,
-            sources::PERSISTENT_VERSION_STORE.name,
-            sources::CONFIGURED_LOG_RATES.name,
-        ],
-        rights: rights::STATE,
-        limit: CaptureLimit::Inclusive(limits::operational),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: true,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureDatabaseAndLogRates, Owner::LocalDatabaseAndLogRates]),
-            statements: |_, _| Ok(snapshot::operational()),
-        },
-        reader: Reader::Operational,
-    },
-    CaptureRead {
-        id: "mssql.pool-operational",
-        version: 3,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Dataset(DatasetFields::Operational),
-        subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
-        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
-        sources: &[
-            sources::MEMORY_CLERKS.name,
-            sources::SCHEDULERS.name,
-            sources::PERFORMANCE_COUNTERS.name,
-            sources::FILE_LATENCY.name,
-            sources::TEMP_CAPACITY.name,
-        ],
-        rights: rights::POOL_STATE,
-        limit: CaptureLimit::Source(limits::pool_operational),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: true,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::PoolProcess]),
-            statements: |_, _| Ok(snapshot::pool_operational()),
-        },
-        reader: Reader::Operational,
-    },
-    CaptureRead {
-        id: "mssql.shared-operational",
-        version: 13,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Dataset(DatasetFields::Operational),
-        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
-        editions: &[],
-        sources: &[
-            sources::TEMP_CAPACITY.name,
-            sources::LOG_CAPACITY.name,
-            sources::MEMORY_CLERKS.name,
-            sources::TEMPDB_METADATA_MEMORY.name,
-            sources::INSTANCE_RESOURCES.name,
-            sources::SCHEDULERS.name,
-            sources::PERFORMANCE_COUNTERS.name,
-            sources::PROCESSOR_TOPOLOGY.name,
-            sources::COMPILATION_GATEWAYS.name,
-        ],
-        rights: rights::INSTANCE_STATE,
-        limit: CaptureLimit::Inclusive(limits::operational),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: true,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::Instance]),
-            statements: |_, _| Ok(snapshot::shared_operational()),
-        },
-        reader: Reader::Operational,
     },
     CaptureRead {
         id: "mssql.statement-definitions",

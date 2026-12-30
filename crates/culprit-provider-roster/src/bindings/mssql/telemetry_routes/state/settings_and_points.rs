@@ -113,7 +113,7 @@ pub(in super::super) fn azure_wait_replies() -> Replies {
     ]
 }
 
-pub(in super::super) fn azure_operational_replies() -> Replies {
+fn azure_operational_replies() -> Replies {
     let configured_identity = extend(
         &azure_identity(),
         &[

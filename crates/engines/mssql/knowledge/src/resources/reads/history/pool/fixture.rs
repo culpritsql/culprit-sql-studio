@@ -81,5 +81,18 @@ pub fn settings_layout() -> Vec<NativeRow> {
 
 /// What SQL Server says about the start of the process that serves the pool, if the login may see it.
 pub fn process_start(visible: bool) -> NativeRow {
-    NativeRow::of(&crate::activity::reads::held::database_context::fixture::epoch_fields(visible))
+    let start = crate::activity::reads::held::database_context::fixture::epoch_fields(visible);
+    NativeRow::new(start.into_iter().chain([("replica_id", Val::Null)]))
+}
+
+/// The only database of the pool, which is the one of [`current_member`].
+pub fn members() -> Vec<NativeRow> {
+    vec![NativeRow::of(&[
+        ("database_id", Val::Int(7)),
+        ("database_name", Val::Text("fixture-db".into())),
+        ("server_name", Val::Text("fixture-server".into())),
+        ("logical_database_guid", Val::Text("11111111-1111-1111-1111-111111111111".into())),
+        ("physical_database_guid", Val::Text("22222222-2222-2222-2222-222222222222".into())),
+        ("primary_group_id", Val::Int(3)),
+    ])]
 }

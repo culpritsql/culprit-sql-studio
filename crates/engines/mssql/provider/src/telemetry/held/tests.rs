@@ -100,6 +100,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         | Reader::Counters
         | Reader::CurrentExecutionProfile
         | Reader::CurrentRequestWork
+        | Reader::Operational
         | Reader::Deadlocks
         | Reader::LocalPoint
         | Reader::ManagedInstanceHistory
@@ -119,7 +120,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         | Reader::WorkerStarvation => unreachable!("the Provider Roster plays what it recorded"),
         Reader::Cache(kind) => streamed::cache(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,
-        Reader::Operational => frozen::operational::operational(read).await,
         Reader::QueryPlan => frozen::query_plan(read).await,
     }
 }

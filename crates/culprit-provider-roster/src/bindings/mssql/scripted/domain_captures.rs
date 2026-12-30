@@ -24,7 +24,7 @@ use culprit_model::{
 use culprit_model::{MeasurementScope, coverage::SourceState, time::ResetMarker};
 use culprit_mssql::{
     native_failures::extended_events::MssqlExtendedEventKind,
-    operations::queues::QueueKind,
+    operations::{queues::QueueKind, reads::fixture::sequence_row},
     resources::{processor::MssqlProcessCpuPoint, schedulers::MSSQL_SCHEDULER_FIELDS},
 };
 use culprit_portable_roster::engine_ids;
@@ -125,16 +125,6 @@ fn operational_database_replies(storage_io_rows: Vec<NativeRow>, queue_counts: [
             ("selected_database", Val::Text("sample".into())),
         ],
     );
-    let sequence_row = NativeRow::of(&[
-        ("native_id", Val::Text("identity:123:1".into())),
-        ("name", Val::Text("dbo.items.id".into())),
-        ("table_name", Val::Text("dbo.items".into())),
-        ("current_value", Val::Text("9007199254740993".into())),
-        ("step", Val::Text("1".into())),
-        ("min_value", Val::Text("1".into())),
-        ("max_value", Val::Text(i64::MAX.to_string())),
-        ("cycles", Val::Int(0)),
-    ]);
     let queue_row = |count: i64| {
         NativeRow::of(&[
             ("confirmed_count", Val::Int(count)),
@@ -174,7 +164,7 @@ fn operational_database_replies(storage_io_rows: Vec<NativeRow>, queue_counts: [
         Ok(vec![azure_pressure_row()]),
         Ok(vec![space_row(), file_row()]),
         Ok(vec![azure_pressure_row()]),
-        Ok(vec![sequence_row]),
+        Ok(vec![sequence_row()]),
         // FileIo
         Ok(vec![azure_pressure_row()]),
         Ok(storage_io_rows),

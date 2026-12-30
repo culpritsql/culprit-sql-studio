@@ -8,14 +8,11 @@ use culprit_model::{Result, SharedResourceKind, error_detail::CollectionStop};
 use culprit_mssql_provider::{
     MssqlProvider,
     capture_recipes::DECLARED,
-    native_test_support::{
-        pool_operational_fixture,
-        scripted::recorded::{Product, Recorded},
-    },
+    native_test_support::scripted::recorded::{Product, Recorded},
 };
 use culprit_protocol::{RecipePurpose, SourceDomain, recipes::RecipeSubject};
 use futures_util::FutureExt;
-use state::{fixtures, operational, settings_and_points as points};
+use state::{fixtures, settings_and_points as points};
 use std::panic::AssertUnwindSafe;
 
 /// Nobody approves a read on the oldest server without a person who asks for it.
@@ -27,13 +24,6 @@ pub(super) fn is_approved(server: &Recorded) -> bool {
 fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
     let replies = match id {
         "mssql.plan-cache-summary" => vec![points::plan_cache_replies()],
-        "mssql.operational" => {
-            vec![points::azure_operational_replies(), operational::full_local_replies(3, true)]
-        }
-        "mssql.shared-operational" => vec![operational::shared_operational_replies(instance_metadata())],
-        "mssql.pool-operational" => {
-            return vec![pool_operational_fixture(22, SourceShutdown::Quiescent).unwrap().2];
-        }
         id => {
             let read = DECLARED.iter().find(|read| read.id == id).unwrap();
             let servers = Recorded::of(read).into_iter().filter(|server| subject.accepts(&server.subject));

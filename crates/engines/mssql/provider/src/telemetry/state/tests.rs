@@ -57,22 +57,11 @@ pub(super) fn property_clock(metadata: bool, at: &str) -> Rec {
         &[("metadata_visibility", Val::Int(i64::from(metadata)))],
     )
 }
-pub(super) use crate::operations::native::test_support::temp_space_row;
-pub(super) use culprit_mssql_knowledge::operations::reads::fixture::{file_row, space_row};
+pub(super) use culprit_mssql_knowledge::operations::reads::fixture::{
+    file_row, sequence_row, space_row, temp_space_row,
+};
 use culprit_mssql_knowledge::query_store::reads::history::state_fixture::{budget, database_context, pressure};
 
-fn sequence() -> Rec {
-    Rec::of(&[
-        ("native_id", Val::Text("identity:123:1".into())),
-        ("name", Val::Text("dbo.items.id".into())),
-        ("table_name", Val::Text("dbo.items".into())),
-        ("current_value", Val::Text("9007199254740993".into())),
-        ("step", Val::Text("1".into())),
-        ("min_value", Val::Text("1".into())),
-        ("max_value", Val::Text("9223372036854775807".into())),
-        ("cycles", Val::Int(0)),
-    ])
-}
 fn source(metadata: bool, fail_files: bool, final_identity: Rec) -> NativeOperational {
     source_initial(metadata, fail_files, identity(), final_identity)
 }
@@ -112,7 +101,7 @@ fn replies_with_properties(
             Err(refusal(ErrorCode::PermissionDenied, 300))
         } else {
             Ok(match kind {
-                native::Kind::Sequences => vec![sequence()],
+                native::Kind::Sequences => vec![sequence_row()],
                 native::Kind::Filegroups => vec![space_row(), file_row()],
                 _ => vec![space_row()],
             })
@@ -150,12 +139,6 @@ fn source_with_properties(
 ) -> NativeOperational {
     let replies = replies_with_properties(metadata, fail_files, initial_identity, final_identity, properties);
     operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap()
-}
-/// An Azure database that has the column of configured log rates, and one that lacks it.
-pub(in crate::telemetry) fn operational_replies() -> [Vec<crate::read::ReadResult<Vec<Rec>>>; 2] {
-    [configured_log_rates::configured_identity(), identity()].map(|initial| {
-        replies_with_properties(true, false, initial, identity(), property_clock(true, "2020-01-01T06:02:00Z"))
-    })
 }
 fn record_count(frame: &OperationalFrame) -> usize {
     frame.batches.iter().map(|batch| batch.population.record_count()).sum()

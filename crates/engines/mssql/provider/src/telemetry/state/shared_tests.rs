@@ -47,9 +47,6 @@ fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         Ok(vec![epoch(100)]),
     ]
 }
-pub(in crate::telemetry) fn operational_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
-    replies(metadata())
-}
 fn source(final_identity: Rec, shutdown: SourceShutdown) -> NativeOperational {
     let mut reader = FakeRead::new(replies(final_identity));
     reader.shutdown = shutdown;

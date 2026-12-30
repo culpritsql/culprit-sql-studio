@@ -22,7 +22,12 @@ impl Seen {
         let sources = sources(capture).into_iter().map(|(name, source)| (name.to_owned(), saved(source)));
         let rows = records.iter().map(|record| {
             let row = row(capture, record);
-            ((row.source.unwrap_or(&capture.source).to_owned(), row.key), saved(record))
+            // A row that every engine has says its source itself.
+            let source = row.source.or(match record {
+                TelemetryRecord::Operational(record) => Some(record.source.as_str()),
+                _ => None,
+            });
+            ((source.unwrap_or(&capture.source).to_owned(), row.key), saved(record))
         });
         let answer = found_out(capture).map(|answer| ((FOUND_OUT.to_owned(), String::new()), answer));
         Self { sources: sources.collect(), rows: rows.chain(answer).collect() }

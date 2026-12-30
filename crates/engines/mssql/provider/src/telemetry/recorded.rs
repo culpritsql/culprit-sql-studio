@@ -20,7 +20,10 @@ use culprit_mssql_knowledge::{
     },
     resources::reads::history::{
         fixture::instance_pressure_row,
-        pool::fixture::{current_member, process_start},
+        pool::{
+            fixture::{current_member, members, process_start},
+            native::MEMBERS,
+        },
     },
     rights,
     row::replace,
@@ -132,6 +135,8 @@ type Answer = (&'static [&'static str], Vec<Rec>);
 pub struct Lacks {
     pub right: String,
     pub needed: Needed,
+    /// The rights that this login surely has. Some statements accept one of them instead.
+    pub has: Vec<String>,
 }
 
 /// What a login can't have without a right.
@@ -189,8 +194,8 @@ impl Lacks {
 
     /// The same rows without the parts. `None` if this statement has nothing of them.
     fn without(&self, hides: &[&Hidden], sql: &str, rows: &[Rec]) -> Option<Vec<Rec>> {
-        let said = asked_rights(sql).filter(|(right, _)| *right == self.right).map(|(_, column)| (column, Val::Int(0)));
-        let mut columns: Vec<_> = said.collect();
+        let no = |(right, column): &(&str, &str)| *right == self.right && !self.has_another(sql, column);
+        let mut columns: Vec<_> = asked_rights(sql).filter(no).map(|(_, column)| (column, Val::Int(0))).collect();
         let mut kept: Vec<_> = rows.iter().collect();
         for hidden in hides {
             match hidden {
@@ -206,6 +211,12 @@ impl Lacks {
         };
         let is_withheld = kept.len() < rows.len() || kept.iter().any(|row| is_shown(row));
         is_withheld.then(|| kept.into_iter().map(|row| replace(row, &columns)).collect())
+    }
+
+    /// Whether the login has another right that answers the same question of the statement.
+    fn has_another(&self, sql: &str, column: &str) -> bool {
+        let is_it = |(right, answers): (&str, &str)| answers == column && self.has.iter().any(|has| has == right);
+        sql.contains(" OR HAS_PERMS_BY_NAME(") && asked_rights(sql).any(is_it)
     }
 
     /// Whether a statement that asks for this right asks for the missing one.
@@ -246,7 +257,8 @@ fn asked_rights<'a>(sql: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
             // The first name after a cast's own `AS bit`.
             None => after.split(" AS ").skip(1).find(|name| !name.starts_with("bit)"))?,
         };
-        let name = |text: &'a str| text.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_').next();
+        let ends = |letter: char| !letter.is_ascii_alphanumeric() && letter != '_';
+        let name = |text: &'a str| text.trim_start_matches('[').split(ends).next();
         let column = name(column)?;
         // An inner statement asks, and the outer one can give the answer another name.
         let renamed = sql.split_once(&format!(".{column} AS ")).and_then(|(_, after)| name(after));
@@ -306,9 +318,9 @@ impl Recorded {
         for right in right.into_iter().flat_map(each) {
             // The catalog refuses nothing, so the proof doesn't notice it.
             if right != Lacks::DEFINITION {
-                lacks.push(Lacks { right: right.clone(), needed: Needed::ByTheProof });
+                lacks.push(Lacks { right: right.clone(), needed: Needed::ByTheProof, has: vec![] });
             }
-            lacks.push(Lacks { right, needed: Needed::ByTheRead });
+            lacks.push(Lacks { right, needed: Needed::ByTheRead, has: vec![] });
         }
         let mut parts = BTreeMap::<_, Vec<_>>::new();
         for part in self.parts {
@@ -316,15 +328,21 @@ impl Recorded {
                 parts.entry(right).or_default().push(part);
             }
         }
-        lacks.extend(parts.into_iter().map(|(right, parts)| Lacks { right, needed: Needed::ByParts(parts) }));
+        lacks.extend(parts.into_iter().map(|(right, parts)| Lacks {
+            right,
+            needed: Needed::ByParts(parts),
+            has: vec![],
+        }));
         lacks
     }
 
     /// Each right that a statement asks for, although the read declares it neither for all of its answer nor for a part.
     pub fn undeclared(&self, read: &CaptureRead, sent: &[String]) -> Vec<Lacks> {
+        let has: Vec<_> = self.rights(read).into_iter().map(|lacks| lacks.right).collect();
         let mut asked: BTreeSet<_> = sent.iter().flat_map(|sql| asked_rights(sql)).map(|(right, _)| right).collect();
-        asked.retain(|right| !STATE.contains(right) && !self.rights(read).iter().any(|lacks| lacks.right == *right));
-        asked.into_iter().map(|right| Lacks { right: right.into(), needed: Needed::ByParts(vec![]) }).collect()
+        asked.retain(|right| !STATE.contains(right) && !has.iter().any(|has| has == right));
+        let lacks = |right: &str| Lacks { right: right.into(), needed: Needed::ByParts(vec![]), has: has.clone() };
+        asked.into_iter().map(lacks).collect()
     }
 
     /// A provider that is connected to this server.
@@ -512,6 +530,7 @@ fn proofs(product: Product) -> Vec<Answer> {
     let at_the_proof = |row: &Rec| vec![on(product, row)];
     let clock = Rec::of(&[("observed_at", Val::Null), ("metadata_visibility", Val::Int(1))]);
     let server = if product.edition() == 5 { azure_metadata() } else { metadata() };
+    let edition = ("edition", Val::Int(product.edition()));
     vec![
         (&[AUTHORITY_CHECKS[0]], at_the_proof(&server)),
         (&[AUTHORITY_CHECKS[1]], vec![epoch(100)]),
@@ -522,12 +541,34 @@ fn proofs(product: Product) -> Vec<Answer> {
         (&["AS pool_name,\n g.cpu_limit"], at_the_proof(&current_member(AT))),
         (&["AS local_process_id"], vec![process_start(true)]),
         (
+            &["AS configured_log_observed_at FROM sys.dm_user_db_resource_governance"],
+            vec![with_log_limits(&azure_authority())],
+        ),
+        (
             &["sys.dm_user_db_resource_governance WHERE database_id=DB_ID() AND database_name=DB_NAME()"],
             vec![azure_authority()],
         ),
+        (&[MEMBERS], members()),
         (&[CLOCK], at_the_proof(&clock)),
-        (&[EDITION], vec![Rec::of(&[("edition", Val::Int(product.edition()))])]),
+        (
+            &["AS configured_log_rate_capability FROM"],
+            vec![Rec::of(&[edition.clone(), ("configured_log_rate_capability", Val::Int(1))])],
+        ),
+        (&[EDITION], vec![Rec::of(&[edition])]),
     ]
+}
+
+/// The same database with what limits its log.
+fn with_log_limits(database: &Rec) -> Rec {
+    let limits = [
+        ("configured_log_database_id", Val::Int(RECORDED_DATABASE)),
+        ("configured_log_group_id", Val::Int(12)),
+        ("configured_log_workload_group", Val::Int(9_007_199_254_740_993)),
+        ("configured_log_resource_pool", Val::Int(0)),
+        ("configured_log_instance", Val::Null),
+        ("configured_log_observed_at", Val::Text(AT.into())),
+    ];
+    Rec::new(database.columns().map(|(name, value)| (name, value.clone())).chain(limits))
 }
 
 /// A recorded row as this server has it: with the number of its database, its own release and its clock.

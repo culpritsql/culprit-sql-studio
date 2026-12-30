@@ -6,13 +6,37 @@ use crate::resources::reads::history::pool::native::Context;
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::CollectionTarget;
 
-const FAMILIES: [point::Family; 5] = [
+/// What a login needs for the state of the pool.
+const RIGHTS: &[DeclaredRight] = reads::PoolOperational::RECIPE.rights;
+
+pub(super) const FAMILIES: [point::Family; 5] = [
     point::Family::MemoryClerks,
     point::Family::Schedulers,
     point::Family::PerformanceCounters,
     point::Family::FileIo,
     point::Family::Operation(crate::operations::reads::Kind::Temp),
 ];
+
+pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+    // Azure profile1 + three native anchor/process/roster observations3x3 + five pressure admissions5
+    // + clerks1/scheduler-layout+rows2/counters1/files1/tempdb1 = 21.
+    const MAX_READER_QUERIES: u32 = 21;
+    const MAX_CURRENT_ROWS: u32 = 10_000;
+    const MAX_PAGE_BYTES: u32 = 512 * 1024;
+    const MAX_TOTAL_BYTES: u32 = 8 * 1024 * 1024;
+    const STATEMENT_TIMEOUT_MS: u32 = 1000;
+    const TOTAL_TIMEOUT_MS: u32 = 15_000;
+    CollectionBudget {
+        max_queries: caller.max_queries.min(MAX_READER_QUERIES),
+        max_snapshot_rows: caller.max_snapshot_rows.min(MAX_CURRENT_ROWS),
+        page_rows: caller.page_rows.min(MAX_CURRENT_ROWS),
+        page_bytes: caller.page_bytes.min(MAX_PAGE_BYTES),
+        total_bytes: caller.total_bytes.min(MAX_TOTAL_BYTES),
+        statement_timeout_ms: caller.statement_timeout_ms.min(STATEMENT_TIMEOUT_MS),
+        total_timeout_ms: caller.total_timeout_ms.min(TOTAL_TIMEOUT_MS),
+        ..caller.clone()
+    }
+}
 
 pub fn is_pool(subject: &CollectionSubject) -> bool {
     matches!(subject,CollectionSubject::Shared{resource} if resource.engine==crate::ID && resource.kind==SharedResourceKind::Pool)
@@ -34,7 +58,7 @@ pub(super) async fn read(
     before: &Context,
     budget: &CollectionBudget,
 ) -> Result<OperationalFrame> {
-    let mut rows = Populations::new(budget.max_snapshot_rows, rights::POOL_STATE);
+    let mut rows = Populations::new(budget.max_snapshot_rows, RIGHTS);
     let mut sources = Vec::new();
     for family in FAMILIES {
         let Some(_) = before.scope.observed() else {
@@ -44,7 +68,7 @@ pub(super) async fn read(
                 }
                 _ => ErrorCode::Unsupported,
             };
-            let failure = SourceFailure::coded(code, rights::POOL_STATE);
+            let failure = SourceFailure::coded(code, RIGHTS);
             sources.push(StateSourceCoverage::unavailable(family.source().name.into(), failure, None));
             continue;
         };
