@@ -9,7 +9,7 @@ use culprit_mssql::sql_parameter::SqlParameter;
 use culprit_mssql_provider::native_test_support::scripted::{activity_metadata, page_targets, refusal};
 
 /// The request whose workers do the work while it waits for them.
-const COORDINATOR: i64 = 42;
+pub(super) const COORDINATOR: i64 = 42;
 /// The request that holds the page.
 const HOLDER: i64 = 43;
 const TASKS: &str = "mssql.page-wait-tasks";
@@ -35,17 +35,22 @@ fn holders(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply
     page_targets::holder_replies_of(task, holder).into_iter().skip(2).collect()
 }
 
-const SCRIPTS: [Script; 2] = [
+/// What the server says about the tasks of the request and about who holds their page.
+pub(super) const SCRIPTS: [Script; 2] = [
     Script {
         recipe: TASKS,
-        asks: |_, sql| sql.contains("sys.dm_os_waiting_tasks") && !sql.contains("holder_task_address"),
+        // Another report reads the same view to count who waits.
+        asks: |_, sql| {
+            let lists_them = sql.contains("sys.dm_os_waiting_tasks") && sql.contains(" AS task_wait_type");
+            lists_them && !sql.contains("holder_task_address")
+        },
         answers: tasks,
     },
     Script { recipe: HOLDERS, asks: |_, sql| sql.contains("holder_task_address"), answers: holders },
 ];
 
 const LONG_RUNNING: &str = "Long-running request";
-const TASK_WAIT: &str = "A parallel query waited for a page in memory";
+pub(super) const TASK_WAIT: &str = "A parallel query waited for a page in memory";
 /// What the history of the long-running request says about its tasks.
 const ONE_WAITED: &str =
     "When the follow-up looked, one of this query's tasks waited for a page, in memory or from disk.";
@@ -93,7 +98,7 @@ fn case() -> Case {
 }
 
 #[tokio::test(start_paused = true)]
-pub(super) async fn a_parallel_request_gets_its_general_answer_its_tasks_and_the_holder_of_their_page() {
+async fn a_parallel_request_gets_its_general_answer_its_tasks_and_the_holder_of_their_page() {
     let asked = case().holds().await;
     let at = |question| asked.iter().find(|(recipe, _)| *recipe == question).unwrap().1;
     let until_holder = at(HOLDERS) - at(TASKS);

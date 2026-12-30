@@ -2108,7 +2108,7 @@ what that engine asks and which of its reads shows it. Then run the two commands
 
 A kind counts as proven once a test lets the collector run, causes the trouble and reads in the product who is
 responsible. [every_trouble.rs](../crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble.rs)
-causes each kind that all engines have, and names the test for a kind that only one engine has. The kinds that still lack
+causes each kind that all engines have, and its modules those that only one engine has. The kinds that still lack
 one stand in `without_a_proof.rs` with the reason. `dev/budgets.toml` counts them, so that list only gets shorter.
 
 A kind also has to open without anybody's help.

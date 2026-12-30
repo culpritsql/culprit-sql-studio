@@ -125,6 +125,12 @@ each_alone![
         let server = beside_each_other("PAGELATCH_EX", "7:1:4144", OURS);
         Caused { server, lasts: A_WAIT, title: "Page-wait", who: names_it() }
     }),
+    // The poll only sees a request that waits for its own tasks. A question finds the page and who has it.
+    (page_task_wait, "PageTaskWait", {
+        let mut server = polled_in(parallel_tasks::COORDINATOR, "CXCONSUMER", SLOW_MS);
+        server.scripts.extend(parallel_tasks::SCRIPTS);
+        Caused { server, lasts: A_WAIT, title: parallel_tasks::TASK_WAIT, who: vec!["Session 43".into()] }
+    }),
 ];
 
 /// The kinds that every engine can have. Those of the other engines prove them for one database.

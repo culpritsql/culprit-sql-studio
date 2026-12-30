@@ -46,13 +46,6 @@ const OURS: i64 = 71;
 const NEEDS_A_ROLE: &str = "The login doesn't have the right ##MS_ServerStateReader##, which this read needs.";
 const NOBODY_KNOWS: &str = "What was recorded doesn't show who or what is responsible.";
 
-/// Of the kinds that only one engine has. The test causes the trouble and reads what a person is told.
-const PROVEN: &[(EngineId, &str, fn())] = &[(
-    MSSQL,
-    "PageTaskWait",
-    parallel_tasks::a_parallel_request_gets_its_general_answer_its_tasks_and_the_holder_of_their_page,
-)];
-
 /// Whether the collector of a user who configures nothing asks this read.
 fn is_asked_by_itself(engine: &EngineId, read: &str) -> bool {
     let recipes = registry::declared(engine).unwrap().recipes;
@@ -172,11 +165,15 @@ const FAILURES: &str = "mssql.database-native-failures";
 
 /// Every poll sees one request that waits like this.
 fn polled(kind: &'static str, ms: i64) -> Server {
-    let wait = Wait { session: OURS, kind, page: "", ms, has_statement: true, owner: Owner::Nobody };
+    polled_in(OURS, kind, ms)
+}
+
+fn polled_in(session: i64, kind: &'static str, ms: i64) -> Server {
+    let wait = Wait { session, kind, page: "", ms, has_statement: true, owner: Owner::Nobody };
     let mut server = Server::new(SHOP, vec![vec![wait]; 6]);
     // SQL Server doesn't say whether a statement outside a procedure is one of its own.
     let unknown = [("cloud_internal", Val::Null), ("engine_internal", Val::Null)];
-    server.plans.insert(OURS, live_plan::plan_of(OURS, &unknown));
+    server.plans.insert(session, live_plan::plan_of(session, &unknown));
     server.scripts = vec![
         Script {
             recipe: GENERAL,
@@ -195,11 +192,12 @@ fn polled(kind: &'static str, ms: i64) -> Server {
 }
 
 fn its_memory(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
-    let request = server.found(OURS, now).unwrap();
+    let session = server.waits[0][0].session;
+    let request = server.found(session, now).unwrap();
     let began = columns(&request).into_iter().find(|(name, _)| *name == "request_generation").unwrap().1;
     let grant = with(&memory::fixture::row(), &columns(&request));
     let granted = [
-        ("grant_session_id", Val::Int(OURS)),
+        ("grant_session_id", Val::Int(session)),
         ("grant_requested_without_offset", began.clone()),
         ("grant_granted_without_offset", began),
         ("grant_observed_without_offset", text(now.format("%Y-%m-%dT%H:%M:%S%.3f").to_string())),
@@ -407,7 +405,6 @@ fn a_kind_that_only_one_engine_has_is_proven_or_says_why_not() {
     ];
     let in_its_own_way = own_way.map(|(engine, trigger)| (engine, Trigger::Shared(trigger).name()));
     let declared: Vec<_> = declared.into_iter().chain(of_all).chain(in_its_own_way).collect();
-    let proven = PROVEN.iter().map(|(engine, kind, _)| (engine.clone(), *kind));
     let polled = seen_by_a_poll::OWN.iter().map(|(kind, _)| (MSSQL, *kind));
     let shared = shared().map(|trigger| (MSSQL, Trigger::Shared(trigger).name()));
     let logged = is_asked_by_itself(&MSSQL, FAILURES).then_some((MSSQL, "ExtendedEvent"));
@@ -421,8 +418,7 @@ fn a_kind_that_only_one_engine_has_is_proven_or_says_why_not() {
         kinds.into_iter().map(|kind| (engine.clone(), kind))
     });
     let reported = shown_by_a_report::kinds().into_iter().map(|kind| (MSSQL, kind));
-    let mut known: Vec<_> =
-        proven.chain(polled).chain(reported).chain(shared).chain(logged).chain(caused).chain(left_out).collect();
+    let mut known: Vec<_> = polled.chain(reported).chain(shared).chain(logged).chain(caused).chain(left_out).collect();
     for kind in &declared {
         let at = known.iter().position(|one| one == kind);
         known.swap_remove(at.unwrap_or_else(|| panic!("no test causes {kind:?} in a running collector")));
