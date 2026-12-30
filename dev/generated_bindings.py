@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -660,7 +661,22 @@ def staged_bindings(stages, ownership):
                 raise ValueError(f"{owner}: unexpected binding: {name}")
             if not is_recursive_shadow(name, read_binding(stages[owner], name), result[name], original):
                 raise ValueError(f"{owner}: conflicting binding: {name} (owned by {original})")
+    check_references(result, owners)
     return result
+
+
+def check_references(bindings, owners):
+    """A writer exports only the types on its list, and says nothing about one that they name and that isn't there."""
+    missing = {}
+    for name, data in bindings.items():
+        if name.endswith(".ts"):
+            for reference in re.findall(rb'^import .*"([^"\n]+)";$', data, re.MULTILINE):
+                named = posixpath.normpath(posixpath.join(posixpath.dirname(name), reference.decode())) + ".ts"
+                if named not in bindings:
+                    missing.setdefault(named, []).append(f"{name} ({owners[name]})")
+    if missing:
+        raise ValueError("no writer has these types on its list:\n" + "\n".join(
+            f"{named}, named by {', '.join(sorted(names))}" for named, names in sorted(missing.items())))
 
 
 def compare_bindings(reference, bindings):

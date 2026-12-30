@@ -101,6 +101,18 @@ class BindingFixture(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "core: conflicting binding: Finding.ts"):
             self.assemble()
 
+    def test_a_type_that_another_names_has_to_be_on_a_list(self):
+        self.emit("core", "Report.ts", b'import type { Finding } from "./Finding";\nimport type { Sample } from "./protocol/Sample";\n\n'
+                                       b"export type Report = { findings: Finding[], sample: Sample };\n")
+        self.emit("protocol", "protocol/Sample.ts", b'import type { Finding } from "../Finding";\n\n'
+                                                    b"export type Sample = { finding: Finding };\n")
+        self.assemble()
+        self.emit("core", "Report.ts", b'import type { Period } from "./Period";\n\nexport type Report = { period: Period };\n')
+        self.emit("protocol", "protocol/Sample.ts", b'import type { Period } from "../Period";\n\n'
+                                                    b"export type Sample = { period: Period };\n")
+        with self.assertRaisesRegex(ValueError, r"\nPeriod\.ts, named by Report\.ts \(core\), protocol/Sample\.ts \(protocol\)$"):
+            self.assemble()
+
     def test_exact_writer_rejects_foreign_copies_and_duplicate_ownership(self):
         self.emit("workspace", "Engine.ts", b'export type Engine = "sample";\n')
         with self.assertRaisesRegex(ValueError, "workspace: unexpected binding: Engine.ts"):
