@@ -100,16 +100,8 @@ impl ProviderRegistration {
 
     /// The same registration with another way to open the engine. The tests put a scripted server there.
     pub(crate) fn declared_with(declaration: ProviderDeclaration, factory: ProviderFactory) -> Result<Self> {
-        let ProviderDeclaration {
-            engine,
-            reads,
-            construction,
-            open: _,
-            recipes,
-            builtin_safety,
-            profile_selectors,
-            cost_qualification,
-        } = declaration;
+        let ProviderDeclaration { engine, reads, construction, open: _, recipes, builtin_safety, cost_qualification } =
+            declaration;
         let mut registration = Self::new(engine, factory, construction, recipes)?
             .with_rights(reads.rights)
             .with_questions(reads.questions);
@@ -117,8 +109,11 @@ impl ProviderRegistration {
             registration = registration.with_builtin_safety(component, verifier)?;
         }
         #[cfg(feature = "collector")]
-        if !profile_selectors.is_empty() {
-            registration = registration.with_profile_selectors(profile_selectors)?;
+        for read in registration.recipes.iter().filter(|read| read.is_approved_baseline()) {
+            // A database and its server can have the same selector.
+            if !registration.profile_selectors.contains(&read.selector) {
+                registration.profile_selectors.push(read.selector.clone());
+            }
         }
         #[cfg(feature = "collector")]
         if let Some(CostQualification { open, assess }) = cost_qualification {
@@ -131,9 +126,9 @@ impl ProviderRegistration {
                 Arc::new(move |evidence| assess(evidence.manifest, evidence.captured.source())),
             )?;
         }
-        // Only a collector schedules reads by profile, and measures them for that.
+        // Only a collector measures reads for its schedule.
         #[cfg(not(feature = "collector"))]
-        drop((profile_selectors, cost_qualification));
+        let _ = cost_qualification;
         Ok(registration)
     }
 

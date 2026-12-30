@@ -105,7 +105,6 @@ use culprit_mssql_host::MssqlHost;
 pub fn declaration() -> ProviderDeclaration {
     MssqlBinding::declaration(
         recipes::declarations(),
-        recipes::profile_selectors(),
         Some(BuiltinSafety { component: component_version(), verifier: Arc::new(builtin_safety::verify) }),
         Some(CostQualification {
             open: |spec, owner, request| {

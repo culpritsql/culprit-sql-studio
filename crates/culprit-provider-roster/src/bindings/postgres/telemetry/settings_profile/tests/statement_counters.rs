@@ -12,8 +12,8 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, StatementCounterSample, TelemetryRange,
-    TelemetryStream, query_definitions::seen::SeenStatement,
+    CollectionBudget, CollectionSubject, RecipePurpose, SourcePartition, SourceShutdown, StatementCounterSample,
+    TelemetryRange, TelemetryStream, query_definitions::seen::SeenStatement,
 };
 
 const POINT: &str = "2026-11-15T10:00:00.015001Z";
@@ -514,17 +514,12 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
     let recipes = crate::postgres::recipes::declarations();
     let counters = recipes.iter().find(|recipe| recipe.id == "postgres.statement-counters").unwrap();
     assert_eq!(counters.version, 5);
-    assert!(matches!(counters.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert!(!matches!(counters.admission, RecipeAdmission::Measured(_)));
-    assert!(
-        !crate::postgres::recipes::profile_selectors().contains(&RecipeSelector::Collection(
-            TelemetryCollection::Snapshot(SnapshotDataset::StatementDefinitions)
-        ))
+    assert!(counters.is_approved_baseline());
+    let definitions = recipes.iter().find(|recipe| recipe.id == "postgres.statement-definitions").unwrap();
+    assert_eq!(
+        (definitions.purpose, &definitions.admission),
+        (RecipePurpose::Investigation, &RecipeAdmission::Unqualified)
     );
-    assert!(matches!(
-        recipes.iter().find(|recipe| recipe.id == "postgres.statement-definitions").unwrap().admission,
-        RecipeAdmission::Unqualified
-    ));
 }
 
 #[tokio::test]

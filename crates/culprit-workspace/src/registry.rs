@@ -452,9 +452,17 @@ mod tests {
             let engine = owner.id();
             let Some(declaration) = declared(&engine) else { continue };
             let approves = declaration.builtin_safety.is_some();
-            let registration = ProviderRegistration::declared(declaration).unwrap();
+            // Without it no workspace of this build opens, whatever engine somebody asks for.
+            let registration = ProviderRegistration::declared(declaration)
+                .unwrap_or_else(|error| panic!("{engine:?} can't be registered: {error:?}"));
             let mut approved = 0;
             for recipe in registration.telemetry_recipes() {
+                #[cfg(feature = "collector")]
+                assert!(
+                    !recipe.is_approved_baseline() || registration.supports_profile_source(&recipe.selector),
+                    "{engine:?} {}",
+                    recipe.id
+                );
                 let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { continue };
                 assert!(registration.verify_builtin_safety(policy).unwrap(), "{engine:?} {}", recipe.id);
                 let mut forged = policy.as_ref().clone();

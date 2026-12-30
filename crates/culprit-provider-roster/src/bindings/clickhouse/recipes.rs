@@ -68,12 +68,6 @@ fn policy(recipe: &RecipeDescriptor, templates_sha256: String) -> BuiltinRecipeS
 pub(super) fn verify_builtin_safety(policy: &BuiltinRecipeSafety) -> Result<bool> {
     Ok(policy.is_registered_in(&telemetry_recipes()))
 }
-pub(super) fn telemetry_profile_selectors() -> Vec<RecipeSelector> {
-    vec![
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
-        RecipeSelector::Collection(TelemetryCollection::Activity),
-    ]
-}
 
 #[cfg(test)]
 mod tests {

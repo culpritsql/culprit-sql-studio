@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_core::{
     LiveState, SnapshotAcquisition,
-    telemetry::{NativeSessionReadWork, RecipeDescriptor, RecipeSelector},
+    telemetry::{NativeSessionReadWork, RecipeDescriptor},
 };
 use culprit_model::{
     ComponentVersion, Engine, Result, ServerInfo,
@@ -36,7 +36,6 @@ impl<E: Projection> Adapter<E> {
     }
     pub(crate) fn declaration(
         recipes: Vec<RecipeDescriptor>,
-        profile_selectors: Vec<RecipeSelector>,
         builtin_safety: Option<BuiltinSafety>,
         cost_qualification: Option<CostQualification>,
     ) -> ProviderDeclaration
@@ -49,7 +48,6 @@ impl<E: Projection> Adapter<E> {
             construction: ProviderConstructionPolicy::DeferredNativeWork,
             open: |spec, owner, context| Ok(Box::new(Self::open(spec, owner, context)?)),
             recipes,
-            profile_selectors,
             builtin_safety,
             cost_qualification,
         }

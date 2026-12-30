@@ -4,7 +4,7 @@ use culprit_core::{
     RecipeQualificationAssessment,
     telemetry::{
         BuiltinRecipeSafety, CollectionDescription, CollectionManifest, CollectionRequest, RecipeDescriptor,
-        RecipeSelector, TelemetrySource,
+        TelemetrySource,
     },
 };
 use culprit_model::{ComponentVersion, Engine, EngineId, error::Result};
@@ -47,8 +47,6 @@ pub struct ProviderDeclaration {
     pub open: OpenProvider,
     pub recipes: Vec<RecipeDescriptor>,
     pub builtin_safety: Option<BuiltinSafety>,
-    /// The scheduled reads that check the approved source before they start.
-    pub profile_selectors: Vec<RecipeSelector>,
     /// `None` if the engine can't measure what a read costs.
     pub cost_qualification: Option<CostQualification>,
 }

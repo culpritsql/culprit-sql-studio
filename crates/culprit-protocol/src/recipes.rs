@@ -212,6 +212,11 @@ impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {
         self.purpose == RecipePurpose::Baseline
             && self.subjects.iter().filter(is_scheduled).any(|subject| subject.accepts(target))
     }
+
+    /// Whether a schedule sends this with the approval of its build. Its reader checks the source against that first.
+    pub fn is_approved_baseline(&self) -> bool {
+        self.purpose == RecipePurpose::Baseline && matches!(self.admission, RecipeAdmission::BuiltinSafety(_))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]

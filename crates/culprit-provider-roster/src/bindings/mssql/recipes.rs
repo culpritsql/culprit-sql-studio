@@ -167,19 +167,5 @@ pub(super) fn profiled(request: &CollectionRequest, profile: &SourceProfileAdmis
         .ok_or_else(|| CollectionStop::SourceChanged.error())
 }
 
-/// What the collector can keep collecting under a built-in profile.
-pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
-    let mut selectors = Vec::new();
-    for recipe in registered_declarations() {
-        if recipe.purpose == RecipePurpose::Baseline
-            && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
-            && !selectors.contains(&recipe.selector)
-        {
-            selectors.push(recipe.selector.clone());
-        }
-    }
-    selectors
-}
-
 #[cfg(test)]
 pub(super) mod tests;

@@ -560,7 +560,6 @@ fn registration(factory: crate::ProviderFactory, hour: bool, deadlocks: bool) ->
     };
     let mut declared = culprit_provider_roster::mssql::declaration();
     declared.recipes.retain(|recipe| recipe.purpose != RecipePurpose::Baseline || polled(&recipe.selector));
-    declared.profile_selectors.retain(polled);
     ProviderRegistration::declared_with(declared, factory).unwrap()
 }
 

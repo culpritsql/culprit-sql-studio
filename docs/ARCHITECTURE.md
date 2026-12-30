@@ -433,8 +433,9 @@ must return an explicit error.
 
 Each telemetry adapter has one `telemetry_source` method. `TelemetryRequest::Ordinary` carries the explicit
 collection request. `TelemetryRequest::Profiled` also carries the admission for the selected route. Providers that
-only support ordinary reads call `require_ordinary()` before opening a source. For baseline enrollment,
-`ProviderRegistration::with_profile_selectors` declares which native readers enforce an approved profile.
+only support ordinary reads call `require_ordinary()` before opening a source. A baseline read that its engine
+approves (`RecipeDescriptor::is_approved_baseline`) enforces that approval, and the registration takes the list from
+the reads themselves. Only a provider of your own names them with `ProviderRegistration::with_profile_selectors`.
 The registration checks the selected recipe, scope and authority before invoking the provider. The reader
 retains that approval through dispatch and completion. Revocation still permits the original owner to close.
 

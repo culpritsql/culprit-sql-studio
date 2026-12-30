@@ -85,14 +85,6 @@ pub fn mysql_read_catalog(
     DECLARED.iter().map(|declaration| declaration.descriptor(mysql_read_selector, &component, &signature)).collect()
 }
 
-pub fn mysql_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    DECLARED
-        .iter()
-        .filter(|declaration| declaration.is_profiled_baseline())
-        .map(|declaration| mysql_read_selector(declaration.kind))
-        .collect()
-}
-
 pub fn admit_mysql_profile_declaration<G>(
     request: &CollectionRequest,
     policy: &culprit_core::telemetry::BuiltinRecipeSafety,

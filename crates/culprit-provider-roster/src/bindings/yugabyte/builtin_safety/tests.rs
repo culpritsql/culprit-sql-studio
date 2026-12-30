@@ -58,11 +58,8 @@ fn an_approval_is_that_of_its_own_read_and_of_no_changed_one() {
         approved.push(recipe.id.as_str());
     }
     assert_eq!(approved, guarded());
-    assert_eq!(
-        crate::yugabyte::recipes::profile_selectors().len(),
-        approved.len(),
-        "the schedule asks for each of them"
-    );
+    let scheduled = recipes.iter().filter(|recipe| recipe.is_approved_baseline());
+    assert_eq!(scheduled.count(), approved.len(), "the schedule asks for each of them");
 }
 
 /// What the node says about itself and about our session there.

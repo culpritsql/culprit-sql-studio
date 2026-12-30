@@ -143,6 +143,23 @@ fn invalid_catalogs_and_missing_routes_fail_without_native_factory_calls() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
+/// The own numbers of a database and those of its server have the same selector.
+#[cfg(feature = "collector")]
+#[test]
+fn a_database_and_its_server_can_share_a_selector_and_two_reads_of_one_of_them_cannot() {
+    let selector = RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational));
+    let declared = |change: fn(&mut RecipeDescriptor)| {
+        let mut declaration = culprit_provider_roster::postgres::declaration();
+        declaration.recipes.retain(|read| read.is_approved_baseline() && read.selector == selector);
+        assert_eq!(declaration.recipes.len(), 2);
+        declaration.recipes.iter_mut().for_each(change);
+        ProviderRegistration::declared(declaration)
+    };
+    assert!(declared(|_| {}).unwrap().supports_profile_source(&selector));
+    let twice = declared(|read| read.subjects = vec![RecipeSubject::Database]).err().unwrap();
+    assert_eq!(twice.message, culprit_model::t!("engine.registry.invalid_recipes"));
+}
+
 #[tokio::test]
 async fn a_registration_cannot_open_another_owner_in_its_slot() {
     struct WrongOwner(culprit_model::Engine);

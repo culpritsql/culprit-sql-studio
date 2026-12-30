@@ -451,8 +451,9 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
         &recipes.iter().find(|recipe| recipe.id == "mysql.settings").unwrap().admission,
         RecipeAdmission::BuiltinSafety(policy) if verify_builtin_safety(policy).unwrap()
     ));
+    let approved = recipes.iter().filter(|recipe| recipe.is_approved_baseline());
     assert_eq!(
-        declaration().profile_selectors,
+        approved.map(|recipe| recipe.selector.clone()).collect::<Vec<_>>(),
         vec![
             RecipeSelector::Collection(TelemetryCollection::Activity),
             RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),

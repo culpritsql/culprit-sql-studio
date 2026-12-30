@@ -5,7 +5,7 @@ use crate::yugabyte::builtin_safety;
 use crate::yugabyte::captures::{self, YugabytePageBinding};
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode, Result};
-use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_read::{FrozenSource, SnapshotSource};
 
 use culprit_yugabyte_host::native::{
@@ -93,12 +93,6 @@ pub(super) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Re
     let bounded = bounded_request(registration, request);
     bounded.budget.validate()?;
     open_route(registration.route, driver, &bounded, ReadApproval::default())
-}
-
-/// The baseline captures that the built-in safety policy covers.
-pub(super) fn profile_selectors() -> Vec<RecipeSelector> {
-    let guarded = REGISTRATIONS.iter().filter(|read| read.purpose == RecipePurpose::Baseline && read.is_guarded());
-    guarded.map(|read| selector(read.route)).collect()
 }
 
 /// A read that the collector starts on its own. It binds the node that it finds to its approval before it reads there.

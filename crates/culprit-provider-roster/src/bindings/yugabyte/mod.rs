@@ -12,7 +12,6 @@ use culprit_yugabyte_host::YugabyteHost;
 pub fn declaration() -> ProviderDeclaration {
     YugabyteBinding::declaration(
         recipes::declarations(),
-        recipes::profile_selectors(),
         Some(BuiltinSafety { component: component_version(), verifier: Arc::new(builtin_safety::verify) }),
         None,
     )

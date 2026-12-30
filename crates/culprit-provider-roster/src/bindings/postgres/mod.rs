@@ -15,7 +15,6 @@ use culprit_postgres_host::PostgresHost;
 pub fn declaration() -> ProviderDeclaration {
     PostgresBinding::declaration(
         recipes::declarations(),
-        recipes::profile_selectors(),
         Some(BuiltinSafety { component: component_version(), verifier: Arc::new(builtin_safety::verify) }),
         None,
     )

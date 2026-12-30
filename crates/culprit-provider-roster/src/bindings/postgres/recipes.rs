@@ -121,14 +121,6 @@ fn bounded_request(registration: &Registration, request: &CollectionRequest) -> 
     request
 }
 
-/// The baseline captures that the built-in safety policy covers.
-pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
-    REGISTRATIONS
-        .iter()
-        .filter(|registration| guarded_baseline(registration))
-        .map(|registration| selector(registration.route))
-        .collect()
-}
 fn guarded_baseline(registration: &Registration) -> bool {
     registration.purpose == RecipePurpose::Baseline && registration.is_guarded()
 }

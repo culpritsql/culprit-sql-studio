@@ -12,7 +12,7 @@ use culprit_seventh_host::SeventhHost;
 use culprit_seventh_knowledge::{CACHE_FILE, ID};
 
 pub fn declaration() -> ProviderDeclaration {
-    SeventhBinding::declaration(vec![settings_read()], Vec::new(), None, None)
+    SeventhBinding::declaration(vec![settings_read()], None, None)
 }
 
 impl crate::adapter::Projection for SeventhHost {

@@ -129,7 +129,8 @@ pub(super) fn scheduled_source(
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
 ) -> culprit_model::Result<Box<TelemetrySource>> {
-    assert!(crate::mssql::declaration().profile_selectors.contains(&profile.selector()));
+    let declared = crate::mssql::declaration().recipes;
+    assert!(declared.iter().any(|read| read.is_approved_baseline() && read.selector == profile.selector()));
     let source = provider.telemetry_source(TelemetryRequest::Profiled { request, profile })?;
     Ok(profile.watch_source(source))
 }

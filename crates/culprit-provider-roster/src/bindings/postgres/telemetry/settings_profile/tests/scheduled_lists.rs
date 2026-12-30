@@ -150,7 +150,7 @@ async fn every_release_that_a_scheduled_list_is_approved_for_completes_it_and_an
             }
             let label = format!("{} on {major}", read.id);
             let initial = source.describe().await.unwrap_or_else(|error| panic!("{label}: {error:?}"));
-            for stream in initial.observation.snapshot().unwrap().dataset.streams() {
+            for stream in initial.observation.snapshot_dataset().unwrap().streams() {
                 read_stream(&mut source, *stream).await.unwrap_or_else(|error| panic!("{label}: {error:?}"));
             }
             let end = source.finish().await.unwrap_or_else(|error| panic!("{label}: {error:?}"));

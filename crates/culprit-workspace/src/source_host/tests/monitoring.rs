@@ -1322,21 +1322,13 @@ fn standard_builtin_pg_profile_selectors_enroll_every_approved_baseline_of_a_dat
     config.monitoring = MonitoringPolicy::default();
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let declared = culprit_provider_roster::postgres::declaration();
-    let approved = declared.builtin_safety.unwrap();
-    let registration = ProviderRegistration::new(
-        engine_ids::POSTGRES,
+    let registration = ProviderRegistration::declared_with(
+        culprit_provider_roster::postgres::declaration(),
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
         }),
-        ProviderConstructionPolicy::DeferredNativeWork,
-        declared.recipes,
     )
-    .unwrap()
-    .with_builtin_safety(approved.component, approved.verifier)
-    .unwrap()
-    .with_profile_selectors(declared.profile_selectors)
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::POSTGRES, registration)

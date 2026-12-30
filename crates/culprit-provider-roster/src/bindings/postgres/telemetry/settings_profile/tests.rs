@@ -520,17 +520,7 @@ fn declared_caps_preserve_every_stricter_caller_dimension_and_never_approve_nati
     assert_eq!(recipe.version, 3);
     assert_eq!(recipe.budget, bounded);
     assert!(!matches!(recipe.admission, RecipeAdmission::Measured(_)));
-    assert_eq!(
-        crate::postgres::recipes::profile_selectors(),
-        [
-            TelemetryCollection::Activity,
-            TelemetryCollection::Snapshot(SnapshotDataset::StatementCounters),
-            TelemetryCollection::Snapshot(SnapshotDataset::Settings),
-            TelemetryCollection::Snapshot(SnapshotDataset::Tables),
-            TelemetryCollection::Snapshot(SnapshotDataset::Indexes),
-        ]
-        .map(RecipeSelector::Collection)
-    );
+    assert!(recipe.is_approved_baseline());
 }
 
 #[tokio::test]
