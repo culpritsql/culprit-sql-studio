@@ -53,7 +53,7 @@ pub(crate) fn gauge(name: &str, count: Counter, unit: CounterUnit, source: &str,
     NativeCounterSample::gauge(name, count.get(), unit, MeasurementScope::Database, source, field)
 }
 
-fn counter_set(identity: NativeIdentity, counters: Vec<NativeCounterSample>) -> NativeCounterSet {
+pub(crate) fn counter_set(identity: NativeIdentity, counters: Vec<NativeCounterSample>) -> NativeCounterSet {
     NativeCounterSet {
         identity,
         scope: MeasurementScope::Database,
@@ -308,7 +308,24 @@ impl FileObservation<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Answers;
     use culprit_model::native_counters::MeasurementValue;
+
+    #[test]
+    fn a_file_without_the_table_of_a_read_is_told_from_one_with_rows() {
+        let database = DatabaseIdentity::file(crate::ID, "orders", "/fixture/orders.db".into());
+        let clock = || vec![vec![Some("2026-03-01T10:00:00Z".to_owned())]];
+        let captured = |answers: Vec<_>| {
+            let read = FileDataset::Sequences.read();
+            read.capture(&mut Answers(answers), &database, &CollectionBudget::default()).unwrap()
+        };
+        let without = captured(vec![clock(), vec![], clock()]);
+        assert!(matches!(without.scope, SnapshotScope::NotApplicable { .. }) && without.rows.is_empty());
+        let there = vec![vec![Some("1".to_owned())]];
+        let rows = vec![vec![Some("orders".to_owned()), Some("41".to_owned())]];
+        let with = captured(vec![clock(), there, rows, clock()]);
+        assert!(matches!(with.scope, SnapshotScope::Available { complete: true, .. }) && with.rows.len() == 1);
+    }
 
     fn retained(name: &str, value: &str, nature: SettingNature) -> SettingObservation {
         let row = PragmaRow { pragma: FilePragma::from_name(name).unwrap(), raw: value.into() };

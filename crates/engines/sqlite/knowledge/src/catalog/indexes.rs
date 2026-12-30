@@ -140,6 +140,7 @@ mod tests {
         ]);
         let [own, made] = Indexes::rows(&mut file).unwrap().unwrap().try_into().unwrap();
         assert!(own.definition.is_some() && made.definition.is_none());
+        assert_eq!([&own.index.table, &made.index.table], ["orders", "orders"]);
         assert_eq!(own.index.keys.into_iter().map(native_key).collect::<Vec<_>>(), keys);
     }
 }

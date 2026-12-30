@@ -210,7 +210,7 @@ const fn listed(id: &'static str, purpose: RecipePurpose, sources: &'static [&'s
 const READS: [ListedRead; 3] = [
     listed("rules", RecipePurpose::Baseline, &["rules", "waits"]),
     listed("one-rule", RecipePurpose::Investigation, &["rules"]),
-    listed("locks", RecipePurpose::Investigation, &["locks"]),
+    listed("locks", RecipePurpose::Investigation, &["locks", "rules"]),
 ];
 
 #[test]
@@ -220,7 +220,7 @@ fn the_lists_that_nobody_writes_by_hand_come_from_the_table() {
     const WAITS: Source = Source { name: "waits", ..Source::QUERY_LOG };
     const ARCHIVE: ArchiveSources = ArchiveSources { scan: &[WAITS], independent: &[], additional: &[] };
     const OUTSIDE: [&str; count_outside_archive(&READS, &ARCHIVE)] = outside_archive(&READS, &ARCHIVE);
-    assert_eq!(OUTSIDE, ["rules", "locks"]);
+    assert_eq!(OUTSIDE.as_slice(), ["rules", "locks"], "each source once, whichever reads share it");
 }
 
 #[test]
