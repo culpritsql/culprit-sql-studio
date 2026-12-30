@@ -158,11 +158,14 @@ async fn a_long_list_ends_with_its_own_places_and_says_how_many_rows_there_are()
     }
     let first = |sql: &str, order: &str| sql.rsplit_once(" ORDER BY ").unwrap().1.starts_with(order);
     assert!(first(&io.calls[3], "CASE WHEN s.last_run_status='Failed' THEN s.last_run_started_at END DESC"));
-    let failed = "((r.succeeded IS FALSE) AND r.start_time=f.last_failure) DESC,(r.succeeded IS FALSE) DESC,";
-    assert!(first(&io.calls[4], failed), "the last failure of each job, then the other failures");
+    // The first order chooses the runs, and the second one sorts them after their other columns are read.
+    let (failed, runs) = ("is_the_last_failure DESC,failed DESC,", &io.calls[4]);
+    assert!(first(runs, failed), "the last failure of each job, then the other failures");
+    assert_eq!(runs.matches(&format!("ORDER BY {failed}")).count(), 2, "{runs}");
 }
 
-/// A month of runs has no index on their time. A login that sees none of them doesn't let the server look for any.
+/// On TimescaleDB 2.19 a month of runs has no index on their time. A login that sees none of them doesn't let the server look
+/// for any.
 #[tokio::test]
 async fn the_history_is_looked_through_only_as_far_as_there_is_time() {
     let mut io = reader();
@@ -170,7 +173,14 @@ async fn the_history_is_looked_through_only_as_far_as_there_is_time() {
     let looks = |sql: &String| sql.contains("FROM timescaledb_information.job_history r");
     let sql = io.calls.iter().find(|sql| looks(sql)).unwrap();
     let newest = "r.id>(SELECT n.id FROM timescaledb_information.job_history n ORDER BY n.id DESC LIMIT 1)-100000";
-    assert_eq!(sql.matches(newest).count(), sql.matches("job_history r").count(), "{sql}");
+    let chosen = "WHERE r.id=ANY(ARRAY(SELECT chosen.id FROM chosen))";
+    let bounded = sql.matches(newest).count() + sql.matches(chosen).count();
+    assert_eq!((bounded, sql.matches("job_history r").count()), (3, 3), "{sql}");
+    // The view takes these out of a document, so only the last look may ask for them.
+    let (choosing, shown) = sql.rsplit_once(") SELECT ").unwrap();
+    for column in ["r.proc_name", "r.sqlerrcode"] {
+        assert_eq!((choosing.contains(column), shown.contains(column)), (false, true), "{column}: {sql}");
+    }
     assert!(sql.contains("CASE WHEN pg_catalog.sum(o.runs)<100000 THEN"), "more may be there: {sql}");
 
     let mut io = reader();
