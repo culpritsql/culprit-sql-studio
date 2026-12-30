@@ -75,8 +75,11 @@ where
 
     fn families(read: &IncidentRead<'_, Self, Source>) -> &'static [Family] {
         match (&read.recorded, &read.dataset) {
-            (Recorded::Nothing, DatasetFields::Sequences) => &[Family::Allocators],
-            (Recorded::Nothing, DatasetFields::Operational) => &[Family::ThreadPool, Family::GlobalStatus],
+            // These two say the same whether the read names its server or not.
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Sequences) => &[Family::Allocators],
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Operational) => {
+                &[Family::ThreadPool, Family::GlobalStatus]
+            }
             (Recorded::Acquisition, DatasetFields::StatementCounters) => &[Family::Digests],
             (Recorded::Acquisition, DatasetFields::Replication) => &[Family::Channels],
             (Recorded::Scope(_), _) => match member_read(read) {

@@ -17,6 +17,8 @@ use tokio_util::sync::CancellationToken;
 mod connection_admission;
 #[path = "innodb_waits.rs"]
 mod innodb_waits;
+#[path = "kept_answers.rs"]
+mod kept_answers;
 #[path = "purge_backlog.rs"]
 mod purge_backlog;
 #[path = "row_queues.rs"]

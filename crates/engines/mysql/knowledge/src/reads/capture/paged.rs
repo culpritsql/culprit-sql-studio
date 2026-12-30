@@ -85,14 +85,16 @@ impl MysqlPagedHeader {
         self.settings.as_ref()
     }
 
-    /// A guarded read of the settings or of a catalog names the server that answered, but it is
-    /// about the whole database. Digests and channels belong
-    /// to the exact observed member only when that owner was available.
+    /// Digests and channels are those of the server that answered, if it says which one it is. The others are of the whole
+    /// database, or name their server themselves.
     pub fn partition(&self) -> culprit_protocol::SourcePartition {
+        use MysqlSnapshotKind::{
+            Catalog, Cleanup, Operational, Replication, Settings, StatementCounters, StatementDefinitions,
+        };
         use culprit_protocol::SourcePartition;
         match (self.kind, self.execution()) {
-            (MysqlSnapshotKind::Settings | MysqlSnapshotKind::Catalog(_), _) | (_, None) => SourcePartition::Target,
-            (_, Some(execution)) => execution.partition.clone(),
+            (Replication | StatementCounters | StatementDefinitions, Some(execution)) => execution.partition.clone(),
+            (Settings | Catalog(_) | Operational | Cleanup, _) | (_, None) => SourcePartition::Target,
         }
     }
 
@@ -369,7 +371,7 @@ impl PagedRead {
             observed_from: meta.connection.at.clone(),
             recipes: self.declared.clone(),
             execution: execution.map(Box::new),
-            settings: self.settings_frame(profile, &meta),
+            settings: self.settings_frame(&meta),
         };
         self.metadata = Some(meta);
         Ok(header)

@@ -32,13 +32,9 @@ impl PagedRead {
         metadata::process(reader, target, self.metadata.as_ref()).await
     }
 
-    /// Only a capture of the settings says which product's settings they are.
-    pub(super) fn settings_frame(
-        &self,
-        profile: Option<&dyn CaptureProfile>,
-        meta: &Metadata,
-    ) -> Option<MysqlSettingsFrame> {
-        profile.filter(|_| self.kind == MysqlSnapshotKind::Settings).map(|_| MysqlSettingsFrame::from(meta))
+    /// Which product's settings they are. Only a capture of the settings that names its server says it.
+    pub(super) fn settings_frame(&self, meta: &Metadata) -> Option<MysqlSettingsFrame> {
+        (self.kind == MysqlSnapshotKind::Settings && self.generation.is_some()).then(|| MysqlSettingsFrame::from(meta))
     }
 
     /// The driver can still see the held generation while a streaming task owns its connection.
@@ -160,7 +156,7 @@ impl PagedRead {
             }
         }
         Ok(SnapshotRecheck {
-            settings_context: self.settings_frame(host.profile(), &after),
+            settings_context: self.settings_frame(&after),
             execution,
             unchanged,
             observed_until: after.connection.at,
