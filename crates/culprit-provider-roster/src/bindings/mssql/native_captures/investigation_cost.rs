@@ -3,6 +3,7 @@
 //! reads, marks where each one starts and ends, and prints what it got back.
 
 use super::{
+    super::telemetry_routes::blocking,
     questions::{TRIES, missing, question, this_server},
     *,
 };
@@ -121,7 +122,13 @@ fn report(id: &str, round: u64, answer: Value) {
 
 /// Workspace adds the declared right to a refusal in the same way.
 async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'static [DeclaredRight]) -> Value {
-    let mut source = match provider.telemetry_source(TelemetryRequest::Ordinary(request)) {
+    // A read that the collector approved keeps its session after a statement that ran out of time, and asks the rest on it.
+    let approved = blocking::admission(request);
+    let opened = match &approved {
+        Some(profile) => TelemetryRequest::Profiled { request, profile },
+        None => TelemetryRequest::Ordinary(request),
+    };
+    let mut source = match provider.telemetry_source(opened) {
         Ok(source) => culprit_read::with_declared_rights(source, rights),
         Err(error) => return json!({"error": {"code": error.code, "message": error.message}}),
     };

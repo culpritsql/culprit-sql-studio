@@ -6,7 +6,7 @@ use culprit_protocol::{
 };
 mod activity;
 mod backup_history;
-mod blocking;
+pub(super) mod blocking;
 mod cache_entry_memory;
 mod change_capture;
 mod cleanup;
