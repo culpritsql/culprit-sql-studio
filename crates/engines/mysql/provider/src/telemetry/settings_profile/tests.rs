@@ -162,7 +162,7 @@ async fn reader(
 ) -> (MysqlSnapshotReader<Stream>, Arc<AtomicBool>) {
     let original = super::super::activity::tests::connector();
     let mut expected = Read::with(replies(maria, instrumented, writable));
-    let expected = metadata::settings(&mut expected, original.target(), None).await.unwrap();
+    let expected = metadata::process(&mut expected, original.target(), None).await.unwrap();
     let expected = expected.activity_context(&expected).unwrap();
     assert!(expected.has_qualified_local_owner());
     let active = Arc::new(AtomicBool::new(true));

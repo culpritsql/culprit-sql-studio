@@ -1,5 +1,5 @@
 //! The same observed member, native connection and layout must survive the entire read.
-use super::{CONTEXT_QUERIES, DigestRead, MysqlSettingsFrame, MysqlSnapshotKind, PagedRead, Recipe};
+use super::{DigestRead, MysqlSettingsFrame, MysqlSnapshotKind, PagedRead, Recipe};
 use crate::read_request::ReadKind;
 use crate::reads::{
     capture::{
@@ -28,39 +28,8 @@ impl PagedRead {
         ReadKind::Snapshot(self.kind).declared().is_guarded()
     }
 
-    fn binds_instance_owner(&self) -> bool {
-        // Beside the context, one query reads the channels. Digest captures also recheck their Performance Schema layout,
-        // look at all digests before and after, and can have to choose among them. Smaller budgets can still return raw
-        // observations.
-        const CHANNEL_QUERIES: u32 = CONTEXT_QUERIES + 1;
-        const DIGEST_QUERIES: u32 = CONTEXT_QUERIES + 9;
-        let required = match self.declared.as_ref() {
-            [Recipe::Replication] => CHANNEL_QUERIES,
-            [Recipe::Statements | Recipe::Definitions] => DIGEST_QUERIES,
-            _ => return false,
-        };
-        self.budget.max_queries >= required
-    }
-    pub(super) async fn read_metadata(
-        &self,
-        reader: &mut impl QueryRead,
-        target: Target<'_>,
-        acquired: bool,
-    ) -> Result<Metadata> {
-        let before = self.metadata.as_ref();
-        if acquired {
-            metadata::settings(reader, target, before).await
-        } else if self
-            .declared
-            .iter()
-            .any(|recipe| matches!(recipe, Recipe::Operational(native::operational::Kind::Status)))
-        {
-            metadata::operational(reader, target, before).await
-        } else if self.binds_instance_owner() && before.is_none_or(|before| before.member.is_some()) {
-            metadata::instance_snapshot(reader, target, before).await
-        } else {
-            metadata::read(reader, target, before).await
-        }
+    pub(super) async fn read_metadata(&self, reader: &mut impl QueryRead, target: Target<'_>) -> Result<Metadata> {
+        metadata::process(reader, target, self.metadata.as_ref()).await
     }
 
     /// Only a capture of the settings says which product's settings they are.
@@ -93,7 +62,7 @@ impl PagedRead {
             }
             let approved = ReadKind::Snapshot(self.kind).declared().approved;
             settings_profile::verify_metadata(meta, approved, Some(profile))?;
-        } else if !self.binds_instance_owner() || meta.member.is_none() || current.is_none() {
+        } else if meta.member.is_none() || current.is_none() {
             return Ok(None);
         }
         let generation =
@@ -149,15 +118,12 @@ impl PagedRead {
 
     async fn final_metadata(&self, reader: &mut impl QueryRead, host: &impl CaptureHost) -> Result<Metadata> {
         let target = host.target();
-        let acquired = host.profile().is_some();
-        if acquired != (self.is_guarded() && self.generation.is_some()) {
+        if host.profile().is_some() && !(self.is_guarded() && self.generation.is_some()) {
             return Err(CollectionStop::SourceChanged.error());
         }
         match self.generation {
-            Some(generation) => {
-                self.read_metadata(&mut SameConnection::new(reader, generation)?, target, acquired).await
-            }
-            None => self.read_metadata(reader, target, acquired).await,
+            Some(generation) => self.read_metadata(&mut SameConnection::new(reader, generation)?, target).await,
+            None => self.read_metadata(reader, target).await,
         }
     }
 
@@ -200,27 +166,5 @@ impl PagedRead {
             observed_until: after.connection.at,
             scopes,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{MysqlSnapshotKind, PagedRead};
-    use culprit_protocol::CollectionBudget;
-
-    #[test]
-    fn a_read_names_its_server_only_if_its_budget_has_room_for_every_query_that_this_takes() {
-        let names = |kind, max_queries| {
-            let budget = CollectionBudget { max_queries, ..Default::default() };
-            PagedRead::new(kind, &budget).binds_instance_owner()
-        };
-        for (kind, queries) in [
-            (MysqlSnapshotKind::Replication, 16),
-            (MysqlSnapshotKind::StatementCounters, 24),
-            (MysqlSnapshotKind::StatementDefinitions, 24),
-        ] {
-            assert!(names(kind, queries) && !names(kind, queries - 1), "{queries}");
-        }
-        assert!(!names(MysqlSnapshotKind::Settings, 128));
     }
 }

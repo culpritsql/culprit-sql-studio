@@ -40,8 +40,6 @@ mod tests;
 pub struct Server<'a> {
     pub flavor: Flavor,
     pub version: &'a str,
-    /// Whether the read runs under the built-in safety policy, which also admits the instance that answers.
-    pub profiled: bool,
 }
 
 macro_rules! reads {
@@ -129,7 +127,7 @@ impl ReadDeclaration {
         let mut templates = Vec::new();
         for release in self.approved {
             let version = release.first_version();
-            for statement in self.statements(Server { flavor: release.flavor(), version: &version, profiled: true })? {
+            for statement in self.statements(Server { flavor: release.flavor(), version: &version })? {
                 if !templates.contains(&statement) {
                     templates.push(statement);
                 }

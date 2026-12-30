@@ -12,8 +12,6 @@ pub const PLATFORM_SQL: &str = "SELECT VERSION() AS version, @@performance_schem
             @@GLOBAL.server_id AS server_id, @@hostname AS server_name,
             DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
-pub const UPTIME_SHOW_SQL: &str = "SHOW GLOBAL STATUS LIKE 'Uptime'";
-
 /// The existing native identifier availability policy, shared by discovery and local ownership.
 pub fn configuration_query(flavor: Flavor, version: &str) -> Option<&'static str> {
     match flavor {
@@ -59,19 +57,13 @@ pub fn reads_only(row: &impl NativeEvidenceRow, server: &str, storage: &str) -> 
     Ok(server || storage)
 }
 
-/// Which server the session is on, and with `include_clock` the second of this answer.
-pub fn member_sql(member_expr: &str, include_clock: bool) -> String {
-    let clock_projection = if include_clock { ", UNIX_TIMESTAMP() AS observed_second" } else { "" };
-    format!("SELECT {member_expr} AS native_member{clock_projection}")
-}
-
 /// Fixed server startup time in whole Unix seconds from a single query where both `Uptime` and `UNIX_TIMESTAMP()`
 /// read the same query-start second.
 pub fn process_started_sql(flavor: Flavor) -> String {
     started_sql("", flavor)
 }
 
-/// The same with the answer to [`member_sql`].
+/// The same, and which server the session is on.
 pub fn started_member_sql(flavor: Flavor, member_expr: &str) -> String {
     started_sql(&format!("{member_expr} AS native_member, "), flavor)
 }
@@ -89,13 +81,6 @@ fn started_sql(first: &str, flavor: Flavor) -> String {
 
 pub fn decode_process_started(row: &impl NativeEvidenceRow) -> Result<u64> {
     row_integer(row, "observed_second")?.checked_sub(row_integer(row, "uptime")?).ok_or_else(invalid)
-}
-
-pub fn decode_uptime_show(row: &impl NativeEvidenceRow) -> Result<u64> {
-    if row_text(row, "variable_name")? != "Uptime" {
-        return Err(invalid());
-    }
-    row_integer(row, "value")
 }
 
 pub struct DecodedPlatform {

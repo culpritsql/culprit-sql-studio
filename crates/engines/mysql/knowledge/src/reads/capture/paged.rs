@@ -278,7 +278,7 @@ pub struct PagedRead {
 /// The session's setup, and at both ends which server answers. A list that left too little for the last one would lose
 /// everything that it has read.
 const CONTEXT_QUERIES: u32 =
-    SESSION_SETUP_QUERIES + native::metadata::MOST_IDENTITY_QUERIES + native::metadata::CLOSING_IDENTITY_QUERIES;
+    SESSION_SETUP_QUERIES + native::metadata::IDENTITY_QUERIES + native::metadata::CLOSING_IDENTITY_QUERIES;
 
 /// The tables or the indexes of a schema, in parts if there are many. A database with more than this keeps the first ones
 /// by name, and the capture says how many there are.
@@ -348,7 +348,7 @@ impl PagedRead {
         host.check_profile()?;
         let opening = reader.connection_generation();
         let profile = host.profile();
-        let meta = self.read_metadata(reader, host.target(), profile.is_some()).await?;
+        let meta = self.read_metadata(reader, host.target()).await?;
         if meta.connection.database.engine != crate::ID
             || meta.connection.database.database != meta.connection.database_name
         {

@@ -39,7 +39,7 @@ use crate::{
     },
     session_memory, workload,
 };
-use culprit_model::{Counter, Error, ErrorCode, plan::DefinitionPayload};
+use culprit_model::{Counter, plan::DefinitionPayload};
 use culprit_protocol::{
     CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, SourceShutdown,
     activity::{
@@ -65,7 +65,8 @@ struct Host {
     version: &'static str,
     instrumented: bool,
     profiled: bool,
-    uptime_denied: bool,
+    /// As on most replicas.
+    read_only: bool,
     few_queries: bool,
     without_process: bool,
     /// The schema has more digests than a read lists, and the server takes long to go through them. It also has more tables
@@ -93,7 +94,7 @@ impl Host {
             usual,
             Self { profiled: true, ..usual },
             Self { instrumented: false, ..usual },
-            Self { uptime_denied: true, ..usual },
+            Self { read_only: true, profiled: true, ..usual },
             Self { few_queries: true, ..usual },
             Self { without_process: true, ..usual },
             Self { large: true, ..usual },
@@ -108,7 +109,7 @@ impl Host {
     }
 
     fn server(&self) -> Server<'static> {
-        Server { flavor: self.flavor(), version: self.version, profiled: self.profiled }
+        Server { flavor: self.flavor(), version: self.version }
     }
 
     /// Whether a list of InnoDB's locks holds everybody up on this server.
@@ -225,9 +226,6 @@ impl Session {
         let in_get_lock = |edge: Rec| edge.with_fields(&[("blocker_state", "User lock".into())]);
         Ok(match sql {
             lock_capture::METADATA_INSTRUMENT_SQL if without_list => vec![named("enabled", "NO")],
-            identity::UPTIME_SHOW_SQL if self.host.uptime_denied => {
-                return Err(Error::new(ErrorCode::PermissionDenied, "denied"));
-            }
             SHOW_GRANTS_SQL => grants::test_support::answer(if self.host.without_process {
                 "SELECT, EVENT"
             } else {
@@ -398,7 +396,7 @@ impl Session {
             ("version", self.host.version.into()),
             ("login", "reader@%".into()),
             ("performance_schema", u64::from(self.host.instrumented).into()),
-            ("read_only", 0u64.into()),
+            ("read_only", u64::from(self.host.read_only).into()),
             ("innodb_read_only", 0u64.into()),
             ("observed_at", self.now().into()),
             ("observed_second", 1_577_858_400u64.into()),
@@ -845,7 +843,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
     let mut wrong = vec![];
     for read in DECLARED {
         for version in VERSIONS {
-            let server = Server { flavor: Flavor::of_version(version), version, profiled: read.is_guarded() };
+            let server = Server { flavor: Flavor::of_version(version), version };
             let platform = match server.flavor {
                 Flavor::Mysql => rights::MYSQL,
                 Flavor::Mariadb => rights::MARIADB,

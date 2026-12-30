@@ -29,7 +29,7 @@ fn sends(read: &ReadDeclaration, release: &str) -> String {
     let (product, numbers) = release.split_once('-').unwrap();
     let suffix = if product == "mariadb" { "-MariaDB" } else { "" };
     let version = format!("{numbers}.99{suffix}");
-    let server = Server { flavor: Flavor::of_version(&version), version: &version, profiled: true };
+    let server = Server { flavor: Flavor::of_version(&version), version: &version };
     statements_fingerprint(&read.statements(server).unwrap())
 }
 

@@ -685,7 +685,7 @@ fn every_statement() -> impl Iterator<Item = (Flavor, &'static str, String)> {
     servers.into_iter().flat_map(|version| {
         let flavor = Flavor::of_version(version);
         let lists = InnodbLists::of(flavor, version);
-        let server = Server { flavor, version, profiled: true };
+        let server = Server { flavor, version };
         let declared = DECLARED.iter().flat_map(move |read| read.statements(server).unwrap());
         let interactive = [
             crate::activity::live_query(flavor, version, true),
