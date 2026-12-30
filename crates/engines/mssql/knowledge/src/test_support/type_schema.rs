@@ -15,6 +15,7 @@ pub fn schema() -> MssqlCurrentTypeSchema {
     MssqlCurrentTypeSchema {
         observed_at: "2026-11-19T12:00:00.1234567Z".into(),
         status: MssqlCurrentTypeSchemaStatus::Available,
+        missing_right: None,
         module: Some(MssqlCurrentTypeModule {
             identity: MssqlObjectIdentity {
                 database_id: 7,

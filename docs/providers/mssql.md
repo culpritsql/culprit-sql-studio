@@ -59,7 +59,7 @@ GRANT SHOWPLAN TO [culprit_reader];
 GRANT VIEW DEFINITION TO [culprit_reader];
 ```
 
-- **`VIEW DEFINITION`** shows the login the tables, columns and indexes of the database, not their rows. Without it SQL Server leaves out every object that the login may not use and raises no error. Culprit then says that its lists of tables and indexes can be incomplete, and names this right.
+- **`VIEW DEFINITION`** shows the login the tables, columns and indexes of the database, not their rows. Without it SQL Server leaves out every object that the login may not use and raises no error. Culprit then says that its lists of tables and indexes can be incomplete, and names this right. A saved plan with a table-valued parameter keeps everything but the columns of that table type, and names the right too.
 
 - **`VIEW ANY DATABASE`** shows a login the names of all databases on a SQL Server, and `public` has it by default. The performance counters of one database need it, because they go by its name and Culprit compares that with the names of the others. If somebody took this right away, only these counters are missing, and Culprit names the right.
 

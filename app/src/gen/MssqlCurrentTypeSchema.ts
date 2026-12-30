@@ -8,4 +8,8 @@ export type MssqlCurrentTypeSchema = {
 /**
  * Native UTC point at which this current catalog context was read, not the plan's compilation time.
  */
-observed_at: string, status: MssqlCurrentTypeSchemaStatus, module: MssqlCurrentTypeModule | null, parameters: Array<MssqlCurrentTypeParameter>, types: Array<MssqlCurrentTableType>, };
+observed_at: string, status: MssqlCurrentTypeSchemaStatus, 
+/**
+ * The right that shows the table types, if the server said that the login doesn't have it.
+ */
+missing_right?: string, module: MssqlCurrentTypeModule | null, parameters: Array<MssqlCurrentTypeParameter>, types: Array<MssqlCurrentTableType>, };

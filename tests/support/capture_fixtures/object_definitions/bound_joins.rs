@@ -101,6 +101,7 @@ fn current_type_schema(definition: &MssqlCachedDefinition) -> MssqlCurrentTypeSc
     MssqlCurrentTypeSchema {
         observed_at: "2020-01-01T12:00:00.7500000Z".into(),
         status: MssqlCurrentTypeSchemaStatus::Available,
+        missing_right: None,
         module: Some(MssqlCurrentTypeModule {
             identity: MssqlObjectIdentity {
                 database_id: module.database_id,

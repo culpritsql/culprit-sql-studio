@@ -372,7 +372,7 @@ const WRITTEN: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.cached-definitions",
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::CachedDefinitions)),
         subjects: &[RecipeSubject::Database],
@@ -416,7 +416,7 @@ const WRITTEN: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.retained-plans",
-        version: 9,
+        version: 10,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(DatasetFields::RetainedPlans),
         subjects: &[RecipeSubject::Database],

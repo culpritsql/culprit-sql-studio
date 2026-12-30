@@ -1,7 +1,7 @@
 //! Bounded current catalog metadata shares the original payload dispatch, without supplying compilation facts.
 use crate::plan_cache::definitions::{MssqlCurrentTypeSchemaExt, MssqlModuleParameters};
 use crate::plan_cache::runtime::CachedStatementContext;
-use crate::rights::HAS_DEFINITION;
+use crate::rights::{EVERY_OBJECT, HAS_DEFINITION};
 use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text};
 use culprit_model::Result;
 use culprit_mssql_portable::plan::{
@@ -125,16 +125,18 @@ pub fn decode(
         return Ok(None);
     };
     let Some(observed_at) = optional_text(row, "current_type_observed_at")? else { return Ok(None) };
-    let unavailable = |status| {
-        let value = MssqlCurrentTypeSchema::unavailable(observed_at.clone(), status);
+    let accepted = |value: MssqlCurrentTypeSchema| {
         value.is_valid_for(context, Some(original)).then_some(Some(value)).ok_or_else(invalid_data)
     };
+    let unavailable = |status| accepted(MssqlCurrentTypeSchema::unavailable(observed_at.clone(), status));
     let bytes = optional_integer(row, "current_type_bytes")?;
     if bytes.is_none() && optional_text(row, "current_type_schema")?.is_none() {
         return unavailable(MssqlCurrentTypeSchemaStatus::NotCollected);
     }
-    if optional_boolean(row, "current_type_visibility")? != Some(true) {
-        return unavailable(MssqlCurrentTypeSchemaStatus::Restricted);
+    match optional_boolean(row, "current_type_visibility")? {
+        Some(true) => {}
+        Some(false) => return accepted(MssqlCurrentTypeSchema::restricted(observed_at, EVERY_OBJECT)),
+        None => return unavailable(MssqlCurrentTypeSchemaStatus::Restricted),
     }
     if original.table_parameters.values().any(|parts| parts.len() != 2) {
         return unavailable(MssqlCurrentTypeSchemaStatus::NotCollected);
