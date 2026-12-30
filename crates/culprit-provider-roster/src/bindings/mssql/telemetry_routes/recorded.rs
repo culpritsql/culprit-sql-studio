@@ -16,7 +16,7 @@ use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
     native_test_support::scripted::recorded::{Asked, Lacks, Needed, Recorded},
 };
-use culprit_protocol::{DefinitionFields, SamplePayload, activity::ACTIVITY_TEXTS};
+use culprit_protocol::{DefinitionFields, activity::ACTIVITY_TEXTS};
 use futures_util::FutureExt;
 use parts::Seen;
 use serde_json::Value;

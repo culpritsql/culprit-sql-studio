@@ -60,12 +60,14 @@ pub fn row(edition: i64) -> NativeRow {
 /// A request that a poll saw waiting for a worker, and what the server says then. It runs a statement of its client in the
 /// first recording, and one of a procedure in the second.
 pub fn recordings() -> Vec<Answers> {
-    const BATCH: &[&str] = &["DECLARE @chosen table("];
+    // One statement has three results. Answers with the same parts would be for three statements.
+    const RESULTS: [&[&str]; 3] =
+        [&["DECLARE @chosen table("], &["DECLARE @waiting table("], &["DECLARE @queue table("]];
     let waits = [("wait_type", Val::Text("THREADPOOL".into())), ("blocking_session_id", Val::Int(0))];
     let sql = format!("SELECT '{CUSTOMER_VALUE}'");
     let answers = |task: &NativeRow, text| {
         let mut answers = poll(vec![replace(&metadata(42), &waits)]);
-        answers.extend(batch(task).map(|rows| (BATCH, rows)));
+        answers.extend(RESULTS.into_iter().zip(batch(task)));
         answers.push((&["sys.dm_exec_sql_text("], vec![text]));
         answers
     };
