@@ -15,6 +15,7 @@ use crate::{
         runtime::{CachedStatementContext, CachedStatementIdentity},
     },
     query_store::compilation::{MssqlCompilationTimings, MssqlQueryCompilation},
+    read_sources::activity::TASK_SPACE,
     reads::DeclaredRead,
     request_work::{memory::ExecutionGrantState, task_space::NativeTaskSpace},
     resources::log_rates::ConfiguredLogRateLimits,
@@ -76,7 +77,7 @@ pub(super) fn columnstore() -> MssqlColumnstoreTarget {
 
 pub(super) fn task() -> NativeTaskSpace {
     NativeTaskSpace {
-        source: "native-task-space".into(),
+        source: TASK_SPACE.id.into(),
         observed_at: "2026-10-01T12:00:01Z".into(),
         task: TaskSpaceIdentity { session_id: "42".into(), request_id: "0".into(), execution_context_id: "1".into() },
         native_database_id: "2".into(),
@@ -200,7 +201,7 @@ pub(super) fn all() -> Vec<Row> {
         row(page_waits::SOURCE, MssqlFact::PageWait, page_waits::observation(), |row| row.request.wait = None),
         row(page_waits::SOURCE, MssqlFact::PageWaitWriters, page_waits::writer().2, |row| row.focus_key.clear()),
         row(page_waits::SOURCE, MssqlFact::PageTaskHolders, page_waits::holder().2, |row| row.focus_key.clear()),
-        row("native-task-space", MssqlFact::TaskSpace, task(), |row| row.bytes_per_page = 0),
+        row(TASK_SPACE.id, MssqlFact::TaskSpace, task(), |row| row.bytes_per_page = 0),
         row(
             crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
             MssqlFact::DatabaseProperties,

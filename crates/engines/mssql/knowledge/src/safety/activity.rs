@@ -3,7 +3,6 @@
 use super::Admission;
 use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, query_memory, roster, sql};
 use crate::catalog::reads::index_operations;
-use crate::replication::reads::native::guarded_sql;
 use crate::statement_texts;
 use held::{blocking, memory, page_targets as pages, participants};
 use pages::sql::TaskRows;
@@ -69,29 +68,6 @@ pub(crate) fn load_and_final_proof(detail: crate::local_source::Detail) -> [Stri
     ]
 }
 
-pub(crate) fn blocking_statements() -> Vec<String> {
-    let mut statements = Vec::from(load_and_final_proof(crate::local_source::Detail::Authority));
-    statements.push(statement_texts::client_query());
-    statements
-}
-
-pub(crate) fn current_work() -> Vec<String> {
-    vec![
-        held::current_request_work::point_sql(),
-        participants::payloads::query(participants::payloads::Kind::CurrentRequest),
-    ]
-}
-
-/// The replica that is behind, looked at twice with what its redo waits for.
-pub(crate) fn recovery() -> Vec<String> {
-    vec![
-        participants::selected_sql(),
-        guarded_sql(crate::replication::LAYOUT),
-        guarded_sql(&crate::replication::availability_sql_for_scope(super::snapshot::ALL_AVAILABILITY_COLUMNS, true)),
-        held::readable_secondary_recovery::redo::SQL.to_owned(),
-    ]
-}
-
 /// What a server that owns the read can say about reads from page servers. Only Azure SQL Database has them.
 fn page_servers(admission: Admission) -> &'static [Availability] {
     match admission {
@@ -133,13 +109,6 @@ pub(crate) fn request_memory() -> Vec<String> {
         memory::fields::inventory_sql(true, true),
         statement_texts::query(),
     ]);
-    statements
-}
-
-pub(crate) fn task_space() -> Vec<String> {
-    let mut statements = projections(held::tempdb::sql::observation);
-    statements.push(statement_texts::query());
-    statements.push(participants::participants_sql());
     statements
 }
 

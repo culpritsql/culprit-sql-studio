@@ -6,6 +6,7 @@ use crate::bindings::mssql::native_captures::{
     questions::{question, this_server},
 };
 use culprit_mssql::capture_recipes::Selects;
+use culprit_protocol::DatasetFields;
 
 /// What a collector without a budget of its own asks this read.
 pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> CollectionRequest {
@@ -13,9 +14,14 @@ pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> Collection
     let subject = server.subject.clone();
     match (read.selects, read.reader()) {
         (_, Reader::Declared(name)) => name.visit(Question { recipe: &recipe, subject }),
-        (Selects::Question(_) | Selects::Focused(_) | Selects::Blocking | Selects::CurrentRequestWork, _) => {
-            asked_after_a_poll(&recipe, server).await
-        }
+        (
+            Selects::Question(_)
+            | Selects::Focused(_)
+            | Selects::Blocking
+            | Selects::CurrentRequestWork
+            | Selects::Dataset(DatasetFields::ReadableSecondaryRecovery),
+            _,
+        ) => asked_after_a_poll(&recipe, server).await,
         _ => scheduled::request(&recipe, subject),
     }
 }

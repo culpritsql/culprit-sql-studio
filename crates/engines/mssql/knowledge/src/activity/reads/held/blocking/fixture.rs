@@ -6,6 +6,7 @@ use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::activity::reads::roster::fixture::position;
 use crate::instance::fixture::{epoch, metadata as platform};
+use crate::reads::CUSTOMER_VALUE;
 use crate::resources::reads::history::fixture::instance_pressure_row;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
@@ -36,6 +37,16 @@ pub fn owner() -> NativeRow {
             ("blocker_generation", Val::Null),
         ],
     )
+}
+
+/// The poll that sees who waits for whom, and the text of the waiter's client.
+pub fn recorded_statements() -> Vec<crate::reads::Answers> {
+    // Only Azure SQL Database names a replica.
+    let replica = ("replica_id", metadata(42).get("replica_id").unwrap().clone());
+    let sessions = [waiter(), owner()].map(|row| replace(&row, &[replica.clone()]));
+    let mut answers = crate::activity::reads::roster::fixture::poll(sessions.into());
+    answers.push((&["sys.dm_exec_sql_text("], vec![details(0, &format!("SELECT '{CUSTOMER_VALUE}'"))]));
+    vec![answers]
 }
 
 pub fn bound() -> Vec<ReadResult<Vec<NativeRow>>> {

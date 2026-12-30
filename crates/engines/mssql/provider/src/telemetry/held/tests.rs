@@ -131,17 +131,20 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
     match read.reader() {
         Reader::Declared(_) => unreachable!("the Provider Roster plays what it recorded"),
         Reader::AgentJobs => frozen::agent_jobs(read).await,
-        Reader::BackupHistory | Reader::CurrentExecutionProfile | Reader::WorkerStarvation => {
-            unreachable!("the Provider Roster plays what it recorded")
-        }
+        Reader::BackupHistory
+        | Reader::BlockingStatements
+        | Reader::CacheEntryMemory
+        | Reader::CurrentExecutionProfile
+        | Reader::CurrentRequestWork
+        | Reader::ReadableSecondaryRecovery
+        | Reader::TaskSpace
+        | Reader::WorkerStarvation => unreachable!("the Provider Roster plays what it recorded"),
         Reader::ChangeCapture => frozen::change_capture(read).await,
         Reader::NativeFailures => frozen::native_failures(read).await,
         Reader::Replication => frozen::replication(read).await,
-        Reader::CacheEntryMemory => frozen::cache_entry::script(read).await,
         Reader::ColumnstoreRowgroups => frozen::objects::columnstore(read).await,
         Reader::FullTextPopulations => frozen::objects::full_text(read).await,
         Reader::Blocking => held(read, async |server| vec![blocking::script(read, server).await]).await,
-        Reader::BlockingStatements => held(read, async |server| vec![blocking::statements(read, server).await]).await,
         Reader::Census => held_since_2012(read, async |server| census::scripts(read, server, shared).await).await,
         Reader::Cleanup => frozen::cleanup(read).await,
         Reader::Deadlocks => history::deadlocks(read, shared).await,
@@ -164,9 +167,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
             .await
         }
         Reader::Counters => frozen::counters(read).await,
-        Reader::CurrentRequestWork => {
-            held(read, async |server| vec![current_request_work::script(read, server).await]).await
-        }
         Reader::LocalPoint => frozen::local_point(read).await,
         Reader::Operational => frozen::operational::operational(read).await,
         Reader::PageHolders => {
@@ -179,10 +179,8 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::PoolSettings => frozen::pool_settings(read).await,
         Reader::Processors => frozen::processors(read).await,
         Reader::QueryPlan => frozen::query_plan(read).await,
-        Reader::ReadableSecondaryRecovery => vec![readable_secondary_recovery::script(read).await],
         Reader::RequestMemory => held(read, async |server| request_memory::script(read, server).await).await,
         Reader::Settings => frozen::settings(read).await,
-        Reader::TaskSpace => held(read, async |server| vec![task_space::script(read, server).await]).await,
     }
 }
 

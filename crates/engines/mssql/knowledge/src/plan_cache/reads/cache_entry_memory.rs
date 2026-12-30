@@ -1,5 +1,6 @@
 //! Explicit statement selectors observe whole native cache entries through the caller's one bounded reader.
 pub mod capture;
+mod declared;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod sql;
@@ -17,6 +18,7 @@ use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
 use culprit_mssql_portable::{Handle, reports::statements::Twins};
 use culprit_protocol::{CollectionBudget, CollectionStop};
+pub use declared::CacheEntryMemory;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_QUERIES: u32 = 9;

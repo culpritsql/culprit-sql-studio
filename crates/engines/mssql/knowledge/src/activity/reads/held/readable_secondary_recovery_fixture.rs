@@ -1,4 +1,5 @@
 use crate::instance::fixture::{epoch, metadata};
+use crate::reads::Answers;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 
@@ -34,6 +35,24 @@ pub fn redo_row(at: &str) -> NativeRow {
         ("reader_session_id", Val::Int(42)),
         ("reader_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
     ])
+}
+
+/// A poll of the secondary that finds the request which reads there, and what the redo waits for. Only a primary can be
+/// written to, so the database says here itself what it is.
+pub fn recordings() -> Vec<Answers> {
+    use crate::activity::reads::held::current_request_work_fixture::running;
+    const AT: &str = "2020-01-01T06:00:00Z";
+    let role = ("updateability", Val::Text("READ_ONLY".into()));
+    let database = replace(&crate::backup_history::fixture::local(3, AT), &[role]);
+    let mut answers = running("READ_ONLY");
+    answers.extend([
+        (&["AS catalog_database_id,sd.name AS catalog_database_name"] as &[_], vec![database]),
+        (&["hadr_enabled"], vec![crate::replication::reads::fixture::layout(Val::Int(1), 1)]),
+        (&["recovery_observed_at"], vec![ag(AT)]),
+        (&["redo_session_id"], vec![redo_row(AT)]),
+        (&["@targets xml"], vec![selected(AT)]),
+    ]);
+    vec![answers]
 }
 
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {

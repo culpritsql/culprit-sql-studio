@@ -11,7 +11,9 @@ use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::request_work::RequestOrigin;
 use culprit_protocol::text_query::ReadBinding;
 use culprit_protocol::{CollectionStop, LocalResourceReadScope};
+mod declared;
 pub mod redo;
+pub use declared::ReadableSecondaryRecovery;
 
 fn validate_native(owner: &Context) -> Result<()> {
     if !crate::replication::permits_local_recovery(

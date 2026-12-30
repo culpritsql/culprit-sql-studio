@@ -6,7 +6,7 @@ use super::limits;
 use super::uses::Most::{AtMost, StatedNone};
 use super::{CaptureLimit, Uses};
 use crate::activity::blocking;
-use crate::activity::reads::held::telemetry::{participants, recovery, statements};
+use crate::activity::reads::held::telemetry::participants;
 use crate::activity::reads::held::{page_targets::holders, telemetry::resources};
 use crate::activity::{WaitScope, waits_sql};
 use crate::agent_jobs;
@@ -18,7 +18,6 @@ use crate::local_point;
 use crate::local_source::Detail;
 use crate::native_failures;
 use crate::operations::{cdc, change_capture::MssqlChangeCaptureFamily, change_feed, reads::change_capture};
-use crate::plan_cache::reads::cache_entry_memory;
 use crate::plan_cache::reads::capture::{retained_definitions, statement_plans};
 use crate::plan_cache::reads::summary::summary_sql;
 use crate::plan_capture::cache::{CacheRead, RETAINED_PLANS_SOURCE};
@@ -26,7 +25,7 @@ use crate::platform;
 use crate::query_store::reads::compilation;
 use crate::query_store::reads::tuning;
 use crate::read_sources;
-use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGETS};
+use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
 use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
@@ -41,7 +40,7 @@ use crate::resources::reads::numa_nodes;
 use crate::rights;
 use crate::safety::streams;
 use crate::safety::{Admission, DeclaredSql, Owner, activity, history, snapshot};
-use crate::scan::areas::{request_memory, task_space};
+use crate::scan::areas::request_memory;
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
@@ -580,25 +579,6 @@ const WRITTEN: &[CaptureRead] = &[
         reader: Reader::RequestMemory,
     },
     CaptureRead {
-        id: "mssql.task-space",
-        version: 7,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::TaskSpace)),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[sources::TASK_SPACE.name],
-        rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Source(task_space::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::TaskSpace),
-            statements: |_, _| Ok(activity::task_space()),
-        },
-        reader: Reader::TaskSpace,
-    },
-    CaptureRead {
         id: "mssql.settings",
         version: 8,
         purpose: RecipePurpose::Baseline,
@@ -928,25 +908,6 @@ const WRITTEN: &[CaptureRead] = &[
         reader: Reader::Operational,
     },
     CaptureRead {
-        id: "mssql.cache-entry-memory",
-        version: 3,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::CacheEntryMemory),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[sources::CACHE_ENTRY_MEMORY.name],
-        rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Source(cache_entry_memory::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::Azure(Detail::Authority),
-            statements: |_, _| Ok(snapshot::cache_entry_memory()),
-        },
-        reader: Reader::CacheEntryMemory,
-    },
-    CaptureRead {
         id: "mssql.columnstore-rowgroups",
         version: 3,
         purpose: RecipePurpose::Investigation,
@@ -1146,31 +1107,6 @@ const WRITTEN: &[CaptureRead] = &[
         reader: Reader::Census,
     },
     CaptureRead {
-        id: "mssql.blocking-statements",
-        version: 1,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Focused(MssqlFocusedRecipeKind::BlockingStatements),
-        subjects: &[RecipeSubject::Database],
-        editions: platform::CATALOG_EDITIONS,
-        sources: &[blocking::statements::SOURCE],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(crate::activity::reads::held::telemetry::blocking_statements::budget),
-        uses: Uses {
-            workers: AtMost(1),
-            data_reads: AtMost(607),
-            log_writes: AtMost(0),
-            memory_grants: AtMost(1_456),
-            at_high_cpu: None,
-        },
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(activity::blocking_statements()),
-        },
-        reader: Reader::BlockingStatements,
-    },
-    CaptureRead {
         id: "mssql.blocking",
         version: 6,
         purpose: RecipePurpose::Investigation,
@@ -1195,50 +1131,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |admission, _| Ok(activity::blocking(admission)),
         },
         reader: Reader::Blocking,
-    },
-    CaptureRead {
-        id: "mssql.current-request-work",
-        version: 3,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::CurrentRequestWork,
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[MSSQL_CURRENT_REQUEST_WORK.id],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(statements::request_budget),
-        uses: Uses {
-            workers: AtMost(1),
-            data_reads: AtMost(36),
-            log_writes: AtMost(0),
-            memory_grants: AtMost(1_440),
-            at_high_cpu: Some("it says what keeps the processor busy, from counters in memory"),
-        },
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(activity::current_work()),
-        },
-        reader: Reader::CurrentRequestWork,
-    },
-    CaptureRead {
-        id: "mssql.readable-secondary-recovery",
-        version: 1,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(DatasetFields::ReadableSecondaryRecovery),
-        subjects: &[RecipeSubject::Database],
-        editions: &[platform::ENGINE_EDITION_ENTERPRISE],
-        sources: &[culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE],
-        rights: rights::BOXED_STATE,
-        limit: CaptureLimit::Source(recovery::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::Endpoint(Detail::Authority),
-            statements: |_, _| Ok(activity::recovery()),
-        },
-        reader: Reader::ReadableSecondaryRecovery,
     },
     CaptureRead {
         id: "mssql.cached-runtime",

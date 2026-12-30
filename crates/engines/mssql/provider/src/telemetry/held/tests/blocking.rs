@@ -241,17 +241,3 @@ pub(super) fn statement_answers(server: Server) -> Vec<Answer> {
     response.1 = vec![details(0, "SELECT id FROM dbo.orders")];
     replies
 }
-
-/// A fresh authority and pressure check precede a single query for the recorded client text.
-pub(super) async fn statements(read: &CaptureRead, server: Server) -> Captured {
-    use culprit_mssql_knowledge::activity::blocking::statements::SOURCE;
-    let session = server
-        .answering(statement_answers(server))
-        .with_final_proof(culprit_mssql_knowledge::local_source::Detail::Authority);
-    capture(read, statement_question(server).await, session, |read| {
-        assert_eq!(read.texts.answers.len(), 1);
-        assert!(read.texts.answers[0].has_text());
-        vec![SOURCE.to_string()]
-    })
-    .await
-}

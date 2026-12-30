@@ -1,0 +1,101 @@
+//! What the read of the tasks' temporary space declares.
+use super::sql;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::{
+    activity::reads::held::participants::participants_sql,
+    capture_recipes::{CaptureLimit, Reader, Selects},
+    dataset::{DatabaseAnalysis, LocalResourceRead, MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
+    local_source::Detail,
+    read_sources::activity::TASK_SPACE,
+    reads::{
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OwnRead, ReadId, ReadRow, Recipe,
+        Repeats, Shared, Texts, WithoutRights,
+    },
+    request_work::task_space::TaskSpaceObservation,
+    rights,
+    safety::{Admission, DeclaredSql, activity::projections},
+    scan::areas::task_space::bounded_budget,
+    statement_texts::{self, MODULE_NAMES},
+};
+use culprit_model::{MeasurementScope, Result, derived_diagnosis::EvidenceUse};
+use culprit_protocol::{
+    DatasetFields, RecipePurpose,
+    activity::{ActivityLock, RequestPoint, RequestSession},
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
+};
+
+/// How much temporary space each task has taken and given back.
+pub struct TaskSpace;
+
+impl DeclaredRecipe for TaskSpace {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.task-space"),
+        version: 7,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::SERVER_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[MODULE_NAMES],
+        limit: CaptureLimit::Source(bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::TaskSpace),
+            statements: |_, _| Ok(statements()),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        super::fixture::recordings()
+    }
+}
+
+fn statements() -> Vec<String> {
+    let mut statements = projections(sql::observation);
+    statements.extend([statement_texts::query(), participants_sql()]);
+    statements
+}
+
+impl OwnRead for TaskSpace {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::TaskSpace));
+    const SOURCES: &'static [&'static str] = &[TASK_SPACE.id];
+    const READER: Reader = Reader::TaskSpace;
+}
+
+impl FillsDataset for TaskSpace {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::Always(UnscopedRead::RequestMeasurement),
+        answered_by: Some(LocalResourceRead::Measurement),
+        read_by: ScanUse::<DatabaseAnalysis>::EvidenceOnly(EvidenceUse::Incidents),
+    };
+}
+
+impl<Session: RequestSession, Lock: ActivityLock> ReadRow for TaskSpaceObservation<RequestPoint<Session, Lock>> {
+    const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
+        at: &["request/**"],
+        asked: &[],
+        record: |task, fields| {
+            if let Some(request) = &task.request {
+                fields.add_request("request", request);
+            }
+        },
+        mask: |task, grammar| task.redact_for_grammar(grammar),
+    });
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Server;
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+    fn is_valid(&self) -> bool {
+        self.source == TASK_SPACE.id && self.is_valid()
+    }
+}

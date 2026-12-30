@@ -1,4 +1,7 @@
 //! SQL fetched for participants of one recorded wait. The original poll alone says who waited for whom.
+mod declared;
+pub use declared::ChainStatements;
+
 use super::validate_blocking_focus;
 use crate::activity::reads::held::blocking::RecordedWork;
 use crate::request_work::asked_texts::AskedTexts;

@@ -1,7 +1,7 @@
 //! What a case asks each read, built from the captures that come before it, as the collector does. The trial of what a read
 //! costs asks a real server in this way, and the test of the recorded servers asks those.
 use super::*;
-use crate::mssql::{EngineFact, selections as binding, telemetry::MssqlDiagnosticFocus};
+use crate::mssql::{EngineFact, MssqlFact, selections as binding, telemetry::MssqlDiagnosticFocus};
 use culprit_model::{
     ActivityScopeBasis,
     error::Error,
@@ -12,7 +12,7 @@ use culprit_mssql::{
     catalog::reads::table_memory::TableMemory,
     dataset::MssqlDataset,
     focused_recipe::MssqlFocusedRecipeKind as Focused,
-    plan_cache::runtime::CachedStatementLocator,
+    plan_cache::{memory::CacheEntryMemoryFocus, runtime::CachedStatementLocator},
     request_work::{original::MssqlCurrentRequestPlan, participant::MssqlRequestFocus},
     source_read::{
         MssqlQuestion,
@@ -20,7 +20,7 @@ use culprit_mssql::{
         named_statement::fixture::{asked_after_answer, held_by},
     },
 };
-use culprit_protocol::{NativeReadContext, SourcePartition};
+use culprit_protocol::{NativeReadContext, SourcePartition, secondary_recovery::SecondaryReader};
 use serde_json::Value;
 
 pub(crate) fn missing(what: &str) -> Error {
@@ -111,6 +111,9 @@ pub(crate) async fn question(
                 CollectionSelection::DeadlockHistory { from: window(0)?, until: window(1)?, after: None },
             ));
         }
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(Focused::CacheEntryMemory)) => {
+            return Ok((subject, Box::pin(cache_entry(captures)).await?));
+        }
         _ => {}
     }
     let activity = Box::pin(captures.capture(CollectionSelection::plain_activity(), &cancellation)).await?;
@@ -133,9 +136,7 @@ pub(crate) async fn question(
         _ if asks(SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions)) => {
             statement_question(&activity, named)?
         }
-        _ if asks(SourceReadQuestion::ReadableSecondaryRecovery) => {
-            return Err(missing("this server has no readable secondary"));
-        }
+        _ if asks(SourceReadQuestion::ReadableSecondaryRecovery) => readable_secondary(&activity, &context)?,
         // The collector asks this about the plan of one request.
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::RetainedPlans)) => {
             Box::pin(followup(captures, &activity, MssqlQuestion::RelationalInputContext)).await?
@@ -206,7 +207,7 @@ pub(crate) async fn question(
             Focused::FullTextPopulations => binding::full_text_populations_selection(Box::new(
                 serde_json::from_value(target("full_text")?).unwrap(),
             )),
-            Focused::CacheEntryMemory => return Err(missing("only an Azure SQL database answers this")),
+            Focused::CacheEntryMemory => unreachable!("it starts from a capture of the grants"),
         },
         _ => return Err(missing("no incident of this server asks this")),
     };
@@ -313,6 +314,41 @@ async fn worker_question(
     };
     let execution = SourceReadExecutionScope::from_context(question, context)?;
     Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })
+}
+
+/// Whoever reads on a secondary can be in the way of its redo.
+fn readable_secondary(activity: &Captured, context: &NativeReadContext) -> Result<CollectionSelection> {
+    let question = SourceReadQuestion::ReadableSecondaryRecovery;
+    let reader = request(activity, |focus| focus.database_writable == Some(false))
+        .map_err(|_| missing("this server has no readable secondary"))?;
+    let focus = SourceReadFocus {
+        basis: Box::new(reader.parent.clone()),
+        target: reader.target.clone(),
+        question,
+        prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(SecondaryReader {
+            request: Box::new(reader),
+        }),
+    };
+    let execution = SourceReadExecutionScope::from_context(question, context)?;
+    Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })
+}
+
+/// The entry of a statement whose grants an earlier capture has. Only Azure SQL Database answers both.
+async fn cache_entry(captures: &mut OwnedCaptures) -> Result<CollectionSelection> {
+    let grants = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants));
+    let grants =
+        Box::pin(captures.capture(CollectionSelection::plain_snapshot(grants), &CancellationToken::new())).await?;
+    let mut context = grants.source()?.snapshot_read_context()?;
+    context.database_writable = Some(true);
+    let statement = grants.records.iter().find_map(|record| match &record.record {
+        TelemetryRecord::Operational(row) => match row.body.engine_fact()? {
+            EngineFact::Mssql(MssqlFact::MssqlStatementGrants(grant)) => Some(grant.context.clone()),
+            _ => None,
+        },
+        _ => None,
+    });
+    let statements = vec![statement.ok_or_else(|| missing("no statement with a grant"))?];
+    Ok(binding::cache_entry_memory_selection(CacheEntryMemoryFocus { context, statements }))
 }
 
 /// As many statements as one question names. The script chose those with the largest plans, and whose they are changes

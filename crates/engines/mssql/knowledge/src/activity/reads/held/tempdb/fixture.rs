@@ -1,6 +1,8 @@
-use crate::activity::reads::held::fixture::{details, metadata};
+use crate::activity::reads::held::fixture::of_procedure;
+use crate::activity::reads::held::fixture::{details, metadata, procedure};
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
@@ -27,6 +29,20 @@ pub fn task(execution: i64) -> NativeRow {
         ("internal_deallocated_pages", Val::Int(9007199254740993)),
     ]);
     NativeRow::of(&values)
+}
+
+/// Two tasks of one request, which runs a statement of its client first and one of a procedure then.
+pub fn recordings() -> Vec<Answers> {
+    let sql = format!("SELECT '{CUSTOMER_VALUE}'");
+    let answers = |handle: Val, text| {
+        let task = |execution| replace(&task(execution), &[("sql_handle", handle.clone())]);
+        vec![
+            (&["@targets.nodes("] as &[_], vec![participant(0, &task(0))]),
+            (&["sys.dm_exec_sql_text("], vec![text]),
+            (&["sys.dm_db_task_space_usage"], vec![task(0), task(1)]),
+        ]
+    };
+    vec![answers(Val::Text("AB".repeat(64)), details(0, &sql)), answers(procedure(), of_procedure(0, &sql))]
 }
 
 pub fn reader(replies: Vec<ReadResult<Vec<NativeRow>>>) -> ActivityReader<FakeRead> {

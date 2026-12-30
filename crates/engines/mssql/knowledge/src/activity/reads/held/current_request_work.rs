@@ -2,6 +2,9 @@
 //! Positive exact rows remain useful under documented visibility; an empty selection proves no actor outcome.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql
 //! Row-mode parallel reads/writes/logical_reads/row_count are coordinator fields, not whole-query totals.
+mod declared;
+pub use declared::CurrentRequestWork;
+
 use super::ActivityReader;
 use super::participants;
 use super::participants::{Check, RequestState, payloads};

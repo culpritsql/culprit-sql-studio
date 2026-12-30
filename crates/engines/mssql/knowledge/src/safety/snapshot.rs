@@ -4,7 +4,6 @@ use crate::operations::reads::{
     Kind, log, open_transactions, queues,
     version_store::{self, persistent},
 };
-use crate::plan_cache::reads::{cache_entry_memory, relational_inputs};
 use crate::replication::AvailabilityColumns;
 use crate::resources::{
     performance::{CounterRead, PROFILE, counter_query},
@@ -54,10 +53,6 @@ pub(crate) fn database_counters() -> culprit_model::Result<Vec<String>> {
 
 pub(crate) fn suspect_pages() -> Vec<String> {
     vec![Kind::SuspectPages.sql()]
-}
-
-pub(crate) fn cache_entry_memory() -> Vec<String> {
-    vec![cache_entry_memory::sql::selected(), relational_inputs::sql::VERIFY.to_owned()]
 }
 
 /// The jobs of an instance, whose layout query names the permission that its version has.

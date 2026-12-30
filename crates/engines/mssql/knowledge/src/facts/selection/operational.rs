@@ -67,16 +67,13 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 | MssqlDataset::HyperscaleLogComponents
                 | MssqlDataset::WaitCounters
                 | MssqlDataset::PlanCacheSummary
-                | MssqlDataset::CacheEntryMemory
                 | MssqlDataset::Tuning
                 | MssqlDataset::CurrentRequestMemory
                 | MssqlDataset::PageWaitTargets
                 | MssqlDataset::PageWaitWriters
                 | MssqlDataset::PageTaskHolders
-                | MssqlDataset::TaskSpace
                 | MssqlDataset::QueryCompilation
                 | MssqlDataset::CompilerAdmission
-                | MssqlDataset::BlockingStatements
                 | MssqlDataset::CachedRuntime
                 | MssqlDataset::CachedDefinitions,
                 _,

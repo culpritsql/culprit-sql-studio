@@ -1,5 +1,7 @@
+use crate::activity::reads::{held::fixture::metadata as metadata_of_session, roster::fixture::poll};
 use crate::instance::fixture::{epoch, metadata};
 use crate::local_source::Context;
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::request_work::mssql_request_statement_identity;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::{FakeRead, refused_only_this_statement};
@@ -113,6 +115,51 @@ pub fn origin_on(owner: &Context, statement: Option<&NativeIdentity>) -> NativeR
         code: None,
     }
     .into_owned()
+}
+
+/// A poll that sees the request which these fixtures select.
+pub fn running(role: &str) -> Answers {
+    let request = [
+        ("session_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
+        ("request_generation", Val::Text("2020-01-01T05:59:00.0030000".into())),
+        ("sql_handle", Val::Text("AABB".into())),
+        ("wait_type", Val::Text("CXCONSUMER".into())),
+        ("blocking_session_id", Val::Int(0)),
+        ("updateability", Val::Text(role.into())),
+    ];
+    poll(vec![replace(&metadata_of_session(42), &request)])
+}
+
+/// The same cache row with another statement and plan.
+pub fn with_texts(cache: &NativeRow, sql: &str, xml: &str) -> NativeRow {
+    let bytes = |text: &str| Val::Int((text.encode_utf16().count() * 2) as i64);
+    replace(
+        cache,
+        &[
+            ("plan_bytes", bytes(xml)),
+            ("plan", Val::Text(xml.into())),
+            ("statement_bytes", bytes(sql)),
+            ("source_text_bytes", bytes(sql)),
+            ("text_prefix", Val::Text(sql.into())),
+            ("statement", Val::Text(sql.into())),
+        ],
+    )
+}
+
+/// The first plan has a finished run, and the second one is still in its first.
+pub fn recordings() -> Vec<Answers> {
+    let ran = |text: &str| text.replace("private-current-request-secret", CUSTOMER_VALUE);
+    let finished = with_texts(&cache("2020-01-01T06:00:00Z", 4), &ran(SQL), &ran(XML));
+    [without_finished_run(&finished), finished]
+        .map(|plan| {
+            let mut answers = running("READ_WRITE");
+            answers.extend([
+                (&["work_elapsed_ms"] as &[_], vec![point("2020-01-01T06:00:00Z")]),
+                (&["sys.dm_exec_query_stats"], vec![plan]),
+            ]);
+            answers
+        })
+        .into()
 }
 
 pub fn point(at: &str) -> NativeRow {

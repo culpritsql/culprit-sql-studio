@@ -135,22 +135,3 @@ async fn cache_native_error_stops_before_a_retired_owner_can_require_replacement
         }
     }
 }
-
-pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
-    const AT: &str = "2020-01-01T06:00:00Z";
-    let origin = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::origin_on(
-        &owner(server).await,
-        None,
-    );
-    let session = server.answering(vec![
-        (
-            &["work_elapsed_ms"],
-            vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(AT)],
-        ),
-        (
-            &["sys.dm_exec_query_stats"],
-            vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::cache(AT, 4)],
-        ),
-    ]);
-    capture(read, origin, session, |frame| vec![frame.coverage.source.clone()]).await
-}

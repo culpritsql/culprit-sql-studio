@@ -11,19 +11,18 @@ use crate::catalog::database_properties::{DatabasePropertiesObservation, Databas
 use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition, MssqlStatementPlan};
 use crate::plan_cache::grants::StatementGrantSnapshot;
-use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
+use crate::plan_cache::memory::CacheEntryMemoryFocus;
 use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead};
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::reads::{every_read, facts_of_reads, scopes_of_reads, selections_of_reads};
 use crate::request_work::compiler::CompilerWaiterObservation;
-use crate::request_work::execution_profile::ExecutionFocusRedaction;
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::page_waits::focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
 use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
 use crate::request_work::page_waits::{holders::PageTaskHolderObservation, writers::PageWaitWriterObservation};
 use crate::request_work::{
     memory::{ExecutionGrantObservation, RequestMemorySnapshot},
-    task_space::{TaskSpaceObservation, TaskSpaceSnapshot},
+    task_space::TaskSpaceSnapshot,
 };
 use crate::resources::files::MssqlDatabaseFile;
 use crate::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead, MssqlInstanceResourceObservation};
@@ -175,7 +174,6 @@ macro_rules! declare_facts {
             MssqlCleanupHorizon(MssqlCleanupHorizon),
             MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
             MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
-            MssqlCacheEntryMemory(Box<MssqlCacheEntryMemory>),
             MssqlQueryCompilation(Box<MssqlQueryCompilation>),
             HyperscaleLogComponent(Box<HyperscaleLogComponent>),
             MssqlCachedRuntime(Box<CachedStatementRuntime>),
@@ -183,13 +181,10 @@ macro_rules! declare_facts {
             PageWait(Box<PageWaitObservation<Request>>),
             PageWaitWriters(Box<PageWaitWriterObservation<Request>>),
             PageTaskHolders(Box<PageTaskHolderObservation<Request>>),
-            TaskSpace(Box<TaskSpaceObservation<Request>>),
             ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
             ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
             Queue(QueueSample),
             FileIo(Box<FileIoCounters>),
-            ReadableSecondaryRecovery(Box<SecondaryRecoveryPoint<ActivityRequestFocus<Request>, MssqlRecoveryEndpoint>>),
-            CurrentRequestWork(Box<MssqlCurrentRequestWorkObservation>),
 
             // Object-definition, tuning, replication, and session-accounting facts
             MssqlTuningAutomaticOption(AutomaticTuningOption),
@@ -467,12 +462,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::MssqlCacheEntryMemory(entry) => {
-                for (index, statement) in entry.statements.iter().enumerate() {
-                    fields.add(Sql, format_args!("statements/{index}/statement"), &statement.statement);
-                }
-            }
-            Self::TaskSpace(point) => definitions::request(fields, point.request.as_ref()),
             Self::ExecutionGrant(grant) => definitions::request(fields, grant.request.as_ref()),
             Self::PageWait(wait) => definitions::request(fields, Some(&wait.request)),
             Self::CompilerWaiter(waiter) => definitions::request(fields, Some(&waiter.request)),
@@ -492,8 +481,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
                 fields.add(Sql, "statement/payload", &retained.statement.payload);
                 fields.add(Plan, "batch_plan/payload", &retained.batch_plan.payload);
             }
-            Self::ReadableSecondaryRecovery(point) => fields.add_request("focus/original", &*point.focus),
-            Self::CurrentRequestWork(point) => definitions::current_work(fields, &point.statement, Some(&point.work)),
             Self::MssqlTuningRecommendation(advice) => fields.add(Script, "script", &advice.script),
             Self::MssqlTuningQueryHint(advice) => fields.add(Hint, "hint", &advice.hint),
             // Rows without a statement, a plan or an expression.
@@ -593,7 +580,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => Err(crate::row::invalid_data()),
-            Self::ReadableSecondaryRecovery(point) => point.key(),
             Self::MssqlCdc(point) => point.key(),
             Self::MssqlChangeFeed(point) => point.key(),
             Self::MssqlColumnstoreRowgroup(point) => point.key(),
@@ -603,7 +589,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlAgentStep(point) => point.key(),
             Self::MssqlAgentHistory(point) => point.key(),
             Self::MssqlAgentContext(point) => point.key(),
-            Self::MssqlCacheEntryMemory(entry) => entry.key(),
             Self::MssqlQueryCompilation(compilation) => compilation.key(),
             Self::MssqlDatabaseFile(file) => file.key(),
             Self::MssqlSuspectPages(sample) => Ok(sample.key.clone()),
@@ -615,12 +600,10 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::PageWait(obs) => obs.key(),
             Self::PageWaitWriters(obs) => obs.key(),
             Self::PageTaskHolders(obs) => obs.key(),
-            Self::TaskSpace(obs) => obs.key(),
             Self::ConfiguredLogRateLimits(point) => point.key(),
             Self::ExecutionGrant(grant) => grant.key(),
             Self::Queue(queue) => Ok(queue.kind.observation_key().into()),
             Self::FileIo(counters) => Ok(crate::resources::files::file_io_key(counters)),
-            Self::CurrentRequestWork(point) => point.key(),
             // A definition has its `definition_key`. The others aren't one row of a read.
             Self::SourceQuestion(_)
             | Self::BlockingStatementsScope { .. }
@@ -753,7 +736,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::MssqlCacheEntryMemory(_)
             | Self::MssqlQueryCompilation(_)
             | Self::HyperscaleLogComponent(_)
             | Self::MssqlCachedRuntime(_)
@@ -761,13 +743,10 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageWait(_)
             | Self::PageWaitWriters(_)
             | Self::PageTaskHolders(_)
-            | Self::TaskSpace(_)
             | Self::ConfiguredLogRateLimits(_)
             | Self::ExecutionGrant(_)
             | Self::Queue(_)
             | Self::FileIo(_)
-            | Self::ReadableSecondaryRecovery(_)
-            | Self::CurrentRequestWork(_)
             | Self::MssqlTuningAutomaticOption(_)
             | Self::MssqlTuningRecommendation(_)
             | Self::MssqlTuningForcedPlan(_)
@@ -825,7 +804,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => {}
-            Self::ReadableSecondaryRecovery(point) => point.focus.redact_original(grammar),
             Self::CompilerWaiter(waiter) => {
                 let CompilerWaiterObservation { observed_at, request } = waiter.as_mut();
                 public(observed_at);
@@ -834,11 +812,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::PageWait(obs) => obs.redact_for_grammar(grammar),
             Self::PageWaitWriters(obs) => obs.redact(),
             Self::PageTaskHolders(obs) => obs.redact_for_grammar(grammar),
-            Self::TaskSpace(obs) => obs.redact_for_grammar(grammar),
             Self::ExecutionGrant(grant) => grant.redact_for_grammar(grammar),
-            Self::CurrentRequestWork(obs) => obs.redact(),
             Self::MssqlExtendedEvent(obs) => obs.redact(),
-            Self::MssqlCacheEntryMemory(entry) => entry.redact(grammar),
             Self::MssqlQueryCompilation(compilation) => {
                 compilation.statement.redact_for_grammar(grammar);
             }
@@ -1173,8 +1148,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
             | Self::MssqlAgentContext(_)
-            | Self::CompilerWaiter(_)
-            | Self::TaskSpace(_) => MeasurementScope::Server,
+            | Self::CompilerWaiter(_) => MeasurementScope::Server,
             _ => MeasurementScope::Database,
         }
     }
@@ -1185,9 +1159,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
         }
         match self {
             facts_of_reads!() => false,
-            Self::ReadableSecondaryRecovery(point) => {
-                source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE && point.is_valid()
-            }
             Self::MssqlDatabaseFile(file) => {
                 source == crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE && file.is_valid()
             }
@@ -1215,7 +1186,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             }
             Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
             Self::MssqlPersistentVersionStore(store) => store.is_valid(),
-            Self::MssqlCacheEntryMemory(entry) => entry.is_valid(),
             Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),
             Self::HyperscaleLogComponent(point) => {
                 source == crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE
@@ -1228,14 +1198,12 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::PageWait(obs) => obs.source == source && obs.is_valid(),
             Self::PageWaitWriters(obs) => obs.page.as_ref().is_none_or(|page| page.source == source) && obs.is_valid(),
             Self::PageTaskHolders(obs) => obs.page.as_ref().is_none_or(|page| page.source == source) && obs.is_valid(),
-            Self::TaskSpace(obs) => obs.source == source && obs.is_valid(),
             Self::ConfiguredLogRateLimits(point) => {
                 source == crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE && point.is_valid()
             }
             Self::ExecutionGrant(grant) => grant.source == source && grant.is_valid(),
             Self::Queue(queue) => source == queue.kind.source_id() && queue.is_valid(),
             Self::FileIo(counters) => source == crate::read_sources::resources::FILE_LATENCY.id && counters.is_valid(),
-            Self::CurrentRequestWork(point) => point.is_valid(),
             // A definition answers `is_valid_definition`. The others aren't one row of a read.
             Self::SourceQuestion(_)
             | Self::BlockingStatementsScope { .. }

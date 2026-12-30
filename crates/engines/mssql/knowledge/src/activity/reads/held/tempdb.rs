@@ -1,9 +1,11 @@
 //! Explicit task tempdb allocation/deallocation counters shared by scans and collection. Native request IDs are
 //! joined context, not a task incarnation or proof that the displayed statement allocated these pages.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-task-space-usage-transact-sql
+mod declared;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod sql;
+pub use declared::TaskSpace;
 
 use super::participants::{Check, RequestState};
 use super::{

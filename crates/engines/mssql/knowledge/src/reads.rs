@@ -99,8 +99,21 @@ macro_rules! every_read {
                     => MssqlCurrentExecutionProfile(crate::request_work::execution_profile::MssqlCurrentExecutionProfilePoint<
                         culprit_protocol::activity::ActivityRequestFocus<Request>
                     >);
+                TaskSpace = crate::activity::reads::held::tempdb::TaskSpace
+                    => TaskSpace(crate::request_work::task_space::TaskSpaceObservation<Request>);
+                CacheEntryMemory = crate::plan_cache::reads::cache_entry_memory::CacheEntryMemory
+                    => MssqlCacheEntryMemory(crate::plan_cache::memory::MssqlCacheEntryMemory);
+                BlockingStatements = crate::activity::blocking::statements::ChainStatements => ;
             }
-            shared {}
+            shared {
+                crate::activity::reads::held::current_request_work::CurrentRequestWork
+                    => CurrentRequestWork(crate::request_work::original::MssqlCurrentRequestWorkObservation);
+                crate::activity::reads::held::readable_secondary_recovery::ReadableSecondaryRecovery
+                    => ReadableSecondaryRecovery(culprit_protocol::secondary_recovery::SecondaryRecoveryPoint<
+                        culprit_protocol::activity::ActivityRequestFocus<Request>,
+                        crate::replication::recovery::MssqlRecoveryEndpoint
+                    >);
+            }
         }
     };
 }

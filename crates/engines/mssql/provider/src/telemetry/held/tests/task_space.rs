@@ -8,7 +8,7 @@ use culprit_model::{ErrorCode, SharedResourceKind};
 use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
 use culprit_mssql_knowledge::activity::reads::held::tempdb::fixture::task;
-use culprit_mssql_knowledge::{request_work::task_space::TaskSpaceRead, session::SqlServerSession};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionStop, LocalResourceReadScope};
 use std::sync::{
     Mutex,
@@ -19,16 +19,6 @@ type TaskSpaceReader<R> = Reader<R, TaskSpaceRequest>;
 
 fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded("mssql.task-space", requested)
-}
-
-pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
-    let session = server.answering(vec![
-        (&["@targets.nodes("], vec![participant(0, &task(0))]),
-        (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
-        (&["sys.dm_db_task_space_usage"], vec![server.reports(&task(0)), server.reports(&task(1))]),
-    ]);
-    let sources = |frame: &TaskSpaceRead| vec![frame.coverage().unwrap().source];
-    capture(read, TaskSpaceRequest(None), session, sources).await
 }
 
 fn default_budget() -> CollectionBudget {

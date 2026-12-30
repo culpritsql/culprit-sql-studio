@@ -3,9 +3,8 @@ use crate::instance::test_support::{epoch, metadata};
 use crate::local_source::Context;
 use crate::read::ReadSession;
 use crate::resources::test_support::FakeRead;
-use crate::value::Val;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
-use culprit_mssql_knowledge::activity::reads::held::readable_secondary_recovery_fixture::{ag, redo_row, replies};
+use culprit_mssql_knowledge::activity::reads::held::readable_secondary_recovery_fixture::replies;
 use culprit_mssql_knowledge::activity::reads::held::telemetry::recovery::RecoveryRequest;
 use culprit_protocol::{
     CollectionStop, LocalResourceReadScope, MAX_BLOCKING_PARTICIPANTS, request_work::NativeRequestOrigin,
@@ -109,26 +108,4 @@ async fn bounded_budget_clamps_recovery_read_limits_and_setup_only_refuses_open(
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
-}
-
-pub(super) async fn script(read: &CaptureRead) -> Captured {
-    const AT: &str = "2020-01-01T06:00:00Z";
-    // The row admits an endpoint, and the read itself only a secondary.
-    let server = Server::ReadableSecondary(16);
-    let selection = selection_on(&owner(server).await);
-    let session = server.answering(vec![
-        (&["hadr_enabled"], vec![culprit_mssql_knowledge::replication::reads::fixture::layout(Val::Int(1), 1)]),
-        (&["recovery_observed_at"], vec![ag(AT)]),
-        (&["redo_session_id"], vec![redo_row(AT)]),
-        (
-            &["@targets xml"],
-            vec![
-                server
-                    .reports(&culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(AT)),
-            ],
-        ),
-    ]);
-    // The frame names no source. The capture that is made of it does.
-    let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE;
-    capture(read, RecoveryRequest { selection, profile: None }, session, |_| vec![source.into()]).await
 }

@@ -1,5 +1,4 @@
-use super::{current_request_work_fixture as work, fixture::metadata as metadata_of_session};
-use crate::activity::reads::roster::fixture::poll;
+use super::current_request_work_fixture as work;
 use crate::instance::fixture::{epoch, metadata};
 use crate::plan_cache::reads::cache_entry_memory::fixture::AT;
 use crate::reads::{Answers, CUSTOMER_VALUE};
@@ -153,33 +152,12 @@ pub fn profile(thread: i64, rows: i64) -> NativeRow {
 }
 /// The poll that finds the running statement, the answer about its work, and this one.
 pub fn recordings() -> Vec<Answers> {
-    let running = replace(
-        &metadata_of_session(42),
-        &[
-            ("session_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
-            ("request_generation", Val::Text("2020-01-01T05:59:00.0030000".into())),
-            ("sql_handle", Val::Text("AABB".into())),
-            ("wait_type", Val::Text("CXCONSUMER".into())),
-            ("blocking_session_id", Val::Int(0)),
-        ],
-    );
     let ran = |text: &str| text.replace("private-profile-literal", CUSTOMER_VALUE);
-    let (sql, xml) = (ran(SELECTED_SQL), ran(&XML.replace("</Predicate>", &format!("</Predicate>{SEEK}"))));
-    let bytes = |text: &str| Val::Int((text.encode_utf16().count() * 2) as i64);
-    let plan = replace(
-        &cache(AT, 4),
-        &[
-            ("plan_bytes", bytes(&xml)),
-            ("plan", Val::Text(xml)),
-            ("statement_bytes", bytes(&sql)),
-            ("source_text_bytes", bytes(&sql)),
-            ("text_prefix", Val::Text(sql.clone())),
-            ("statement", Val::Text(sql)),
-        ],
-    );
+    let xml = XML.replace("</Predicate>", &format!("</Predicate>{SEEK}"));
+    let plan = work::with_texts(&cache(AT, 4), &ran(SELECTED_SQL), &ran(&xml));
     let context = crate::plan_cache::reads::cached_statements::context(&plan).unwrap();
     let module = crate::plan_cache::reads::relational_inputs::fixture::binding_row(&context);
-    let mut answers = poll(vec![running]);
+    let mut answers = work::running("READ_WRITE");
     answers.extend([
         (&["AS metadata_visibility"] as &[_], vec![layout(true, true)]),
         (&["FROM sys.dm_exec_query_profiles p"], vec![profile(1, 1), profile(2, 9), guard()]),

@@ -91,10 +91,7 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             answered_by: None,
             read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
-        MssqlDataset::BlockingStatements
-        | MssqlDataset::CacheEntryMemory
-        | MssqlDataset::PageWaitWriters
-        | MssqlDataset::PageTaskHolders => DatasetFacts {
+        MssqlDataset::PageWaitWriters | MssqlDataset::PageTaskHolders => DatasetFacts {
             streams: SAMPLES,
             plain_subject: PlainSubject::Nobody,
             complete_without_scope: false,
@@ -116,14 +113,6 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             complete_without_scope: true,
             unscoped: Unscoped::Always(UnscopedRead::RequestMeasurement),
             answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-        },
-        MssqlDataset::TaskSpace => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::RequestMeasurement),
-            answered_by: Some(LocalResourceRead::Measurement),
             read_by: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
         },
         MssqlDataset::QueryCompilation => DatasetFacts {
