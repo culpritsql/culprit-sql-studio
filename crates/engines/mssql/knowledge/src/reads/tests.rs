@@ -27,3 +27,9 @@ fn the_read_of_the_trial_is_a_whole_read() {
     assert_eq!(read.id, trial::SecurityPredicates::RECIPE.id.name());
     assert_eq!(trial::SecurityPredicates::recordings().len(), 1);
 }
+
+/// Workspace refuses a capture that still awaits its check. With that answer the trial would count too few edits.
+#[test]
+fn the_read_of_the_trial_could_be_merged() {
+    assert!(!matches!(trial::SecurityPredicates::READ_BY, ScanUse::AwaitsCheck(_) | ScanUse::NotCollected));
+}

@@ -18,6 +18,7 @@ use crate::{
 use culprit_model::{
     GrammarProfile, MeasurementScope, Result,
     catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES},
+    derived_diagnosis::EvidenceUse,
     plan::digest,
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
@@ -96,7 +97,8 @@ impl DatasetRead for SecurityPredicates {
     type Row = MssqlSecurityPredicate;
     const SAVED: Saved =
         Saved { source: "security-predicates", capture: "security-predicate-state", process: Process::IfKnown };
-    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::AwaitsCheck(Vec::new());
+    // It says why a plan has a filter that its statement doesn't show.
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures);
 }
 
 #[async_trait::async_trait]

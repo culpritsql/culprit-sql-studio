@@ -1,6 +1,7 @@
 # A SQL Server read that is only captured, from an empty file to a recipe that Workspace opens. Each step is one hand edit.
 # When a step no longer fits the code, move it. When adding a read needs one more edit, add a step.
 # `read.rs` is a complete example. Its evidence holds SQL, so it also declares what is masked and where the text is.
+# No check needs it, and it says why. A read for a new check also takes the edits of that check.
 owner = "crates/engines/mssql/"
 # What exists when the work stops halfway: the engine has the read, but the table doesn't name it.
 halfway = ["read", "module"]
