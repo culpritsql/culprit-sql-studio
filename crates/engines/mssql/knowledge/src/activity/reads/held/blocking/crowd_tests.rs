@@ -4,9 +4,10 @@ use super::*;
 use crate::activity::reads::held::fixture::census_row;
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::roster::{self, fixture::position};
+use crate::rights;
 use crate::row::{NativeRow, Val, replace};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::ActivityScopeBasis;
+use culprit_model::{ActivityScopeBasis, coverage::UnreadAnswer, error::SourceRefusal};
 use culprit_protocol::activity::{TransactionWaitOwner, UnknownWaitOwner};
 
 /// The first of so many connections that nobody uses at the moment. That is more than a follow-up reads.
@@ -84,6 +85,23 @@ async fn a_full_pool_of_idle_connections_neither_hides_the_chain_nor_costs_anyth
     assert_eq!(seen.read.request_end, BlockingRequestState::SameStatement);
     let snapshot = &seen.read.frame.snapshot;
     assert_eq!((snapshot.native_rows, snapshot.coverage.stopped), (POOLED as u32 + 2, None));
+}
+
+/// In an elastic pool a login with rights on its own database only sees the sessions and not their transactions.
+#[tokio::test]
+async fn a_chain_without_its_transactions_names_the_blocker_and_the_right_that_shows_them() {
+    let chain = [waiter(), owner()];
+    let list = roster::fixture::of(&chain);
+    let hidden = roster::fixture::without_transactions(&list);
+    let refused = UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(rights::SERVER_STATE)));
+    for (list, unread) in [(list, None), (hidden, Some(refused))] {
+        let read = follow_up_from(list, &chain, &chain, MOST).await.unwrap().read;
+        assert_eq!(read.closure.status, BlockingClosureStatus::Observed);
+        let coverage = &read.frame.snapshot.coverage;
+        assert_eq!((coverage.records, &coverage.unread_transactions), (2, &unread));
+        let blocker = read.frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
+        assert_eq!(blocker.transaction_age_ms.is_none(), unread.is_some());
+    }
 }
 
 /// Whoever is at the head of a chain has to be named, whatever else it does.

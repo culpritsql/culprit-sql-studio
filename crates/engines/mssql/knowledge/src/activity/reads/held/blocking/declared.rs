@@ -6,7 +6,10 @@ use super::{SOURCE, locked_objects, metadata_locks, output_context, participants
 use crate::reads::Answers;
 use crate::{
     activity::reads::{
-        IdentityDetail, held::telemetry::participants::blocking_budget, page_server_reads::Availability, roster,
+        IdentityDetail,
+        held::{census::TRANSACTIONS, telemetry::participants::blocking_budget},
+        page_server_reads::Availability,
+        roster,
         sql::RequestFields,
     },
     capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
@@ -35,13 +38,13 @@ pub struct BlockingChain;
 impl DeclaredRecipe for BlockingChain {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.blocking"),
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: CATALOG_EDITIONS,
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
-        parts: &[NAMES],
+        parts: &[NAMES, TRANSACTIONS],
         limit: CaptureLimit::Source(blocking_budget),
         cost: Cost::Measured(Uses {
             workers: AtMost(1),

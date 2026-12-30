@@ -2,6 +2,7 @@
 mod declared;
 #[cfg(any(test, feature = "native-test-support"))]
 mod fixture;
+pub(super) use declared::TRANSACTIONS;
 pub use declared::{DatabaseActivity, InstanceActivity};
 
 use super::capture::{CompletedActivityFrame, PendingActivityFrame};
