@@ -3652,7 +3652,7 @@
   "collection.unread_blockers": "If a session waits for a lock, it isn't known for whom, because that wasn't read.",
   "collection.unread_count": "{rows, plural, one {# row of {source} had a number in {column} that can't be a count, so it's shown without it.} other {# rows of {source} had a number in {column} that can't be a count, so they're shown without it.}}",
   "collection.unread_lock_waits": "The start of the lock waits wasn't read. This server can hold {possible} locks, and one read may go through at most {limit} of them, so that it doesn't hold up other sessions.",
-  "collection.unread_log.before": "{source} was read back to {time}. Older entries were left out, so something that happens rarely can be missing.",
+  "collection.unread_log.before": "{clock, select, server {{source} was read back to {time} on the server's clock. Older entries were left out, so something that happens rarely can be missing.} other {{source} was read back to {time}. Older entries were left out, so something that happens rarely can be missing.}}",
   "collection.unread_log.newest_file": "The newest file of {source}, {file}, is {size}. That's too large to read within the time limit, so nothing was read.",
   "collection.unread_query_memory": "The server didn't show in which queue each request had memory for its queries.",
   "collection.unread_texts": "Some statements are still without their SQL, because it wasn't read.",

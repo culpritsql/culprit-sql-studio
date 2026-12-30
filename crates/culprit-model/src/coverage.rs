@@ -1105,6 +1105,8 @@ impl SourcePart {
 pub enum UnreadLog {
     /// The read goes back to this time, and there can be older entries.
     Before { time: String },
+    /// The same on a server that doesn't say in which time zone it writes its times.
+    BeforeOnTheServersClock { time: String },
     /// The newest file is too large for the time of one read, so the read has no entries at all.
     NewestFile {
         file: String,
@@ -1117,6 +1119,7 @@ impl UnreadLog {
     fn is_valid(&self, records: u32) -> bool {
         match self {
             Self::Before { time } => crate::time::canonical_time(time).is_ok(),
+            Self::BeforeOnTheServersClock { time } => crate::time::valid_local_time(time),
             Self::NewestFile { file, .. } => !file.is_empty() && records == 0,
         }
     }
@@ -1124,9 +1127,10 @@ impl UnreadLog {
     pub fn message(&self, source: &str) -> crate::i18n::Message {
         use crate::i18n::MessageValue;
         match self {
-            Self::Before { time } => {
+            Self::Before { time } | Self::BeforeOnTheServersClock { time } => {
+                let clock = if matches!(self, Self::Before { .. }) { "utc" } else { "server" };
                 let time = MessageValue::Timestamp(time.clone());
-                crate::message!("collection.unread_log.before", source = source, time = time)
+                crate::message!("collection.unread_log.before", clock = clock, source = source, time = time)
             }
             Self::NewestFile { file, bytes } => crate::message!(
                 "collection.unread_log.newest_file",
@@ -2340,7 +2344,14 @@ mod tests {
     fn a_log_that_was_not_read_to_its_beginning_never_establishes_that_nothing_happened() {
         let before = UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() };
         let file = UnreadLog::NewestFile { file: "/logs/errors_7.log".into(), bytes: 100 << 20 };
+        let of_server = UnreadLog::BeforeOnTheServersClock { time: "2026-10-11T12:00:00.003".into() };
         for (unread, records, words) in [
+            (
+                &of_server,
+                128,
+                "errors was read back to 2026-10-11T12:00:00.003 on the server's clock. Older entries were left out, so \
+                 something that happens rarely can be missing.",
+            ),
             (
                 &before,
                 0,
@@ -2375,6 +2386,7 @@ mod tests {
             (file, 1),
             (UnreadLog::NewestFile { file: String::new(), bytes: 1 }, 0),
             (UnreadLog::Before { time: "yesterday".into() }, 0),
+            (UnreadLog::BeforeOnTheServersClock { time: "2026-10-11T12:00:00Z".into() }, 0),
         ] {
             assert!(!StateSourceCoverage::collected("errors".into(), records).with_unread_log(Some(unread)).is_valid());
         }
