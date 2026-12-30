@@ -185,6 +185,7 @@ impl Lacks {
         proof: bool,
         results: &[Vec<NativeRow>],
     ) -> Option<Result<Vec<Vec<NativeRow>>, ReadError>> {
+        let sql = &sql.replace(local_source::ITS_OWN_SESSION, "");
         let in_the_code = |name: &str| sql.split('\'').step_by(2).any(|code| mentions(code, name));
         // A name alone in quotes is only a question about it. In a longer text it's part of a statement that the server builds.
         let in_a_text =

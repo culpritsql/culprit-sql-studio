@@ -456,6 +456,9 @@ pub fn decode(
     Ok(context)
 }
 
+/// The server shows this to every login, whatever else it refuses.
+pub(crate) const ITS_OWN_SESSION: &str = "sys.dm_exec_sessions collector ON collector.session_id=@@SPID";
+
 pub fn query(identity: IdentityDetail, detail: Detail) -> String {
     // recovery_status is documented only for boxed SQL Server/MI. Native product selection happens before
     // this SQL is constructed; an Azure database never parses an unsupported catalog reference.
@@ -489,7 +492,7 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
  collector.logical_reads AS collector_logical_reads,collector.writes AS collector_dirty_marks,
  collector.memory_usage AS collector_memory_pages
  FROM sys.databases sd LEFT JOIN sys.database_files df ON df.file_id=1 AND df.type=0
- LEFT JOIN sys.dm_exec_sessions collector ON collector.session_id=@@SPID
+ LEFT JOIN {ITS_OWN_SESSION}
  {join} WHERE {catalog_predicate}"#,
         current_database_id = crate::database_identity::catalog::CURRENT_DATABASE_ID,
         catalog_predicate = crate::database_identity::catalog::predicate("sd"),
