@@ -3,7 +3,9 @@ use culprit_check_kit::own_session::{OwnSession, SessionRow};
 use culprit_model::{Result, format, identity::SessionLifecycle, plan::ActivityClient, t};
 use culprit_protocol::{
     ActivityPopulation, DiagnosticEvidenceRef,
-    activity::{ActivityCounters, ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint},
+    activity::{
+        ActivityCounters, ActivityFrameEvidence, ActivityLock, MOST_SESSIONS, NativeSessionDetails, RequestPoint,
+    },
     own_rows::Lends,
     reports::session_census_report::{
         SessionCensusClientGroups, SessionCensusEntry, SessionCensusField as Field, SessionCensusRecentClients,
@@ -13,7 +15,8 @@ use culprit_protocol::{
 
 pub mod client_groups;
 
-pub const MAX_CENSUS_PRESENTED_ROWS: usize = 256;
+/// Everybody whom a poll lists.
+pub const MAX_CENSUS_PRESENTED_ROWS: usize = MOST_SESSIONS as usize;
 
 struct ClientReports {
     captured: SessionCensusClientGroups,
@@ -74,7 +77,7 @@ where
         limitations.push(t!("view.session_census.limit.coverage"));
     }
     if limited {
-        limitations.push(t!("view.session_census.limit.presentation"));
+        limitations.push(presentation_limit());
     }
     Ok(SessionCensusReport {
         context: frame.context().clone(),
@@ -106,6 +109,10 @@ where
         client_groups: clients.captured,
         recent_clients: clients.recent,
     })
+}
+
+fn presentation_limit() -> String {
+    t!("view.session_census.limit.presentation", limit = format::digits(MAX_CENSUS_PRESENTED_ROWS.to_string()))
 }
 
 fn lifecycle(value: SessionLifecycle) -> String {

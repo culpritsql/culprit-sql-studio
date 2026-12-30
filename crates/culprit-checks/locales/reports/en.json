@@ -1564,7 +1564,7 @@
   "view.session_census.limit.database_ids": "Database IDs are scoped to this native source and observation. Session and request databases can differ; a reported zero identifies neither.",
   "view.session_census.limit.point": "One bounded native read does not make all session and request fields atomic. Idle or dormant sessions alone do not establish a fault, a leak or application demand.",
   "view.session_census.limit.population": "This source population does not include a complete idle and dormant session census. Positive rows remain useful within their original scope.",
-  "view.session_census.limit.presentation": "Only the first 256 entries are shown; the original population and observed counts remain separate.",
+  "view.session_census.limit.presentation": "Only the first {limit} entries are shown; the original population and observed counts remain separate.",
   "view.session_census.limit.read": "Some original Activity rows were not available in this read. No missing body was recreated or fetched from the source database.",
   "view.session_census.limit.relationships": "Session totals, last-request times and current-request counters have different lifetimes. MARS can expose several requests for one session; a session ID alone does not bind SQL, a transport connection or a lock owner.",
   "view.session_census.no": "No",
