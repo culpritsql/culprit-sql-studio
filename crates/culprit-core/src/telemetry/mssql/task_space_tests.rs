@@ -7,12 +7,15 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_mssql::request_work::task_space::{TaskRequestCheck, TaskRequestContext, TaskRequestState};
+use culprit_mssql::{
+    read_sources::activity::TASK_SPACE,
+    request_work::task_space::{TaskRequestCheck, TaskRequestContext, TaskRequestState},
+};
 use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
 
 fn observation() -> TaskSpaceObservation {
     TaskSpaceObservation {
-        source: "native-task-space".into(),
+        source: TASK_SPACE.id.into(),
         observed_at: "2026-11-13T10:00:00.2Z".into(),
         task: TaskSpaceIdentity { session_id: "42".into(), request_id: "0".into(), execution_context_id: "0".into() },
         native_database_id: "2".into(),
@@ -30,7 +33,7 @@ fn observation() -> TaskSpaceObservation {
 }
 fn snapshot() -> TaskSpaceSnapshot {
     TaskSpaceSnapshot {
-        source: "native-task-space".into(),
+        source: TASK_SPACE.id.into(),
         observed_from: "2026-11-13T10:00:00.1Z".into(),
         observed_until: "2026-11-13T10:00:00.9Z".into(),
         observations: vec![observation()],

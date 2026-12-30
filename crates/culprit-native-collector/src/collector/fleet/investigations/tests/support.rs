@@ -7,6 +7,7 @@ use crate::collector::{fleet::UnsettledReads, outbox::UnsettledCapture};
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
+use culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS;
 use culprit_mssql::request_work::page_waits::{
     PageReadOnce, PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
@@ -1085,7 +1086,7 @@ fn focused_frame(
     let at = chrono::DateTime::parse_from_rfc3339(&focus.participant().original_observed_at).unwrap();
     let from = (at + chrono::Duration::seconds(1)).to_rfc3339();
     let until = (at + chrono::Duration::seconds(2)).to_rfc3339();
-    let source = "fixture-focused-pages".to_owned();
+    let source = PAGE_WAIT_TARGETS.id.to_owned();
     // Nobody waited for the page any more when it was read.
     let is_late = resolution == Some(PageWaitResolution::ReadOnce);
     let wait = if is_late { PageWaitRelation::Unqualified } else { PageWaitRelation::OriginalObserved };

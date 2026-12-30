@@ -13,6 +13,7 @@ use culprit_model::{
 };
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
@@ -156,7 +157,7 @@ impl SharedInvestigation {
         } else {
             let page = PageWaitObservation {
                 task_wait: None,
-                source: "fixture-focused-shared".into(),
+                source: PAGE_WAIT_TARGETS.id.into(),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 request: result.focus.participant().original.clone(),
@@ -190,11 +191,7 @@ impl SharedInvestigation {
                     observed_from: result.observed_from.clone(),
                     observed_until: result.observed_until.clone(),
                     records: rows.len() as u32,
-                    sources: vec![StateSourceCoverage::observed(
-                        "fixture-focused-shared".into(),
-                        rows.len() as u32,
-                        false,
-                    )],
+                    sources: vec![StateSourceCoverage::observed(PAGE_WAIT_TARGETS.id.into(), rows.len() as u32, false)],
                 },
                 culprit_core::facts::EngineFact::Mssql(
                     crate::capture_fixtures::mssql_test_ext::MssqlFact::FocusedPageWaitScope {
