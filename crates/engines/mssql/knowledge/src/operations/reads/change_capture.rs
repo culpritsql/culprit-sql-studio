@@ -155,21 +155,6 @@ pub struct Capture {
     context: Option<(Context, String)>,
     family: MssqlChangeCaptureFamily,
 }
-pub(crate) fn templates(family: MssqlChangeCaptureFamily) -> Vec<String> {
-    match family {
-        MssqlChangeCaptureFamily::Cdc => {
-            vec![cdc::sql::status(), cdc::sql::SCANS.to_owned(), cdc::sql::ERRORS.to_owned()]
-        }
-        MssqlChangeCaptureFamily::ChangeFeed => {
-            vec![
-                change_feed::sql::availability(),
-                change_feed::sql::SCANS.to_owned(),
-                change_feed::sql::ERRORS.to_owned(),
-            ]
-        }
-    }
-}
-
 impl FrozenRequest for MssqlChangeCaptureFamily {
     type Capture = Capture;
     fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Capture> {

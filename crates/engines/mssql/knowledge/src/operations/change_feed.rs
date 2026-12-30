@@ -1,6 +1,7 @@
 //! Current native change-feed history caches, distinct from CDC and from a complete delivery/event feed.
 use super::change_capture::{local_time, lsn};
-use culprit_model::Counter;
+use crate::reads::{ReadRow, Shared, Texts};
+use culprit_model::{Counter, MeasurementScope};
 use culprit_model::{Result, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
@@ -184,6 +185,17 @@ pub struct MssqlChangeFeedObservation {
     pub position: u32,
     pub reset: culprit_model::ResetMarker,
     pub data: MssqlChangeFeedData,
+}
+impl ReadRow for MssqlChangeFeedObservation {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
 }
 impl MssqlChangeFeedObservation {
     fn validate_admission(

@@ -135,6 +135,10 @@ macro_rules! every_read {
                     = crate::resources::reads::performance::database::DatabasePerformanceCounters => ;
                 SuspectPages = crate::suspect_pages::SuspectPages
                     => SuspectPages(crate::suspect_pages::SuspectPageSample);
+                Cdc = crate::operations::reads::cdc::ChangeDataCapture
+                    => MssqlCdc(crate::operations::cdc::MssqlCdcObservation);
+                ChangeFeed = crate::operations::reads::change_feed::ChangeFeed
+                    => MssqlChangeFeed(crate::operations::change_feed::MssqlChangeFeedObservation);
             }
             shared {
                 crate::activity::reads::held::blocking::BlockingChain => ;

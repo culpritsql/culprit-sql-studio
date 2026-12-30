@@ -10,7 +10,7 @@ use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::{
     agent_jobs::reads::inventory::AgentJobsRequest,
     catalog::reads::settings::capture::SettingsRequest,
-    operations::{change_capture::MssqlChangeCaptureFamily, reads::cleanup::CleanupRequest},
+    operations::reads::cleanup::CleanupRequest,
     query_store::snapshot::QueryPlanPoint,
     replication::reads::capture::ReplicationRequest,
     resources::reads::history::pool::settings::capture::PoolSettingsRequest,
@@ -23,7 +23,6 @@ pub(in crate::telemetry) mod cache_entry;
 mod change_capture;
 mod cleanup;
 mod full_text;
-pub(in crate::telemetry) mod objects;
 pub(in crate::telemetry) mod operational;
 mod pool_settings;
 mod tuning;
@@ -189,33 +188,6 @@ pub(in crate::telemetry) async fn agent_jobs(read: &CaptureRead) -> Vec<Captured
         ("Azure SQL Database", CollectionSubject::Database, azure()),
     ];
     servers(read, AgentJobsRequest, scripts, |frame| frame.sources.iter().map(|row| row.source.clone()).collect()).await
-}
-
-pub(in crate::telemetry) async fn change_capture(read: &CaptureRead) -> Vec<Captured> {
-    use crate::telemetry::held::tests::server::{Answer, Server};
-    use culprit_mssql_knowledge::operations::reads::{cdc, change_feed};
-    let (family, rows): (_, [Answer; 3]) = if read.id == "mssql.cdc" {
-        use cdc::fixture::{error_row, scan_row, status_row};
-        let scans: Answer = (&[cdc::sql::SCANS], vec![scan_row()]);
-        let errors: Answer = (&[cdc::sql::ERRORS], vec![error_row()]);
-        (MssqlChangeCaptureFamily::Cdc, [(&["AS scan_layout"], vec![status_row()]), scans, errors])
-    } else {
-        use change_feed::fixture::{availability_row, error_row, scan_row};
-        let scans: Answer = (&[change_feed::sql::SCANS], vec![scan_row()]);
-        let errors: Answer = (&[change_feed::sql::ERRORS], vec![error_row()]);
-        (MssqlChangeCaptureFamily::ChangeFeed, [(&["AS scan_layout"], vec![availability_row()]), scans, errors])
-    };
-    let mut captures = Vec::new();
-    for server in [Server::Boxed(16), objects::AZURE] {
-        let answers = rows.iter().map(|(parts, rows)| {
-            let row = replace(&rows[0], &[("database_id", Val::Int(7))]);
-            (*parts, objects::at_the_proof(&row))
-        });
-        let sources =
-            |frame: &Frame<MssqlChangeCaptureFamily>| frame.sources.iter().map(|row| row.source.clone()).collect();
-        captures.push(objects::answered(read, family, server, answers.collect(), sources).await);
-    }
-    captures
 }
 
 pub(in crate::telemetry) async fn replication(read: &CaptureRead) -> Vec<Captured> {

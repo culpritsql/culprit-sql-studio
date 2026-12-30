@@ -1,6 +1,7 @@
 //! CDC DMV rows are retained points. Scan IDs and process epochs do not establish a CDC reset generation.
 use super::change_capture::{local_time, lsn};
-use culprit_model::Counter;
+use crate::reads::{ReadRow, Shared, Texts};
+use culprit_model::{Counter, MeasurementScope};
 use culprit_model::{Result, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
@@ -145,6 +146,17 @@ pub struct MssqlCdcObservation {
     /// CDC disable/re-enable and scan ID reuse are not covered by the process epoch.
     pub reset: culprit_model::ResetMarker,
     pub data: MssqlCdcData,
+}
+impl ReadRow for MssqlCdcObservation {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
 }
 impl MssqlCdcObservation {
     fn validate_admission(

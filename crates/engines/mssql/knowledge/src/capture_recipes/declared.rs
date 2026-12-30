@@ -9,7 +9,6 @@ use crate::agent_jobs;
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_source::Detail;
-use crate::operations::{cdc, change_capture::MssqlChangeCaptureFamily, change_feed, reads::change_capture};
 use crate::plan_cache::reads::capture::{retained_definitions, statement_plans};
 use crate::plan_cache::reads::summary::summary_sql;
 use crate::plan_capture::cache::{CacheRead, RETAINED_PLANS_SOURCE};
@@ -439,48 +438,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::agent_jobs()),
         },
         reader: Reader::AgentJobs,
-    },
-    CaptureRead {
-        id: "mssql.cdc",
-        version: 3,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::Cdc)),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[cdc::MSSQL_CDC_STATUS_SOURCE, cdc::MSSQL_CDC_SCANS_SOURCE, cdc::MSSQL_CDC_ERRORS_SOURCE],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(change_capture::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(snapshot::admitted(change_capture::templates(MssqlChangeCaptureFamily::Cdc))),
-        },
-        reader: Reader::ChangeCapture,
-    },
-    CaptureRead {
-        id: "mssql.change-feed",
-        version: 2,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::ChangeFeed)),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[
-            change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE,
-            change_feed::MSSQL_CHANGE_FEED_SCANS_SOURCE,
-            change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
-        ],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(change_capture::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(snapshot::admitted(change_capture::templates(MssqlChangeCaptureFamily::ChangeFeed))),
-        },
-        reader: Reader::ChangeCapture,
     },
     CaptureRead {
         id: "mssql.replication",

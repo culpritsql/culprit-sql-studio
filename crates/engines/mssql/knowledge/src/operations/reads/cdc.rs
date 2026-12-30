@@ -1,15 +1,80 @@
 //! Read-only database-local CDC statistics. Native errors are retained without their private message text.
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::dataset::{MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead};
 use crate::local_source::Context;
+use crate::local_source::Detail;
 use crate::operations::cdc::*;
-use crate::operations::reads::change_capture::{Changes, changes, local_time, native_id, native_lsn};
+use crate::operations::reads::change_capture::{Changes, bounded_budget, changes, local_time, native_id, native_lsn};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, Recipe, Repeats, WithoutRights,
+};
+use crate::rights;
 use crate::row::NativeRow;
 use crate::row::{RowError, invalid_data, optional_boolean, optional_count, optional_number_id, optional_text, text};
+use crate::safety::{Admission, DeclaredSql, snapshot::admitted};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
+use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_model::time::canonical_time;
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{DatasetFields, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 pub mod sql;
+
+/// How the change data capture of a database goes on, with its newest errors.
+pub struct ChangeDataCapture;
+
+impl DeclaredRecipe for ChangeDataCapture {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.cdc"),
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(admitted(vec![sql::status(), sql::SCANS.to_owned(), sql::ERRORS.to_owned()])),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![vec![
+            (&["AS scan_layout"], vec![fixture::status_row()]),
+            (&[sql::SCANS], vec![fixture::scan_row()]),
+            (&[sql::ERRORS], vec![fixture::error_row()]),
+        ]]
+    }
+}
+
+impl OwnRead for ChangeDataCapture {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::Cdc));
+    const SOURCES: &'static [&'static str] =
+        &[MSSQL_CDC_STATUS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_ERRORS_SOURCE];
+    const READER: Reader = Reader::ChangeCapture;
+}
+
+impl FillsDataset for ChangeDataCapture {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::Always(UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::Cdc)),
+        answered_by: None,
+        read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
+    };
+}
 
 pub type Point = crate::operations::reads::change_capture::TimedChange<MssqlCdcData>;
 impl Point {

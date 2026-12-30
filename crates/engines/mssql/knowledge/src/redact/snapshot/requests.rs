@@ -116,8 +116,6 @@ where
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
             | Self::MssqlAgentContext(_)
-            | Self::MssqlCdc(_)
-            | Self::MssqlChangeFeed(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)

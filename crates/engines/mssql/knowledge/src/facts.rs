@@ -37,8 +37,6 @@ use crate::backup_history::MssqlBackupHistoryScope;
 use crate::catalog::indexes::MssqlIndexedViewCatalog;
 use crate::memory_failures::{MemoryFailureSnapshot, MssqlOutOfMemoryObservation};
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
-use crate::operations::cdc::MssqlCdcObservation;
-use crate::operations::change_feed::MssqlChangeFeedObservation;
 use crate::operations::persistent_versions::MssqlPersistentVersionStore;
 use crate::operations::queues::QueueSample;
 use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
@@ -151,8 +149,6 @@ macro_rules! declare_facts {
             MssqlAgentStep(Box<MssqlAgentStep>),
             MssqlAgentHistory(Box<MssqlAgentHistory>),
             MssqlAgentContext(Box<MssqlAgentContext>),
-            MssqlCdc(Box<MssqlCdcObservation>),
-            MssqlChangeFeed(Box<MssqlChangeFeedObservation>),
             MssqlCleanupHorizon(MssqlCleanupHorizon),
             MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
             MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
@@ -430,8 +426,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
             | Self::MssqlAgentContext(_)
-            | Self::MssqlCdc(_)
-            | Self::MssqlChangeFeed(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
@@ -511,8 +505,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => Err(crate::row::invalid_data()),
-            Self::MssqlCdc(point) => point.key(),
-            Self::MssqlChangeFeed(point) => point.key(),
             Self::MssqlAgentJob(point) => point.key(),
             Self::MssqlAgentStep(point) => point.key(),
             Self::MssqlAgentHistory(point) => point.key(),
@@ -645,8 +637,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
             | Self::MssqlAgentContext(_)
-            | Self::MssqlCdc(_)
-            | Self::MssqlChangeFeed(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
@@ -779,8 +769,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlAgentStep(_)
             | Self::MssqlAgentHistory(_)
             | Self::MssqlAgentContext(_)
-            | Self::MssqlCdc(_)
-            | Self::MssqlChangeFeed(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
@@ -956,6 +944,15 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         matches!(self, Self::MssqlAgentJobsScope { .. })
     }
 
+    /// The one source that a row belongs to, if its read has several.
+    fn own_source(&self) -> Option<&'static str> {
+        match self {
+            Self::MssqlCdc(point) => Some(point.source()),
+            Self::MssqlChangeFeed(point) => Some(point.source()),
+            _ => None,
+        }
+    }
+
     pub fn agent_row(&self) -> Option<AgentRowRef<'_>> {
         match self {
             Self::MssqlAgentJob(point) => Some(AgentRowRef::Job(point)),
@@ -1023,7 +1020,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
 
     fn valid_sample_from(&self, source: &str) -> bool {
         if let Some((sources, row)) = self.read_sources().zip(self.sample_row()) {
-            return sources.contains(&source) && row.is_valid_row();
+            let is_own = self.own_source().is_none_or(|own| own == source);
+            return is_own && sources.contains(&source) && row.is_valid_row();
         }
         match self {
             facts_of_reads!() => false,
@@ -1041,8 +1039,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlAgentStep(point) => source == crate::agent_jobs::STEPS && point.is_valid(),
             Self::MssqlAgentHistory(point) => source == crate::agent_jobs::HISTORY && point.is_valid(),
             Self::MssqlAgentContext(point) => source == crate::agent_jobs::CONTEXT && point.is_valid(),
-            Self::MssqlCdc(point) => source == point.source() && point.is_valid(),
-            Self::MssqlChangeFeed(point) => source == point.source() && point.is_valid(),
             Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
             Self::MssqlPersistentVersionStore(store) => store.is_valid(),
             Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),

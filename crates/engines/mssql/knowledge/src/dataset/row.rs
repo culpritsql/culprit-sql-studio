@@ -2,7 +2,6 @@
 use super::{DatabaseAnalysis, LocalResourceRead, MssqlDataset, UnscopedRead};
 use crate::reads::{datasets_of_reads, facts_of};
 use culprit_model::{SharedResourceKind, derived_diagnosis::EvidenceUse};
-use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::{TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse};
 
 /// Every column is required, so a new dataset answers each question before it compiles.
@@ -89,22 +88,6 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             plain_subject: PlainSubject::Database,
             complete_without_scope: true,
             unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::Cdc => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::Cdc)),
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::ChangeFeed => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::ChangeFeed)),
             answered_by: None,
             read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
