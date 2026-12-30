@@ -2,9 +2,7 @@
 use super::*;
 use crate::{NewConnection, secrets::Memory};
 use culprit_model::{AuthKind, Environment};
-use culprit_protocol::{
-    CollectionBudget, FleetCollectionEvent, collector_fleet::MonitoringPolicy, connection::ConnectionSpec,
-};
+use culprit_protocol::{FleetCollectionEvent, collector_fleet::MonitoringPolicy, connection::ConnectionSpec};
 use std::{path::Path, sync::Arc, time::Duration};
 pub(super) mod archive;
 pub(super) mod clock;
