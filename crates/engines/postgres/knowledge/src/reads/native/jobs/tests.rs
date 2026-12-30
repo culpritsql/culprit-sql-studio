@@ -49,10 +49,26 @@ fn opened(captured: &JobRead) -> Vec<String> {
     failed.collect()
 }
 
+/// A login that owns the database or doesn't, these jobs, and the runs if the read asks for them.
+fn reader_of(owns_database: bool, jobs: Vec<Row>, asks_for_runs: bool) -> crate::reads::progress::test_support::Reader {
+    let mut io = reader();
+    let owner = Some(if owns_database { "t" } else { "f" });
+    let catalog: Vec<_> = catalog().iter().map(|row| replace(row, "database_owner", owner)).collect();
+    (io.replies[2], io.replies[7]) = (Ok(catalog.clone()), Ok(catalog));
+    (io.replies[3], io.replies[4]) = (Ok(jobs), Ok(vec![]));
+    if !asks_for_runs {
+        io.replies.remove(4);
+    }
+    io
+}
+
+fn every_run() -> culprit_model::coverage::MissingRight {
+    culprit_model::coverage::MissingRight::Named { rights: vec![JOB_RUNS.needs[0].every_row.unwrap().into()] }
+}
+
 /// TimescaleDB leaves out the runs of other owners' jobs and says nothing. The list of the jobs still has their last run.
 #[tokio::test]
 async fn a_login_that_may_not_see_the_runs_is_told_so_and_still_learns_of_a_failure() {
-    use culprit_model::coverage::MissingRight;
     let at = "2026-11-15T09:00:30.000001Z";
     let ended = Some(at);
     let job = |runs_shown, ended| {
@@ -64,25 +80,54 @@ async fn a_login_that_may_not_see_the_runs_is_told_so_and_still_learns_of_a_fail
     };
     let yesterday = state_with(&[("runs_shown", Some("f"))]);
     for (job, owns_database, sees_all, failures) in [
-        (job("t", ended), "f", true, 0),
-        (job("f", ended), "f", false, 1),
-        (job("f", ended), "t", true, 0),
-        (job("f", None), "f", false, 0),
-        (yesterday, "f", false, 0),
+        (job("t", ended), false, true, 0),
+        (job("f", ended), false, false, 1),
+        (job("f", ended), true, true, 0),
+        (job("f", None), false, false, 0),
+        (yesterday, false, false, 0),
     ] {
-        let mut io = reader();
-        let catalog: Vec<_> = catalog().iter().map(|row| replace(row, "database_owner", Some(owns_database))).collect();
-        (io.replies[2], io.replies[7]) = (Ok(catalog.clone()), Ok(catalog));
-        (io.replies[3], io.replies[4]) = (Ok(vec![job]), Ok(vec![]));
-        if !sees_all {
-            io.replies.remove(4);
-        }
+        let mut io = reader_of(owns_database, vec![job], sees_all);
         let captured = capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap();
         let runs = captured.sources.iter().find(|one| one.source == TIMESCALE_JOB_RUNS_SOURCE).unwrap();
         assert_eq!(runs.complete_scope, sees_all);
-        let right = MissingRight::Named { rights: vec![JOB_RUNS.needs[0].every_row.unwrap().into()] };
-        assert_eq!(runs.missing_right, (!sees_all).then_some(right));
+        assert_eq!(runs.missing_right, (!sees_all).then(every_run));
         assert_eq!(opened(&captured), vec![at; failures]);
+    }
+}
+
+/// The limit of a list says nothing about rights. The server counts the jobs whose runs it shows, also behind the limit.
+#[tokio::test]
+async fn a_list_of_jobs_that_was_cut_names_no_right_that_the_login_has() {
+    for (owns_database, shown, with_runs, asks_for_runs, sees_all) in [
+        (true, "f", "0", true, true),
+        (false, "t", "500", true, true),
+        (false, "t", "499", true, false),
+        (false, "f", "1", true, false),
+        (false, "f", "0", false, false),
+    ] {
+        let job =
+            state_with(&[("all_rows", Some("500")), ("runs_shown", Some(shown)), ("jobs_with_runs", Some(with_runs))]);
+        let mut io = reader_of(owns_database, vec![job; MAX_JOB_STATE_ROWS as usize + 1], asks_for_runs);
+        let captured = capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap();
+        let [states, runs, _] = captured.sources.as_slice() else { panic!("three lists") };
+        assert_eq!((states.complete_scope, &states.missing_right), (false, &None));
+        let expected = (sees_all, (!sees_all).then(every_run));
+        assert_eq!((runs.complete_scope, runs.missing_right.clone()), expected, "{with_runs} of 500, {owns_database}");
+    }
+
+    // Without the list of the jobs nobody knows it, unless the login owns the database.
+    for owns_database in [true, false] {
+        let mut io = reader_of(owns_database, vec![], true);
+        for at in [2, 7] {
+            let mut catalog = io.replies[at].clone().unwrap();
+            catalog[0] = replace(&catalog[0], "can_select", Some("f"));
+            io.replies[at] = Ok(catalog);
+        }
+        io.replies.remove(3);
+        let captured = capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap();
+        let runs = &captured.sources[1];
+        assert_eq!((runs.complete_scope, &runs.missing_right), (owns_database, &None));
+        assert_eq!(runs.unproven_right.is_some(), !owns_database);
     }
 }
 

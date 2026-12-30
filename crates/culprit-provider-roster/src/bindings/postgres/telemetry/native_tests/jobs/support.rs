@@ -5,7 +5,7 @@ use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_pgwire_host::{NativeRead, QueryRead, ReadSession};
 use culprit_postgres_host::native::recipes::Route;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
-    TIMESCALE_JOB_RUNS_SOURCE, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot,
+    TIMESCALE_JOB_RUNS_SOURCE, TimescaleContinuousAggregate, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot,
 };
 use culprit_postgres_provider::native_test_support::case;
 use culprit_protocol::connection::ConnectionSpec;
@@ -175,6 +175,17 @@ pub(super) fn runs<'a>(
         .collect()
 }
 
+pub(super) fn aggregates(
+    snapshot: &TimescaleJobsSnapshot<culprit_core::Observation>,
+) -> impl Iterator<Item = &TimescaleContinuousAggregate> {
+    snapshot.observations.iter().filter_map(|row| match &row.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(point),
+        )) => Some(point.as_ref()),
+        _ => None,
+    })
+}
+
 pub(super) fn coverage<'a>(
     snapshot: &'a TimescaleJobsSnapshot<culprit_core::Observation>,
     source: &str,
@@ -182,8 +193,8 @@ pub(super) fn coverage<'a>(
     snapshot.sources.iter().find(|entry| entry.source == source).expect("original native source coverage")
 }
 
-pub(super) fn assert_runs_are_partial(snapshot: &TimescaleJobsSnapshot<culprit_core::Observation>) {
-    let scope = coverage(snapshot, TIMESCALE_JOB_RUNS_SOURCE);
-    assert_eq!(scope.state, SourceState::Partial);
-    assert!(!scope.complete_scope, "retained public history is not complete absence evidence");
+/// The owner of the database sees the runs of every job.
+pub(super) fn assert_every_run_is_shown(snapshot: &TimescaleJobsSnapshot<culprit_core::Observation>) {
+    let runs = coverage(snapshot, TIMESCALE_JOB_RUNS_SOURCE);
+    assert_eq!((runs.state, runs.complete_scope, &runs.missing_right), (SourceState::Collected, true, &None));
 }

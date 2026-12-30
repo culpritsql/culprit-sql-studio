@@ -1,7 +1,8 @@
 use super::support::*;
 use culprit_core::telemetry::*;
-use culprit_model::coverage::SourceState;
+use culprit_model::coverage::{MissingRight, SourceState};
 use culprit_pgwire_host::read::QueryRead;
+use culprit_postgres_knowledge::timescale::jobs::JOB_RUNS;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobLastRun,
     TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRunVisibility, TimescaleJobViewKind,
@@ -16,8 +17,8 @@ async fn installed_public_job_views_retain_paused_states_actual_failures_and_exa
     let fixture = Fixture::open().await;
     let captured = capture(&fixture.admin, request()).await;
     assert_eq!(
-        captured.manifest.source_queries, 8,
-        "setup, two metadata reads, two discoveries, states, history and aggregate configuration"
+        captured.manifest.source_queries, 10,
+        "setup, two metadata reads, two reads of the server's name, two discoveries, states, history and aggregate configuration"
     );
     let read = &captured.snapshot;
     assert_eq!(read.metadata.extension.as_ref().unwrap().qualifiers.get("version").map(String::as_str), Some("2.31.0"));
@@ -33,19 +34,8 @@ async fn installed_public_job_views_retain_paused_states_actual_failures_and_exa
         assert_eq!(view.state, TimescaleJobViewState::Available);
         assert!(view.identity.as_ref().unwrap().qualifiers.contains_key("columns"));
     }
-    let aggregates = read
-        .observations
-        .iter()
-        .filter_map(|row| match &row.body {
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(point),
-            )) => Some(point.as_ref()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
     assert_eq!(coverage(read, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE).state, SourceState::Collected);
-    let aggregate = aggregates
-        .iter()
+    let aggregate = aggregates(read)
         .find(|point| point.view.schema == "public" && point.view.name == "sensor_hourly")
         .expect("the existing owned WITH NO DATA aggregate");
     assert_eq!(aggregate.source_hypertable.schema, "public");
@@ -76,7 +66,7 @@ async fn installed_public_job_views_retain_paused_states_actual_failures_and_exa
         assert_eq!(run.sql_state.as_deref(), Some("22012"));
         assert_eq!(run.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::StoredOrCurrent);
     }
-    assert_runs_are_partial(read);
+    assert_every_run_is_shown(read);
     let json = serde_json::to_string(read).unwrap();
     assert!(!json.contains(PRIVATE_ERROR));
     assert!(!json.contains(PRIVATE_CONFIG));
@@ -93,7 +83,7 @@ async fn limited_history_permission_uses_the_real_owner_filtered_error_view_with
     let fixture = Fixture::open().await;
     let captured = capture(&fixture.limited, request()).await;
     let read = &captured.snapshot;
-    assert_eq!(captured.manifest.source_queries, 8);
+    assert_eq!(captured.manifest.source_queries, 10);
     assert_eq!(
         read.metadata.view(TimescaleJobViewKind::History).unwrap().state,
         TimescaleJobViewState::PermissionDenied
@@ -114,8 +104,10 @@ async fn limited_history_permission_uses_the_real_owner_filtered_error_view_with
         runs(read, &fixture.jobs["admin"]).is_empty(),
         "read permission does not grant another job owner's history"
     );
-    assert_runs_are_partial(read);
-    assert!(coverage(read, TIMESCALE_JOB_RUNS_SOURCE).error_code.is_none());
+    let shown = coverage(read, TIMESCALE_JOB_RUNS_SOURCE);
+    assert_eq!((&shown.state, shown.complete_scope), (&SourceState::Partial, false));
+    let right = JOB_RUNS.needs[0].every_row.unwrap().into();
+    assert_eq!(shown.missing_right, Some(MissingRight::Named { rights: vec![right] }));
 }
 
 #[tokio::test]
@@ -143,8 +135,8 @@ async fn configured_validation_function_is_recorded_without_invocation_during_co
         assert_eq!(point.value("is_called"), Some(Some("t")), "registration genuinely invokes the checker");
         assert_eq!(point.unsigned_text("invocations").unwrap().as_deref(), Some("1"));
     }
-    assert_eq!(captured.manifest.source_queries, 8, "one source setup plus seven bounded acquisition calls");
-    assert_eq!(request().budget.max_queries, 9);
+    assert_eq!(captured.manifest.source_queries, 10, "one source setup plus nine bounded acquisition calls");
+    assert_eq!(request().budget.max_queries, 11);
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
     let snapshot = &captured.snapshot;
     assert_eq!(
@@ -167,7 +159,7 @@ async fn configured_validation_function_is_recorded_without_invocation_during_co
     }
     assert!(point.observed_at.ends_with('Z'));
     assert!(snapshot.context.observed_from.ends_with('Z') && snapshot.context.observed_until.ends_with('Z'));
-    assert_runs_are_partial(snapshot);
+    assert_every_run_is_shown(snapshot);
     let json = serde_json::to_string(&captured.manifest).unwrap() + &serde_json::to_string(snapshot).unwrap();
     assert!(!json.contains(PRIVATE_CONFIG));
     assert!(!json.contains(PRIVATE_ERROR));

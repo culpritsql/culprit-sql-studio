@@ -70,7 +70,7 @@ LOCKS_BESIDE = 40
 BESIDE_THE_READS = "/* takes places beside the reads */"
 # What is in trouble comes last by name and by ID, so an answer that is cut has to look for it. The sequence has 547 numbers left.
 LAST_SEQUENCE, LAST_VALUE = "zz_nearly_full", 2147483100
-LAST_VIEW = "zz_late"
+LATE_VIEWS = ("zz_late_1", "zz_late_2", "zz_late_3")
 # No other statement of the script takes so long, so a read that lists only some of them has to list this one.
 COSTLIEST = "SELECT /* takes the most time */ pg_sleep(5)"
 
@@ -125,8 +125,8 @@ def planted(size, release, stage, member=True):
                     owned("timescale-job-runs", size["runs"], "runs"),
                     owned("timescale-job-runs", 1, "failed runs of the last job", read_cost.rows_with("timescale-job-runs", '"fails"'), even_if_cut=True),
                     Planted("timescale-continuous-aggregates", size["aggregates"], "continuous aggregates"),
-                    Planted("timescale-continuous-aggregates", 1, "views with an objective",
-                            read_cost.rows_with("timescale-continuous-aggregates", f'"{LAST_VIEW}"'), even_if_cut=True)],
+                    Planted("timescale-continuous-aggregates", len(LATE_VIEWS), "views with an objective",
+                            read_cost.rows_with("timescale-continuous-aggregates", f'"(?:{"|".join(LATE_VIEWS)})"'), even_if_cut=True)],
     }
 
 
@@ -330,7 +330,7 @@ SELECT count(add_job('app.job', '1 day', initial_start => now() + interval '1 da
 CREATE TABLE app.metrics(at timestamptz NOT NULL, device int, value float8);
 SELECT create_hypertable('app.metrics', by_range('at', interval '1 day'));
 INSERT INTO app.metrics SELECT now() - make_interval(days => d), n, d FROM generate_series(1, 200) d, generate_series(1, 20) n;""")
-        for i, name in enumerate([*(f"daily_{i}" for i in range(size["aggregates"])), LAST_VIEW]):
+        for i, name in enumerate([*(f"daily_{i}" for i in range(size["aggregates"])), *LATE_VIEWS]):
             self.sql(f"CREATE MATERIALIZED VIEW app.{name} WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', at) AS day, device, "
                      f"max(value) + {i} AS value FROM app.metrics GROUP BY 1, 2 WITH NO DATA;")
         self.sql(f"CREATE ROLE owner; ALTER DATABASE {DATABASE} OWNER TO owner;")
@@ -643,7 +643,8 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
     def stage(name, some, times, member=True, on=server):
         there = planted(server.size | {"costliest": server.costliest}, release, name, member)
         connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "options": {
-            "sslmode": "disable", "culprit_aggregate_freshness": json.dumps([{"schema": "app", "view": LAST_VIEW, "max_lag_minutes": 60}])}}
+            "sslmode": "disable",
+            "culprit_aggregate_freshness": json.dumps([{"schema": "app", "view": view, "max_lag_minutes": 60} for view in LATE_VIEWS])}}
         for read, runs in read_cost.send(on, harness, connection, some, times, window, there).items():
             read_cost.too_many_locks(read, runs, limits)
             if name in CROWDED:

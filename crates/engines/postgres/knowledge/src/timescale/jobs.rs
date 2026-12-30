@@ -148,6 +148,9 @@ pub(crate) fn known_columns() -> Columns {
 /// How many rows a list has, also if the read takes only the first ones.
 pub const ALL_ROWS: &str = "all_rows";
 const COUNTED: &str = "(pg_catalog.count(*) OVER ())::text";
+/// Of how many of all jobs the server shows this login the runs, also if the read takes only the first jobs.
+pub const JOBS_WITH_RUNS: &str = "jobs_with_runs";
+const SHOWS_RUNS: &str = "COALESCE(pg_catalog.pg_has_role(j.owner,'MEMBER'),false)";
 
 pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> String {
     let mut columns = vec![format!("{} AS observed_at", iso_micros("stamp.at"))];
@@ -177,7 +180,8 @@ pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> Strin
         None => "NULL::text".into(),
     };
     columns.push(format!("{ended} AS stats_last_run_finished_at"));
-    columns.push("COALESCE(pg_catalog.pg_has_role(j.owner,'MEMBER'),false)::text AS runs_shown".into());
+    columns.push(format!("{SHOWS_RUNS}::text AS runs_shown"));
+    columns.push(format!("(pg_catalog.count(*) FILTER (WHERE {SHOWS_RUNS}) OVER ())::text AS {JOBS_WITH_RUNS}"));
     let join =
         if statistics.is_some() { "LEFT JOIN timescaledb_information.job_stats s ON s.job_id=j.job_id" } else { "" };
     columns.push(format!("{COUNTED} AS {ALL_ROWS}"));
@@ -251,6 +255,12 @@ pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: 
 
 /// The views with an objective come first, because only they can be late. $1 has their names, each as a JSON array of its
 /// schema and its name.
+fn first_with_an_objective(views: &str) -> String {
+    format!(
+        "pg_catalog.jsonb_build_array({views}.view_schema,{views}.view_name)=ANY($1::text[]::jsonb[]) DESC,{views}.view_schema,{views}.view_name"
+    )
+}
+
 pub fn continuous_aggregate_sql(granular_refresh: bool, limit: u32) -> String {
     let granular = if granular_refresh { "c.granular_refresh_enabled::text" } else { "NULL::text" };
     format!(
@@ -259,18 +269,20 @@ pub fn continuous_aggregate_sql(granular_refresh: bool, limit: u32) -> String {
          c.view_owner::text,c.materialized_only::text,c.compression_enabled::text,\
          c.materialization_hypertable_schema::text,c.materialization_hypertable_name::text,\
          {granular} AS granular_refresh_enabled,{COUNTED} AS {ALL_ROWS} FROM timescaledb_information.continuous_aggregates c CROSS JOIN stamp \
-         ORDER BY pg_catalog.jsonb_build_array(c.view_schema,c.view_name)=ANY($1::text[]::jsonb[]) DESC,\
-         c.view_schema,c.view_name LIMIT {limit}",
+         ORDER BY {} LIMIT {limit}",
         iso_micros("stamp.at"),
+        first_with_an_objective("c"),
     )
 }
 
+/// Whoever reads one row too many leaves out the last one. So the rows keep the order in which they were chosen.
 pub fn continuous_aggregate_materialization_sql(granular_refresh: bool, limit: u32) -> String {
     let config_sql = continuous_aggregate_sql(granular_refresh, limit);
     let join = include_str!("materialization.sql");
     format!(
         "SELECT cfg.*,frontier.mat_hypertable_id::text,frontier.watermark::text,frontier.lowest_modified_value::text,frontier.greatest_modified_value::text \
-         FROM ({config_sql}) cfg {join} ORDER BY cfg.view_schema,cfg.view_name"
+         FROM ({config_sql}) cfg {join} ORDER BY {}",
+        first_with_an_objective("cfg")
     )
 }
 

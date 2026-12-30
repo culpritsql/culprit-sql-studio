@@ -5,7 +5,7 @@ use super::{QueryRead, invalid, local_context, metadata};
 use crate::reads::recipes::{Releases, TELEMETRY, check_release};
 #[cfg(test)]
 use crate::timescale::jobs::evidence::{
-    TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRunVisibility, TimescaleJobState,
+    SchedulerRow, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobState,
     TimescaleJobTimestamp, TimescaleJobViewCapability,
 };
 use crate::timescale::jobs::{
@@ -13,9 +13,9 @@ use crate::timescale::jobs::{
     acquisition::{JobRead, JobRow, JobValue},
     evidence::{
         self, MAX_JOB_RUN_ROWS, MAX_JOB_STATE_ROWS, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS,
-        MAX_TIMESCALE_JOB_OBSERVATIONS, SchedulerRow, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-        TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobPoint, TimescaleJobRunWindow,
-        TimescaleJobViewKind, TimescaleJobViewState, TimescaleMaterializationObjective,
+        MAX_TIMESCALE_JOB_OBSERVATIONS, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE,
+        TIMESCALE_JOBS_SOURCE, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobViewKind,
+        TimescaleJobViewState, TimescaleMaterializationObjective,
     },
 };
 use culprit_model::{
@@ -78,17 +78,7 @@ pub async fn capture_with_objectives<R: QueryRead>(
     let mut observations = Vec::new();
     let mut sources = Vec::new();
     let places = Places::within(budget.max_snapshot_rows);
-    let states = read_states(reader, &catalog, places.states, &mut observations).await?;
-    let metadata = catalog.metadata(None);
-    let shows = |row: &JobRow| match row.scheduler_point() {
-        Some((_, _, TimescaleJobPoint::State(state))) => metadata.shows_runs_of(state),
-        _ => true,
-    };
-    let shown = match observations.iter().filter(|row| shows(row)).count() {
-        all if states.complete_scope && all == observations.len() => Shown::All,
-        0 if states.complete_scope => Shown::None,
-        _ => Shown::Some,
-    };
+    let (states, shown) = read_states(reader, &catalog, places.states, &mut observations).await?;
     sources.push(states);
     sources.push(read_runs(reader, &catalog, shown, places.runs, &mut observations).await?);
     sources.push(
@@ -161,15 +151,18 @@ async fn read_states<R: QueryRead>(
     catalog: &Discovery,
     limit: u32,
     output: &mut Vec<JobRow>,
-) -> Result<StateSourceCoverage> {
+) -> Result<(StateSourceCoverage, Shown)> {
+    let owns_the_database = catalog.metadata(None).run_visibility == TimescaleJobRunVisibility::DatabaseOwner;
+    let without_jobs = if owns_the_database { Shown::All } else { Shown::NotKnown };
     let Some(view) = catalog.available(TimescaleJobViewKind::Jobs) else {
-        return Ok(catalog.unavailable(TIMESCALE_JOBS_SOURCE, TimescaleJobViewKind::Jobs));
+        return Ok((catalog.unavailable(TIMESCALE_JOBS_SOURCE, TimescaleJobViewKind::Jobs), without_jobs));
     };
     if limit == 0 {
-        return Ok(exhausted(TIMESCALE_JOBS_SOURCE));
+        return Ok((exhausted(TIMESCALE_JOBS_SOURCE), without_jobs));
     }
     let stats = catalog.available(TimescaleJobViewKind::Statistics);
     let mut rows = reader.query(&sql::states(view, stats, limit + 1), limit as usize + 1).await?;
+    let shown = if owns_the_database { Shown::All } else { Shown::of(&rows)? };
     let part = first_rows(&mut rows, limit);
     let count = rows.len() as u32;
     for (position, row) in rows.iter().enumerate() {
@@ -181,14 +174,39 @@ async fn read_states<R: QueryRead>(
     if stats.is_none() {
         coverage = coverage.with_failure(Some(catalog.failure(TimescaleJobViewKind::Statistics)));
     }
-    Ok(coverage)
+    Ok((coverage, shown))
 }
+
 /// Of which jobs the server shows this login the runs. It leaves out the others without an error.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Shown {
     All,
     Some,
     None,
+    /// Nobody could read the list of the jobs.
+    NotKnown,
+}
+
+impl Shown {
+    /// Every row has the numbers of all jobs, so a list that stops at its limit doesn't look like a missing right.
+    fn of(jobs: &[impl NativeRow]) -> Result<Self> {
+        let Some(first) = jobs.first() else { return Ok(Self::All) };
+        let number = |name| first.value(name).flatten().and_then(|count| count.parse::<u64>().ok()).ok_or_else(invalid);
+        let (all, with_runs) = (number(jobs::ALL_ROWS)?, number(jobs::JOBS_WITH_RUNS)?);
+        match with_runs {
+            0 => Ok(Self::None),
+            some if some < all => Ok(Self::Some),
+            _ => Ok(Self::All),
+        }
+    }
+
+    fn held(self) -> Held {
+        match self {
+            Self::All => Held::Yes,
+            Self::Some | Self::None => Held::No,
+            Self::NotKnown => Held::NotKnown,
+        }
+    }
 }
 
 async fn read_runs<R: QueryRead>(
@@ -212,7 +230,7 @@ async fn read_runs<R: QueryRead>(
     if limit == 0 {
         return Ok(exhausted(TIMESCALE_JOB_RUNS_SOURCE));
     }
-    let hidden = HiddenRows::of(JOB_RUNS.needs, &[], |_| if shown == Shown::All { Held::Yes } else { Held::No });
+    let hidden = HiddenRows::of(JOB_RUNS.needs, &[], |_| shown.held());
     if shown == Shown::None {
         // The server would look through the whole history and show nothing of it.
         return Ok(StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), 0, true).without_hidden(hidden));

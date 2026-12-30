@@ -103,6 +103,17 @@ async fn original_public_configuration_uses_one_paid_select_and_preserves_unknow
     }
 }
 
+/// The read takes one row more than it shows, and leaves out the last one. In another order, that is a view with an objective.
+#[test]
+fn both_statements_give_the_views_in_the_order_in_which_the_server_chose_them() {
+    for granular in [true, false] {
+        let order = |sql: String| sql.rsplit_once(" ORDER BY ").unwrap().1.to_owned();
+        let chosen = order(jobs::continuous_aggregate_sql(granular, 65));
+        let given = order(jobs::continuous_aggregate_materialization_sql(granular, 65));
+        assert_eq!(chosen.replace("c.", "cfg."), given + " LIMIT 65");
+    }
+}
+
 #[tokio::test]
 async fn denied_and_wrong_catalog_types_do_not_erase_job_history_or_start_an_aggregate_query() {
     for denied in [true, false] {

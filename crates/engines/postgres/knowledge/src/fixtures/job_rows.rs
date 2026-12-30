@@ -141,10 +141,16 @@ pub fn state_with(changes: &[(&str, Option<&str>)]) -> Row {
         ("stats_total_successes", Some("0")),
         ("stats_total_failures", Some("9007199254740993")),
         ("all_rows", Some("1")),
+        ("jobs_with_runs", None),
     ];
     for (name, value) in changes {
         fields.iter_mut().find(|(field, _)| field == name).unwrap().1 = *value;
     }
+    // Unless a test says otherwise, every job is like this one.
+    let value = |name| fields.iter().find(|(field, _)| *field == name).unwrap().1;
+    let like_this_one = if value("runs_shown") == Some("t") { value("all_rows") } else { Some("0") };
+    let jobs_with_runs = value("jobs_with_runs").or(like_this_one);
+    fields.last_mut().unwrap().1 = jobs_with_runs;
     row(&fields)
 }
 pub fn run() -> Row {

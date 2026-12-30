@@ -45,11 +45,11 @@ printed or retained in receipts. Test admission checks the exact native cluster 
 Fixture-oracle reads and setup work are separate from the source's measured query accounting. The checker case
 uses the existing native admission reader (setup plus one nonce/database read) and the existing fixture admin
 reader retained across capture (setup, job map and two invocation counts). The fixture case has a 20-second deadline.
-The source has a one-second statement limit and a five-second deadline. A normal capture uses eight dispatches,
+The source has a one-second statement limit and a five-second deadline. A normal capture uses ten dispatches,
 including setup. It reads up to 256 job states and 64 aggregate configurations, with one lookahead per roster.
 When the installed catalogs and role qualify, that same aggregate query reads the stored materialization boundary
-and one indexed invalidation per selected view. A ninth dispatch is reserved for reading public configuration
-if the optional catalog disappears or its permissions change. A caller with an eight-query cap gets configuration alone.
+and one indexed invalidation per selected view. An eleventh dispatch is reserved for reading public configuration
+if the optional catalog disappears or its permissions change. A caller with a ten-query cap gets configuration alone.
 Sequence registration and the five additional setup statements belong to the existing supervisor SQL
 connection and are outside that source receipt. Passing conformance does not qualify server cost.
 
@@ -63,7 +63,7 @@ python3 dev/smoke-providers.py timescale \
 ```
 
 - `telemetry::native_tests::jobs::compatibility::` — three installed-view, native-state/failure, limited-visibility and non-invoking configuration-check cases.
-- `telemetry::native_tests::jobs::limits::` — four row/query/byte, frozen paging and retirement cases.
+- `telemetry::native_tests::jobs::limits::` — five row/query/byte, late view, frozen paging and retirement cases.
 
 Each test is individually ignored. The existing supervisor runs the crate library with `--ignored --test-threads=1`
 and refuses zero matching tests. Its standard deadline still applies. No new driver, image or test runner is needed.
