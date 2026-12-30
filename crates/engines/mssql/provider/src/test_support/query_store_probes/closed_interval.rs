@@ -9,6 +9,8 @@ use culprit_model::{ObservationBounds, TelemetryInterval};
 use futures_util::FutureExt;
 use std::time::Duration;
 const MAX_INTERVAL_WAIT_MS: u64 = 60_000;
+/// Nobody knows any more what the flush at the end is for. It has been here since the first version of this test. The
+/// flush further below has a reason of its own.
 const CONFIGURE: &str = concat!(
     "ALTER DATABASE /* culprit */ CURRENT SET QUERY_STORE ",
     "(OPERATION_MODE=READ_WRITE, QUERY_CAPTURE_MODE=ALL, INTERVAL_LENGTH_MINUTES=1); ",
@@ -90,7 +92,7 @@ pub async fn seed_closed_interval(
         fixture.pool.clone(),
         CollectionBudget {
             max_queries: 6,
-            // Both flushes write Query Store to the disk of the test server.
+            // The flushes write Query Store to the disk of the test server.
             statement_timeout_ms: SETUP_STATEMENT_TIMEOUT_MS,
             // The other preparation, the end of the interval and what comes before and after them.
             total_timeout_ms: SETUP_TOTAL_TIMEOUT_MS + MAX_INTERVAL_WAIT_MS as u32 + 30_000,
