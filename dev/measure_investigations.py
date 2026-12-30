@@ -27,24 +27,14 @@ import resource
 import secrets
 import subprocess
 import sys
-import tempfile
 import time
 
 import mssql_clock
+import read_cost
+from read_cost import BUDGET, ROOT, built
 
-ROOT = Path(__file__).resolve().parent.parent
 IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
-# Match the CPUs SQL Server sees to the container quota. A quota alone can leave it reporting the entire Docker host,
-# which makes a saturated container appear idle when the harness computes CPU utilization.
-PROCESSORS = 4
-STARTUP_TIMEOUT_SECONDS = 300
-STARTUP_POLL_SECONDS = 3
 TEST = "bindings::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source"
-# The collector's own budget, as its chart ships it.
-BUDGET = {name: int(value) for name, value in re.findall(
-    r"^      (\w+): (\d+)$", (ROOT / "deploy/helm/culprit-collector/values.yaml").read_text(), re.M)
-    if name in ("page_rows", "max_snapshot_rows", "page_bytes", "total_bytes", "max_sql_bytes", "max_plan_bytes",
-                "max_pages", "max_queries", "statement_timeout_ms", "total_timeout_ms")}
 # With 4 GB the server of the largest size has no memory left for the script's own statements, and with 8 GB it still says that its memory
 # is low. The numbers of the other sizes were measured with 4 GB.
 SIZES = {
@@ -122,65 +112,35 @@ FROM sys.dm_os_sys_info i CROSS JOIN sys.dm_os_process_memory p CROSS JOIN sys.d
 CONTAINER = "cd /sys/fs/cgroup && head -n 20 memory.max memory.current memory.peak memory.events pids.current pids.max && grep -E '^(anon|file) ' memory.stat"
 
 
-class Server:
-    """One container, removed at the end. `--attach` uses a running one instead and leaves it alone."""
+class Server(read_cost.Container):
+    """`--attach` uses a running container instead of its own and leaves it alone."""
 
     def __init__(self, attached, image, memory_gb=4):
-        self.attached = attached
-        self.name = attached or f"culprit-measure-{secrets.token_hex(6)}"
-        self.password = os.environ["CULPRIT_COST_SA_PASSWORD"] if attached else f"Cost!{secrets.token_hex(16)}Aa9"
+        super().__init__(attached, memory_gb, os.environ["CULPRIT_COST_SA_PASSWORD"] if attached else None)
         self.others = f"Cost!{secrets.token_hex(16)}Aa9"
-        self.image, self.memory_gb = image, memory_gb
+        self.secrets.append(self.others)
+        self.image = image
         self.tables = set()
 
-    def __enter__(self):
-        try:
-            if not self.attached:
-                mssql_clock.start_until_right(self.start, self.start_again, self.clock_speed)
-            self.wait_until_ready()
-        except BaseException:
-            self.remove_owned()
-            raise
-        return self
+    def begin(self):
+        mssql_clock.start_until_right(self.start, self.restart, self.clock_speed)
 
     def start(self):
-        subprocess.run(["docker", "run", "--detach", "--pull=never", "--name", self.name, "--platform", "linux/amd64",
-                        "--cpus", str(PROCESSORS), "--cpuset-cpus", f"0-{PROCESSORS - 1}", "--memory", f"{self.memory_gb}g",
-                        "-p", "127.0.0.1::1433", "-e", "ACCEPT_EULA", "-e", "MSSQL_PID",
-                        "-e", "MSSQL_SA_PASSWORD", "-e", "MSSQL_AGENT_ENABLED", "-e", "MSSQL_MEMORY_LIMIT_MB", self.image],
-                       check=True, stdout=subprocess.DEVNULL,
-                       env={**os.environ, "ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_AGENT_ENABLED": "true",
-                            "MSSQL_MEMORY_LIMIT_MB": str(self.memory_gb * 768), "MSSQL_SA_PASSWORD": self.password})
+        self.run(self.image, port=1433, options=("--pull=never", "--platform", "linux/amd64"),
+                 environment={"ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_AGENT_ENABLED": "true",
+                              "MSSQL_MEMORY_LIMIT_MB": str(self.memory_gb * 768), "MSSQL_SA_PASSWORD": self.password})
 
     def wait_until_ready(self):
-        published = subprocess.run(["docker", "port", self.name, "1433"], check=True, capture_output=True, text=True).stdout
-        self.port = int(published.split("\n")[0].rpartition(":")[2])
+        self.port = self.published(1433)
         # Database recovery can finish before the Agent procedure used in prepare() is available.
         ready = """IF EXISTS (SELECT 1 FROM sys.databases WHERE state <> 0)
  OR NOT EXISTS (SELECT 1 FROM sys.configurations WHERE name = N'Agent XPs' AND CONVERT(int,value_in_use) = 1)
  THROW 51000, 'starting', 1"""
-        self.wait_for(ready, "SQL Server and SQL Server Agent")
-
-    def wait_for(self, text, what):
-        until = time.monotonic() + STARTUP_TIMEOUT_SECONDS
-        while self.sql(text, check=False) is None:
-            if time.monotonic() > until:
-                raise TimeoutError(f"{what} did not become ready")
-            time.sleep(STARTUP_POLL_SECONDS)
+        self.wait_for(lambda: self.sql(ready, check=False) is not None, "SQL Server and SQL Server Agent")
 
     def clock_speed(self):
-        self.wait_for("SELECT 1", "SQL Server")
+        self.wait_for(lambda: self.sql("SELECT 1", check=False) is not None, "SQL Server")
         return mssql_clock.speed(self.sql(mssql_clock.SPEED))
-
-    def start_again(self):
-        subprocess.run(["docker", "restart", self.name], check=True, stdout=subprocess.DEVNULL)
-
-    def __exit__(self, *_):
-        self.remove_owned()
-
-    def remove_owned(self):
-        if not self.attached:
-            subprocess.run(["docker", "rm", "--force", "--volumes", self.name], check=False, stdout=subprocess.DEVNULL)
 
     def sql(self, text, *, database="master", check=True, variables=None, timeout=3600, host="measuring", exactly=False,
             login="sa", at="localhost"):
@@ -196,9 +156,6 @@ class Server:
                 print(f"the server took no connection: {self.condition()}", flush=True)
             raise RuntimeError(f"SQL failed: {said[-2000:]}")
         return None if done.returncode else done.stdout
-
-    def redacted(self, said):
-        return said.replace(self.password, "[redacted]").replace(self.others, "[redacted]")
 
     def condition(self):
         """What the server and its container say about themselves when nobody else gets in. Each part can fail, and the others still count."""
@@ -224,11 +181,6 @@ class Server:
         said = subprocess.run(["docker", "exec", self.name, "cat", "/sys/fs/cgroup/memory.stat"], check=False, capture_output=True, text=True).stdout
         container = [f"{name} {int(used) >> 20} MB" for name, used in re.findall(r"^(anon|file) (\d+)$", said, re.M)]
         return ". Its container has ".join(filter(None, [self.value(ROOM), " and ".join(container)]))
-
-    def processor_seconds(self):
-        """What the whole container has used so far."""
-        said = subprocess.run(["docker", "exec", self.name, "cat", "/sys/fs/cgroup/cpu.stat"], check=True, capture_output=True, text=True).stdout
-        return int(re.search(r"^usage_usec (\d+)", said, re.M)[1]) / 1e6
 
     @contextmanager
     def processors(self, seen):
@@ -814,12 +766,10 @@ def told(stage):
 
 
 def record(result):
-    """Put the numbers of this run in place of the recorded ones, and keep those of the reads and sizes that it left out. Each number
-    says itself where and when it was measured, because a later run measures only some of them again. If a read sends other statements
-    now, its older numbers say nothing about them.
+    """Put the numbers of this run in place of the recorded ones, and keep those of the reads and sizes that it left out.
 
     Returns what wasn't recorded: a read that stops early costs less than one that answers, so such a number would only mislead."""
-    kept, without_answer = json.loads(RECORD.read_text()), []
+    kept, without_answer = read_cost.Record(RECORD), []
     for size, measured in result["sizes"].items():
         origin = {name: result[name] for name in ("server", "measured_on", "emulated_cpu")} | {"memory_gb": measured["size"]["memory_gb"]}
         for read, stages in measured["reads"].items():
@@ -831,17 +781,13 @@ def record(result):
             busy = busy if all(state["worst"] for state in busy) else []
             if not cost and not busy:
                 continue
-            entry = kept["reads"].get(read, {})
-            if entry.get("statements") != result["statements"][read]:
-                entry = {"statements": result["statements"][read]}
-            kept["reads"][read] = entry
+            entry = kept.entry(read, result["statements"][read])
             if cost:
                 entry.setdefault("sizes", {})[size] = cost | origin
             if busy:
                 entry["at_high_cpu"] = [{"server_cpu_percent": state["cpu_percent"], "first_cpu_ms": round(state["first"]["cpu_ms"]),
                                          "cpu_ms": round(state["worst"]["cpu_ms"]), **origin} for state in busy]
-    lines = [f'  {json.dumps(read)}: {json.dumps(kept["reads"][read])}' for read in sorted(kept["reads"])]
-    RECORD.write_text('{"reads": {\n' + ",\n".join(lines) + "\n}}\n")
+    kept.write()
     return without_answer
 
 
@@ -1029,13 +975,6 @@ INSERT tempdb.dbo.measured_pace VALUES('00:00:00.999');""", database="measured")
 def with_memory(names, memory_gb, attached):
     """The chosen sizes with the memory of their container. Those with the same one after the other share it, and a running container keeps its own."""
     return {name: SIZES[name] | ({"memory_gb": None} if attached else {"memory_gb": memory_gb} if memory_gb else {}) for name in names}
-
-
-def built(arguments):
-    """The native test and the load program, as Cargo builds them."""
-    done = subprocess.run(["cargo", *arguments, "--message-format=json"], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
-    programs = [message["executable"] for message in map(json.loads, done.stdout.splitlines()) if message.get("executable")]
-    return programs[-1]
 
 
 def main():

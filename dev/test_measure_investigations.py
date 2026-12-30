@@ -44,7 +44,7 @@ class MeasurementServer(unittest.TestCase):
         self.sql.return_value = None
         for attached in ("existing", None):
             database = costs.Server(attached, costs.IMAGE)
-            deadline = costs.STARTUP_TIMEOUT_SECONDS + 1
+            deadline = costs.read_cost.STARTUP_TIMEOUT_SECONDS + 1
             with patch.object(costs.time, "monotonic", side_effect=[0, deadline]), self.assertRaises(TimeoutError):
                 with database:
                     self.fail("entered a server that never became ready")
