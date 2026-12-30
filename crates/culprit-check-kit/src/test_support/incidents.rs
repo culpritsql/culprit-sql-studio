@@ -8,12 +8,14 @@ use crate::{
 };
 use culprit_model::i18n::Message;
 use culprit_protocol::{
+    NativeRecordIdentity,
     derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
     own_histories::OwnHistories,
     recipes::{OwnTrigger, Trigger},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use std::{collections::BTreeMap, fmt::Debug, time::Duration};
 
 /// Reads what reports and open cases have, one line for each. Every kind has a line, and each line is written again as it
@@ -36,8 +38,32 @@ where
         says_something(kind, &one.verification());
         let has_no_time = is_only_in_an_incident(one.recovery_policy());
         assert_eq!(between_reads(one).is_some(), has_no_time, "{kind} was between two reads, or says when it was");
+        opens_only_from_a_row_that_it_keeps(kind, one);
     }
     all
+}
+
+/// A case that keeps the references of its rows names the one that shows it, and no other row can open it.
+fn opens_only_from_a_row_that_it_keeps(kind: &str, one: &(impl KnownIncident + Serialize)) {
+    let mut kept = Vec::new();
+    native_keys(&serde_json::to_value(one).unwrap(), &mut kept);
+    assert!(kept.is_empty() || kept.iter().any(|row| one.can_open_from(row)), "{kind} refuses each row that it keeps");
+    for row in kept {
+        let NativeRecordIdentity::Operational { source, .. } = row else { continue };
+        let another = NativeRecordIdentity::Operational { source, key: "another row".into() };
+        assert!(!one.can_open_from(&another), "{kind} opens from a row that it doesn't keep");
+    }
+}
+
+fn native_keys(value: &Value, found: &mut Vec<NativeRecordIdentity>) {
+    match value {
+        Value::Object(fields) => {
+            found.extend(fields.get("native_key").map(|key| serde_json::from_value(key.clone()).unwrap()));
+            fields.values().for_each(|field| native_keys(field, found));
+        }
+        Value::Array(items) => items.iter().for_each(|item| native_keys(item, found)),
+        _ => {}
+    }
 }
 
 /// For the `between_reads` of an engine that compares reads.
