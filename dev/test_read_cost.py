@@ -376,10 +376,27 @@ class PostgresLogin(unittest.TestCase):
             told = [line for line in read_cost.guide_sql(guide)[0].splitlines() if line.startswith("GRANT")]
             self.assertEqual(said.count("GRANT"), len(told) + 1, "only the schema is a right that the guide needn't name")
 
-    def test_the_membership_is_the_one_of_the_guide(self):
+    def test_the_membership_is_the_one_of_the_guide_for_the_release(self):
+        since_16 = "GRANT owner TO culprit_reader WITH INHERIT FALSE;\nGRANT owner TO culprit_reader WITH SET FALSE;"
+        for release in range(14, 19):
+            server = self.server("timescale/timescaledb")
+            server.as_the_guide_says(0)
+            server.as_the_guide_says(postgres.membership(release))
+            sent = "\n".join(line.strip() for line in server.said[1].splitlines() if not line.strip().startswith("--"))
+            self.assertEqual(sent.strip(), since_16 if release >= 16 else "GRANT owner TO culprit_reader;")
+            # What the guide writes for other releases can be a syntax error on this one.
+            for since, reach in re.findall(r"PostgreSQL (\d+) and (later|older)", "\n".join(server.said)):
+                self.assertTrue(release >= int(since) if reach == "later" else release <= int(since), f"{release} gets what is for {since} and {reach}")
+
+    def test_a_stage_without_a_right_ends_if_the_login_has_it_in_another_way(self):
         server = self.server("timescale/timescaledb")
-        server.as_the_guide_says(1)
-        self.assertRegex(server.said[0], r"GRANT owner TO culprit_reader WITH INHERIT FALSE;\n.*GRANT owner TO culprit_reader WITH SET FALSE;")
+        for answer, expected, ends in (("f", False, False), ("t", False, True), ("t", True, False), ("f", True, True)):
+            server.sql = lambda _: answer
+            if ends:
+                with self.assertRaisesRegex(RuntimeError, "would measure something else"):
+                    server.reader_may_read(postgres.RUNS, expected)
+            else:
+                server.reader_may_read(postgres.RUNS, expected)
 
     def test_a_guide_without_sql_is_a_mistake(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -43,6 +43,11 @@ CREATE EXTENSION IF NOT EXISTS hypopg;
   GRANT job_owner TO culprit_reader WITH SET FALSE;
   ```
 
+  ```sql
+  -- PostgreSQL 15 and older: a member with all rights of the role
+  GRANT job_owner TO culprit_reader;
+  ```
+
 ## Workload and plans
 
 Statement counters, query fingerprints, saved-scan deltas, virtual index testing (`hypopg`) and JSON/CSV server-log diagnostics use the [PostgreSQL workload sources](postgres.md#workload-and-plans). Counter windows reflect `pg_stat_statements` history—never an interval guessed from chunk creation dates.

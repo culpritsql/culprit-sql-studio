@@ -101,6 +101,11 @@ def statements(source, least, costliest=None):
                     lambda records: sum(statement[0] == costliest for statement in listed(records)), even_if_cut=True)]
 
 
+def membership(release):
+    """The block of TimescaleDB's guide that makes the login a member. Before PostgreSQL 16 that can't come without the other rights of the role."""
+    return 1 if release >= 16 else 2
+
+
 def planted(size, release, stage):
     """What each read has to show in a stage, because this script put it there."""
     # A standby has the tables and sequences of its primary, and its own statistics, sessions and slots.
@@ -300,6 +305,12 @@ class Server(read_cost.Container):
                              (r"CREATE EXTENSION IF NOT EXISTS hypopg;", ""), (r"\bjob_owner\b", "owner")):
             text = re.sub(theirs, ours, text)
         self.sql(text)
+
+    def reader_may_read(self, view, expected):
+        """A stage about a missing right says nothing if the login has the right in another way."""
+        may = self.sql(f"SELECT has_table_privilege('{READER}', '{view}', 'SELECT')") == "t"
+        if may != expected:
+            raise RuntimeError(f"The login may {'' if may else 'not '}read {view}, so this stage would measure something else.")
 
     def let_the_reader_in(self):
         """The login gets what the guide gives it, on the objects that are there. In the schema `public` it wouldn't need the right to use it."""
@@ -741,12 +752,15 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
         if TIMESCALE in reads:
             stage(WITHOUT_MEMBERSHIP, [TIMESCALE], 1)
             # Only a member sees every run, and only then each of them has its cost.
-            server.as_the_guide_says(1)
+            server.as_the_guide_says(membership(release))
             server.sql(f"REVOKE SELECT ON {RUNS} FROM PUBLIC;")
             try:
+                # The rights of the role that it belongs to could still show it the history.
+                server.reader_may_read(RUNS, False)
                 stage(WITHOUT_HISTORY, [TIMESCALE], rounds)
             finally:
                 server.sql(f"GRANT SELECT ON {RUNS} TO PUBLIC;")
+            server.reader_may_read(RUNS, True)
         for read in reads:
             # After a restart the server has no page in its own memory. The machine's cache of its files stays.
             server.restart()
