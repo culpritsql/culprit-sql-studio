@@ -1,7 +1,7 @@
 //! Compile the same held activity projections as the installed bounded routes. Runtime values
 //! such as session IDs stay bound parameters and never participate in a declaration.
 use super::Admission;
-use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, query_memory, roster, sql};
+use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, roster, sql};
 use crate::{request_work::lock_proof, statement_texts};
 use held::{blocking, participants};
 
@@ -18,35 +18,17 @@ pub(crate) fn projections(build: impl Fn(IdentityDetail, Availability) -> String
     .collect()
 }
 
-pub(crate) fn census(admission: Admission) -> Vec<String> {
-    every_session(page_servers(admission))
-}
-
-pub(crate) fn instance_census() -> Vec<String> {
-    every_session(&[Availability::NotApplicable])
-}
-
-/// First who is there, and then what those are doing that matter most.
-fn every_session(page_servers: &[Availability]) -> Vec<String> {
-    let mut statements = vec![roster::query(Some(IdentityDetail::Endpoint))];
-    statements.extend(chosen_sessions(request_fields(page_servers).chain([SQL_SERVER_2012])));
-    statements.push(query_memory::query());
-    statements
-}
-
-fn chosen_sessions(fields: impl Iterator<Item = sql::RequestFields>) -> impl Iterator<Item = String> {
-    fields.map(|fields| sql::chosen_sessions(IdentityDetail::Endpoint, fields))
+/// What those sessions do that a poll or a follow-up chose.
+pub(crate) fn chosen_sessions(admission: Admission) -> Vec<String> {
+    page_requests(admission, |identity, reads| sql::chosen_sessions(identity, request_fields(reads)))
 }
 
 /// Only an instance shows the output of its other sessions and its schema locks.
 pub(crate) fn blocking(admission: Admission) -> Vec<String> {
     let mut statements = vec![roster::query(None)];
-    statements.extend(chosen_sessions(request_fields(page_servers(admission))));
-    statements.extend(
-        request_fields(&[Availability::NotApplicable])
-            .map(|fields| blocking::output_context::statement(IdentityDetail::Endpoint, fields)),
-    );
+    statements.extend(chosen_sessions(admission));
     statements.extend([
+        blocking::output_context::statement(IdentityDetail::Endpoint, request_fields(Availability::NotApplicable)),
         blocking::metadata_locks::sql::query(),
         blocking::metadata_locks::sql::settled(),
         crate::resources::reads::sql::DATABASE.latest(),
@@ -78,13 +60,9 @@ fn page_servers(admission: Admission) -> &'static [Availability] {
     }
 }
 
-fn request_fields(page_servers: &[Availability]) -> impl Iterator<Item = sql::RequestFields> + '_ {
-    page_servers.iter().map(|&page_server_reads| sql::RequestFields { page_server_reads, statement_names: true })
+const fn request_fields(page_server_reads: Availability) -> sql::RequestFields {
+    sql::RequestFields { page_server_reads, statement_names: true }
 }
-
-/// It lacks the names that Query Store gives a running statement. No other read of the requests admits it.
-const SQL_SERVER_2012: sql::RequestFields =
-    sql::RequestFields { page_server_reads: Availability::NotApplicable, statement_names: false };
 
 /// Azure SQL Database is asked for the request in the plain form too. The proof around the read names the database.
 pub(crate) fn page_requests(admission: Admission, build: fn(IdentityDetail, Availability) -> String) -> Vec<String> {

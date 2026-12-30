@@ -183,6 +183,8 @@ pub enum Hidden {
     Rows(fn(&NativeRow) -> bool),
     /// The server refuses each statement that reads this view, and the read goes on without it.
     View(&'static str),
+    /// The statement itself goes on after the refusal, and this column has the number of the error.
+    Refusal(&'static str),
 }
 
 /// What an answer lacks if one of its parts is missing.

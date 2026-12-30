@@ -192,6 +192,7 @@ impl Lacks {
         for hidden in hides {
             match hidden {
                 Hidden::Column(name) => columns.push((name, Val::Null)),
+                Hidden::Refusal(name) => columns.push((name, Val::Int(300))),
                 Hidden::Rows(hides) => kept.retain(|row| !hides(row)),
                 Hidden::View(_) => {}
             }

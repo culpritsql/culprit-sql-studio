@@ -133,6 +133,9 @@ pub const SERVER_STATE_AND_DEFINITION: &[DeclaredRight] =
 /// whole server. Every other one shows it with what a read of the indexes needs anyway.
 pub const INDEX_USE: &[DeclaredRight] = rights!([pooled] "");
 
+/// The transactions of the sessions that a login may see. Only a pool keeps them from a login that sees the sessions.
+pub const TRANSACTIONS: &[DeclaredRight] = rights!([pooled] "");
+
 /// What a page in memory belongs to. Microsoft's page for `sys.dm_db_page_info` names a right on the database everywhere,
 /// but SQL Server 2019 and 2022 refuse that one, even for a page of the login's own database.
 pub const PAGE_OWNER: &[DeclaredRight] = &[

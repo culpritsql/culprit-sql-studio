@@ -1,4 +1,9 @@
 //! Finish one admitted census with its original approval and redacted participants.
+mod declared;
+#[cfg(any(test, feature = "native-test-support"))]
+mod fixture;
+pub use declared::{DatabaseActivity, InstanceActivity};
+
 use super::capture::{CompletedActivityFrame, PendingActivityFrame};
 use super::{ActivityApproval, ActivityReader, ActivityRecord};
 use crate::activity::MssqlActivityPoint;

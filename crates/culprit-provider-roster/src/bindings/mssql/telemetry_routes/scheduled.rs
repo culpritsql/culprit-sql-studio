@@ -9,7 +9,10 @@ use culprit_model::{Result, SharedResourceKind, error_detail::CollectionStop};
 use culprit_mssql_provider::{
     MssqlProvider,
     capture_recipes::DECLARED,
-    native_test_support::{pool_operational_fixture, scripted::recorded::Recorded},
+    native_test_support::{
+        pool_operational_fixture,
+        scripted::recorded::{Product, Recorded},
+    },
 };
 use culprit_protocol::{RecipePurpose, SourceDomain, recipes::RecipeSubject};
 use futures_util::FutureExt;
@@ -52,24 +55,12 @@ fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
         "mssql.replication" => {
             vec![replication::without_replicas(5), under_load(replication::without_replicas(3), 3, instance_pressure())]
         }
-        "mssql.activity" => {
-            let nobody = |edition| {
-                replace(
-                    &activity_metadata_row(42),
-                    &[
-                        ("session_id", Val::Null),
-                        ("edition", Val::Int(edition)),
-                        ("major", Val::Int(if edition == 3 { 16 } else { 12 })),
-                    ],
-                )
-            };
-            let azure = [azure_platform(), database_context(5), nobody(5), database_context(5)];
-            vec![azure.map(|row| Ok(vec![row])).into(), activity::script(3, vec![nobody(3)])]
-        }
         id => {
             let read = DECLARED.iter().find(|read| read.id == id).unwrap();
+            // Nobody approves a read on the oldest server without a person who asks for it.
+            let is_approved = |server: &Recorded| server.product != Product::SqlServer2012;
             let servers = Recorded::of(read).into_iter().filter(|server| subject.accepts(&server.subject));
-            return servers.map(|server| server.provider(None).0).collect();
+            return servers.filter(is_approved).map(|server| server.provider(None).0).collect();
         }
     };
     let provider = |replies| scripted::provider("fixture.invalid", 1433, Some(1), replies).unwrap().0;

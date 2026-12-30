@@ -132,7 +132,8 @@ struct Row<'a> {
 fn row<'a>(capture: &'a CollectionDescription, record: &'a TelemetryRecord) -> Row<'a> {
     match record {
         TelemetryRecord::Activity(session) => {
-            let key = serde_json::to_string(&session.key).unwrap();
+            // The transaction of an idle session is what the poll knows about it, and not its name.
+            let key = serde_json::to_string(&(&session.key.session, &session.key.request)).unwrap();
             Row { source: &capture.source, key, fact: None, is_a_definition: false }
         }
         TelemetryRecord::Operational(Observation { source, key, body, .. }) => {

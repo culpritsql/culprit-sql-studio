@@ -46,7 +46,6 @@ use culprit_model::SharedResourceKind;
 use culprit_model::error::DeclaredRight;
 use culprit_protocol::DatasetFields::{self, Native};
 use culprit_protocol::RecipePurpose;
-use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
 use culprit_protocol::recipes::{DeclaredReads, RecipeSubject, rights_among};
 use culprit_protocol::scan_sources::{contains_id, same_id};
 
@@ -848,44 +847,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::replication()),
         },
         reader: Reader::Replication,
-    },
-    CaptureRead {
-        id: "mssql.activity",
-        version: 13,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Activity,
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[ACTIVITY_SESSIONS_SOURCE],
-        rights: rights::STATE,
-        limit: CaptureLimit::Source(participants::census_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: true,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Activity),
-            statements: |admission, _| Ok(activity::census(admission)),
-        },
-        reader: Reader::Census,
-    },
-    CaptureRead {
-        id: "mssql.instance-activity",
-        version: 1,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Activity,
-        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
-        editions: platform::INSTANCE_RESOURCE_EDITIONS,
-        sources: &[ACTIVITY_SESSIONS_SOURCE],
-        rights: rights::INSTANCE_STATE,
-        limit: CaptureLimit::Source(participants::census_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: true,
-        sql: DeclaredSql {
-            admission: Admission::Endpoint(Detail::Activity),
-            statements: |_, _| Ok(activity::instance_census()),
-        },
-        reader: Reader::Census,
     },
     CaptureRead {
         id: "mssql.blocking",

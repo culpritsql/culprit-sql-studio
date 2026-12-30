@@ -118,6 +118,8 @@ macro_rules! every_read {
                     => PageTaskHolders(crate::request_work::page_waits::holders::PageTaskHolderObservation<Request>);
             }
             shared {
+                crate::activity::reads::held::census::DatabaseActivity => ;
+                crate::activity::reads::held::census::InstanceActivity => ;
                 crate::activity::reads::held::current_request_work::CurrentRequestWork
                     => CurrentRequestWork(crate::request_work::original::MssqlCurrentRequestWorkObservation);
                 crate::activity::reads::held::readable_secondary_recovery::ReadableSecondaryRecovery
