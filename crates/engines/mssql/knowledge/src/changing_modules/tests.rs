@@ -22,7 +22,7 @@ const GUARDED: [(&str, usize); 9] = [
     ("plan_cache/reads/cache_entry_memory/sql.rs", 1),
     ("request_work/progress/reads/sql.rs", 1),
     // Only names of other databases.
-    ("deadlock_history/reads.rs", 2),
+    ("activity/locks/waited.rs", 2),
     // Both exclude module handles from dm_exec_sql_text. The module lookup itself stays behind the guard.
     ("request_work/lock_proof/sql.rs", 2),
     ("statement_texts/participants.rs", 1),

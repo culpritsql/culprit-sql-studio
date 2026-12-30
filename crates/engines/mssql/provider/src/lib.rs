@@ -166,7 +166,7 @@ use culprit_model::{
     limits::{OBSERVE_TIMEOUT, PREVIEW_TIMEOUT, QUERY_TIMEOUT},
     snapshot_options::SnapshotOptions,
 };
-use culprit_mssql_knowledge::activity::live::LiveReading;
+use culprit_mssql_knowledge::activity::{live::LiveReading, locks::waited};
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
 
 use conn::Pool;
@@ -453,7 +453,7 @@ impl MssqlProvider {
 
     pub async fn lock_waits(&self) -> Result<culprit_protocol::activity::ListedLocks<std::convert::Infallible>> {
         let mut reader = read::ReadSession::new(self.pool.clone(), execution::live_locks_budget());
-        let result = deadlocks::lock_waits(&mut reader).await;
+        let result = waited::lock_waits(&mut reader).await;
         reader.finish(result).await
     }
 
