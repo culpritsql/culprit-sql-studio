@@ -2,7 +2,14 @@
 use crate::diagnostic_incident::YugabyteDiagnosticIncident;
 use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SharedTrigger};
 
-const POLL: &[Opener] = &[Opener::Read("yugabyte.activity", First::Sorted("CASE WHEN wait_event_type='Lock' THEN 0"))];
+/// A session that waits for a row shows `RPCWait` here and never `Lock`. So it counts as one that runs something, and of those the
+/// oldest come first.
+const POLL: &[Opener] = &[Opener::Read(
+    "yugabyte.activity",
+    First::Sorted(
+        "CASE WHEN wait_event_type='Lock' THEN 0 WHEN state IN ('idle in transaction','idle in transaction (aborted)') THEN 1 WHEN state IN ('active','fastpath function call') THEN 2",
+    ),
+)];
 const NO_LOG: &[Opener] = &[Opener::Nothing { reason: "Culprit doesn't read the log of a YugabyteDB node." }];
 
 /// What a host registers for YugabyteDB.
