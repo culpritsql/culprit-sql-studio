@@ -226,6 +226,7 @@ impl DiagnosticEpisode {
     pub fn matches_focus(&self, focus: &DiagnosticFocus) -> bool {
         match focus {
             DiagnosticFocus::RecordedExecution { focus } => {
+                // Both are from the row that opened the incident, so not even what its read found out can differ.
                 self.is_valid()
                     && focus.is_valid()
                     && self.scope == focus.scope

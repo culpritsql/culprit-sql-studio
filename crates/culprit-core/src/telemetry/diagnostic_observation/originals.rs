@@ -191,6 +191,7 @@ impl DiagnosticOriginalEvidence {
         self.pressure.as_ref()
     }
 
+    /// Whether this read opens the incident. So the incident also has everything else that this read found out.
     pub fn starts_episode(&self, episode: &DiagnosticEpisode) -> Result<bool> {
         Ok(episode.scope == *self.scope && episode.is_valid() && self.groups.opens(&episode.signal, &episode.first)?)
     }

@@ -61,8 +61,8 @@ pub fn diagnostic_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
         }),
         epoch: Some(epoch.into()),
     };
-    let (mut older, mut records) = diagnostic_evidence_partition(target.clone(), local("private-older-epoch"));
-    let (newer, new_records) = diagnostic_evidence_partition(target, local("private-newer-epoch"));
+    let (mut older, mut records) = diagnostic_evidence_partition(target.clone(), local("private-older-epoch"), true);
+    let (newer, new_records) = diagnostic_evidence_partition(target, local("private-newer-epoch"), false);
     let SourceObservation::Diagnostics(old) = &mut older.observation else { unreachable!() };
     let SourceObservation::Diagnostics(new) = newer.observation else { unreachable!() };
     old.scope_bindings.extend(new.scope_bindings);
@@ -95,15 +95,18 @@ pub fn diagnostic_evidence(target: CollectionTarget) -> (CollectionDescription, 
         },
         _ => SourcePartition::Target,
     };
-    diagnostic_evidence_partition(target, partition)
+    diagnostic_evidence_partition(target, partition, false)
 }
 
 fn diagnostic_evidence_partition(
     target: CollectionTarget,
     partition: SourcePartition,
+    is_only_writer: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
-    let (baseline, observation) = activity_original(target, partition);
+    let (mut baseline, observation) = activity_original(target, partition);
+    let SourceObservation::Activity { snapshot, .. } = &mut baseline.observation else { unreachable!() };
+    snapshot.coverage.only_writer = is_only_writer;
     let observed_at = baseline.observation.activity().unwrap().at.clone();
     let mut native_capture = fixture().0.capture;
     if matches!(&baseline.partition, SourcePartition::InstanceLocal { .. }) {
@@ -146,7 +149,7 @@ fn diagnostic_evidence_partition(
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
     assert!(checkpoint.is_valid());
-    let scope_bindings = [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into();
+    let scope_bindings = [(revision.episode.scope.key().unwrap(), revision.episode.scope.apart().0)].into();
     let row = TelemetryRecord::Operational(culprit_core::Observation::sample(
         DIAGNOSTICS_SOURCE,
         revision.id.clone(),

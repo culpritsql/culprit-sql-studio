@@ -258,7 +258,7 @@ impl Files {
                     .iter()
                     .map(|episode| &episode.scope)
                     .chain(update.revisions.iter().map(|revision| &revision.episode.scope))
-                    .map(|scope| Ok((scope.key()?, scope.clone())))
+                    .map(|scope| Ok((scope.key()?, scope.apart().0)))
                     .collect::<Result<_>>()?,
                 refusals: named_refusals(&diagnosis.refusals),
             }),

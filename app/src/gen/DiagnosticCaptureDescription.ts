@@ -10,7 +10,8 @@ export type DiagnosticCaptureDescription<Scope> = { controller_version: number, 
 analyzed_at: UtcInstant, records: number, checkpoint_records: number, 
 /**
  * Private recovery bindings for every native scope referenced by this update, including older epochs.
- * Warehouse projections expose only these keys; exact native identities remain authenticated here.
+ * Warehouse projections expose only these keys; exact native identities remain authenticated here. They only say who
+ * it is. What the poll that opened an incident found out besides is in that incident, because several can have one key.
  */
 scope_bindings: { [key in string]: Scope }, 
 /**

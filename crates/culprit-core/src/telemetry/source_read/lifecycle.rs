@@ -164,7 +164,7 @@ impl DiagnosticEpisode {
     }
     /// This incident with what the same question found out for another one. None if that answers nothing here.
     pub fn answered_by(&self, other: &Self) -> Result<Option<Self>> {
-        if self.id == other.id || self.scope != other.scope || !other.is_valid() {
+        if self.id == other.id || !self.scope.same_scope(&other.scope) || !other.is_valid() {
             return Ok(None);
         }
         let Some(source_reads) = self.source_reads.answered_by(&other.source_reads, self.lifecycle) else {

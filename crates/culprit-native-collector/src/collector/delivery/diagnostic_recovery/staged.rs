@@ -240,6 +240,7 @@ impl<'a> StagedDiagnostics<'a> {
                 && authenticated_signals.insert(episode.id.clone())
             {
                 let poll = built_from::authenticate(store, &manifest.contract, &episode.signal, &from).await?;
+                // This poll opened the incident, so what the poll found out besides is in the incident too.
                 if poll.range().manifest().source.diagnostic_scope()? != episode.scope {
                     return Err(locate_error!(invalid(), "delivery.staged_diagnostics.signal_scope_matches"));
                 }

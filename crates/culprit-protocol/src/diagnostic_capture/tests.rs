@@ -32,6 +32,9 @@ impl DiagnosticScopeKey for Scope {
     fn scope_key(&self) -> Result<String> {
         Ok(digest(self.0.as_bytes()))
     }
+    fn names_the_same(&self, other: &Self) -> bool {
+        self == other
+    }
 }
 
 #[test]
